@@ -82,6 +82,9 @@ function spansOverlap(
     bEnd: number,
     tolerance = 0,
 ): boolean {
+    if (tolerance === 0 && aStart < aEnd && bStart < bEnd) {
+        return aStart < bEnd && bStart < aEnd;
+    }
     return aEnd + tolerance >= bStart && aStart <= bEnd + tolerance;
 }
 
@@ -115,7 +118,21 @@ function ownerForSpan(
     stamps: readonly ResolvedStamp[],
     span: SourceSpan,
     slotSpan: SourceSpan,
+    preferDelete = false,
 ): ResolvedStamp | null {
+    // For `removed` facets, prefer an explicit deletion stamp overlapping the
+    // removal point over an adjacent non-delete insertion right at its boundary
+    // (e.g. Peer A deletes `.delay(0.5)` at EOF, then Peer B appends `.reverb(3)`).
+    if (preferDelete) {
+        const delStamps = stamps.filter((s) => s.isDelete);
+        if (delStamps.length > 0) {
+            const delWinner = ownerForSpan(delStamps, span, slotSpan, false);
+            if (delWinner) {
+                return delWinner;
+            }
+        }
+    }
+
     let bestExact: ResolvedStamp | null = null;
     for (const s of stamps) {
         if (spansOverlap(s.start, s.end, span.start, span.end, 0)) {
@@ -198,49 +215,161 @@ export class HostFacetTracker {
         committedSources: ReadonlyMap<string, string> | null,
         claims: HostClaimStore,
     ): boolean {
-        if (!committedSources || committedSources.size === 0) {
+        if (!committedSources) {
             return false;
         }
         const normalizedPath = mutation.filePath;
         const state = this.getOrCreateBuffer(normalizedPath);
 
-        if (authorPeerId && mutation.editedRanges.length > 0) {
-            for (const range of mutation.editedRanges) {
-                state.stamps.push({
-                    endRel: range.endRel,
-                    isDelete: range.isDelete,
-                    peerId: authorPeerId,
-                    seq: ++state.nextSeq,
-                    startRel: range.startRel,
-                });
+        const beforeTree = parseTree(mutation.beforeText);
+        const afterTree = parseTree(mutation.afterText);
+
+        // Identify slots in `afterTree` that semantically changed in this
+        // mutation (broken, brand-new, recovered from syntax error, or
+        // canonically different from `beforeTree`). Formatting/whitespace/comment
+        // edits outside strings and mini-notation patterns leave canonical AST
+        // unchanged and therefore emit zero stamps.
+        const changedSlots: PatchSlotNode[] = [];
+        const unchangedValidSlots: PatchSlotNode[] = [];
+        const changedSlotIds = new Set<string>();
+        const brokenSpans: SourceSpan[] = [];
+
+        for (const afterSlot of afterTree.slots) {
+            if (isSlotBroken(afterSlot)) {
+                brokenSpans.push(afterSlot.span);
+                changedSlots.push(afterSlot);
+                continue;
             }
-            if (state.stamps.length > MAX_STAMPS_PER_BUFFER) {
-                state.stamps.splice(
-                    0,
-                    state.stamps.length - MAX_STAMPS_PER_BUFFER,
+            if (!isSlotValid(afterSlot)) {
+                continue;
+            }
+            const beforeSlot = beforeTree.byId.get(afterSlot.id);
+            const semanticallyChanged =
+                !isSlotValid(beforeSlot) ||
+                (beforeSlot.sourceText !== afterSlot.sourceText &&
+                    diffSlotFacets(
+                        beforeSlot.sourceText,
+                        afterSlot.sourceText,
+                        afterSlot.id,
+                    ).facets.length > 0);
+            if (semanticallyChanged) {
+                changedSlots.push(afterSlot);
+                changedSlotIds.add(afterSlot.id);
+            } else {
+                unchangedValidSlots.push(afterSlot);
+            }
+        }
+        const hasAnyBrokenSlot = brokenSpans.length > 0;
+
+        // Record Yjs edit stamps ONLY for ranges touching canonically changed
+        // or broken slots (clipping multi-slot bulk replacements to changed
+        // slots so formatting other slots never steals their facets).
+        const currentEditSpans: Array<{
+            start: number;
+            end: number;
+            isDelete: boolean;
+        }> = [];
+        if (mutation.editedRanges.length > 0) {
+            for (const range of mutation.editedRanges) {
+                const tol = range.isDelete ? ZERO_WIDTH_TOLERANCE : 0;
+                const overlappingChanged = changedSlots.filter((s) =>
+                    spansOverlap(
+                        range.startOffset,
+                        range.endOffset,
+                        s.span.start,
+                        s.span.end,
+                        tol,
+                    ),
                 );
+                if (overlappingChanged.length === 0) {
+                    continue;
+                }
+                const overlapsUnchanged = unchangedValidSlots.some((s) =>
+                    spansOverlap(
+                        range.startOffset,
+                        range.endOffset,
+                        s.span.start,
+                        s.span.end,
+                        0,
+                    ),
+                );
+                if (!overlapsUnchanged) {
+                    currentEditSpans.push({
+                        end: range.endOffset,
+                        isDelete: range.isDelete,
+                        start: range.startOffset,
+                    });
+                    if (authorPeerId) {
+                        state.stamps.push({
+                            endRel: range.endRel,
+                            isDelete: range.isDelete,
+                            peerId: authorPeerId,
+                            seq: ++state.nextSeq,
+                            startRel: range.startRel,
+                        });
+                    }
+                } else {
+                    for (const s of overlappingChanged) {
+                        const cStart = Math.max(
+                            range.startOffset,
+                            s.span.start,
+                        );
+                        const cEnd = Math.min(range.endOffset, s.span.end);
+                        const isDel = range.isDelete || cEnd <= cStart;
+                        currentEditSpans.push({
+                            end: Math.max(cStart, cEnd),
+                            isDelete: isDel,
+                            start: cStart,
+                        });
+                        if (authorPeerId) {
+                            const startRel = mutation.createRelPos(
+                                cStart,
+                                isDel ? (cStart > 0 ? -1 : 0) : 0,
+                            );
+                            const endRel = isDel
+                                ? startRel
+                                : mutation.createRelPos(cEnd, -1);
+                            state.stamps.push({
+                                endRel,
+                                isDelete: isDel,
+                                peerId: authorPeerId,
+                                seq: ++state.nextSeq,
+                                startRel,
+                            });
+                        }
+                    }
+                }
             }
         }
 
-        const afterTree = parseTree(mutation.afterText);
         const resolvedStamps: ResolvedStamp[] = [];
         const liveStampEntries: EditStamp[] = [];
         for (const stamp of state.stamps) {
             const resolved = resolveStamp(stamp, mutation.resolveRelPos);
-            if (resolved) {
-                resolvedStamps.push(resolved);
-                liveStampEntries.push(stamp);
+            if (!resolved) {
+                continue;
             }
+            // If a disk sync (authorPeerId === null) semantically changed a
+            // slot, drop prior peer stamps inside that slot so stale peer
+            // claims do not stick to externally modified code.
+            if (
+                !authorPeerId &&
+                changedSlots.some((s) =>
+                    spansOverlap(
+                        resolved.start,
+                        resolved.end,
+                        s.span.start,
+                        s.span.end,
+                        resolved.isDelete ? ZERO_WIDTH_TOLERANCE : 0,
+                    ),
+                )
+            ) {
+                continue;
+            }
+            resolvedStamps.push(resolved);
+            liveStampEntries.push(stamp);
         }
         state.stamps = liveStampEntries;
-
-        const brokenSpans: SourceSpan[] = [];
-        for (const slot of afterTree.slots) {
-            if (isSlotBroken(slot)) {
-                brokenSpans.push(slot.span);
-            }
-        }
-        const hasAnyBrokenSlot = brokenSpans.length > 0;
 
         let claimsChanged = false;
         const retainedSpans: SourceSpan[] = [...brokenSpans];
@@ -250,18 +379,32 @@ export class HostFacetTracker {
                 continue;
             }
             const slotId = afterSlot.id;
+            const slotChanged = changedSlotIds.has(slotId);
             state.deletedBySlot.delete(slotId);
             const committedText = committedSources.get(slotId);
 
             // Brand-new uncommitted slot added while playing
             if (committedText === undefined) {
                 retainedSpans.push(afterSlot.span);
+                if (!slotChanged) {
+                    continue;
+                }
                 const winner = ownerForSpan(
                     resolvedStamps,
                     afterSlot.span,
                     afterSlot.span,
                 );
-                const ownerPeerId = winner?.peerId ?? authorPeerId;
+                const touchedSlot = currentEditSpans.some((r) =>
+                    spansOverlap(
+                        r.start,
+                        r.end,
+                        afterSlot.span.start,
+                        afterSlot.span.end,
+                        r.isDelete ? ZERO_WIDTH_TOLERANCE : 0,
+                    ),
+                );
+                const ownerPeerId =
+                    winner?.peerId ?? (touchedSlot ? authorPeerId : null);
                 if (ownerPeerId) {
                     const res = claims.claim(
                         normalizedPath,
@@ -279,12 +422,14 @@ export class HostFacetTracker {
 
             // Existing committed slot: identical text is immediately clean
             if (committedText === afterSlot.sourceText) {
-                const pruned = claims.pruneCleanAutoClaims(
-                    normalizedPath,
-                    (claimId) => belongsToSlot(claimId, slotId),
-                );
-                if (pruned) {
-                    claimsChanged = true;
+                if (slotChanged) {
+                    const pruned = claims.pruneCleanAutoClaims(
+                        normalizedPath,
+                        (claimId) => belongsToSlot(claimId, slotId),
+                    );
+                    if (pruned) {
+                        claimsChanged = true;
+                    }
                 }
                 continue;
             }
@@ -297,17 +442,29 @@ export class HostFacetTracker {
             );
 
             if (committedDiff.facets.length === 0) {
-                const pruned = claims.pruneCleanAutoClaims(
-                    normalizedPath,
-                    (claimId) => belongsToSlot(claimId, slotId),
-                );
-                if (pruned) {
-                    claimsChanged = true;
+                if (slotChanged) {
+                    const pruned = claims.pruneCleanAutoClaims(
+                        normalizedPath,
+                        (claimId) => belongsToSlot(claimId, slotId),
+                    );
+                    if (pruned) {
+                        claimsChanged = true;
+                    }
                 }
                 continue;
             }
 
-            // Determine winning owner for every dirty facet in this slot.
+            for (const dirtyFacet of committedDiff.facets) {
+                retainedSpans.push(dirtyFacet.span);
+            }
+
+            // Never mutate claims for slots untouched by this mutation (prevents
+            // resurrecting released claims or stealing disconnected peers' work).
+            if (!slotChanged) {
+                continue;
+            }
+
+            // Determine winning owner for every dirty facet in this changed slot.
             const existingBufClaims = claims.getSnapshot()[normalizedPath];
             const existingOwnerFor = (facetId: string): string | null => {
                 if (!existingBufClaims) {
@@ -330,16 +487,28 @@ export class HostFacetTracker {
                 ownerPeerId: string;
             }> = [];
             for (const dirtyFacet of committedDiff.facets) {
-                retainedSpans.push(dirtyFacet.span);
                 const stampWinner = ownerForSpan(
                     resolvedStamps,
                     dirtyFacet.span,
                     afterSlot.span,
+                    dirtyFacet.kind === 'removed',
+                );
+                const touchedFacet = currentEditSpans.some((r) =>
+                    spansOverlap(
+                        r.start,
+                        r.end,
+                        dirtyFacet.span.start,
+                        dirtyFacet.span.end,
+                        r.isDelete ||
+                            dirtyFacet.span.start === dirtyFacet.span.end
+                            ? ZERO_WIDTH_TOLERANCE
+                            : 0,
+                    ),
                 );
                 const ownerPeerId =
                     stampWinner?.peerId ??
                     existingOwnerFor(dirtyFacet.facetId) ??
-                    authorPeerId;
+                    (touchedFacet ? authorPeerId : null);
                 if (ownerPeerId) {
                     desiredFacets.push({ facet: dirtyFacet, ownerPeerId });
                 }
@@ -397,14 +566,23 @@ export class HostFacetTracker {
                     .filter((s) => isClaimableSlot(s))
                     .map((s) => s.id),
             );
+            const beforeSlotIds = new Set(
+                beforeTree.slots
+                    .filter((s) => isClaimableSlot(s))
+                    .map((s) => s.id),
+            );
             for (const committedSlotId of committedSources.keys()) {
                 if (liveSlotIds.has(committedSlotId)) {
                     continue;
                 }
                 const deleteClaimId = makeFacetId(committedSlotId, 'delete');
+                const deletedInThisMutation =
+                    beforeSlotIds.has(committedSlotId);
                 const ownerPeerId =
-                    state.deletedBySlot.get(committedSlotId) ?? authorPeerId;
-                if (ownerPeerId) {
+                    (deletedInThisMutation ? authorPeerId : null) ??
+                    state.deletedBySlot.get(committedSlotId) ??
+                    null;
+                if (ownerPeerId && deletedInThisMutation) {
                     state.deletedBySlot.set(committedSlotId, ownerPeerId);
                     const clearedSubs = claims.pruneCleanAutoClaims(
                         normalizedPath,
@@ -443,10 +621,82 @@ export class HostFacetTracker {
             }
         }
 
-        // Garbage-collect stamps that no longer overlap any dirty facet or broken slot.
+        // Garbage-collect stamps on clean regions first, then enforce the buffer cap.
         this.pruneStamps(state, resolvedStamps, retainedSpans);
+        if (state.stamps.length > MAX_STAMPS_PER_BUFFER) {
+            state.stamps.splice(0, state.stamps.length - MAX_STAMPS_PER_BUFFER);
+        }
 
         return claimsChanged;
+    }
+
+    /**
+     * Clear stamps overlapping an explicitly claimed or manually released
+     * slot/facet so subsequent edits never undo explicit takeovers or
+     * resurrect released claims.
+     */
+    onClaimOverridden(
+        normalizedPath: string,
+        claimId: string,
+        liveSource: string | null,
+        committedSources: ReadonlyMap<string, string> | null,
+        resolveRelPos?: (relPos: Uint8Array) => number | null,
+    ): void {
+        const state = this.buffers.get(normalizedPath);
+        if (!state) {
+            return;
+        }
+        const { facetKey, slotId } = parseFacetId(claimId);
+        if (facetKey === null || facetKey === 'delete') {
+            state.deletedBySlot.delete(slotId);
+        }
+        if (state.stamps.length === 0 || !liveSource || !resolveRelPos) {
+            return;
+        }
+        const liveTree = parseTree(liveSource);
+        const liveSlot = liveTree.byId.get(slotId);
+        if (!liveSlot) {
+            return;
+        }
+        const clearSpans: SourceSpan[] = [];
+        if (facetKey === null) {
+            clearSpans.push(liveSlot.span);
+        } else {
+            const committedText = committedSources?.get(slotId);
+            if (committedText !== undefined && isSlotValid(liveSlot)) {
+                const diff = diffSlotFacets(
+                    committedText,
+                    liveSlot.sourceText,
+                    slotId,
+                    liveSlot.span.start,
+                );
+                for (const f of diff.facets) {
+                    if (facetCovers(claimId, f.facetId)) {
+                        clearSpans.push(f.span);
+                    }
+                }
+            }
+            if (clearSpans.length === 0) {
+                clearSpans.push(liveSlot.span);
+            }
+        }
+        state.stamps = state.stamps.filter((stamp) => {
+            const r = resolveStamp(stamp, resolveRelPos);
+            if (!r) {
+                return false;
+            }
+            return !clearSpans.some((span) =>
+                spansOverlap(
+                    r.start,
+                    r.end,
+                    span.start,
+                    span.end,
+                    r.isDelete || span.start === span.end
+                        ? ZERO_WIDTH_TOLERANCE
+                        : 0,
+                ),
+            );
+        });
     }
 
     /**
@@ -590,6 +840,14 @@ export class HostFacetTracker {
 
     clearAll(): void {
         this.buffers.clear();
+    }
+
+    clearExcept(keepPath: string): void {
+        for (const path of [...this.buffers.keys()]) {
+            if (path !== keepPath) {
+                this.buffers.delete(path);
+            }
+        }
     }
 
     deletePath(normalized: string): void {

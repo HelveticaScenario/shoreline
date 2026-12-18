@@ -8,9 +8,9 @@ import type {
 import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
 import {
     clearLocalControlsDiverged,
+    flushActiveSliderDrag,
     flushPendingAutoClaims,
     fromSessionBufferPath,
-    getSessionBridgeState,
     isInMultiplayerSession,
     toSessionBufferPath,
 } from '../../session/sessionBridge';
@@ -401,23 +401,11 @@ export function usePatchRunner({
         if (isInMultiplayerSession()) {
             const relPath = toSessionBufferPath(effectiveBufferId);
             if (relPath) {
+                flushActiveSliderDrag();
                 await flushPendingAutoClaims();
-                let scope: { mode: 'claimed' } | undefined;
-                const { snapshot } = getSessionBridgeState();
-                const claims = snapshot.claims?.[relPath];
-                const hasClaimed =
-                    Boolean(snapshot.selfId && claims) &&
-                    Object.values(claims!).some(
-                        (c) => c.peerId === snapshot.selfId,
-                    );
-                if (hasClaimed && running.bufferId === effectiveBufferId) {
-                    scope = { mode: 'claimed' };
-                }
                 await electronAPI.session.playbackRun(
                     relPath,
                     trigger ?? 'Immediate',
-                    undefined,
-                    scope,
                 );
                 return;
             }
@@ -448,7 +436,7 @@ export function usePatchRunner({
 
     /** Apply a synced Play / Update / Stop command broadcast by the session Host. */
     const applySessionPlayback = (command: SessionPlaybackCommand) => {
-        clearLocalControlsDiverged();
+        clearLocalControlsDiverged(true);
         if (command.kind === 'stop') {
             void stopLocal();
             return;
@@ -529,11 +517,34 @@ export function usePatchRunner({
             buttonDefs: withValue(prev.buttonDefs, moduleId, value),
         }));
 
+    /** Follow a playing untitled buffer when it promotes over an existing open file. */
+    const renameRunningBuffer = (oldBufferId: string, newBufferId: string) => {
+        if (oldBufferId === newBufferId) {
+            return;
+        }
+        renameSlotRunBuffer(oldBufferId, newBufferId);
+        const cur = runningRef.current;
+        if (cur.bufferId === oldBufferId || cur.sourceId === oldBufferId) {
+            const target = buffers.find((b) => getBufferId(b) === newBufferId);
+            const nextSourceId = target?.id ?? newBufferId;
+            const prevSourceId = cur.sourceId;
+            setRunning({ bufferId: newBufferId, sourceId: nextSourceId });
+            if (prevSourceId !== null && prevSourceId !== nextSourceId) {
+                setPatchUi((prev) =>
+                    prev.sourceId === prevSourceId
+                        ? { ...prev, sourceId: nextSourceId }
+                        : prev,
+                );
+            }
+        }
+    };
+
     return {
         applySessionPlayback,
         getLastResult: () => lastResultRef.current,
         isClockRunning,
         patchUi,
+        renameRunningBuffer,
         runningBufferId: running.bufferId,
         setButtonValue,
         setSliderValue,

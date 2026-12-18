@@ -77,6 +77,10 @@ export interface HostRpcTarget {
     openSharedEditor: (relativePath: string) => Promise<void>;
     createUntitledBuffer: (content: string) => { path: string };
     closeSharedEditor: (relativePath: string) => void;
+    getOpenEditorsState: () => {
+        openEditors: string[];
+        openEditorsRev: number;
+    };
     promoteUntitled: (
         untitledPath: string,
         filePath: string,
@@ -165,18 +169,24 @@ export function registerHostRpcResponders(
     rpc.respond('openSharedEditor', async (params) => {
         const { path: rawPath } = RpcPathParamSchema.parse(params);
         await target.openSharedEditor(rawPath);
-        return { ok: true };
+        return { ok: true, ...target.getOpenEditorsState() };
     });
 
     rpc.respond('createUntitled', (params) => {
         const { content } = RpcCreateUntitledParamSchema.parse(params);
-        return target.createUntitledBuffer(content);
+        const res = target.createUntitledBuffer(content);
+        guest.openFiles.add(res.path);
+        const step2 = target.docs.encodeSyncStep2(res.path);
+        if (step2) {
+            guest.channels.sendYjs({ filePath: res.path, payload: step2 });
+        }
+        return { ...res, ...target.getOpenEditorsState() };
     });
 
     rpc.respond('closeSharedEditor', (params) => {
         const { path: rawPath } = RpcPathParamSchema.parse(params);
         target.closeSharedEditor(rawPath);
-        return { ok: true };
+        return { ok: true, ...target.getOpenEditorsState() };
     });
 
     rpc.respond('promoteUntitled', async (params) => {

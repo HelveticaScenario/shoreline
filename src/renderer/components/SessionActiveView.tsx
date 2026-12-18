@@ -1,4 +1,4 @@
-import { useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Check, Copy, Dices, LogOut, Radio, UserCheck, X } from 'lucide-react';
 import {
     belongsToSlot,
@@ -65,14 +65,20 @@ export function SessionActiveView({
     const bufferClaims = activeRelPath
         ? snapshot.claims?.[activeRelPath]
         : undefined;
+    const [debouncedCode, setDebouncedCode] = useState(activeCode);
+    useEffect(() => {
+        const timer = setTimeout(() => setDebouncedCode(activeCode), 120);
+        return () => clearTimeout(timer);
+    }, [activeCode]);
+
     const trackSlots = useMemo(() => {
         if (!activeRelPath) {
             return [];
         }
-        const liveSlots = activeCode
+        const liveSlots = debouncedCode
             ? listClaimableSlots(
                   buildPatchDocumentTree(
-                      parseShoreline(activeCode, {
+                      parseShoreline(debouncedCode, {
                           cache: false,
                           recover: true,
                       }),
@@ -98,7 +104,7 @@ export function SessionActiveView({
         return deletedSlots.length > 0
             ? [...liveSlots, ...deletedSlots]
             : liveSlots;
-    }, [activeRelPath, activeCode, bufferClaims]);
+    }, [activeRelPath, debouncedCode, bufferClaims]);
 
     const peerById = useMemo(
         () => new Map(snapshot.peers.map((p) => [p.id, p])),

@@ -65,7 +65,9 @@ export class HostSession implements HostRpcTarget {
     private swarm: Hyperswarm | null = null;
     private fileTree: FileTreeEntry[] = [];
     private openEditors: string[] = [];
+    private openEditorsRev = 0;
     private hostActiveEditor: string | null = null;
+    private playbackRequestGen = 0;
 
     private readonly assetStore: HostAssetStore;
     private readonly assetBarrier: HostAssetBarrier;
@@ -108,7 +110,10 @@ export class HostSession implements HostRpcTarget {
                 this.bridge.onYjsUpdate({ filePath, update });
             },
             onTextMutated: (mutation) => {
-                if (this.disposed || !this.playback.isPlaying()) {
+                if (
+                    this.disposed ||
+                    !this.playback.isPlayingBuffer(mutation.filePath)
+                ) {
                     return;
                 }
                 const authorPeerId =
@@ -144,9 +149,20 @@ export class HostSession implements HostRpcTarget {
                     type: 'fileSaved',
                 }),
             onPathDeleted: (normalized) => {
+                const wasPlayingDeleted =
+                    this.playback.isPlayingBuffer(normalized) ||
+                    (this.playback.getActiveBufferPath() !== null &&
+                        matchesOrUnder(
+                            this.playback.getActiveBufferPath()!,
+                            normalized,
+                        ));
                 this.peerRegistry.deletePaths(normalized);
-                this.playback.deletePath(normalized);
-                this.facetTracker.deletePath(normalized);
+                if (wasPlayingDeleted) {
+                    this.requestPlaybackStop(this.peerRegistry.selfId);
+                } else {
+                    this.playback.deletePath(normalized);
+                    this.facetTracker.deletePath(normalized);
+                }
                 this.controlQueue.deletePaths(normalized);
                 const prevEditorsLen = this.openEditors.length;
                 this.openEditors = this.openEditors.filter(
@@ -241,6 +257,7 @@ export class HostSession implements HostRpcTarget {
                     fileTree: this.fileTree,
                     lastPlayback: this.playback.getLastPlayback(),
                     openEditors: [...this.openEditors],
+                    openEditorsRev: this.openEditorsRev,
                 }),
                 isDisposed: () => this.disposed,
                 onGuestAdmitted: (peerId, guest) =>
@@ -255,10 +272,7 @@ export class HostSession implements HostRpcTarget {
                     this.assetBarrier.handlePeerDisconnected(peerId);
                     this.facetTracker.onPeerDisconnected(peerId);
                     if (this.claims.releaseAllForPeer(peerId)) {
-                        this.peerRegistry.broadcastControl({
-                            claims: this.claims.getSnapshot(),
-                            type: 'claims',
-                        });
+                        this.broadcastClaims();
                     }
                 },
             },
@@ -300,6 +314,7 @@ export class HostSession implements HostRpcTarget {
             hostActiveEditor: this.hostActiveEditor,
             hostName: this.peerRegistry.selfName,
             openEditors: [...this.openEditors],
+            openEditorsRev: this.openEditorsRev,
             peers: this.peerRegistry.getPeersSnapshot(),
             pendingJoinRequests: this.peerRegistry.getPendingJoinRequests(),
             role: 'host',
@@ -497,10 +512,19 @@ export class HostSession implements HostRpcTarget {
         return this.files.writeFileContent(relativePath, rawContent);
     }
 
+    getOpenEditorsState(): { openEditors: string[]; openEditorsRev: number } {
+        return {
+            openEditors: [...this.openEditors],
+            openEditorsRev: this.openEditorsRev,
+        };
+    }
+
     private broadcastOpenEditors(): void {
+        this.openEditorsRev += 1;
         const openEditors = [...this.openEditors];
         this.peerRegistry.broadcastControl({
             openEditors,
+            openEditorsRev: this.openEditorsRev,
             type: 'openEditors',
         });
         this.emitState();
@@ -544,10 +568,15 @@ export class HostSession implements HostRpcTarget {
             this.hostActiveEditor = this.openEditors[0] ?? null;
         }
         if (isSessionUntitledPath(normalized)) {
+            const wasPlaying = this.playback.isPlayingBuffer(normalized);
             this.docs.delete(normalized);
             this.peerRegistry.deletePaths(normalized);
-            this.playback.deletePath(normalized);
-            this.facetTracker.deletePath(normalized);
+            if (wasPlaying) {
+                this.requestPlaybackStop(this.peerRegistry.selfId);
+            } else {
+                this.playback.deletePath(normalized);
+                this.facetTracker.deletePath(normalized);
+            }
             this.controlQueue.deletePaths(normalized);
             if (this.claims.deletePath(normalized)) {
                 this.broadcastClaims();
@@ -605,6 +634,15 @@ export class HostSession implements HostRpcTarget {
             mode,
             takeover,
         );
+        if (result.ok && mode === 'explicit') {
+            this.facetTracker.onClaimOverridden(
+                normalized,
+                slotId,
+                this.docs.getContent(normalized),
+                this.playback.getCommittedSlotSources(normalized),
+                (rel) => this.docs.resolveRelativePosition(normalized, rel),
+            );
+        }
         if (result.changed) {
             this.broadcastClaims();
         }
@@ -619,6 +657,13 @@ export class HostSession implements HostRpcTarget {
         const normalized = normalizeRelativePath(bufferPath);
         const changed = this.claims.release(normalized, slotId, senderId);
         if (changed) {
+            this.facetTracker.onClaimOverridden(
+                normalized,
+                slotId,
+                this.docs.getContent(normalized),
+                this.playback.getCommittedSlotSources(normalized),
+                (rel) => this.docs.resolveRelativePosition(normalized, rel),
+            );
             this.broadcastClaims();
         }
         return changed;
@@ -637,27 +682,70 @@ export class HostSession implements HostRpcTarget {
         senderId = this.peerRegistry.selfId,
         scope?: PlaybackRunScope,
     ): Promise<SessionPlaybackCommand> {
+        const gen = ++this.playbackRequestGen;
+        const assertCurrent = () => {
+            if (this.disposed || gen !== this.playbackRequestGen) {
+                throw new Error('Playback start cancelled');
+            }
+        };
         await this.controlQueue.drain();
+        assertCurrent();
         const normalized = normalizeRelativePath(bufferPath);
         let source = this.docs.getContent(normalized);
         if (source === null) {
             const loaded = await this.files.loadFile(normalized);
+            assertCurrent();
             source = this.docs.getContent(normalized) ?? loaded.content;
         }
-        this.controlQueue.clearBuffer(normalized);
+
+        // When starting from stopped with connected guests, pre-sync all
+        // assets referenced by the patch so every machine starts in lockstep.
+        if (!this.playback.isPlaying() && this.peerRegistry.guests.size > 0) {
+            const manifest = await this.assetStore.waitReady();
+            assertCurrent();
+            const needed = findReferencedManifestEntriesFromList(
+                source,
+                manifest,
+                normalized,
+            );
+            if (needed.length > 0 && this.peerRegistry.guests.size > 0) {
+                const syncResult = await this.assetBarrier.prepare(
+                    normalized,
+                    needed,
+                    this.peerRegistry.guests,
+                );
+                if (!syncResult.ready) {
+                    throw new Error(
+                        syncResult.error ?? 'Playback start cancelled',
+                    );
+                }
+                assertCurrent();
+                // Re-read the latest doc content in case edits arrived during
+                // asset sync so we never commit a stale pre-await snapshot.
+                source = this.docs.getContent(normalized) ?? source;
+            }
+        }
+
         const liveTree = buildPatchDocumentTree(
             parseShoreline(source, {
                 cache: false,
                 recover: true,
             }),
         );
-        const committedSources =
-            this.playback.getCommittedSlotSources(normalized);
+        const playingThisBuffer = this.playback.isPlayingBuffer(normalized);
+        const committedSources = playingThisBuffer
+            ? this.playback.getCommittedSlotSources(normalized)
+            : null;
         const keepSlotIds = new Set<string>([
             ...liveTree.slots.map((s) => s.id),
             ...(committedSources ? committedSources.keys() : []),
         ]);
-        const hasBrokenSlots = liveTree.slots.some((s) => s.kind === 'broken');
+        const hasBrokenSlots = liveTree.slots.some(
+            (s) =>
+                s.kind === 'broken' ||
+                Boolean(s.broken) ||
+                s.validity === 'syntax_error',
+        );
         if (
             !hasBrokenSlots &&
             this.claims.pruneBufferSlots(normalized, keepSlotIds)
@@ -665,6 +753,7 @@ export class HostSession implements HostRpcTarget {
             this.broadcastClaims();
         }
         if (
+            playingThisBuffer &&
             this.facetTracker.onPlaybackCommitted(
                 normalized,
                 source,
@@ -700,39 +789,23 @@ export class HostSession implements HostRpcTarget {
             }
         } else if (scope?.mode === 'slots') {
             targetSlotIds = [...scope.slotIds];
-        } else if (this.playback.isPlaying() && claimedByOthers.size > 0) {
-            // Protect other peers' actively claimed in-progress slots & facets
-            // when running unscoped while playback is already active.
-            excludedClaimIds = claimedByOthers;
-        }
-
-        // When starting from stopped with connected guests, pre-sync all
-        // assets referenced by the patch so every machine starts in lockstep.
-        if (!this.playback.isPlaying() && this.peerRegistry.guests.size > 0) {
-            const manifest = await this.assetStore.waitReady();
-            if (this.disposed) {
-                throw new Error('Playback start cancelled');
+        } else if (scope?.mode === 'all') {
+            if (playingThisBuffer && claimedByOthers.size > 0) {
+                excludedClaimIds = claimedByOthers;
             }
-            const needed = findReferencedManifestEntriesFromList(
-                source,
-                manifest,
-                normalized,
-            );
-            if (needed.length > 0 && this.peerRegistry.guests.size > 0) {
-                const syncResult = await this.assetBarrier.prepare(
-                    normalized,
-                    needed,
-                    this.peerRegistry.guests,
-                );
-                if (!syncResult.ready || this.disposed) {
-                    throw new Error(
-                        syncResult.error ?? 'Playback start cancelled',
-                    );
-                }
+        } else if (playingThisBuffer) {
+            // Host-authoritative default: if the sender holds claims in this
+            // playing buffer, apply only their claimed edits; otherwise run
+            // unscoped while protecting other peers' active claims.
+            const mine = this.claims.claimedSlotsForPeer(normalized, senderId);
+            if (mine.length > 0) {
+                targetSlotIds = [...new Set([...mine, ...unclaimedSettings])];
+            } else if (claimedByOthers.size > 0) {
+                excludedClaimIds = claimedByOthers;
             }
         }
 
-        const command = this.playback.run(
+        const command = await this.playback.runValidated(
             normalized,
             source,
             trigger,
@@ -740,7 +813,18 @@ export class HostSession implements HostRpcTarget {
             tempoMeta,
             targetSlotIds,
             excludedClaimIds,
+            () => !this.disposed && gen === this.playbackRequestGen,
         );
+        this.controlQueue.clearBuffer(normalized);
+        // Switching to a different playing buffer clears stale facet stamps &
+        // auto claims left on prior buffers.
+        let claimsChanged = false;
+        if (!playingThisBuffer) {
+            this.facetTracker.clearExcept(normalized);
+            if (this.claims.clearAutoClaimsExcept(normalized)) {
+                claimsChanged = true;
+            }
+        }
         // Auto-release the sender's claims on slots that committed cleanly and
         // sync the facet tracker's baseline against the newly committed sources.
         const released = this.claims.releaseSlotsForPeer(
@@ -755,7 +839,7 @@ export class HostSession implements HostRpcTarget {
             this.claims,
             (rel) => this.docs.resolveRelativePosition(normalized, rel),
         );
-        if (released || prunedAfterCommit) {
+        if (claimsChanged || released || prunedAfterCommit) {
             this.broadcastClaims();
         }
         return command;
@@ -764,8 +848,12 @@ export class HostSession implements HostRpcTarget {
     requestPlaybackStop(
         senderId = this.peerRegistry.selfId,
     ): SessionPlaybackCommand {
+        this.playbackRequestGen += 1;
         this.assetBarrier.cancel();
         this.facetTracker.clearAll();
+        if (this.claims.clearAutoClaims()) {
+            this.broadcastClaims();
+        }
         return this.playback.stop(senderId);
     }
 

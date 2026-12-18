@@ -568,4 +568,162 @@ describe('HostFacetTracker', () => {
             h.dispose();
         }
     });
+
+    it('preserves explicit takeover and manual release across subsequent edits', () => {
+        const patch = [
+            "keys: $enosc('c', { crossFm: 2, fold: 8 }).reverb(2)",
+            "bass: $sine('c2')",
+        ].join('\n');
+        const h = createHarness(patch);
+        try {
+            h.runPlayback(h.hostPeerId);
+
+            // Guest edits `.reverb(2)` -> `.reverb(4)`
+            h.editReplace('peer-guest', '.reverb(2)', '.reverb(4)');
+            expect(h.claimOwners()).toEqual({
+                'track:keys::reverb.0': 'peer-guest',
+            });
+
+            // Host explicitly takes over `track:keys` and notifies tracker
+            h.claims.claim(
+                h.filePath,
+                'track:keys',
+                h.hostPeerId,
+                'explicit',
+                true,
+            );
+            h.tracker.onClaimOverridden(
+                h.filePath,
+                'track:keys',
+                h.docs.getContent(h.filePath),
+                h.playback.getCommittedSlotSources(h.filePath),
+                (rel) => h.docs.resolveRelativePosition(h.filePath, rel),
+            );
+
+            // Editing an unrelated track OR editing inside `keys` must NOT hand reverb back to Guest
+            h.editReplace('peer-guest', "$sine('c2')", "$sine('d2')");
+            expect(h.claimOwners()).toEqual({
+                'track:bass::sine.0': 'peer-guest',
+                'track:keys': h.hostPeerId,
+            });
+            h.editReplace(h.hostPeerId, 'crossFm: 2', 'crossFm: 3');
+            expect(h.claimOwners()).toEqual({
+                'track:bass::sine.0': 'peer-guest',
+                'track:keys': h.hostPeerId,
+            });
+
+            // Guest manually releases `track:bass::sine.0`; subsequent Host edit must NOT resurrect it
+            h.claims.release(h.filePath, 'track:bass::sine.0', 'peer-guest');
+            h.tracker.onClaimOverridden(
+                h.filePath,
+                'track:bass::sine.0',
+                h.docs.getContent(h.filePath),
+                h.playback.getCommittedSlotSources(h.filePath),
+                (rel) => h.docs.resolveRelativePosition(h.filePath, rel),
+            );
+            h.editReplace(h.hostPeerId, 'fold: 8', 'fold: 9');
+            expect(h.claimOwners()).toEqual({
+                'track:keys': h.hostPeerId,
+            });
+        } finally {
+            h.dispose();
+        }
+    });
+
+    it('never assigns disconnected peer abandoned edits, new tracks, or deletions to another editor', () => {
+        const patch = [
+            "keys: $saw('c3').reverb(2)",
+            "bass: $sine('c2')",
+            "lead: $sine('e4')",
+        ].join('\n');
+        const h = createHarness(patch);
+        try {
+            h.runPlayback(h.hostPeerId);
+
+            // Guest edits `keys`, adds `pad`, and deletes `lead`
+            h.editReplace('peer-guest', '.reverb(2)', '.reverb(4)');
+            h.editReplace(
+                'peer-guest',
+                "\nlead: $sine('e4')",
+                "\npad: $saw('c4')",
+            );
+            expect(h.claimOwners()).toEqual({
+                'track:keys::reverb.0': 'peer-guest',
+                'track:lead::delete': 'peer-guest',
+                'track:pad': 'peer-guest',
+            });
+
+            // Guest disconnects -> stamps and claims cleared
+            h.tracker.onPeerDisconnected('peer-guest');
+            h.claims.releaseAllForPeer('peer-guest');
+            expect(h.claimOwners()).toEqual({});
+
+            // Host edits ONLY `bass`: Host must NOT silently inherit Guest's abandoned changes!
+            h.editReplace(h.hostPeerId, "$sine('c2')", "$sine('d2')");
+            expect(h.claimOwners()).toEqual({
+                'track:bass::sine.0': h.hostPeerId,
+            });
+        } finally {
+            h.dispose();
+        }
+    });
+
+    it('keeps adjacent half-open facets, EOF deletions, mini-notation spaces, and bulk formatting cleanly attributed', () => {
+        const patch = [
+            "keys: $saw('c2').delay(0.5)",
+            'kick: $tr808.kick($`x ~`)',
+        ].join('\n');
+        const h = createHarness(patch);
+        try {
+            h.runPlayback(h.hostPeerId);
+
+            // 1. Adjacent label facets: Host mutes `_keys:` while Guest adds routing `$2`
+            h.editReplace(h.hostPeerId, 'keys:', '_keys:');
+            h.editReplace('peer-guest', '_keys:', '_keys$2:');
+            expect(h.claimOwners()).toEqual({
+                'track:keys::routing': 'peer-guest',
+                'track:keys::state': h.hostPeerId,
+            });
+
+            // 2. Mini-notation whitespace split (`x ~ x~` -> `x ~ x ~`) updates owner (last-editor-wins)
+            h.editReplace(h.hostPeerId, '$`x ~`', '$`x ~ x~`');
+            expect(h.claimOwners()['track:kick::tr808.kick.0']).toBe(
+                h.hostPeerId,
+            );
+            h.editReplace('peer-guest', '$`x ~ x~`', '$`x ~ x ~`');
+            expect(h.claimOwners()['track:kick::tr808.kick.0']).toBe(
+                'peer-guest',
+            );
+
+            // 3. Bulk formatting replacement across the whole file (quote style + newline)
+            //    must NOT steal either peer's dirty facets!
+            const current = h.docs.getContent(h.filePath) ?? '';
+            const reformatted = `${current.replace("'c2'", '"c2"')}\n`;
+            h.editReplace('peer-guest', current, reformatted);
+            expect(h.claimOwners()).toEqual({
+                'track:keys::routing': 'peer-guest',
+                'track:keys::state': h.hostPeerId,
+                'track:kick::tr808.kick.0': 'peer-guest',
+            });
+
+            // 4. EOF deletion + append: Guest deletes `.delay(0.5)` at end of `keys`,
+            //    then Host appends `.reverb(3)` at EOF — Guest keeps `.delay` removal, Host gets `.reverb`.
+            const hEof = createHarness("keys: $saw('c2').delay(0.5)");
+            try {
+                hEof.runPlayback(hEof.hostPeerId);
+                hEof.editReplace('peer-guest', '.delay(0.5)', '');
+                hEof.host.doc.transact(() => {
+                    hEof.host.text.insert(hEof.host.text.length, '.reverb(3)');
+                }, 'local');
+                expect(hEof.claimOwners()).toEqual({
+                    'track:keys::delay': 'peer-guest',
+                    'track:keys::reverb': hEof.hostPeerId,
+                });
+            } finally {
+                hEof.dispose();
+            }
+        } finally {
+            h.dispose();
+        }
+    });
 });

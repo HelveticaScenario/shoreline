@@ -299,4 +299,61 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
         expect(scoped.source).toContain('lead: $sine("e4")');
         expect(scoped.source).not.toContain('pad:');
     });
+
+    it('isolates runtime/validation errors via runValidated without committing broken slots or releasing claims, and clears prior buffer registry on switch', async () => {
+        const bridge = makeBridge();
+        bridge.validatePlaybackCandidate = async (_path, source) => {
+            const errs = new Map<string, string>();
+            if (source.includes('typo')) {
+                errs.set('track:bass', 'typo is not defined');
+            }
+            return errs;
+        };
+        const playback = new HostPlaybackController(bridge, vi.fn());
+        await playback.runValidated(
+            'song.sl',
+            'bass: $saw("c2")\nlead: $sine("e4")',
+            'Immediate',
+            'host',
+        );
+        expect(playback.isPlayingBuffer('song.sl')).toBe(true);
+
+        const partial = await playback.runValidated(
+            'song.sl',
+            'bass: $saw(typo)\nlead: $sine("g4")',
+            'Immediate',
+            'host',
+        );
+        expect(partial.kind).toBe('run');
+        if (partial.kind === 'run') {
+            expect(partial.source).toContain('bass: $saw("c2")');
+            expect(partial.source).toContain('lead: $sine("g4")');
+            expect(partial.staleSlots).toContain('track:bass');
+        }
+        // Broken `track:bass` was NOT committed, so its claim is NOT in lastCommittedSlotIds
+        expect(playback.getLastCommittedSlotIds()).not.toContain('track:bass');
+        expect(playback.getLastCommittedSlotIds()).toContain('track:lead');
+
+        // Switching to a different buffer clears `song.sl`'s committed registry
+        await playback.runValidated(
+            'other.sl',
+            'pad: $tri("c3")',
+            'Immediate',
+            'host',
+        );
+        expect(playback.isPlayingBuffer('other.sl')).toBe(true);
+        expect(playback.isPlayingBuffer('song.sl')).toBe(false);
+        expect(playback.getCommittedSlotSources('song.sl')).toBeNull();
+    });
+
+    it('clears auto claims on stop while keeping explicit claims intact', () => {
+        const store = new HostClaimStore();
+        store.claim('song.sl', 'track:bass::saw.0', 'peer-a', 'auto');
+        store.claim('song.sl', 'track:lead', 'peer-b', 'explicit');
+        expect(store.clearAutoClaims()).toBe(true);
+        expect(store.claimedSlotsForPeer('song.sl', 'peer-a')).toEqual([]);
+        expect(store.claimedSlotsForPeer('song.sl', 'peer-b')).toEqual([
+            'track:lead',
+        ]);
+    });
 });

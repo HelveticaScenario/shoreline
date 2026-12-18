@@ -1,6 +1,7 @@
 import type { SessionClockConfig } from '@modular/core';
 import type { CodeStyle } from '@shoreline/lang';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
+import type { SlotRegistry } from '../dsl/slotRegistry';
 import type {
     SessionControlApplyEvent,
     SessionCursorEvent,
@@ -16,6 +17,18 @@ export interface SessionHostBridge {
     getHostWorkspaceRoot: () => string | null;
     listWorkspaceTree: (root: string) => Promise<FileTreeEntry[]>;
     getCodeStyle: () => CodeStyle;
+    /**
+     * Optional authoritative runtime + Rust graph validation of a candidate
+     * playback merge before Host commits and broadcasts it. Returns a map of
+     * `slotId -> errorMessage` for any slots that failed runtime or graph
+     * validation, or throws if the whole candidate is unrunnable.
+     */
+    validatePlaybackCandidate?: (
+        bufferPath: string,
+        source: string,
+        committedRegistry: SlotRegistry,
+        targetSlotIds?: ReadonlySet<string>,
+    ) => Promise<ReadonlyMap<string, string>>;
     /** Read a workspace file for editor/Yjs display (stripping any version stamp). */
     readFileForEditor?: (absPath: string) => Promise<string>;
     /** Write a workspace file from editor/Yjs content (adding any version stamp). */

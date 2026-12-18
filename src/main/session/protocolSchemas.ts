@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SLOT_ID_RE } from '../../shared/sessionPaths';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type {
     AssetManifestEntry,
@@ -75,9 +76,7 @@ const SessionPeerSchema: z.ZodType<SessionPeer> = z.object({
 
 const QueuedTriggerSchema = z.enum(['Immediate', 'NextBeat', 'NextBar']);
 
-const SlotIdSchema = z
-    .string()
-    .regex(/^(?:track|const|setting|call):[^\s]{1,200}$/);
+const SlotIdSchema = z.string().regex(SLOT_ID_RE);
 
 const SlotClaimRecordSchema: z.ZodType<SlotClaimRecord> = z.object({
     mode: z.enum(['auto', 'explicit']),
@@ -97,7 +96,7 @@ const PlaybackRunScopeSchema: z.ZodType<PlaybackRunScope> =
         z.object({ mode: z.literal('claimed') }),
         z.object({
             mode: z.literal('slots'),
-            slotIds: z.array(z.string().min(1).max(256)).max(256),
+            slotIds: z.array(SlotIdSchema).max(256),
         }),
     ]);
 
@@ -143,6 +142,7 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
         manifest: z.array(AssetManifestEntrySchema),
         manifestReady: z.boolean().optional(),
         openEditors: z.array(z.string().min(1).max(512)).max(256).optional(),
+        openEditorsRev: z.number().int().nonnegative().optional(),
         peers: z.array(SessionPeerSchema),
         t0: z.number().finite(),
         t1: z.number().finite(),
@@ -150,6 +150,7 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
     }),
     z.object({
         openEditors: z.array(z.string().min(1).max(512)).max(256),
+        openEditorsRev: z.number().int().nonnegative().optional(),
         type: z.literal('openEditors'),
     }),
     z.object({

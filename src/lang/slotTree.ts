@@ -64,6 +64,8 @@ export interface PatchSlotNode {
     readonly name: string | null;
     /** All top-level value binding names declared by this slot (e.g. `['a', 'b']` for `const { a, b } = ...`). */
     readonly declaredNames?: readonly string[];
+    /** Upstream `const`/declaration slot IDs mutated by this slot (directly or via called functions). */
+    readonly mutatedConsts?: readonly string[];
     /** Exact AST or broken span in source UTF-16 offsets. */
     readonly span: SourceSpan;
     /** Span including attached leading `// @collapsed` directives. */
@@ -167,6 +169,7 @@ interface DraftSlot {
     kind: PatchSlotKind;
     name: string | null;
     declaredNames: string[];
+    mutatedConsts: string[];
     span: SourceSpan;
     fullSpan: SourceSpan;
     sourceText: string;
@@ -228,6 +231,20 @@ export function extractTopLevelDeclaredNames(stmt: Statement): string[] {
         return [...seen];
     }
     return [];
+}
+
+function nestedRootVarsIn(span: SourceSpan, scopes: ScopeIndex): string[] {
+    const out: string[] = [];
+    for (const [name, binding] of scopes.root.bindings) {
+        if (binding.kind !== 'var') {
+            continue;
+        }
+        const decls = scopes.declarationsOf(binding);
+        if (decls.some((d) => d.start >= span.start && d.end <= span.end)) {
+            out.push(name);
+        }
+    }
+    return out;
 }
 
 /** Root identifier at the base of a member chain (e.g. `cfg.a.b` -> `cfg`). */
@@ -363,6 +380,24 @@ function analyzeEffects(
                 collectPatternRootIdentifiers(node.left, ids);
                 for (const id of ids) {
                     recordMutationTarget(id);
+                }
+                if (
+                    skipDefiningFunctions &&
+                    node.operator === '=' &&
+                    isFunction(unwrapAssertions(node.right))
+                ) {
+                    const leftId = unwrapAssertions(node.left);
+                    if (isIdentifier(leftId)) {
+                        const resolved = scopes.resolve(leftId);
+                        if (
+                            resolved &&
+                            resolved.scope === scopes.root &&
+                            resolved.kind !== 'track' &&
+                            resolved.kind !== 'inline'
+                        ) {
+                            return false;
+                        }
+                    }
                 }
                 return;
             }
@@ -777,6 +812,7 @@ export function buildPatchDocumentTree(
                 id,
                 initialValidity: 'syntax_error',
                 kind,
+                mutatedConsts: [],
                 name,
                 node: null,
                 sourceText,
@@ -816,6 +852,7 @@ export function buildPatchDocumentTree(
                 id,
                 initialValidity: 'valid',
                 kind,
+                mutatedConsts: [],
                 name,
                 node: stmt,
                 sourceText,
@@ -852,6 +889,7 @@ export function buildPatchDocumentTree(
                 id,
                 initialValidity: 'valid',
                 kind: 'type',
+                mutatedConsts: [],
                 name: typeName,
                 node: stmt,
                 sourceText,
@@ -891,6 +929,7 @@ export function buildPatchDocumentTree(
                 id,
                 initialValidity: 'valid',
                 kind: 'const',
+                mutatedConsts: [],
                 name: constBinding.name,
                 node: stmt,
                 sourceText,
@@ -929,6 +968,7 @@ export function buildPatchDocumentTree(
                 id,
                 initialValidity: 'valid',
                 kind: 'const',
+                mutatedConsts: [],
                 name: declaredNames[0],
                 node: stmt,
                 sourceText,
@@ -959,6 +999,7 @@ export function buildPatchDocumentTree(
                 id,
                 initialValidity: 'valid',
                 kind: isSetting ? 'globalSetting' : 'globalCall',
+                mutatedConsts: [],
                 name: null,
                 node: stmt,
                 sourceText,
@@ -970,22 +1011,25 @@ export function buildPatchDocumentTree(
 
         // General top-level imperative JS/TS statement (`if`, `for`, `while`,
         // assignments, property mutations, user function calls, etc.).
-        // Anchor the ID to its mutated/called/read root binding(s) so inserting
-        // an unrelated statement above never shifts this slot's identity.
+        // Anchor the ID to hoisted `var`s or mutated/called/read root bindings
+        // so inserting an unrelated statement above never shifts this slot's ID.
+        const nestedVars = nestedRootVarsIn(span, scopes);
         const stmtEff = analyzeEffects(stmt, scopes, true);
         const stmtKey =
-            stmtEff.mutated.size > 0
-                ? [...stmtEff.mutated].sort().join(',')
-                : stmtEff.called.size > 0
-                  ? [...stmtEff.called].sort().join(',')
-                  : stmtEff.read.size > 0
-                    ? [...stmtEff.read].sort()[0]
-                    : 'top';
+            nestedVars.length > 0
+                ? [...nestedVars].sort().join(',')
+                : stmtEff.mutated.size > 0
+                  ? [...stmtEff.mutated].sort().join(',')
+                  : stmtEff.called.size > 0
+                    ? [...stmtEff.called].sort().join(',')
+                    : stmtEff.read.size > 0
+                      ? [...stmtEff.read].sort()[0]
+                      : 'top';
         const id = uniqueId(`stmt:${stmtKey}`, usedIds);
         drafts.push({
             broken: null,
             calleeName: null,
-            declaredNames: [],
+            declaredNames: nestedVars,
             deps: {
                 busSends: [],
                 consts: [],
@@ -998,6 +1042,7 @@ export function buildPatchDocumentTree(
             id,
             initialValidity: 'valid',
             kind: 'statement',
+            mutatedConsts: [],
             name: null,
             node: stmt,
             sourceText,
@@ -1025,7 +1070,10 @@ export function buildPatchDocumentTree(
     const trackSlotIdByName = new Map<string, string>();
     const typeSlotIdByName = new Map<string, string>();
     for (const draft of drafts) {
-        if (draft.kind === 'const') {
+        if (
+            draft.kind === 'const' ||
+            (draft.kind === 'statement' && draft.declaredNames.length > 0)
+        ) {
             const names =
                 draft.declaredNames.length > 0
                     ? draft.declaredNames
@@ -1070,9 +1118,39 @@ export function buildPatchDocumentTree(
     }
 
     // Mutation-aware dependency edges:
-    // 1. Collect per-function body effects for top-level functions (`function f() {}`
-    //    or `const f = () => {}`) so calling `f()` propagates its mutations/reads.
+    // 1. Collect per-function body effects for top-level functions (`function f() {}`,
+    //    `const f = () => {}`, or reassigned `let` bindings `f = () => {}`) so
+    //    calling `f()` propagates its mutations/reads.
     const fnEffects = new Map<string, EffectSummary>();
+    const mergeFnEffect = (name: string, next: EffectSummary): void => {
+        const prev = fnEffects.get(name);
+        if (!prev) {
+            fnEffects.set(name, next);
+            return;
+        }
+        for (const m of next.mutated) {
+            prev.mutated.add(m);
+        }
+        for (const c of next.called) {
+            prev.called.add(c);
+        }
+        for (const r of next.read) {
+            prev.read.add(r);
+        }
+        if (next.mutatesParam) {
+            prev.mutatesParam = true;
+        }
+        for (const [calleeName, args] of next.calledWithRootArgs) {
+            let existing = prev.calledWithRootArgs.get(calleeName);
+            if (!existing) {
+                existing = new Set();
+                prev.calledWithRootArgs.set(calleeName, existing);
+            }
+            for (const argName of args) {
+                existing.add(argName);
+            }
+        }
+    };
     const collectFnParams = (
         params: readonly ShorelineNode[] | undefined,
     ): Set<string> => {
@@ -1087,15 +1165,21 @@ export function buildPatchDocumentTree(
         return names;
     };
     for (const draft of drafts) {
-        if (!draft.node || draft.broken || draft.kind !== 'const') {
+        if (
+            !draft.node ||
+            draft.broken ||
+            draft.kind === 'type' ||
+            isTrackSlotKind(draft.kind)
+        ) {
             continue;
         }
         if (
+            draft.kind === 'const' &&
             draft.node.type === 'FunctionDeclaration' &&
             draft.node.id &&
             isIdentifier(draft.node.id)
         ) {
-            fnEffects.set(
+            mergeFnEffect(
                 draft.node.id.name,
                 analyzeEffects(
                     draft.node.body,
@@ -1104,7 +1188,12 @@ export function buildPatchDocumentTree(
                     collectFnParams(draft.node.params),
                 ),
             );
-        } else if (draft.node.type === 'VariableDeclaration') {
+            continue;
+        }
+        if (
+            draft.kind === 'const' &&
+            draft.node.type === 'VariableDeclaration'
+        ) {
             for (const decl of draft.node.declarations) {
                 if (
                     isIdentifier(decl.id) &&
@@ -1116,7 +1205,7 @@ export function buildPatchDocumentTree(
                         params?: ShorelineNode[];
                     };
                     if (fnNode.body) {
-                        fnEffects.set(
+                        mergeFnEffect(
                             decl.id.name,
                             analyzeEffects(
                                 fnNode.body,
@@ -1129,6 +1218,42 @@ export function buildPatchDocumentTree(
                 }
             }
         }
+        // Also capture reassigned root `let`/`var` function bindings (`f = () => ...`).
+        walkAst(draft.node, (node) => {
+            if (
+                node.type === 'AssignmentExpression' &&
+                node.operator === '=' &&
+                isFunction(unwrapAssertions(node.right))
+            ) {
+                const leftId = unwrapAssertions(node.left);
+                if (isIdentifier(leftId)) {
+                    const resolved = scopes.resolve(leftId);
+                    if (
+                        resolved &&
+                        resolved.scope === scopes.root &&
+                        resolved.kind !== 'track' &&
+                        resolved.kind !== 'inline' &&
+                        constSlotIdByName.has(resolved.name)
+                    ) {
+                        const fnNode = unwrapAssertions(node.right) as {
+                            body?: ShorelineNode;
+                            params?: ShorelineNode[];
+                        };
+                        if (fnNode.body) {
+                            mergeFnEffect(
+                                resolved.name,
+                                analyzeEffects(
+                                    fnNode.body,
+                                    scopes,
+                                    false,
+                                    collectFnParams(fnNode.params),
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+        });
     }
 
     // Propagate function-body reads & mutations transitively across root calls.
@@ -1226,12 +1351,24 @@ export function buildPatchDocumentTree(
         }
 
         // Only record mutations for non-track top-level statements & declarations
-        // (excluding bindings declared by this slot itself).
+        // (excluding bindings owned by this slot itself).
         if (!isTrackStatement(draft.node)) {
-            const ownNames = new Set(draft.declaredNames);
-            for (const mutatedName of effectiveMutations) {
-                if (ownNames.has(mutatedName)) {
+            const mutatedTargets = new Set<string>(effectiveMutations);
+            if (draft.kind === 'statement') {
+                for (const declName of draft.declaredNames) {
+                    if (constSlotIdByName.get(declName) !== draft.id) {
+                        mutatedTargets.add(declName);
+                    }
+                }
+            }
+            const mutatedConstIds = new Set<string>();
+            for (const mutatedName of mutatedTargets) {
+                const ownerSlotId = constSlotIdByName.get(mutatedName);
+                if (ownerSlotId === draft.id) {
                     continue;
+                }
+                if (ownerSlotId) {
+                    mutatedConstIds.add(ownerSlotId);
                 }
                 let list = mutatorsByBinding.get(mutatedName);
                 if (!list) {
@@ -1241,6 +1378,9 @@ export function buildPatchDocumentTree(
                 if (!list.includes(draft.id)) {
                     list.push(draft.id);
                 }
+            }
+            if (mutatedConstIds.size > 0) {
+                draft.mutatedConsts = [...mutatedConstIds];
             }
         }
     }
@@ -1305,6 +1445,9 @@ export function buildPatchDocumentTree(
             calleeName: draft.calleeName,
             ...(draft.declaredNames.length > 0
                 ? { declaredNames: draft.declaredNames }
+                : {}),
+            ...(draft.mutatedConsts.length > 0
+                ? { mutatedConsts: draft.mutatedConsts }
                 : {}),
             deps: draft.deps,
             diagnostics: draft.diagnostics,

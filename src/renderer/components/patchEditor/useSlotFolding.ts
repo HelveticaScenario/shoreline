@@ -210,7 +210,6 @@ export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
                 const model = editor.getModel();
                 const prev = model ? foldedByModelRef.current.get(model) : null;
                 if (model && prev && prev.size > 0) {
-                    foldedByModelRef.current.delete(model);
                     editor.trigger('slotFolding', 'editor.unfold', {
                         direction: 'down',
                         levels: 1,
@@ -218,6 +217,7 @@ export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
                     });
                 }
             }
+            foldedByModelRef.current = new WeakMap();
             return;
         }
         const decorations = editor.createDecorationsCollection([]);

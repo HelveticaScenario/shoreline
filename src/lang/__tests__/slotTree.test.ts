@@ -236,4 +236,52 @@ describe('lowerSlotsForRuntime', () => {
             'const:shifted',
         );
     });
+
+    it('registers hoisted nested root vars, tracks reassigned let fnEffects, and wraps nestedVars + enum/namespace safely', () => {
+        const src = [
+            'const cfg = { cutoff: 800 }',
+            'let bump: () => void',
+            'bump = () => { cfg.cutoff = 1200 }',
+            'bump()',
+            'if (true) { var leadNote = "c4"; var lfo = $sine(0.5) }',
+            'enum Gain { Lo = 1, Hi = 2 }',
+            'namespace N { export const mul = 0.5 }',
+            'keys: $saw("c3").lpf(cfg.cutoff).amp(Gain.Lo * N.mul)',
+            'lead: $saw(leadNote).lpf(lfo)',
+            'solo: $sine("e4")',
+        ].join('\n');
+
+        const tree = treeOf(src);
+        expect(tree.validation.diagnostics).toEqual([]);
+
+        // Hoisted `var` inside top-level `if` registers declaredNames + hardDeps
+        const ifSlot = tree.byId.get('stmt:leadNote,lfo');
+        expect(ifSlot?.kind).toBe('statement');
+        expect(ifSlot?.declaredNames).toEqual(['leadNote', 'lfo']);
+        expect(tree.byId.get('track:lead')?.deps.consts).toContain(
+            'stmt:leadNote,lfo',
+        );
+
+        // Reassigned `let bump = () => { cfg.cutoff = 1200 }` propagates mutation through `bump()`
+        const callBumpSlot = tree.byId.get('stmt:bump#1');
+        expect(callBumpSlot?.mutatedConsts).toContain('const:cfg');
+        expect(tree.byId.get('track:keys')?.deps.consts).toEqual(
+            expect.arrayContaining([
+                'const:cfg',
+                'stmt:bump#1',
+                'const:Gain',
+                'const:N',
+            ]),
+        );
+        expect(tree.byId.get('track:solo')?.deps.consts).toEqual([]);
+
+        // Lowered runtime wraps nestedVars with `__sl_in(slot.id, ...)` and wraps enum/namespace in `__sl_slot`
+        const lowered = lowerSlotsForRuntime(tree);
+        expect(lowered.code).toContain(
+            '__sl_slot("stmt:leadNote,lfo", "statement"',
+        );
+        expect(lowered.code).toContain('__sl_in("stmt:leadNote,lfo"');
+        expect(lowered.code).toContain('__sl_slot("const:Gain", "const"');
+        expect(lowered.code).toContain('__sl_slot("const:N", "const"');
+    });
 });

@@ -9,7 +9,6 @@ import {
     buildRunTable,
     isTrackSlotKind,
     LineIndex,
-    lowerShoreline,
     lowerSlotsForRuntime,
     parseShoreline,
     unrunnableForms,
@@ -24,6 +23,7 @@ import {
     type DSLExecutionOptions,
     type DSLExecutionResult,
 } from './executor';
+import { ARGUMENT_SPANS_KEY } from './factories';
 import {
     assembleCommittedSource,
     type CommittedSlot,
@@ -306,11 +306,297 @@ function slotIdForModuleId(
     return null;
 }
 
+interface SourceToken {
+    start: number;
+    end: number;
+    text: string;
+    literal: boolean;
+}
+
+const MAX_TOKEN_LCS_CELLS = 250_000;
+
+function tokenizeSlotSource(source: string): SourceToken[] {
+    const tokens: SourceToken[] = [];
+    const len = source.length;
+    let i = 0;
+
+    while (i < len) {
+        const ch = source[i];
+        if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+            i += 1;
+            continue;
+        }
+        if (ch === '/' && source[i + 1] === '/') {
+            const nl = source.indexOf('\n', i + 2);
+            i = nl === -1 ? len : nl + 1;
+            continue;
+        }
+        if (ch === '/' && source[i + 1] === '*') {
+            const close = source.indexOf('*/', i + 2);
+            i = close === -1 ? len : close + 2;
+            continue;
+        }
+        if (ch === "'" || ch === '"') {
+            const start = i;
+            const quote = ch;
+            i += 1;
+            while (i < len) {
+                const c = source[i];
+                if (c === '\\') {
+                    i += 2;
+                    continue;
+                }
+                if (c === quote) {
+                    i += 1;
+                    break;
+                }
+                if (c === '\n') {
+                    break;
+                }
+                i += 1;
+            }
+            tokens.push({
+                end: i,
+                literal: true,
+                start,
+                text: source.slice(start, i),
+            });
+            continue;
+        }
+        if (ch === '`') {
+            const start = i;
+            i += 1;
+            let braceDepth = 0;
+            while (i < len) {
+                const c = source[i];
+                if (c === '\\') {
+                    i += 2;
+                    continue;
+                }
+                if (c === '$' && source[i + 1] === '{') {
+                    braceDepth += 1;
+                    i += 2;
+                    continue;
+                }
+                if (braceDepth > 0) {
+                    if (c === '{') {
+                        braceDepth += 1;
+                    } else if (c === '}') {
+                        braceDepth -= 1;
+                    }
+                    i += 1;
+                    continue;
+                }
+                if (c === '`') {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            tokens.push({
+                end: i,
+                literal: true,
+                start,
+                text: source.slice(start, i),
+            });
+            continue;
+        }
+        if (/[A-Za-z_$]/.test(ch)) {
+            const start = i;
+            i += 1;
+            while (i < len && /[\w$]/.test(source[i])) {
+                i += 1;
+            }
+            tokens.push({
+                end: i,
+                literal: false,
+                start,
+                text: source.slice(start, i),
+            });
+            continue;
+        }
+        if (/\d/.test(ch)) {
+            const start = i;
+            i += 1;
+            while (i < len && /\d/.test(source[i])) {
+                i += 1;
+            }
+            if (source[i] === '.' && /\d/.test(source[i + 1] ?? '')) {
+                i += 1;
+                while (i < len && /\d/.test(source[i])) {
+                    i += 1;
+                }
+            }
+            tokens.push({
+                end: i,
+                literal: false,
+                start,
+                text: source.slice(start, i),
+            });
+            continue;
+        }
+        tokens.push({ end: i + 1, literal: false, start: i, text: ch });
+        i += 1;
+    }
+    return tokens;
+}
+
+interface LocalOffsetMapper {
+    readonly mapPoint: (localOffset: number) => number | null;
+    readonly mapSpanEnd: (localOffset: number) => number | null;
+}
+
+/**
+ * Aligns unchanged tokens between a committed slot slice and a valid live slot
+ * slice (e.g. a partially-spliced multiplayer track) so inline UI anchors and
+ * unchanged pattern spans survive uncommitted edits elsewhere in the same slot.
+ */
+function buildAlignedLocalOffsetMapper(
+    committedText: string,
+    liveText: string,
+): LocalOffsetMapper {
+    const cToks = tokenizeSlotSource(committedText);
+    const lToks = tokenizeSlotSource(liveText);
+
+    let prefix = 0;
+    const minLen = Math.min(cToks.length, lToks.length);
+    while (prefix < minLen && cToks[prefix].text === lToks[prefix].text) {
+        prefix += 1;
+    }
+
+    let cEnd = cToks.length;
+    let lEnd = lToks.length;
+    while (
+        cEnd > prefix &&
+        lEnd > prefix &&
+        cToks[cEnd - 1].text === lToks[lEnd - 1].text
+    ) {
+        cEnd -= 1;
+        lEnd -= 1;
+    }
+
+    const matches: Array<{ ci: number; li: number }> = [];
+    for (let k = 0; k < prefix; k++) {
+        matches.push({ ci: k, li: k });
+    }
+
+    const midC = cEnd - prefix;
+    const midL = lEnd - prefix;
+    if (midC > 0 && midL > 0 && midC * midL <= MAX_TOKEN_LCS_CELLS) {
+        const dp: Int32Array[] = Array.from(
+            { length: midC + 1 },
+            () => new Int32Array(midL + 1),
+        );
+        for (let i = midC - 1; i >= 0; i--) {
+            const cText = cToks[prefix + i].text;
+            const row = dp[i];
+            const nextRow = dp[i + 1];
+            for (let j = midL - 1; j >= 0; j--) {
+                if (cText === lToks[prefix + j].text) {
+                    row[j] = nextRow[j + 1] + 1;
+                } else {
+                    row[j] = nextRow[j] >= row[j + 1] ? nextRow[j] : row[j + 1];
+                }
+            }
+        }
+        let i = 0;
+        let j = 0;
+        while (i < midC && j < midL) {
+            if (cToks[prefix + i].text === lToks[prefix + j].text) {
+                matches.push({ ci: prefix + i, li: prefix + j });
+                i += 1;
+                j += 1;
+            } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+                i += 1;
+            } else {
+                j += 1;
+            }
+        }
+    }
+
+    const suffixLen = cToks.length - cEnd;
+    for (let k = 0; k < suffixLen; k++) {
+        matches.push({ ci: cEnd + k, li: lEnd + k });
+    }
+
+    const exactSpans = matches.map(({ ci, li }) => ({
+        cEnd: cToks[ci].end,
+        cStart: cToks[ci].start,
+        lStart: lToks[li].start,
+    }));
+
+    // Unambiguous 1-to-1 non-literal token swaps (e.g. `kick` -> `_kick` mute
+    // prefix or `kick$2` routing) preserve call/VU anchor starts without
+    // mis-mapping offsets inside changed pattern/string literals.
+    const pointMaps = new Map<number, number>();
+    const bounds = [
+        { ci: -1, li: -1 },
+        ...matches,
+        { ci: cToks.length, li: lToks.length },
+    ];
+    for (let b = 0; b < bounds.length - 1; b++) {
+        const cGapStart = bounds[b].ci + 1;
+        const cGapEnd = bounds[b + 1].ci;
+        const lGapStart = bounds[b].li + 1;
+        const lGapEnd = bounds[b + 1].li;
+        if (cGapEnd - cGapStart === 1 && lGapEnd - lGapStart === 1) {
+            const cTok = cToks[cGapStart];
+            const lTok = lToks[lGapStart];
+            if (!cTok.literal && !lTok.literal) {
+                pointMaps.set(cTok.start, lTok.start);
+            }
+        }
+    }
+
+    return {
+        mapPoint(localOffset: number): number | null {
+            let lo = 0;
+            let hi = exactSpans.length - 1;
+            while (lo <= hi) {
+                const mid = (lo + hi) >> 1;
+                const seg = exactSpans[mid];
+                if (localOffset < seg.cStart) {
+                    hi = mid - 1;
+                } else if (localOffset >= seg.cEnd) {
+                    lo = mid + 1;
+                } else {
+                    return seg.lStart + (localOffset - seg.cStart);
+                }
+            }
+            return pointMaps.get(localOffset) ?? null;
+        },
+        mapSpanEnd(localOffset: number): number | null {
+            let lo = 0;
+            let hi = exactSpans.length - 1;
+            while (lo <= hi) {
+                const mid = (lo + hi) >> 1;
+                const seg = exactSpans[mid];
+                if (localOffset <= seg.cStart) {
+                    hi = mid - 1;
+                } else if (localOffset > seg.cEnd) {
+                    lo = mid + 1;
+                } else {
+                    return seg.lStart + (localOffset - seg.cStart);
+                }
+            }
+            return null;
+        },
+    };
+}
+
+interface OffsetMapper {
+    readonly mapOffset: (offset: number) => number | null;
+    readonly mapSpan: (
+        start: number,
+        end: number,
+    ) => { start: number; end: number } | null;
+}
+
 function buildOffsetMapper(
     orderedCommitted: readonly CommittedSlot[],
     tree: PatchDocumentTree,
     sourceRanges?: readonly AssembledSlotRange[],
-): (offset: number) => number | null {
+): OffsetMapper {
     const sourceRangeById = sourceRanges
         ? new Map(sourceRanges.map((r) => [r.id, r]))
         : null;
@@ -319,6 +605,10 @@ function buildOffsetMapper(
         assembledEnd: number;
         delta: number;
         synced: boolean;
+        liveStart: number;
+        committedText: string;
+        liveText: string | null;
+        localMapper?: LocalOffsetMapper;
     }[] = [];
     let cursor = 0;
     for (let i = 0; i < orderedCommitted.length; i++) {
@@ -334,21 +624,79 @@ function buildOffsetMapper(
         cursor += snap.sourceText.length;
         const live = tree.byId.get(snap.id);
         const synced = Boolean(live && live.sourceText === snap.sourceText);
+        const alignable = Boolean(!synced && live && live.validity === 'valid');
         ranges.push({
             assembledEnd,
             assembledStart,
+            committedText: snap.sourceText,
             delta: synced && live ? live.span.start - assembledStart : 0,
+            liveStart: live ? live.span.start : 0,
+            liveText: alignable && live ? live.sourceText : null,
             synced,
         });
     }
-    return (offset: number): number | null => {
+    const ensureLocalMapper = (
+        r: (typeof ranges)[number],
+    ): LocalOffsetMapper | null => {
+        if (r.liveText === null) {
+            return null;
+        }
+        r.localMapper ??= buildAlignedLocalOffsetMapper(
+            r.committedText,
+            r.liveText,
+        );
+        return r.localMapper;
+    };
+    const mapOffset = (offset: number): number | null => {
         for (const r of ranges) {
             if (offset >= r.assembledStart && offset <= r.assembledEnd) {
-                return r.synced ? offset + r.delta : null;
+                if (r.synced) {
+                    return offset + r.delta;
+                }
+                const local = ensureLocalMapper(r);
+                if (!local) {
+                    return null;
+                }
+                const mappedLocal = local.mapPoint(offset - r.assembledStart);
+                return mappedLocal !== null ? r.liveStart + mappedLocal : null;
             }
         }
         return null;
     };
+    const mapSpan = (
+        start: number,
+        end: number,
+    ): { start: number; end: number } | null => {
+        for (const r of ranges) {
+            if (start >= r.assembledStart && end <= r.assembledEnd) {
+                if (r.synced) {
+                    return { end: end + r.delta, start: start + r.delta };
+                }
+                const local = ensureLocalMapper(r);
+                if (!local) {
+                    return null;
+                }
+                const mappedStart = local.mapPoint(start - r.assembledStart);
+                const mappedEnd =
+                    end === start
+                        ? mappedStart
+                        : local.mapSpanEnd(end - r.assembledStart);
+                if (
+                    mappedStart === null ||
+                    mappedEnd === null ||
+                    mappedEnd < mappedStart
+                ) {
+                    return null;
+                }
+                return {
+                    end: r.liveStart + mappedEnd,
+                    start: r.liveStart + mappedStart,
+                };
+            }
+        }
+        return null;
+    };
+    return { mapOffset, mapSpan };
 }
 
 /**
@@ -364,7 +712,7 @@ function remapPartialLocations(
         sourceText: string;
     },
 ): void {
-    const mapOffset = buildOffsetMapper(
+    const { mapOffset, mapSpan } = buildOffsetMapper(
         orderedCommitted,
         tree,
         sourceOverride?.ranges,
@@ -418,10 +766,9 @@ function remapPartialLocations(
         execution.interpolationResolutions,
     )) {
         const [startStr, endStr] = spanKey.split(':');
-        const mappedStart = mapOffset(Number(startStr));
-        const mappedEnd = mapOffset(Number(endStr));
-        if (mappedStart !== null && mappedEnd !== null) {
-            nextInterpolations[`${mappedStart}:${mappedEnd}`] = parts;
+        const mapped = mapSpan(Number(startStr), Number(endStr));
+        if (mapped !== null) {
+            nextInterpolations[`${mapped.start}:${mapped.end}`] = parts;
         }
     }
     execution.interpolationResolutions = nextInterpolations;
@@ -477,6 +824,41 @@ function remapPartialLocations(
         const mapped = mapOffset(rec.callAnchor);
         return mapped !== null ? [{ ...rec, callAnchor: mapped }] : [];
     });
+
+    for (const mod of execution.patch.modules) {
+        const params = mod.params as Record<string, unknown> | undefined;
+        if (!params || !(ARGUMENT_SPANS_KEY in params)) {
+            continue;
+        }
+        const rawSpans = params[ARGUMENT_SPANS_KEY];
+        if (!rawSpans || typeof rawSpans !== 'object') {
+            continue;
+        }
+        const nextSpans: Record<string, { start: number; end: number }> = {};
+        let count = 0;
+        for (const [key, value] of Object.entries(
+            rawSpans as Record<string, unknown>,
+        )) {
+            if (
+                value &&
+                typeof value === 'object' &&
+                typeof (value as { start?: unknown }).start === 'number' &&
+                typeof (value as { end?: unknown }).end === 'number'
+            ) {
+                const span = value as { start: number; end: number };
+                const mapped = mapSpan(span.start, span.end);
+                if (mapped !== null) {
+                    nextSpans[key] = mapped;
+                    count += 1;
+                }
+            }
+        }
+        if (count > 0) {
+            params[ARGUMENT_SPANS_KEY] = nextSpans;
+        } else {
+            delete params[ARGUMENT_SPANS_KEY];
+        }
+    }
 }
 
 function attributeValidationErrors(
@@ -760,13 +1142,17 @@ export async function executeSl2Subprograms(
             cache: false,
             recover: true,
         });
-        const committedTree = isScopedRun
-            ? buildPatchDocumentTree(committedParsed)
-            : null;
-        const committedLowered = committedTree
-            ? lowerSlotsForRuntime(committedTree)
-            : lowerShoreline(committedParsed, 'runtime');
+        const committedTree = buildPatchDocumentTree(committedParsed);
+        const committedLowered = lowerSlotsForRuntime(committedTree);
         const committedRunTable = buildRunTable(committedParsed, schemas);
+        const assembledRanges = buildAssembledSlotRanges(plan.orderedCommitted);
+        const committedToOriginalId = new Map<string, string>();
+        for (const cs of committedTree.slots) {
+            const origId = slotIdAtOffset(assembledRanges, cs.span.start);
+            if (origId) {
+                committedToOriginalId.set(cs.id, origId);
+            }
+        }
         const emitted = await transpiler.transpile(committedLowered.code);
         if (emitted.status === 'unavailable') {
             return emitted;
@@ -797,30 +1183,24 @@ export async function executeSl2Subprograms(
         const step2Errors = new Map<string, string>();
         let execution: DSLExecutionResult;
         try {
-            execution = executePatchScript(
-                compiledCommitted,
-                schemas,
-                committedTree
-                    ? {
-                          ...options,
-                          skipFinalize: () => step2Failed.size > 0,
-                          slotRunner: (slotId, _kind, hardDeps, fn) => {
-                              if (
-                                  hardDeps.some((dep) => step2Failed.has(dep))
-                              ) {
-                                  step2Failed.add(slotId);
-                                  return;
-                              }
-                              try {
-                                  fn();
-                              } catch (err) {
-                                  step2Failed.add(slotId);
-                                  step2Errors.set(slotId, formatSlotError(err));
-                              }
-                          },
-                      }
-                    : options,
-            );
+            execution = executePatchScript(compiledCommitted, schemas, {
+                ...options,
+                skipFinalize: () => step2Failed.size > 0,
+                slotRunner: (slotId, _kind, hardDeps, fn) => {
+                    if (hardDeps.some((dep) => step2Failed.has(dep))) {
+                        step2Failed.add(slotId);
+                        return;
+                    }
+                    try {
+                        fn();
+                    } catch (err) {
+                        step2Failed.add(slotId);
+                        const origId =
+                            committedToOriginalId.get(slotId) ?? slotId;
+                        step2Errors.set(origId, formatSlotError(err));
+                    }
+                },
+            });
         } catch (err) {
             // If a newly added/updated slot caused a post-script assembly error
             // (e.g. bus feedback or unresolved track tap), refuse safely.

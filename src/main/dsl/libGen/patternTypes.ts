@@ -3,35 +3,9 @@ import { GLIDE_CURVES, GLIDE_MODES, literalUnion } from '../glideCurves';
 import { DEFAULT_KIT } from '../miniNotation/kit';
 import { declared, documented, extending, page, type LibText } from './libText';
 
-const SL2_PATTERN_EXTRA_METHODS = `  /**
-   * Groove shift of note starts, in cycles, e.g. from \`$groove\`; \`0\` plays
-   * straight. Kept through later pattern methods; a later \`.groove\` replaces it.
-   */
-  groove(groove: LaneSum<Signal>): Pattern;
-  /**
-   * Velocity held from each note start onto the \`_velocity\` output. Kept
-   * through later pattern methods; a later \`.velocity\` replaces it.
-   */
-  velocity(velocity: LaneSum<Signal>): Pattern;
-  /**
-   * Number of polyphonic voices for this pattern (1–64); worked out from the
-   * pattern when unset. Kept through later pattern methods; a later \`.lanes\`
-   * replaces it.
-   */
-  lanes(lanes: number): Pattern;`;
-
-const SL2_KIT_EXTRA_METHODS = `  /** {@link Pattern.groove}, keeping the kit. */
-  groove(groove: LaneSum<Signal>): KitPattern<K>;
-  /** {@link Pattern.velocity}, keeping the kit. */
-  velocity(velocity: LaneSum<Signal>): KitPattern<K>;`;
-
 /** Patterns and what their methods take. */
 export function patternTypeDeclarations(): readonly LibText[] {
     return [
-        declared(
-            'DropFirst',
-            `type DropFirst<T extends unknown[]> = T extends [unknown, ...infer R] ? R : never;`,
-        ),
         extending(
             'CycleOutputs',
             declared(
@@ -50,10 +24,14 @@ type PatternModule = { [K in keyof CycleOutputs]: CycleOutputs[K] };`,
                 'Pattern',
                 `/**
  * A mini-notation pattern, as \`$\`, \`$arrange\` and the pattern
- * methods return it. A pattern is the sequencer that
- * plays it: use it wherever a module goes, read its outputs (\`_gate\`,
- * \`_trig\`) and chain any collection method. Every such use of one pattern
- * shares one sequencer. \`.fast\`, \`.slow\`, \`.struct\`, \`.beat\`, \`.glide\`, \`.scale\`, \`.trans\`, \`.playhead\`, \`.ribbon\`, \`.groove\`, \`.velocity\`, \`.lanes\` and \`.kit\` each give a new pattern; \`$cycle(pattern, …)\` and \`.cycle(…)\` play it through a sequencer of its own with other settings.
+ * methods return it. A pattern is a pure blueprint: use it wherever a module
+ * goes, read its outputs (\`_gate\`, \`_trig\`, \`_velocity\`) and chain any
+ * collection method. Reads of one pattern within the same track or binding
+ * share one sequencer, while separate tracks each play their own.
+ * \`.fast\`, \`.slow\`, \`.struct\`, \`.beat\`, \`.glide\`, \`.scale\`, \`.trans\`,
+ * \`.playhead\`, \`.ribbon\`, \`.groove\`, \`.velocity\`, \`.lanes\` and \`.kit\` each
+ * give a new pattern; \`$cycle(pattern, …)\` and \`.cycle(…)\` play it through
+ * an explicit sequencer of its own with other settings.
  */
 interface Pattern extends PatternModule {
   /**
@@ -223,7 +201,22 @@ interface Pattern extends PatternModule {
    * \`\`\`
    */
   ribbon(offset: number, length: number): Pattern;
-${SL2_PATTERN_EXTRA_METHODS}
+  /**
+   * Groove shift of note starts, in cycles, e.g. from \`$groove\`; \`0\` plays
+   * straight. Kept through later pattern methods; a later \`.groove\` replaces it.
+   */
+  groove(groove: LaneSum<Signal>): Pattern;
+  /**
+   * Velocity held from each note start onto the \`_velocity\` output. Kept
+   * through later pattern methods; a later \`.velocity\` replaces it.
+   */
+  velocity(velocity: LaneSum<Signal>): Pattern;
+  /**
+   * Number of polyphonic voices for this pattern (1–64); worked out from the
+   * pattern when unset. Kept through later pattern methods; a later \`.lanes\`
+   * replaces it.
+   */
+  lanes(lanes: number): Pattern;
   /**
    * Play this pattern's words as hits of a kit: each symbol has a lane of
    * its own, in order, read by name through \`.k\` (\`drums.k.sd\`) or
@@ -244,15 +237,14 @@ ${SL2_PATTERN_EXTRA_METHODS}
                     'Pattern.cycle',
                     page('module', '$cycle'),
                     `  /**
-   * Shorthand for \`$cycle(pattern, ...rest)\`: plays this pattern through
-   * a \`$cycle\` of its own, with the arguments \`$cycle\` takes after its
-   * \`pattern\`.
+   * Shorthand for \`$cycle(pattern, config)\`: plays this pattern through
+   * a \`$cycle\` of its own, with \`$cycle\` settings.
    *
    * \`\`\`js
    * melody: $\`c4 e4 g4\`.cycle({ ribbon: [0, 2] }).saw()
    * \`\`\`
    */
-  cycle(...rest: DropFirst<Parameters<typeof $cycle>>): ReturnType<typeof $cycle>;`,
+  cycle(config?: CycleConfig): CycleOutputs;`,
                 ),
                 `  /**
    * This pattern's sequencer followed by \`other\`'s, as one
@@ -306,10 +298,17 @@ interface KitPattern<K extends string> extends PatternModule {
   playhead(playhead: LaneSum<Signal>): KitPattern<K>;
   /** {@link Pattern.ribbon}, keeping the kit. */
   ribbon(offset: number, length: number): KitPattern<K>;
-${SL2_KIT_EXTRA_METHODS}
-  /** {@link Pattern.cycle}: this kit through a \`$cycle\` of its own. */
-  cycle(...rest: DropFirst<Parameters<typeof $cycle>>): KitOutputs<K>;
-  /** {@link Pattern.concat}. */
+  /** {@link Pattern.groove}, keeping the kit. */
+  groove(groove: LaneSum<Signal>): KitPattern<K>;
+  /** {@link Pattern.velocity}, keeping the kit. */
+  velocity(velocity: LaneSum<Signal>): KitPattern<K>;`,
+                documented(
+                    'KitPattern.cycle',
+                    page('module', '$cycle'),
+                    `  /** {@link Pattern.cycle}: this kit through a \`$cycle\` of its own. */
+  cycle(config?: KitCycleConfig): KitOutputs<K>;`,
+                ),
+                `  /** {@link Pattern.concat}. */
   concat(other: Pattern | CycleOutputs): CycleOutputs;
 }`,
             ),

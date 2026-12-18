@@ -68,10 +68,16 @@ describe('.sl2 sub-program partial execution & SlotRegistry', () => {
         const leadSine = second.execution.patch.modules.find(
             (m) => m.id === 'lead/$sine-1',
         );
-        expect(bassSaw?.params).toEqual(
-            first.execution.patch.modules.find((m) => m.id === 'bass/$saw-1')
-                ?.params,
+        expect((bassSaw?.params as { freq?: unknown })?.freq).toEqual(
+            (
+                first.execution.patch.modules.find(
+                    (m) => m.id === 'bass/$saw-1',
+                )?.params as { freq?: unknown }
+            )?.freq,
         );
+        expect(
+            (bassSaw?.params as Record<string, unknown>)?.__argument_spans,
+        ).toBeUndefined();
         expect(leadSine?.params).not.toEqual(
             first.execution.patch.modules.find((m) => m.id === 'lead/$sine-1')
                 ?.params,
@@ -660,5 +666,284 @@ describe('.sl2 sub-program partial execution & SlotRegistry', () => {
             (s) => s.key === 'bass',
         );
         expect(bassStrip?.gainModuleId).toBeUndefined();
+    });
+
+    it('remaps __argument_spans on partial runs and keeps inline UI aligned on valid partially-spliced slots (H14)', async () => {
+        const registry = new SlotRegistry();
+
+        const v1 = [
+            'bass: $saw("c2").lpf(800)',
+            'lead: $saw($`c4 e4 g4`)',
+        ].join('\n');
+        const init = await runSubprograms(v1, registry);
+        expect(init.status).toBe('ok');
+
+        // Partial run: `bass` is broken and shorter in editorSource than committed,
+        // shifting `lead`'s pattern offsets; `__argument_spans` must remap to live offsets.
+        const v2 = ['bass: $saw("c2").', 'lead: $saw($`c4 e4 b4`)'].join('\n');
+        const partial = await runSubprograms(v2, registry);
+        expect(partial.status).toBe('ok');
+        if (partial.status !== 'ok') return;
+
+        const cycleMod = partial.execution.patch.modules.find(
+            (m) => m.id.startsWith('lead/') && m.moduleType === '$cycle',
+        );
+        const spans = (
+            cycleMod?.params as {
+                __argument_spans?: Record<
+                    string,
+                    { start: number; end: number }
+                >;
+            }
+        )?.__argument_spans;
+        expect(spans).toBeDefined();
+        const firstSpan = Object.values(spans!)[0];
+        expect(v2.slice(firstSpan.start, firstSpan.end)).toContain('c4 e4 b4');
+
+        // Partially-spliced valid slot via `editorSource` (Peer A applied pattern,
+        // Peer B has uncommitted `tone` + mute `_kick` on the same track):
+        // VU meter, slider, scope, and unchanged pattern spans all survive aligned!
+        const committedSnap =
+            'kick: $tr808.kick($`x ~ x x`, { tone: 0.5, decay: 0.4 }).lpf($slider("cutoff", 1200, 100, 5000)).scope()';
+        const editorLive =
+            '_kick: $tr808.kick($`x ~ x x`, { tone: 0.85, decay: 0.4 }).lpf($slider("cutoff", 1200, 100, 5000)).scope()';
+        const peerReg = new SlotRegistry();
+        const splicedRes = await executeSl2Subprograms(
+            committedSnap,
+            schemas,
+            peerReg,
+            testTranspiler,
+            {
+                editorSource: editorLive,
+                sampleRate: 48_000,
+                validatePatch: validatePatchGraph,
+            },
+        );
+        expect(splicedRes.status).toBe('ok');
+        if (splicedRes.status !== 'ok') return;
+
+        const vu = splicedRes.execution.patch.vuMeters.find(
+            (m) => m.key === 'kick',
+        ) as { sourceLocation?: { offset: number; line: number } } | undefined;
+        expect(vu?.sourceLocation?.offset).toBe(0);
+
+        const slider = splicedRes.execution.sliders.find(
+            (s) => s.label === 'cutoff',
+        );
+        expect(slider?.sourceLocation?.offset).toBe(
+            editorLive.indexOf('$slider'),
+        );
+
+        const scope = splicedRes.execution.patch.scopes[0] as
+            { sourceLocation?: { offset: number } } | undefined;
+        expect(scope?.sourceLocation?.offset).toBeDefined();
+
+        const kickCycle = splicedRes.execution.patch.modules.find(
+            (m) => m.id.startsWith('kick/') && m.moduleType === '$cycle',
+        );
+        const kickSpans = (
+            kickCycle?.params as {
+                __argument_spans?: Record<
+                    string,
+                    { start: number; end: number }
+                >;
+            }
+        )?.__argument_spans;
+        expect(kickSpans).toBeDefined();
+        const kickSpan = Object.values(kickSpans!)[0];
+        expect(editorLive.slice(kickSpan.start, kickSpan.end)).toContain(
+            'x ~ x x',
+        );
+
+        // When the pattern literal itself is uncommitted in `editorSource`, its
+        // stale `__argument_spans` are dropped while slider/VU/scope stay visible.
+        const editorChangedPat =
+            'kick: $tr808.kick($`x x x x`, { tone: 0.5, decay: 0.4 }).lpf($slider("cutoff", 1200, 100, 5000)).scope()';
+        const patDiffRes = await executeSl2Subprograms(
+            committedSnap,
+            schemas,
+            new SlotRegistry(),
+            testTranspiler,
+            {
+                editorSource: editorChangedPat,
+                sampleRate: 48_000,
+                validatePatch: validatePatchGraph,
+            },
+        );
+        expect(patDiffRes.status).toBe('ok');
+        if (patDiffRes.status !== 'ok') return;
+        const patCycle = patDiffRes.execution.patch.modules.find(
+            (m) => m.id.startsWith('kick/') && m.moduleType === '$cycle',
+        );
+        expect(
+            (patCycle?.params as Record<string, unknown>)?.__argument_spans,
+        ).toBeUndefined();
+        expect(patDiffRes.execution.sliders[0]?.sourceLocation?.offset).toBe(
+            editorChangedPat.indexOf('$slider'),
+        );
+    });
+
+    it('isolates runtime errors surfacing only in Step 2 instead of refusing the entire patch (M5)', async () => {
+        const registry = new SlotRegistry();
+        const v1 = [
+            'const state = { ran: false }',
+            'a: (() => { state.ran = true; return $saw("c2"); })()',
+            'b: $sine("e4")',
+            'c: $saw("g3")',
+        ].join('\n');
+        const init = await runSubprograms(v1, registry);
+        expect(init.status).toBe('ok');
+
+        // `a` has a syntax error, so Step 1 skips `a` (`state.ran` stays false)
+        // and `b` succeeds in Step 1. In Step 2, retained `a` sets `state.ran = true`
+        // so `b` throws ONLY in Step 2; Step 2 must isolate `b` so `c` updates!
+        const v2 = [
+            'const state = { ran: false }',
+            'a: $saw("c2").',
+            'b: (() => { if (state.ran) throw new Error("step2-only"); return $sine("g4"); })()',
+            'c: $saw("a3")',
+        ].join('\n');
+        const res = await runSubprograms(v2, registry);
+        expect(res.status).toBe('ok');
+        if (res.status !== 'ok') return;
+        expect(res.partial).toBe(true);
+        expect(res.diff.updatedSlots).toContain('track:c');
+        expect(res.diff.staleSlots).toContain('track:b');
+        expect(res.diff.staleSlots).toContain('track:a');
+        expect(validatePatchGraph(res.execution.patch)).toEqual([]);
+    });
+
+    it('attributes hoisted nested var modules, isolates enum/namespace errors, and tracks reassigned let fnEffects (H16 + L3)', async () => {
+        const registry = new SlotRegistry();
+        const v1 = [
+            'const cfg = { cutoff: 800 }',
+            'let bump: () => void',
+            'bump = () => { cfg.cutoff = 1200 }',
+            'bump()',
+            'if (true) { var leadNote = "c4"; var lfo = $sine(0.5) }',
+            'enum Gain { Lo = 1, Hi = 2 }',
+            'namespace N { export const mul = 0.5 }',
+            'keys: $saw("c3").lpf(cfg.cutoff).amp(Gain.Lo * N.mul)',
+            'lead: $saw(leadNote).lpf(lfo.range(200, 2000))',
+            'bass: $sine("e4")',
+        ].join('\n');
+        const init = await runSubprograms(v1, registry);
+        expect(init.status).toBe('ok');
+        if (init.status !== 'ok') return;
+        expect(validatePatchGraph(init.execution.patch)).toEqual([]);
+
+        // Module created inside `if (true) { var lfo = $sine(0.5) }` is attributed to `stmt:leadNote,lfo`
+        const ifSlot = init.execution.patch.slots?.find(
+            (s) => s.id === 'stmt:leadNote,lfo',
+        );
+        expect(ifSlot?.moduleIds.length).toBeGreaterThan(0);
+
+        // Runtime error inside `enum` isolates `const:Gain` + `track:keys` while `bass` updates
+        const vEnumErr = v1
+            .replace(
+                'enum Gain { Lo = 1, Hi = 2 }',
+                'enum Gain { Lo = 1, Hi = (() => { throw new Error("enum-boom") })() }',
+            )
+            .replace('bass: $sine("e4")', 'bass: $sine("g4")');
+        const enumRes = await runSubprograms(vEnumErr, registry);
+        expect(enumRes.status).toBe('ok');
+        if (enumRes.status !== 'ok') return;
+        expect(enumRes.diff.updatedSlots).toContain('track:bass');
+        expect(enumRes.diff.staleSlots).toContain('const:Gain');
+        expect(enumRes.diff.staleSlots).toContain('track:keys');
+        expect(validatePatchGraph(enumRes.execution.patch)).toEqual([]);
+
+        // Runtime error inside `namespace` isolates `const:N` + `track:keys` while `bass` updates
+        const vNsErr = v1
+            .replace(
+                'namespace N { export const mul = 0.5 }',
+                'namespace N { export const mul = 0.5; throw new Error("ns-boom") }',
+            )
+            .replace('bass: $sine("e4")', 'bass: $sine("a4")');
+        const nsRes = await runSubprograms(vNsErr, registry);
+        expect(nsRes.status).toBe('ok');
+        if (nsRes.status !== 'ok') return;
+        expect(nsRes.diff.updatedSlots).toContain('track:bass');
+        expect(nsRes.diff.staleSlots).toContain('const:N');
+        expect(nsRes.diff.staleSlots).toContain('track:keys');
+        expect(validatePatchGraph(nsRes.execution.patch)).toEqual([]);
+
+        // Runtime error inside reassigned `let bump = () => ...` isolates `track:keys` while `bass` updates
+        const vBumpErr = v1
+            .replace(
+                'bump = () => { cfg.cutoff = 1200 }',
+                'bump = () => { throw new Error("bump-boom"); cfg.cutoff = 1200 }',
+            )
+            .replace('bass: $sine("e4")', 'bass: $sine("b4")');
+        const bumpRes = await runSubprograms(vBumpErr, registry);
+        expect(bumpRes.status).toBe('ok');
+        if (bumpRes.status !== 'ok') return;
+        expect(bumpRes.diff.updatedSlots).toContain('track:bass');
+        expect(bumpRes.diff.staleSlots).toContain('track:keys');
+        expect(validatePatchGraph(bumpRes.execution.patch)).toEqual([]);
+    });
+
+    it('does not pin a deleted mutating statement whose target is read by live tracks and avoids order collisions (H16 + L4)', async () => {
+        const registry = new SlotRegistry();
+        const v1 = [
+            'const cfg = { cutoff: 800 }',
+            'cfg.cutoff = 1200',
+            'keys: $saw("c3").lpf(cfg.cutoff)',
+            'lead: $sine("e4").lpf(cfg.cutoff)',
+        ].join('\n');
+        const init = await runSubprograms(v1, registry);
+        expect(init.status).toBe('ok');
+
+        // Delete `cfg.cutoff = 1200`, break `keys`, and update `lead`.
+        // `stmt:cfg` must NOT be pinned because its mutation would leak 1200 into live `lead`!
+        const v2 = [
+            'const cfg = { cutoff: 800 }',
+            'keys: $saw(',
+            'lead: $sine("g4").lpf(cfg.cutoff)',
+        ].join('\n');
+        const res = await runSubprograms(v2, registry);
+        expect(res.status).toBe('ok');
+        if (res.status !== 'ok') return;
+        expect(res.diff.pinnedDeletedSlots).not.toContain('stmt:cfg');
+        expect(res.diff.removedSlots).toContain('stmt:cfg');
+        const leadLpf = res.execution.patch.modules.find((m) =>
+            m.id.startsWith('lead/$lpf'),
+        );
+        expect(leadLpf?.params).toMatchObject({ cutoff: 800 });
+        expect(validatePatchGraph(res.execution.patch)).toEqual([]);
+
+        // Verify zero `order` collisions when a deleted upstream const is pinned
+        // alongside newly inserted top-level slots (L4).
+        const orderReg = new SlotRegistry();
+        await runSubprograms(
+            [
+                'const a = "c2"',
+                'const b = "e4"',
+                't1: $saw(a)',
+                't2: $sine(b)',
+            ].join('\n'),
+            orderReg,
+        );
+        const pinnedRes = await runSubprograms(
+            [
+                'const c = "g3"',
+                'const b = "e4"',
+                't1: $saw(a)',
+                't2: $sine(b)',
+                't3: $saw(c)',
+            ].join('\n'),
+            orderReg,
+        );
+        expect(pinnedRes.status).toBe('ok');
+        if (pinnedRes.status !== 'ok') return;
+        expect(pinnedRes.diff.pinnedDeletedSlots).toEqual(['const:a']);
+        const orders = [...pinnedRes.nextCommitted.values()].map(
+            (s) => s.order,
+        );
+        expect(new Set(orders).size).toBe(orders.length);
+        expect(pinnedRes.nextCommitted.get('const:a')!.order).toBeLessThan(
+            pinnedRes.nextCommitted.get('track:t1')!.order,
+        );
+        expect(validatePatchGraph(pinnedRes.execution.patch)).toEqual([]);
     });
 });

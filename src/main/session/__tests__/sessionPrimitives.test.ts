@@ -181,6 +181,61 @@ describe('protomux protocol & zod schemas', () => {
         a.destroy();
     });
 
+    it('accepts stmt: slot IDs, spaces, and long facet IDs in claims and welcome schemas', () => {
+        const longFacetId = `track:keys::${'a'.repeat(240)}`;
+        const claims = {
+            'main.sl': {
+                'stmt:level': {
+                    mode: 'auto' as const,
+                    peerId: 'host-1',
+                    since: 100,
+                    slotId: 'stmt:level',
+                },
+                [longFacetId]: {
+                    mode: 'auto' as const,
+                    peerId: 'guest-1',
+                    since: 101,
+                    slotId: longFacetId,
+                },
+                'track:keys::my facet': {
+                    mode: 'explicit' as const,
+                    peerId: 'guest-1',
+                    since: 102,
+                    slotId: 'track:keys::my facet',
+                },
+            },
+        };
+        expect(
+            ControlMessageSchema.safeParse({ claims, type: 'claims' }).success,
+        ).toBe(true);
+        expect(
+            ControlMessageSchema.safeParse({
+                assignedColor: '#5ec2f2',
+                assignedPeerId: 'guest-1',
+                claims,
+                clock: {
+                    denominator: 4,
+                    numerator: 4,
+                    originBar: 0,
+                    originHostMs: 1000,
+                    playing: false,
+                    tempo: 120,
+                },
+                fileTree: [],
+                hostId: 'host-1',
+                hostName: 'Host',
+                lastPlayback: null,
+                manifest: [],
+                openEditors: ['main.sl'],
+                openEditorsRev: 1,
+                peers: [],
+                t0: 10,
+                t1: 12,
+                type: 'welcome',
+            }).success,
+        ).toBe(true);
+    });
+
     it('rejects out-of-range clock tempo, invalid cursors, and unknown control message types', () => {
         expect(
             ControlMessageSchema.safeParse({

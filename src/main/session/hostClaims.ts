@@ -1,4 +1,5 @@
 import { facetCovers, facetsConflict, parseFacetId } from '@shoreline/lang';
+import { isValidClaimSlotId } from '../../shared/sessionPaths';
 import type {
     BufferSlotClaims,
     SessionSlotClaims,
@@ -7,12 +8,9 @@ import type {
 } from '../../shared/sessionTypes';
 import { matchesOrUnder, remapPath } from './hostPlayback';
 
-const SLOT_ID_RE = /^(?:track|const|stmt|setting|call):[^\r\n]{1,512}$/;
 const MAX_CLAIMS_PER_BUFFER = 2048;
 
-export function isValidClaimSlotId(slotId: string): boolean {
-    return SLOT_ID_RE.test(slotId);
-}
+export { isValidClaimSlotId };
 
 /**
  * Authoritative Host store for per-buffer slot & semantic-facet ownership claims.
@@ -215,6 +213,31 @@ export class HostClaimStore {
             }
         }
         return out;
+    }
+
+    /** Clear all auto-created claims across all buffers (e.g. on playback stop). */
+    clearAutoClaims(): boolean {
+        return this.clearAutoClaimsExcept(null);
+    }
+
+    /** Clear auto-created claims on all buffers except `keepPath` (or all if `null`). */
+    clearAutoClaimsExcept(keepPath: string | null): boolean {
+        let changed = false;
+        for (const [path, bySlot] of [...this.claims]) {
+            if (keepPath !== null && path === keepPath) {
+                continue;
+            }
+            for (const [slotId, rec] of [...bySlot]) {
+                if (rec.mode === 'auto') {
+                    bySlot.delete(slotId);
+                    changed = true;
+                }
+            }
+            if (bySlot.size === 0) {
+                this.claims.delete(path);
+            }
+        }
+        return changed;
     }
 
     releaseAllForPeer(peerId: string): boolean {

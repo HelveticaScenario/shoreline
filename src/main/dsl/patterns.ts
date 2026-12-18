@@ -4,7 +4,7 @@
  * payload behind it.
  */
 
-import type { PatchDialect, PatchLocation } from '@shoreline/lang';
+import type { PatchLocation } from '@shoreline/lang';
 import {
     captureSourceLocation,
     withSourceLocation,
@@ -38,9 +38,7 @@ export interface CycleSettings {
 const CYCLE_SETTINGS = new WeakMap<object, CycleSettings>();
 
 export interface PatternRuntimeHooks {
-    dialect?: PatchDialect;
     currentBinding?: () => string | null;
-    withBinding?: <T>(binding: string | null, fn: () => T) => T;
 }
 
 let activeBindingReader: (() => string | null) | null = null;

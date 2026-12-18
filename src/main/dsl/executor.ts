@@ -1155,8 +1155,6 @@ ${jsCode}
     setRunningPatch({ positions, wrapperLines });
     setActiveCycleFactory($cycle, {
         currentBinding: () => builder.currentBinding,
-        dialect,
-        withBinding: (name, fn) => builder.withBinding(name, fn),
     });
 
     // Cap on synchronous script execution. A non-terminating patch script

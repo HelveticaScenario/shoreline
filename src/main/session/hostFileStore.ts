@@ -190,16 +190,23 @@ export class HostFileStore {
         if (isSessionUntitledPath(fileNorm)) {
             throw new Error(`Cannot save untitled buffer to untitled path`);
         }
-        const content = normalizeLf(rawContent);
+        const hasLiveDoc = this.hooks.docs.has(untitledNorm);
+        // Prefer Host's live collaborative Yjs content over the caller's
+        // pre-dialog snapshot so peer edits made while the OS Save dialog was
+        // open are never overwritten.
+        const content = hasLiveDoc
+            ? (this.hooks.docs.getContent(untitledNorm) ??
+              normalizeLf(rawContent))
+            : normalizeLf(rawContent);
         const absPath = resolveInsideWorkspace(
             this.hooks.workspaceRoot,
             fileNorm,
         );
         const existedOnDisk = fs.existsSync(absPath);
         await writeDiskFromEditor(absPath, content, this.hooks.bridge);
-        if (this.hooks.docs.has(untitledNorm)) {
+        if (hasLiveDoc) {
             this.hooks.docs.rename(untitledNorm, fileNorm);
-            this.hooks.docs.syncFromDisk(fileNorm, content);
+            this.hooks.docs.markSaved(fileNorm, content);
         } else {
             this.hooks.docs.ensureDoc(fileNorm, content);
             this.hooks.docs.markSaved(fileNorm, content);

@@ -344,13 +344,33 @@ class PatchLowerer {
             emitter.writeSynthetic(')); });');
             return true;
         }
+        if (node.type === 'FunctionDeclaration') {
+            // Preserve JS function hoisting at top-level scope.
+            this.emitRange(node, node);
+            return true;
+        }
         if (
-            node.type === 'FunctionDeclaration' ||
             node.type === 'TSEnumDeclaration' ||
             node.type === 'TSModuleDeclaration'
         ) {
-            // Preserve JS function hoisting, TS `const enum` inlining, and
-            // TS `enum`/`namespace` declaration merging at top-level scope.
+            const declaredNames =
+                slot.declaredNames && slot.declaredNames.length > 0
+                    ? slot.declaredNames
+                    : extractTopLevelDeclaredNames(node);
+            if (declaredNames.length === 1) {
+                const name = declaredNames[0];
+                const captureVar = `__sl_b_${this.bindingCaptureCounter++}`;
+                this.emitHoistedBindings([name]);
+                emitter.writeSynthetic(`let ${captureVar};\n`);
+                emitter.writeSynthetic(
+                    `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, "const", ${depsJson}, () => { ${SL_IN_FN}(${JSON.stringify(name)}, () => {\n`,
+                );
+                this.emitRange(node, node);
+                emitter.writeSynthetic(
+                    `\n${captureVar} = ${name};\n}); });\nif (${captureVar} !== undefined) { ${name} = ${name} && typeof ${name} === "object" && typeof ${captureVar} === "object" ? Object.assign(${name}, ${captureVar}) : ${captureVar}; }`,
+                );
+                return true;
+            }
             this.emitRange(node, node);
             return true;
         }
@@ -381,9 +401,11 @@ class PatchLowerer {
             }
         }
         const declaredNames =
-            slot.declaredNames && slot.declaredNames.length > 0
-                ? slot.declaredNames
-                : extractTopLevelDeclaredNames(node);
+            slot.kind === 'const'
+                ? slot.declaredNames && slot.declaredNames.length > 0
+                    ? slot.declaredNames
+                    : extractTopLevelDeclaredNames(node)
+                : [];
         if (declaredNames.length > 0) {
             const captureVar = `__sl_b_${this.bindingCaptureCounter++}`;
             const namesList = declaredNames.join(', ');
@@ -425,18 +447,21 @@ class PatchLowerer {
             return true;
         }
         if (slot.kind === 'statement') {
-            const nestedVars = this.nestedRootVarsIn(node);
+            const nestedVars =
+                slot.declaredNames && slot.declaredNames.length > 0
+                    ? slot.declaredNames
+                    : this.nestedRootVarsIn(node);
             if (nestedVars.length > 0) {
                 const captureVar = `__sl_b_${this.bindingCaptureCounter++}`;
                 const namesList = nestedVars.join(', ');
                 this.emitHoistedBindings(nestedVars);
                 emitter.writeSynthetic(`let ${captureVar};\n`);
                 emitter.writeSynthetic(
-                    `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, "statement", ${depsJson}, () => {\n`,
+                    `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, "statement", ${depsJson}, () => { ${SL_IN_FN}(${JSON.stringify(slot.id)}, () => {\n`,
                 );
                 this.emitRange(node, node);
                 emitter.writeSynthetic(
-                    `\n${captureVar} = [${namesList}];\n});\nif (${captureVar}) { [${namesList}] = ${captureVar}; }`,
+                    `\n${captureVar} = [${namesList}];\n}); });\nif (${captureVar}) { [${namesList}] = ${captureVar}; }`,
                 );
                 return true;
             }

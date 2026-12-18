@@ -415,4 +415,68 @@ describe('.sl2 in shoreline-lsp', () => {
         expect(patLabels).toContain('._offset');
         expect(patLabels).toContain('.mono()');
     });
+
+    it('checks $cycle void diagnostics, id rejection, kit.cycle go-to-def, and $cycle signature help', async () => {
+        const diagUri = 'file:///workspace/cycle-diags.sl2.mts';
+        const diagText = [
+            '$cycle($`c4`)',
+            "const badCycleId = $cycle($`c4`, { id: 'x' })",
+        ].join('\n');
+        client.open(diagUri, diagText);
+        const diags = await client.diagnostics(diagUri);
+        expect(
+            diags.some(
+                (d) =>
+                    d.range.start.line === 0 &&
+                    typeof d.message === 'string' &&
+                    d.message.includes("instead of 'void'"),
+            ),
+        ).toBe(true);
+        expect(
+            diags.some(
+                (d) =>
+                    d.range.start.line === 1 &&
+                    typeof d.message === 'string' &&
+                    d.message.includes("'id'"),
+            ),
+        ).toBe(true);
+
+        const kitUri = 'file:///workspace/kit-cycle-def.sl2.mts';
+        const kitText = [
+            'const kit = $`bd sd`.kit()',
+            'kick: $tr808.kick(kit.cycle().k.bd)',
+            'lead: $saw($cycle($`c4`, ))',
+        ].join('\n');
+        client.open(kitUri, kitText);
+
+        // Go-to-Definition on kit.cycle opens $cycle docs
+        const defs = await client.request<LocationLink[]>(
+            'textDocument/definition',
+            {
+                position: {
+                    character: kitText.split('\n')[1].indexOf('cycle') + 1,
+                    line: 1,
+                },
+                textDocument: { uri: kitUri },
+            },
+        );
+        expect(defs[0]?.targetUri).toContain('shoreline-docs-page:');
+        expect(defs[0]?.targetUri).toContain('%24cycle');
+
+        // Signature help on $cycle(
+        const sigHelp = await client.request<SignatureHelp | null>(
+            'textDocument/signatureHelp',
+            {
+                position: {
+                    character: kitText.split('\n')[2].indexOf('$cycle(') + 7,
+                    line: 2,
+                },
+                textDocument: { uri: kitUri },
+            },
+        );
+        expect(sigHelp).not.toBeNull();
+        expect(
+            sigHelp!.signatures.some((s) => s.label.includes('$cycle')),
+        ).toBe(true);
+    });
 });

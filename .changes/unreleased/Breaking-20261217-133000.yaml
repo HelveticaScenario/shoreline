@@ -9,6 +9,7 @@ body: |-
   lead: $sine(seq)
 
   // after
+  const osc = $saw('c2')
   const seq = $`c2 e2`
   bass: $saw(seq).amp($perc(seq))
   lead: $sine(seq)

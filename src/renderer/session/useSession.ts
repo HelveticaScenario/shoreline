@@ -17,13 +17,9 @@ import electronAPI from '../electronAPI';
 import type { EditorBuffer } from '../types/editor';
 import {
     clearLocalControlsDiverged,
-    clearLocalSharedClose,
-    clearLocalSharedOpen,
     encodeBufferYjsState,
     fromSessionBufferPath,
     getSessionBridgeState,
-    isLocalSharedClosePending,
-    isLocalSharedOpenPending,
     setSessionSnapshot,
     subscribeSessionBridge,
     toSessionBufferPath,
@@ -134,7 +130,7 @@ export function useSession({
     );
 
     const handlePlayback = useEffectEvent((command: SessionPlaybackCommand) => {
-        clearLocalControlsDiverged();
+        clearLocalControlsDiverged(true);
         onRemotePlayback(command);
     });
 
@@ -171,10 +167,6 @@ export function useSession({
             const gen = syncGenRef.current;
             const targetSet = new Set(openEditors);
 
-            // Settle any pending local open/close markers that the Host has reflected.
-            for (const rel of openEditors) {
-                clearLocalSharedOpen(rel);
-            }
             const localByRel = new Map<string, EditorBuffer>();
             for (const buf of buffers) {
                 const rel = toSessionBufferPath(getBufferId(buf));
@@ -185,8 +177,7 @@ export function useSession({
 
             // 1. Close local session buffers removed from the shared openEditors list.
             for (const [rel, buf] of localByRel) {
-                if (!targetSet.has(rel) && !isLocalSharedOpenPending(rel)) {
-                    clearLocalSharedClose(rel);
+                if (!targetSet.has(rel)) {
                     onRemoteBufferClosed(getBufferId(buf));
                 }
             }
@@ -203,7 +194,6 @@ export function useSession({
             for (const rel of openEditors) {
                 if (
                     localByRel.has(rel) ||
-                    isLocalSharedClosePending(rel) ||
                     inFlightRemoteOpensRef.current.has(rel)
                 ) {
                     continue;

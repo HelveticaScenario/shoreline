@@ -24,7 +24,9 @@ describe('generated DSL lib', () => {
     test('lib includes $cycle and .cycle() while omitting explicit id and KitPattern.lanes', () => {
         expect(libSource).toContain('export function $cycle');
         expect(libSource).toMatch(/^\s*cycle\s*\(/m);
-        expect(libSource).toContain('type DropFirst');
+        expect(libSource).toContain('export type CycleConfig');
+        expect(libSource).toContain('export type KitCycleConfig');
+        expect(libSource).not.toContain('type DropFirst');
         expect(libSource).toContain('type KitOutputs');
         expect(libSource).not.toMatch(/\bid\?:\s*string/);
         const kitStart = libSource.indexOf('interface KitPattern');
@@ -32,6 +34,30 @@ describe('generated DSL lib', () => {
         const kitEnd = libSource.indexOf('\n}', kitStart);
         expect(libSource.slice(kitStart, kitEnd)).not.toMatch(/\blanes\s*\(/);
         expect(libSource.slice(kitStart, kitEnd)).toMatch(/\bcycle\s*\(/);
+    });
+
+    test('kit patterns support $cycle(kit).k and kit.cycle().k while rejecting lanes', async () => {
+        expect(
+            await errorsIn(`
+                const drums = $\`bd sd\`.kit();
+                kick: $tr808.kick($cycle(drums, { groove: 0 }).k.bd);
+                snare: $tr808.snare(drums.cycle({ ribbon: [0, 2] }).k.sd);
+                const custom = $\`hat\`.kit(['hat']);
+                hihat: $tr808.hiHat(custom.cycle().k.hat);
+            `),
+        ).toEqual([]);
+        expect(
+            await errorsIn(`
+                const drums = $\`bd sd\`.kit();
+                const bad = $cycle(drums, { lanes: 3 });
+            `),
+        ).toHaveLength(1);
+        expect(
+            await errorsIn(`
+                const drums = $\`bd sd\`.kit();
+                const bad = drums.cycle({ lanes: 3 });
+            `),
+        ).toHaveLength(1);
     });
 
     test('collections index and iterate as one-lane collections', async () => {

@@ -17,11 +17,13 @@ import {
     isInMultiplayerSession,
     isSessionApplyingRemote,
     modelUriToSessionBufferPath,
+    notifyRemoteBufferUpdate,
     setBufferGestureHook,
     setBufferStateEncoder,
     setSessionApplyingRemote,
     setSessionRelPosEncoder,
     setSessionResyncModelHandler,
+    setSessionSyncPreviewHandler,
     setSessionUndoRedoHandler,
     subscribeSessionBridge,
     toSessionBufferPath,
@@ -167,8 +169,10 @@ export function useSessionEditorSync({
                 onDocChangedRef.current?.(bufferId, hydratedNow);
             },
             onModelSynced: (content) => handleModelSynced(content),
-            onRemoteContent: (bufferId, content) =>
-                handleRemoteContent(bufferId, content),
+            onRemoteContent: (bufferId, content) => {
+                handleRemoteContent(bufferId, content);
+                notifyRemoteBufferUpdate(bufferId);
+            },
             openFile: (bufferId) => {
                 const rel = toSessionBufferPath(bufferId);
                 if (!rel) {
@@ -246,6 +250,10 @@ export function useSessionEditorSync({
         setSessionResyncModelHandler((pathOrRel) => {
             const bufferId = fromSessionBufferPath(pathOrRel) ?? pathOrRel;
             binding.resyncModel(bufferId);
+        });
+        setSessionSyncPreviewHandler((pathOrRel) => {
+            const bufferId = fromSessionBufferPath(pathOrRel) ?? pathOrRel;
+            return binding.syncLocalPreviewToYjs(bufferId);
         });
         setSessionUndoRedoHandler((command) => {
             const bufferId = resolveActiveBufferId();
@@ -333,6 +341,7 @@ export function useSessionEditorSync({
             setSessionRelPosEncoder(null);
             setSessionUndoRedoHandler(null);
             setSessionResyncModelHandler(null);
+            setSessionSyncPreviewHandler(null);
             ctxKey.set(false);
             inSessionDocKeyRef.current = null;
         };

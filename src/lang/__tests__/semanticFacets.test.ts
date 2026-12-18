@@ -457,4 +457,240 @@ describe('semanticFacets', () => {
         expect(nonContig.fullyApplied).toBe(false);
         expect(nonContig.sourceText).toBe(posC);
     });
+
+    it('anchors removed object properties and removed track routing to zero-width non-overlapping spans (C5)', () => {
+        // Removing the first object property anchors right after `{`, not across `{ ... }`
+        const objFirstC = 'kick: $tr808.kick($`x`, { tone: 0.5, decay: 0.4 })';
+        const objFirstL = 'kick: $tr808.kick($`x`, { decay: 0.9 })';
+        const firstDiff = diffSlotFacets(objFirstC, objFirstL, 'track:kick');
+        const removedTone = firstDiff.facets.find(
+            (f) => f.facetId === 'track:kick::tr808.kick.tone',
+        );
+        const modDecay = firstDiff.facets.find(
+            (f) => f.facetId === 'track:kick::tr808.kick.decay',
+        );
+        expect(removedTone?.kind).toBe('removed');
+        expect(removedTone?.span.start).toBe(removedTone?.span.end);
+        expect(removedTone?.span.start).toBe(objFirstL.indexOf('{') + 1);
+        expect(removedTone!.span.end).toBeLessThan(modDecay!.span.start);
+
+        // Removing a later object property anchors right after its nearest surviving preceding property
+        const objLaterC = 'kick: $tr808.kick($`x`, { tone: 0.5, decay: 0.4 })';
+        const objLaterL = 'kick: $tr808.kick($`x`, { tone: 0.8 })';
+        const laterDiff = diffSlotFacets(objLaterC, objLaterL, 'track:kick');
+        const modTone = laterDiff.facets.find(
+            (f) => f.facetId === 'track:kick::tr808.kick.tone',
+        );
+        const removedDecay = laterDiff.facets.find(
+            (f) => f.facetId === 'track:kick::tr808.kick.decay',
+        );
+        expect(removedDecay?.kind).toBe('removed');
+        expect(removedDecay?.span.start).toBe(removedDecay?.span.end);
+        expect(removedDecay?.span.start).toBe(
+            objLaterL.indexOf('tone: 0.8') + 'tone: 0.8'.length,
+        );
+        expect(modTone!.span.end).toBe(removedDecay!.span.start);
+
+        // Removing track routing `$2` while muting `_kick` anchors routing at `label.end..label.end`
+        const routeC = 'kick$2: $saw("c2")';
+        const routeL = '_kick: $saw("c2")';
+        const routeDiff = diffSlotFacets(routeC, routeL, 'track:kick');
+        const stateFacet = routeDiff.facets.find(
+            (f) => f.facetId === 'track:kick::state',
+        );
+        const routingFacet = routeDiff.facets.find(
+            (f) => f.facetId === 'track:kick::routing',
+        );
+        expect(stateFacet?.span).toEqual({ end: 5, start: 0 });
+        expect(routingFacet?.kind).toBe('removed');
+        expect(routingFacet?.span).toEqual({ end: 5, start: 5 });
+    });
+
+    it('falls back to whole-slot structural facet when VariableDeclaration kind, pattern, or type annotation changes (H10)', () => {
+        const cases: Array<[string, string, string]> = [
+            ['const x = $saw("c2")', 'let x = $saw("d2")', 'const:x'],
+            [
+                'const x = $saw("c2")',
+                'const x: unknown = $saw("d2")',
+                'const:x',
+            ],
+            ['const [a, b] = [1, 2]', 'const [a, b = 3] = [1, 2]', 'const:a,b'],
+            ['const [a, b] = [1, 2]', 'const [a, ...b] = [1, 2]', 'const:a,b'],
+        ];
+        for (const [committed, live, slotId] of cases) {
+            const diff = diffSlotFacets(committed, live, slotId);
+            expect(diff.structural).toBe(true);
+            expect(diff.facets.map((f) => f.facetId)).toEqual([slotId]);
+            const spliced = spliceSlotFacets(
+                committed,
+                live,
+                slotId,
+                new Set([`${slotId}::saw.0`]),
+            );
+            expect(spliced.changed).toBe(false);
+            expect(spliced.fullyApplied).toBe(false);
+            expect(spliced.remainingFacetIds).toEqual([slotId]);
+            expect(spliced.sourceText).toBe(committed);
+        }
+
+        // Identical header still diffs initializer granularly
+        const sameHeader = diffSlotFacets(
+            'const x: number = 1 + 2',
+            'const x: number = 1 + 3',
+            'const:x',
+        );
+        expect(sameHeader.structural).toBe(false);
+        expect(sameHeader.facets.map((f) => f.facetId)).toEqual([
+            'const:x::rhs',
+        ]);
+    });
+
+    it('preserves multiline array formatting when untouched and avoids duplication on prepend+edit (M13)', () => {
+        const multiC = [
+            'pad: $mix([',
+            '  // bass voice',
+            "  $saw('c3'),",
+            "  $sine('g3'),",
+            ']).track({ gain: 4 })',
+        ].join('\n');
+        const multiL = [
+            'pad: $mix([',
+            '  // bass voice',
+            "  $saw('c3'),",
+            "  $sine('g3'),",
+            "  $tri('e4'),",
+            ']).track({ gain: 2.5 })',
+        ].join('\n');
+        // Applying ONLY `.track({ gain })` leaves the multiline array + comment untouched!
+        const onlyGain = spliceSlotFacets(
+            multiC,
+            multiL,
+            'track:pad',
+            new Set(['track:pad::track.gain']),
+        );
+        expect(onlyGain.changed).toBe(true);
+        expect(onlyGain.sourceText).toBe(
+            [
+                'pad: $mix([',
+                '  // bass voice',
+                "  $saw('c3'),",
+                "  $sine('g3'),",
+                ']).track({ gain: 2.5 })',
+            ].join('\n'),
+        );
+
+        // Prepending `$tri('e4')` while editing `$saw('c3') -> $saw('d3')` pairs `$saw` with `$saw`
+        const prepC = "pad: $mix([$saw('c3'), $sine('g3')])";
+        const prepL = "pad: $mix([$tri('e4'), $saw('d3'), $sine('g3')])";
+        const prepDiff = diffSlotFacets(prepC, prepL, 'track:pad');
+        expect(prepDiff.facets.map((f) => f.facetId)).toEqual([
+            'track:pad::mix.0.0',
+            'track:pad::mix.0.1/saw.0',
+        ]);
+        const onlyPrepend = spliceSlotFacets(
+            prepC,
+            prepL,
+            'track:pad',
+            new Set(['track:pad::mix.0.0']),
+        );
+        expect(onlyPrepend.sourceText).toBe(
+            "pad: $mix([$tri('e4'), $saw('c3'), $sine('g3')])",
+        );
+        const onlyEdit = spliceSlotFacets(
+            prepC,
+            prepL,
+            'track:pad',
+            new Set(['track:pad::mix.0.1/saw.0']),
+        );
+        expect(onlyEdit.sourceText).toBe(
+            "pad: $mix([$saw('d3'), $sine('g3')])",
+        );
+    });
+
+    it('handles comments and generic typeArguments before `(` in call arg splicing (M14)', () => {
+        const commentC = 'lead: helper/* (note) */("c2")';
+        const commentL = 'lead: helper/* (note) */("c2", 0.5)';
+        const commentRes = spliceSlotFacets(
+            commentC,
+            commentL,
+            'track:lead',
+            new Set(['track:lead::helper.1']),
+        );
+        expect(commentRes.changed).toBe(true);
+        expect(commentRes.sourceText).toBe(commentL);
+
+        const genericC = 'lead: helper<() => void>("c2")';
+        const genericL = 'lead: helper<() => void>("c2", 0.5)';
+        const genericRes = spliceSlotFacets(
+            genericC,
+            genericL,
+            'track:lead',
+            new Set(['track:lead::helper.1']),
+        );
+        expect(genericRes.changed).toBe(true);
+        expect(genericRes.sourceText).toBe(genericL);
+    });
+
+    it('rejects duplicate object keys in isSimpleObject (M15) and diffs BinaryExpressions inside objects (L22)', () => {
+        // Duplicate key falls back to the object arg facet rather than corrupting output
+        const dupObjC = 'kick: $tr808.kick($`x`, { tone: 0.5, tone: 0.7 })';
+        const dupObjL = 'kick: $tr808.kick($`x`, { tone: 0.8 })';
+        const dupObjDiff = diffSlotFacets(dupObjC, dupObjL, 'track:kick');
+        expect(dupObjDiff.facets.map((f) => f.facetId)).toEqual([
+            'track:kick::tr808.kick.1',
+        ]);
+
+        // BinaryExpression inside object properties diffs granularly
+        const binObjC =
+            'kick: $tr808.kick($`x`, { tone: base + 0.1, decay: 0.4 })';
+        const binObjL =
+            'kick: $tr808.kick($`x`, { tone: base + 0.3, decay: 0.6 })';
+        const binObjDiff = diffSlotFacets(binObjC, binObjL, 'track:kick');
+        expect(binObjDiff.facets.map((f) => f.facetId)).toEqual([
+            'track:kick::tr808.kick.tone.rhs',
+            'track:kick::tr808.kick.decay',
+        ]);
+        const onlyToneRhs = spliceSlotFacets(
+            binObjC,
+            binObjL,
+            'track:kick',
+            new Set(['track:kick::tr808.kick.tone.rhs']),
+        );
+        expect(onlyToneRhs.sourceText).toBe(
+            'kick: $tr808.kick($`x`, { tone: base + 0.3, decay: 0.4 })',
+        );
+
+        // Shorthand property updated to BinaryExpression produces valid `key: expr`
+        const shortC = 'kick: $tr808.kick($`x`, { tone, decay: 0.4 })';
+        const shortL =
+            'kick: $tr808.kick($`x`, { tone: base + 0.2, decay: 0.6 })';
+        const onlyShort = spliceSlotFacets(
+            shortC,
+            shortL,
+            'track:kick',
+            new Set(['track:kick::tr808.kick.tone']),
+        );
+        expect(onlyShort.sourceText).toBe(
+            'kick: $tr808.kick($`x`, { tone: base + 0.2, decay: 0.4 })',
+        );
+    });
+
+    it('spans multiline removed chain steps across the whitespace/trivia gap (M16)', () => {
+        const multiC = ["keys: $saw('c3')", '  .lpf(800)', '  .reverb(2)'].join(
+            '\n',
+        );
+        const multiL = ["keys: $saw('c3')", '  .reverb(2)'].join('\n');
+        const diff = diffSlotFacets(multiC, multiL, 'track:keys');
+        const removedLpf = diff.facets.find(
+            (f) => f.facetId === 'track:keys::lpf',
+        );
+        expect(removedLpf?.kind).toBe('removed');
+        expect(removedLpf?.span).toEqual({
+            end: multiL.indexOf('.reverb'),
+            start: multiL.indexOf(')') + 1,
+        });
+        expect(multiL.slice(removedLpf!.span.start, removedLpf!.span.end)).toBe(
+            '\n  ',
+        );
+    });
 });

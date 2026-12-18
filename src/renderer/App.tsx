@@ -72,7 +72,6 @@ import {
 } from '../shared/sessionPaths';
 import {
     fromSessionBufferPath,
-    isGuestSession,
     isInMultiplayerSession,
     toSessionBufferPath,
 } from './session/sessionBridge';
@@ -273,6 +272,7 @@ function App() {
             files.applyRemotePathDeleted(absPath);
         },
         onRemotePathRenamed: (oldAbsPath, newAbsPath) => {
+            patch.renameRunningBuffer(oldAbsPath, newAbsPath);
             files.applyRemotePathRenamed(oldAbsPath, newAbsPath);
         },
         onRemotePlayback: (command) => {
@@ -281,34 +281,32 @@ function App() {
                 const absPath = fromSessionBufferPath(command.bufferPath);
                 const needsOpen =
                     !activeBufferId ||
-                    (isGuestSession() &&
-                        toSessionBufferPath(activeBufferId) === null);
+                    toSessionBufferPath(activeBufferId) === null;
                 if (needsOpen) {
-                    const openPromise = isSessionUntitledPath(
-                        command.bufferPath,
-                    )
-                        ? electronAPI.session
-                              .openFile(command.bufferPath)
-                              .then((loaded) => {
-                                  const id = fromUntitledSessionPath(
-                                      command.bufferPath,
-                                  );
-                                  if (id) {
-                                      files.openRemoteUntitled(
-                                          id,
-                                          loaded.content,
-                                          true,
-                                      );
-                                  }
-                              })
-                              .catch(() => {})
-                        : absPath
-                          ? files
-                                .openAbsoluteFile(absPath)
-                                .catch(() =>
-                                    fileActions.open(command.bufferPath),
-                                )
-                          : fileActions.open(command.bufferPath);
+                    const openPromise = electronAPI.session
+                        .openFile(command.bufferPath)
+                        .then((loaded) => {
+                            if (isSessionUntitledPath(command.bufferPath)) {
+                                const id = fromUntitledSessionPath(
+                                    command.bufferPath,
+                                );
+                                if (id) {
+                                    files.openRemoteUntitled(
+                                        id,
+                                        loaded.content,
+                                        true,
+                                    );
+                                }
+                            } else if (absPath) {
+                                files.openRemoteFile(
+                                    absPath,
+                                    loaded.content,
+                                    loaded.savedContent,
+                                    true,
+                                );
+                            }
+                        })
+                        .catch(() => {});
                     void openPromise.finally(() => {
                         if (
                             playbackGenRef.current === gen &&

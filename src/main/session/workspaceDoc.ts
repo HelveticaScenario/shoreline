@@ -51,10 +51,12 @@ export interface DocTextMutation {
     authorKind: 'local-renderer' | 'remote-peer' | 'host-control';
     /** Authoring peer ID when known (`undefined` for local renderer -> Host selfId, or disk sync). */
     authorPeerId?: string;
-    /** Contiguous non-formatting ranges touched in `afterText`, anchored via Yjs RelativePosition. */
+    /** Contiguous ranges touched in `afterText`, anchored via Yjs RelativePosition. */
     editedRanges: readonly DocEditedRange[];
     /** Resolves an earlier encoded `Y.RelativePosition` against this doc's current text. */
     resolveRelPos: (relPos: Uint8Array) => number | null;
+    /** Encodes a `Y.RelativePosition` at `offset` against this doc's current text. */
+    createRelPos: (offset: number, assoc?: number) => Uint8Array;
 }
 
 export interface WorkspaceDocCallbacks {
@@ -187,24 +189,18 @@ export class WorkspaceDocStore {
             }
             let afterCursor = 0;
             let beforeCursor = 0;
-            const isWord = (ch: string | undefined): boolean =>
-                ch !== undefined && /[\w$]/.test(ch);
             const editedRanges: DocEditedRange[] = [];
+            const createRelPos = (offset: number, assoc = 0): Uint8Array => {
+                const clamped = Math.max(0, Math.min(offset, text.length));
+                return Y.encodeRelativePosition(
+                    Y.createRelativePositionFromTypeIndex(text, clamped, assoc),
+                );
+            };
             const pushInsertRange = (
                 startOffset: number,
                 endOffset: number,
             ) => {
                 if (endOffset <= startOffset) {
-                    return;
-                }
-                const inserted = afterText.slice(startOffset, endOffset);
-                const purelyFormatting =
-                    inserted.trim().length === 0 &&
-                    !(
-                        isWord(afterText[startOffset - 1]) &&
-                        isWord(afterText[endOffset])
-                    );
-                if (purelyFormatting) {
                     return;
                 }
                 const clampedStart = Math.max(
@@ -215,19 +211,10 @@ export class WorkspaceDocStore {
                     clampedStart,
                     Math.min(endOffset, text.length),
                 );
-                const startRel = Y.encodeRelativePosition(
-                    Y.createRelativePositionFromTypeIndex(
-                        text,
-                        clampedStart,
-                        0,
-                    ),
-                );
-                const endRel = Y.encodeRelativePosition(
-                    Y.createRelativePositionFromTypeIndex(
-                        text,
-                        clampedEnd,
-                        clampedEnd > clampedStart ? -1 : 0,
-                    ),
+                const startRel = createRelPos(clampedStart, 0);
+                const endRel = createRelPos(
+                    clampedEnd,
+                    clampedEnd > clampedStart ? -1 : 0,
                 );
                 editedRanges.push({
                     endOffset: clampedEnd,
@@ -241,19 +228,11 @@ export class WorkspaceDocStore {
                 if (deleted.length === 0) {
                     return;
                 }
-                const purelyFormatting =
-                    deleted.trim().length === 0 &&
-                    !(
-                        isWord(afterText[atAfter - 1]) &&
-                        isWord(afterText[atAfter])
-                    );
-                if (purelyFormatting) {
-                    return;
-                }
                 const clamped = Math.max(0, Math.min(atAfter, text.length));
-                const rel = Y.encodeRelativePosition(
-                    Y.createRelativePositionFromTypeIndex(text, clamped, 0),
-                );
+                // Anchor deletions to the preceding character (`assoc = -1`) when
+                // possible so EOF deletions never become a floating EOF sentinel
+                // that drifts past subsequent appends.
+                const rel = createRelPos(clamped, clamped > 0 ? -1 : 0);
                 editedRanges.push({
                     endOffset: clamped,
                     endRel: rel,
@@ -272,8 +251,7 @@ export class WorkspaceDocStore {
                     continue;
                 }
                 // Coalesce adjacent delete+insert (or insert+delete) replacement
-                // pairs and strip their common prefix/suffix so bulk replacements
-                // (e.g. Prettier / Monaco format edits) only stamp the exact diff.
+                // pairs and strip their exact common prefix/suffix.
                 const next = ops[i + 1];
                 const isDelIns =
                     typeof op.delete === 'number' &&
@@ -343,6 +321,7 @@ export class WorkspaceDocStore {
                 authorKind,
                 authorPeerId,
                 beforeText,
+                createRelPos,
                 editedRanges,
                 filePath: entry.path,
                 resolveRelPos: (relBytes: Uint8Array) =>

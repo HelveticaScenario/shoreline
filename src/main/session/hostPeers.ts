@@ -49,6 +49,7 @@ export interface HostPeerCallbacks {
         fileTree: FileTreeEntry[];
         lastPlayback: SessionPlaybackCommand | null;
         openEditors: string[];
+        openEditorsRev: number;
     };
     onGuestAdmitted: (peerId: string, guest: ConnectedGuest) => void;
     onGuestControl: (peerId: string, msg: ControlMessage) => void;
@@ -214,6 +215,7 @@ export class HostPeerRegistry {
             manifest: this.assetStore.getManifest(),
             manifestReady: this.assetStore.isReady(),
             openEditors: welcome.openEditors,
+            openEditorsRev: welcome.openEditorsRev,
             peers: this.peers,
             t0: entry.helloT0,
             t1: Date.now(),

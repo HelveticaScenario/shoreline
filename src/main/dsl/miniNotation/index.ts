@@ -6,9 +6,9 @@
  * on its `__kind` (`SeqPatternSource`) and lowers it to a runtime
  * `Pattern<SeqValue>`.
  *
- * What a patch script holds is a handle on that payload. The handle is the
- * `$cycle` that plays the pattern: every collection member and `$cycle`
- * output reads through one shared `$cycle`, made on first use.
+ * What a patch script holds is a handle on that payload. The handle is a pure
+ * blueprint: every collection member and `$cycle` output materializes a
+ * `$cycle` per consuming track or binding, shared within that binding.
  */
 
 import type { SourceSpan } from '@shoreline/lang';
@@ -399,13 +399,14 @@ export type Pattern<T extends PatternPayload = PatternPayload> =
  * `.trans`: transposes the pattern — by scale degrees when scaled, or by
  * integer semitones in V/Oct otherwise.
  *
- * `.playhead` / `.ribbon`: set that `$cycle` param of every `$cycle` that
- * plays the pattern, unless the `$cycle`'s own config sets it. The settings
- * carry through every later pattern method, and a later call replaces an
- * earlier one.
+ * `.playhead` / `.ribbon` / `.groove` / `.velocity` / `.lanes`: set that
+ * `$cycle` param of every `$cycle` that plays the pattern, unless the
+ * `$cycle`'s own config sets it. The settings carry through every later
+ * pattern method, and a later call replaces an earlier one.
  *
  * `.kit(symbols)`: plays the pattern's words as hits, each symbol on its own
- * lane. A kit has no pitch, so `.glide`, `.scale` and `.trans` refuse it.
+ * lane. A kit has no pitch, so `.glide`, `.scale` and `.trans` refuse it, and
+ * its lane count is fixed by its symbols so `.lanes` refuses it too.
  *
  * `.cycle(...rest)`: shorthand for `$cycle(pattern, ...rest)`, forwarding
  * every argument after the pattern to the `$cycle` factory. The `$cycle` it
@@ -427,6 +428,9 @@ export interface PatternMethods {
     ): Pattern<GlidePattern>;
     playhead(playhead: unknown): Pattern;
     ribbon(offset: number, length: number): Pattern;
+    groove(groove: unknown): Pattern;
+    velocity(velocity: unknown): Pattern;
+    lanes(lanes: number): Pattern;
     kit(symbols?: readonly string[]): Pattern<KitPattern>;
 }
 

@@ -27,6 +27,8 @@ export interface CommittedSlot {
     readonly version: number;
     /** Hard upstream `const` slot IDs this committed snapshot depends on. */
     readonly hardDeps: readonly string[];
+    /** Upstream `const`/declaration slot IDs mutated by this snapshot (if any). */
+    readonly mutatedConsts?: readonly string[];
     /** Symbolic mixer slot IDs (`trackTaps`, `groupParent`, `busSends`) this snapshot references. */
     readonly symbolicDeps: readonly string[];
     /** Tie-breaker source index from when the slot was last seen in the document. */
@@ -80,7 +82,9 @@ const HOISTED_FN_RE = /^(?:async\s+)?function(?:\s*\*|\s|\()/;
 function topoOrderCommitted(
     slots: ReadonlyMap<string, CommittedSlot>,
 ): CommittedSlot[] {
-    const byOrder = [...slots.values()].sort((a, b) => a.order - b.order);
+    const byOrder = [...slots.values()].sort(
+        (a, b) => a.order - b.order || a.id.localeCompare(b.id),
+    );
     const inDegree = new Map<string, number>();
     const dependents = new Map<string, string[]>();
 
@@ -110,7 +114,7 @@ function topoOrderCommitted(
     const emitted = new Set<string>();
 
     while (ready.length > 0) {
-        ready.sort((a, b) => a.order - b.order);
+        ready.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
         const next = ready.shift()!;
         if (emitted.has(next.id)) {
             continue;
@@ -391,6 +395,9 @@ export class SlotRegistry {
                     hardDeps: [...slot.deps.consts],
                     id: slot.id,
                     kind: slot.kind,
+                    ...(slot.mutatedConsts && slot.mutatedConsts.length > 0
+                        ? { mutatedConsts: [...slot.mutatedConsts] }
+                        : {}),
                     name: slot.name,
                     order,
                     sourceText: slot.sourceText,
@@ -460,6 +467,28 @@ export class SlotRegistry {
 
         // 6. Snapshot Pinning: retain any deleted upstream `const` or symbolic
         // track/group/bus still referenced by a `StaleRunning` (or retained) slot.
+        // Never pin a deleted mutating `statement` whose mutation target is also
+        // read by live (non-retained) slots, so deleted mutations cannot leak
+        // into updated tracks.
+        const liveReadConsts = new Set<string>();
+        const liveStack: string[] = [];
+        for (const [id, snap] of nextCommitted) {
+            if (!retainedIds.has(id)) {
+                liveStack.push(...snap.hardDeps);
+            }
+        }
+        while (liveStack.length > 0) {
+            const id = liveStack.pop()!;
+            if (liveReadConsts.has(id)) {
+                continue;
+            }
+            liveReadConsts.add(id);
+            const depSnap = nextCommitted.get(id);
+            if (depSnap) {
+                liveStack.push(...depSnap.hardDeps);
+            }
+        }
+
         const pinnedDeletedSlots: string[] = [];
         const pinQueue = [...retainedIds];
         const pinnedVisited = new Set<string>(retainedIds);
@@ -474,13 +503,71 @@ export class SlotRegistry {
                     continue;
                 }
                 const prevDep = this.committed.get(depId);
-                if (prevDep) {
-                    nextCommitted.set(depId, prevDep);
-                    pinnedDeletedSlots.push(depId);
-                    pinnedVisited.add(depId);
-                    pinQueue.push(depId);
+                if (!prevDep) {
+                    continue;
+                }
+                if (
+                    prevDep.kind === 'statement' &&
+                    prevDep.mutatedConsts?.some((targetId) =>
+                        liveReadConsts.has(targetId),
+                    )
+                ) {
+                    continue;
+                }
+                nextCommitted.set(depId, prevDep);
+                pinnedDeletedSlots.push(depId);
+                pinnedVisited.add(depId);
+                pinQueue.push(depId);
+            }
+        }
+
+        // Re-index `order` when any retained/pinned slot is absent from `tree`
+        // so relative order is preserved with zero `order` collisions.
+        const hasAbsentSlots = [...nextCommitted.keys()].some(
+            (id) => !orderById.has(id),
+        );
+        if (hasAbsentSlots) {
+            const prevOrdered = [...this.committed.values()].sort(
+                (a, b) => a.order - b.order || a.id.localeCompare(b.id),
+            );
+            const leading: CommittedSlot[] = [];
+            const afterBySurvivor = new Map<string, CommittedSlot[]>();
+            let lastSurvivorId: string | null = null;
+            for (const prev of prevOrdered) {
+                if (!nextCommitted.has(prev.id)) {
+                    continue;
+                }
+                if (orderById.has(prev.id)) {
+                    lastSurvivorId = prev.id;
+                } else {
+                    const snap = nextCommitted.get(prev.id)!;
+                    if (lastSurvivorId === null) {
+                        leading.push(snap);
+                    } else {
+                        let bucket = afterBySurvivor.get(lastSurvivorId);
+                        if (!bucket) {
+                            bucket = [];
+                            afterBySurvivor.set(lastSurvivorId, bucket);
+                        }
+                        bucket.push(snap);
+                    }
                 }
             }
+            const merged: CommittedSlot[] = [...leading];
+            for (const slot of runtimeSlots) {
+                const snap = nextCommitted.get(slot.id);
+                if (!snap) {
+                    continue;
+                }
+                merged.push(snap);
+                const trailing = afterBySurvivor.get(slot.id);
+                if (trailing) {
+                    merged.push(...trailing);
+                }
+            }
+            merged.forEach((snap, idx) => {
+                nextCommitted.set(snap.id, { ...snap, order: idx });
+            });
         }
 
         // Compute truly removed slots (were committed, now neither active nor pinned).

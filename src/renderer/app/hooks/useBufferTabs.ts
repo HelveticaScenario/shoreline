@@ -2,11 +2,7 @@ import { useState, type Dispatch } from 'react';
 import { fromUntitledSessionPath } from '../../../shared/sessionPaths';
 import electronAPI from '../../electronAPI';
 import {
-    clearLocalSharedClose,
-    clearLocalSharedOpen,
     isInMultiplayerSession,
-    markLocalSharedClose,
-    markLocalSharedOpen,
     toSessionBufferPath,
 } from '../../session/sessionBridge';
 import type { EditorBuffer } from '../../types/editor';
@@ -65,22 +61,34 @@ export function useBufferTabs({
     /** Show the buffer open on `absPath`, reading the file if none is. */
     const openPath = async (absPath: string, preview: boolean | undefined) => {
         const keep = preview === false;
+        const sessionRel = isInMultiplayerSession()
+            ? toSessionBufferPath(absPath)
+            : null;
         const notifyShared = () => {
-            if (!isInMultiplayerSession()) {
+            if (!sessionRel) {
                 return;
             }
-            const rel = toSessionBufferPath(absPath);
-            if (!rel) {
-                return;
-            }
-            markLocalSharedOpen(rel);
             void electronAPI.session
-                .openSharedEditor(rel)
-                .catch(() => {})
-                .finally(() => clearLocalSharedOpen(rel));
+                .openSharedEditor(sessionRel)
+                .catch(() => {});
         };
         if (findFileBuffer(buffers, absPath)) {
             dispatch({ filePath: absPath, keep, type: 'showFile' });
+            notifyShared();
+            return;
+        }
+        if (sessionRel) {
+            const loaded = await electronAPI.session.openFile(sessionRel);
+            dispatch({
+                activate: true,
+                buffer: newFileBuffer(
+                    absPath,
+                    loaded.content,
+                    preview ?? false,
+                ),
+                savedContent: loaded.savedContent,
+                type: 'openRemoteFile',
+            });
             notifyShared();
             return;
         }
@@ -90,7 +98,6 @@ export function useBufferTabs({
             keep,
             type: 'openFile',
         });
-        notifyShared();
     };
 
     const openFile = async (
@@ -122,14 +129,12 @@ export function useBufferTabs({
                 if (!id) {
                     return;
                 }
-                markLocalSharedOpen(path);
                 dispatch({
                     activate: true,
                     content: defaultPatch,
                     id,
                     type: 'openRemoteUntitled',
                 });
-                clearLocalSharedOpen(path);
             })
             .catch(() => {
                 dispatch({ content: defaultPatch, type: 'createUntitled' });
@@ -146,11 +151,7 @@ export function useBufferTabs({
             if (!rel) {
                 return;
             }
-            markLocalSharedClose(rel);
-            void electronAPI.session
-                .closeSharedEditor(rel)
-                .catch(() => {})
-                .finally(() => clearLocalSharedClose(rel));
+            void electronAPI.session.closeSharedEditor(rel).catch(() => {});
         };
         const buffer = findBuffer(buffers, bufferId);
         if (!buffer) {

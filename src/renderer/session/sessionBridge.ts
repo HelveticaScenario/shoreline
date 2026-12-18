@@ -91,6 +91,8 @@ export function isGuestSession(): boolean {
     );
 }
 
+let activeControlDrags = 0;
+
 export function markLocalControlsDiverged(): void {
     if (!isInMultiplayerSession() || state.diverged) {
         return;
@@ -99,8 +101,14 @@ export function markLocalControlsDiverged(): void {
     notify();
 }
 
-export function clearLocalControlsDiverged(): void {
-    if (!state.diverged) {
+export function setControlDragActive(active: boolean): void {
+    activeControlDrags = active
+        ? activeControlDrags + 1
+        : Math.max(0, activeControlDrags - 1);
+}
+
+export function clearLocalControlsDiverged(force = false): void {
+    if (!state.diverged || (!force && activeControlDrags > 0)) {
         return;
     }
     state = { ...state, diverged: false };
@@ -122,39 +130,6 @@ export function trackPendingAutoClaim(promise: Promise<unknown>): void {
     void promise.finally(() => {
         pendingAutoClaims.delete(promise);
     });
-}
-
-// ---------------------------------------------------------------------------
-// In-flight local open/close guards for shared session openEditors sync
-// ---------------------------------------------------------------------------
-
-const pendingLocalSharedOpens = new Set<string>();
-const pendingLocalSharedCloses = new Set<string>();
-
-export function markLocalSharedOpen(relPath: string): void {
-    pendingLocalSharedOpens.add(relPath);
-    pendingLocalSharedCloses.delete(relPath);
-}
-
-export function clearLocalSharedOpen(relPath: string): void {
-    pendingLocalSharedOpens.delete(relPath);
-}
-
-export function isLocalSharedOpenPending(relPath: string): boolean {
-    return pendingLocalSharedOpens.has(relPath);
-}
-
-export function markLocalSharedClose(relPath: string): void {
-    pendingLocalSharedCloses.add(relPath);
-    pendingLocalSharedOpens.delete(relPath);
-}
-
-export function clearLocalSharedClose(relPath: string): void {
-    pendingLocalSharedCloses.delete(relPath);
-}
-
-export function isLocalSharedClosePending(relPath: string): boolean {
-    return pendingLocalSharedCloses.has(relPath);
 }
 
 export async function flushPendingAutoClaims(timeoutMs = 500): Promise<void> {
@@ -288,6 +263,56 @@ export function setSessionResyncModelHandler(
 /** Reconcile a local Monaco model back to its authoritative `Y.Doc` text. */
 export function resyncSessionModel(bufferPath: string): void {
     resyncModelHandler?.(bufferPath);
+}
+
+type SessionSyncPreviewHandler = (bufferPath: string) => boolean;
+let syncPreviewHandler: SessionSyncPreviewHandler | null = null;
+
+export function setSessionSyncPreviewHandler(
+    handler: SessionSyncPreviewHandler | null,
+): void {
+    syncPreviewHandler = handler;
+}
+
+/**
+ * Synchronously commit a local Monaco preview diff (from an active slider drag)
+ * into the buffer's `Y.Doc` under `LOCAL_ORIGIN`, eliminating any async desync
+ * window between Monaco and Yjs on pointer release.
+ */
+export function syncLocalPreviewToYjs(bufferPath: string): boolean {
+    return syncPreviewHandler ? syncPreviewHandler(bufferPath) : false;
+}
+
+type ActiveSliderFlushHandler = () => void;
+let activeSliderFlushHandler: ActiveSliderFlushHandler | null = null;
+
+export function setActiveSliderFlushHandler(
+    handler: ActiveSliderFlushHandler | null,
+): void {
+    activeSliderFlushHandler = handler;
+}
+
+/** Flush any in-progress local slider drag preview before running a patch. */
+export function flushActiveSliderDrag(): void {
+    activeSliderFlushHandler?.();
+}
+
+type RemoteUpdateListener = (bufferId: string) => void;
+const remoteUpdateListeners = new Set<RemoteUpdateListener>();
+
+export function subscribeRemoteBufferUpdate(
+    listener: RemoteUpdateListener,
+): () => void {
+    remoteUpdateListeners.add(listener);
+    return () => {
+        remoteUpdateListeners.delete(listener);
+    };
+}
+
+export function notifyRemoteBufferUpdate(bufferId: string): void {
+    for (const listener of remoteUpdateListeners) {
+        listener(bufferId);
+    }
 }
 
 // ---------------------------------------------------------------------------

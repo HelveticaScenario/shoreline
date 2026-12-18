@@ -54,6 +54,7 @@ export class GuestSession implements GuestMessageContext {
     assetSync: SessionAssetSyncState | null = null;
     fileTree: FileTreeEntry[] = [];
     openEditors: string[] = [];
+    openEditorsRev = 0;
     hostActiveEditor: string | null = null;
     clock: SessionClockState = defaultClock();
     manifestReady = false;
@@ -135,6 +136,7 @@ export class GuestSession implements GuestMessageContext {
             hostActiveEditor: this.hostActiveEditor,
             hostName: this.hostName,
             openEditors: [...this.openEditors],
+            openEditorsRev: this.openEditorsRev,
             peers: this.peers.map((p) => ({ ...p })),
             role: 'guest',
             roomCode: this.roomCode,
@@ -389,22 +391,54 @@ export class GuestSession implements GuestMessageContext {
         return this.files.writeFileContent(relativePath, content);
     }
 
+    private applyOpenEditorsReply(reply: {
+        openEditors?: string[];
+        openEditorsRev?: number;
+    }): void {
+        if (
+            reply.openEditors &&
+            (reply.openEditorsRev === undefined ||
+                reply.openEditorsRev > this.openEditorsRev)
+        ) {
+            if (reply.openEditorsRev !== undefined) {
+                this.openEditorsRev = reply.openEditorsRev;
+            }
+            this.openEditors = [...reply.openEditors];
+            this.emitState();
+        }
+    }
+
     async openSharedEditor(relativePath: string): Promise<void> {
-        await this.transport.sendRpc('openSharedEditor', {
+        const res = (await this.transport.sendRpc('openSharedEditor', {
             path: normalizeRelativePath(relativePath),
-        });
+        })) as { openEditors?: string[]; openEditorsRev?: number } | null;
+        if (res) {
+            this.applyOpenEditorsReply(res);
+        }
     }
 
     async createUntitledBuffer(content: string): Promise<{ path: string }> {
-        return (await this.transport.sendRpc('createUntitled', {
+        const res = (await this.transport.sendRpc('createUntitled', {
             content,
-        })) as { path: string };
+        })) as {
+            path: string;
+            openEditors?: string[];
+            openEditorsRev?: number;
+        };
+        // Seed local Y.Doc immediately (Host also pushed SyncStep2 & subscribed openFiles)
+        // so the creator can start typing without losing initial keystrokes.
+        this.docs.ensureDoc(res.path, content);
+        this.applyOpenEditorsReply(res);
+        return { path: res.path };
     }
 
     async closeSharedEditor(relativePath: string): Promise<void> {
-        await this.transport.sendRpc('closeSharedEditor', {
+        const res = (await this.transport.sendRpc('closeSharedEditor', {
             path: normalizeRelativePath(relativePath),
-        });
+        })) as { openEditors?: string[]; openEditorsRev?: number } | null;
+        if (res) {
+            this.applyOpenEditorsReply(res);
+        }
     }
 
     async promoteUntitled(

@@ -21,13 +21,18 @@ import { applySliderChange } from '../sliderChange';
 import {
     clearLocalControlsDiverged,
     commitSessionControl,
+    fromSessionBufferPath,
     isInMultiplayerSession,
     markLocalControlsDiverged,
     modelUriToSessionBufferPath,
     resyncSessionModel,
     runSessionUndoRedo,
     sendSessionLiveControl,
+    setActiveSliderFlushHandler,
+    setControlDragActive,
     setSessionApplyingRemote,
+    subscribeRemoteBufferUpdate,
+    syncLocalPreviewToYjs,
 } from '../../session/sessionBridge';
 
 export type HistoryCommand = 'redo' | 'undo';
@@ -206,18 +211,22 @@ export function useControlActions({
             return;
         }
         sessionSliderDrag.current = null;
-        void commitSessionControl({
-            bufferPath: active.bufferPath,
-            group: active.group,
-            kind: 'slider',
-            label: active.label,
-            value: active.value,
-        }).then((res) => {
-            if (!res.applied) {
-                resyncSessionModel(active.bufferPath);
-            }
-        });
-        if (active.live) {
+        setControlDragActive(false);
+        const synced = syncLocalPreviewToYjs(active.bufferPath);
+        if (!synced && isInMultiplayerSession()) {
+            void commitSessionControl({
+                bufferPath: active.bufferPath,
+                group: active.group,
+                kind: 'slider',
+                label: active.label,
+                value: active.value,
+            }).then((res) => {
+                if (!res.applied) {
+                    resyncSessionModel(active.bufferPath);
+                }
+            });
+        }
+        if (active.live && isInMultiplayerSession()) {
             sendSessionLiveControl({
                 bufferPath: active.bufferPath,
                 group: active.group,
@@ -253,10 +262,46 @@ export function useControlActions({
         }
     };
 
+    const endDrag = () => {
+        drag.current?.edit.end();
+        drag.current = null;
+    };
+
     const onModelChanged = useEffectEvent(() => {
         flushSessionSliderDrag();
         releaseHeldGate();
     });
+
+    const onRemoteUpdateDuringDrag = useEffectEvent((bufferId: string) => {
+        const active = sessionSliderDrag.current;
+        if (!active) {
+            return;
+        }
+        const activeAbs = fromSessionBufferPath(active.bufferPath);
+        if (bufferId !== activeAbs && bufferId !== active.bufferPath) {
+            return;
+        }
+        // A remote peer edited the buffer while this slider drag preview was
+        // active: drop the stale EditGesture range so the next move re-parses
+        // the updated literal offset cleanly instead of using stale offsets.
+        endDrag();
+    });
+
+    const flushDragRef = useEffectEvent(() => {
+        flushSessionSliderDrag();
+        endDrag();
+    });
+
+    useEffect(() => {
+        setActiveSliderFlushHandler(() => flushDragRef());
+        const unsubRemote = subscribeRemoteBufferUpdate((bufId) =>
+            onRemoteUpdateDuringDrag(bufId),
+        );
+        return () => {
+            setActiveSliderFlushHandler(null);
+            unsubRemote();
+        };
+    }, []);
 
     // Flush any active session drag or held gate whenever the visible buffer changes
     // (covers tabs that declare a control with the same label and reuse the component).
@@ -280,11 +325,6 @@ export function useControlActions({
     const newGesture = () => {
         const textModel = model();
         return textModel && new EditGesture(textModel);
-    };
-
-    const endDrag = () => {
-        drag.current?.edit.end();
-        drag.current = null;
     };
 
     /** The gesture dragging `slider`, which starts with its first change. */
@@ -317,13 +357,15 @@ export function useControlActions({
         const activeSessionDrag = sessionSliderDrag.current;
 
         if (
-            phase === 'commit' &&
             activeSessionDrag &&
-            (bufferPath !== activeSessionDrag.bufferPath || !slider)
+            (activeSessionDrag.callStart !== callStart ||
+                activeSessionDrag.bufferPath !== bufferPath)
         ) {
             flushSessionSliderDrag();
             endDrag();
-            return;
+            if (phase === 'commit' && (!slider || !bufferPath)) {
+                return;
+            }
         }
 
         if (slider) {
@@ -349,6 +391,9 @@ export function useControlActions({
             }
             if (bufferPath) {
                 if (phase === 'move') {
+                    if (!sessionSliderDrag.current) {
+                        setControlDragActive(true);
+                    }
                     sessionSliderDrag.current = {
                         bufferPath,
                         callStart,
@@ -358,18 +403,24 @@ export function useControlActions({
                         value: written,
                     };
                 } else {
-                    sessionSliderDrag.current = null;
-                    void commitSessionControl({
-                        bufferPath,
-                        group: slider.group,
-                        kind: 'slider',
-                        label: slider.label,
-                        value: written,
-                    }).then((res) => {
-                        if (!res.applied) {
-                            resyncSessionModel(bufferPath);
-                        }
-                    });
+                    if (sessionSliderDrag.current) {
+                        sessionSliderDrag.current = null;
+                        setControlDragActive(false);
+                    }
+                    const synced = syncLocalPreviewToYjs(bufferPath);
+                    if (!synced) {
+                        void commitSessionControl({
+                            bufferPath,
+                            group: slider.group,
+                            kind: 'slider',
+                            label: slider.label,
+                            value: written,
+                        }).then((res) => {
+                            if (!res.applied) {
+                                resyncSessionModel(bufferPath);
+                            }
+                        });
+                    }
                     if (isLive) {
                         sendSessionLiveControl({
                             bufferPath,
@@ -384,7 +435,10 @@ export function useControlActions({
             }
         }
         if (phase === 'commit') {
-            sessionSliderDrag.current = null;
+            if (sessionSliderDrag.current) {
+                sessionSliderDrag.current = null;
+                setControlDragActive(false);
+            }
             endDrag();
         }
     };

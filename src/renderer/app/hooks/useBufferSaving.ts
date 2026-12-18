@@ -57,15 +57,17 @@ export function useBufferSaving({
 
         // The save dialog only ever returns workspace-relative paths.
         const filePath = toAbsoluteWorkspacePath(workspaceRoot, normalized);
+        let finalSavedContent = savedContent;
         const untitledRel = isInMultiplayerSession()
             ? toSessionBufferPath(buffer.id)
             : null;
         if (untitledRel && isSessionUntitledPath(untitledRel)) {
-            await electronAPI.session.promoteUntitled(
+            const promoted = await electronAPI.session.promoteUntitled(
                 untitledRel,
                 normalized,
                 savedContent,
             );
+            finalSavedContent = promoted.savedContent;
         } else {
             const result = await electronAPI.filesystem.writeFile(
                 filePath,
@@ -79,7 +81,7 @@ export function useBufferSaving({
         viewStates.move(buffer.id, filePath);
         dispatch({
             filePath,
-            savedContent,
+            savedContent: finalSavedContent,
             type: 'saveUntitledAs',
             untitledId: buffer.id,
         });
@@ -93,13 +95,23 @@ export function useBufferSaving({
         overwrite: boolean | undefined,
     ) => {
         const { filePath, content: savedContent } = buffer;
+        const inSessionFile =
+            isInMultiplayerSession() &&
+            toSessionBufferPath(filePath) !== null &&
+            !overwrite;
         const result = await electronAPI.filesystem.writeFile(
             filePath,
             savedContent,
-            overwrite ? undefined : (buffer.savedContent ?? undefined),
+            overwrite
+                ? undefined
+                : (buffer.savedContent ?? (inSessionFile ? '' : undefined)),
         );
         if (result.success) {
-            dispatch({ filePath, savedContent, type: 'fileSaved' });
+            // For multiplayer session files, Host broadcasts `onRemoteFileSaved`
+            // with the authoritative merged content that reached disk.
+            if (!inSessionFile) {
+                dispatch({ filePath, savedContent, type: 'fileSaved' });
+            }
             onFileSaved?.(filePath);
             return filePath;
         }

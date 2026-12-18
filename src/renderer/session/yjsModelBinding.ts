@@ -304,6 +304,56 @@ export class YjsModelBinding {
         }
     }
 
+    /**
+     * Synchronously commit a local Monaco preview diff (e.g. from a slider drag)
+     * into `relPath`'s `Y.Doc` under `LOCAL_ORIGIN`, keeping Monaco and `Y.Doc`
+     * byte-for-byte identical with zero async gap and native `Y.UndoManager`
+     * support. Returns true if synced (or already identical).
+     */
+    syncLocalPreviewToYjs(relPath: string): boolean {
+        const entry = this.docs.get(relPath);
+        if (!entry || entry.disposed || !entry.hydrated) {
+            return false;
+        }
+        const model = this.host.getModel(relPath);
+        if (!model || model.isDisposed()) {
+            return false;
+        }
+        const modelText = normalizeLf(model.getValue());
+        const docText = entry.text.toJSON();
+        if (modelText === docText) {
+            return true;
+        }
+        let prefix = 0;
+        const minLen = Math.min(docText.length, modelText.length);
+        while (
+            prefix < minLen &&
+            docText.charCodeAt(prefix) === modelText.charCodeAt(prefix)
+        ) {
+            prefix += 1;
+        }
+        let suffix = 0;
+        while (
+            suffix < minLen - prefix &&
+            docText.charCodeAt(docText.length - 1 - suffix) ===
+                modelText.charCodeAt(modelText.length - 1 - suffix)
+        ) {
+            suffix += 1;
+        }
+        const delLen = docText.length - prefix - suffix;
+        const insertText = modelText.slice(prefix, modelText.length - suffix);
+        entry.doc.transact(() => {
+            if (delLen > 0) {
+                entry.text.delete(prefix, delLen);
+            }
+            if (insertText.length > 0) {
+                entry.text.insert(prefix, insertText);
+            }
+        }, LOCAL_ORIGIN);
+        entry.undoManager.stopCapturing();
+        return true;
+    }
+
     /** Reconcile a model back to its authoritative `Y.Doc` text (e.g. after a rejected local drag preview). */
     resyncModel(relPath: string): void {
         const entry = this.docs.get(relPath);

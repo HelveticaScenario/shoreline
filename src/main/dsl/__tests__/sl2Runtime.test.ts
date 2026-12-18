@@ -194,6 +194,30 @@ describe('.sl2 patterns and cycle replacement', () => {
         expect(drumsCycle.params.groove).toBeDefined();
     });
 
+    it('lets .cycle() / $cycle config override pattern settings and rejects explicit id', () => {
+        const res = runSl2(
+            [
+                'const g = $groove({ timing: [0, 0.3], grid: 8 })',
+                'rib: $saw($`c4 e4 g4`.ribbon(0, 1).cycle({ ribbon: [1, 2] }))',
+                'grv: $saw($`c4 e4`.groove(g).cycle({ groove: 0 }))',
+            ].join('\n'),
+        );
+        const byId = new Map(
+            res.patch.modules
+                .filter((m) => m.moduleType === '$cycle')
+                .map((m) => [m.id, m]),
+        );
+        expect(byId.get('rib/$cycle-1')!.params.ribbon).toEqual([1, 2]);
+        expect(byId.get('grv/$cycle-1')!.params.groove).toBe(0);
+
+        expect(() =>
+            runSl2('lead: $saw($cycle($`c4`, { id: "myCycle" }))'),
+        ).toThrow(/explicit `id` is not allowed/);
+        expect(() =>
+            runSl2('lead: $saw($`c4`.cycle({ id: "myCycle" }))'),
+        ).toThrow(/explicit `id` is not allowed/);
+    });
+
     it('does not leak := inline bindings outside their label, const, or void global call', () => {
         expect(() =>
             runSl2(

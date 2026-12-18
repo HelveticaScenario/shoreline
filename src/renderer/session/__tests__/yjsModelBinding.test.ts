@@ -318,4 +318,71 @@ describe('YjsModelBinding', () => {
         await flushMicrotasks();
         expect(binding.getText('fail.sl')).toBe('hello world');
     });
+
+    it('commits local slider previews synchronously into Y.Doc with native undo support', async () => {
+        const hostDoc = new Y.Doc();
+        hostDoc
+            .getText('content')
+            .insert(0, "bass: $saw('c2').lpf($slider('cut', 0.5, 0, 1))");
+        const initialState = Y.encodeStateAsUpdate(hostDoc);
+
+        const model = new FakeTextModel(
+            "bass: $saw('c2').lpf($slider('cut', 0.5, 0, 1))",
+        );
+        const sentUpdates: Uint8Array[] = [];
+
+        const binding = new YjsModelBinding({
+            closeFile: vi.fn(),
+            eolLf: 0,
+            getDocState: async () => initialState,
+            getModel: (rel) => (rel === 'main.sl' ? model : null),
+            isActiveModel: (m) => m === model,
+            isConnected: () => true,
+            onModelSynced: vi.fn(),
+            onRemoteContent: vi.fn(),
+            openFile: async () => ({
+                content: model.getValue(),
+                savedContent: model.getValue(),
+                state: initialState,
+            }),
+            sendUpdate: (_rel, u) => {
+                sentUpdates.push(u);
+                Y.applyUpdate(hostDoc, u);
+            },
+        });
+
+        binding.attachModel('main.sl', model);
+        await flushMicrotasks();
+
+        // Simulate local preview mutation during drag (without calling applyLocalChanges)
+        const idx = model.getValue().indexOf('0.5');
+        model.userEdit(idx, 3, '0.73');
+        expect(sentUpdates).toHaveLength(0);
+        expect(hostDoc.getText('content').toJSON()).toContain('0.5');
+
+        // On pointer-up, syncLocalPreviewToYjs commits synchronously into Y.Doc
+        expect(binding.syncLocalPreviewToYjs('main.sl')).toBe(true);
+        expect(sentUpdates).toHaveLength(1);
+        expect(hostDoc.getText('content').toJSON()).toBe(
+            "bass: $saw('c2').lpf($slider('cut', 0.73, 0, 1))",
+        );
+
+        // Immediately typing after release uses exact synced offsets (zero corruption)
+        const endIdx = model.getValue().length;
+        const tailEdit = model.userEdit(endIdx, 0, '.reverb(2)');
+        binding.applyLocalChanges('main.sl', [tailEdit]);
+        expect(hostDoc.getText('content').toJSON()).toBe(
+            "bass: $saw('c2').lpf($slider('cut', 0.73, 0, 1)).reverb(2)",
+        );
+
+        // Cmd+Z undoes the tail edit first, then undoes the slider drag cleanly!
+        expect(binding.undo('main.sl')).toBe(true);
+        expect(model.getValue()).toBe(
+            "bass: $saw('c2').lpf($slider('cut', 0.73, 0, 1))",
+        );
+        expect(binding.undo('main.sl')).toBe(true);
+        expect(model.getValue()).toBe(
+            "bass: $saw('c2').lpf($slider('cut', 0.5, 0, 1))",
+        );
+    });
 });

@@ -111,6 +111,13 @@ export function recordSlotRun(params: SlotRunPayload): void {
         committedTree.slots.map((s) => [s.id, s.sourceText]),
     );
 
+    // Seed with every slot actually running in `committedTree` (including slots
+    // deleted in the live editor that remain running during a scoped apply) so
+    // restoring them via Undo immediately recognizes them as clean.
+    for (const [slotId, text] of committedSlotTextById) {
+        nextCommitted.set(slotId, text);
+    }
+
     for (const slot of snapshot.slots) {
         const committedText = committedSlotTextById.get(slot.id);
         const liveText = liveSlotTextById.get(slot.id);

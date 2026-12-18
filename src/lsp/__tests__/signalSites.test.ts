@@ -192,6 +192,40 @@ describe('static resolution', () => {
         ).toEqual([]);
     });
 
+    test('.cycle() resolves its config inputs just like $cycle()', async () => {
+        const setup =
+            'const g = $groove({ timing: [0, 0.3], grid: 8 })\nconst pat = $`c4 e4`\n';
+        const asMethod = await hints(
+            `${setup}out: $saw(pat.cycle({ groove: g, playhead: $clock, velocity: g }))`,
+        );
+        const asCall = await hints(
+            `${setup}out: $saw($cycle(pat, { groove: g, playhead: $clock, velocity: g }))`,
+        );
+        const outputsOf = (list: string[]) =>
+            list.map((h) => h.slice(h.indexOf('‹')));
+        expect(outputsOf(asMethod)).toEqual([
+            '‹offset›',
+            '‹playhead›',
+            '‹offset›',
+            '‹cv›',
+        ]);
+        expect(outputsOf(asMethod)).toEqual(outputsOf(asCall));
+    });
+
+    test('KitPattern and KitOutputs resolve outputs per input', async () => {
+        const setup = 'const drums = $`bd sd`.kit()\n';
+        expect(
+            await hints(
+                `${setup}a: $tr808.kick(drums)\nb: $tr808.kick(drums.cycle())\nc: $tr808.kick($cycle(drums))\nd: $tr808.kick(drums.cycle().k.bd)`,
+            ),
+        ).toEqual([
+            '8.kick(drums‹trig›',
+            'rums.cycle()‹trig›',
+            'cycle(drums)‹trig›',
+            'cycle().k.bd‹trig›',
+        ]);
+    });
+
     test('an untyped value is left for the runtime', async () => {
         expect(
             await hints(
@@ -229,6 +263,8 @@ describe('agreement with the runtime', () => {
         'lead: $sine(seq := $`c e g`).amp($perc(seq))',
         "out: $saw(seq := $('c e')).amp($perc(seq))\nout2: $sine(n: Pattern := $('g')).lpf(n)",
         "const f = (s) => {\n    return $saw(v := s).amp($perc(v))\n}\nout: f($('c e'))",
+        'const g = $groove({ timing: [0, 0.3], grid: 8 })\nout: $saw($`c4 e4`.cycle({ groove: g, playhead: $clock }))',
+        'const drums = $`bd sd`.kit()\nout: $tr808.kick(drums.cycle().k.bd)',
     ];
 
     test.each(sources)('%s', async (source) => {

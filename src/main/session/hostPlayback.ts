@@ -5,10 +5,12 @@ import {
     buildPatchDocumentTree,
     diffSlotFacets,
     facetCovers,
+    facetsConflict,
     makeFacetId,
     parseFacetId,
     parseShoreline,
     spliceSlotFacets,
+    type PatchDocumentTree,
     type SourceEdit,
 } from '@shoreline/lang';
 import { extractPatchTempoMeta } from '../../shared/sessionAst';
@@ -60,6 +62,7 @@ export class HostPlaybackController {
     private clock: SessionClockState = defaultClock();
     private playbackSeq = 0;
     private lastPlayback: SessionPlaybackCommand | null = null;
+    private activeBufferPath: string | null = null;
     private readonly committedRegistries = new Map<string, SlotRegistry>();
 
     constructor(
@@ -77,6 +80,14 @@ export class HostPlaybackController {
         return this.clock.playing;
     }
 
+    getActiveBufferPath(): string | null {
+        return this.clock.playing ? this.activeBufferPath : null;
+    }
+
+    isPlayingBuffer(normalizedPath: string): boolean {
+        return this.clock.playing && this.activeBufferPath === normalizedPath;
+    }
+
     getLastPlayback(): SessionPlaybackCommand | null {
         return this.lastPlayback;
     }
@@ -86,6 +97,13 @@ export class HostPlaybackController {
     }
 
     remapPath(oldNorm: string, newNorm: string): void {
+        if (this.activeBufferPath) {
+            this.activeBufferPath = remapPath(
+                this.activeBufferPath,
+                oldNorm,
+                newNorm,
+            );
+        }
         if (this.lastPlayback?.kind === 'run') {
             this.lastPlayback = {
                 ...this.lastPlayback,
@@ -107,6 +125,12 @@ export class HostPlaybackController {
     }
 
     deletePath(normalized: string): void {
+        if (
+            this.activeBufferPath &&
+            matchesOrUnder(this.activeBufferPath, normalized)
+        ) {
+            this.activeBufferPath = null;
+        }
         if (
             this.lastPlayback?.kind === 'run' &&
             matchesOrUnder(this.lastPlayback.bufferPath, normalized)
@@ -130,7 +154,7 @@ export class HostPlaybackController {
         normalizedPath: string,
     ): ReadonlyMap<string, string> | null {
         const reg = this.committedRegistries.get(normalizedPath);
-        if (!reg || reg.snapshots.size === 0) {
+        if (!reg) {
             return null;
         }
         const out = new Map<string, string>();
@@ -140,20 +164,37 @@ export class HostPlaybackController {
         return out;
     }
 
-    run(
+    private prepareRun(
         normalizedPath: string,
         source: string,
-        trigger: QueuedTrigger,
-        senderId: string,
-        tempoMeta?: { tempo: number; numerator: number; denominator: number },
         targetSlotIds?: readonly string[],
         excludedClaimIds?: ReadonlySet<string>,
-    ): SessionPlaybackCommand {
+    ): {
+        registry: SlotRegistry;
+        runSource: string;
+        tree: PatchDocumentTree;
+        effectiveTargetSet: Set<string> | undefined;
+        partialAppliedBySlot: Map<string, readonly string[]>;
+        noopClaimIds: string[];
+        spliceEdits: SourceEdit[];
+    } {
         const parsedLive = parseShoreline(source, {
             cache: false,
             recover: true,
         });
         const liveTree = buildPatchDocumentTree(parsedLive);
+        // Switching to a different playing buffer resets stale registries from
+        // prior buffers so only the active playing patch has a committed baseline.
+        if (
+            this.activeBufferPath !== null &&
+            this.activeBufferPath !== normalizedPath
+        ) {
+            for (const p of [...this.committedRegistries.keys()]) {
+                if (p !== normalizedPath) {
+                    this.committedRegistries.delete(p);
+                }
+            }
+        }
         let registry = this.committedRegistries.get(normalizedPath);
         if (!registry) {
             registry = new SlotRegistry();
@@ -213,7 +254,20 @@ export class HostPlaybackController {
                 );
                 if (spliced.changed) {
                     effectiveTargetSet.add(slotId);
-                    partialAppliedBySlot.set(slotId, spliced.appliedFacetIds);
+                    // Also release any explicit parent sub-facet claim (e.g.
+                    // `::body` or `::enosc`) that covers no remaining dirty facets.
+                    const fullyClearedParents = [...subFacets].filter(
+                        (cid) =>
+                            !spliced.remainingFacetIds.some((rem) =>
+                                facetCovers(cid, rem),
+                            ),
+                    );
+                    partialAppliedBySlot.set(slotId, [
+                        ...new Set([
+                            ...spliced.appliedFacetIds,
+                            ...fullyClearedParents,
+                        ]),
+                    ]);
                     if (spliced.sourceText !== liveSlot.sourceText) {
                         spliceEdits.push({
                             end: liveSlot.span.end,
@@ -262,7 +316,7 @@ export class HostPlaybackController {
                     const allowed = new Set<string>();
                     for (const f of diff.facets) {
                         const blockedByOther = [...subExcl].some((ex) =>
-                            facetCovers(ex, f.facetId),
+                            facetsConflict(ex, f.facetId),
                         );
                         if (!blockedByOther) {
                             allowed.add(f.facetId);
@@ -320,7 +374,44 @@ export class HostPlaybackController {
                   )
                 : liveTree;
 
-        const plan = registry.planMerge(tree, undefined, effectiveTargetSet);
+        return {
+            effectiveTargetSet,
+            noopClaimIds,
+            partialAppliedBySlot,
+            registry,
+            runSource,
+            spliceEdits,
+            tree,
+        };
+    }
+
+    private finalizeRun(
+        normalizedPath: string,
+        trigger: QueuedTrigger,
+        senderId: string,
+        tempoMeta:
+            | { tempo: number; numerator: number; denominator: number }
+            | undefined,
+        targetSlotIds: readonly string[] | undefined,
+        prepared: ReturnType<HostPlaybackController['prepareRun']>,
+        runtimeErrors?: ReadonlyMap<string, string>,
+    ): SessionPlaybackCommand {
+        const {
+            effectiveTargetSet,
+            noopClaimIds,
+            partialAppliedBySlot,
+            registry,
+            runSource,
+            spliceEdits,
+            tree,
+        } = prepared;
+
+        const plan = registry.planMerge(
+            tree,
+            runtimeErrors && runtimeErrors.size > 0 ? runtimeErrors : undefined,
+            effectiveTargetSet,
+        );
+        const { diff, slotStatuses } = plan;
 
         let effectiveSource: string;
         if (
@@ -401,10 +492,7 @@ export class HostPlaybackController {
             }
         }
 
-        const updatedSlots = [
-            ...plan.diff.addedSlots,
-            ...plan.diff.updatedSlots,
-        ];
+        const updatedSlots = [...diff.addedSlots, ...diff.updatedSlots];
         const command: SessionPlaybackCommand = {
             atBar,
             bufferPath: normalizedPath,
@@ -413,8 +501,8 @@ export class HostPlaybackController {
             senderId,
             seq: ++this.playbackSeq,
             source: effectiveSource,
-            ...(plan.diff.staleSlots.length > 0
-                ? { staleSlots: [...plan.diff.staleSlots] }
+            ...(diff.staleSlots.length > 0
+                ? { staleSlots: [...diff.staleSlots] }
                 : {}),
             ...(targetSlotIds !== undefined
                 ? { targetSlotIds: [...targetSlotIds] }
@@ -423,16 +511,16 @@ export class HostPlaybackController {
             ...(updatedSlots.length > 0 ? { updatedSlots } : {}),
         };
         const unclaimedSlotIds = new Set(
-            plan.slotStatuses
+            slotStatuses
                 .filter((s) => s.reason === 'unclaimed')
                 .map((s) => s.id),
         );
         const committedClaims: string[] = [...noopClaimIds];
         for (const slotId of [
-            ...plan.diff.addedSlots,
-            ...plan.diff.updatedSlots,
-            ...plan.diff.unchangedSlots,
-            ...plan.diff.removedSlots,
+            ...diff.addedSlots,
+            ...diff.updatedSlots,
+            ...diff.unchangedSlots,
+            ...diff.removedSlots,
         ]) {
             if (unclaimedSlotIds.has(slotId)) {
                 continue;
@@ -452,9 +540,9 @@ export class HostPlaybackController {
         if (targetSlotIds) {
             const committedSlotSet = new Set(
                 [
-                    ...plan.diff.addedSlots,
-                    ...plan.diff.updatedSlots,
-                    ...plan.diff.unchangedSlots,
+                    ...diff.addedSlots,
+                    ...diff.updatedSlots,
+                    ...diff.unchangedSlots,
                 ].filter((id) => !unclaimedSlotIds.has(id)),
             );
             for (const cid of targetSlotIds) {
@@ -468,6 +556,7 @@ export class HostPlaybackController {
                 }
             }
         }
+        this.activeBufferPath = normalizedPath;
         this.lastCommittedSlotIds = [...new Set(committedClaims)];
         this.lastPlayback = command;
         this.bridge.onClockConfig(toLocalClockConfig(this.clock, 0));
@@ -476,7 +565,72 @@ export class HostPlaybackController {
         return command;
     }
 
+    run(
+        normalizedPath: string,
+        source: string,
+        trigger: QueuedTrigger,
+        senderId: string,
+        tempoMeta?: { tempo: number; numerator: number; denominator: number },
+        targetSlotIds?: readonly string[],
+        excludedClaimIds?: ReadonlySet<string>,
+    ): SessionPlaybackCommand {
+        const prepared = this.prepareRun(
+            normalizedPath,
+            source,
+            targetSlotIds,
+            excludedClaimIds,
+        );
+        return this.finalizeRun(
+            normalizedPath,
+            trigger,
+            senderId,
+            tempoMeta,
+            targetSlotIds,
+            prepared,
+        );
+    }
+
+    async runValidated(
+        normalizedPath: string,
+        source: string,
+        trigger: QueuedTrigger,
+        senderId: string,
+        tempoMeta?: { tempo: number; numerator: number; denominator: number },
+        targetSlotIds?: readonly string[],
+        excludedClaimIds?: ReadonlySet<string>,
+        isStillCurrent?: () => boolean,
+    ): Promise<SessionPlaybackCommand> {
+        const prepared = this.prepareRun(
+            normalizedPath,
+            source,
+            targetSlotIds,
+            excludedClaimIds,
+        );
+        let runtimeErrors: ReadonlyMap<string, string> | undefined;
+        if (this.bridge.validatePlaybackCandidate) {
+            runtimeErrors = await this.bridge.validatePlaybackCandidate(
+                normalizedPath,
+                prepared.runSource,
+                prepared.registry,
+                prepared.effectiveTargetSet,
+            );
+            if (isStillCurrent && !isStillCurrent()) {
+                throw new Error('Playback start cancelled');
+            }
+        }
+        return this.finalizeRun(
+            normalizedPath,
+            trigger,
+            senderId,
+            tempoMeta,
+            targetSlotIds,
+            prepared,
+            runtimeErrors,
+        );
+    }
+
     stop(senderId: string): SessionPlaybackCommand {
+        this.activeBufferPath = null;
         this.committedRegistries.clear();
         this.lastCommittedSlotIds = [];
         const now = Date.now();

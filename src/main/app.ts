@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import {
     BrowserWindow,
     Menu,
@@ -1182,6 +1183,29 @@ function sessionRelPath(filePath: string): string | null {
     }
 }
 
+function isAppManagedFile(filePath: string): boolean {
+    return (
+        path.isAbsolute(filePath) &&
+        path.resolve(filePath) === path.resolve(KEYBINDINGS_FILE)
+    );
+}
+
+function fileTreeHasPath(
+    entries: readonly FileTreeEntry[],
+    targetRel: string,
+): boolean {
+    const normalized = targetRel.replace(/\\/g, '/').replace(/^\/+/, '');
+    for (const entry of entries) {
+        if (entry.path === normalized) {
+            return true;
+        }
+        if (entry.children && fileTreeHasPath(entry.children, normalized)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /** Route a mutating filesystem IPC handler through the active session when applicable. */
 async function runInSessionFs(
     paths: string[],
@@ -1203,7 +1227,10 @@ async function runInSessionFs(
             };
         }
     }
-    if (sessionManager.getRole() === 'guest') {
+    if (
+        sessionManager.getRole() === 'guest' &&
+        !paths.every(isAppManagedFile)
+    ) {
         return { error: 'Path outside session workspace', success: false };
     }
     return null;
@@ -1988,7 +2015,10 @@ registerIPCHandler('FS_READ_FILE', async (relativePath) => {
             const opened = await sessionManager.openFile(rel);
             return opened.content;
         }
-        if (sessionManager.getRole() === 'guest') {
+        if (
+            sessionManager.getRole() === 'guest' &&
+            !isAppManagedFile(relativePath)
+        ) {
             throw new Error(`Path outside session workspace: ${relativePath}`);
         }
     }
@@ -2294,7 +2324,24 @@ registerIPCHandler('FS_SHOW_SAVE_DIALOG', async (defaultPath?: string) => {
             isGuestSession ? undefined : workspaceLinkedFolders,
         );
         if (contained) {
-            return path.relative(saveRoot, contained);
+            const rel = path.relative(saveRoot, contained);
+            if (
+                isGuestSession &&
+                fileTreeHasPath(sessionManager.getSnapshot().fileTree, rel)
+            ) {
+                const confirm = await dialog.showMessageBox({
+                    buttons: ['Replace', 'Cancel'],
+                    cancelId: 1,
+                    defaultId: 1,
+                    detail: `${rel} already exists in the host workspace.`,
+                    message: 'Replace existing file on host?',
+                    type: 'warning',
+                });
+                if (confirm.response !== 0) {
+                    continue;
+                }
+            }
+            return rel;
         }
 
         await dialog.showMessageBox({
@@ -3112,6 +3159,50 @@ const sessionManager = new SessionManager({
     readFileForEditor: async (absPath) => readEditorContent(absPath),
     trashPath: async (absPath) => {
         await shell.trashItem(absPath);
+    },
+    validatePlaybackCandidate: async (
+        bufferPath,
+        source,
+        committedRegistry,
+        targetSlotIds,
+    ) => {
+        const cloneReg = new SlotRegistry();
+        cloneReg.commit(new Map(committedRegistry.snapshots));
+        const root = activeWorkspaceRoot();
+        const uri = root
+            ? pathToFileURL(path.join(root, bufferPath)).href
+            : undefined;
+        const sub = await executeSl2Subprograms(
+            source,
+            schemas,
+            cloneReg,
+            lspSubprogramTranspiler(uri, new AbortController().signal),
+            {
+                ...buildExecutionOptions(),
+                autoCommit: false,
+                targetSlotIds,
+                validatePatch: validatePatchGraph,
+            },
+        );
+        if (sub.status === 'unavailable') {
+            throw new Error(`Could not compile this patch. ${sub.reason}`);
+        }
+        if (sub.status === 'refused') {
+            if (sub.diagnostics.length > 0) {
+                throw patchRefusal(source, [...sub.diagnostics]);
+            }
+            throw new Error(
+                sub.slotErrors.map((e) => e.message).join('\n') ||
+                    'Patch could not run',
+            );
+        }
+        const runtimeErrors = new Map<string, string>();
+        for (const err of sub.slotErrors) {
+            if (!runtimeErrors.has(err.slotId)) {
+                runtimeErrors.set(err.slotId, err.message);
+            }
+        }
+        return runtimeErrors;
     },
     writeFileFromEditor: async (absPath, content) => {
         const toWrite = isPatchPath(absPath)

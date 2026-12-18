@@ -339,6 +339,8 @@ export interface SessionSnapshot {
     fileTree: FileTreeEntry[];
     /** Shared open editor buffer paths (workspace-relative files and `untitled:<n>`) synced across all peers. */
     openEditors?: string[];
+    /** Monotonic Host revision for `openEditors` so RPC replies and control broadcasts never race. */
+    openEditorsRev?: number;
     /** Host's currently active editor buffer path (used to focus the same tab when joining). */
     hostActiveEditor?: string | null;
     /** Live per-buffer `.sl2` slot ownership claims across connected peers. */

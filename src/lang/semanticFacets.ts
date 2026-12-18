@@ -1,6 +1,7 @@
 import {
     isIdentifier,
     isTrackStatement,
+    outerRange,
     type Expression,
     type ObjectExpression,
     type Property,
@@ -182,14 +183,10 @@ function canonicalEqual(a: ShorelineNode, b: ShorelineNode): boolean {
 }
 
 /**
- * Returns true if the first non-whitespace token starting at `offset` is `.`
- * (or `?.`), and false when a closing `)` precedes the dot (parenthesized receiver).
+ * Advances `offset` past whitespace, `// ...`, and `/* ... *\/` comments,
+ * stopping at `limit` or the first non-trivia character.
  */
-function hasDirectDotAt(
-    source: string,
-    offset: number,
-    limit: number,
-): boolean {
+function skipTrivia(source: string, offset: number, limit: number): number {
     let i = offset;
     while (i < limit) {
         const ch = source[i];
@@ -207,9 +204,46 @@ function hasDirectDotAt(
             i = close === -1 ? limit : close + 2;
             continue;
         }
-        return ch === '.' || (ch === '?' && source[i + 1] === '.');
+        break;
     }
-    return false;
+    return i;
+}
+
+/**
+ * Returns true if the first non-trivia token starting at `offset` is `.`
+ * (or `?.`), and false when a closing `)` precedes the dot (parenthesized receiver).
+ */
+function hasDirectDotAt(
+    source: string,
+    offset: number,
+    limit: number,
+): boolean {
+    const i = skipTrivia(source, offset, limit);
+    if (i >= limit) {
+        return false;
+    }
+    const ch = source[i];
+    return ch === '.' || (ch === '?' && source[i + 1] === '.');
+}
+
+/**
+ * Locates the opening `(` of a `CallExpression`'s argument list, skipping any
+ * generic `typeArguments`, optional-call `?.`, whitespace, and comments.
+ */
+function callArgsOpenParen(
+    source: string,
+    call: ShorelineNode & {
+        type: 'CallExpression';
+        callee: ShorelineNode;
+        typeArguments?: ShorelineNode | null;
+    },
+): number {
+    const afterHead = call.typeArguments?.end ?? outerRange(call.callee).end;
+    let i = skipTrivia(source, afterHead, call.end);
+    if (source[i] === '?' && source[i + 1] === '.') {
+        i = skipTrivia(source, i + 2, call.end);
+    }
+    return i < call.end && source[i] === '(' ? i : -1;
 }
 
 // ── Fluent chain unwinding ──────────────────────────────────────────────────
@@ -353,6 +387,7 @@ function isSimpleObject(
     if (node.type !== 'ObjectExpression') {
         return false;
     }
+    const seen = new Set<string>();
     for (const prop of node.properties) {
         if (
             prop.type !== 'Property' ||
@@ -362,9 +397,11 @@ function isSimpleObject(
         ) {
             return false;
         }
-        if (!propertyKeyName(prop)) {
+        const key = propertyKeyName(prop);
+        if (!key || seen.has(key)) {
             return false;
         }
+        seen.add(key);
     }
     return true;
 }
@@ -441,11 +478,7 @@ function trimmedDotStart(
     dotStart: number,
     nodeEnd: number,
 ): number {
-    let i = dotStart;
-    while (i < nodeEnd && /\s/.test(source[i] ?? '')) {
-        i += 1;
-    }
-    return i;
+    return skipTrivia(source, dotStart, nodeEnd);
 }
 
 function tailStepsEqualOwn(cStep: TailStep, lStep: TailStep): boolean {
@@ -469,15 +502,16 @@ function tailStepsEqualOwn(cStep: TailStep, lStep: TailStep): boolean {
     return true;
 }
 
-/** Canonical LCS matching of array elements, returning matched `(ci, li)` pairs in ascending order. */
-function computeCanonicalArrayLcs(
+/** LCS matching of array elements by a key function, returning matched `(ci, li)` pairs in ascending order. */
+function computeArrayLcsByKey(
     cEls: readonly ShorelineNode[],
     lEls: readonly ShorelineNode[],
+    keyOf: (el: ShorelineNode) => string | null,
 ): Array<{ ci: number; li: number }> {
     const m = cEls.length;
     const n = lEls.length;
-    const cKeys = cEls.map(canonicalFingerprint);
-    const lKeys = lEls.map(canonicalFingerprint);
+    const cKeys = cEls.map(keyOf);
+    const lKeys = lEls.map(keyOf);
     const eq = (i: number, j: number): boolean =>
         cKeys[i] !== null && cKeys[i] === lKeys[j];
     const dp: number[][] = Array.from({ length: m + 1 }, () =>
@@ -507,6 +541,34 @@ function computeCanonicalArrayLcs(
         }
     }
     return pairs;
+}
+
+/** Structural signature used to align edited array elements inside LCS gaps before falling back positionally. */
+function arrayElementSignature(node: ShorelineNode): string | null {
+    const un = unwrapAssertions(node);
+    if (isSimpleObject(un)) {
+        return 'obj';
+    }
+    if (isSimpleArray(un)) {
+        return 'arr';
+    }
+    if (isBinaryExpression(un)) {
+        return `bin:${un.operator}`;
+    }
+    const steps = unwindChain(un);
+    if (steps.length > 0) {
+        const head = steps[0];
+        if (head.kind === 'call') {
+            return `call:${head.name}`;
+        }
+        if (head.kind === 'base' && head.name === 'pattern') {
+            return 'pattern';
+        }
+        if (steps.length > 1) {
+            return `chain:${head.name}`;
+        }
+    }
+    return null;
 }
 
 function headsAlign(c0: ChainStep, l0: ChainStep): boolean {
@@ -564,71 +626,50 @@ function pairChainTails(
         }
         const m = cIdxs.length;
         const n = lIdxs.length;
-        const count = Math.min(m, n);
-        // Monotonic DP pairing exactly `count` elements from cIdxs and lIdxs,
-        // maximizing (exactMatches * 1000 - normalizedPositionDistance).
-        const NEG = -1e12;
-        const dp: number[][][] = Array.from({ length: m + 1 }, () =>
-            Array.from({ length: n + 1 }, () =>
-                new Array<number>(count + 1).fill(NEG),
-            ),
+        // 2D weighted LCS: PAIR_BONUS forces maximum cardinality `min(m, n)`,
+        // then maximizes `exactMatches * EXACT_BONUS - normalizedPositionDistance`.
+        const PAIR_BONUS = 1e8;
+        const EXACT_BONUS = 1e3;
+        const dp: number[][] = Array.from({ length: m + 1 }, () =>
+            new Array<number>(n + 1).fill(0),
         );
-        const choice: number[][][] = Array.from({ length: m + 1 }, () =>
-            Array.from({ length: n + 1 }, () =>
-                new Array<number>(count + 1).fill(0),
-            ),
+        const choice: Uint8Array[] = Array.from(
+            { length: m },
+            () => new Uint8Array(n),
         );
-        for (let i = 0; i <= m; i++) {
-            for (let j = 0; j <= n; j++) {
-                dp[i][j][0] = 0;
-            }
-        }
         for (let i = m - 1; i >= 0; i--) {
             for (let j = n - 1; j >= 0; j--) {
-                const maxK = Math.min(count, m - i, n - j);
-                for (let k = 1; k <= maxK; k++) {
-                    let best = NEG;
-                    let bestChoice = 0;
-                    // Pair (i, j)
-                    const pairBase = dp[i + 1][j + 1][k - 1];
-                    if (pairBase > NEG / 2) {
-                        const ci = cIdxs[i];
-                        const li = lIdxs[j];
-                        const exact = tailStepsEqualOwn(cTail[ci], lTail[li])
-                            ? 1000
-                            : 0;
-                        const dist = Math.abs(ci / cScale - li / lScale);
-                        const score = pairBase + exact - dist;
-                        if (score > best) {
-                            best = score;
-                            bestChoice = 1;
-                        }
-                    }
-                    // Skip cIdxs[i]
-                    if (dp[i + 1][j][k] > best) {
-                        best = dp[i + 1][j][k];
-                        bestChoice = 2;
-                    }
-                    // Skip lIdxs[j]
-                    if (dp[i][j + 1][k] > best) {
-                        best = dp[i][j + 1][k];
-                        bestChoice = 3;
-                    }
-                    dp[i][j][k] = best;
-                    choice[i][j][k] = bestChoice;
+                const ci = cIdxs[i];
+                const li = lIdxs[j];
+                const pairScore =
+                    dp[i + 1][j + 1] +
+                    PAIR_BONUS +
+                    (tailStepsEqualOwn(cTail[ci], lTail[li])
+                        ? EXACT_BONUS
+                        : 0) -
+                    Math.abs(ci / cScale - li / lScale);
+                const skipC = dp[i + 1][j];
+                const skipL = dp[i][j + 1];
+                if (pairScore >= skipC && pairScore >= skipL) {
+                    dp[i][j] = pairScore;
+                    choice[i][j] = 1;
+                } else if (skipC >= skipL) {
+                    dp[i][j] = skipC;
+                    choice[i][j] = 2;
+                } else {
+                    dp[i][j] = skipL;
+                    choice[i][j] = 3;
                 }
             }
         }
         let i = 0;
         let j = 0;
-        let k = count;
-        while (k > 0 && i < m && j < n) {
-            const c = choice[i][j][k];
+        while (i < m && j < n) {
+            const c = choice[i][j];
             if (c === 1) {
                 pairs.push({ ci: cIdxs[i], li: lIdxs[j] });
                 i += 1;
                 j += 1;
-                k -= 1;
             } else if (c === 2) {
                 i += 1;
             } else {
@@ -649,15 +690,42 @@ function isBinaryExpression(node: ShorelineNode): node is ShorelineNode & {
     return node.type === 'BinaryExpression';
 }
 
-function statementRootExpression(stmt: Statement): Expression | null {
-    if (isTrackStatement(stmt)) {
-        return stmt.body;
+function statementRootExpressions(
+    cStmt: Statement,
+    lStmt: Statement,
+): { cExpr: Expression; lExpr: Expression } | null {
+    if (cStmt.type !== lStmt.type) {
+        return null;
     }
-    if (stmt.type === 'VariableDeclaration' && stmt.declarations.length === 1) {
-        return stmt.declarations[0].init ?? null;
+    if (
+        cStmt.type === 'VariableDeclaration' &&
+        lStmt.type === 'VariableDeclaration'
+    ) {
+        if (
+            cStmt.kind !== lStmt.kind ||
+            cStmt.declarations.length !== 1 ||
+            lStmt.declarations.length !== 1
+        ) {
+            return null;
+        }
+        const cDecl = cStmt.declarations[0];
+        const lDecl = lStmt.declarations[0];
+        if (
+            !cDecl.init ||
+            !lDecl.init ||
+            Boolean((cDecl as { definite?: boolean }).definite) !==
+                Boolean((lDecl as { definite?: boolean }).definite) ||
+            !canonicalEqual(cDecl.id, lDecl.id)
+        ) {
+            return null;
+        }
+        return { cExpr: cDecl.init, lExpr: lDecl.init };
     }
-    if (stmt.type === 'ExpressionStatement') {
-        return stmt.expression;
+    if (
+        cStmt.type === 'ExpressionStatement' &&
+        lStmt.type === 'ExpressionStatement'
+    ) {
+        return { cExpr: cStmt.expression, lExpr: lStmt.expression };
     }
     return null;
 }
@@ -760,80 +828,54 @@ function diffAndSpliceObject(
         if (canonicalEqual(cProp.value, lProp.value)) {
             continue;
         }
-        const cVal = unwrapAssertions(cProp.value);
-        const lVal = unwrapAssertions(lProp.value);
+        const nextText = diffAndSpliceExpr(
+            cProp.value,
+            lProp.value,
+            facetKey,
+            key,
+            ctx,
+            selected,
+            applied,
+        );
         if (
-            (isSimpleObject(cVal) && isSimpleObject(lVal)) ||
-            (isSimpleArray(cVal) && isSimpleArray(lVal)) ||
-            (cVal.type === 'CallExpression' &&
-                lVal.type === 'CallExpression') ||
-            (cVal.type === 'MemberExpression' &&
-                lVal.type === 'MemberExpression')
+            selected &&
+            nextText !==
+                ctx.committedSource.slice(cProp.value.start, cProp.value.end)
         ) {
-            const nextText = diffAndSpliceExpr(
-                cVal,
-                lVal,
-                cVal.type === 'CallExpression' ||
-                    cVal.type === 'MemberExpression'
-                    ? `${facetKey}/`
-                    : facetKey,
-                key,
-                ctx,
-                selected,
-                applied,
-            );
-            if (
-                selected &&
-                nextText !== ctx.committedSource.slice(cVal.start, cVal.end)
-            ) {
+            if (cProp.shorthand) {
                 modifiedReplacements.set(key, {
-                    end: cVal.end,
-                    start: cVal.start,
+                    end: cProp.end,
+                    start: cProp.start,
+                    text: `${ctx.committedSource.slice(cProp.key.start, cProp.key.end)}: ${nextText}`,
+                });
+            } else {
+                modifiedReplacements.set(key, {
+                    end: cProp.value.end,
+                    start: cProp.value.start,
                     text: nextText,
                 });
-            }
-        } else {
-            ctx.facets.push({
-                facetId,
-                facetKey,
-                kind: 'modified',
-                label: key,
-                slotId: ctx.slotId,
-                span: shiftSpan(
-                    { end: lProp.value.end, start: lProp.value.start },
-                    ctx.liveOffset,
-                ),
-            });
-            if (selected && isFacetSelected(selected, facetId)) {
-                applied.add(facetId);
-                if (cProp.shorthand) {
-                    modifiedReplacements.set(key, {
-                        end: cProp.end,
-                        start: cProp.start,
-                        text: ctx.liveSource.slice(lProp.start, lProp.end),
-                    });
-                } else {
-                    modifiedReplacements.set(key, {
-                        end: cProp.value.end,
-                        start: cProp.value.start,
-                        text: ctx.liveSource.slice(
-                            lProp.value.start,
-                            lProp.value.end,
-                        ),
-                    });
-                }
             }
         }
     }
 
     // Removed properties
-    for (const cProp of cObj.properties) {
+    for (let ci = 0; ci < cObj.properties.length; ci++) {
+        const cProp = cObj.properties[ci];
         const key = propertyKeyName(cProp);
         if (!key || lByKey.has(key)) {
             continue;
         }
         const facetKey = prefix ? `${prefix}.${key}` : key;
         const facetId = makeFacetId(ctx.slotId, facetKey);
+        let anchorOffset = Math.min(lObj.start + 1, lObj.end);
+        for (let prevC = ci - 1; prevC >= 0; prevC--) {
+            const prevKey = propertyKeyName(cObj.properties[prevC]);
+            const prevLive = prevKey ? lByKey.get(prevKey) : undefined;
+            if (prevLive) {
+                anchorOffset = prevLive.end;
+                break;
+            }
+        }
         ctx.facets.push({
             facetId,
             facetKey,
@@ -841,7 +883,7 @@ function diffAndSpliceObject(
             label: key,
             slotId: ctx.slotId,
             span: shiftSpan(
-                { end: lObj.end, start: lObj.start },
+                { end: anchorOffset, start: anchorOffset },
                 ctx.liveOffset,
             ),
         });
@@ -899,6 +941,7 @@ function diffAndSpliceArray(
     selected: ReadonlySet<string> | null,
     applied: Set<string>,
 ): string {
+    const appliedBefore = applied.size;
     const cleanKey = pathKey.endsWith('/') ? pathKey.slice(0, -1) : pathKey;
     const cEls = cArr.elements as ShorelineNode[];
     const lEls = lArr.elements as ShorelineNode[];
@@ -991,42 +1034,47 @@ function diffAndSpliceArray(
         return selected ? ctx.committedSource.slice(cArr.start, cArr.end) : '';
     }
 
-    // Length-changing array diff via canonical LCS anchors + positional gap pairing.
-    const lcs = computeCanonicalArrayLcs(cEls, lEls);
+    // Length-changing array diff via canonical LCS anchors + structural/positional gap pairing.
+    const lcs = computeArrayLcsByKey(cEls, lEls, canonicalFingerprint);
     const boundaries = [...lcs, { ci: cEls.length, li: lEls.length }];
     const outElements: string[] = [];
     let cCursor = 0;
     let lCursor = 0;
 
-    for (const anchor of boundaries) {
-        const gapC = anchor.ci - cCursor;
-        const gapL = anchor.li - lCursor;
+    const emitPaired = (ci: number, li: number): void => {
+        const cEl = cEls[ci];
+        const lEl = lEls[li];
+        const itemKey = cleanKey ? `${cleanKey}.${li}` : String(li);
+        const nextText = diffAndSpliceExpr(
+            cEl,
+            lEl,
+            itemKey,
+            formatFacetLabel(itemKey),
+            ctx,
+            selected,
+            applied,
+        );
+        if (selected) {
+            outElements.push(nextText);
+        }
+    };
+
+    const emitSubGap = (
+        cStart: number,
+        cEnd: number,
+        lStart: number,
+        lEnd: number,
+    ): void => {
+        const gapC = cEnd - cStart;
+        const gapL = lEnd - lStart;
         const pairedGap = Math.min(gapC, gapL);
 
-        // Pair overlapping elements inside the gap positionally
         for (let k = 0; k < pairedGap; k++) {
-            const ci = cCursor + k;
-            const li = lCursor + k;
-            const cEl = cEls[ci];
-            const lEl = lEls[li];
-            const itemKey = cleanKey ? `${cleanKey}.${li}` : String(li);
-            const nextText = diffAndSpliceExpr(
-                cEl,
-                lEl,
-                itemKey,
-                formatFacetLabel(itemKey),
-                ctx,
-                selected,
-                applied,
-            );
-            if (selected) {
-                outElements.push(nextText);
-            }
+            emitPaired(cStart + k, lStart + k);
         }
 
-        // Added elements in the gap
         for (let k = pairedGap; k < gapL; k++) {
-            const li = lCursor + k;
+            const li = lStart + k;
             const lEl = lEls[li];
             const itemKey = cleanKey ? `${cleanKey}.${li}` : String(li);
             const facetId = makeFacetId(ctx.slotId, itemKey);
@@ -1047,14 +1095,13 @@ function diffAndSpliceArray(
             }
         }
 
-        // Removed elements in the gap
         for (let k = pairedGap; k < gapC; k++) {
-            const ci = cCursor + k;
+            const ci = cStart + k;
             const cEl = cEls[ci];
             const itemKey = cleanKey ? `${cleanKey}.-${ci}` : `-${ci}`;
             const facetId = makeFacetId(ctx.slotId, itemKey);
             const prevLive =
-                lCursor + pairedGap > 0 ? lEls[lCursor + pairedGap - 1] : null;
+                lStart + pairedGap > 0 ? lEls[lStart + pairedGap - 1] : null;
             const anchorOffset = prevLive
                 ? prevLive.end
                 : Math.min(lArr.start + 1, lArr.end);
@@ -1079,6 +1126,31 @@ function diffAndSpliceArray(
                 }
             }
         }
+    };
+
+    for (const anchor of boundaries) {
+        const gapC = anchor.ci - cCursor;
+        const gapL = anchor.li - lCursor;
+        if (gapC > 0 && gapL > 0) {
+            const structPairs = computeArrayLcsByKey(
+                cEls.slice(cCursor, anchor.ci),
+                lEls.slice(lCursor, anchor.li),
+                arrayElementSignature,
+            );
+            let subC = cCursor;
+            let subL = lCursor;
+            for (const pair of structPairs) {
+                const ci = cCursor + pair.ci;
+                const li = lCursor + pair.li;
+                emitSubGap(subC, ci, subL, li);
+                emitPaired(ci, li);
+                subC = ci + 1;
+                subL = li + 1;
+            }
+            emitSubGap(subC, anchor.ci, subL, anchor.li);
+        } else {
+            emitSubGap(cCursor, anchor.ci, lCursor, anchor.li);
+        }
 
         // Emit the identical LCS anchor element itself
         if (anchor.ci < cEls.length && selected) {
@@ -1091,6 +1163,9 @@ function diffAndSpliceArray(
 
     if (!selected) {
         return '';
+    }
+    if (applied.size === appliedBefore) {
+        return ctx.committedSource.slice(cArr.start, cArr.end);
     }
     return `[${outElements.join(', ')}]`;
 }
@@ -1125,11 +1200,8 @@ function diffAndSpliceCallArgs(
         });
         if (selected && isFacetSelected(selected, facetId)) {
             applied.add(facetId);
-            const cOpen = ctx.committedSource.indexOf(
-                '(',
-                cStep.node.callee.end,
-            );
-            const lOpen = ctx.liveSource.indexOf('(', lStep.node.callee.end);
+            const cOpen = callArgsOpenParen(ctx.committedSource, cStep.node);
+            const lOpen = callArgsOpenParen(ctx.liveSource, lStep.node);
             if (cOpen !== -1 && lOpen !== -1) {
                 callReplacements.push({
                     end: cStep.node.end,
@@ -1285,7 +1357,7 @@ function diffAndSpliceCallArgs(
         return;
     }
 
-    const cOpen = ctx.committedSource.indexOf('(', cStep.node.callee.end);
+    const cOpen = callArgsOpenParen(ctx.committedSource, cStep.node);
     if (cOpen === -1) {
         return;
     }
@@ -1758,16 +1830,29 @@ function diffAndSpliceExpr(
                 const cStep = cTail[ci];
                 const remKey = joinStep(cStep.key);
                 const remFacetId = makeFacetId(ctx.slotId, remKey);
-                // Anchor right after the nearest surviving preceding step in liveSource.
-                let anchorEnd = l0.node.end;
+                // Span the whitespace/trivia gap between the nearest surviving
+                // preceding step and the next live step's `.` (or chain end) so
+                // multiline deletions always intersect the deletion stamp.
+                let prevLi = -1;
                 for (let prevC = ci - 1; prevC >= 0; prevC--) {
-                    const prevLi =
+                    const matchedLi =
                         pairedByC.get(prevC) ?? tapSwapByC.get(prevC)?.li;
-                    if (prevLi !== undefined) {
-                        anchorEnd = lTail[prevLi].node.end;
+                    if (matchedLi !== undefined) {
+                        prevLi = matchedLi;
                         break;
                     }
                 }
+                const anchorEnd =
+                    prevLi >= 0 ? lTail[prevLi].node.end : l0.node.end;
+                const nextLiveStep =
+                    prevLi + 1 < lTail.length ? lTail[prevLi + 1] : null;
+                const gapEnd = nextLiveStep
+                    ? trimmedDotStart(
+                          ctx.liveSource,
+                          nextLiveStep.dotStart,
+                          nextLiveStep.node.end,
+                      )
+                    : lUn.end;
                 ctx.facets.push({
                     facetId: remFacetId,
                     facetKey: remKey,
@@ -1775,7 +1860,10 @@ function diffAndSpliceExpr(
                     label: cStep.name,
                     slotId: ctx.slotId,
                     span: shiftSpan(
-                        { end: anchorEnd, start: anchorEnd },
+                        {
+                            end: Math.max(anchorEnd, gapEnd),
+                            start: anchorEnd,
+                        },
                         ctx.liveOffset,
                     ),
                 });
@@ -1951,7 +2039,7 @@ function diffAndSpliceTrack(
                       end: lTrack.label.end,
                       start: lTrack.label.start + dollarIdx,
                   }
-                : { end: lTrack.label.end, start: lTrack.label.start };
+                : { end: lTrack.label.end, start: lTrack.label.end };
         ctx.facets.push({
             facetId,
             facetKey: 'routing',
@@ -2021,6 +2109,104 @@ function diffAndSpliceTrack(
     );
 }
 
+interface SlotStatementOutcome {
+    ctx: DiffContext;
+    applied: Set<string>;
+    synthesized: string;
+    wholeSlotStructural: boolean;
+}
+
+function runSlotStatementDiffOrSplice(
+    committedSource: string,
+    liveSource: string,
+    slotId: string,
+    liveSlotOffset: number,
+    selected: ReadonlySet<string> | null,
+): SlotStatementOutcome {
+    const ctx: DiffContext = {
+        committedSource,
+        facets: [],
+        liveOffset: liveSlotOffset,
+        liveSource,
+        slotId,
+        structural: false,
+    };
+    const applied = new Set<string>();
+    const cStmt = parseSingleStatement(committedSource);
+    const lStmt = parseSingleStatement(liveSource);
+
+    const structuralFallback = (): SlotStatementOutcome => {
+        ctx.structural = true;
+        ctx.facets.push({
+            facetId: slotId,
+            facetKey: null,
+            kind: 'structural',
+            label: 'slot',
+            slotId,
+            span: shiftSpan(
+                { end: liveSource.length, start: 0 },
+                liveSlotOffset,
+            ),
+        });
+        return {
+            applied,
+            ctx,
+            synthesized: committedSource,
+            wholeSlotStructural: true,
+        };
+    };
+
+    if (!cStmt || !lStmt || cStmt.type !== lStmt.type) {
+        return structuralFallback();
+    }
+
+    if (isTrackStatement(cStmt) && isTrackStatement(lStmt)) {
+        const synthesized = diffAndSpliceTrack(
+            cStmt,
+            lStmt,
+            ctx,
+            selected,
+            applied,
+        );
+        return { applied, ctx, synthesized, wholeSlotStructural: false };
+    }
+
+    const exprs = statementRootExpressions(cStmt, lStmt);
+    if (!exprs) {
+        if (canonicalEqual(cStmt, lStmt)) {
+            return {
+                applied,
+                ctx,
+                synthesized: committedSource,
+                wholeSlotStructural: false,
+            };
+        }
+        return structuralFallback();
+    }
+
+    const nextExpr = diffAndSpliceExpr(
+        exprs.cExpr,
+        exprs.lExpr,
+        '',
+        'value',
+        ctx,
+        selected,
+        applied,
+    );
+    const synthesized =
+        !selected ||
+        nextExpr === committedSource.slice(exprs.cExpr.start, exprs.cExpr.end)
+            ? committedSource
+            : applyReplacements(committedSource, 0, committedSource.length, [
+                  {
+                      end: exprs.cExpr.end,
+                      start: exprs.cExpr.start,
+                      text: nextExpr,
+                  },
+              ]);
+    return { applied, ctx, synthesized, wholeSlotStructural: false };
+}
+
 /**
  * Computes the granular semantic diff between a slot's committed running
  * source and its live editor source.
@@ -2034,67 +2220,13 @@ export function diffSlotFacets(
     if (committedSource === liveSource) {
         return { facets: [], structural: false };
     }
-    const cStmt = parseSingleStatement(committedSource);
-    const lStmt = parseSingleStatement(liveSource);
-    if (!cStmt || !lStmt || cStmt.type !== lStmt.type) {
-        return {
-            facets: [
-                {
-                    facetId: slotId,
-                    facetKey: null,
-                    kind: 'structural',
-                    label: 'slot',
-                    slotId,
-                    span: shiftSpan(
-                        { end: liveSource.length, start: 0 },
-                        liveSlotOffset,
-                    ),
-                },
-            ],
-            structural: true,
-        };
-    }
-
-    const ctx: DiffContext = {
+    const { ctx } = runSlotStatementDiffOrSplice(
         committedSource,
-        facets: [],
-        liveOffset: liveSlotOffset,
         liveSource,
         slotId,
-        structural: false,
-    };
-    const applied = new Set<string>();
-
-    if (isTrackStatement(cStmt) && isTrackStatement(lStmt)) {
-        diffAndSpliceTrack(cStmt, lStmt, ctx, null, applied);
-        return { facets: ctx.facets, structural: ctx.structural };
-    }
-
-    const cExpr = statementRootExpression(cStmt);
-    const lExpr = statementRootExpression(lStmt);
-    if (!cExpr || !lExpr) {
-        if (canonicalEqual(cStmt, lStmt)) {
-            return { facets: [], structural: false };
-        }
-        return {
-            facets: [
-                {
-                    facetId: slotId,
-                    facetKey: null,
-                    kind: 'structural',
-                    label: 'slot',
-                    slotId,
-                    span: shiftSpan(
-                        { end: liveSource.length, start: 0 },
-                        liveSlotOffset,
-                    ),
-                },
-            ],
-            structural: true,
-        };
-    }
-
-    diffAndSpliceExpr(cExpr, lExpr, '', 'value', ctx, null, applied);
+        liveSlotOffset,
+        null,
+    );
     return { facets: ctx.facets, structural: ctx.structural };
 }
 
@@ -2130,9 +2262,15 @@ export function spliceSlotFacets(
         };
     }
 
-    const cStmt = parseSingleStatement(committedSource);
-    const lStmt = parseSingleStatement(liveSource);
-    if (!cStmt || !lStmt || cStmt.type !== lStmt.type) {
+    const { applied, ctx, synthesized, wholeSlotStructural } =
+        runSlotStatementDiffOrSplice(
+            committedSource,
+            liveSource,
+            slotId,
+            0,
+            allowedClaimIds,
+        );
+    if (wholeSlotStructural) {
         return {
             appliedFacetIds: [],
             changed: false,
@@ -2140,57 +2278,6 @@ export function spliceSlotFacets(
             remainingFacetIds: [slotId],
             sourceText: committedSource,
         };
-    }
-
-    const ctx: DiffContext = {
-        committedSource,
-        facets: [],
-        liveOffset: 0,
-        liveSource,
-        slotId,
-        structural: false,
-    };
-    const applied = new Set<string>();
-    let synthesized: string;
-
-    if (isTrackStatement(cStmt) && isTrackStatement(lStmt)) {
-        synthesized = diffAndSpliceTrack(
-            cStmt,
-            lStmt,
-            ctx,
-            allowedClaimIds,
-            applied,
-        );
-    } else {
-        const cExpr = statementRootExpression(cStmt);
-        const lExpr = statementRootExpression(lStmt);
-        if (!cExpr || !lExpr) {
-            return {
-                appliedFacetIds: [],
-                changed: false,
-                fullyApplied: false,
-                remainingFacetIds: [slotId],
-                sourceText: committedSource,
-            };
-        }
-        const nextExpr = diffAndSpliceExpr(
-            cExpr,
-            lExpr,
-            '',
-            'value',
-            ctx,
-            allowedClaimIds,
-            applied,
-        );
-        synthesized =
-            nextExpr === committedSource.slice(cExpr.start, cExpr.end)
-                ? committedSource
-                : applyReplacements(
-                      committedSource,
-                      0,
-                      committedSource.length,
-                      [{ end: cExpr.end, start: cExpr.start, text: nextExpr }],
-                  );
     }
 
     const remainingFacetIds = ctx.facets

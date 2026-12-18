@@ -33,6 +33,7 @@ export interface GuestMessageContext {
     assetSync: SessionAssetSyncState | null;
     fileTree: FileTreeEntry[];
     openEditors: string[];
+    openEditorsRev: number;
     hostActiveEditor: string | null;
     clock: SessionClockState;
     manifestReady: boolean;
@@ -102,6 +103,7 @@ export function handleGuestHostMessage(
             ctx.claims = msg.claims ?? {};
             ctx.fileTree = msg.fileTree;
             ctx.openEditors = msg.openEditors ? [...msg.openEditors] : [];
+            ctx.openEditorsRev = msg.openEditorsRev ?? 0;
             ctx.hostActiveEditor = msg.activeEditor ?? null;
             ctx.clock = msg.clock;
             ctx.manifestReady = msg.manifestReady ?? true;
@@ -141,10 +143,21 @@ export function handleGuestHostMessage(
             ctx.claims = msg.claims;
             ctx.emitState();
             break;
-        case 'openEditors':
+        case 'openEditors': {
+            const incomingRev = msg.openEditorsRev;
+            if (
+                incomingRev !== undefined &&
+                incomingRev <= ctx.openEditorsRev
+            ) {
+                break;
+            }
+            if (incomingRev !== undefined) {
+                ctx.openEditorsRev = incomingRev;
+            }
             ctx.openEditors = [...msg.openEditors];
             ctx.emitState();
             break;
+        }
         case 'tree':
             ctx.fileTree = msg.fileTree;
             ctx.emitState(true);
