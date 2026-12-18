@@ -5,6 +5,7 @@ import {
     buildPatchDocumentTree,
     diffSlotFacets,
     facetCovers,
+    makeFacetId,
     parseFacetId,
     parseShoreline,
     spliceSlotFacets,
@@ -192,6 +193,11 @@ export class HostPlaybackController {
                 const liveSlot = liveTree.byId.get(slotId);
                 const committed = registry.snapshots.get(slotId);
                 if (!liveSlot) {
+                    const deleteId = makeFacetId(slotId, 'delete');
+                    if (committed && subFacets.has(deleteId)) {
+                        effectiveTargetSet.add(slotId);
+                        partialAppliedBySlot.set(slotId, [deleteId]);
+                    }
                     continue;
                 }
                 if (!committed) {
@@ -286,6 +292,16 @@ export class HostPlaybackController {
                     }
                 } else if (!subExcl) {
                     effectiveTargetSet.add(slot.id);
+                }
+            }
+            // Include committed-but-deleted slots that are NOT owned by another peer.
+            for (const committedId of registry.snapshots.keys()) {
+                if (
+                    !liveTree.byId.has(committedId) &&
+                    !excludedWhole.has(committedId) &&
+                    !excludedSubBySlot.has(committedId)
+                ) {
+                    effectiveTargetSet.add(committedId);
                 }
             }
         }
@@ -411,6 +427,7 @@ export class HostPlaybackController {
             ...plan.diff.addedSlots,
             ...plan.diff.updatedSlots,
             ...plan.diff.unchangedSlots,
+            ...plan.diff.removedSlots,
         ]) {
             const partialFacets = partialAppliedBySlot.get(slotId);
             if (partialFacets) {

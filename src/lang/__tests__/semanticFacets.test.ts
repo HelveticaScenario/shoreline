@@ -263,4 +263,201 @@ describe('semanticFacets', () => {
         const diff = diffSlotFacets(committed, live, 'track:kick');
         expect(diff.facets).toEqual([]);
     });
+
+    it('granularly diffs and splices added, removed, and reordered chain modules independently of param edits', () => {
+        const committed = [
+            "keys: $enosc('c', $enosc.scale.fifthsMinor, {",
+            '  crossFm:2,',
+            '  fold:8',
+            '}).lpf(800).reverb(2)',
+        ].join('\n');
+
+        // 1. Add `.delay(0.5)` mid-chain + edit `crossFm:2 -> 3` + change routing `keys$2:`
+        const withAdd = [
+            "keys$2: $enosc('c', $enosc.scale.fifthsMinor, {",
+            '  crossFm:3,',
+            '  fold:8',
+            '}).lpf(800).delay(0.5).reverb(2)',
+        ].join('\n');
+        const addDiff = diffSlotFacets(committed, withAdd, 'track:keys');
+        expect(addDiff.structural).toBe(false);
+        expect(addDiff.facets.map((f) => f.facetId)).toEqual([
+            'track:keys::routing',
+            'track:keys::enosc.crossFm',
+            'track:keys::delay',
+        ]);
+        // Apply ONLY added `.delay(0.5)` -> keeps `keys:` and `crossFm:2`!
+        const onlyDelay = spliceSlotFacets(
+            committed,
+            withAdd,
+            'track:keys',
+            new Set(['track:keys::delay']),
+        );
+        expect(onlyDelay.changed).toBe(true);
+        expect(onlyDelay.sourceText).toContain('keys: $enosc');
+        expect(onlyDelay.sourceText).toContain('crossFm:2');
+        expect(onlyDelay.sourceText).toContain(
+            '.lpf(800).delay(0.5).reverb(2)',
+        );
+
+        // 2. Remove `.lpf(800)` + edit `.reverb(2) -> 4`
+        const withRemove = [
+            "keys: $enosc('c', $enosc.scale.fifthsMinor, {",
+            '  crossFm:2,',
+            '  fold:8',
+            '}).reverb(4)',
+        ].join('\n');
+        const remDiff = diffSlotFacets(committed, withRemove, 'track:keys');
+        expect(remDiff.facets.map((f) => f.facetId)).toEqual([
+            'track:keys::reverb.0',
+            'track:keys::lpf',
+        ]);
+        // Apply ONLY `.reverb(4)` -> keeps `.lpf(800)`!
+        const onlyRev = spliceSlotFacets(
+            committed,
+            withRemove,
+            'track:keys',
+            new Set(['track:keys::reverb.0']),
+        );
+        expect(onlyRev.sourceText).toContain('.lpf(800).reverb(4)');
+        // Apply ONLY removing `.lpf(800)` -> keeps `.reverb(2)`!
+        const onlyDelLpf = spliceSlotFacets(
+            committed,
+            withRemove,
+            'track:keys',
+            new Set(['track:keys::lpf']),
+        );
+        expect(onlyDelLpf.sourceText).not.toContain('.lpf');
+        expect(onlyDelLpf.sourceText).toContain('}).reverb(2)');
+
+        // 3. Swap `.lpf(800).reverb(2)` -> `.reverb(4).lpf(800)` (move + param edit!)
+        const swapped = [
+            "keys: $enosc('c', $enosc.scale.fifthsMinor, {",
+            '  crossFm:2,',
+            '  fold:8',
+            '}).reverb(4).lpf(800)',
+        ].join('\n');
+        const swapDiff = diffSlotFacets(committed, swapped, 'track:keys');
+        expect(swapDiff.facets.map((f) => f.facetId)).toEqual([
+            'track:keys::reverb.0',
+            'track:keys::order.lpf',
+        ]);
+        // Apply ONLY param edit `reverb.0` -> committed order with `4`!
+        const paramOnly = spliceSlotFacets(
+            committed,
+            swapped,
+            'track:keys',
+            new Set(['track:keys::reverb.0']),
+        );
+        expect(paramOnly.sourceText).toContain('.lpf(800).reverb(4)');
+        // Apply ONLY reorder `order.lpf` -> new order with committed `2`!
+        const orderOnly = spliceSlotFacets(
+            committed,
+            swapped,
+            'track:keys',
+            new Set(['track:keys::order.lpf']),
+        );
+        expect(orderOnly.sourceText).toContain('.reverb(2).lpf(800)');
+    });
+
+    it('granularly handles source swaps, member tap swaps, duplicate modules, arrays, and binary routing', () => {
+        // 1. Base generator swap while downstream `.reverb` param also changes
+        const baseC = "keys: $enosc('c', $enosc.scale.fifthsMinor).reverb(2)";
+        const baseL = "keys: $saw('c3').reverb(4)";
+        const baseDiff = diffSlotFacets(baseC, baseL, 'track:keys');
+        expect(baseDiff.facets.map((f) => f.facetId)).toEqual([
+            'track:keys::base',
+            'track:keys::reverb.0',
+        ]);
+        expect(
+            spliceSlotFacets(
+                baseC,
+                baseL,
+                'track:keys',
+                new Set(['track:keys::base']),
+            ).sourceText,
+        ).toBe("keys: $saw('c3').reverb(2)");
+
+        // 2. Member output tap swap `._wet` -> `._dry` independent of `.reverb` param
+        const tapC = "keys: $saw('c3').reverb(2)._wet";
+        const tapL = "keys: $saw('c3').reverb(4)._dry";
+        const tapDiff = diffSlotFacets(tapC, tapL, 'track:keys');
+        expect(tapDiff.facets.map((f) => f.facetId)).toEqual([
+            'track:keys::reverb.0',
+            'track:keys::tap',
+        ]);
+        expect(
+            spliceSlotFacets(
+                tapC,
+                tapL,
+                'track:keys',
+                new Set(['track:keys::tap']),
+            ).sourceText,
+        ).toBe("keys: $saw('c3').reverb(2)._dry");
+
+        // 3. Duplicate module insertion/removal without key collision
+        const dupC = "keys: $saw('c3').lpf(1200)";
+        const dupL = "keys: $saw('c3').lpf(600).lpf(1200)";
+        const dupDiff = diffSlotFacets(dupC, dupL, 'track:keys');
+        expect(dupDiff.facets.map((f) => f.facetId)).toEqual([
+            'track:keys::lpf@2',
+        ]);
+        expect(
+            spliceSlotFacets(
+                dupC,
+                dupL,
+                'track:keys',
+                new Set(['track:keys::lpf@2']),
+            ).sourceText,
+        ).toBe("keys: $saw('c3').lpf(600).lpf(1200)");
+        // Deleting the FIRST duplicate `.lpf(800)` keeps `.lpf(1200)` aligned!
+        const dupRemC = "keys: $saw('c3').lpf(800).lpf(1200)";
+        const dupRemL = "keys: $saw('c3').lpf(1200)";
+        const dupRemDiff = diffSlotFacets(dupRemC, dupRemL, 'track:keys');
+        expect(dupRemDiff.facets.map((f) => f.facetId)).toEqual([
+            'track:keys::lpf',
+        ]);
+        expect(
+            spliceSlotFacets(
+                dupRemC,
+                dupRemL,
+                'track:keys',
+                new Set(['track:keys::lpf']),
+            ).sourceText,
+        ).toBe("keys: $saw('c3').lpf(1200)");
+
+        // 4. Array LCS (add element while another peer edits existing element)
+        const mixC = "pad: $mix([$saw('c3'), $sine('g3')])";
+        const mixL = "pad: $mix([$saw('d3'), $sine('g3'), $tri('e4')])";
+        const mixDiff = diffSlotFacets(mixC, mixL, 'track:pad');
+        expect(mixDiff.facets.map((f) => f.facetId)).toEqual([
+            'track:pad::mix.0.0/saw.0',
+            'track:pad::mix.0.2',
+        ]);
+        expect(
+            spliceSlotFacets(
+                mixC,
+                mixL,
+                'track:pad',
+                new Set(['track:pad::mix.0.2']),
+            ).sourceText,
+        ).toBe("pad: $mix([$saw('c3'), $sine('g3'), $tri('e4')])");
+
+        // 5. Binary routing expression (`$saw('c2') + $sine('g2')`) and wrapping
+        const binC = "bass: $saw('c2')";
+        const binL = "bass: $saw('d2') + $sine('g2')";
+        const binDiff = diffSlotFacets(binC, binL, 'track:bass');
+        expect(binDiff.facets.map((f) => f.facetId)).toEqual([
+            'track:bass::saw.0',
+            'track:bass::op',
+        ]);
+        expect(
+            spliceSlotFacets(
+                binC,
+                binL,
+                'track:bass',
+                new Set(['track:bass::op']),
+            ).sourceText,
+        ).toBe("bass: $saw('c2') + $sine('g2')");
+    });
 });

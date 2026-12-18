@@ -215,7 +215,49 @@ export function useSlotDiffHighlights({
                 );
                 const isOther = Boolean(f.ownerPeerId && !f.isSelf);
                 const isUnclaimedInSession = connected && !f.ownerPeerId;
-                const inlineClassName = isOther
+                const overviewColor = isOther
+                    ? 'rgba(251, 146, 60, 0.8)'
+                    : isUnclaimedInSession
+                      ? 'rgba(148, 163, 184, 0.7)'
+                      : 'rgba(56, 189, 248, 0.78)';
+
+                if (
+                    f.kind === 'removed' &&
+                    startLine === endLine &&
+                    f.startColumn === f.endColumn
+                ) {
+                    const removedClassName = isOther
+                        ? 'shoreline-dirty-removed shoreline-dirty-removed--other'
+                        : isUnclaimedInSession
+                          ? 'shoreline-dirty-removed shoreline-dirty-removed--unclaimed'
+                          : 'shoreline-dirty-removed shoreline-dirty-removed--self';
+                    next.push({
+                        options: {
+                            after: {
+                                content: ` −${f.label}`,
+                                inlineClassName: removedClassName,
+                            },
+                            hoverMessage: { value: f.message },
+                            overviewRuler: {
+                                color: overviewColor,
+                                position: monaco.editor.OverviewRulerLane.Left,
+                            },
+                            showIfCollapsed: true,
+                            stickiness:
+                                monaco.editor.TrackedRangeStickiness
+                                    .NeverGrowsWhenTypingAtEdges,
+                        },
+                        range: new monaco.Range(
+                            startLine,
+                            f.startColumn,
+                            startLine,
+                            f.startColumn,
+                        ),
+                    });
+                    continue;
+                }
+
+                const className = isOther
                     ? 'shoreline-dirty-span shoreline-dirty-span--other'
                     : isUnclaimedInSession
                       ? 'shoreline-dirty-span shoreline-dirty-span--unclaimed'
@@ -223,14 +265,10 @@ export function useSlotDiffHighlights({
 
                 next.push({
                     options: {
+                        className,
                         hoverMessage: { value: f.message },
-                        inlineClassName,
                         overviewRuler: {
-                            color: isOther
-                                ? 'rgba(251, 146, 60, 0.8)'
-                                : isUnclaimedInSession
-                                  ? 'rgba(148, 163, 184, 0.7)'
-                                  : 'rgba(56, 189, 248, 0.78)',
+                            color: overviewColor,
                             position: monaco.editor.OverviewRulerLane.Left,
                         },
                         stickiness:

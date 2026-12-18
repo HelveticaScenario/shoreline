@@ -4,6 +4,7 @@ import {
     facetCovers,
     LineIndex,
     parseShoreline,
+    type DirtyFacetKind,
 } from '@shoreline/lang';
 import type {
     BufferSlotClaims,
@@ -32,6 +33,7 @@ export interface LiveSlotVisual {
 export interface LiveDirtyFacetVisual {
     slotId: string;
     facetId: string;
+    kind: DirtyFacetKind;
     label: string;
     /** 1-based start line of the dirty code span. */
     startLine: number;
@@ -164,19 +166,25 @@ export function computeLiveBufferVisuals(
     const pushDirtyFacet = (
         slotId: string,
         facetId: string,
+        kind: DirtyFacetKind,
         label: string,
         startOffset: number,
         endOffset: number,
         isNewSlot = false,
     ) => {
         const clampedStart = Math.max(0, Math.min(startOffset, source.length));
-        const clampedEnd = Math.max(
-            clampedStart,
-            Math.min(
-                endOffset > clampedStart ? endOffset : clampedStart + 1,
-                source.length,
-            ),
-        );
+        const clampedEnd =
+            kind === 'removed' && startOffset === endOffset
+                ? clampedStart
+                : Math.max(
+                      clampedStart,
+                      Math.min(
+                          endOffset > clampedStart
+                              ? endOffset
+                              : clampedStart + 1,
+                          source.length,
+                      ),
+                  );
         const startPos = lines.positionAt(clampedStart);
         const endPos = lines.positionAt(clampedEnd);
         const claim = findOwnerClaim(claims, facetId);
@@ -191,14 +199,19 @@ export function computeLiveBufferVisuals(
             ? ownerName
                 ? `New slot edited by ${ownerName} (Cmd+Enter to apply)`
                 : 'New slot not yet applied (Cmd+Enter to apply)'
-            : ownerName
-              ? `Unapplied ${label} edit · ${ownerName}${isSelf ? ' (Cmd+Enter to apply)' : ''}`
-              : `Unapplied ${label} edit (Cmd+Enter to apply)`;
+            : kind === 'removed'
+              ? ownerName
+                  ? `Removed ${label} · ${ownerName}${isSelf ? ' (Cmd+Enter to apply)' : ''}`
+                  : `Removed ${label} (Cmd+Enter to apply)`
+              : ownerName
+                ? `Unapplied ${label} edit · ${ownerName}${isSelf ? ' (Cmd+Enter to apply)' : ''}`
+                : `Unapplied ${label} edit (Cmd+Enter to apply)`;
         dirtyFacets.push({
             endColumn: endPos.character + 1,
             endLine: endPos.line + 1,
             facetId,
             isSelf,
+            kind,
             label,
             message,
             ownerColor: peer?.color ?? null,
@@ -322,6 +335,7 @@ export function computeLiveBufferVisuals(
                 pushDirtyFacet(
                     slot.id,
                     slot.id,
+                    'added',
                     'new',
                     slot.span.start,
                     slot.span.end,
@@ -338,6 +352,7 @@ export function computeLiveBufferVisuals(
                     pushDirtyFacet(
                         slot.id,
                         facet.facetId,
+                        facet.kind,
                         facet.label,
                         facet.span.start,
                         facet.span.end,

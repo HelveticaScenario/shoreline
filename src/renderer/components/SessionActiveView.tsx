@@ -62,26 +62,48 @@ export function SessionActiveView({
     const activeRelPath = activeBufferId
         ? toSessionBufferPath(activeBufferId)
         : null;
+    const bufferClaims = activeRelPath
+        ? snapshot.claims?.[activeRelPath]
+        : undefined;
     const trackSlots = useMemo(() => {
-        if (!activeRelPath || !activeCode) {
+        if (!activeRelPath) {
             return [];
         }
-        const tree = buildPatchDocumentTree(
-            parseShoreline(activeCode, {
-                cache: false,
-                recover: true,
-            }),
-        );
-        return listClaimableSlots(tree);
-    }, [activeRelPath, activeCode]);
+        const liveSlots = activeCode
+            ? listClaimableSlots(
+                  buildPatchDocumentTree(
+                      parseShoreline(activeCode, {
+                          cache: false,
+                          recover: true,
+                      }),
+                  ),
+              )
+            : [];
+        if (!bufferClaims) {
+            return liveSlots;
+        }
+        const seen = new Set(liveSlots.map((s) => s.id));
+        const deletedSlots = [];
+        for (const rec of Object.values(bufferClaims)) {
+            const { facetKey, slotId } = parseFacetId(rec.slotId);
+            if (facetKey === 'delete' && !seen.has(slotId)) {
+                seen.add(slotId);
+                deletedSlots.push({
+                    id: slotId,
+                    kind: 'track' as const,
+                    name: slotId.replace(/^[a-z]+:/, ''),
+                });
+            }
+        }
+        return deletedSlots.length > 0
+            ? [...liveSlots, ...deletedSlots]
+            : liveSlots;
+    }, [activeRelPath, activeCode, bufferClaims]);
 
     const peerById = useMemo(
         () => new Map(snapshot.peers.map((p) => [p.id, p])),
         [snapshot.peers],
     );
-    const bufferClaims = activeRelPath
-        ? snapshot.claims?.[activeRelPath]
-        : undefined;
     const ownedTrackIds = useMemo(() => {
         if (!bufferClaims || !snapshot.selfId) {
             return [];

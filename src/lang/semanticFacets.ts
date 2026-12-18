@@ -112,7 +112,11 @@ export function facetCovers(claimId: string, targetFacetId: string): boolean {
         return false;
     }
     if (c.facetKey === 'body') {
-        return t.facetKey !== 'state' && t.facetKey !== 'routing';
+        return (
+            t.facetKey !== 'state' &&
+            t.facetKey !== 'routing' &&
+            t.facetKey !== 'delete'
+        );
     }
     return (
         t.facetKey.startsWith(`${c.facetKey}.`) ||
@@ -139,8 +143,26 @@ export function formatFacetLabel(facetKey: string | null): string {
     if (facetKey === 'body') {
         return 'body';
     }
+    if (facetKey === 'delete') {
+        return 'delete';
+    }
+    if (facetKey === 'base') {
+        return 'source';
+    }
+    if (facetKey === 'tap') {
+        return 'output';
+    }
+    if (facetKey.startsWith('order.')) {
+        return `move .${facetKey.slice('order.'.length)}`;
+    }
     const slashParts = facetKey.split('/');
     const tail = slashParts[slashParts.length - 1] ?? facetKey;
+    if (tail.startsWith('order.')) {
+        return `move .${tail.slice('order.'.length)}`;
+    }
+    if (tail === 'op' || tail.endsWith('.op')) {
+        return 'mix/op';
+    }
     const dotParts = tail.split('.');
     const last = dotParts[dotParts.length - 1] ?? tail;
     if (/^\d+$/.test(last) && dotParts.length >= 2) {
@@ -276,6 +298,7 @@ type ChainStep =
           key: string;
           node: ShorelineNode;
           object: ShorelineNode;
+          dotStart: number;
       }
     | {
           kind: 'base';
@@ -361,6 +384,7 @@ function unwindChain(expr: ShorelineNode): ChainStep[] {
         const member = dotMember(cur);
         if (member) {
             raw.push({
+                dotStart: member.object.end,
                 kind: 'member',
                 name: member.name,
                 node: cur,
@@ -458,31 +482,240 @@ function labelForArgNode(
     return formatFacetLabel(fallbackKey);
 }
 
-function isTrailingWrapperMethod(step: ChainStep): boolean {
-    return (
-        step.kind === 'method' &&
-        (step.name === 'track' || step.name === 'scope')
-    );
+type TailStep = Extract<ChainStep, { kind: 'method' | 'member' }>;
+
+function isTailStep(step: ChainStep): step is TailStep {
+    return step.kind === 'method' || step.kind === 'member';
 }
 
-function chainsAlign(
-    cSteps: readonly ChainStep[],
-    lSteps: readonly ChainStep[],
-): boolean {
-    if (cSteps.length !== lSteps.length || cSteps.length === 0) {
+function trimmedDotStart(
+    source: string,
+    dotStart: number,
+    nodeEnd: number,
+): number {
+    let i = dotStart;
+    while (i < nodeEnd && /\s/.test(source[i] ?? '')) {
+        i += 1;
+    }
+    return i;
+}
+
+function methodHeaderEnd(source: string, step: TailStep): number {
+    if (step.kind === 'member') {
+        return step.node.end;
+    }
+    const openParen = source.indexOf('(', step.dotStart);
+    if (openParen !== -1 && openParen < step.node.end) {
+        return openParen;
+    }
+    return step.node.end;
+}
+
+function tailStepsEqualOwn(cStep: TailStep, lStep: TailStep): boolean {
+    if (cStep.kind !== lStep.kind || cStep.name !== lStep.name) {
         return false;
     }
-    for (let i = 0; i < cSteps.length; i++) {
-        const c = cSteps[i];
-        const l = lSteps[i];
-        if (c.kind !== l.kind || c.name !== l.name) {
-            return false;
-        }
-        if (c.kind === 'base' && c.node.type !== l.node.type) {
+    if (cStep.kind === 'member') {
+        return true;
+    }
+    const cArgs = cStep.node.arguments;
+    const lArgs = (lStep as Extract<ChainStep, { kind: 'method' }>).node
+        .arguments;
+    if (cArgs.length !== lArgs.length) {
+        return false;
+    }
+    for (let i = 0; i < cArgs.length; i++) {
+        if (!canonicalEqual(cArgs[i], lArgs[i])) {
             return false;
         }
     }
     return true;
+}
+
+/** Longest Increasing Subsequence indices (into `values`) for order-change detection. */
+function computeLisIndices(values: readonly number[]): Set<number> {
+    const n = values.length;
+    if (n === 0) {
+        return new Set();
+    }
+    const dp = new Array<number>(n).fill(1);
+    const prev = new Array<number>(n).fill(-1);
+    let bestEnd = 0;
+    for (let i = 0; i < n; i++) {
+        for (let j = 0; j < i; j++) {
+            if (values[j] < values[i] && dp[j] + 1 > dp[i]) {
+                dp[i] = dp[j] + 1;
+                prev[i] = j;
+            }
+        }
+        if (dp[i] > dp[bestEnd]) {
+            bestEnd = i;
+        }
+    }
+    const kept = new Set<number>();
+    let cur = bestEnd;
+    while (cur !== -1) {
+        kept.add(cur);
+        cur = prev[cur];
+    }
+    return kept;
+}
+
+/** Canonical LCS matching of array elements, returning matched `(ci, li)` pairs in ascending order. */
+function computeCanonicalArrayLcs(
+    cEls: readonly ShorelineNode[],
+    lEls: readonly ShorelineNode[],
+): Array<{ ci: number; li: number }> {
+    const m = cEls.length;
+    const n = lEls.length;
+    const dp: number[][] = Array.from({ length: m + 1 }, () =>
+        new Array<number>(n + 1).fill(0),
+    );
+    for (let i = m - 1; i >= 0; i--) {
+        for (let j = n - 1; j >= 0; j--) {
+            if (canonicalEqual(cEls[i], lEls[j])) {
+                dp[i][j] = dp[i + 1][j + 1] + 1;
+            } else {
+                dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1]);
+            }
+        }
+    }
+    const pairs: Array<{ ci: number; li: number }> = [];
+    let i = 0;
+    let j = 0;
+    while (i < m && j < n) {
+        if (canonicalEqual(cEls[i], lEls[j])) {
+            pairs.push({ ci: i, li: j });
+            i += 1;
+            j += 1;
+        } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    return pairs;
+}
+
+function headsAlign(c0: ChainStep, l0: ChainStep): boolean {
+    if (c0.kind !== l0.kind || c0.name !== l0.name) {
+        return false;
+    }
+    if (c0.kind === 'base' && c0.node.type !== l0.node.type) {
+        return false;
+    }
+    return true;
+}
+
+/**
+ * Pairs chain tail steps (`method` / `member`) by `(kind, name)`, preferring
+ * exact argument matches when duplicate module names exist (e.g. two `.lpf()`).
+ */
+function pairChainTails(
+    cTail: readonly TailStep[],
+    lTail: readonly TailStep[],
+): Array<{ ci: number; li: number }> {
+    const cGroups = new Map<string, number[]>();
+    const lGroups = new Map<string, number[]>();
+    for (let ci = 0; ci < cTail.length; ci++) {
+        const gKey = `${cTail[ci].kind}:${cTail[ci].name}`;
+        let arr = cGroups.get(gKey);
+        if (!arr) {
+            arr = [];
+            cGroups.set(gKey, arr);
+        }
+        arr.push(ci);
+    }
+    for (let li = 0; li < lTail.length; li++) {
+        const gKey = `${lTail[li].kind}:${lTail[li].name}`;
+        let arr = lGroups.get(gKey);
+        if (!arr) {
+            arr = [];
+            lGroups.set(gKey, arr);
+        }
+        arr.push(li);
+    }
+
+    const pairs: Array<{ ci: number; li: number }> = [];
+    for (const [gKey, cIdxs] of cGroups) {
+        const lIdxs = lGroups.get(gKey);
+        if (!lIdxs || lIdxs.length === 0) {
+            continue;
+        }
+        if (cIdxs.length === 1 && lIdxs.length === 1) {
+            pairs.push({ ci: cIdxs[0], li: lIdxs[0] });
+            continue;
+        }
+        const usedC = new Set<number>();
+        const usedL = new Set<number>();
+        // Pass 1: exact own-arg matches in ascending order
+        for (const ci of cIdxs) {
+            for (const li of lIdxs) {
+                if (usedL.has(li)) {
+                    continue;
+                }
+                if (tailStepsEqualOwn(cTail[ci], lTail[li])) {
+                    pairs.push({ ci, li });
+                    usedC.add(ci);
+                    usedL.add(li);
+                    break;
+                }
+            }
+        }
+        // Pass 2: pair remaining steps in order
+        const remC = cIdxs.filter((ci) => !usedC.has(ci));
+        const remL = lIdxs.filter((li) => !usedL.has(li));
+        const count = Math.min(remC.length, remL.length);
+        for (let k = 0; k < count; k++) {
+            pairs.push({ ci: remC[k], li: remL[k] });
+        }
+    }
+    pairs.sort((a, b) => a.li - b.li);
+    return pairs;
+}
+
+function isBinaryExpression(node: ShorelineNode): node is ShorelineNode & {
+    type: 'BinaryExpression';
+    operator: string;
+    left: ShorelineNode;
+    right: ShorelineNode;
+} {
+    return node.type === 'BinaryExpression';
+}
+
+function exprsShareStructure(a: ShorelineNode, b: ShorelineNode): boolean {
+    if (canonicalEqual(a, b)) {
+        return true;
+    }
+    const aUn = unwrapAssertions(a);
+    const bUn = unwrapAssertions(b);
+    if (isSimpleObject(aUn) && isSimpleObject(bUn)) {
+        return true;
+    }
+    if (isSimpleArray(aUn) && isSimpleArray(bUn)) {
+        return true;
+    }
+    if (
+        isBinaryExpression(aUn) &&
+        isBinaryExpression(bUn) &&
+        aUn.operator === bUn.operator
+    ) {
+        return true;
+    }
+    const aSteps = unwindChain(aUn);
+    const bSteps = unwindChain(bUn);
+    if (aSteps.length === 0 || bSteps.length === 0) {
+        return false;
+    }
+    if (
+        (aSteps[0].kind === 'call' || aSteps.length > 1) &&
+        headsAlign(aSteps[0], bSteps[0])
+    ) {
+        return true;
+    }
+    const aTail = aSteps.slice(1).filter(isTailStep);
+    const bTail = bSteps.slice(1).filter(isTailStep);
+    return pairChainTails(aTail, bTail).length > 0;
 }
 
 // ── Facet extraction (for offset hit-testing / auto-claim) ──────────────────
@@ -1026,19 +1259,90 @@ function diffAndSpliceArray(
         elements: (ShorelineNode | null)[];
     },
     pathKey: string,
-    displayLabel: string,
+    _displayLabel: string,
     ctx: DiffContext,
     selected: ReadonlySet<string> | null,
     applied: Set<string>,
 ): string {
     const cleanKey = pathKey.endsWith('/') ? pathKey.slice(0, -1) : pathKey;
-    if (cArr.elements.length !== lArr.elements.length) {
-        const facetId = makeFacetId(ctx.slotId, cleanKey);
+    const cEls = cArr.elements as ShorelineNode[];
+    const lEls = lArr.elements as ShorelineNode[];
+
+    // Check for pure same-length permutation (e.g. `$mix([a, b])` -> `$mix([b, a])`)
+    // vs standard same-length positional edits (e.g. EQ band frequency tweak).
+    let isPureSameLenReorder = false;
+    if (cEls.length === lEls.length && cEls.length > 1) {
+        const usedL = new Set<number>();
+        let allMatched = true;
+        let anyMoved = false;
+        for (let ci = 0; ci < cEls.length; ci++) {
+            let found = -1;
+            for (let li = 0; li < lEls.length; li++) {
+                if (!usedL.has(li) && canonicalEqual(cEls[ci], lEls[li])) {
+                    found = li;
+                    break;
+                }
+            }
+            if (found === -1) {
+                allMatched = false;
+                break;
+            }
+            usedL.add(found);
+            if (found !== ci) {
+                anyMoved = true;
+            }
+        }
+        isPureSameLenReorder = allMatched && anyMoved;
+    }
+
+    if (cEls.length === lEls.length && !isPureSameLenReorder) {
+        const replacements: TextReplace[] = [];
+        for (let i = 0; i < cEls.length; i++) {
+            const cEl = cEls[i];
+            const lEl = lEls[i];
+            if (!cEl || !lEl || canonicalEqual(cEl, lEl)) {
+                continue;
+            }
+            const itemKey = cleanKey ? `${cleanKey}.${i}` : String(i);
+            const nextText = diffAndSpliceExpr(
+                cEl,
+                lEl,
+                itemKey,
+                formatFacetLabel(itemKey),
+                ctx,
+                selected,
+                applied,
+            );
+            if (
+                selected &&
+                nextText !== ctx.committedSource.slice(cEl.start, cEl.end)
+            ) {
+                replacements.push({
+                    end: cEl.end,
+                    start: cEl.start,
+                    text: nextText,
+                });
+            }
+        }
+        if (!selected) {
+            return '';
+        }
+        return applyReplacements(
+            ctx.committedSource,
+            cArr.start,
+            cArr.end,
+            replacements,
+        );
+    }
+
+    if (isPureSameLenReorder) {
+        const orderKey = cleanKey ? `${cleanKey}.order` : 'order';
+        const facetId = makeFacetId(ctx.slotId, orderKey);
         ctx.facets.push({
             facetId,
-            facetKey: cleanKey,
+            facetKey: orderKey,
             kind: 'modified',
-            label: displayLabel,
+            label: 'reorder',
             slotId: ctx.slotId,
             span: shiftSpan(
                 { end: lArr.end, start: lArr.start },
@@ -1052,43 +1356,108 @@ function diffAndSpliceArray(
         return selected ? ctx.committedSource.slice(cArr.start, cArr.end) : '';
     }
 
-    const replacements: TextReplace[] = [];
-    for (let i = 0; i < cArr.elements.length; i++) {
-        const cEl = cArr.elements[i];
-        const lEl = lArr.elements[i];
-        if (!cEl || !lEl || canonicalEqual(cEl, lEl)) {
-            continue;
+    // Length-changing array diff via canonical LCS anchors + positional gap pairing.
+    const lcs = computeCanonicalArrayLcs(cEls, lEls);
+    const boundaries = [...lcs, { ci: cEls.length, li: lEls.length }];
+    const outElements: string[] = [];
+    let cCursor = 0;
+    let lCursor = 0;
+
+    for (const anchor of boundaries) {
+        const gapC = anchor.ci - cCursor;
+        const gapL = anchor.li - lCursor;
+        const pairedGap = Math.min(gapC, gapL);
+
+        // Pair overlapping elements inside the gap positionally
+        for (let k = 0; k < pairedGap; k++) {
+            const ci = cCursor + k;
+            const li = lCursor + k;
+            const cEl = cEls[ci];
+            const lEl = lEls[li];
+            const itemKey = cleanKey ? `${cleanKey}.${li}` : String(li);
+            const nextText = diffAndSpliceExpr(
+                cEl,
+                lEl,
+                itemKey,
+                formatFacetLabel(itemKey),
+                ctx,
+                selected,
+                applied,
+            );
+            if (selected) {
+                outElements.push(nextText);
+            }
         }
-        const itemKey = cleanKey ? `${cleanKey}.${i}` : String(i);
-        const nextText = diffAndSpliceExpr(
-            cEl,
-            lEl,
-            itemKey,
-            formatFacetLabel(itemKey),
-            ctx,
-            selected,
-            applied,
-        );
-        if (
-            selected &&
-            nextText !== ctx.committedSource.slice(cEl.start, cEl.end)
-        ) {
-            replacements.push({
-                end: cEl.end,
-                start: cEl.start,
-                text: nextText,
+
+        // Added elements in the gap
+        for (let k = pairedGap; k < gapL; k++) {
+            const li = lCursor + k;
+            const lEl = lEls[li];
+            const itemKey = cleanKey ? `${cleanKey}.${li}` : String(li);
+            const facetId = makeFacetId(ctx.slotId, itemKey);
+            ctx.facets.push({
+                facetId,
+                facetKey: itemKey,
+                kind: 'added',
+                label: formatFacetLabel(itemKey),
+                slotId: ctx.slotId,
+                span: shiftSpan(
+                    { end: lEl.end, start: lEl.start },
+                    ctx.liveOffset,
+                ),
             });
+            if (selected && isFacetSelected(selected, facetId)) {
+                applied.add(facetId);
+                outElements.push(ctx.liveSource.slice(lEl.start, lEl.end));
+            }
         }
+
+        // Removed elements in the gap
+        for (let k = pairedGap; k < gapC; k++) {
+            const ci = cCursor + k;
+            const cEl = cEls[ci];
+            const itemKey = cleanKey ? `${cleanKey}.-${ci}` : `-${ci}`;
+            const facetId = makeFacetId(ctx.slotId, itemKey);
+            const prevLive =
+                lCursor + pairedGap > 0 ? lEls[lCursor + pairedGap - 1] : null;
+            const anchorOffset = prevLive
+                ? prevLive.end
+                : Math.min(lArr.start + 1, lArr.end);
+            ctx.facets.push({
+                facetId,
+                facetKey: itemKey,
+                kind: 'removed',
+                label: 'item',
+                slotId: ctx.slotId,
+                span: shiftSpan(
+                    { end: anchorOffset, start: anchorOffset },
+                    ctx.liveOffset,
+                ),
+            });
+            if (selected) {
+                if (isFacetSelected(selected, facetId)) {
+                    applied.add(facetId);
+                } else {
+                    outElements.push(
+                        ctx.committedSource.slice(cEl.start, cEl.end),
+                    );
+                }
+            }
+        }
+
+        // Emit the identical LCS anchor element itself
+        if (anchor.ci < cEls.length && selected) {
+            const cEl = cEls[anchor.ci];
+            outElements.push(ctx.committedSource.slice(cEl.start, cEl.end));
+        }
+        cCursor = anchor.ci + 1;
+        lCursor = anchor.li + 1;
     }
+
     if (!selected) {
         return '';
     }
-    return applyReplacements(
-        ctx.committedSource,
-        cArr.start,
-        cArr.end,
-        replacements,
-    );
+    return `[${outElements.join(', ')}]`;
 }
 
 function diffAndSpliceCallArgs(
@@ -1341,159 +1710,595 @@ function diffAndSpliceExpr(
             : '';
     }
 
-    // Attempt fluent chain alignment (including optional trailing `.track()` / `.scope()` wrapper).
+    // Binary routing / arithmetic expressions (`$saw('c2') + $sine('g2')`, `sig * 0.5`).
+    if (
+        isBinaryExpression(cUn) &&
+        isBinaryExpression(lUn) &&
+        cUn.operator === lUn.operator
+    ) {
+        const lhsPrefix = cleanPrefix ? `${cleanPrefix}.lhs` : 'lhs';
+        const rhsPrefix = cleanPrefix ? `${cleanPrefix}.rhs` : 'rhs';
+        const nextLeft = diffAndSpliceExpr(
+            cUn.left,
+            lUn.left,
+            lhsPrefix,
+            'left',
+            ctx,
+            selected,
+            applied,
+        );
+        const nextRight = diffAndSpliceExpr(
+            cUn.right,
+            lUn.right,
+            rhsPrefix,
+            'right',
+            ctx,
+            selected,
+            applied,
+        );
+        if (!selected) {
+            return '';
+        }
+        const reps: TextReplace[] = [];
+        if (
+            nextLeft !== ctx.committedSource.slice(cUn.left.start, cUn.left.end)
+        ) {
+            reps.push({
+                end: cUn.left.end,
+                start: cUn.left.start,
+                text: nextLeft,
+            });
+        }
+        if (
+            nextRight !==
+            ctx.committedSource.slice(cUn.right.start, cUn.right.end)
+        ) {
+            reps.push({
+                end: cUn.right.end,
+                start: cUn.right.start,
+                text: nextRight,
+            });
+        }
+        return applyReplacements(
+            ctx.committedSource,
+            cNode.start,
+            cNode.end,
+            reps,
+        );
+    }
+
+    // Wrapping an expression in a binary op (`$saw('c2')` -> `$saw('c2') + $sine('g2')`).
+    if (
+        !isBinaryExpression(cUn) &&
+        isBinaryExpression(lUn) &&
+        exprsShareStructure(cUn, lUn.left)
+    ) {
+        const nextLeft = diffAndSpliceExpr(
+            cUn,
+            lUn.left,
+            prefix,
+            fallbackLabel,
+            ctx,
+            selected,
+            applied,
+        );
+        const opKey = cleanPrefix ? `${cleanPrefix}.op` : 'op';
+        const opFacetId = makeFacetId(ctx.slotId, opKey);
+        const opStart = trimmedDotStart(ctx.liveSource, lUn.left.end, lUn.end);
+        ctx.facets.push({
+            facetId: opFacetId,
+            facetKey: opKey,
+            kind: 'added',
+            label: `${lUn.operator} expr`,
+            slotId: ctx.slotId,
+            span: shiftSpan({ end: lUn.end, start: opStart }, ctx.liveOffset),
+        });
+        const includeOp = Boolean(
+            selected && isFacetSelected(selected, opFacetId),
+        );
+        if (includeOp) {
+            applied.add(opFacetId);
+        }
+        if (!selected) {
+            return '';
+        }
+        const suffix = includeOp
+            ? ctx.liveSource.slice(lUn.left.end, lUn.end)
+            : '';
+        return applyReplacements(ctx.committedSource, cNode.start, cNode.end, [
+            { end: cUn.end, start: cUn.start, text: nextLeft + suffix },
+        ]);
+    }
+
+    // Unwrapping a binary op (`$saw('c2') + $sine('g2')` -> `$saw('c2')`).
+    if (
+        isBinaryExpression(cUn) &&
+        !isBinaryExpression(lUn) &&
+        exprsShareStructure(cUn.left, lUn)
+    ) {
+        const nextLeft = diffAndSpliceExpr(
+            cUn.left,
+            lUn,
+            prefix,
+            fallbackLabel,
+            ctx,
+            selected,
+            applied,
+        );
+        const opKey = cleanPrefix ? `${cleanPrefix}.op` : 'op';
+        const opFacetId = makeFacetId(ctx.slotId, opKey);
+        ctx.facets.push({
+            facetId: opFacetId,
+            facetKey: opKey,
+            kind: 'removed',
+            label: `${cUn.operator} expr`,
+            slotId: ctx.slotId,
+            span: shiftSpan({ end: lUn.end, start: lUn.end }, ctx.liveOffset),
+        });
+        const removeOp = Boolean(
+            selected && isFacetSelected(selected, opFacetId),
+        );
+        if (removeOp) {
+            applied.add(opFacetId);
+        }
+        if (!selected) {
+            return '';
+        }
+        const suffix = removeOp
+            ? ''
+            : ctx.committedSource.slice(cUn.left.end, cUn.end);
+        return applyReplacements(ctx.committedSource, cNode.start, cNode.end, [
+            { end: cUn.end, start: cUn.start, text: nextLeft + suffix },
+        ]);
+    }
+
+    // Sequence-aligned fluent chain diff & splice (handles added, removed,
+    // reordered/swapped modules, head swaps, member taps, and nested param edits).
     const cSteps = unwindChain(cUn);
     const lSteps = unwindChain(lUn);
+    const isChainCandidate =
+        cSteps.length > 0 &&
+        lSteps.length > 0 &&
+        (cSteps.length > 1 ||
+            lSteps.length > 1 ||
+            cSteps[0].kind === 'call' ||
+            lSteps[0].kind === 'call');
 
-    // Handle a trailing `.track(...)` / `.scope(...)` added or removed at the tail of an otherwise-aligned chain.
-    const cLast = cSteps[cSteps.length - 1];
-    const lLast = lSteps[lSteps.length - 1];
-    const addedTail =
-        lSteps.length === cSteps.length + 1 &&
-        isTrailingWrapperMethod(lLast) &&
-        chainsAlign(cSteps, lSteps.slice(0, -1))
-            ? (lLast as Extract<ChainStep, { kind: 'method' }>)
-            : null;
-    const removedTail =
-        cSteps.length === lSteps.length + 1 &&
-        isTrailingWrapperMethod(cLast) &&
-        chainsAlign(cSteps.slice(0, -1), lSteps)
-            ? (cLast as Extract<ChainStep, { kind: 'method' }>)
-            : null;
+    if (isChainCandidate) {
+        const c0 = cSteps[0];
+        const l0 = lSteps[0];
+        const cTail = cSteps.slice(1).filter(isTailStep);
+        const lTail = lSteps.slice(1).filter(isTailStep);
+        const headAligned = headsAlign(c0, l0);
+        const paired = pairChainTails(cTail, lTail);
+        const alignedCount = (headAligned ? 1 : 0) + paired.length;
 
-    const alignedCSteps = removedTail ? cSteps.slice(0, -1) : cSteps;
-    const alignedLSteps = addedTail ? lSteps.slice(0, -1) : lSteps;
+        if (alignedCount > 0) {
+            const joinStep = (key: string): string => {
+                if (!prefix) {
+                    return key;
+                }
+                return prefix.endsWith('/')
+                    ? `${prefix}${key}`
+                    : `${prefix}/${key}`;
+            };
 
-    const isMultiOrCallChain =
-        alignedCSteps.length > 1 ||
-        alignedCSteps[0]?.kind === 'call' ||
-        alignedCSteps[0]?.kind === 'method';
-
-    if (isMultiOrCallChain && chainsAlign(alignedCSteps, alignedLSteps)) {
-        const joinStep = (key: string): string => {
-            if (!prefix) {
-                return key;
+            const pairedByC = new Map<number, number>();
+            const pairedByL = new Map<number, number>();
+            for (const p of paired) {
+                pairedByC.set(p.ci, p.li);
+                pairedByL.set(p.li, p.ci);
             }
-            return prefix.endsWith('/')
-                ? `${prefix}${key}`
-                : `${prefix}/${key}`;
-        };
-        const replacements: TextReplace[] = [];
-        for (let i = 0; i < alignedCSteps.length; i++) {
-            const cStep = alignedCSteps[i];
-            const lStep = alignedLSteps[i];
-            if (
-                (cStep.kind === 'call' || cStep.kind === 'method') &&
-                (lStep.kind === 'call' || lStep.kind === 'method')
-            ) {
-                diffAndSpliceCallArgs(
-                    cStep,
-                    lStep,
-                    joinStep(cStep.key),
-                    ctx,
-                    selected,
-                    applied,
-                    replacements,
-                );
-            } else if (
-                cStep.kind === 'base' &&
-                lStep.kind === 'base' &&
-                !canonicalEqual(cStep.node, lStep.node)
-            ) {
-                const baseKey = joinStep(
-                    cStep.name === 'pattern' ? 'pattern' : 'base',
-                );
+
+            // Detect in-place member output tap swaps (`._wet` -> `._dry`) sitting
+            // alone in the same gap between aligned steps.
+            const tapSwapByC = new Map<number, { li: number; key: string }>();
+            const tapSwapByL = new Map<number, number>();
+            const monotonicAnchors = paired.filter((_, idx) =>
+                computeLisIndices(paired.map((p) => p.ci)).has(idx),
+            );
+            const gapBounds = [
+                { ci: -1, li: -1 },
+                ...monotonicAnchors,
+                { ci: cTail.length, li: lTail.length },
+            ];
+            let tapSwapCount = 0;
+            for (let g = 0; g < gapBounds.length - 1; g++) {
+                const cGap: number[] = [];
+                for (
+                    let ci = gapBounds[g].ci + 1;
+                    ci < gapBounds[g + 1].ci;
+                    ci++
+                ) {
+                    if (!pairedByC.has(ci)) {
+                        cGap.push(ci);
+                    }
+                }
+                const lGap: number[] = [];
+                for (
+                    let li = gapBounds[g].li + 1;
+                    li < gapBounds[g + 1].li;
+                    li++
+                ) {
+                    if (!pairedByL.has(li)) {
+                        lGap.push(li);
+                    }
+                }
+                if (
+                    cGap.length === 1 &&
+                    lGap.length === 1 &&
+                    cTail[cGap[0]].kind === 'member' &&
+                    lTail[lGap[0]].kind === 'member'
+                ) {
+                    tapSwapCount += 1;
+                    const key =
+                        tapSwapCount === 1
+                            ? joinStep('tap')
+                            : joinStep(`tap@${tapSwapCount}`);
+                    tapSwapByC.set(cGap[0], { key, li: lGap[0] });
+                    tapSwapByL.set(lGap[0], cGap[0]);
+                }
+            }
+
+            // 1. Head step (`c0` vs `l0`)
+            let headText = '';
+            if (headAligned) {
+                if (c0.kind === 'call' && l0.kind === 'call') {
+                    const headReps: TextReplace[] = [];
+                    diffAndSpliceCallArgs(
+                        c0,
+                        l0,
+                        joinStep(c0.key),
+                        ctx,
+                        selected,
+                        applied,
+                        headReps,
+                    );
+                    if (selected) {
+                        headText = applyReplacements(
+                            ctx.committedSource,
+                            c0.node.start,
+                            c0.node.end,
+                            headReps,
+                        );
+                    }
+                } else if (c0.kind === 'base' && l0.kind === 'base') {
+                    if (canonicalEqual(c0.node, l0.node)) {
+                        headText = selected
+                            ? ctx.committedSource.slice(
+                                  c0.node.start,
+                                  c0.node.end,
+                              )
+                            : '';
+                    } else if (c0.name === 'pattern') {
+                        const baseKey = joinStep('pattern');
+                        const facetId = makeFacetId(ctx.slotId, baseKey);
+                        ctx.facets.push({
+                            facetId,
+                            facetKey: baseKey,
+                            kind: 'modified',
+                            label: 'pattern',
+                            slotId: ctx.slotId,
+                            span: shiftSpan(
+                                { end: l0.node.end, start: l0.node.start },
+                                ctx.liveOffset,
+                            ),
+                        });
+                        if (selected && isFacetSelected(selected, facetId)) {
+                            applied.add(facetId);
+                            headText = ctx.liveSource.slice(
+                                l0.node.start,
+                                l0.node.end,
+                            );
+                        } else if (selected) {
+                            headText = ctx.committedSource.slice(
+                                c0.node.start,
+                                c0.node.end,
+                            );
+                        }
+                    } else {
+                        headText = diffAndSpliceExpr(
+                            c0.node,
+                            l0.node,
+                            joinStep('base'),
+                            'base',
+                            ctx,
+                            selected,
+                            applied,
+                        );
+                    }
+                }
+            } else {
+                const baseKey = joinStep('base');
                 const facetId = makeFacetId(ctx.slotId, baseKey);
                 ctx.facets.push({
                     facetId,
                     facetKey: baseKey,
                     kind: 'modified',
-                    label: cStep.name === 'pattern' ? 'pattern' : 'base',
+                    label: l0.name,
                     slotId: ctx.slotId,
                     span: shiftSpan(
-                        { end: lStep.node.end, start: lStep.node.start },
+                        { end: l0.node.end, start: l0.node.start },
                         ctx.liveOffset,
                     ),
                 });
                 if (selected && isFacetSelected(selected, facetId)) {
                     applied.add(facetId);
-                    replacements.push({
-                        end: cStep.node.end,
-                        start: cStep.node.start,
-                        text: ctx.liveSource.slice(
-                            lStep.node.start,
-                            lStep.node.end,
-                        ),
-                    });
+                    headText = ctx.liveSource.slice(l0.node.start, l0.node.end);
+                } else if (selected) {
+                    headText = ctx.committedSource.slice(
+                        c0.node.start,
+                        c0.node.end,
+                    );
                 }
             }
-        }
 
-        let appendTailText = '';
-        let removeTailSpan: SourceSpan | null = null;
-        if (addedTail) {
-            const tailKey = joinStep(addedTail.key);
-            const facetId = makeFacetId(ctx.slotId, tailKey);
-            ctx.facets.push({
-                facetId,
-                facetKey: tailKey,
-                kind: 'added',
-                label: addedTail.name,
-                slotId: ctx.slotId,
-                span: shiftSpan(
-                    { end: addedTail.node.end, start: addedTail.dotStart },
-                    ctx.liveOffset,
-                ),
-            });
-            if (selected && isFacetSelected(selected, facetId)) {
-                applied.add(facetId);
-                appendTailText = ctx.liveSource.slice(
-                    addedTail.dotStart,
-                    addedTail.node.end,
+            // 2. Detect reordered/moved paired tail steps via LIS on committed indices
+            const lisIndices = computeLisIndices(paired.map((p) => p.ci));
+            const movedLiveSet = new Set<number>();
+            const moveSelectedLive = new Set<number>();
+            const pairedStepTextByC = new Map<number, string>();
+
+            for (let idx = 0; idx < paired.length; idx++) {
+                const { ci, li } = paired[idx];
+                const cStep = cTail[ci];
+                const lStep = lTail[li];
+                if (cStep.kind === 'method' && lStep.kind === 'method') {
+                    const stepReps: TextReplace[] = [];
+                    diffAndSpliceCallArgs(
+                        cStep,
+                        lStep,
+                        joinStep(cStep.key),
+                        ctx,
+                        selected,
+                        applied,
+                        stepReps,
+                    );
+                    if (selected) {
+                        pairedStepTextByC.set(
+                            ci,
+                            applyReplacements(
+                                ctx.committedSource,
+                                cStep.dotStart,
+                                cStep.node.end,
+                                stepReps,
+                            ),
+                        );
+                    }
+                } else if (selected) {
+                    pairedStepTextByC.set(
+                        ci,
+                        ctx.committedSource.slice(
+                            cStep.dotStart,
+                            cStep.node.end,
+                        ),
+                    );
+                }
+
+                if (!lisIndices.has(idx)) {
+                    movedLiveSet.add(li);
+                    const orderKey = joinStep(`order.${cStep.key}`);
+                    const orderFacetId = makeFacetId(ctx.slotId, orderKey);
+                    const dotPos = trimmedDotStart(
+                        ctx.liveSource,
+                        lStep.dotStart,
+                        lStep.node.end,
+                    );
+                    ctx.facets.push({
+                        facetId: orderFacetId,
+                        facetKey: orderKey,
+                        kind: 'modified',
+                        label: `move .${lStep.name}`,
+                        slotId: ctx.slotId,
+                        span: shiftSpan(
+                            {
+                                end: methodHeaderEnd(ctx.liveSource, lStep),
+                                start: dotPos,
+                            },
+                            ctx.liveOffset,
+                        ),
+                    });
+                    if (selected && isFacetSelected(selected, orderFacetId)) {
+                        applied.add(orderFacetId);
+                        moveSelectedLive.add(li);
+                    }
+                }
+            }
+
+            // 3. In-place member output tap swaps
+            const tapSwapTextByC = new Map<number, string>();
+            for (const [ci, info] of tapSwapByC) {
+                const cStep = cTail[ci];
+                const lStep = lTail[info.li];
+                const facetId = makeFacetId(ctx.slotId, info.key);
+                const dotPos = trimmedDotStart(
+                    ctx.liveSource,
+                    lStep.dotStart,
+                    lStep.node.end,
                 );
+                ctx.facets.push({
+                    facetId,
+                    facetKey: info.key,
+                    kind: 'modified',
+                    label: `.${lStep.name}`,
+                    slotId: ctx.slotId,
+                    span: shiftSpan(
+                        { end: lStep.node.end, start: dotPos },
+                        ctx.liveOffset,
+                    ),
+                });
+                if (selected) {
+                    if (isFacetSelected(selected, facetId)) {
+                        applied.add(facetId);
+                        tapSwapTextByC.set(
+                            ci,
+                            ctx.liveSource.slice(
+                                lStep.dotStart,
+                                lStep.node.end,
+                            ),
+                        );
+                    } else {
+                        tapSwapTextByC.set(
+                            ci,
+                            ctx.committedSource.slice(
+                                cStep.dotStart,
+                                cStep.node.end,
+                            ),
+                        );
+                    }
+                }
             }
-        } else if (removedTail) {
-            const tailKey = joinStep(removedTail.key);
-            const facetId = makeFacetId(ctx.slotId, tailKey);
-            const anchorStart = Math.max(lUn.start, lUn.end - 1);
-            ctx.facets.push({
-                facetId,
-                facetKey: tailKey,
-                kind: 'removed',
-                label: removedTail.name,
-                slotId: ctx.slotId,
-                span: shiftSpan(
-                    { end: lUn.end, start: anchorStart },
-                    ctx.liveOffset,
-                ),
-            });
-            if (selected && isFacetSelected(selected, facetId)) {
-                applied.add(facetId);
-                removeTailSpan = {
-                    end: removedTail.node.end,
-                    start: removedTail.dotStart,
-                };
-            }
-        }
 
-        if (!selected) {
-            return '';
-        }
-        if (removeTailSpan) {
-            replacements.push({
-                end: removeTailSpan.end,
-                start: removeTailSpan.start,
-                text: '',
-            });
-        }
-        const spliced =
-            applyReplacements(
+            // 4. Added tail steps (anywhere in the chain)
+            const usedStepKeys = new Set<string>(cTail.map((step) => step.key));
+            const addSelectedLive = new Set<number>();
+            for (let li = 0; li < lTail.length; li++) {
+                if (pairedByL.has(li) || tapSwapByL.has(li)) {
+                    continue;
+                }
+                const lStep = lTail[li];
+                let uniqueStepKey = lStep.key;
+                if (usedStepKeys.has(uniqueStepKey)) {
+                    let n = 2;
+                    while (usedStepKeys.has(`${lStep.name}@${n}`)) {
+                        n += 1;
+                    }
+                    uniqueStepKey = `${lStep.name}@${n}`;
+                }
+                usedStepKeys.add(uniqueStepKey);
+                const addKey = joinStep(uniqueStepKey);
+                const addFacetId = makeFacetId(ctx.slotId, addKey);
+                const dotPos = trimmedDotStart(
+                    ctx.liveSource,
+                    lStep.dotStart,
+                    lStep.node.end,
+                );
+                ctx.facets.push({
+                    facetId: addFacetId,
+                    facetKey: addKey,
+                    kind: 'added',
+                    label: lStep.name,
+                    slotId: ctx.slotId,
+                    span: shiftSpan(
+                        { end: lStep.node.end, start: dotPos },
+                        ctx.liveOffset,
+                    ),
+                });
+                if (selected && isFacetSelected(selected, addFacetId)) {
+                    applied.add(addFacetId);
+                    addSelectedLive.add(li);
+                }
+            }
+
+            // 5. Removed tail steps (anywhere in the chain)
+            const remSelectedC = new Set<number>();
+            for (let ci = 0; ci < cTail.length; ci++) {
+                if (pairedByC.has(ci) || tapSwapByC.has(ci)) {
+                    continue;
+                }
+                const cStep = cTail[ci];
+                const remKey = joinStep(cStep.key);
+                const remFacetId = makeFacetId(ctx.slotId, remKey);
+                // Anchor right after the nearest surviving preceding step in liveSource.
+                let anchorEnd = l0.node.end;
+                for (let prevC = ci - 1; prevC >= 0; prevC--) {
+                    const prevLi =
+                        pairedByC.get(prevC) ?? tapSwapByC.get(prevC)?.li;
+                    if (prevLi !== undefined) {
+                        anchorEnd = lTail[prevLi].node.end;
+                        break;
+                    }
+                }
+                ctx.facets.push({
+                    facetId: remFacetId,
+                    facetKey: remKey,
+                    kind: 'removed',
+                    label: cStep.name,
+                    slotId: ctx.slotId,
+                    span: shiftSpan(
+                        { end: anchorEnd, start: anchorEnd },
+                        ctx.liveOffset,
+                    ),
+                });
+                if (selected && isFacetSelected(selected, remFacetId)) {
+                    applied.add(remFacetId);
+                    remSelectedC.add(ci);
+                }
+            }
+
+            if (!selected) {
+                return '';
+            }
+
+            // 6. Reconstruct spliced chain preserving formatting & independent edits:
+            //    start with committed skeleton (minus selected removals and selected moves),
+            //    then insert selected additions & moves at their live positions.
+            const pieces: Array<{ li: number | null; text: string }> = [];
+            for (let ci = 0; ci < cTail.length; ci++) {
+                if (remSelectedC.has(ci)) {
+                    continue;
+                }
+                const tapInfo = tapSwapByC.get(ci);
+                if (tapInfo) {
+                    pieces.push({
+                        li: tapInfo.li,
+                        text: tapSwapTextByC.get(ci) ?? '',
+                    });
+                    continue;
+                }
+                const li = pairedByC.get(ci);
+                if (li !== undefined) {
+                    if (moveSelectedLive.has(li)) {
+                        continue;
+                    }
+                    pieces.push({
+                        li,
+                        text: pairedStepTextByC.get(ci) ?? '',
+                    });
+                    continue;
+                }
+                // Unselected removal: keep original committed step slice
+                const cStep = cTail[ci];
+                pieces.push({
+                    li: null,
+                    text: ctx.committedSource.slice(
+                        cStep.dotStart,
+                        cStep.node.end,
+                    ),
+                });
+            }
+
+            for (let li = 0; li < lTail.length; li++) {
+                const isAdd = addSelectedLive.has(li);
+                const isMove = moveSelectedLive.has(li);
+                if (!isAdd && !isMove) {
+                    continue;
+                }
+                let insertIdx = 0;
+                for (let prevLi = li - 1; prevLi >= 0; prevLi--) {
+                    const foundIdx = pieces.findIndex((p) => p.li === prevLi);
+                    if (foundIdx !== -1) {
+                        insertIdx = foundIdx + 1;
+                        break;
+                    }
+                }
+                const text = isAdd
+                    ? ctx.liveSource.slice(
+                          lTail[li].dotStart,
+                          lTail[li].node.end,
+                      )
+                    : (pairedStepTextByC.get(pairedByL.get(li)!) ?? '');
+                pieces.splice(insertIdx, 0, { li, text });
+            }
+
+            const reconstructed = headText + pieces.map((p) => p.text).join('');
+            return applyReplacements(
                 ctx.committedSource,
                 cNode.start,
                 cNode.end,
-                replacements,
-            ) + appendTailText;
-        return spliced;
+                [{ end: cUn.end, start: cUn.start, text: reconstructed }],
+            );
+        }
     }
 
     // Structural fallback at this expression level (or leaf value replacement).

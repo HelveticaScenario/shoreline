@@ -5,6 +5,7 @@ import {
     facetCovers,
     facetsConflict,
     isTrackSlotKind,
+    makeFacetId,
     parseFacetId,
     parseShoreline,
     type DirtySlotFacet,
@@ -399,7 +400,8 @@ export class HostFacetTracker {
             }
 
             // Immediately release any `auto` claim on this slot that reverted to
-            // matching committed audio (even if reverted by another peer or Undo).
+            // matching committed audio (even if reverted by another peer or Undo),
+            // including any stale `::delete` claim if the slot was restored.
             const pruned = claims.pruneCleanAutoClaims(
                 normalizedPath,
                 (claimId) => {
@@ -424,12 +426,43 @@ export class HostFacetTracker {
             }
         } else {
             state.brokenEdits.length = 0;
-            // Prune `auto` claims for brand-new uncommitted slots that were completely deleted.
             const liveSlotIds = new Set(
                 afterTree.slots
                     .filter((s) => isClaimableSlot(s))
                     .map((s) => s.id),
             );
+            // Claim `slotId::delete` for any committed slot cleanly removed from
+            // the live document (so deleting a track is owned and selectively applied).
+            for (const committedSlotId of committedSources.keys()) {
+                if (liveSlotIds.has(committedSlotId)) {
+                    continue;
+                }
+                const wasPresent = beforeTree.byId.has(committedSlotId);
+                const deleteClaimId = makeFacetId(committedSlotId, 'delete');
+                if (wasPresent && authorPeerId) {
+                    // Release stale sub-facet edits on the deleted slot before claiming `::delete`.
+                    const clearedSubs = claims.pruneCleanAutoClaims(
+                        normalizedPath,
+                        (claimId) =>
+                            belongsToSlot(claimId, committedSlotId) &&
+                            claimId !== deleteClaimId,
+                    );
+                    if (clearedSubs) {
+                        claimsChanged = true;
+                    }
+                    const res = claims.claim(
+                        normalizedPath,
+                        deleteClaimId,
+                        authorPeerId,
+                        'auto',
+                        true,
+                    );
+                    if (res.changed) {
+                        claimsChanged = true;
+                    }
+                }
+            }
+            // Prune `auto` claims for brand-new uncommitted slots that were completely deleted.
             const prunedDeleted = claims.pruneCleanAutoClaims(
                 normalizedPath,
                 (claimId) => {
@@ -488,9 +521,15 @@ export class HostFacetTracker {
         }
         const dirtyBySlot = new Map<string, readonly string[]>();
         return claims.pruneCleanAutoClaims(normalizedPath, (claimId) => {
-            const { slotId } = parseFacetId(claimId);
+            const { facetKey, slotId } = parseFacetId(claimId);
             const liveSlot = liveTree.byId.get(slotId);
             const committedText = committedSources.get(slotId);
+            if (committedText === undefined && !liveSlot) {
+                return true;
+            }
+            if (facetKey === 'delete') {
+                return Boolean(liveSlot);
+            }
             if (!isSlotValid(liveSlot) || committedText === undefined) {
                 return false;
             }

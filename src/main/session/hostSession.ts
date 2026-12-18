@@ -656,11 +656,16 @@ export class HostSession implements HostRpcTarget {
                 recover: true,
             }),
         );
-        const liveSlotIds = new Set(liveTree.slots.map((s) => s.id));
+        const committedSources =
+            this.playback.getCommittedSlotSources(normalized);
+        const keepSlotIds = new Set<string>([
+            ...liveTree.slots.map((s) => s.id),
+            ...(committedSources ? committedSources.keys() : []),
+        ]);
         const hasBrokenSlots = liveTree.slots.some((s) => s.kind === 'broken');
         if (
             !hasBrokenSlots &&
-            this.claims.pruneBufferSlots(normalized, liveSlotIds)
+            this.claims.pruneBufferSlots(normalized, keepSlotIds)
         ) {
             this.broadcastClaims();
         }
@@ -668,7 +673,7 @@ export class HostSession implements HostRpcTarget {
             this.facetTracker.onPlaybackCommitted(
                 normalized,
                 source,
-                this.playback.getCommittedSlotSources(normalized),
+                committedSources,
                 this.claims,
             )
         ) {

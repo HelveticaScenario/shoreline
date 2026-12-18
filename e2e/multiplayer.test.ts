@@ -761,6 +761,123 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     )
                     .toBe(0);
 
+                // ── 5c. Structural module add/remove on `keys:` alongside concurrent param edit ──
+                // Host changes `fold:8` -> `fold:5` while Guest appends `.lpf(800)` to `.reverb(4)`!
+                const foldLineHost = host.window
+                    .locator('.monaco-editor .view-line')
+                    .filter({ hasText: 'fold:8' })
+                    .first();
+                await foldLineHost.click();
+                await host.window.keyboard.press('End');
+                await host.window.keyboard.press('Backspace');
+                await host.window.keyboard.type('5', { delay: 10 });
+
+                const reverb4Guest = guest.window
+                    .locator('.monaco-editor .view-line')
+                    .filter({ hasText: '.reverb(4)' })
+                    .first();
+                await reverb4Guest.click();
+                await guest.window.keyboard.press('End');
+                await guest.window.keyboard.type('.lpf(800)', { delay: 10 });
+                await expect
+                    .poll(() =>
+                        host.window.evaluate(() =>
+                            window.__TEST_API__!.getEditorValue(),
+                        ),
+                    )
+                    .toContain('.reverb(4).lpf(800)');
+
+                // Host owns `fold` (self) and Guest owns added `.lpf(800)` (other on Host, self on Guest)!
+                await expect
+                    .poll(
+                        () =>
+                            host.window
+                                .locator('.shoreline-dirty-span--self')
+                                .count(),
+                        { timeout: 10_000 },
+                    )
+                    .toBe(1);
+                await expect
+                    .poll(
+                        () =>
+                            host.window
+                                .locator('.shoreline-dirty-span--other')
+                                .count(),
+                        { timeout: 10_000 },
+                    )
+                    .toBe(1);
+
+                // Host applies ONLY `fold:5` -> Guest's added `.lpf(800)` stays dirty & owned by Guest!
+                await host.window.evaluate(() =>
+                    window.__TEST_API__!.executePatch(),
+                );
+                await expect
+                    .poll(
+                        () =>
+                            host.window
+                                .locator('.shoreline-dirty-span--self')
+                                .count(),
+                        { timeout: 10_000 },
+                    )
+                    .toBe(0);
+                await expect
+                    .poll(
+                        () =>
+                            host.window
+                                .locator('.shoreline-dirty-span--other')
+                                .count(),
+                        { timeout: 10_000 },
+                    )
+                    .toBe(1);
+
+                // Guest applies `.lpf(800)`, then deletes `.lpf(800)` -> removal chip `−lpf` appears!
+                await guest.window.evaluate(() =>
+                    window.__TEST_API__!.executePatch(),
+                );
+                await expect
+                    .poll(
+                        () =>
+                            host.window
+                                .locator('.shoreline-dirty-span')
+                                .count(),
+                        { timeout: 10_000 },
+                    )
+                    .toBe(0);
+
+                const lpfLineGuest = guest.window
+                    .locator('.monaco-editor .view-line')
+                    .filter({ hasText: '.reverb(4).lpf(800)' })
+                    .first();
+                await lpfLineGuest.click();
+                await guest.window.keyboard.press('End');
+                for (let i = 0; i < '.lpf(800)'.length; i++) {
+                    await guest.window.keyboard.press('Backspace');
+                }
+                await expect(
+                    host.window
+                        .locator('.shoreline-dirty-removed--other')
+                        .first(),
+                ).toBeVisible({ timeout: 10_000 });
+                await expect(
+                    guest.window
+                        .locator('.shoreline-dirty-removed--self')
+                        .first(),
+                ).toBeVisible({ timeout: 10_000 });
+
+                // Guest applies removal -> removal indicator clears on both peers!
+                await guest.window.evaluate(() =>
+                    window.__TEST_API__!.executePatch(),
+                );
+                await expect
+                    .poll(
+                        () =>
+                            host.window
+                                .locator('.shoreline-dirty-removed')
+                                .count(),
+                        { timeout: 10_000 },
+                    )
+                    .toBe(0);
+
                 // ── 6. Collaborative Undo / Redo across interleaved peer edits ──
                 // Scroll both editors back to top before testing lines near the top of `song.sl`.
                 await host.window.keyboard.press('PageUp');

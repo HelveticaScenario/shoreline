@@ -403,4 +403,122 @@ describe('HostFacetTracker', () => {
             h.dispose();
         }
     });
+
+    it('granularly attributes adding, removing, reordering modules, routing changes, and uncommitted added-module param edits', () => {
+        const initial = [
+            "keys: $enosc('c', $enosc.scale.fifthsMinor, {",
+            '  crossFm:2,',
+            '  fold:8',
+            '}).lpf(800).reverb(2)',
+        ].join('\n');
+        const h = createHarness(initial);
+        try {
+            h.runPlayback(h.hostPeerId);
+
+            // Host edits `crossFm:2` -> `3`
+            h.editReplace(h.hostPeerId, 'crossFm:2', 'crossFm:3');
+            // Guest adds `.delay(0.5)` at end of chain
+            h.editReplace('peer-guest', '.reverb(2)', '.reverb(2).delay(0.5)');
+            // Guest changes routing `keys:` -> `keys$2:`
+            h.editReplace('peer-guest', 'keys:', 'keys$2:');
+            expect(h.claimOwners()).toEqual({
+                'track:keys::delay': 'peer-guest',
+                'track:keys::enosc.crossFm': h.hostPeerId,
+                'track:keys::routing': 'peer-guest',
+            });
+
+            // Host edits param inside Guest's uncommitted `.delay(0.5)` -> `.delay(0.8)`:
+            // last editor wins on the uncommitted added module `delay`!
+            h.editReplace(h.hostPeerId, '.delay(0.5)', '.delay(0.8)');
+            expect(h.claimOwners()).toEqual({
+                'track:keys::delay': h.hostPeerId,
+                'track:keys::enosc.crossFm': h.hostPeerId,
+                'track:keys::routing': 'peer-guest',
+            });
+
+            // Host applies -> commits `crossFm:3` + `.delay(0.8)`, keeping Guest's routing `$2` dirty!
+            const hostRun = h.runPlayback(h.hostPeerId, 'claimed');
+            expect(hostRun.kind).toBe('run');
+            if (hostRun.kind === 'run') {
+                expect(hostRun.source).toContain('keys: $enosc');
+                expect(hostRun.source).toContain('crossFm:3');
+                expect(hostRun.source).toContain('.delay(0.8)');
+            }
+            expect(h.claimOwners()).toEqual({
+                'track:keys::routing': 'peer-guest',
+            });
+
+            // Guest applies routing `$2`, then Host edits `.reverb(2)` -> `.reverb(4)` while Guest swaps `.lpf(800)` & `.reverb(4)`!
+            h.runPlayback('peer-guest', 'claimed');
+            h.editReplace(h.hostPeerId, '.reverb(2)', '.reverb(4)');
+            h.editReplace(
+                'peer-guest',
+                '.lpf(800).reverb(4)',
+                '.reverb(4).lpf(800)',
+            );
+            expect(h.claimOwners()).toEqual({
+                'track:keys::order.lpf': 'peer-guest',
+                'track:keys::reverb.0': h.hostPeerId,
+            });
+
+            // Guest removes `.delay(0.8)` through intermediate syntax-broken Backspace steps
+            h.editReplace('peer-guest', '.delay(0.8)', '.delay(');
+            h.editReplace('peer-guest', '.delay(', '');
+            expect(h.claimOwners()).toEqual({
+                'track:keys::delay': 'peer-guest',
+                'track:keys::order.lpf': 'peer-guest',
+                'track:keys::reverb.0': h.hostPeerId,
+            });
+        } finally {
+            h.dispose();
+        }
+    });
+
+    it('claims track deletion via ::delete, preserves track during other peer apply, and releases on commit or Undo', () => {
+        const twoTracks = [
+            "keys: $saw('c3').reverb(2)",
+            "lead: $sine('e4')",
+        ].join('\n');
+        const h = createHarness(twoTracks);
+        try {
+            h.runPlayback(h.hostPeerId);
+
+            // Host edits `keys` reverb, Guest deletes `lead:`
+            h.editReplace(h.hostPeerId, '.reverb(2)', '.reverb(4)');
+            h.editReplace('peer-guest', "\nlead: $sine('e4')", '');
+            expect(h.claimOwners()).toEqual({
+                'track:keys::reverb.0': h.hostPeerId,
+                'track:lead::delete': 'peer-guest',
+            });
+
+            // Host presses Cmd+Enter -> applies `keys` reverb while RETAINING `lead:` in audio!
+            const hostRun = h.runPlayback(h.hostPeerId, 'claimed');
+            expect(hostRun.kind).toBe('run');
+            if (hostRun.kind === 'run') {
+                expect(hostRun.source).toContain('.reverb(4)');
+                expect(hostRun.source).toContain("lead: $sine('e4')");
+            }
+            expect(h.claimOwners()).toEqual({
+                'track:lead::delete': 'peer-guest',
+            });
+
+            // Guest presses Cmd+Z (Undo) -> `lead:` restored, `::delete` immediately auto-releases!
+            h.guest.undo.undo();
+            expect(h.claimOwners()).toEqual({});
+
+            // Guest deletes `lead:` again and presses Cmd+Enter -> deletion commits & releases!
+            h.editReplace('peer-guest', "\nlead: $sine('e4')", '');
+            expect(h.claimOwners()).toEqual({
+                'track:lead::delete': 'peer-guest',
+            });
+            const guestRun = h.runPlayback('peer-guest', 'claimed');
+            expect(guestRun.kind).toBe('run');
+            if (guestRun.kind === 'run') {
+                expect(guestRun.source).not.toContain('lead:');
+            }
+            expect(h.claimOwners()).toEqual({});
+        } finally {
+            h.dispose();
+        }
+    });
 });
