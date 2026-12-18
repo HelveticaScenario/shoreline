@@ -124,10 +124,10 @@
     height: 14px;
     padding: 0 3px;
     border-radius: 7px;
-    background: #5ec2f2;
-    color: #0b0e14;
+    background: var(--session-accent);
+    color: var(--session-ink);
     font-family: var(--font-mono);
-    font-size: 9px;
+    font-size: var(--text-2xs);
     font-weight: 700;
     line-height: 14px;
     text-align: center;
@@ -136,7 +136,7 @@
 }
 
 .app-activity-bar-badge.pending {
-    background: #f29d5e;
+    background: var(--session-warning);
 }
 
 .app-activity-bar-item:hover {

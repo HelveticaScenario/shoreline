@@ -1,5 +1,6 @@
 import type { editor, IRange } from 'monaco-editor';
 import type { RemoteCursorState, SessionPeer } from '../../shared/sessionTypes';
+import { tokens } from '../design';
 import type { Monaco } from '../hooks/useCustomMonaco';
 import {
     getSessionBridgeState,
@@ -12,7 +13,7 @@ import type { YjsModelBinding } from './yjsModelBinding';
 
 const STYLE_ELEMENT_ID = 'shoreline-remote-cursors-style';
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
-const FALLBACK_PEER_COLOR = '#7dd3fc';
+const FALLBACK_PEER_COLOR = tokens.color.session.fallbackPeer;
 
 function safeCssId(peerId: string): string {
     return peerId.replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -36,12 +37,12 @@ class PeerLabelWidget implements editor.IContentWidget {
         const el = document.createElement('span');
         el.className = 'shoreline-remote-cursor-label';
         el.style.cssText = [
-            'color: #0b0e14',
-            'font-size: 10px',
+            `color: ${tokens.color.session.ink}`,
+            'font-size: var(--text-xs)',
             'font-weight: 600',
             'line-height: 14px',
-            'padding: 0 4px',
-            'border-radius: 3px',
+            'padding: 0 var(--space-1)',
+            'border-radius: var(--radius-sm)',
             'white-space: nowrap',
             'pointer-events: none',
             'user-select: none',
@@ -156,7 +157,7 @@ export class RemoteCursorOverlay {
             const id = safeCssId(peer.id);
             const color = sanitizeColor(peer.color);
             rules.push(
-                `.remote-selection-${id} { background-color: color-mix(in srgb, ${color} 26%, transparent); border-radius: 2px; }`,
+                `.remote-selection-${id} { background-color: color-mix(in srgb, ${color} 26%, transparent); border-radius: var(--radius-xs); }`,
                 `.remote-caret-${id} { border-left: 2px solid ${color}; margin-left: -1px; margin-right: -1px; }`,
             );
         }

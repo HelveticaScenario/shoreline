@@ -1,28 +1,43 @@
 .shoreline-slot-diff-updated {
-    background-color: oklch(0.78 0.06 195 / 0.1);
+    background-color: color-mix(in srgb, var(--palette-teal) 10%, transparent);
 }
 
 .shoreline-dirty-span {
-    border-radius: 3px;
+    border-radius: var(--radius-sm);
 }
 
 .shoreline-dirty-span--self {
-    background-color: oklch(0.76 0.1 200 / 0.14);
-    outline: 1px solid oklch(0.78 0.12 200 / 0.65);
+    background-color: color-mix(
+        in srgb,
+        var(--session-accent) 14%,
+        transparent
+    );
+    outline: 1px solid
+        color-mix(in srgb, var(--session-accent) 65%, transparent);
 }
 
 .shoreline-dirty-span--other {
-    background-color: oklch(0.76 0.14 55 / 0.15);
-    outline: 1px solid oklch(0.78 0.15 55 / 0.72);
+    background-color: color-mix(
+        in srgb,
+        var(--session-warning) 15%,
+        transparent
+    );
+    outline: 1px solid
+        color-mix(in srgb, var(--session-warning) 72%, transparent);
 }
 
 .shoreline-dirty-span--unclaimed {
-    background-color: oklch(0.72 0.02 250 / 0.12);
-    outline: 1px solid oklch(0.74 0.03 250 / 0.55);
+    background-color: color-mix(
+        in srgb,
+        var(--text-secondary) 12%,
+        transparent
+    );
+    outline: 1px solid
+        color-mix(in srgb, var(--text-secondary) 55%, transparent);
 }
 
 .shoreline-dirty-removed {
-    border-radius: 3px;
+    border-radius: var(--radius-sm);
     font-size: 0.85em;
     font-style: italic;
     margin-left: 3px;
@@ -32,33 +47,48 @@
 }
 
 .shoreline-dirty-removed--self {
-    background-color: oklch(0.76 0.1 200 / 0.12);
-    color: oklch(0.84 0.1 200 / 0.9);
-    outline: 1px dashed oklch(0.78 0.12 200 / 0.65);
+    background-color: color-mix(
+        in srgb,
+        var(--session-accent) 12%,
+        transparent
+    );
+    color: color-mix(in srgb, var(--session-accent) 90%, transparent);
+    outline: 1px dashed
+        color-mix(in srgb, var(--session-accent) 65%, transparent);
 }
 
 .shoreline-dirty-removed--other {
-    background-color: oklch(0.76 0.14 55 / 0.13);
-    color: oklch(0.86 0.13 55 / 0.92);
-    outline: 1px dashed oklch(0.78 0.15 55 / 0.72);
+    background-color: color-mix(
+        in srgb,
+        var(--session-warning) 13%,
+        transparent
+    );
+    color: color-mix(in srgb, var(--session-warning) 92%, transparent);
+    outline: 1px dashed
+        color-mix(in srgb, var(--session-warning) 72%, transparent);
 }
 
 .shoreline-dirty-removed--unclaimed {
-    background-color: oklch(0.72 0.02 250 / 0.1);
-    color: oklch(0.78 0.02 250 / 0.85);
-    outline: 1px dashed oklch(0.74 0.03 250 / 0.55);
+    background-color: color-mix(
+        in srgb,
+        var(--text-secondary) 10%,
+        transparent
+    );
+    color: color-mix(in srgb, var(--text-secondary) 85%, transparent);
+    outline: 1px dashed
+        color-mix(in srgb, var(--text-secondary) 55%, transparent);
 }
 
 .shoreline-slot-status-broken {
-    background-color: oklch(0.68 0.14 25 / 0.11);
+    background-color: color-mix(in srgb, var(--session-error) 11%, transparent);
 }
 
 .shoreline-slot-status-transient {
-    background-color: oklch(0.78 0.1 75 / 0.08);
+    background-color: color-mix(in srgb, var(--palette-amber) 8%, transparent);
 }
 
 .shoreline-slot-transient-badge {
-    color: oklch(0.82 0.1 75 / 0.82);
+    color: color-mix(in srgb, var(--palette-amber) 82%, transparent);
     font-size: 0.85em;
     font-style: italic;
     pointer-events: none;

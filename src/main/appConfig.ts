@@ -25,7 +25,6 @@ export const AppConfigSchema = z.object({
     lastSeenVersion: z.string().optional(),
     prettier: z.record(z.string(), z.unknown()).optional(),
     skippedUpdateVersion: z.string().optional(),
-    theme: z.string().optional(),
     codeBackdropOpacity: z.number().min(0).max(1).optional(),
     performanceAspect: z
         .enum(['free', '16:9', '4:3', '1:1', '9:16'])
@@ -40,7 +39,6 @@ export const AppConfigSchema = z.object({
     performanceFontLigatures: z.boolean().optional(),
     performanceLineNumbers: z.boolean().optional(),
     performanceScrollSpeed: z.number().min(0).max(1).optional(),
-    performanceTheme: z.string().optional(),
     sidebarSide: z.enum(['left', 'right']).optional(),
     bottomPanel: z.enum(['mixer', 'docs']).optional(),
     docsLocation: z.enum(['bottom', 'sidebar']).optional(),
@@ -55,7 +53,6 @@ const DEFAULT_CONFIG: AppConfig = {
     font: 'Fira Code',
     fontSize: 17,
     prettier: { quotes: 'backtick' },
-    theme: 'modular-dark',
 };
 
 /**

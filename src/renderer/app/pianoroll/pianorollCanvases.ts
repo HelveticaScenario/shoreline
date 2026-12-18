@@ -5,11 +5,7 @@ import type {
 } from '../../../shared/dsl/pianorollTypes';
 import type { TransportSnapshot } from '../../../shared/ipcTypes';
 import type { ScopeView } from '../../types/editor';
-import {
-    type RollColors,
-    drawPianoroll,
-    readRollColors,
-} from './drawPianoroll';
+import { drawPianoroll } from './drawPianoroll';
 import { chromeOf } from './pianorollChrome';
 import { type RollFrame, patternFrame, signalFrame } from './pianorollFrame';
 
@@ -25,7 +21,7 @@ export class PianorollCanvases {
     private readonly canvases = new Map<string, HTMLCanvasElement>();
     /** The piano rolls among the views, by canvas key. */
     private pianorolls = new Map<string, PianorollDef>();
-    /** Each roll's last frame, so a roll redraws on resize, tab switch, or theme change while stopped. */
+    /** Each roll's last frame, so a roll redraws on resize or tab switch while stopped. */
     private readonly lastPianorolls = new Map<string, LastPianoroll>();
 
     /** Take the running patch's piano rolls, dropping last frames of rolls that changed. */
@@ -90,14 +86,13 @@ export class PianorollCanvases {
         return false;
     }
 
-    /** Redraw every mounted pianoroll from its last frame with current theme colors. */
+    /** Redraw every mounted pianoroll from its last frame. */
     redraw(): void {
         if (this.canvases.size === 0 || this.lastPianorolls.size === 0) {
             return;
         }
-        const colors = readRollColors();
         for (const key of this.canvases.keys()) {
-            this.drawLast(key, colors);
+            this.drawLast(key);
         }
     }
 
@@ -113,7 +108,6 @@ export class PianorollCanvases {
         if (this.pianorolls.size === 0) {
             return;
         }
-        const colors = readRollColors();
         for (const [key, def] of this.pianorolls) {
             const canvas = this.canvases.get(key);
             if (!canvas) {
@@ -148,12 +142,11 @@ export class PianorollCanvases {
             drawPianoroll(canvas, frame, {
                 beatsPerBar,
                 color: def.color,
-                colors,
             });
         }
     }
 
-    private drawLast(key: string, colors?: RollColors): void {
+    private drawLast(key: string): void {
         const canvas = this.canvases.get(key);
         const last = this.lastPianorolls.get(key);
         if (!canvas || !last) {
@@ -163,7 +156,6 @@ export class PianorollCanvases {
         drawPianoroll(canvas, last.frame, {
             beatsPerBar: last.beatsPerBar,
             color: last.color,
-            colors: colors ?? readRollColors(),
         });
     }
 }

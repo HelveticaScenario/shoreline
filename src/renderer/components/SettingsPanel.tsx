@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { useTheme } from '../themes/ThemeContext';
 import { AudioSettingsTab } from './AudioSettings';
 import { EditorSettingsTab } from './EditorSettingsTab';
 import { FormatterSettingsTab } from './FormatterSettingsTab';
@@ -28,7 +27,6 @@ export function SettingsPanel({
     onConfigChange,
 }: SettingsPanelProps) {
     const [activeTab, setActiveTab] = useState<SettingsTabId>('editor');
-    const { themes } = useTheme();
 
     useEffect(() => bindSettingsVisible(!hidden), [hidden]);
 
@@ -52,7 +50,6 @@ export function SettingsPanel({
                 {activeTab === 'editor' && (
                     <EditorSettingsTab
                         config={config}
-                        themes={themes}
                         onConfigChange={onConfigChange}
                     />
                 )}

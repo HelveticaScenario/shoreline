@@ -1,3 +1,5 @@
+import { tokens } from '../design';
+
 /** Sizes the canvas's backing store to its CSS size at the device pixel ratio. */
 export function fitCanvas(
     canvas: HTMLCanvasElement,
@@ -29,7 +31,6 @@ export interface GridLines {
 export function drawGridLines(
     ctx: CanvasRenderingContext2D,
     { bottom, columns, left, right, rows, top, zeroY }: GridLines,
-    colors: { font: string; grid: string; text: string },
 ): void {
     // A line one pixel wide is sharp between two pixels.
     const sharp = (at: number) => Math.round(at) + 0.5;
@@ -38,7 +39,7 @@ export function drawGridLines(
         ctx.lineTo(right, sharp(at));
     };
     ctx.lineWidth = 1;
-    ctx.strokeStyle = colors.grid;
+    ctx.strokeStyle = tokens.color.border.subtle;
     ctx.beginPath();
     for (const column of columns) {
         ctx.moveTo(sharp(column), top);
@@ -47,24 +48,15 @@ export function drawGridLines(
     rows.forEach(traceRow);
     ctx.stroke();
 
-    ctx.strokeStyle = colors.text;
+    ctx.strokeStyle = tokens.color.text.muted;
     ctx.globalAlpha = 0.5;
     ctx.beginPath();
     traceRow(zeroY);
     ctx.stroke();
     ctx.globalAlpha = 1;
 
-    ctx.fillStyle = colors.text;
-    ctx.font = `10px ${colors.font}`;
-}
-
-/** A theme variable's value, or `fallback` when it is unset. */
-export function readCssColor(
-    style: CSSStyleDeclaration,
-    name: string,
-    fallback: string,
-): string {
-    return style.getPropertyValue(name).trim() || fallback;
+    ctx.fillStyle = tokens.color.text.muted;
+    ctx.font = `10px ${tokens.font.mono}`;
 }
 
 /** Where a pointer event is on the canvas in `ref`. */

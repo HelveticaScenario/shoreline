@@ -1,10 +1,11 @@
 import type { TraceResult } from '@modular/core';
 import { useEffect, useRef, useState } from 'react';
+import { tokens } from '../../design';
 import { drawTrace, playFrames, prepareCanvas } from './drawPreview';
 import type { TracedClip } from './traceClip';
 
-const OVERLAY_COLOUR = '#ff5ab4';
-const BEAM_COLOUR = '#5aff8c';
+const OVERLAY_COLOUR = tokens.color.viz.traceOverlay;
+const BEAM_COLOUR = tokens.color.viz.traceBeam;
 
 interface Props {
     image: ImageBitmap | null;

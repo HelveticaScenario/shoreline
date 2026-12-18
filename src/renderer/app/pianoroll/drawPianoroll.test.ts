@@ -1,15 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { drawPianoroll, type RollColors } from './drawPianoroll';
+import { drawPianoroll } from './drawPianoroll';
 import { rulerBars } from './pianorollChrome';
 import type { RollFrame } from './pianorollFrame';
-
-const COLORS: RollColors = {
-    accent: '#4ec9b0',
-    barLine: '#2a2a2a',
-    blackKey: '#111111',
-    line: '#222222',
-    trace: '#ffffff',
-};
 
 function makeFrame(overrides: Partial<RollFrame> = {}): RollFrame {
     return {
@@ -59,7 +51,6 @@ describe('drawPianoroll', () => {
         drawPianoroll(canvas, makeFrame(), {
             beatsPerBar: 4,
             color: 'single',
-            colors: COLORS,
         });
         expect(clearRect).not.toHaveBeenCalled();
         expect(fillRect).not.toHaveBeenCalled();
@@ -69,7 +60,6 @@ describe('drawPianoroll', () => {
         drawPianoroll(canvas, makeFrame({ length: 0 }), {
             beatsPerBar: 4,
             color: 'single',
-            colors: COLORS,
         });
         expect(clearRect).not.toHaveBeenCalled();
         expect(fillRect).not.toHaveBeenCalled();
@@ -105,7 +95,6 @@ describe('drawPianoroll', () => {
             drawPianoroll(canvas, frame, {
                 beatsPerBar: 4,
                 color: 'single',
-                colors: COLORS,
             });
             const barWidth = width / length;
             for (const bar of rulerBars(0, width, barPeriod, barWidth)) {

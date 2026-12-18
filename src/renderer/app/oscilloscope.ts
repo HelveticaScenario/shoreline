@@ -1,33 +1,9 @@
 import type { ScopeStats } from '@modular/core';
+import { tokens } from '../design';
 
-export interface ScopeColors {
-    bg: string;
-    border: string;
-    muted: string;
-    accent: string;
-}
+const EXTRA_LANE_COLORS = tokens.color.viz.scopeLanes;
 
-export function readScopeColors(): ScopeColors {
-    const styles = getComputedStyle(document.documentElement);
-    return {
-        accent: styles.getPropertyValue('--accent-primary').trim() || '#4ec9b0',
-        bg: styles.getPropertyValue('--bg-primary').trim() || '#0a0a0a',
-        border: styles.getPropertyValue('--border-subtle').trim() || '#222222',
-        muted: styles.getPropertyValue('--text-muted').trim() || '#555555',
-    };
-}
-
-/** Complementary tints for additional overlaid lanes (stereo R or poly voices). */
-const EXTRA_LANE_COLORS = [
-    '#f0a45d',
-    '#b48ead',
-    '#6cb6ff',
-    '#e06c75',
-    '#8fbcbb',
-    '#e5c07b',
-];
-
-const TRIGGER_LINE_COLOR = '#e5b567';
+const TRIGGER_LINE_COLOR = tokens.color.viz.scopeTrigger;
 
 /** Vertical padding (CSS px) shared between the canvas plot and the left HTML voltage gutter. */
 export const SCOPE_PLOT_PAD_Y_CSS = 6;
@@ -52,13 +28,12 @@ export interface ScopeTraceLane {
 
 export interface ScopeDrawOptions {
     range: [number, number];
-    colors: ScopeColors;
     triggerLevel?: number | null;
 }
 
-function laneColor(laneIndex: number, accent: string): string {
+function laneColor(laneIndex: number): string {
     if (laneIndex === 0) {
-        return accent;
+        return tokens.color.accent.primary;
     }
     return EXTRA_LANE_COLORS[(laneIndex - 1) % EXTRA_LANE_COLORS.length];
 }
@@ -73,7 +48,7 @@ export const drawOscilloscope = (
         return;
     }
 
-    const { range = [-5, 5], colors, triggerLevel } = options;
+    const { range = [-5, 5], triggerLevel } = options;
     const [minVoltage, maxVoltage] = range;
     const w = canvas.width;
     const h = canvas.height;
@@ -83,7 +58,7 @@ export const drawOscilloscope = (
 
     // Semi-transparent fill so the video backdrop reads through.
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = colors.bg;
+    ctx.fillStyle = tokens.color.bg.primary;
     ctx.globalAlpha = 0.65;
     ctx.fillRect(0, 0, w, h);
     ctx.globalAlpha = 1;
@@ -104,7 +79,7 @@ export const drawOscilloscope = (
     const zeroY = voltageToY(0);
 
     // Draw reference lines
-    ctx.strokeStyle = colors.border;
+    ctx.strokeStyle = tokens.color.border.subtle;
     ctx.lineWidth = Math.max(1, Math.round(dpr));
     ctx.setLineDash([]);
 
@@ -155,8 +130,8 @@ export const drawOscilloscope = (
 
     // Handle empty data
     if (lanes.length === 0 || lanes.every((lane) => lane.data.length === 0)) {
-        ctx.fillStyle = colors.muted;
-        ctx.font = `${13 * dpr}px "Fira Code", monospace`;
+        ctx.fillStyle = tokens.color.text.muted;
+        ctx.font = `${13 * dpr}px ${tokens.font.mono}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('~', w / 2, zeroY);
@@ -220,7 +195,7 @@ export const drawOscilloscope = (
                 ? 0
                 : (stats.triggerOffset ?? 0) * stepX;
 
-        const color = laneColor(laneIndex, colors.accent);
+        const color = laneColor(laneIndex);
         const envMin = stats.envelopeMin;
         const envMax = stats.envelopeMax;
         const hasEnvelope =

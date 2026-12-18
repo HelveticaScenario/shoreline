@@ -1,10 +1,6 @@
 import type { ScopeActiveMode, ScopeBufferKey } from '@modular/core';
 import type { ScopeTriggerMode } from '../../shared/dsl/scopeConstants';
-import {
-    type ScopeTraceLane,
-    drawOscilloscope,
-    readScopeColors,
-} from './oscilloscope';
+import { type ScopeTraceLane, drawOscilloscope } from './oscilloscope';
 import type { ScopeFrames } from './scopeFrames';
 import type { ScopeViewRegistry } from './scopeViewRegistry';
 import {
@@ -38,7 +34,6 @@ export function drawScopeFrames(
     views: ScopeViewRegistry,
     frames: ScopeFrames,
 ): void {
-    const colors = readScopeColors();
     const snapshots: PaneSnapshot[] = [];
     const groupAggs = new Map<string, GroupAgg>();
 
@@ -252,7 +247,6 @@ export function drawScopeFrames(
             triggerLevel: effectiveTriggerLevel,
         };
         drawOscilloscope(lanes, pane.canvas, {
-            colors,
             range,
             triggerLevel: effectiveTriggerLevel,
         });

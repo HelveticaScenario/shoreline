@@ -12,10 +12,6 @@
     font-size: calc(var(--font-size) - 2px);
 }
 
-.performance-panel .device-select {
-    width: 100%;
-}
-
 .performance-panel-toggle {
     width: 100%;
     margin-bottom: var(--sp-1);
@@ -25,7 +21,7 @@
     color: var(--text-primary);
     background: var(--bg-tertiary);
     border: 1px solid var(--border-default);
-    border-radius: 3px;
+    border-radius: var(--radius-sm);
     cursor: pointer;
 }
 

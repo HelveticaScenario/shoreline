@@ -1,0 +1,140 @@
+/*
+ * Shoreline's Modular Dark CSS design tokens.
+ * Dark, soft, and inviting: restrained chroma (OKLCH C ≈ 0.05–0.14) so accents
+ * feel soft, matte, and luminous—like tinted phosphor or chalk on slate—on
+ * achromatic dark grounds.
+ * Shared colors and `--font-mono` stay in lockstep with `tokens.ts` (enforced
+ * by `tokens.test.ts`); CSS-only scales live here directly.
+ */
+:root {
+    /* Typography */
+    --font-mono: 'Fira Code', 'SF Mono', 'Monaco', 'Inconsolata', monospace;
+    --font-size: 18px;
+    --line-height: 1.6;
+    --text-2xs: 9px;
+    --text-xs: 10px;
+    --text-sm: 11px;
+    --text-md: 12px;
+    --text-base: 13px;
+    --text-lg: 14px;
+    --text-xl: 16px;
+    --text-2xl: 18px;
+    --text-3xl: 20px;
+
+    /* Spacing (character rhythm & pixel scale) */
+    --sp-half: 0.5ch;
+    --sp-1: 1ch;
+    --sp-2: 2ch;
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 20px;
+    --space-6: 24px;
+
+    /* Surfaces */
+    --bg-canvas: #000000;
+    --bg-primary: #0a0a0a;
+    --bg-secondary: #111111;
+    --bg-tertiary: #161616;
+    --bg-hover: #1a1a1a;
+    --bg-active: #1f3a3a;
+    --bg-surface: #333333;
+
+    /* Borders */
+    --border-subtle: #222222;
+    --border-default: #2a2a2a;
+    --border-strong: #3a3a3a;
+    --border-muted: #555555;
+
+    /* Text */
+    --text-primary: #cccccc;
+    --text-secondary: #888888;
+    --text-muted: #555555;
+    --text-bright: #cccccc;
+    --text-meter: #b5b5b5;
+    --text-inverse: #0a0a0a;
+    --color-white: #ffffff;
+
+    /* Accents */
+    --accent-primary: #4ec9b0;
+    --accent-secondary: #007acc;
+    --accent-muted: rgba(78, 201, 176, 0.4);
+
+    /* Shared low-chroma accent palette (tinted phosphor / chalk on slate) */
+    --palette-teal: #4ec9b0;
+    --palette-apricot: #f0a45d;
+    --palette-mauve: #b48ead;
+    --palette-sky: #6cb6ff;
+    --palette-coral: #e06c75;
+    --palette-frost: #8fbcbb;
+    --palette-gold: #e5c07b;
+    --palette-amber: #e5b567;
+
+    /* Semantic status */
+    --color-success: #3fb27f;
+    --color-warning: #d4a855;
+    --color-warning-strong: #d97706;
+    --color-warning-bright: #ffcc66;
+    --color-warning-tint: #ffc864;
+    --color-error: #e05561;
+    --color-error-alert: #f85149;
+    --color-error-bright: #ff6b6b;
+    --color-error-tint: #ff6464;
+    --color-danger: #dc2626;
+    --color-danger-hover: #ef4444;
+    --color-info: #61afef;
+    --color-focus-ring: #60a5fa;
+
+    /* Module profile */
+    --color-profile-accent: #3b82f6;
+    --color-profile-sample: #f59e0b;
+    --color-profile-block: #34d399;
+
+    /* Multiplayer session */
+    --session-accent: #5ec2f2;
+    --session-warning: #f29d5e;
+    --session-error: #f26d6d;
+    --session-ink: #0b0e14;
+
+    /* Editor & overlays */
+    --editor-active-seq-step: rgba(78, 201, 176, 0.25);
+    --overlay-scrim: rgba(0, 0, 0, 0.5);
+    --overlay-scrim-md: rgba(0, 0, 0, 0.55);
+    --overlay-scrim-strong: rgba(0, 0, 0, 0.6);
+
+    /* Visualization accents */
+    --viz-scope-trigger: #e5b567;
+    --viz-scope-lane-r: #f0a45d;
+    --viz-meter-mute-border: #7a5a1e;
+    --viz-meter-mute-ink: #1a1a1a;
+    --viz-meter-solo: #4a7fd4;
+    --viz-meter-solo-border: #27406e;
+    --viz-meter-solo-ink: #0d0d0d;
+
+    /* Radii */
+    --radius-xs: 2px;
+    --radius-sm: 3px;
+    --radius-md: 4px;
+    --radius-lg: 6px;
+    --radius-xl: 8px;
+    --radius-pill: 999px;
+    --radius-full: 50%;
+
+    /* Elevation shadows */
+    --shadow-sm: 0 4px 16px rgba(0, 0, 0, 0.4);
+    --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.5);
+    --shadow-popover: 0 8px 32px rgba(0, 0, 0, 0.4);
+    --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.5);
+    --shadow-xl: 0 12px 40px rgba(0, 0, 0, 0.6);
+
+    /* App-wide overlay z-index layers */
+    --z-popover: 1000;
+    --z-modal: 2000;
+    --z-toast: 9999;
+    --z-dialog-top: 10000;
+
+    /* Transitions */
+    --transition-fast: 0.1s ease;
+    --transition-normal: 0.15s ease;
+}

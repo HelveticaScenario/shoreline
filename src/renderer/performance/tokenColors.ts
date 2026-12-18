@@ -21,8 +21,8 @@ import {
 } from '@codingame/monaco-vscode-api/vscode/vs/platform/theme/common/colorUtils';
 import { ColorScheme } from '@codingame/monaco-vscode-api/vscode/vs/platform/theme/common/theme';
 import type { IColorTheme } from '@codingame/monaco-vscode-api/vscode/vs/platform/theme/common/themeService';
-import { monacoThemeData } from '../components/monaco/theme';
-import type { AppTheme } from '../themes/types';
+import type * as MonacoNamespace from 'monaco-editor';
+import { MONACO_THEME_DATA } from '../components/monaco/theme';
 
 /** How a token is drawn: its color and whether it is bold or italic. */
 export interface TokenStyle {
@@ -46,9 +46,9 @@ const BRACKET_LEVEL_COLORS = [
 
 /**
  * Resolves Monaco token types (`keyword.js`, `identifier.js`, ...) and
- * bracket pair levels to the colors the editor gives them in a theme. The
- * token theme and colors are built as Monaco's StandaloneTheme builds them,
- * from the same theme data as the editor.
+ * bracket pair levels to the colors the editor gives them. The token theme
+ * and colors are built as Monaco's StandaloneTheme builds them, from the same
+ * theme data as the editor.
  */
 export class TokenColors {
     private readonly cache = new Map<string, TokenStyle>();
@@ -57,10 +57,10 @@ export class TokenColors {
     private readonly brackets: string[];
     private readonly unexpectedBracket: string | undefined;
 
-    constructor(theme: AppTheme) {
-        const data = monacoThemeData(theme);
-        const base =
-            data.base === 'vs' ? builtinThemes.vs : builtinThemes.vs_dark;
+    constructor(
+        data: MonacoNamespace.editor.IStandaloneThemeData = MONACO_THEME_DATA,
+    ) {
+        const base = builtinThemes.vs_dark;
         const rules: ITokenThemeRule[] = [...base.rules];
         const foreground = data.colors['editor.foreground'];
         const background = data.colors['editor.background'];
@@ -87,7 +87,7 @@ export class TokenColors {
                     ? Color.fromHex(hex)
                     : registry.resolveDefaultColor(id, colorTheme);
             },
-            type: theme.type === 'dark' ? ColorScheme.DARK : ColorScheme.LIGHT,
+            type: ColorScheme.DARK,
         } as IColorTheme;
         this.brackets = BRACKET_LEVEL_COLORS.flatMap((id) => {
             const color = colorTheme.getColor(id);

@@ -4,9 +4,13 @@
     justify-content: space-between;
     gap: 12px;
     padding: 6px 14px;
-    background: color-mix(in srgb, #5ec2f2 10%, var(--bg-secondary));
+    background: color-mix(
+        in srgb,
+        var(--session-accent) 10%,
+        var(--bg-secondary)
+    );
     border-bottom: 1px solid
-        color-mix(in srgb, #5ec2f2 35%, var(--border-subtle));
+        color-mix(in srgb, var(--session-accent) 35%, var(--border-subtle));
     font-size: 12px;
     color: var(--text-primary);
 }
@@ -21,7 +25,7 @@
 
 .session-asset-sync-label {
     font-weight: 600;
-    color: #5ec2f2;
+    color: var(--session-accent);
     white-space: nowrap;
 }
 
@@ -47,7 +51,7 @@
 .session-asset-sync-fill {
     height: 100%;
     border-radius: 3px;
-    background: #5ec2f2;
+    background: var(--session-accent);
     transition: width 120ms linear;
 }
 

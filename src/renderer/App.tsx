@@ -76,7 +76,7 @@ import {
     toSessionBufferPath,
 } from './session/sessionBridge';
 import { useSession } from './session/useSession';
-import { useTheme } from './themes/ThemeContext';
+import { useSettings } from './settings/SettingsContext';
 import type { EditorBuffer } from './types/editor';
 
 const createEqController = () =>
@@ -110,8 +110,8 @@ const toggleLink = (enabled: boolean) => {
 };
 
 function App() {
-    const { codeBackdropOpacity, performanceScale, prettierConfig, theme } =
-        useTheme();
+    const { codeBackdropOpacity, performanceScale, prettierConfig } =
+        useSettings();
     const prettierOptions = resolvePrettierOptions(prettierConfig);
     const codeStyle = codeStyleFromPrettier(prettierOptions);
 
@@ -354,12 +354,6 @@ function App() {
     useLayoutEffect(() => {
         scopeCanvases.setViews(patchUi.scopeViews);
     }, [scopeCanvases, patchUi.scopeViews]);
-    useEffect(() => {
-        const id = requestAnimationFrame(() =>
-            scopeCanvases.redrawPianorolls(),
-        );
-        return () => cancelAnimationFrame(id);
-    }, [scopeCanvases, theme]);
     const recording = useRecording();
 
     const controls = useControlViews(
