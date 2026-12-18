@@ -6,7 +6,7 @@ import { patchRefusal } from '../patchRefusal';
 import { loadWav } from './runPatch';
 
 function runSl2(source: string) {
-    const result = compilePatch(source, 'sl2');
+    const result = compilePatch(source);
     if (result.status !== 'ok') {
         if (result.status === 'refused') {
             throw patchRefusal(source, result.diagnostics);
@@ -18,20 +18,6 @@ function runSl2(source: string) {
             ...loadWav(`media:${path}`),
             bitDepth: 32,
         }),
-        sampleRate: 48_000,
-        workspaceRoot: '/workspace',
-    });
-}
-
-function runSl1(source: string) {
-    const result = compilePatch(source, 'sl');
-    if (result.status !== 'ok') {
-        if (result.status === 'refused') {
-            throw patchRefusal(source, result.diagnostics);
-        }
-        throw new Error(result.reason);
-    }
-    return executePatchScript(result.compiled, schemas, {
         sampleRate: 48_000,
         workspaceRoot: '/workspace',
     });
@@ -58,10 +44,8 @@ describe('.sl2 runtime module IDs and void global calls', () => {
     });
 
     it('rejects top-level global calls that return a non-void value at runtime', () => {
-        expect(() => runSl2('$saw("c2")')).toThrow(/must return void in \.sl2/);
-        expect(() => runSl2('Math.sin(1)')).toThrow(
-            /must return void in \.sl2/,
-        );
+        expect(() => runSl2('$saw("c2")')).toThrow(/must return void/);
+        expect(() => runSl2('Math.sin(1)')).toThrow(/must return void/);
     });
 
     it('keeps sibling binding module IDs stable when editing another binding', () => {
@@ -103,11 +87,11 @@ describe('.sl2 runtime module IDs and void global calls', () => {
 
     it('rejects explicit module id on modules and $buffer in .sl2 while allowing internal controls', () => {
         expect(() => runSl2('bass: $saw("c2", { id: "mySaw" })')).toThrow(
-            /explicit `id` is not allowed in \.sl2/,
+            /explicit `id` is not allowed/,
         );
         expect(() =>
             runSl2('const buf = $buffer($saw("c2"), 1, { id: "myBuf" })'),
-        ).toThrow(/explicit `id` is not allowed in \.sl2/);
+        ).toThrow(/explicit `id` is not allowed/);
 
         const ok = runSl2(
             [
@@ -202,20 +186,6 @@ describe('.sl2 patterns and cycle replacement', () => {
         const cycle = res.patch.modules.find((m) => m.moduleType === '$cycle');
         expect(cycle?.id).toBe('bass/$cycle-1');
     });
-
-    it('leaves .sl behavior completely intact', () => {
-        const res = runSl1(
-            [
-                'const p = $`c4 e4`',
-                'lead: $saw($cycle(p, { id: "myCycle" }))',
-                'bass: $saw(p.cycle())',
-            ].join('\n'),
-        );
-        const ids = res.patch.modules.map((m) => m.id);
-        expect(ids).toContain('myCycle');
-        expect(ids).toContain('$saw-1');
-        expect(ids).toContain('$saw-2');
-    });
 });
 
 describe('.sl2 automatic binding cGroups', () => {
@@ -302,17 +272,10 @@ describe('.sl2 automatic binding cGroups', () => {
             [[], 'verb'],
         ]);
         expect(
-            res.patch.modules.some((m) => m.id === '$setEndOfChainCb/$reverb-1'),
+            res.patch.modules.some(
+                (m) => m.id === '$setEndOfChainCb/$reverb-1',
+            ),
         ).toBe(true);
-    });
-
-    it('does not add automatic binding cGroups in .sl', () => {
-        const res = runSl1(
-            'kick: $tr808.kick($`x`, { decay: $slider("decay", 3, 0, 5) })',
-        );
-        expect(res.sliders.map(({ group, label }) => [group, label])).toEqual([
-            [[], 'decay'],
-        ]);
     });
 
     it('uses lexical binding for controls created inside helper functions, $bus, $group, and $setEndOfChainCb', () => {
@@ -346,7 +309,7 @@ describe('.sl2 automatic binding cGroups', () => {
         ).toThrow(/must be created by a direct/);
     });
 
-    it('rejects .lanes() on or before .kit(), rejects explicit id on chains, prefixes scalar/video/pianoroll IDs, and keeps .sl patterns free of .sl2 methods', () => {
+    it('rejects .lanes() on or before .kit(), rejects explicit id on chains, and prefixes scalar/video/pianoroll IDs', () => {
         expect(() =>
             runSl2('kick: $tr808.kick($`bd`.kit().lanes(2).k.bd)'),
         ).toThrow(/lane count is fixed/);
@@ -357,7 +320,7 @@ describe('.sl2 automatic binding cGroups', () => {
         ).toThrow(/lane count is fixed/);
         expect(() =>
             runSl2('bass: $saw("c2").reverb(1, { id: "myRev" })'),
-        ).toThrow(/explicit `id` is not allowed in \.sl2/);
+        ).toThrow(/explicit `id` is not allowed/);
 
         const scalarRes = runSl2('dc: 1\nlead: $saw("c3").pianoroll()');
         expect(
@@ -373,21 +336,19 @@ describe('.sl2 automatic binding cGroups', () => {
         ).toBe(true);
 
         const vidRes = runSl2(
-            ['const clip = $v.video("/clips/loop.mp4")', 'audio: clip.audio'].join(
-                '\n',
-            ),
+            [
+                'const clip = $v.video("/clips/loop.mp4")',
+                'audio: clip.audio',
+            ].join('\n'),
         );
-        expect(
-            vidRes.patch.modules.some((m) => m.id.startsWith('clip/')),
-        ).toBe(true);
-
-        // .sl patterns do not expose .sl2-only .groove/.velocity/.lanes methods
-        expect(() => runSl1('lead: $saw($`c4 e4`.lanes(2))')).toThrow();
+        expect(vidRes.patch.modules.some((m) => m.id.startsWith('clip/'))).toBe(
+            true,
+        );
     });
 
     it('reports line number on non-void top-level global calls and supports new on a BlockExpression', () => {
         expect(() => runSl2('$setTempo(120)\n$saw("c2")')).toThrow(
-            /must return void in \.sl2.*\(line 2\)/,
+            /must return void.*\(line 2\)/,
         );
 
         const res = runSl2(

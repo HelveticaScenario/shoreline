@@ -221,8 +221,8 @@ export async function createLspTestClient(
     const server = new ShorelineLspServer(options);
     const client = connectTestClient(server);
     await initialize(client);
-    const { libSource, libSourceV2, docsIndex } = getRealDeclarations();
-    server.updateDeclarations(libSource, docsIndex, schemas, libSourceV2);
+    const { libSource, docsIndex } = getRealDeclarations();
+    server.updateDeclarations(libSource, docsIndex, schemas);
     return {
         ...client,
         compile: (source, uri) =>

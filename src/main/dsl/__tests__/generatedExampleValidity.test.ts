@@ -47,7 +47,7 @@ describe('every code example evaluates to a valid patch', () => {
         let result: ReturnType<typeof executePatchScript>;
         try {
             result = executePatchScript(
-                compiledPatch(code, compilePatch(code, 'sl2')),
+                compiledPatch(code, compilePatch(code)),
                 schemas,
                 EXECUTION_OPTIONS,
             );

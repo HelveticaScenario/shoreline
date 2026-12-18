@@ -25,7 +25,6 @@ export {
 } from './spanEmitter';
 export * from './sl2TopLevel';
 export * from './slotTree';
-export * from './migrateSl';
 export * from './sourceMap';
 export * from './astLiterals';
 export * from './moduleNames';

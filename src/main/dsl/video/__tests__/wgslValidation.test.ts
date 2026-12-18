@@ -97,13 +97,15 @@ describe('WGSL the GPU accepts', () => {
     });
 
     it.each(EXAMPLES)('compiles the example %s', async (source) => {
-        const { video } = exec(source, { dialect: 'sl2' });
+        const { video } = exec(source);
         expect(video).not.toBeNull();
         expect(await shaderErrors(video!)).toEqual([]);
     });
 
     it('compiles a playhead-only video with no output', async () => {
-        const { video } = exec(`$v.video('/clips/loop.mp4')._playhead.scope()`);
+        const { video } = exec(
+            `const p = $v.video('/clips/loop.mp4')._playhead.scope()`,
+        );
         expect(video).not.toBeNull();
         expect(video!.hasOutput).toBe(false);
         expect(await shaderErrors(video!)).toEqual([]);

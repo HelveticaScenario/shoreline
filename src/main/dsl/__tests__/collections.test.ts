@@ -17,7 +17,7 @@ describe('collections', () => {
             'out: $c(...$sine("C4"), ...$saw("E4")).amp(0.5)',
         );
         expect(params(patch, '$amp')).toEqual({
-            input: [cable('$sine-1'), cable('$saw-1')],
+            input: [cable('out/$sine-1'), cable('out/$saw-1')],
             factor: 0.5,
         });
     });
@@ -27,7 +27,7 @@ describe('collections', () => {
             'out: $r(...$sine("C4"), ...$saw("E4")).range(0, 1)',
         );
         expect(params(patch, '$remap')).toEqual({
-            input: [cable('$sine-1'), cable('$saw-1')],
+            input: [cable('out/$sine-1'), cable('out/$saw-1')],
             outMin: 0,
             outMax: 1,
         });
@@ -304,7 +304,9 @@ describe('pipe vs direct call', () => {
 
 describe('$setLanes', () => {
     test('.setLanes(2) on a 3-voice spread builds one $setLanes folding 3→2', () => {
-        const patch = execPatch('$saw($spread(0, 5, 3)).setLanes(2).scope()');
+        const patch = execPatch(
+            'const _ = $saw($spread(0, 5, 3)).setLanes(2).scope()',
+        );
         const setLanesModules = findModules(patch, '$setLanes');
         expect(setLanesModules.length).toBe(1);
         expect(setLanesModules[0].params.lanes).toBe(2);
@@ -316,26 +318,30 @@ describe('$setLanes', () => {
     });
 
     test('$setLanes(src, 2) factory form matches the chain form', () => {
-        const patch = execPatch('$setLanes($saw($spread(0, 5, 3)), 2).scope()');
+        const patch = execPatch(
+            'const _ = $setLanes($saw($spread(0, 5, 3)), 2).scope()',
+        );
         expect(findModules(patch, '$setLanes').length).toBe(1);
         expect(patch.scopes[0].lanes.length).toBe(2);
     });
 
     test('.setLanes() defaults to mono', () => {
-        const patch = execPatch('$saw($spread(0, 5, 3)).setLanes().scope()');
+        const patch = execPatch(
+            'const _ = $saw($spread(0, 5, 3)).setLanes().scope()',
+        );
         expect(findModules(patch, '$setLanes').length).toBe(1);
         expect(patch.scopes[0].lanes.length).toBe(1);
     });
 
     test('.setLanes(2, { mode }) sets how lanes combine', () => {
         const patch = execPatch(
-            '$saw($spread(0, 5, 3)).setLanes(2, { mode: "average" }).scope()',
+            'const _ = $saw($spread(0, 5, 3)).setLanes(2, { mode: "average" }).scope()',
         );
         expect(findModules(patch, '$setLanes')[0].params.mode).toBe('average');
     });
 
     test('.setLanes(2) pans a single lane to stereo center', () => {
-        const patch = execPatch('$saw("c4").setLanes(2).scope()');
+        const patch = execPatch('const _ = $saw("c4").setLanes(2).scope()');
         expect(findModules(patch, '$setLanes').length).toBe(1);
         expect(patch.scopes[0].lanes.length).toBe(2);
     });
@@ -346,7 +352,7 @@ describe('deferred signals', () => {
         const source = `
             const fb = $deferred()
             const sig = $slew(fb[0], { rise: 0.01, fall: 0.01 })
-            fb.set(sig)
+            const _ = fb.set(sig)
             out: sig
         `;
         const patch = execPatch(source);
@@ -356,7 +362,7 @@ describe('deferred signals', () => {
     test('$deferred with multiple lanes', () => {
         const source = `
             const fb = $deferred(2)
-            fb.set($sine(["C4", "E4"]))
+            const _ = fb.set($sine(["C4", "E4"]))
             out: fb
         `;
         const patch = execPatch(source);
@@ -371,13 +377,15 @@ describe('deferred signals', () => {
 
     test('unset deferred used in a scope throws', () => {
         expect(() =>
-            execPatch('const d = $deferred()\nd[0].scope()\nout: $sine(0)'),
+            execPatch(
+                'const d = $deferred()\nconst _ = d[0].scope()\nout: $sine(0)',
+            ),
         ).toThrow(/Unset DeferredModuleOutput used in a scope/);
     });
 
     test('DeferredCollection.set lifts a bare number into one $signal shared by all lanes', () => {
         const patch = execPatch(
-            'const fb = $deferred(2)\nout: $sine(fb)\nfb.set(2.5)',
+            'const fb = $deferred(2)\nout: $sine(fb)\nconst _ = fb.set(2.5)',
         );
         expect(liftedSignals(patch).length).toBe(1);
         const sine = findModules(patch, '$sine')[0];
@@ -396,14 +404,16 @@ describe('deferred signals', () => {
 
     test('DeferredCollection.set treats a note string as one signal, not spread chars', () => {
         const patch = execPatch(
-            "const fb = $deferred(2)\nout: $sine(fb)\nfb.set('c4')",
+            "const fb = $deferred(2)\nout: $sine(fb)\nconst _ = fb.set('c4')",
         );
         expect(liftedSignals(patch).length).toBe(1);
     });
 
     test('DeferredCollection.set with an empty iterable throws', () => {
         expect(() =>
-            execPatch('const fb = $deferred()\nout: $sine(fb[0])\nfb.set([])'),
+            execPatch(
+                'const fb = $deferred()\nout: $sine(fb[0])\nconst _ = fb.set([])',
+            ),
         ).toThrow(/requires at least one signal/);
     });
 });

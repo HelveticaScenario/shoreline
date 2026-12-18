@@ -475,7 +475,6 @@ export class HostSession implements HostRpcTarget {
             buildPatchDocumentTree(
                 parseShoreline(source, {
                     cache: false,
-                    dialect: 'sl2',
                     recover: true,
                 }),
             ).slots.map((s) => s.id),

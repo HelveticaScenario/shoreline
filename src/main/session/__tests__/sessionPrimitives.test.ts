@@ -633,7 +633,7 @@ describe('HostAssetStore & GuestAssetCache', () => {
         await guestCache.ensureAssetsReferencedInSource(
             sl2Source,
             streamBlob,
-            'song.sl2',
+            'song.sl',
         );
         expect(fetches).toBe(1);
         const mirrored = path.join(

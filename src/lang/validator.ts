@@ -136,10 +136,10 @@ function misplacedLabelMessage({ body, label }: LabeledStatement): string {
 }
 
 const SL2_TOP_LEVEL_MESSAGE =
-    'Only `const` bindings, track labels, top-level void global calls, `type`, and `interface` declarations are allowed at the top level of a .sl2 patch.';
+    'Only `const` bindings, track labels, top-level void global calls, `type`, and `interface` declarations are allowed at the top level of a patch.';
 
 const SL2_CONST_SINGLE_NAME_MESSAGE =
-    'Top-level `const` bindings in .sl2 must declare a single named identifier (`const name = ...`).';
+    'Top-level `const` bindings must declare a single named identifier (`const name = ...`).';
 
 function isAlreadyReportedTopLevel(statement: ShorelineNode): boolean {
     return (
@@ -172,7 +172,6 @@ function readTopLevelTracks(
     scopes: ScopeIndex,
     report: Report,
 ): Map<string, TrackStatement> {
-    const sl2 = program.dialect === 'sl2';
     const tracks = new Map<string, TrackStatement>();
     for (const statement of program.body) {
         if (isTrackStatement(statement)) {
@@ -198,7 +197,7 @@ function readTopLevelTracks(
                 statement.label,
                 misplacedLabelMessage(statement),
             );
-        } else if (sl2) {
+        } else {
             if (
                 statement.type === 'TSTypeAliasDeclaration' ||
                 statement.type === 'TSInterfaceDeclaration' ||
@@ -212,7 +211,11 @@ function readTopLevelTracks(
                 statement.kind === 'const' &&
                 !(statement as { declare?: boolean }).declare
             ) {
-                report('PATCH_SYNTAX', statement, SL2_CONST_SINGLE_NAME_MESSAGE);
+                report(
+                    'PATCH_SYNTAX',
+                    statement,
+                    SL2_CONST_SINGLE_NAME_MESSAGE,
+                );
             } else if (!isAlreadyReportedTopLevel(statement)) {
                 report('PATCH_SYNTAX', statement, SL2_TOP_LEVEL_MESSAGE);
             }

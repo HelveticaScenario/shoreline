@@ -217,13 +217,11 @@ export class ShorelineLspServer {
         libSource: string,
         docsIndex: DocsIndex,
         schemas: readonly ModuleSchema[],
-        libSourceV2?: string,
     ): void {
         this.schemas = schemas;
-        this.sessionDir.updateDeclarations(libSource, libSourceV2);
-        this.docRewriter.update({ docsIndex, libSource, libSourceV2, schemas });
+        this.sessionDir.updateDeclarations(libSource);
+        this.docRewriter.update({ docsIndex, libSource, schemas });
         this.bridge.notifyFileChanged(this.sessionDir.paths.libUri);
-        this.bridge.notifyFileChanged(this.sessionDir.paths.libUriV2);
         this.refreshClient();
     }
 

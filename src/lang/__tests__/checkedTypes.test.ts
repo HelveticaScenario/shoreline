@@ -14,28 +14,35 @@ describe('the type of a := name', () => {
         ['JSON.parse("1") as unknown', 'unknown'],
         ["'a' as 'a' | 'b'", '"a" | "b"'],
     ])('set to %s is the type of its value', async (value, type) => {
-        const [patch] = await tsc.check([`log(q := ${value})\nconst r = q`]);
+        const [patch] = await tsc.check([
+            `const _ = { log(q := ${value}); const r = q }`,
+        ]);
         expect(await tsc.typeAt(patch, 'const r = ', 'q')).toBe(type);
     });
 
     test('is the one that is written', async () => {
-        expect(await errorsOf("$sine(q: number := 'a')")).toEqual(['TS2322 q']);
-        expect(await errorsOf('$sine(q: { b?: 1 } := { c: 2 })')).toContain(
-            'TS2353 c',
-        );
+        expect(await errorsOf("out: $sine(q: number := 'a')")).toEqual([
+            'TS2322 q',
+        ]);
+        expect(
+            await errorsOf('out: $sine(q: { b?: 1 } := { c: 2 })'),
+        ).toContain('TS2353 c');
     });
 
     test.each([
-        ["a module's option", "x: $noise(c := 'pink')\ny: $noise(c)"],
-        ['a note', "x: $saw(n := 'c2')\ny: $saw(n)"],
+        ["a module's option", "x: $noise(c := 'pink').amp($noise(c))"],
+        ['a note', "x: $saw(n := 'c2').amp($saw(n))"],
         ['a list of fixed texts', "const q: ('a' | 'b')[] = [m := 'a', m]"],
         ['a value of no known type', 'const f = (x: unknown) => [y := x, y]'],
+        ['a value of any type', 'const g = <T,>(x: T): T => [a := x, a][0]'],
         [
-            'a value of any type',
-            'function g<T>(x: T): T { return [a := x, a][0] }',
+            'a list that grows',
+            'const l = { const xs = [a := [1]]; a.push(2); xs }',
         ],
-        ['a list that grows', 'const l = [a := [1]]\na.push(2)'],
-        ['an enum', 'enum E { A = 1, B }\nconst q: E = (a := E.A)'],
+        [
+            'an enum',
+            'const _ = () => { enum E { A = 1, B } const q: E = (a := E.A); return q }',
+        ],
     ])('fits where %s goes', async (_, source) => {
         expect(await errorsOf(source)).toEqual([]);
     });
@@ -43,24 +50,24 @@ describe('the type of a := name', () => {
     test('is known in a function that runs later', async () => {
         expect(
             await errorsOf(
-                'x: $saw(seq := $`c e`)\nconst f = () => { const z: number = seq; return z }',
+                'const _ = { $saw(seq := $`c e`); const f = () => { const z: number = seq; return z } }',
             ),
         ).toEqual(['TS2322 z']);
     });
 
     test.each([
-        'const z: typeof a = (a := 1)\nout: $sine(a)',
-        'const z: typeof a = 2\nout: $sine(a := 1)',
-        'const z: typeof a.length = ((a := [1]).length)',
-        'interface Z { p: typeof a }\nconst z: Z = { p: (a := 1) }',
-        'function f() { const z: typeof a = (a := 1); return z }',
+        'const _ = { const z: typeof a = (a := 1); $sine(a) }',
+        'const _ = { const z: typeof a = 2; $sine(a := 1) }',
+        'const _ = { const z: typeof a.length = ((a := [1]).length); z }',
+        'const _ = { interface Z { p: typeof a } const z: Z = { p: (a := 1) }; z }',
+        'const f = () => { const z: typeof a = (a := 1); return z }',
     ])('is any type where a typeof is before its value: %s', async (source) => {
         expect(await errorsOf(source)).toEqual([]);
     });
 
     test('is that of its value though a function before it has its typeof', async () => {
         const [patch] = await tsc.check([
-            'const f = (x: typeof a) => x\nout: $sine(a := 1)\nconst r = a',
+            'const _ = { const f = (x: typeof a) => x; $sine(a := 1); const r = a }',
         ]);
         expect(await tsc.typeAt(patch, 'const r = ', 'a')).toBe('1');
     });
@@ -160,11 +167,10 @@ describe('next to a statement that does not parse', () => {
         );
     });
 
-    test('names it declares are known', async () => {
+    test('track names it declares are known', async () => {
         const [patch] = await tsc.check([
-            'bass: $saw(seq := $`c e`).am(\nlead: $sine(seq).amp(bass)',
+            'bass: $saw($`c e`).am(\nlead: $sine(1).amp(bass)',
         ]);
         expect(await tsc.typeAt(patch, '.amp(', 'bass')).toBe('TrackTap');
-        expect(await tsc.typeAt(patch, '$sine(', 'seq')).toBe('Pattern');
     });
 });

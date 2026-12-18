@@ -330,7 +330,7 @@ describe('a name', () => {
         ['Collection.track', 'type Collection'],
         ['Pattern.fast', 'type Pattern'],
         ['Pattern.trans', 'type Pattern'],
-        ['Pattern.cycle', 'module $cycle'],
+        ['Pattern.groove', 'type Pattern'],
         ['LpfOutputs.hpf', 'module $hpf'],
         ['$enosc.concat', 'module $enosc'],
         ['Array.pipe', 'type Collection'],

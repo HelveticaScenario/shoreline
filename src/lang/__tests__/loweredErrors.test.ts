@@ -5,6 +5,15 @@ import { run } from './loweringRunner';
 
 describe('an error in a lowered patch is at its place in the patch', () => {
     const helpers = {
+        __sl_in: (_name: string, fn: () => unknown) => fn(),
+        __sl_void: (_name: string, _callStart: number, fn: () => unknown) => {
+            const result = fn();
+            if (result !== undefined) {
+                throw new Error(
+                    `Top-level call to ${_name} must return void; assign it to a track or const`,
+                );
+            }
+        },
         boom: () => {
             throw new Error('kaboom');
         },
@@ -45,7 +54,11 @@ describe('an error in a lowered patch is at its place in the patch', () => {
             'kick: id(true ? (a := 1) : 0, boom(1))',
             'boom(1))',
         ],
-        ['a line after a name', 'kick: id(a := 1)\nlead: boom(a)', 'boom(a)'],
+        [
+            'a line after a name',
+            'kick: {\n    id(a := 1)\n    boom(a)\n}',
+            'boom(a)\n}',
+        ],
         [
             'an undefined name in a call over lines',
             'kick: id(\n    1,\n    missing,\n)',
@@ -78,23 +91,23 @@ describe('an error in a lowered patch is at its place in the patch', () => {
         ],
         [
             'a line after an enum',
-            'enum E { A, B }\nkick: boom(E.A)',
-            'boom(E.A)',
+            'const _ = {\n    enum E { A, B }\n    boom(E.A)\n}',
+            'boom(E.A)\n}',
         ],
         [
             'a line after a namespace',
-            'namespace N {\n    export const x = 1\n}\nkick: boom(N.x)',
-            'boom(N.x)',
+            'const _ = {\n    namespace N {\n        export const x = 1\n    }\n    boom(N.x)\n}',
+            'boom(N.x)\n}',
         ],
         [
             'a namespace',
-            'namespace N {\n    export const x = boom(y := 1)\n}',
-            'boom(y := 1)\n}',
+            'const _ = {\n    namespace N {\n        export const x = boom(y := 1)\n    }\n}',
+            'boom(y := 1)\n    }\n}',
         ],
         [
             'a loop without braces',
-            'for (const x of [1])\n    boom(y := x)',
-            'boom(y := x)',
+            'const _ = {\n    for (const x of [1])\n        boom(y := x)\n}',
+            'boom(y := x)\n}',
         ],
     ])('%s', (_name, source, text) => {
         const chain = {

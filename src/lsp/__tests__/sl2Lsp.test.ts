@@ -246,73 +246,24 @@ describe('.sl2 in shoreline-lsp', () => {
         expect(formatted).toContain('bass: $saw(x)');
     });
 
-    it('compiles .sl2 patches with dialect metadata via LSP', async () => {
-        const uri = 'file:///workspace/run.sl2.mts';
+    it('compiles patches with dialect metadata via LSP', async () => {
+        const uri = 'file:///workspace/run.sl.mts';
         const text = '$setTempo(120)\nconst mel = $`c4 e4`\nlead: $saw(mel)';
         const result = await client.compile(text, uri);
         expect(result.status).toBe('ok');
         if (result.status === 'ok') {
-            expect(result.compiled.dialect).toBe('sl2');
+            expect(result.compiled.dialect).toBe('sl');
             expect(result.compiled.jsCode).toContain('__sl_in');
             expect(result.compiled.jsCode).toContain('__sl_void');
         }
     });
 
-    it('checks .sl patches under .sl2 rules and offers a legacy migration quick fix', async () => {
-        const uri = 'file:///workspace/legacy.sl.mts';
-        const text = ['let root = "c3"', 'lead: $saw(root)'].join('\n');
-        client.open(uri, text);
-        const diags = await client.diagnostics(uri);
-        expect(diags.some((d) => d.code === 'SL1004')).toBe(true);
-        const actions = await client.request<CodeAction[]>(
-            'textDocument/codeAction',
-            {
-                context: {
-                    diagnostics: diags,
-                    triggerKind: CodeActionTriggerKind.Invoked,
-                },
-                range: diags[0].range,
-                textDocument: { uri },
-            },
-        );
-        const migration = actions.find(
-            (a) => a.title === 'Migrate legacy patch to .sl2',
-        );
-        expect(migration).toBeDefined();
-        const docChange = migration?.edit?.documentChanges?.[0] as
-            | { edits?: { newText: string }[] }
-            | undefined;
-        const edited = docChange?.edits?.[0]?.newText ?? '';
-        expect(edited).toContain('const root = "c3"');
-    });
-
-    it('provides control quick fixes in both .sl and .sl2 within the same LSP session', async () => {
+    it('provides control quick fixes in .sl within the LSP session', async () => {
         const slUri = 'file:///workspace/ctrl-fix.sl.mts';
         const slText = "lead: $saw($c('a3'))\n";
         client.open(slUri, slText);
 
-        const sl2Uri = 'file:///workspace/ctrl-fix.sl2.mts';
-        const sl2Text = "lead: $saw($c('a3'))\n";
-        client.open(sl2Uri, sl2Text);
-
         const pos = { character: 16, line: 0 };
-        const sl2Actions = await client.request<CodeAction[]>(
-            'textDocument/codeAction',
-            {
-                context: {
-                    diagnostics: [],
-                    triggerKind: CodeActionTriggerKind.Invoked,
-                },
-                range: { end: pos, start: pos },
-                textDocument: { uri: sl2Uri },
-            },
-        );
-        expect(
-            sl2Actions.some((a) =>
-                a.title.includes("Replace $c('a3') with a note $slider"),
-            ),
-        ).toBe(true);
-
         const slActions = await client.request<CodeAction[]>(
             'textDocument/codeAction',
             {

@@ -36,9 +36,7 @@ function firstLine(code: string): string {
 const documented = new Set(DOC_EXAMPLES.map(({ code }) => code));
 
 /** The examples in the DSL's declarations that the docs do not show. */
-const declared: DocExample[] = jsDocTexts(
-    buildDeclarations(schemas).libSourceV2,
-)
+const declared: DocExample[] = jsDocTexts(buildDeclarations(schemas).libSource)
     .flatMap((text) => [...fencedExamples(text), ...taggedExamples(text)])
     .filter((code) => !documented.has(code.replace(/^\/\/.*\n/, '')))
     .map((code) => ({ code, title: `declarations: ${firstLine(code)}` }));

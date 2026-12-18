@@ -22,7 +22,6 @@ describe('buildDisplayPatchSnapshot', () => {
         const tree = buildPatchDocumentTree(
             parseShoreline(source, {
                 cache: false,
-                dialect: 'sl2',
                 recover: true,
             }),
         );

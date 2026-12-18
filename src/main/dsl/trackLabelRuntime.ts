@@ -135,7 +135,7 @@ export function installTracks(
             const result = builder.withBinding(name, fn);
             if (result !== undefined) {
                 throw new Error(
-                    `Top-level call to ${name} must return void in .sl2; assign it to a track or const${lineSuffix(positions.at(callStart))}`,
+                    `Top-level call to ${name} must return void; assign it to a track or const${lineSuffix(positions.at(callStart))}`,
                 );
             }
         },

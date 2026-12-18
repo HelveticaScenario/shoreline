@@ -7,7 +7,6 @@ import {
     type Program,
     type ShorelineNode,
 } from './ast';
-import type { PatchDialect } from './dialect';
 import { isFunction, isListed, LOOP_TYPES } from './nodeQueries';
 import { oncePer } from './oncePer';
 import { maySkipValue, suspends } from './runOrder';
@@ -54,7 +53,7 @@ export type HoistResolution = { target: HoistTarget } | { error: string };
 export function resolveHoistTarget(
     binding: ShorelineNode,
     ancestors: readonly Readonly<AncestorStep>[],
-    dialect: PatchDialect = 'sl',
+    allowTopLevel = false,
 ): HoistResolution {
     let child: ShorelineNode = binding;
     for (let i = ancestors.length - 1; i >= 0; i--) {
@@ -107,10 +106,11 @@ export function resolveHoistTarget(
             return { target: targetOf('braceless', child) };
         }
 
-        // In `.sl2`, `:=` never hoists into the top-level scope: an inline
-        // binding inside a track body, top-level `const` initializer, or
-        // top-level void call stays scoped to that expression via an IIFE.
-        if (dialect === 'sl2') {
+        // `:=` never hoists into the top-level scope: an inline binding inside
+        // a track body, top-level `const` initializer, or top-level void call
+        // stays scoped to that expression via an IIFE. Extract-constant callers
+        // pass `allowTopLevel = true` so extracted constants can hoist to Program.
+        if (!allowTopLevel) {
             if (childKey === 'body' && isTrackStatement(parent)) {
                 return { target: targetOf('branch', child) };
             }
@@ -131,9 +131,9 @@ export function resolveHoistTarget(
         }
 
         if (isListed(ancestors[i])) {
-            if (dialect === 'sl2' && parent.type === 'Program') {
+            if (!allowTopLevel && parent.type === 'Program') {
                 return {
-                    error: 'Inline bindings (`:=`) cannot hoist into the top-level scope in `.sl2`; place them inside a `const`, track, or block.',
+                    error: 'Inline bindings (`:=`) cannot hoist into the top-level scope; place them inside a `const`, track, or block.',
                 };
             }
             return { target: targetOf('statement', child) };
@@ -147,11 +147,10 @@ export function resolveHoistTarget(
 
 /** Every `:=` in `program`, and where its name is declared. */
 export const hoistsIn = oncePer((program: Program) => {
-    const dialect = program.dialect ?? 'sl';
     const found = new Map<InlineBindingExpression, HoistResolution>();
     walkAst(program, (node, _parent, _key, path) => {
         if (isInlineBindingExpression(node)) {
-            found.set(node, resolveHoistTarget(node, path, dialect));
+            found.set(node, resolveHoistTarget(node, path, false));
         }
     });
     return found;

@@ -46,7 +46,7 @@ describe('.sl2 source writeback', () => {
                     { field: 'gain', index: 0, key: 'gain', target },
                     { field: 'q', index: 0, key: 'q', target },
                 ],
-                'sl2',
+                'sl',
             );
             expect(spans.size).toBe(3);
             expect(
@@ -71,7 +71,7 @@ describe('.sl2 source writeback', () => {
                     kind: 'add',
                 },
                 CODE_STYLE,
-                'sl2',
+                'sl',
             );
             expect(added.ok).toBe(true);
             if (!added.ok) {
@@ -82,7 +82,7 @@ describe('.sl2 source writeback', () => {
                 `{ type: 'peak', freq: '200hz', gain: 3 }`,
             );
             expect(
-                parseShoreline(afterAdd, { cache: false, dialect: 'sl2' })
+                parseShoreline(afterAdd, { cache: false, dialect: 'sl' })
                     .recovered,
             ).toBe(false);
 
@@ -92,7 +92,7 @@ describe('.sl2 source writeback', () => {
                 0,
                 { kind: 'split' },
                 CODE_STYLE,
-                'sl2',
+                'sl',
             );
             expect(split.ok).toBe(true);
             if (!split.ok) {
@@ -100,7 +100,7 @@ describe('.sl2 source writeback', () => {
             }
             const afterSplit = apply(source, split.edit)!;
             expect(
-                parseShoreline(afterSplit, { cache: false, dialect: 'sl2' })
+                parseShoreline(afterSplit, { cache: false, dialect: 'sl' })
                     .recovered,
             ).toBe(false);
         });
@@ -132,7 +132,7 @@ describe('.sl2 source writeback', () => {
                         parts: 1,
                     },
                 ],
-                'sl2',
+                'sl',
             );
             expect(
                 source.slice(spans.get('v1')!.start, spans.get('v1')!.end),
@@ -147,7 +147,7 @@ describe('.sl2 source writeback', () => {
                 3,
                 { index: 2, kind: 'add', position: '0.75', value: '2.5' },
                 CODE_STYLE,
-                'sl2',
+                'sl',
             );
             expect(added.ok).toBe(true);
             if (!added.ok) {
@@ -167,7 +167,7 @@ describe('.sl2 source writeback', () => {
                 3,
                 { kind: 'wrap', wrap: false },
                 CODE_STYLE,
-                'sl2',
+                'sl',
             );
             expect(wrapped.ok).toBe(true);
             if (!wrapped.ok) {
@@ -197,7 +197,7 @@ describe('.sl2 source writeback', () => {
                     trigger: true,
                 },
                 CODE_STYLE,
-                'sl2',
+                'sl',
             );
             const result = apply(source, edit)!;
             expect(result).toContain(`height: 120`);
@@ -205,7 +205,7 @@ describe('.sl2 source writeback', () => {
             expect(result).toContain(`range: [-10, 10]`);
             expect(result).toContain(`trigger: true`);
             expect(
-                parseShoreline(result, { cache: false, dialect: 'sl2' })
+                parseShoreline(result, { cache: false, dialect: 'sl' })
                     .recovered,
             ).toBe(false);
         });
@@ -229,12 +229,12 @@ describe('.sl2 source writeback', () => {
                 4.25,
                 false,
                 CODE_STYLE,
-                'sl2',
+                'sl',
             );
             const result = apply(source, edit)!;
             expect(result).toBe(`${source}.track({ gain: 4.25 })`);
             expect(
-                parseShoreline(result, { cache: false, dialect: 'sl2' })
+                parseShoreline(result, { cache: false, dialect: 'sl' })
                     .recovered,
             ).toBe(false);
         });
@@ -260,7 +260,7 @@ describe('.sl2 source writeback', () => {
                     3.5,
                     false,
                     CODE_STYLE,
-                    'sl2',
+                    'sl',
                 ),
             )!;
             expect(gainEdited).toContain(`}.track({ gain: 3.5 })`);
@@ -272,7 +272,7 @@ describe('.sl2 source writeback', () => {
                     anchor,
                     'kick',
                     { mute: true, solo: false },
-                    'sl2',
+                    'sl',
                 ),
             )!;
             expect(muted).toContain(`_kick: {`);
@@ -288,7 +288,7 @@ describe('.sl2 source writeback', () => {
                     false,
                     new Set(['verb']),
                     CODE_STYLE,
-                    'sl2',
+                    'sl',
                 ),
             )!;
             expect(sent).toContain(`}.track({ gain: 4, sends: [verb, 2.5] })`);
@@ -308,18 +308,18 @@ describe('.sl2 source writeback', () => {
                     false,
                     new Set(['verb']),
                     CODE_STYLE,
-                    'sl2',
+                    'sl',
                 ),
             ).toBeNull();
 
             const withMainGain = apply(
                 source,
-                computeSetMainGainEdit(source, 4.5, 'sl2'),
+                computeSetMainGainEdit(source, 4.5, 'sl'),
             )!;
             expect(withMainGain).toContain(`\n$setMainGain(4.5)\n`);
             const editedMainGain = apply(
                 withMainGain,
-                computeSetMainGainEdit(withMainGain, 3.25, 'sl2'),
+                computeSetMainGainEdit(withMainGain, 3.25, 'sl'),
             )!;
             expect(editedMainGain).toContain(`\n$setMainGain(3.25)\n`);
         });
@@ -343,7 +343,7 @@ describe('.sl2 source writeback', () => {
                     3.25,
                     false,
                     CODE_STYLE,
-                    'sl2',
+                    'sl',
                 ),
             )!;
             expect(gainEdited).toContain(`s.track({ gain: 3.25 })`);
@@ -359,13 +359,12 @@ describe('.sl2 source writeback', () => {
                     false,
                     new Set(['verb']),
                     CODE_STYLE,
-                    'sl2',
+                    'sl',
                 ),
             )!;
             expect(sent).toContain(`s.track({ gain: 4, sends: [verb, 2] })`);
             expect(
-                parseShoreline(sent, { cache: false, dialect: 'sl2' })
-                    .recovered,
+                parseShoreline(sent, { cache: false, dialect: 'sl' }).recovered,
             ).toBe(false);
         });
     });
@@ -379,7 +378,7 @@ describe('.sl2 source writeback', () => {
                 `    $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5, g) })`,
                 `}`,
             ].join('\n');
-            const extracted = extractControls(source, 'sl2');
+            const extracted = extractControls(source, 'sl');
             expect(extracted.groups.map((g) => [...g.group, g.label])).toEqual([
                 ['drums'],
                 ['drums', 'kick'],
@@ -393,7 +392,7 @@ describe('.sl2 source writeback', () => {
                 kickGroup.callStart,
                 true,
                 CODE_STYLE,
-                'sl2',
+                'sl',
             );
             const result = apply(source, edit)!;
             expect(result).toContain(

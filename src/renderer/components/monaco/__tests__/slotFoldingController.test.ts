@@ -29,7 +29,7 @@ const PEERS: SessionPeer[] = [
 
 const parseTree = (src: string) =>
     buildPatchDocumentTree(
-        parseShoreline(src, { cache: false, dialect: 'sl2', recover: true }),
+        parseShoreline(src, { cache: false, recover: true }),
     );
 
 describe('slotFoldingController', () => {

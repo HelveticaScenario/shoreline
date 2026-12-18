@@ -192,9 +192,6 @@ export class TscRewording {
 
     private isTopLevelGlobalCall(span: SourceSpan): boolean {
         const { parsed, scopes } = this.doc;
-        if (parsed.dialect !== 'sl2') {
-            return false;
-        }
         return parsed.program.body.some((stmt) => {
             const call = sl2GlobalCall(stmt, scopes);
             return (

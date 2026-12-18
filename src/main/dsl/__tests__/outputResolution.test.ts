@@ -130,10 +130,7 @@ describe('explicit outputs', () => {
 
 describe('arrays', () => {
     test('roots collected in an array resolve per element', () => {
-        const source = `const seqs = []
-for (let i = 0; i < 3; i++) {
-    seqs.push($('c e g'))
-}
+        const source = `const seqs = Array.from({ length: 3 }, () => $('c e g'))
 out: $sine(seqs).amp($perc(seqs))`;
         const { patch } = runPatch(source);
         expect(
@@ -210,7 +207,9 @@ describe('a scoped root', () => {
 
     test('follows only the value its scope returns', () => {
         expect(
-            scopedPorts('const seq = $`0`\nout: $perc(seq)\nseq.scope()'),
+            scopedPorts(
+                'const seq = $`0`\nout: $perc(seq)\nconst _ = seq.scope()',
+            ),
         ).toEqual(['cv']);
     });
 
@@ -231,7 +230,7 @@ describe('a scoped root', () => {
     });
 
     test('never plugged in, draws the output it reads as itself', () => {
-        expect(scopedPorts('$`c e`.scope()')).toEqual(['cv']);
+        expect(scopedPorts('const _ = $`c e`.scope()')).toEqual(['cv']);
     });
 
     test('read by name, draws the output it reads as itself', () => {
@@ -240,7 +239,9 @@ describe('a scoped root', () => {
 
     test('beside a scope of a named output, draws the output it reads as itself', () => {
         expect(
-            scopedPorts('const seq = $`g4`\nseq.scope()\nseq._gate.scope()'),
+            scopedPorts(
+                'const seq = $`g4`\nconst _ = [seq.scope(), seq._gate.scope()]',
+            ),
         ).toEqual(['cv', 'gate']);
     });
 
@@ -266,7 +267,7 @@ describe('a scoped root', () => {
 describe('a call that throws', () => {
     test('leaves the next call recording as usual', () => {
         const { outputResolutions } = runPatch(
-            `const seq = $('c e')\ntry { $sine('c').amp('nope') } catch {}\nout: $adsr(seq)`,
+            `const seq = $('c e')\nconst _ = (() => { try { $sine('c').amp('nope') } catch {} })()\nout: $adsr(seq)`,
         );
         expect(outputResolutions.map((r) => `${r.slot} ${r.output}`)).toEqual([
             'gate gate',
@@ -323,7 +324,7 @@ describe('resolution records', () => {
     test('a helper function records at its own call sites', () => {
         expect(
             records(
-                `function voice(s) {\n    return $saw(s).amp($perc(s))\n}\nout: voice($('c e g'))`,
+                `const voice = (s) => {\n    return $saw(s).amp($perc(s))\n}\nout: voice($('c e g'))`,
             ),
         ).toEqual(['2 freq cv', '2 trigger trig']);
     });

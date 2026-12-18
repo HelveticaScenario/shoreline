@@ -63,7 +63,6 @@ export function SessionActiveView({
         const tree = buildPatchDocumentTree(
             parseShoreline(activeCode, {
                 cache: false,
-                dialect: 'sl2',
                 recover: true,
             }),
         );

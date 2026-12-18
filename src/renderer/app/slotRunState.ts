@@ -60,7 +60,6 @@ export function recordSlotRun(params: SlotRunPayload): void {
     }
     const parsed = parseShoreline(params.source, {
         cache: false,
-        dialect: 'sl2',
         recover: true,
     });
     const tree = buildPatchDocumentTree(parsed);

@@ -12,7 +12,7 @@ const clashOf = (name: string) => [
 describe('a track label', () => {
     test.each<[string, [string, string][]]>([
         [
-            'function f() { inner: $saw(1) }',
+            'const f = () => { inner: $saw(1) }',
             [
                 [
                     'inner',
@@ -75,40 +75,29 @@ describe('a track label', () => {
 
 describe('a track and a := name', () => {
     test.each([
-        ['$sine(kick := 2)\nkick: $saw(1)', 'kick'],
-        ['kick: $saw(1)\n$sine(kick := 2)', 'kick'],
-        ['bass: $saw(bass := 2)', 'bass'],
-        ['for (const x of (bass := [1])) {}\nbass: $saw(2)', 'bass'],
-    ])('cannot share a name in one place: %s', (source, label) => {
-        expect(errorsIn(source)).toEqual([clashOf(label)]);
-    });
-
-    test.each([
+        'bass: $saw(bass := 2)',
+        'const x = $sine(kick := 2)\nkick: $saw(1)',
         'const f = () => $sine(kick := 2)\nkick: $saw(1)',
-        'if (x) $sine(kick := 2)\nkick: $saw(1)',
-        '{ $sine(kick := 2) }\nkick: $saw(1)',
-        'x ? (kick := 2) : 0\nkick: $saw(1)',
-        'namespace N { export const x = (kick := 1) }\nkick: $saw(1)',
-    ])('can share a name elsewhere: %s', (source) => {
-        expect(errorsIn(source)).toEqual([]);
-    });
+        'const _ = { if (x) $sine(kick := 2) }\nkick: $saw(1)',
+        'const _ = { $sine(kick := 2) }\nkick: $saw(1)',
+        'const _ = x ? (kick := 2) : 0\nkick: $saw(1)',
+    ])(
+        'can share a name because `:=` stays expression-scoped: %s',
+        (source) => {
+            expect(errorsIn(source)).toEqual([]);
+        },
+    );
 });
 
 describe('a track and another declaration', () => {
     test.each([
         ['const kick = 1', true],
-        ['const { a: [kick] } = o', true],
-        ['if (c) { var kick = 1 }', true],
-        ['function kick() {}', true],
-        ['class kick {}', true],
-        ['enum kick { A }', true],
-        ['namespace kick { export const a = 1 }', true],
-        ['import kick = N.q', true],
-        ['{ const kick = 1 }', false],
-        ['function f(kick) { var kick = 1 }', false],
-        ['namespace N { var kick = 1 }', false],
-        ['class A { static { var kick = 1 } }', false],
+        ['const _ = { const kick = 1 }', false],
+        ['const f = (kick: number) => { var kick = 1 }', false],
+        ['const _ = () => { namespace N { var kick = 1 } }', false],
+        ['const _ = () => { class A { static { var kick = 1 } } }', false],
         ['type kick = number', false],
+        ['interface kick {}', false],
     ])('%s takes the name of a track: %s', (declaration, taken) => {
         for (const source of [
             `${declaration}\nkick: $saw(1)`,
@@ -118,31 +107,6 @@ describe('a track and another declaration', () => {
                 taken ? [clashOf('kick')] : [],
             );
         }
-    });
-});
-
-describe('a track and a namespace', () => {
-    test.each([
-        'namespace kick { export type X = 1 }\nkick: $saw(1)',
-        'namespace kick { interface X {} }\nkick: $saw(1)',
-        'kick: $saw(1)\nnamespace kick {}',
-        'namespace kick.inner { type X = 1 }\nkick: $saw(1)',
-        'namespace kick { namespace inner { type X = 1 } }\nkick: $saw(1)',
-        'namespace kick { type X = 1 }\nnamespace kick { type Y = 1 }\nkick: $saw(1)',
-        'interface kick {}\nkick: $saw(1)',
-        'namespace kick { import x = N.q }\nkick: $saw(1)',
-    ])('can share a name if it holds only types: %s', (source) => {
-        expect(errorsIn(source)).toEqual([]);
-    });
-
-    test.each([
-        'namespace kick { export const x = 1 }\nkick: $saw(1)',
-        'namespace kick { type X = 1 }\nnamespace kick { export const x = 1 }\nkick: $saw(1)',
-        'namespace kick { namespace inner { export const x = 1 } }\nkick: $saw(1)',
-        'namespace kick { type X = 1 }\nfunction kick() {}\nkick: $saw(1)',
-        'namespace kick { export import x = N.q }\nkick: $saw(1)',
-    ])('cannot share a name otherwise: %s', (source) => {
-        expect(errorsIn(source)).toEqual([clashOf('kick')]);
     });
 });
 
@@ -158,18 +122,18 @@ describe('.track(…)', () => {
         "lead: $saw('c3').track().scope().scope({ msPerFrame: 50 })",
         "lead: ($saw('c3').track() as Track<Collection>)",
         "lead: $saw('c3')?.track()",
-        'function mk() { return $bus((mix) => mix.plate()) }\nverb: mk().track({ gain: 2 })',
+        'const mk = () => $bus((mix) => mix.plate())\nverb: mk().track({ gain: 2 })',
     ])('goes on a track’s whole value: %j', (source) => {
         expect(errorsIn(source)).toEqual([]);
     });
 
     test.each([
-        "$saw('c3').track()",
+        "const _ = { $saw('c3').track() }",
         "lead: $saw('c3').track().lpf(1)",
         "lead: $saw('c3').track({ gain: 2 }).track()",
         "lead: true ? $saw('c3').track() : $saw('c4')",
         "const t = $saw('c3').track()\nlead: t",
-        'function mk() { return $bus((mix) => mix.plate()).track({}) }\nverb: mk()',
+        'const mk = () => $bus((mix) => mix.plate()).track({})\nverb: mk()',
         "lead: $saw('c3').pipe((s) => s.track())",
     ])('is an error anywhere else: %j', (source) => {
         expect(errorsIn(source)).toEqual([misplaced]);

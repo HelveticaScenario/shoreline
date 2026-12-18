@@ -177,7 +177,6 @@ class PatchLowerer {
     readonly trackCallSpans: TrackCallSpan[] = [];
     readonly trackDeclarations: SourceSpan[] = [];
     private readonly source: string;
-    private readonly sl2: boolean;
     private readonly scopes: ScopeIndex;
     private readonly trackIndexes: ReadonlyMap<TrackStatement, number>;
     private readonly topLevelConst: ReadonlyMap<ShorelineNode, Sl2ConstBinding>;
@@ -199,26 +198,23 @@ class PatchLowerer {
         private readonly expectedTypes: ExpectedTypes,
     ) {
         this.source = parsed.source;
-        this.sl2 = parsed.dialect === 'sl2';
         this.scopes = buildScopes(parsed.program);
         this.emitter = new SpanEmitter(parsed.source);
-        this.brokenNames = new BrokenNames(this.emitter, this.scopes, this.sl2);
+        this.brokenNames = new BrokenNames(this.emitter, this.scopes, true);
         this.trackIndexes = new Map(
             validation.validTracks.map((track, index) => [track, index]),
         );
         const topLevelConst = new Map<ShorelineNode, Sl2ConstBinding>();
         const topLevelCalls = new Map<ShorelineNode, Sl2GlobalCall>();
-        if (this.sl2) {
-            for (const stmt of parsed.program.body) {
-                const binding = sl2ConstBinding(stmt);
-                if (binding) {
-                    topLevelConst.set(stmt, binding);
-                    continue;
-                }
-                const call = sl2GlobalCall(stmt, this.scopes);
-                if (call) {
-                    topLevelCalls.set(stmt, call);
-                }
+        for (const stmt of parsed.program.body) {
+            const binding = sl2ConstBinding(stmt);
+            if (binding) {
+                topLevelConst.set(stmt, binding);
+                continue;
+            }
+            const call = sl2GlobalCall(stmt, this.scopes);
+            if (call) {
+                topLevelCalls.set(stmt, call);
             }
         }
         this.topLevelConst = topLevelConst;
@@ -518,9 +514,7 @@ class PatchLowerer {
             declaration.end > initRange.end &&
             this.source[declaration.end - 1] === ';';
         emitter.writeVerbatim(declaration.start, initRange.start);
-        emitter.writeSynthetic(
-            `${SL_IN_FN}(${JSON.stringify(name)}, () => (`,
-        );
+        emitter.writeSynthetic(`${SL_IN_FN}(${JSON.stringify(name)}, () => (`);
         this.emitRange(init, initRange);
         emitter.writeSynthetic(semicolon ? '))' : '));');
         emitter.writeVerbatim(initRange.end, declaration.end);
@@ -659,8 +653,7 @@ class PatchLowerer {
         const body = outerRange(track.body);
         const semicolon =
             track.end > body.end && this.source[track.end - 1] === ';';
-        const wrapBinding =
-            index !== undefined && this.sl2 && this.mode === 'runtime';
+        const wrapBinding = index !== undefined && this.mode === 'runtime';
         const writeValue = () => {
             if (wrapBinding) {
                 emitter.writeSynthetic(

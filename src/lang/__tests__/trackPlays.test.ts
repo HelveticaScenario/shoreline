@@ -32,7 +32,7 @@ test.each([
     'lead$0m: on ? voice() : other()',
     'lead$0m: on ? other() : voice()',
     'const a = voice()\nlead$0m: a.lpf(1)',
-    'const b = [a := voice()]\nlead$0m: a',
+    'lead$0m: { const b = [a := voice()]; a }',
     'const a = voice()\nconst b = a\nlead$0m: b',
     'const a = voice()\nx: a\nlead$0m: a',
 ])('a mono track plays the voice in %j', (source) => {

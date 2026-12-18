@@ -495,7 +495,7 @@ export async function executeSl2Subprograms(
     transpiler: Sl2SubprogramTranspiler,
     options: Sl2SubprogramOptions = {},
 ): Promise<Sl2SubprogramResult> {
-    const parsed = parseShoreline(source, { dialect: 'sl2', recover: true });
+    const parsed = parseShoreline(source, { recover: true });
     const runTable = buildRunTable(parsed, schemas);
     const extraDiagnostics = [
         ...runTable.controlErrors,
@@ -560,7 +560,7 @@ export async function executeSl2Subprograms(
         }
 
         const compiledProbe: CompiledPatch = {
-            dialect: 'sl2',
+            dialect: 'sl',
             jsCode: emitted.jsCode,
             loweredCode: lowered.code,
             runTable,
@@ -620,7 +620,6 @@ export async function executeSl2Subprograms(
                         const editorTree = buildPatchDocumentTree(
                             parseShoreline(options.editorSource, {
                                 cache: false,
-                                dialect: 'sl2',
                                 recover: true,
                             }),
                         );
@@ -719,7 +718,6 @@ export async function executeSl2Subprograms(
         const committedSource = assembleCommittedSource(plan.orderedCommitted);
         const committedParsed = parseShoreline(committedSource, {
             cache: false,
-            dialect: 'sl2',
             recover: true,
         });
         const committedLowered = lowerShoreline(committedParsed, 'runtime');
@@ -740,7 +738,7 @@ export async function executeSl2Subprograms(
         }
 
         const compiledCommitted: CompiledPatch = {
-            dialect: 'sl2',
+            dialect: 'sl',
             jsCode: emitted.jsCode,
             loweredCode: committedLowered.code,
             runTable: committedRunTable,
@@ -785,7 +783,6 @@ export async function executeSl2Subprograms(
                     ? buildPatchDocumentTree(
                           parseShoreline(options.editorSource, {
                               cache: false,
-                              dialect: 'sl2',
                               recover: true,
                           }),
                       )

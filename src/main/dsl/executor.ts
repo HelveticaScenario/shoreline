@@ -357,9 +357,9 @@ export function executePatchScript(
     };
 
     const assertTopLevelSetting = (callee: string): void => {
-        if (dialect === 'sl2' && builder.currentBinding !== callee) {
+        if (builder.currentBinding !== callee) {
             throw new Error(
-                `${callee} must be called at the top level of a .sl2 patch, not inside a track or const`,
+                `${callee} must be called at the top level of a patch, not inside a track or const`,
             );
         }
     };
@@ -494,9 +494,9 @@ export function executePatchScript(
             );
         }
 
-        if (dialect === 'sl2' && config?.id !== undefined) {
+        if (config?.id !== undefined) {
             throw new Error(
-                '$buffer: explicit `id` is not allowed in .sl2; module IDs are derived from their binding',
+                '$buffer: explicit `id` is not allowed; module IDs are derived from their binding',
             );
         }
 
@@ -789,11 +789,9 @@ export function executePatchScript(
     // Control factories; their collectors fill as the patch calls them.
     const controlFactories = { $signal: signal, _smoothControl };
     const trackParentByName = new Map<string, string | null>();
-    if (dialect === 'sl2') {
-        for (const { label } of trackCallSpans) {
-            if (!trackParentByName.has(label.name)) {
-                trackParentByName.set(label.name, label.group);
-            }
+    for (const { label } of trackCallSpans) {
+        if (!trackParentByName.has(label.name)) {
+            trackParentByName.set(label.name, label.group);
         }
     }
     const defaultBindingGroup = (location?: PatchLocation): string[] => {
@@ -814,7 +812,7 @@ export function executePatchScript(
         return resolveTrackGroupPath(binding, (t) => trackParentByName.get(t));
     };
     const controls = createControls({
-        ...(dialect === 'sl2' ? { defaultGroup: defaultBindingGroup } : {}),
+        defaultGroup: defaultBindingGroup,
         rangedSignal: (moduleType, value, id, range) =>
             builder.withInternalId(
                 () =>
@@ -1086,17 +1084,12 @@ export function executePatchScript(
         });
     }
 
-    const exposedNamespaceTree =
-        dialect === 'sl2'
-            ? Object.fromEntries(
-                  Object.entries(userNamespaceTree).filter(
-                      ([name]) => name !== '$cycle',
-                  ),
-              )
-            : userNamespaceTree;
+    const exposedNamespaceTree = Object.fromEntries(
+        Object.entries(userNamespaceTree).filter(([name]) => name !== '$cycle'),
+    );
 
     const dslGlobals = {
-        // Prefixed namespace tree (modules and namespaces, minus _clock and in .sl2 minus $cycle)
+        // Prefixed namespace tree (modules and namespaces, minus _clock and $cycle)
         ...exposedNamespaceTree,
         // Helper functions with $ prefix
         $hzToV,

@@ -7,7 +7,7 @@ import {
 } from '../index';
 
 function treeOf(source: string) {
-    const parsed = parseShoreline(source, { cache: false, dialect: 'sl2' });
+    const parsed = parseShoreline(source, { cache: false });
     return buildPatchDocumentTree(parsed);
 }
 
@@ -87,10 +87,7 @@ describe('buildPatchDocumentTree', () => {
     });
 
     it('isolates mid-edit dot/operator errors right above another column-0 track', () => {
-        const dotCase = [
-            'bass: $saw("c2").',
-            'lead: $sine("e4")',
-        ].join('\n');
+        const dotCase = ['bass: $saw("c2").', 'lead: $sine("e4")'].join('\n');
         const dotTree = treeOf(dotCase);
         expect(dotTree.byId.get('track:bass')?.validity).toBe('syntax_error');
         expect(dotTree.byId.get('track:lead')?.validity).toBe('valid');
@@ -133,10 +130,7 @@ describe('buildPatchDocumentTree', () => {
     });
 
     it('includes leading // @collapsed directives in fullSpan', () => {
-        const src = [
-            '// @collapsed',
-            'bass: $saw("c2")',
-        ].join('\n');
+        const src = ['// @collapsed', 'bass: $saw("c2")'].join('\n');
         const tree = treeOf(src);
         const bass = tree.byId.get('track:bass')!;
         expect(bass.fullSpan.start).toBe(0);

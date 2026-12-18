@@ -5,7 +5,7 @@
 import type { AstPath, Doc, Plugin, Printer, SupportOptions } from 'prettier';
 import * as prettierEstree from 'prettier/plugins/estree';
 import type { QuoteStyle } from '../shared/ipcTypes';
-import { dialectForPath, type PatchDialect } from './dialect';
+import type { PatchDialect } from './dialect';
 import type { OpenNode } from './nodeBase';
 import { parseShoreline } from './parser';
 import { nodeEnd, nodeStart } from './prettierLocations';
@@ -195,14 +195,8 @@ function blockExpressionParens(path: AstPath<OpenNode>): {
     }
 }
 
-/** Whether `path` is an object literal directly as a `.sl2` track body. */
-function isSl2TrackObjectBody(
-    path: AstPath<OpenNode>,
-    options: Record<string, unknown>,
-): boolean {
-    if (resolvePrettierDialect(options) !== 'sl2') {
-        return false;
-    }
+/** Whether `path` is an object literal directly as a track body. */
+function isTrackObjectBody(path: AstPath<OpenNode>): boolean {
     const { grandparent, key, node, parent } = path;
     return (
         node.type === 'ObjectExpression' &&
@@ -296,10 +290,7 @@ function withShorelineSyntax(printer: Printer): Printer {
             const printed = printer.print(path, options, print, args);
             return isArgumentBinding(path) ||
                 isLabelledSequence(path) ||
-                isSl2TrackObjectBody(
-                    path,
-                    options as unknown as Record<string, unknown>,
-                )
+                isTrackObjectBody(path)
                 ? unbracketed(printed)
                 : printed;
         },
@@ -307,14 +298,8 @@ function withShorelineSyntax(printer: Printer): Printer {
 }
 
 function resolvePrettierDialect(
-    options: Record<string, unknown>,
+    _options: Record<string, unknown>,
 ): PatchDialect {
-    if (options.dialect === 'sl2' || options.dialect === 'sl') {
-        return options.dialect;
-    }
-    if (typeof options.filepath === 'string') {
-        return dialectForPath(options.filepath);
-    }
     return 'sl';
 }
 
@@ -322,9 +307,8 @@ const shorelinePrettierOptions: SupportOptions = {
     dialect: {
         category: 'Shoreline',
         choices: [
-            { description: 'Infer from filepath (.sl / .sl2)', value: 'auto' },
+            { description: 'Shoreline (.sl)', value: 'auto' },
             { description: 'Shoreline (.sl)', value: 'sl' },
-            { description: 'Shoreline v2 (.sl2)', value: 'sl2' },
         ],
         default: 'auto',
         description: 'Shoreline language dialect.',
@@ -352,7 +336,7 @@ const shorelinePrettierOptions: SupportOptions = {
 const shorelinePrettierPlugin: Plugin = {
     languages: [
         {
-            extensions: ['.sl', '.sl2'],
+            extensions: ['.sl'],
             name: 'Shoreline',
             parsers: [SHORELINE_PARSER],
         },

@@ -55,45 +55,25 @@ function escapeBrackets(text: string): string {
 
 export class DocRewriter {
     private libLines: LineIndex | null = null;
-    private libLinesV2: LineIndex | null = null;
-    private hasDistinctLibV2 = false;
     private docsIndex: DocsIndex | null = null;
     private experimentalNames = new Set<string>();
     private internalNames: ReadonlySet<string> = new Set();
 
     update(params: {
         libSource?: string;
-        libSourceV2?: string;
         docsIndex?: DocsIndex;
         schemas?: readonly ModuleSchema[];
     }): void {
         if (params.libSource !== undefined) {
             this.libLines = new LineIndex(params.libSource);
-        }
-        if (params.libSourceV2 !== undefined) {
-            this.libLinesV2 = new LineIndex(params.libSourceV2);
-            this.hasDistinctLibV2 = true;
-        } else if (params.libSource !== undefined) {
-            this.libLinesV2 = this.libLines;
-            this.hasDistinctLibV2 = false;
-        }
-        if (
-            params.libSource !== undefined ||
-            params.libSourceV2 !== undefined
-        ) {
-            const sources = [
-                this.libLines?.text ?? '',
-                this.hasDistinctLibV2 ? (this.libLinesV2?.text ?? '') : '',
-            ];
-            this.internalNames = new Set(
-                sources.flatMap((src) => [
-                    ...(src.match(/\b__\w+/g) ?? []),
-                    ...Array.from(
-                        src.matchAll(INTERNAL_DECLARATION_RE),
-                        ([, name]) => name,
-                    ),
-                ]),
-            );
+            const src = this.libLines.text;
+            this.internalNames = new Set([
+                ...(src.match(/\b__\w+/g) ?? []),
+                ...Array.from(
+                    src.matchAll(INTERNAL_DECLARATION_RE),
+                    ([, name]) => name,
+                ),
+            ]);
         }
         if (params.docsIndex !== undefined) {
             this.docsIndex = params.docsIndex;
@@ -130,7 +110,6 @@ export class DocRewriter {
         markdown: string,
         libUri: string,
         quoteStyle: QuoteStyle,
-        libUriV2?: string,
     ): string {
         let linked = '';
         let end = 0;
@@ -139,16 +118,11 @@ export class DocRewriter {
             const before = linked + markdown.slice(end, match.index);
             const start = linkStart(before);
             const text = before.slice(start + 1);
-            const isLib = uri === libUri || (libUriV2 && uri === libUriV2);
+            const isLib = uri === libUri;
             linked =
                 before.slice(0, Math.max(start, 0)) +
                 (isLib
-                    ? this.docsLink(
-                          text,
-                          Number(line) - 1,
-                          Number(column) - 1,
-                          uri === libUriV2,
-                      )
+                    ? this.docsLink(text, Number(line) - 1, Number(column) - 1)
                     : escapeBrackets(text));
             end = match.index + whole.length;
         }
@@ -159,16 +133,9 @@ export class DocRewriter {
         );
     }
 
-    private docsLink(
-        text: string,
-        line: number,
-        character: number,
-        v2 = false,
-    ): string {
+    private docsLink(text: string, line: number, character: number): string {
         const target =
-            (v2
-                ? this.lookupDocsAtLibV2Position(line, character)
-                : this.lookupDocsAtLibPosition(line, character)) ??
+            this.lookupDocsAtLibPosition(line, character) ??
             (this.docsIndex && lookupDocsTargetByName(this.docsIndex, text));
         const shown = escapeBrackets(text);
         return target ? `[${shown}](${openDocsUri(target)})` : shown;
@@ -187,29 +154,5 @@ export class DocRewriter {
             line,
             character,
         );
-    }
-
-    lookupDocsAtLibV2Position(
-        line: number,
-        character: number,
-    ): DocsTarget | null {
-        if (!this.docsIndex || !this.libLinesV2) {
-            return null;
-        }
-        if (!this.hasDistinctLibV2) {
-            return this.lookupDocsAtLibPosition(line, character);
-        }
-        if (this.docsIndex.entriesV2) {
-            return lookupDocsTargetAtPosition(
-                this.docsIndex,
-                this.libLinesV2,
-                line,
-                character,
-                true,
-            );
-        }
-        const offset = this.libLinesV2.offsetAt(line, character);
-        const word = /^[\w$]+/.exec(this.libLinesV2.text.slice(offset))?.[0];
-        return word ? lookupDocsTargetByName(this.docsIndex, word) : null;
     }
 }

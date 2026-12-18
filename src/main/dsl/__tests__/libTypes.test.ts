@@ -9,31 +9,28 @@ import { buildDeclarations } from '../typescriptLibGen';
 import { libErrors } from './libErrors';
 import { setUpDiagnostics } from '../../../lsp/__tests__/diagnosticsHarness';
 
-const { libSource, libSourceV2 } = buildDeclarations(schemas);
+const { libSource } = buildDeclarations(schemas);
 
 const { errorsIn } = setUpDiagnostics();
 
 describe('generated DSL lib', () => {
     test('names only types it declares', () => {
         expect(libErrors(libSource)).toEqual([]);
-        expect(libErrors(libSourceV2)).toEqual([]);
         expect(libErrors('declare const a: Missing;')).toEqual([
             expect.stringContaining("Cannot find name 'Missing'"),
         ]);
     });
 
-    test('v2 lib omits $cycle, .cycle(), explicit id, DropFirst, KitOutputs, and KitPattern.lanes', () => {
-        expect(libSource).toContain('export function $cycle');
-        expect(libSource).toMatch(/\bid\?:\s*string/);
-        expect(libSourceV2).not.toContain('export function $cycle');
-        expect(libSourceV2).not.toMatch(/^\s*cycle\s*\(/m);
-        expect(libSourceV2).not.toContain('type DropFirst');
-        expect(libSourceV2).not.toContain('type KitOutputs');
-        expect(libSourceV2).not.toMatch(/\bid\?:\s*string/);
-        const kitStart = libSourceV2.indexOf('interface KitPattern');
+    test('lib omits $cycle, .cycle(), explicit id, DropFirst, KitOutputs, and KitPattern.lanes', () => {
+        expect(libSource).not.toContain('export function $cycle');
+        expect(libSource).not.toMatch(/^\s*cycle\s*\(/m);
+        expect(libSource).not.toContain('type DropFirst');
+        expect(libSource).not.toContain('type KitOutputs');
+        expect(libSource).not.toMatch(/\bid\?:\s*string/);
+        const kitStart = libSource.indexOf('interface KitPattern');
         expect(kitStart).toBeGreaterThan(-1);
-        const kitEnd = libSourceV2.indexOf('\n}', kitStart);
-        expect(libSourceV2.slice(kitStart, kitEnd)).not.toMatch(/\blanes\s*\(/);
+        const kitEnd = libSource.indexOf('\n}', kitStart);
+        expect(libSource.slice(kitStart, kitEnd)).not.toMatch(/\blanes\s*\(/);
     });
 
     test('collections index and iterate as one-lane collections', async () => {

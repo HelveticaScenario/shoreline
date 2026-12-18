@@ -43,17 +43,11 @@ export function brokenAt(
 function trackStatement(
     statement: LabeledStatement,
     source: string,
-    dialect: PatchDialect,
 ): TrackStatement | null {
     const { body, label } = statement;
     let value: TrackStatement['body'] | null =
         body.type === 'ExpressionStatement' ? body.expression : null;
-    if (
-        !value &&
-        dialect === 'sl2' &&
-        statement.loose &&
-        body.type === 'BlockStatement'
-    ) {
+    if (!value && statement.loose && body.type === 'BlockStatement') {
         value = {
             ...body,
             type: 'BlockExpression',
@@ -98,10 +92,9 @@ function trackStatement(
 
 /** Makes a `TrackStatement` of each top-level label that declares a track. */
 function promoteTrackStatements(program: Program, source: string): void {
-    const dialect: PatchDialect = program.dialect ?? 'sl';
     program.body = program.body.map((statement) =>
         statement.type === 'LabeledStatement'
-            ? (trackStatement(statement, source, dialect) ?? statement)
+            ? (trackStatement(statement, source) ?? statement)
             : statement,
     );
 }

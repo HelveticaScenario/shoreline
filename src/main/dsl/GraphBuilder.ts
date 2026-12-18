@@ -72,6 +72,17 @@ import {
     outputSetOf,
 } from './outputResolution';
 import { isPatternPayload, patternSignal } from './patterns';
+
+/**
+ * Materialize any pattern handles inside `value` (including arrays) under the
+ * active binding so later `toPatch()` wiring reuses the binding's `$cycle`.
+ */
+function materializePatterns<T>(value: T): T {
+    if (Array.isArray(value)) {
+        return value.map((item) => materializePatterns(item)) as unknown as T;
+    }
+    return patternSignal(value) as T;
+}
 import { isPlainObject } from './plainObject';
 import { trackGates } from '../../shared/dsl/trackGates';
 import {
@@ -1126,7 +1137,7 @@ export class GraphBuilder implements ChainHost {
         chains.addModules(this.schemas);
     }
 
-    /** The top-level `.sl2` binding currently executing, or null. */
+    /** The top-level binding currently executing, or null. */
     get currentBinding(): string | null {
         return this.activeBinding;
     }
@@ -1136,7 +1147,7 @@ export class GraphBuilder implements ChainHost {
         return this.internalIdDepth > 0;
     }
 
-    /** Run `fn` with `binding` as the active top-level `.sl2` binding name. */
+    /** Run `fn` with `binding` as the active top-level binding name. */
     withBinding<T>(binding: string | null, fn: () => T): T {
         const prev = this.activeBinding;
         this.activeBinding = binding;
@@ -1147,7 +1158,7 @@ export class GraphBuilder implements ChainHost {
         }
     }
 
-    /** Run `fn` permitting host-internal explicit module IDs in `.sl2`. */
+    /** Run `fn` permitting host-internal explicit module IDs. */
     withInternalId<T>(fn: () => T): T {
         this.internalIdDepth++;
         try {
@@ -1175,14 +1186,14 @@ export class GraphBuilder implements ChainHost {
     }
 
     private counterKeyFor(moduleType: string): string {
-        return this.dialect === 'sl2' && this.activeBinding !== null
+        return this.activeBinding !== null
             ? `${this.activeBinding}/${moduleType}`
             : moduleType;
     }
 
     /**
-     * Generate a deterministic ID for a module type. In `.sl2`, IDs are
-     * prefixed by the active top-level binding with per-binding counters.
+     * Generate a deterministic ID for a module type. IDs are prefixed by the
+     * active top-level binding with per-binding counters.
      */
     private generateId(moduleType: string, explicitId?: string): string {
         if (explicitId) {
@@ -1583,7 +1594,7 @@ export class GraphBuilder implements ChainHost {
      * @param gain - Signal value for main gain (5, unity, is the default; 12 dB per step of 1)
      */
     setMainGain(gain: PolySignal): void {
-        this.mainGain = gain;
+        this.mainGain = materializePatterns(gain);
     }
 
     /**
@@ -2639,7 +2650,7 @@ export class GraphBuilder implements ChainHost {
             group: declaration.group,
             isGroup: ownGroup !== undefined,
             isBus: bus !== undefined,
-            gain: options.gain,
+            gain: materializePatterns(options.gain),
             label: name,
             mute: declaration.state.mute,
             ordinal: this.outGroupOrdinal++,
@@ -2652,8 +2663,8 @@ export class GraphBuilder implements ChainHost {
             ? { ...state, type: 'mono' }
             : {
                   ...state,
-                  pan: options.pan,
-                  spread: options.spread,
+                  pan: materializePatterns(options.pan),
+                  spread: materializePatterns(options.spread),
                   type: 'stereo',
               };
         const existing = this.outGroups.get(channel) ?? [];
@@ -2732,7 +2743,12 @@ export class GraphBuilder implements ChainHost {
                 return [bus, undefined];
             }
             if (this.isSendPair(entry)) {
-                return [this.sendTarget(entry[0])!, entry[1]];
+                return [
+                    this.sendTarget(entry[0])!,
+                    this.withBinding(track, () =>
+                        materializePatterns(entry[1]),
+                    ),
+                ];
             }
             throw invalid(entry);
         });

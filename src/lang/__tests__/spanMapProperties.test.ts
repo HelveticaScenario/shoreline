@@ -56,7 +56,7 @@ describe(
         test('is sound and reversible for every docs example', () => {
             let names = 0;
             for (const source of DOCS_EXAMPLES) {
-                names += checkMap(source, 'sl2');
+                names += checkMap(source);
             }
             expect(names).toBeGreaterThan(0);
         });

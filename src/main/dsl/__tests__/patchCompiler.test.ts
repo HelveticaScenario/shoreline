@@ -33,28 +33,24 @@ describe('a patch that compiles', () => {
     });
 
     test.each([
-        'declare namespace N { const a: 1 }',
-        'declare module "x" { export {} }',
-        'namespace N { export const a = 1 }\nimport b = N.a\na: $saw(b)',
-        'namespace A.B { export const c = 1 }',
-        'abstract class A { abstract m(): void; abstract accessor x: 1 }',
-        'declare class A { accessor x: number; m(): void }',
-        'class A { static static = 2 }',
-        'class A { accessor = 1; module = 2; override = 3 }',
-        'class A { constructor(public x = 1) {} }',
-        'class A { m() {} }\nclass B extends A { override m() {} }',
-        'class A { static {} }',
-        'let x\n;(x as any) = 1',
+        'const _ = (() => { abstract class A { abstract m(): void; abstract accessor x: 1 } })()',
+        'const _ = (() => { declare class A { accessor x: number; m(): void } })()',
+        'const _ = (() => { class A { static static = 2 } })()',
+        'const _ = (() => { class A { accessor = 1; module = 2; override = 3 } })()',
+        'const _ = (() => { class A { constructor(public x = 1) {} } })()',
+        'const _ = (() => { class A { m() {} }\nclass B extends A { override m() {} } })()',
+        'const _ = (() => { class A { static {} } })()',
+        'const _ = (() => { let x\n;(x as any) = 1 })()',
         'const n = (<any>2) ** 2 + <any>(2 ** 2)',
-        'function f(this: any, a?, b) {}',
+        'const f = function (this: any, a?, b?) {}',
         'const module = 1\nconst o = { module }',
-        'for (const x of [1] as number[]) {}',
-        'class A { readonly static x = 1 }',
-        'abstract class A { static abstract x: number }',
-        'class A { abstract accessor x: number }',
-        'class A { declare *g() {} async m() {} }',
-        'class A { declare async m() {} }',
-        'class A { declare [k: string]: any }',
+        'const _ = (() => { for (const x of [1] as number[]) {} })()',
+        'const _ = (() => { class A { readonly static x = 1 } })()',
+        'const _ = (() => { abstract class A { static abstract x: number } })()',
+        'const _ = (() => { class A { abstract accessor x: number } })()',
+        'const _ = (() => { class A { declare *g() {} async m() {} } })()',
+        'const _ = (() => { class A { declare async m() {} } })()',
+        'const _ = (() => { class A { declare [k: string]: any } })()',
         'type T = [a?: 1, b: 2]',
         'const c = class extends Object { override m() {} }',
     ])('runs: %j', (source) => {
@@ -73,7 +69,11 @@ describe('a patch that cannot run', () => {
     });
 
     test('names the line of the class member it is refused for', () => {
-        expect(runFailure('a: 1\nclass A {\n  override m() {}\n}')).toBe(
+        expect(
+            runFailure(
+                'a: 1\nconst _ = (() => { class A {\n  override m() {}\n} })()',
+            ),
+        ).toBe(
             "DSL execution error: This member cannot have an 'override' modifier because its containing class does not extend another class. (line 3)",
         );
     });
@@ -84,18 +84,36 @@ describe('a patch that cannot run', () => {
     });
 
     test.each([
-        ['class A { get a(b) { return 1 } }', /Getter must not have/],
-        ['class A {\n constructor() {}\n constructor(a) {} }', /one constr/],
+        [
+            'const _ = (() => { class A { get a(b) { return 1 } } })()',
+            /Getter must not have/,
+        ],
+        [
+            'const _ = (() => { class A {\n constructor() {}\n constructor(a) {} } })()',
+            /one constr/,
+        ],
         ['const a = 1\nconst a = 2', /'a' has already been declared/],
-        ['break', /Illegal break statement/],
-        ['continue', /Illegal continue statement/],
-        ['with (a) {}', /with statement/],
-        ['let let', /strict mode reserved word/],
-        ['switch (1) { default: default: }', /More than one default/],
-        ['a: 1\nfor (;;) { break nowhere }', /Undefined label 'nowhere'/],
-        ['a: 1\nlet t = "\u{1d11e}"\t\t; break nowhere', /label 'nowhere'/],
-        ['﻿break nowhere', /label 'nowhere'/],
-        ['let t = `\n  ^^\n`; break nowhere', /label 'nowhere'/],
+        ['const _ = (() => { break })()', /Illegal break statement/],
+        ['const _ = (() => { continue })()', /Illegal continue statement/],
+        ['const _ = (() => { with (a) {} })()', /with statement/],
+        ['const _ = (() => { let let })()', /strict mode reserved word/],
+        [
+            'const _ = (() => { switch (1) { default: default: } })()',
+            /More than one default/,
+        ],
+        [
+            'a: 1\nconst _ = (() => { for (;;) { break nowhere } })()',
+            /Undefined label 'nowhere'/,
+        ],
+        [
+            'a: 1\nconst _ = (() => { let t = "\u{1d11e}"\t\t; break nowhere })()',
+            /label 'nowhere'/,
+        ],
+        ['﻿const _ = (() => { break nowhere })()', /label 'nowhere'/],
+        [
+            'const _ = (() => { let t = `\n  ^^\n`; break nowhere })()',
+            /label 'nowhere'/,
+        ],
     ])('fails on its own line when it starts: %j', (source, message) => {
         const line = source.split('\n').length;
         const failure = runFailure(source);
@@ -124,8 +142,6 @@ describe('the language server', () => {
         ["a comment like the map's", 'a: 1\n//# sourceMappingURL=b.map'],
         ['no text', ''],
     ])('compiles %s as the test suites do', async (_what, source) => {
-        expect(await client.compile(source)).toEqual(
-            compilePatch(source, 'sl2'),
-        );
+        expect(await client.compile(source)).toEqual(compilePatch(source));
     });
 });

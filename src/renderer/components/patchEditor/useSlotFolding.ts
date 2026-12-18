@@ -23,9 +23,9 @@ interface UseSlotFoldingParams {
     monaco: Monaco | null;
 }
 
-function parseSl2Tree(source: string) {
+function parseSlTree(source: string) {
     return buildPatchDocumentTree(
-        parseShoreline(source, { cache: false, dialect: 'sl2', recover: true }),
+        parseShoreline(source, { cache: false, recover: true }),
     );
 }
 
@@ -81,7 +81,7 @@ export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
             if (!model || model.isDisposed() || !pos || !relPath) {
                 return null;
             }
-            const tree = parseSl2Tree(model.getValue());
+            const tree = parseSlTree(model.getValue());
             const slot = findTrackSlotAtOffset(tree, model.getOffsetAt(pos));
             return slot ? { relPath, slotId: slot.id } : null;
         };
@@ -192,7 +192,7 @@ export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
                 decorations.set([]);
                 return;
             }
-            const tree = parseSl2Tree(model.getValue());
+            const tree = parseSlTree(model.getValue());
             const bufferClaims = claimsRef.current?.[relPath];
             const badges = computeSlotOwnerBadges(
                 tree,
@@ -287,7 +287,7 @@ export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
                 const firstChange = event.changes[0];
                 const postEditOffset =
                     firstChange.rangeOffset + firstChange.text.length;
-                const tree = parseSl2Tree(model.getValue());
+                const tree = parseSlTree(model.getValue());
                 const bufferClaims = claimsRef.current?.[relPath];
                 const slotId = detectAutoClaimSlot(
                     tree,

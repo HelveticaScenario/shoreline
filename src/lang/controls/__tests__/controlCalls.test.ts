@@ -120,7 +120,7 @@ describe('findControlCalls', () => {
     test.each([
         [
             'in an earlier statement',
-            "$cGroup('A', { group: g := $cGroup('G') })\nk: $sine($slider('s', 1, 0, 5, g))",
+            "k: { $cGroup('A', { group: g := $cGroup('G') }); $sine($slider('s', 1, 0, 5, g)) }",
         ],
         [
             'in an earlier argument',
@@ -197,7 +197,7 @@ describe('findControlCalls', () => {
         "function $slider() {}\n$slider('a', 1, 0, 5)",
         "function $slider(a: string): void\nfunction $slider(a: any) {}\n$slider('a', 1, 0, 5)",
         "class $slider {}\n$slider('a', 1, 0, 5)",
-        "const k = ($slider := f)\n$slider('a', 1, 0, 5)",
+        "{ const k = ($slider := f); $slider('a', 1, 0, 5) }",
     ])('a name the patch gives its own value is no control: %s', (source) => {
         expect(calls(source)).toEqual([]);
     });
@@ -216,7 +216,7 @@ describe('findControlCalls', () => {
         'type $slider = 1',
     ])('a name declared only as a type is still the control: %s', (source) => {
         expect(calls(`${source}\nk: $sine($slider('a', 1, 0, 5))`)).toEqual([
-            ['$slider', 'a', []],
+            ['$slider', 'a', ['k']],
         ]);
     });
 

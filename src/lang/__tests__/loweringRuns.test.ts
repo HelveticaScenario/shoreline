@@ -1,7 +1,36 @@
+import * as vm from 'node:vm';
 import { describe, expect, test } from 'vitest';
 import type { TrackLabel } from '@shoreline/lang';
 import { transpile } from '../../lsp/__tests__/tscCompiler';
-import { lower, run } from './loweringRunner';
+import { lower } from './loweringRunner';
+
+/** Runs lowered JavaScript with unified `.sl` runtime stubs, returning what it logged. */
+function run(js: string, globals: Record<string, unknown> = {}): unknown[] {
+    const logged: unknown[] = [];
+    const context = vm.createContext({
+        __sl_in: (_name: string, fn: () => unknown) => fn(),
+        __sl_track: (...args: unknown[]) => {
+            logged.push(args);
+            return args[1];
+        },
+        __sl_void: (name: string, _callStart: number, fn: () => unknown) => {
+            const result = fn();
+            if (result !== undefined) {
+                throw new Error(
+                    `Top-level call to ${name} must return void; assign it to a track or const`,
+                );
+            }
+        },
+        log: (...values: unknown[]) => {
+            logged.push(...values);
+        },
+        ...globals,
+    });
+    new vm.Script(`'use strict'; {\n${js}\n}`, {
+        filename: 'patch.js',
+    }).runInContext(context);
+    return logged;
+}
 
 /** A track that ran with `label` and `value`. */
 const track = (name: string, label: Partial<TrackLabel>, value: unknown) => [
@@ -38,7 +67,7 @@ describe('a lowered patch runs with the values it means', () => {
             "log('a := b', `x ${1} := y`, /a:=b/.source) /* a := b */",
             ['a := b', 'x 1 := y', 'a:=b'],
         ],
-        ['a later statement', 'log(a := 2)\nlog(a)', [2, 2]],
+        ['a later statement', 'const _ = { log(a := 2)\nlog(a) }', [2, 2]],
         ['a typed name', 'log(a: number := 2, a)', [2, 2]],
         ['a generic type', 'log((a: Array<number> := [2])[0], a[0])', [2, 2]],
         ['one inside another', 'log(a := (b := 1) + 1, b)', [2, 1]],
@@ -53,73 +82,113 @@ describe('a lowered patch runs with the values it means', () => {
         ['a computed key', 'log({ [k := "x"]: 1 }.x, k)', [1, 'x']],
         ['a spread', 'log(...(a := [1, 2]), a.length)', [1, 2, 2]],
         ['a tag', 'log(((s: any) => s[0])`${a := 1}`, a)', ['', 1]],
-        ['a declaration', 'const x = (a := 1) + 1\nlog(x, a)', [2, 1]],
+        [
+            'a declaration',
+            'const _ = { const x = (a := 1) + 1\nlog(x, a) }',
+            [2, 1],
+        ],
         [
             'a pattern default',
-            'const { x = (a := 1) } = {} as any\nlog(a)',
+            'const _ = { const { x = (a := 1) } = {} as any\nlog(a) }',
             [1],
         ],
-        ['the start of a statement', '(a := 1) && log(a)', [1]],
-        ['a block', '{ log(a := 1) }\nlog(typeof a)', [1, 'undefined']],
+        ['the start of a statement', 'const _ = { (a := 1) && log(a) }', [1]],
+        [
+            'a block',
+            'const _ = { { log(a := 1) }\nlog(typeof a) }',
+            [1, 'undefined'],
+        ],
         [
             'a loop body',
-            'for (const n of [1, 2]) {\n    log(v := n, v)\n}',
+            'const _ = { for (const n of [1, 2]) {\n    log(v := n, v)\n} }',
             [1, 1, 2, 2],
         ],
         [
             'a loop closure',
-            'const fs = []\nfor (const n of [1, 2]) fs.push(() => v := n)\nlog(fs.map((f) => f()).join())',
+            'const _ = { const fs = []\nfor (const n of [1, 2]) fs.push(() => v := n)\nlog(fs.map((f) => f()).join()) }',
             ['1,2'],
         ],
         [
             'a function body',
-            'function f(n: number) {\n    return [v := n, v]\n}\nlog(...f(3))',
+            'const _ = { function f(n: number) {\n    return [v := n, v]\n}\nlog(...f(3)) }',
             [3, 3],
         ],
         [
             'a method body',
-            'class C { m() { return [v := 4, v] } }\nlog(...new C().m())',
+            'const _ = { class C { m() { return [v := 4, v] } }\nlog(...new C().m()) }',
             [4, 4],
         ],
-        ['a static block', 'class C { static { log(v := 5, v) } }', [5, 5]],
+        [
+            'a static block',
+            'const _ = { class C { static { log(v := 5, v) } } }',
+            [5, 5],
+        ],
         [
             'an if without braces',
-            'if (true) log(a := 1)\nelse log(a := 2)\nlog(typeof a)',
+            'const _ = { if (true) log(a := 1)\nelse log(a := 2)\nlog(typeof a) }',
             [1, 'undefined'],
         ],
-        ['an else without braces', 'if (false) log(1)\nelse log(a := 2)', [2]],
+        [
+            'an else without braces',
+            'const _ = { if (false) log(1)\nelse log(a := 2) }',
+            [2],
+        ],
         [
             'an if without braces, with semicolons',
-            'if (true) log(a := 1); else log(a := 2);',
+            'const _ = { if (true) log(a := 1); else log(a := 2); }',
             [1],
         ],
-        ['an else if', 'if (false) log(1)\nelse if (a := 2) log(a)', [2]],
-        ['an if condition', 'if (a := 2) log(a)\nlog(a)', [2, 2]],
-        ['a for start', 'for (let i = (n := 2); i > 0; i--) log(n)', [2, 2]],
-        ['a for-of value', 'for (const x of (a := [1])) log(a.length)', [1]],
-        ['a for without braces', 'for (const n of [1, 2]) log(v := n)', [1, 2]],
+        [
+            'an else if',
+            'const _ = { if (false) log(1)\nelse if (a := 2) log(a) }',
+            [2],
+        ],
+        ['an if condition', 'const _ = { if (a := 2) log(a)\nlog(a) }', [2, 2]],
+        [
+            'a for start',
+            'const _ = { for (let i = (n := 2); i > 0; i--) log(n) }',
+            [2, 2],
+        ],
+        [
+            'a for-of value',
+            'const _ = { for (const x of (a := [1])) log(a.length) }',
+            [1],
+        ],
+        [
+            'a for without braces',
+            'const _ = { for (const n of [1, 2]) log(v := n) }',
+            [1, 2],
+        ],
         [
             'a while without braces',
-            'let i = 0\nwhile (i < 2) log(v := i++)',
+            'const _ = { let i = 0\nwhile (i < 2) log(v := i++) }',
             [0, 1],
         ],
         [
             'a do without braces',
-            'let i = 0\ndo log(v := i++); while (i < 2)',
+            'const _ = { let i = 0\ndo log(v := i++); while (i < 2) }',
             [0, 1],
         ],
-        ['a switch value', 'switch (a := 1) { case 1: log(a) }', [1]],
+        [
+            'a switch value',
+            'const _ = { switch (a := 1) { case 1: log(a) } }',
+            [1],
+        ],
         [
             'a switch case',
-            'switch (1) { case 1: log(a := 1); case 2: log(a) }',
+            'const _ = { switch (1) { case 1: log(a := 1); case 2: log(a) } }',
             [1, 1],
         ],
         [
             'a try',
-            'try { log(a := 1); throw 0 } catch { log(a := 2) } finally { log(a := 3) }',
+            'const _ = { try { log(a := 1); throw 0 } catch { log(a := 2) } finally { log(a := 3) } }',
             [1, 2, 3],
         ],
-        ['an arrow body', 'const f = (n) => log(v := n, v)\nf(1)', [1, 1]],
+        [
+            'an arrow body',
+            'const f = (n) => log(v := n, v)\nconst _ = f(1)',
+            [1, 1],
+        ],
         ['an arrow body in parentheses', 'log(((s) => (y := s + 1))(1))', [2]],
         [
             'an arrow body over lines',
@@ -154,32 +223,32 @@ describe('a lowered patch runs with the values it means', () => {
         ['a typed arrow', 'log(((n: number): number => (a := n))(2))', [2]],
         [
             'a class heritage',
-            'class A { x = 1 }\nclass B extends (K := A) {}\nlog(new B().x, K === A)',
+            'const _ = { class A { x = 1 }\nclass B extends (K := A) {}\nlog(new B().x, K === A) }',
             [1, true],
         ],
         [
             'this in a branch',
-            'class A { x = 1; m() { return true && (a := this.x) } }\nlog(new A().m())',
+            'const _ = { class A { x = 1; m() { return true && (a := this.x) } }\nlog(new A().m()) }',
             [1],
         ],
         [
             'a namespace',
-            'namespace N { export const q = (w := 2) + w }\nlog(N.q, typeof w)',
+            'const _ = { namespace N { export const q = (w := 2) + w }\nlog(N.q, typeof w) }',
             [4, 'undefined'],
         ],
         [
             'an enum',
-            'enum E { A = (x := 3), B = x + 1 }\nlog(E.A, E.B, x)',
+            'const _ = { enum E { A = (x := 3), B = x + 1 }\nlog(E.A, E.B, x) }',
             [3, 4, 3],
         ],
         [
             'an import alias',
-            'namespace N { export const q = 3 }\nimport z = N.q\nlog(z)',
+            'const _ = { namespace N { export const q = 3 }\nnamespace M { import z = N.q; log(z) } }',
             [3],
         ],
         [
             'a parameter property',
-            'class P { constructor(public f: number) {} }\nlog(new P(a := 3).f, a)',
+            'const _ = { class P { constructor(public f: number) {} }\nlog(new P(a := 3).f, a) }',
             [3, 3],
         ],
     ])('%s', (_name, source, expected) => {
@@ -199,11 +268,31 @@ describe('a lowered patch runs with the values it means', () => {
         ['|| not taken', 'log(true || fail(x := 1), typeof x)', [true]],
         ['?? taken', 'log(null ?? (x := 1), typeof x)', [1]],
         ['?? not taken', 'log(0 ?? fail(x := 1), typeof x)', [0]],
-        ['||= taken', 'let z = 0\nlog(z ||= (x := 1), typeof x)', [1]],
-        ['||= not taken', 'let z = 2\nlog(z ||= fail(x := 1), typeof x)', [2]],
-        ['&&= taken', 'let z = 2\nlog(z &&= (x := 1), typeof x)', [1]],
-        ['&&= not taken', 'let z = 0\nlog(z &&= fail(x := 1), typeof x)', [0]],
-        ['??= taken', 'let z = null\nlog(z ??= (x := 1), typeof x)', [1]],
+        [
+            '||= taken',
+            'const _ = { let z = 0\nlog(z ||= (x := 1), typeof x) }',
+            [1],
+        ],
+        [
+            '||= not taken',
+            'const _ = { let z = 2\nlog(z ||= fail(x := 1), typeof x) }',
+            [2],
+        ],
+        [
+            '&&= taken',
+            'const _ = { let z = 2\nlog(z &&= (x := 1), typeof x) }',
+            [1],
+        ],
+        [
+            '&&= not taken',
+            'const _ = { let z = 0\nlog(z &&= fail(x := 1), typeof x) }',
+            [0],
+        ],
+        [
+            '??= taken',
+            'const _ = { let z = null\nlog(z ??= (x := 1), typeof x) }',
+            [1],
+        ],
         ['?.b() taken', 'log(o?.id(x := 1), typeof x)', [1]],
         ['?.b() not taken', 'log(n?.id(fail(x := 1)) ?? 2, typeof x)', [2]],
         ['?.a.b() taken', 'log(o?.o.id(x := 1), typeof x)', [1]],
@@ -230,18 +319,34 @@ describe('a lowered patch runs with the values it means', () => {
     test.each<[string, string, unknown[]]>([
         [
             'a branch name can share a name outside it',
-            'const a = 3\no?.id(a := 1)\nlog(a)',
+            'const _ = { const a = 3\no?.id(a := 1)\nlog(a) }',
             [3],
         ],
         [
             'what comes before the ?. is not in the branch',
-            'id(x := 1)?.toFixed()\nlog(x)',
+            'const _ = { id(x := 1)?.toFixed()\nlog(x) }',
             [1],
         ],
-        ['parentheses end an optional chain', '(o?.id)(x := 1)\nlog(x)', [1]],
-        ['a condition is not a branch', '(x := 1) ? 2 : 3\nlog(x)', [1]],
-        ['a left side is not a branch', '(x := 0) || 3\nlog(x)', [0]],
-        ['= is not a branch', 'let z = 0\nz = (x := 2)\nlog(x)', [2]],
+        [
+            'parentheses end an optional chain',
+            'const _ = { (o?.id)(x := 1)\nlog(x) }',
+            [1],
+        ],
+        [
+            'a condition is not a branch',
+            'const _ = { (x := 1) ? 2 : 3\nlog(x) }',
+            [1],
+        ],
+        [
+            'a left side is not a branch',
+            'const _ = { (x := 0) || 3\nlog(x) }',
+            [0],
+        ],
+        [
+            '= is not a branch',
+            'const _ = { let z = 0\nz = (x := 2)\nlog(x) }',
+            [2],
+        ],
     ])('%s', (_name, source, expected) => {
         const helpers = {
             id: (v: unknown) => v,
@@ -281,7 +386,11 @@ describe('a lowered track runs as its label says', () => {
             'kick$sc: 1\nsc: 2',
             [track('kick', { group: 'sc' }, 1), track('sc', {}, 2)],
         ],
-        ['a binding', 'kick: (a := 1) + 1\nlog(a)', [track('kick', {}, 2), 1]],
+        [
+            'a binding stays scoped to its track',
+            'kick: (a := 1) + a\nlog(typeof a)',
+            [track('kick', {}, 2), 'undefined'],
+        ],
         ['a value in parentheses', 'kick: (1)', [track('kick', {}, 1)]],
         ['a semicolon', 'kick: 1;\nlog(2)', [track('kick', {}, 1), 2]],
         [
@@ -290,11 +399,6 @@ describe('a lowered track runs as its label says', () => {
             [track('kick', {}, 1), 2],
         ],
         ['a colon on its own line', 'kick\n:\n1', [track('kick', {}, 1)]],
-        [
-            'a line that could go on',
-            'kick: 1\n++log.n\nlog(2)',
-            [track('kick', {}, 1), 2],
-        ],
     ])('%s', (_name, source, expected) => {
         expect(runTracks(source)).toEqual(expected);
     });

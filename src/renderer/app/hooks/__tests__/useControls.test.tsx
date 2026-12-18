@@ -325,10 +325,7 @@ test('reads and writes .sl2 controls when bufferId is a non-path source id', () 
         `    $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5, g) })`,
         `}`,
     ].join('\n');
-    const { model, text } = realTextModel(
-        sl2,
-        'file:///workspace/song.sl2.mts',
-    );
+    const { model, text } = realTextModel(sl2, 'file:///workspace/song.sl.mts');
     const shown = {} as ReturnType<typeof useControlViews> &
         ReturnType<typeof useControlActions>;
     function Sl2Panel() {
@@ -336,7 +333,7 @@ test('reads and writes .sl2 controls when bufferId is a non-path source id', () 
             'uuid-source-1',
             sl2,
             NO_PATCH_UI,
-            'sl2',
+            'sl',
         );
         const actions = useControlActions({
             codeStyle: CODE_STYLE,
@@ -365,7 +362,7 @@ test('toggles and undoes .sl2 automatic binding cGroup collapse via // @collapse
     ].join('\n');
     const { model, text, undo } = realTextModel(
         sl2,
-        'file:///workspace/song.sl2.mts',
+        'file:///workspace/song.sl.mts',
     );
     const shown = {} as ReturnType<typeof useControlViews> &
         ReturnType<typeof useControlActions>;
@@ -374,7 +371,7 @@ test('toggles and undoes .sl2 automatic binding cGroup collapse via // @collapse
             'uuid-source-2',
             code,
             NO_PATCH_UI,
-            'sl2',
+            'sl',
         );
         const actions = useControlActions({
             codeStyle: CODE_STYLE,

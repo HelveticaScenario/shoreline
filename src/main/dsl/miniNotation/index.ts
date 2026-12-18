@@ -25,8 +25,6 @@ import {
     cycleOf,
     cycleSettings,
     isPatternPayload,
-    isSl2PatternRuntime,
-    makeCycle,
     type PAYLOAD,
     patternPayload,
     registerPattern,
@@ -299,15 +297,8 @@ export function $arrange(
         const [cyclesRaw, sectionPattern] = sectionArg;
         const pattern = patternPayload(sectionPattern);
         if (Object.keys(cycleSettings(pattern)).length > 0) {
-            const sl2 = isSl2PatternRuntime();
-            const methods = sl2
-                ? '.playhead, .ribbon, .groove, .velocity, and .lanes'
-                : '.playhead and .ribbon';
-            const target = sl2
-                ? 'sequencer that plays the whole arrangement'
-                : '$cycle that plays the whole arrangement';
             throw new MiniParseError(
-                `$arrange() section ${i}: ${methods} set the ${target}, so call them ` +
+                `$arrange() section ${i}: .playhead, .ribbon, .groove, .velocity, and .lanes set the sequencer that plays the whole arrangement, so call them ` +
                     'on the $arrange(...) result',
             );
         }
@@ -739,7 +730,6 @@ function factorArgumentSpans(
  * module takes it.
  */
 export const PATTERN_METHODS = [
-    'cycle',
     'fast',
     'slow',
     'struct',
@@ -750,10 +740,10 @@ export const PATTERN_METHODS = [
     'playhead',
     'ribbon',
     'kit',
+    'groove',
+    'lanes',
+    'velocity',
 ] as const;
-
-/** Pattern methods available only in `.sl2`. */
-export const SL2_PATTERN_METHODS = ['groove', 'lanes', 'velocity'] as const;
 
 /** Whether a `$cycle` has `name`, own or inherited, as a collection member. */
 function isCollectionMember(name: string): boolean {
@@ -812,11 +802,19 @@ function patternHandle<T extends PatternPayload>(
     const methods = {
         beat: (t: number | string, div: number | string) =>
             makeBeat(pattern, t, div),
-        cycle: (...rest: unknown[]) => makeCycle(pattern, rest),
         fast: (factor: number | string) => makeFast(pattern, factor),
         glide: (g: number | string, curve?: GlideCurve, mode?: GlideMode) =>
             makeGlide(pitched(pattern, 'glide'), g, curve, mode),
+        groove: (groove: unknown) => withSettings({ groove }),
         kit: (symbols?: readonly string[]) => makeKit(pattern, symbols),
+        lanes: (lanes: number) => {
+            if (kitSymbols(pattern)) {
+                throw new MiniParseError(
+                    "a kit's lane count is fixed by its symbols, so .lanes cannot be used on a kit",
+                );
+            }
+            return withSettings({ lanes });
+        },
         playhead: (playhead: unknown) => withSettings({ playhead }),
         ribbon: (offset: number, length: number) =>
             withSettings({ ribbon: [offset, length] }),
@@ -826,31 +824,13 @@ function patternHandle<T extends PatternPayload>(
         get trans(): Transpose {
             return transposer(pitched(pattern, 'trans'));
         },
-    } satisfies Record<(typeof PATTERN_METHODS)[number], unknown>;
-    const sl2Methods = {
-        groove: (groove: unknown) => withSettings({ groove }),
-        lanes: (lanes: number) => {
-            if (kitSymbols(pattern)) {
-                throw new MiniParseError(
-                    "a kit's lane count is fixed by its symbols, so .lanes cannot be used on a kit",
-                );
-            }
-            return withSettings({ lanes });
-        },
         velocity: (velocity: unknown) => withSettings({ velocity }),
-    } satisfies Record<(typeof SL2_PATTERN_METHODS)[number], unknown>;
+    } satisfies Record<(typeof PATTERN_METHODS)[number], unknown>;
     const handle = new Proxy(
         {},
         {
             get: (target, prop) => {
-                const sl2 = isSl2PatternRuntime();
-                if (sl2 && Object.hasOwn(sl2Methods, prop)) {
-                    return Reflect.get(sl2Methods, prop);
-                }
-                if (
-                    !(sl2 && prop === 'cycle') &&
-                    Object.hasOwn(methods, prop)
-                ) {
+                if (Object.hasOwn(methods, prop)) {
                     return Reflect.get(methods, prop);
                 }
                 if (isCycleMember(prop) || isKitLanes(prop)) {
@@ -867,17 +847,11 @@ function patternHandle<T extends PatternPayload>(
             getPrototypeOf: () => Collection.prototype,
             // A pattern takes no properties of the script's.
             set: () => false,
-            has: (target, prop) => {
-                const sl2 = isSl2PatternRuntime();
-                return (
-                    (sl2 && Object.hasOwn(sl2Methods, prop)) ||
-                    (!(sl2 && prop === 'cycle') &&
-                        Object.hasOwn(methods, prop)) ||
-                    isCycleMember(prop) ||
-                    isKitLanes(prop) ||
-                    Reflect.has(target, prop)
-                );
-            },
+            has: (target, prop) =>
+                Object.hasOwn(methods, prop) ||
+                isCycleMember(prop) ||
+                isKitLanes(prop) ||
+                Reflect.has(target, prop),
         },
     ) as Pattern<T>;
     registerPattern(handle, pattern, settings);

@@ -7,7 +7,7 @@ const harness = setUpInlayHints();
 const { editWhileAsking, hintsOf, open, replace, run, shown, type } = harness;
 
 describe('the last run', () => {
-    const voice = 'function voice(s) {\n    return $saw(s).amp($perc(s))\n}';
+    const voice = 'const voice = (s) => {\n    return $saw(s).amp($perc(s))\n}';
     const source = `${voice}\nout: voice($('c e g'))`;
     const hinted = source
         .replace('$saw(s)', '$saw(s‹._cv›)')
@@ -19,7 +19,7 @@ describe('the last run', () => {
         run(uri);
         expect(await shown(uri)).toBe(hinted);
 
-        replace(uri, 'function', '// a voice\nfunction');
+        replace(uri, 'const voice', '// a voice\nconst voice');
         expect(await shown(uri)).toBe(`// a voice\n${hinted}`);
         replace(uri, '.amp(', '\n        .amp(');
         expect(await shown(uri)).toBe(
@@ -99,7 +99,7 @@ describe('the last run', () => {
         const uri = open(source);
         run(uri);
         await editWhileAsking(uri, () =>
-            replace(uri, 'function', '// hi\nfunction'),
+            replace(uri, 'const voice', '// hi\nconst voice'),
         );
         expect(await shown(uri)).toBe(`// hi\n${hinted}`);
         harness.client.close(uri);
@@ -119,7 +119,7 @@ describe('the last run', () => {
         const uri = open(source);
         const { version } = harness.client.document(uri);
         const records = runRecords(source, { uri, version });
-        replace(uri, 'function', '\n\nfunction');
+        replace(uri, 'const voice', '\n\nconst voice');
         replace(uri, '$saw(s)', '$saw(220)');
         harness.client.server.updateRunRecords(records);
         expect(await shown(uri)).toBe(
@@ -203,7 +203,7 @@ describe('folds through files', () => {
     test.each([
         `out$0m: $sampler('/stereo.wav', 5)`,
         `out$0m: $c($sampler('/kick.wav', 5), $sampler('/stereo.wav', 5))`,
-        `const d = $deferred()\nout$0m: $sampler('/kick.wav', 5).add(d)\nd.set(0)`,
+        `const d = $deferred()\nout$0m: $sampler('/kick.wav', 5).add(d)\nconst _ = d.set(0)`,
     ])('a fold that may come from elsewhere stands: %s', async (source) => {
         const [before, after] = await folds(source);
         expect(before).toContain('.mono()›');

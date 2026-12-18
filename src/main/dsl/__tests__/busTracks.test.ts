@@ -82,7 +82,7 @@ describe('$bus tracks', () => {
         ],
         [
             'returned by a function',
-            'function mk() { return $bus() }\nverb: mk()',
+            'const mk = function () { return $bus() }\nverb: mk()',
         ],
         ['returned by an arrow', 'const mk = () => $bus()\nverb: mk()'],
         ['chosen by a condition', 'verb: true ? $bus() : $bus()'],
@@ -95,7 +95,10 @@ describe('$bus tracks', () => {
 
     test.each([
         ['made under another name', 'const make = $bus\nverb: make()'],
-        ['held in a let', 'let b = $bus()\nverb: b'],
+        [
+            'held in an object property',
+            'const box = { b: $bus() }\nverb: box.b',
+        ],
         ['passed through a function', 'const id = (x) => x\nverb: id($bus())'],
         ['chosen against a signal', "verb: true ? $bus() : $saw('c3')"],
     ])('a bus %s is refused', (_, source) => {
@@ -146,12 +149,14 @@ describe('$bus tracks', () => {
                  ranged: $bus((mix) => mix.reverb().range(0, 1, -5, 5))
                  list: $bus((mix) => [mix.plate(), mix.lpf('c5')])
                  dry: $saw('c3').track({ sends: [low, ranged, list] })`);
-        expect(played(patch, 'low')).toEqual([cable('$xover-1', 'low')]);
-        expect(played(patch, 'ranged')).toEqual([cable('$remap-1')]);
-        expect(params(patch, '$remap').input).toEqual([cable('$reverb-1')]);
+        expect(played(patch, 'low')).toEqual([cable('low/$xover-1', 'low')]);
+        expect(played(patch, 'ranged')).toEqual([cable('ranged/$remap-1')]);
+        expect(params(patch, '$remap').input).toEqual([
+            cable('ranged/$reverb-1'),
+        ]);
         expect(played(patch, 'list')).toEqual([
-            cable('$plate-1'),
-            cable('$lpf-1', '12db'),
+            cable('list/$plate-1'),
+            cable('list/$lpf-1', '12db'),
         ]);
     });
 
@@ -218,23 +223,23 @@ describe('no track reads a bus', () => {
     test.each([
         [
             'a mix kept from its function',
-            `let mix
-             verb: $bus((m) => (mix = m))
-             wet: $saw('c3').lpf(mix)`,
+            `const box: { mix?: any } = {}
+             verb: $bus((m) => (box.mix = m))
+             wet: $saw('c3').lpf(box.mix)`,
             /track wet uses the audio of bus verb \(line 3\)/,
         ],
         [
             "a mix driving a track's gain",
-            `let mix
-             verb: $bus((m) => (mix = m))
-             duck: $saw('c3').track({ gain: $motionFollower(mix) })`,
+            `const box: { mix?: any } = {}
+             verb: $bus((m) => (box.mix = m))
+             duck: $saw('c3').track({ gain: $motionFollower(box.mix) })`,
             /track duck uses the audio of bus verb/,
         ],
         [
             "a group's function",
-            `let mix
-             verb: $bus((m) => (mix = m))
-             drums: $group((sum) => sum.amp($motionFollower(mix)))
+            `const box: { mix?: any } = {}
+             verb: $bus((m) => (box.mix = m))
+             drums: $group((sum) => sum.amp($motionFollower(box.mix)))
              kick$drums: $sine('c1')`,
             /track drums uses the audio of bus verb/,
         ],
@@ -243,15 +248,15 @@ describe('no track reads a bus', () => {
     });
 
     test("a bus's own function and another bus may read its mix", () => {
-        const { patch } = runPatch(`let mix
-                 verb: $bus((m) => (mix = m).plate().lpf(m))
-                 echo: $bus((m) => m.amp($motionFollower(mix)))
+        const { patch } = runPatch(`const box: { mix?: any } = {}
+                 verb: $bus((m) => (box.mix = m).plate().lpf(m))
+                 echo: $bus((m) => m.amp($motionFollower(box.mix)))
                  lead: $saw('c3').track({ sends: [verb, echo] })`);
         const verbMix = params(patch, '$plate').input;
         expect(params(patch, '$lpf').cutoff).toEqual(verbMix);
         expect(params(patch, '$motionFollower').input).toEqual(verbMix);
         expect(params(patch, '$amp').factor).toEqual([
-            cable('$motionFollower-1', 'both'),
+            cable('echo/$motionFollower-1', 'both'),
         ]);
     });
 });

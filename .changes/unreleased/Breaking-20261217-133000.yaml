@@ -1,6 +1,6 @@
 kind: Breaking
 body: |-
-  Patches now require top-level code to be track declarations, `const` bindings, void global calls (such as `$setTempo`), or `type`/`interface` declarations; multi-statement setup inside a track or `const` uses `{ ... }` block expressions, `:=` bindings are scoped to their enclosing track, and `$cycle` / `.cycle()` are replaced by pattern methods (`.groove()`, `.velocity()`, `.ribbon()`, `.playhead()`). A Quick Fix is available to convert older patches automatically:
+  Patches now require top-level code to be track declarations, `const` bindings, void global calls (such as `$setTempo`), or `type`/`interface` declarations; multi-statement setup inside a track or `const` uses `{ ... }` block expressions, `:=` bindings are scoped to their enclosing track, and `$cycle` / `.cycle()` are replaced by pattern methods (`.groove()`, `.velocity()`, `.ribbon()`, `.playhead()`):
 
   ```js
   // before

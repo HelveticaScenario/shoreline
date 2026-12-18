@@ -45,8 +45,8 @@ const EXECUTION_OPTIONS: DSLExecutionOptions = {
     workspaceRoot: '/workspace',
 };
 
-function runSl2(source: string) {
-    const result = compilePatch(source, 'sl2');
+function runSl(source: string) {
+    const result = compilePatch(source);
     if (result.status !== 'ok') {
         if (result.status === 'refused') {
             throw patchRefusal(source, result.diagnostics);
@@ -62,10 +62,8 @@ describe('all docs and guide examples as raw .sl2', () => {
     });
 
     test.each(PATCH_EXAMPLES)('$title', async ({ code: sl2 }) => {
-        // 1. Strict .sl2 parse and AST validation
         const parsed = parseShoreline(sl2, {
             cache: false,
-            dialect: 'sl2',
             recover: false,
         });
         expect(parsed.recovered).toBe(false);
@@ -73,24 +71,21 @@ describe('all docs and guide examples as raw .sl2', () => {
         const validation = validateShorelineAst(parsed);
         expect(validation.diagnostics).toEqual([]);
 
-        // 2. Prettier formatting round-trip in .sl2
         const formatted = await formatShorelineText(
             sl2,
             resolvePrettierOptions(DEFAULT_PRETTIER_OPTIONS),
-            'sl2',
         );
         const reparsed = parseShoreline(formatted, {
             cache: false,
-            dialect: 'sl2',
             recover: false,
         });
         expect(reparsed.diagnostics).toEqual([]);
         expect(sameProgram(parsed, reparsed)).toBe(true);
 
         // 3. Compile, execute, and validate with Rust engine
-        let result: ReturnType<typeof runSl2>;
+        let result: ReturnType<typeof runSl>;
         try {
-            result = runSl2(sl2);
+            result = runSl(sl2);
         } catch (error) {
             throw new Error(
                 `Example failed to execute in .sl2:\n\n${sl2}\n\n→ ${

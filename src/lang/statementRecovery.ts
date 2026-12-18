@@ -1,6 +1,6 @@
 import { getLineInfo, tokTypes, type Options } from 'acorn';
 import { isIdentifierStart } from 'typescript-7/ast/scanner';
-import { StrictShorelineParser, StrictShorelineV2Parser } from './acornPlugin';
+import { StrictShorelineParser } from './acornPlugin';
 import type {
     Comment,
     Program,
@@ -44,13 +44,11 @@ const UNREADABLE =
 
 const StrictParser =
     StrictShorelineParser as unknown as ParserConstructor<LenientParser>;
-const StrictV2Parser =
-    StrictShorelineV2Parser as unknown as ParserConstructor<LenientParser>;
 
 function strictParserFor(
-    dialect: PatchDialect,
+    _dialect: PatchDialect,
 ): ParserConstructor<LenientParser> {
-    return dialect === 'sl2' ? StrictV2Parser : StrictParser;
+    return StrictParser;
 }
 
 function parserOptions(comments: Comment[]): Options {
@@ -169,10 +167,7 @@ function parseRun(
         if (
             tokenStart > statementStart &&
             tokenStart < source.length &&
-            !(
-                dialect === 'sl2' &&
-                cutsIntoSl2TopLevelStarter(source, statementStart, tokenStart)
-            )
+            !cutsIntoSl2TopLevelStarter(source, statementStart, tokenStart)
         ) {
             // The parser reads one token past the end of a statement.
             const cut = parseRun(

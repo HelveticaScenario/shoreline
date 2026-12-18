@@ -35,7 +35,7 @@ import {
 import { MixerController } from '../../mixer/MixerController';
 import { SOURCE_ID, track } from '../../mixer/__tests__/mixerHarness';
 
-const SL2_URI = 'file:///workspace/song.sl2.mts';
+const SL2_URI = 'file:///workspace/song.sl.mts';
 const noopParam = vi.fn(() => Promise.resolve());
 
 describe('.sl2 renderer writeback', () => {
@@ -54,7 +54,7 @@ describe('.sl2 renderer writeback', () => {
         ].join('\n');
         const { model, text } = realTextModel(source, SL2_URI);
         const { buttons, groups, sliders } = resolveControls(
-            extractControls(source, 'sl2'),
+            extractControls(source, 'sl'),
         );
 
         const sliderGesture = new EditGesture(model);
@@ -101,7 +101,7 @@ describe('.sl2 renderer writeback', () => {
         ].join('\n');
         const { model, text } = realTextModel(source, SL2_URI);
 
-        const initial = resolveControls(extractControls(text(), 'sl2'));
+        const initial = resolveControls(extractControls(text(), 'sl'));
         expect(
             initial.groups.map((g) => [g.group, g.label, g.collapsed]),
         ).toEqual([
@@ -116,7 +116,7 @@ describe('.sl2 renderer writeback', () => {
 
         // Collapse map, drums, and kick
         for (const label of ['map', 'drums', 'kick']) {
-            const current = resolveControls(extractControls(text(), 'sl2'));
+            const current = resolveControls(extractControls(text(), 'sl'));
             const g = current.groups.find((one) => one.label === label)!;
             const gesture = new EditGesture(model);
             applyGroupCollapse(g, current.groups, true, gesture, CODE_STYLE);
@@ -138,7 +138,7 @@ describe('.sl2 renderer writeback', () => {
         );
 
         // Slider writeback still works inside collapsed auto-grouped binding
-        const afterCollapse = resolveControls(extractControls(text(), 'sl2'));
+        const afterCollapse = resolveControls(extractControls(text(), 'sl'));
         expect(afterCollapse.groups.every((g) => g.collapsed)).toBe(true);
         const decay = afterCollapse.sliders.find((s) => s.label === 'decay')!;
         const sliderGesture = new EditGesture(model);
@@ -154,7 +154,7 @@ describe('.sl2 renderer writeback', () => {
         expect(text()).toContain(`decay: $slider('decay', 1.25, 0, 5)`);
 
         // Expand drums removes only drums's // @collapsed comment
-        const beforeExpand = resolveControls(extractControls(text(), 'sl2'));
+        const beforeExpand = resolveControls(extractControls(text(), 'sl'));
         const drumsGroup = beforeExpand.groups.find(
             (g) => g.label === 'drums',
         )!;
@@ -191,7 +191,7 @@ describe('.sl2 renderer writeback', () => {
             `}`,
         ].join('\n');
         const { model, text } = realTextModel(source, SL2_URI);
-        const parsed = parseShoreline(source, { dialect: 'sl2' });
+        const parsed = parseShoreline(source, { dialect: 'sl' });
         const outputs = [
             track('verb', { isBus: true }),
             track('kick', {
@@ -353,12 +353,10 @@ describe('.sl2 renderer writeback', () => {
     test('followControls immediately invalidates on // @collapsed edits so group toggles have no 50ms lag', () => {
         const before = `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`;
         const after = `// @collapsed\n${before}`;
-        const resolved = resolveControls(extractControls(before, 'sl2'));
+        const resolved = resolveControls(extractControls(before, 'sl'));
         expect(followControls(resolved, before, after)).toBeNull();
 
-        const resolvedCollapsed = resolveControls(
-            extractControls(after, 'sl2'),
-        );
+        const resolvedCollapsed = resolveControls(extractControls(after, 'sl'));
         expect(followControls(resolvedCollapsed, after, before)).toBeNull();
     });
 });

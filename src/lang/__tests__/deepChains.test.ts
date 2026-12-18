@@ -12,7 +12,7 @@ import {
 
 /** A chain of calls nests one node in the next, as deep as the chain is long. */
 const CHAIN = '.gain(1)'.repeat(5000);
-const PATCH = `const a = $sine(seq := 1)${CHAIN};\nlead: a.gain($slider('level', 1, 0, 2)).gain(seq);\n`;
+const PATCH = `const a = $sine(seq := 1)${CHAIN}.gain(seq);\nlead: a.gain($slider('level', 1, 0, 2));\n`;
 
 const parse = (source: string) => parseShoreline(source, { cache: false });
 
@@ -25,7 +25,7 @@ test('a chain of 5000 calls has no errors', () => {
 test('a chain of 5000 calls runs as it is written', () => {
     const { code } = lowerShoreline(parse(PATCH), 'runtime');
     expect(code).toBe(
-        `let seq; const a = $sine((seq = 1))${CHAIN};\nconst __sl_t0 = __sl_track(0, a.gain($slider('level', 1, 0, 2)).gain(seq));\n`,
+        `const a = __sl_in("a", () => ((() => { let seq; return $sine((seq = 1))${CHAIN}.gain(seq); })()));\nconst __sl_t0 = __sl_track(0, __sl_in("lead", () => ( a.gain($slider('level', 1, 0, 2)))));\n`,
     );
 });
 
@@ -49,7 +49,7 @@ test('names at the far end of a chain of 5000 calls resolve', () => {
             resolved.push(node.name);
         }
     });
-    expect(resolved).toEqual(['a', 'seq', 'a', 'seq']);
+    expect(resolved).toEqual(['a', 'seq', 'seq', 'a']);
 });
 
 const nest = (open: string, close: string, depth = 30_000) =>

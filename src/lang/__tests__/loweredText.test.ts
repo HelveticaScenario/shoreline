@@ -7,10 +7,10 @@ describe('the text a patch is lowered to', () => {
           "
           --- check
           const KEY = (octave?: number) => \`a\${octave}(dorian)\`
-          $setTempo(130)
+          __sl_void($setTempo(130));
 
           const __sl_t0 = __sl_track(0, $tr909.kick($\`0 0 0 <0!3 [0 0]>\`));
-          let seq; void sc; const __sl_t1 = __sl_track(1, $saw((seq = __sl_bind($\`<0 4 9 2>\`.scale(KEY(1))))).amp($perc(seq)));
+          void sc; const __sl_t1 = __sl_track(1, (() => { let seq; return $saw((seq = __sl_bind($\`<0 4 9 2>\`.scale(KEY(1))))).amp($perc(seq)); })());
           const __sl_t2 = __sl_mixer(2, $group((mix) => mix.comp({ sidechain: kick })).track({ gain: 4.7 }));
           const __sl_t3 = __sl_mixer(3, $bus((mix) => mix.plate()));
           const __sl_t4 = __sl_track(4, $sine(seq).track({ sends: [verb, 2] }));
@@ -22,14 +22,14 @@ describe('the text a patch is lowered to', () => {
           declare const lead: __SlTrackTap;
 
           --- runtime
-          const KEY = (octave?: number) => \`a\${octave}(dorian)\`
-          $setTempo(130)
+          const KEY = __sl_in("KEY", () => ((octave?: number) => \`a\${octave}(dorian)\`));
+          __sl_void("$setTempo", 54, () => ($setTempo(130)));
 
-          const __sl_t0 = __sl_track(0, $tr909.kick($\`0 0 0 <0!3 [0 0]>\`));
-          let seq; const __sl_t1 = __sl_track(1, $saw((seq = $\`<0 4 9 2>\`.scale(KEY(1)))).amp($perc(seq)));
-          const __sl_t2 = __sl_mixer(2, $group((mix) => mix.comp({ sidechain: kick })).track({ gain: 4.7 }));
-          const __sl_t3 = __sl_mixer(3, $bus((mix) => mix.plate()));
-          const __sl_t4 = __sl_track(4, $sine(seq).track({ sends: [verb, 2] }));
+          const __sl_t0 = __sl_track(0, __sl_in("kick", () => ( $tr909.kick($\`0 0 0 <0!3 [0 0]>\`))));
+          const __sl_t1 = __sl_track(1, __sl_in("bass", () => ( (() => { let seq; return $saw((seq = $\`<0 4 9 2>\`.scale(KEY(1)))).amp($perc(seq)); })())));
+          const __sl_t2 = __sl_mixer(2, __sl_in("sc", () => ( $group((mix) => mix.comp({ sidechain: kick })).track({ gain: 4.7 }))));
+          const __sl_t3 = __sl_mixer(3, __sl_in("verb", () => ( $bus((mix) => mix.plate()))));
+          const __sl_t4 = __sl_track(4, __sl_in("lead", () => ( $sine(seq).track({ sends: [verb, 2] }))));
           "
         `);
     });
@@ -57,10 +57,10 @@ describe('the text a patch is lowered to', () => {
           declare const drums: __SlTrackTap;
 
           --- runtime
-          const __sl_t0 = __sl_track(0, $saw(1));
-          const __sl_t1 = __sl_track(1, $sine(1));
-          const __sl_t2 = __sl_track(2,
-            $saw(2));
+          const __sl_t0 = __sl_track(0, __sl_in("bass", () => ( $saw(1))));
+          const __sl_t1 = __sl_track(1, __sl_in("lead", () => ( $sine(1))));
+          const __sl_t2 = __sl_track(2, __sl_in("drums", () => (
+            $saw(2))));
           "
         `);
     });
@@ -77,14 +77,14 @@ describe('the text a patch is lowered to', () => {
           --- check
           // @ts-nocheck
           // @ts-ignore
-          let q; const __sl_t0 = __sl_track(0, $sine((q = __sl_bind(1))));
+          const __sl_t0 = __sl_track(0, (() => { let q; return $sine((q = __sl_bind(1))); })());
           export {};
           declare const bass: __SlTrackTap;
 
           --- runtime
           // @ts-nocheck
           // @ts-ignore
-          let q; const __sl_t0 = __sl_track(0, $sine((q = 1)));
+          const __sl_t0 = __sl_track(0, __sl_in("bass", () => ( (() => { let q; return $sine((q = 1)); })())));
           "
         `);
     });
@@ -102,7 +102,7 @@ describe('the text a patch is lowered to', () => {
         ).toMatchInlineSnapshot(`
           "
           --- check
-          let seq; const __sl_t0 = __sl_track(0, $saw(seq = $\`c e\`).am(
+          const __sl_t0 = __sl_track(0, $saw(seq = $\`c e\`).am(
 
           // hi
           ));const __sl_t1 = __sl_track(1, $sine(seq).amp(bass));
@@ -111,10 +111,10 @@ describe('the text a patch is lowered to', () => {
           declare const lead: __SlTrackTap;
 
           --- runtime
-          let seq; const __sl_t0 = __sl_track(0, $saw(seq = $\`c e\`).am(
+          const __sl_t0 = __sl_track(0, $saw(seq = $\`c e\`).am(
 
           // hi
-          ));const __sl_t1 = __sl_track(1, $sine(seq).amp(bass));
+          ));const __sl_t1 = __sl_track(1, __sl_in("lead", () => ( $sine(seq).amp(bass))));
           "
         `);
     });

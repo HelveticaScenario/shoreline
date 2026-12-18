@@ -8,8 +8,6 @@ import {
     backtickedPattern,
     isInvalidPatternQuote,
     isSameSpan,
-    migrateSlToSl2,
-    needsSl2Migration,
     nodesAt,
 } from '@shoreline/lang';
 import { REFACTOR_TIMEOUT_MS, type CheckerContext } from './checker';
@@ -39,44 +37,16 @@ function patternQuoteFix(
         : null;
 }
 
-/** Offers a one-click migration when a legacy `.sl` patch fails `.sl2` top-level rules. */
-function legacyMigrationFix(
-    doc: OpenDocumentState,
-    diagnostic: Diagnostic,
-): CodeAction | null {
-    if (!needsSl2Migration(doc.text)) {
-        return null;
-    }
-    const migrated = migrateSlToSl2(doc.text);
-    if (migrated === doc.text) {
-        return null;
-    }
-    return diagnosticFix(
-        doc,
-        diagnostic,
-        { end: doc.text.length, start: 0, text: migrated },
-        { isPreferred: true, title: 'Migrate legacy patch to .sl2' },
-    );
-}
-
 /** The actions that fix `diagnostics`; those that need types use `checker`. */
 async function diagnosticFixes(
     doc: OpenDocumentState,
     diagnostics: readonly Diagnostic[],
     checker: CheckerContext | null,
 ): Promise<CodeAction[]> {
-    let offeredMigration = false;
     const fixes = await Promise.all(
         diagnostics.map(async (diagnostic) => {
             if (diagnostic.code === DIAGNOSTIC_CODES.PATTERN_QUOTE) {
                 return patternQuoteFix(doc, diagnostic);
-            }
-            if (
-                diagnostic.code === DIAGNOSTIC_CODES.PATCH_SYNTAX &&
-                !offeredMigration
-            ) {
-                offeredMigration = true;
-                return legacyMigrationFix(doc, diagnostic);
             }
             return spellingFix(doc, diagnostic, checker);
         }),

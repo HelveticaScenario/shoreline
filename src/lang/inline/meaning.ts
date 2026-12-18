@@ -253,7 +253,7 @@ export function keepsMeaning(
     if (!container || uses.length === 0 || names.super) {
         return false;
     }
-    if (program.dialect === 'sl2' && container === program) {
+    if (container === program) {
         const hasAutoControl = findControlCalls(program).some(
             ({ autoBinding, call }) =>
                 autoBinding !== undefined &&
@@ -263,7 +263,8 @@ export function keepsMeaning(
         if (
             hasAutoControl &&
             uses.some(
-                (use) => bindingAtOffset(program, use.start)?.node !== statement,
+                (use) =>
+                    bindingAtOffset(program, use.start)?.node !== statement,
             )
         ) {
             return false;
