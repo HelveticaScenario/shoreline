@@ -127,6 +127,10 @@ import {
     type Sl2SubprogramTranspiler,
 } from './dsl/slotExecutor';
 import { SlotRegistry } from './dsl/slotRegistry';
+import {
+    extractPreloadAssetTargets,
+    mapConcurrent,
+} from './session/assetHelpers';
 import { patchRefusal } from './dsl/patchRefusal';
 import { PatchRuns } from './dsl/patchRuns';
 import { isQueued, prepareRetry, waitsForBar } from './patchUpdateRetry';
@@ -1420,6 +1424,83 @@ function discardPreparedSessionPatch(): void {
     }
 }
 
+const ASSET_LOAD_TIMEOUT_RE =
+    /timed out after \d+(?:\.\d+)?s, .*loading (?:WAV|SVG)/;
+const MAX_DYNAMIC_ASSET_RETRIES = 8;
+
+/**
+ * Pre-decode static WAV, media-audio, and SVG asset references off the main
+ * thread via libuv's worker pool before `node:vm` runs. Prevents both the 5s
+ * VM timeout and main-thread event-loop stalls (which can drop Hyperswarm
+ * session connections during slow cold-disk decodes).
+ */
+async function preloadAssetsForSource(
+    source: string,
+    filePath?: string,
+    signal?: AbortSignal,
+): Promise<void> {
+    const targets = extractPreloadAssetTargets(source, filePath);
+    if (targets.length === 0 || signal?.aborted) {
+        return;
+    }
+    const root = activeWorkspaceRoot();
+    if (root) {
+        synth.setWavWorkspace(root);
+    }
+    await mapConcurrent(targets, 2, async (target) => {
+        if (signal?.aborted) {
+            return;
+        }
+        try {
+            if (target.kind === 'wav') {
+                await synth.preloadWav(target.path);
+            } else if (target.kind === 'drawing') {
+                await synth.preloadDrawing(target.path, true);
+            } else if (target.kind === 'mediaAudio' && root) {
+                await synth.preloadMediaAudio(target.path);
+            }
+        } catch {
+            // Best-effort preload; missing/corrupt files surface with full
+            // source locations during DSL execution.
+        }
+    });
+}
+
+function isAssetLoadTimeoutResult(sub: Sl2SubprogramResult): boolean {
+    if (sub.status === 'unavailable') {
+        return false;
+    }
+    return sub.slotErrors.some((e) => ASSET_LOAD_TIMEOUT_RE.test(e.message));
+}
+
+async function executeSl2WithAssetPreload(
+    source: string,
+    uri: string | undefined,
+    signal: AbortSignal,
+    runOnce: () => Promise<Sl2SubprogramResult>,
+): Promise<Sl2SubprogramResult> {
+    await preloadAssetsForSource(source, uri, signal);
+    if (signal.aborted) {
+        throw new Error('Cancelled');
+    }
+    for (let attempt = 0; ; attempt++) {
+        const wavCountBefore = synth.getWavCacheSnapshot().length;
+        const sub = await runOnce();
+        if (
+            attempt < MAX_DYNAMIC_ASSET_RETRIES &&
+            !signal.aborted &&
+            isAssetLoadTimeoutResult(sub) &&
+            synth.getWavCacheSnapshot().length > wavCountBefore
+        ) {
+            // Dynamic asset path finished decoding and is now cached; yield to
+            // the event loop so network keepalives drain, then continue.
+            await new Promise<void>((resolve) => setImmediate(resolve));
+            continue;
+        }
+        return sub;
+    }
+}
+
 async function prepareSessionPatch(
     bufferPath: string,
     source: string,
@@ -1443,16 +1524,18 @@ async function prepareSessionPatch(
         root && !isSessionUntitledPath(bufferPath)
             ? pathToFileURL(path.join(root, bufferPath)).href
             : undefined;
-    const sub = await executeSl2Subprograms(
-        source,
-        schemas,
-        new SlotRegistry(),
-        lspSubprogramTranspiler(uri, signal),
-        {
-            ...buildExecutionOptions(),
-            autoCommit: false,
-            validatePatch: validatePatchGraph,
-        },
+    const sub = await executeSl2WithAssetPreload(source, uri, signal, () =>
+        executeSl2Subprograms(
+            source,
+            schemas,
+            new SlotRegistry(),
+            lspSubprogramTranspiler(uri, signal),
+            {
+                ...buildExecutionOptions(),
+                autoCommit: false,
+                validatePatch: validatePatchGraph,
+            },
+        ),
     );
     if (signal.aborted || gen !== stagedSessionPrepareGen) {
         return;
@@ -1507,7 +1590,7 @@ async function prepareSessionPatch(
         return;
     }
 
-    const { errors, updateId } = synth.preparePatch(patch, stamp);
+    const { errors, updateId } = await synth.preparePatchAsync(patch, stamp);
     if (errors.length > 0) {
         throw new Error(
             errors.map((e) => e.message).join('\n') ||
@@ -1641,20 +1724,22 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
                         throw new Error('Cancelled');
                     }
                 }
-                return executeSl2Subprograms(
-                    source,
-                    schemas,
-                    registry,
-                    lspSubprogramTranspiler(uri, signal),
-                    {
-                        ...buildExecutionOptions(),
-                        autoCommit: false,
-                        editorSource,
-                        targetSlotIds: targetSlotIds
-                            ? new Set(targetSlotIds)
-                            : undefined,
-                        validatePatch: validatePatchGraph,
-                    },
+                return executeSl2WithAssetPreload(source, uri, signal, () =>
+                    executeSl2Subprograms(
+                        source,
+                        schemas,
+                        registry,
+                        lspSubprogramTranspiler(uri, signal),
+                        {
+                            ...buildExecutionOptions(),
+                            autoCommit: false,
+                            editorSource,
+                            targetSlotIds: targetSlotIds
+                                ? new Set(targetSlotIds)
+                                : undefined,
+                            validatePatch: validatePatchGraph,
+                        },
+                    ),
                 );
             },
             (sub) => commitSl2Subprogram(request, stamp, registry, sub),
@@ -3384,13 +3469,20 @@ const sessionManager = new SessionManager({
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_YJS_UPDATE, event);
     },
     prepareSessionPatch,
-    prewarmAsset: (entry) => {
-        const rooted = `/${entry.path.replace(/^\/+/, '')}`;
+    prewarmAsset: async (entry) => {
+        const rel = entry.path.replace(/^\/+/, '');
+        const rooted = `/${rel}`;
+        const root = activeWorkspaceRoot();
+        if (root) {
+            synth.setWavWorkspace(root);
+        }
         try {
             if (entry.kind === 'wav') {
-                inWavWorkspace((p) => synth.loadWav(p))(rooted);
+                await synth.preloadWav(rooted);
             } else if (entry.kind === 'drawing') {
-                inWavWorkspace((p) => synth.loadDrawing(p))(rooted);
+                await synth.preloadDrawing(rooted, true);
+            } else if (entry.kind === 'video' && root) {
+                await synth.preloadMediaAudio(rel);
             }
         } catch {
             // Best-effort pre-warm; actual DSL execution surfaces decode errors.
@@ -3406,12 +3498,11 @@ const sessionManager = new SessionManager({
         committedRegistry,
         targetSlotIds,
     ) => {
-        const cloneReg = new SlotRegistry();
-        cloneReg.commit(new Map(committedRegistry.snapshots));
         const root = activeWorkspaceRoot();
         const uri = root
             ? pathToFileURL(path.join(root, bufferPath)).href
             : undefined;
+        const signal = new AbortController().signal;
         const baseOptions = buildExecutionOptions();
         const accessedAssets = new Set<string>();
         const trackAsset = (assetPath: string) => {
@@ -3420,36 +3511,45 @@ const sessionManager = new SessionManager({
                 accessedAssets.add(clean);
             }
         };
-        const sub = await executeSl2Subprograms(
+        const sub = await executeSl2WithAssetPreload(
             source,
-            schemas,
-            cloneReg,
-            lspSubprogramTranspiler(uri, new AbortController().signal),
-            {
-                ...baseOptions,
-                autoCommit: false,
-                loadDrawing: (drawingPath, blend) => {
-                    trackAsset(drawingPath);
-                    return baseOptions.loadDrawing(drawingPath, blend);
-                },
-                loadMediaAudio: (mediaPath) => {
-                    trackAsset(mediaPath);
-                    return baseOptions.loadMediaAudio(mediaPath);
-                },
-                loadSyx: (syxPath) => {
-                    trackAsset(syxPath);
-                    return baseOptions.loadSyx(syxPath);
-                },
-                loadWav: (wavPath) => {
-                    trackAsset(wavPath);
-                    return baseOptions.loadWav(wavPath);
-                },
-                mediaExists: (relative) => {
-                    trackAsset(relative);
-                    return baseOptions.mediaExists(relative);
-                },
-                targetSlotIds,
-                validatePatch: validatePatchGraph,
+            uri,
+            signal,
+            () => {
+                const cloneReg = new SlotRegistry();
+                cloneReg.commit(new Map(committedRegistry.snapshots));
+                return executeSl2Subprograms(
+                    source,
+                    schemas,
+                    cloneReg,
+                    lspSubprogramTranspiler(uri, signal),
+                    {
+                        ...baseOptions,
+                        autoCommit: false,
+                        loadDrawing: (drawingPath, blend) => {
+                            trackAsset(drawingPath);
+                            return baseOptions.loadDrawing(drawingPath, blend);
+                        },
+                        loadMediaAudio: (mediaPath) => {
+                            trackAsset(mediaPath);
+                            return baseOptions.loadMediaAudio(mediaPath);
+                        },
+                        loadSyx: (syxPath) => {
+                            trackAsset(syxPath);
+                            return baseOptions.loadSyx(syxPath);
+                        },
+                        loadWav: (wavPath) => {
+                            trackAsset(wavPath);
+                            return baseOptions.loadWav(wavPath);
+                        },
+                        mediaExists: (relative) => {
+                            trackAsset(relative);
+                            return baseOptions.mediaExists(relative);
+                        },
+                        targetSlotIds,
+                        validatePatch: validatePatchGraph,
+                    },
+                );
             },
         );
         if (sub.status === 'unavailable') {

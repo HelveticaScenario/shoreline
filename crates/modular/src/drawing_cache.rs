@@ -28,7 +28,7 @@ pub struct DrawingLoadInfo {
     pub aspect: f64,
 }
 
-struct Entry {
+pub(crate) struct Entry {
     table: Arc<DrawingTable>,
     mtime: SystemTime,
     len: u64,
@@ -39,7 +39,87 @@ pub(crate) struct DrawingCache {
     entries: HashMap<String, Entry>,
 }
 
+/// Read and trace an SVG file without holding any cache lock (safe to call on
+/// a background worker thread).
+pub(crate) fn decode_drawing_file(
+    path: &str,
+    file: &Path,
+    need_morphs: bool,
+) -> Result<(Entry, DrawingLoadInfo)> {
+    let read_error = |e: &dyn std::fmt::Display| {
+        napi::Error::from_reason(format!("cannot read {path} ({e})"))
+    };
+    let too_large = || {
+        napi::Error::from_reason(format!(
+            "{path}: drawings are limited to {} MB",
+            MAX_DRAWING_BYTES / 1024 / 1024
+        ))
+    };
+    let opened = std::fs::File::open(file).map_err(|e| read_error(&e))?;
+    let metadata = opened.metadata().map_err(|e| read_error(&e))?;
+    let mtime = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+    let len = metadata.len();
+    if len > MAX_DRAWING_BYTES {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::with_capacity(len as usize);
+    opened
+        .take(MAX_DRAWING_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| read_error(&e))?;
+    let actual_len = bytes.len() as u64;
+    if actual_len > MAX_DRAWING_BYTES {
+        return Err(too_large());
+    }
+    let svg = String::from_utf8(bytes).map_err(|e| read_error(&e))?;
+    let table = DrawingTable::from_svg_with_morphs(&svg, need_morphs)
+        .map_err(|e| napi::Error::from_reason(format!("{path}: {e}")))?;
+    let loaded = DrawingLoadInfo {
+        path: path.to_string(),
+        mtime: mtime_to_epoch_millis(mtime),
+        aspect: f64::from(table.aspect()),
+    };
+    Ok((
+        Entry {
+            table: Arc::new(table),
+            mtime,
+            len: actual_len,
+        },
+        loaded,
+    ))
+}
+
 impl DrawingCache {
+    /// Returns cached metadata when `file` matches the cached mtime, byte
+    /// length, and morph requirement.
+    pub(crate) fn check_cached(
+        &self,
+        path: &str,
+        file: &Path,
+        need_morphs: bool,
+    ) -> Result<Option<DrawingLoadInfo>> {
+        let metadata = std::fs::metadata(file)
+            .map_err(|e| napi::Error::from_reason(format!("cannot read {path} ({e})")))?;
+        let mtime = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        let len = metadata.len();
+        if let Some(entry) = self.entries.get(path)
+            && entry.mtime == mtime
+            && entry.len == len
+            && (!need_morphs || entry.table.has_morphs())
+        {
+            return Ok(Some(DrawingLoadInfo {
+                path: path.to_string(),
+                mtime: mtime_to_epoch_millis(mtime),
+                aspect: f64::from(entry.table.aspect()),
+            }));
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn insert(&mut self, path: String, entry: Entry) {
+        self.entries.insert(path, entry);
+    }
+
     /// Traces the SVG at `file`, which `path` names, unless the cache holds it
     /// unchanged (and with morph tables built when `need_morphs` is set). A
     /// file that changed replaces its old table; an unblended entry is upgraded
@@ -50,55 +130,11 @@ impl DrawingCache {
         file: &Path,
         need_morphs: bool,
     ) -> Result<DrawingLoadInfo> {
-        let read_error = |e: &dyn std::fmt::Display| {
-            napi::Error::from_reason(format!("cannot read {path} ({e})"))
-        };
-        let too_large = || {
-            napi::Error::from_reason(format!(
-                "{path}: drawings are limited to {} MB",
-                MAX_DRAWING_BYTES / 1024 / 1024
-            ))
-        };
-        let opened = std::fs::File::open(file).map_err(|e| read_error(&e))?;
-        let metadata = opened.metadata().map_err(|e| read_error(&e))?;
-        let mtime = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-        let len = metadata.len();
-        let info = |table: &DrawingTable| DrawingLoadInfo {
-            path: path.to_string(),
-            mtime: mtime_to_epoch_millis(mtime),
-            aspect: f64::from(table.aspect()),
-        };
-        if let Some(entry) = self.entries.get(path)
-            && entry.mtime == mtime
-            && entry.len == len
-            && (!need_morphs || entry.table.has_morphs())
-        {
-            return Ok(info(&entry.table));
+        if let Some(cached) = self.check_cached(path, file, need_morphs)? {
+            return Ok(cached);
         }
-        if len > MAX_DRAWING_BYTES {
-            return Err(too_large());
-        }
-        let mut bytes = Vec::with_capacity(len as usize);
-        opened
-            .take(MAX_DRAWING_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| read_error(&e))?;
-        let actual_len = bytes.len() as u64;
-        if actual_len > MAX_DRAWING_BYTES {
-            return Err(too_large());
-        }
-        let svg = String::from_utf8(bytes).map_err(|e| read_error(&e))?;
-        let table = DrawingTable::from_svg_with_morphs(&svg, need_morphs)
-            .map_err(|e| napi::Error::from_reason(format!("{path}: {e}")))?;
-        let loaded = info(&table);
-        self.entries.insert(
-            path.to_string(),
-            Entry {
-                table: Arc::new(table),
-                mtime,
-                len: actual_len,
-            },
-        );
+        let (entry, loaded) = decode_drawing_file(path, file, need_morphs)?;
+        self.insert(path.to_string(), entry);
         Ok(loaded)
     }
 

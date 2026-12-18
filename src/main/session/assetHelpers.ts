@@ -8,6 +8,8 @@ import {
     stringLiteral,
     walkAst,
 } from '@shoreline/lang';
+import { assetKind } from '../../shared/assetFiles';
+import { BUILTIN_PREFIX } from '../../shared/builtinAssets';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type { AssetManifestEntry } from '../../shared/sessionTypes';
 
@@ -97,6 +99,62 @@ export function extractStringLiterals(
         // Fallback handled by caller when literals list is empty.
     }
     return literals;
+}
+
+export interface PreloadAssetTarget {
+    kind: 'wav' | 'drawing' | 'mediaAudio';
+    /** `/...` or `builtin/...` for wav/drawing; workspace-relative POSIX path for mediaAudio. */
+    path: string;
+}
+
+/**
+ * Extract candidate audio/drawing/video asset paths referenced by string
+ * literals in `source` so they can be decoded off the main thread before
+ * `node:vm` runs (avoiding the 5s VM timeout and main-thread network stalls).
+ */
+export function extractPreloadAssetTargets(
+    source: string,
+    filePath?: string,
+): PreloadAssetTarget[] {
+    const literals = extractStringLiterals(source, filePath);
+    const seen = new Set<string>();
+    const out: PreloadAssetTarget[] = [];
+    const add = (kind: PreloadAssetTarget['kind'], targetPath: string) => {
+        const key = `${kind}:${targetPath}`;
+        if (seen.has(key)) {
+            return;
+        }
+        seen.add(key);
+        out.push({ kind, path: targetPath });
+    };
+
+    for (const raw of literals) {
+        if (raw.includes('\\')) {
+            continue;
+        }
+        if (raw.startsWith(BUILTIN_PREFIX)) {
+            const kind = assetKind(raw);
+            if (kind === 'wav' || kind === 'drawing') {
+                add(kind, raw);
+            }
+            continue;
+        }
+        if (!raw.startsWith('/')) {
+            continue;
+        }
+        const rel = raw.slice(1);
+        const segments = rel.split('/');
+        if (segments.some((s) => s === '' || s === '.' || s === '..')) {
+            continue;
+        }
+        const kind = assetKind(raw);
+        if (kind === 'wav' || kind === 'drawing') {
+            add(kind, raw);
+        } else if (kind === 'video') {
+            add('mediaAudio', rel);
+        }
+    }
+    return out;
 }
 
 /**

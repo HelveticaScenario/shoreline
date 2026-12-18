@@ -50,8 +50,15 @@ mod wav_metadata;
 #[global_allocator]
 static GLOBAL_ALLOC: alloc_detector::AudioAllocDetector = alloc_detector::AudioAllocDetector;
 
-use napi::bindgen_prelude::{Buffer, Float32Array};
-use std::{collections::HashMap, sync::Arc};
+use napi::bindgen_prelude::{AsyncTask, Buffer, Float32Array, Task};
+use parking_lot::Mutex;
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 use modular_core::{
     PatchGraph,
@@ -482,12 +489,131 @@ impl WavCache {
             }
         })
     }
+}
 
-    /// Decode the audio track of a workspace media file, returning cached data
-    /// if mtime hasn't changed. `None` means the file has no audio track. The
-    /// entry is keyed `media:<path>`, which is also the path of the returned
-    /// info, so a `Wav` built from it resolves to this entry.
-    fn load_media_audio(&mut self, rel_path: &str) -> Result<Option<WavLoadInfo>> {
+/// Decode a media file's audio track without holding any cache lock (safe on a
+/// worker thread).
+fn decode_media_audio_file(
+    key: &str,
+    full_path: &Path,
+    mtime: SystemTime,
+) -> Result<Option<(WavCacheEntry, WavLoadInfo)>> {
+    let Some(audio) =
+        media_audio::decode_audio(full_path, Some(media_audio::MAX_MEDIA_DURATION_SECONDS))
+            .map_err(napi::Error::from_reason)?
+    else {
+        return Ok(None);
+    };
+    let frame_count = audio.channels.first().map_or(0, Vec::len);
+    let channel_count = audio.channels.len();
+    let wav_metadata = wav_metadata::WavMetadata {
+        sample_rate: audio.sample_rate,
+        frame_count: frame_count as u64,
+        bit_depth: 32,
+        pitch: None,
+        playback: None,
+        bpm: None,
+        beats: None,
+        time_signature: None,
+        bar_count: None,
+        loops: Vec::new(),
+        cue_points: Vec::new(),
+    };
+    let info = build_wav_load_info(
+        key,
+        channel_count as u32,
+        frame_count as u32,
+        &wav_metadata,
+        mtime_to_epoch_millis(mtime),
+    );
+    let entry = WavCacheEntry {
+        data: Arc::new(modular_core::types::WavData::new(
+            modular_core::types::SampleBuffer::from_samples(
+                audio.channels,
+                audio.sample_rate as f32,
+            ),
+            None,
+        )),
+        mtime,
+        metadata: wav_metadata,
+    };
+    Ok(Some((entry, info)))
+}
+
+/// Decode a WAV file and extract RIFF/BPM metadata without holding any cache
+/// lock (safe on a worker thread).
+fn decode_wav_file(
+    path: &str,
+    full_path: &Path,
+    mtime: SystemTime,
+) -> Result<(WavCacheEntry, WavLoadInfo)> {
+    let decoded = media_audio::decode_audio(full_path, None)
+        .map_err(|e| napi::Error::from_reason(format!("Failed to read WAV file: {e}")))?
+        .ok_or_else(|| {
+            napi::Error::from_reason(format!("WAV file has no audio: {}", full_path.display()))
+        })?;
+    let file_sample_rate = decoded.sample_rate as f32;
+    let channels = decoded.channels;
+    let num_channels = channels.len();
+    let frame_count = channels.first().map_or(0, Vec::len);
+
+    // Build a mono mixdown for BPM analysis (cheap — runs once, only on cache miss).
+    let mono_for_analysis: Vec<f32> = if num_channels <= 1 {
+        channels.first().cloned().unwrap_or_default()
+    } else {
+        let scale = 1.0 / num_channels as f32;
+        (0..frame_count)
+            .map(|i| channels.iter().map(|c| c[i]).sum::<f32>() * scale)
+            .collect()
+    };
+
+    // Detect wavetable frame size from vendor-specific RIFF chunks (pre-decode probe).
+    let detected_frame_size = detect_wavetable_frame_size(full_path);
+
+    let wav_data = Arc::new(modular_core::types::WavData::new(
+        modular_core::types::SampleBuffer::from_samples(channels, file_sample_rate),
+        detected_frame_size,
+    ));
+
+    // Extract RIFF metadata (re-open file for a clean read)
+    let mut riff_file = std::fs::File::open(full_path).map_err(|e| {
+        napi::Error::from_reason(format!(
+            "Failed to open WAV for metadata: {} ({})",
+            full_path.display(),
+            e
+        ))
+    })?;
+    let metadata = wav_metadata::extract(
+        &mut riff_file,
+        frame_count as u64,
+        Some(full_path),
+        Some(&mono_for_analysis),
+    )
+    .map_err(|e| {
+        napi::Error::from_reason(format!(
+            "Failed to extract WAV metadata from {}: {}",
+            full_path.display(),
+            e
+        ))
+    })?;
+
+    let info = build_wav_load_info(
+        path,
+        num_channels as u32,
+        frame_count as u32,
+        &metadata,
+        mtime_to_epoch_millis(mtime),
+    );
+    let entry = WavCacheEntry {
+        data: wav_data,
+        mtime,
+        metadata,
+    };
+    Ok((entry, info))
+}
+
+impl WavCache {
+    fn resolve_media_audio(&self, rel_path: &str) -> Result<(String, PathBuf, SystemTime, PathBuf)> {
         let relative = std::path::Path::new(rel_path);
         if relative.is_absolute()
             || relative
@@ -507,63 +633,41 @@ impl WavCache {
             ))
         })?;
         let mtime = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        Ok((key, full_path, mtime, self.workspace_path.clone()))
+    }
 
-        if let Some(entry) = self.entries.get(&key)
-            && entry.mtime == mtime
-        {
-            return Ok(Some(build_wav_load_info(
-                &key,
+    fn cached_info(&self, key: &str, mtime: SystemTime) -> Option<WavLoadInfo> {
+        let entry = self.entries.get(key)?;
+        (entry.mtime == mtime).then(|| {
+            build_wav_load_info(
+                key,
                 entry.data.channel_count() as u32,
                 entry.data.frame_count() as u32,
                 &entry.metadata,
                 mtime_to_epoch_millis(mtime),
-            )));
-        }
+            )
+        })
+    }
 
-        let Some(audio) =
-            media_audio::decode_audio(&full_path, Some(media_audio::MAX_MEDIA_DURATION_SECONDS))
-                .map_err(napi::Error::from_reason)?
-        else {
-            self.entries.remove(&key);
-            return Ok(None);
-        };
-        let frame_count = audio.channels.first().map_or(0, Vec::len);
-        let channel_count = audio.channels.len();
-        let wav_metadata = wav_metadata::WavMetadata {
-            sample_rate: audio.sample_rate,
-            frame_count: frame_count as u64,
-            bit_depth: 32,
-            pitch: None,
-            playback: None,
-            bpm: None,
-            beats: None,
-            time_signature: None,
-            bar_count: None,
-            loops: Vec::new(),
-            cue_points: Vec::new(),
-        };
-        let info = build_wav_load_info(
-            &key,
-            channel_count as u32,
-            frame_count as u32,
-            &wav_metadata,
-            mtime_to_epoch_millis(mtime),
-        );
-        self.entries.insert(
-            key,
-            WavCacheEntry {
-                data: Arc::new(modular_core::types::WavData::new(
-                    modular_core::types::SampleBuffer::from_samples(
-                        audio.channels,
-                        audio.sample_rate as f32,
-                    ),
-                    None,
-                )),
-                mtime,
-                metadata: wav_metadata,
-            },
-        );
-        Ok(Some(info))
+    /// Decode the audio track of a workspace media file, returning cached data
+    /// if mtime hasn't changed. `None` means the file has no audio track. The
+    /// entry is keyed `media:<path>`, which is also the path of the returned
+    /// info, so a `Wav` built from it resolves to this entry.
+    fn load_media_audio(&mut self, rel_path: &str) -> Result<Option<WavLoadInfo>> {
+        let (key, full_path, mtime, _) = self.resolve_media_audio(rel_path)?;
+        if let Some(info) = self.cached_info(&key, mtime) {
+            return Ok(Some(info));
+        }
+        match decode_media_audio_file(&key, &full_path, mtime)? {
+            Some((entry, info)) => {
+                self.entries.insert(key, entry);
+                Ok(Some(info))
+            }
+            None => {
+                self.entries.remove(&key);
+                Ok(None)
+            }
+        }
     }
 
     /// Load a WAV file, returning cached data if mtime hasn't changed.
@@ -571,93 +675,188 @@ impl WavCache {
     /// the cache key a `Wav` parameter uses to find the decoded audio.
     fn load(&mut self, path: &str) -> Result<WavLoadInfo> {
         let full_path = self.asset_file(path)?;
-
         let metadata = std::fs::metadata(&full_path)
             .map_err(|e| napi::Error::from_reason(format!("cannot read {path} ({e})")))?;
         let mtime = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-
-        // Cache hit — mtime matches
-        if let Some(entry) = self.entries.get(path)
-            && entry.mtime == mtime
-        {
-            return Ok(build_wav_load_info(
-                path,
-                entry.data.channel_count() as u32,
-                entry.data.frame_count() as u32,
-                &entry.metadata,
-                mtime_to_epoch_millis(mtime),
-            ));
+        if let Some(info) = self.cached_info(path, mtime) {
+            return Ok(info);
         }
+        let (entry, info) = decode_wav_file(path, &full_path, mtime)?;
+        self.entries.insert(path.to_string(), entry);
+        Ok(info)
+    }
+}
 
-        // Cache miss or stale — decode
-        let decoded = media_audio::decode_audio(&full_path, None)
-            .map_err(|e| napi::Error::from_reason(format!("Failed to read WAV file: {e}")))?
-            .ok_or_else(|| {
-                napi::Error::from_reason(format!("WAV file has no audio: {}", full_path.display()))
+pub struct PreloadWavTask {
+    wav_cache: Arc<Mutex<WavCache>>,
+    path: String,
+}
+
+impl Task for PreloadWavTask {
+    type Output = WavLoadInfo;
+    type JsValue = WavLoadInfo;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let (full_path, mtime, expected_workspace) = {
+            let cache = self.wav_cache.lock();
+            let full_path = cache.asset_file(&self.path)?;
+            let metadata = std::fs::metadata(&full_path).map_err(|e| {
+                napi::Error::from_reason(format!("cannot read {} ({e})", self.path))
             })?;
-        let file_sample_rate = decoded.sample_rate as f32;
-        let channels = decoded.channels;
-        let num_channels = channels.len();
-        let frame_count = channels.first().map_or(0, Vec::len);
-
-        // Build a mono mixdown for BPM analysis (cheap — runs once, only on cache miss).
-        let mono_for_analysis: Vec<f32> = if num_channels <= 1 {
-            channels.first().cloned().unwrap_or_default()
-        } else {
-            let scale = 1.0 / num_channels as f32;
-            (0..frame_count)
-                .map(|i| channels.iter().map(|c| c[i]).sum::<f32>() * scale)
-                .collect()
+            let mtime = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            if let Some(info) = cache.cached_info(&self.path, mtime) {
+                return Ok(info);
+            }
+            (full_path, mtime, cache.workspace_path.clone())
         };
 
-        // Detect wavetable frame size from vendor-specific RIFF chunks (pre-decode probe).
-        let detected_frame_size = detect_wavetable_frame_size(&full_path);
-
-        let wav_data = Arc::new(modular_core::types::WavData::new(
-            modular_core::types::SampleBuffer::from_samples(channels, file_sample_rate),
-            detected_frame_size,
-        ));
-
-        // Extract RIFF metadata (re-open file for a clean read)
-        let mut riff_file = std::fs::File::open(&full_path).map_err(|e| {
-            napi::Error::from_reason(format!(
-                "Failed to open WAV for metadata: {} ({})",
-                full_path.display(),
-                e
-            ))
-        })?;
-        let metadata = wav_metadata::extract(
-            &mut riff_file,
-            frame_count as u64,
-            Some(&full_path),
-            Some(&mono_for_analysis),
-        )
-        .map_err(|e| {
-            napi::Error::from_reason(format!(
-                "Failed to extract WAV metadata from {}: {}",
-                full_path.display(),
-                e
-            ))
-        })?;
-
-        let info = build_wav_load_info(
-            path,
-            num_channels as u32,
-            frame_count as u32,
-            &metadata,
-            mtime_to_epoch_millis(mtime),
-        );
-
-        self.entries.insert(
-            path.to_string(),
-            WavCacheEntry {
-                data: wav_data,
-                mtime,
-                metadata,
-            },
-        );
-
+        let (entry, info) = decode_wav_file(&self.path, &full_path, mtime)?;
+        let mut cache = self.wav_cache.lock();
+        if self.path.starts_with(BUILTIN_PREFIX) || cache.workspace_path == expected_workspace {
+            cache.entries.insert(self.path.clone(), entry);
+        }
         Ok(info)
+    }
+
+    fn resolve(&mut self, _env: napi::Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+pub struct PreloadMediaAudioTask {
+    wav_cache: Arc<Mutex<WavCache>>,
+    path: String,
+}
+
+impl Task for PreloadMediaAudioTask {
+    type Output = Option<WavLoadInfo>;
+    type JsValue = Option<WavLoadInfo>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let (key, full_path, mtime, expected_workspace) = {
+            let cache = self.wav_cache.lock();
+            let (key, full_path, mtime, workspace) = cache.resolve_media_audio(&self.path)?;
+            if let Some(info) = cache.cached_info(&key, mtime) {
+                return Ok(Some(info));
+            }
+            (key, full_path, mtime, workspace)
+        };
+
+        let decoded = decode_media_audio_file(&key, &full_path, mtime)?;
+        let mut cache = self.wav_cache.lock();
+        if cache.workspace_path == expected_workspace {
+            match decoded {
+                Some((entry, info)) => {
+                    cache.entries.insert(key, entry);
+                    return Ok(Some(info));
+                }
+                None => {
+                    cache.entries.remove(&key);
+                    return Ok(None);
+                }
+            }
+        }
+        Ok(decoded.map(|(_, info)| info))
+    }
+
+    fn resolve(&mut self, _env: napi::Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+pub struct PreloadDrawingTask {
+    wav_cache: Arc<Mutex<WavCache>>,
+    drawing_cache: Arc<Mutex<drawing_cache::DrawingCache>>,
+    path: String,
+    need_morphs: bool,
+}
+
+impl Task for PreloadDrawingTask {
+    type Output = drawing_cache::DrawingLoadInfo;
+    type JsValue = drawing_cache::DrawingLoadInfo;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let (file, expected_workspace) = {
+            let cache = self.wav_cache.lock();
+            let file = cache.asset_file(&self.path)?;
+            (file, cache.workspace_path.clone())
+        };
+        if let Some(cached) =
+            self.drawing_cache
+                .lock()
+                .check_cached(&self.path, &file, self.need_morphs)?
+        {
+            return Ok(cached);
+        }
+        let (entry, info) = drawing_cache::decode_drawing_file(&self.path, &file, self.need_morphs)?;
+        let workspace_matches = self.path.starts_with(BUILTIN_PREFIX)
+            || self.wav_cache.lock().workspace_path == expected_workspace;
+        if workspace_matches {
+            self.drawing_cache.lock().insert(self.path.clone(), entry);
+        }
+        Ok(info)
+    }
+
+    fn resolve(&mut self, _env: napi::Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+pub struct PreparePatchTask {
+    state: Arc<AudioState>,
+    staged_patch: Arc<Mutex<Option<StagedPatch>>>,
+    staged_prepare_gen: Arc<AtomicU64>,
+    expected_gen: u64,
+    submission: Option<PatchSubmission>,
+    update_id: u64,
+    sample_rate: u32,
+    midi_devices: std::collections::HashSet<String>,
+    wants_all_midi: bool,
+}
+
+impl Task for PreparePatchTask {
+    type Output = PatchUpdateResult;
+    type JsValue = PatchUpdateResult;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let Some(submission) = self.submission.take() else {
+            return Ok(PatchUpdateResult {
+                errors: vec![],
+                update_id: self.update_id as f64,
+            });
+        };
+        if self.staged_prepare_gen.load(Ordering::Acquire) != self.expected_gen {
+            return Ok(PatchUpdateResult {
+                errors: vec![],
+                update_id: self.update_id as f64,
+            });
+        }
+        match self.state.prepare_patch(submission) {
+            Ok(prepared) => {
+                let mut slot = self.staged_patch.lock();
+                if self.staged_prepare_gen.load(Ordering::Acquire) == self.expected_gen {
+                    *slot = Some(StagedPatch {
+                        update_id: self.update_id,
+                        sample_rate: self.sample_rate,
+                        prepared,
+                        midi_devices: std::mem::take(&mut self.midi_devices),
+                        wants_all_midi: self.wants_all_midi,
+                    });
+                }
+                Ok(PatchUpdateResult {
+                    errors: vec![],
+                    update_id: self.update_id as f64,
+                })
+            }
+            Err(err) => Ok(PatchUpdateResult {
+                errors: vec![err],
+                update_id: self.update_id as f64,
+            }),
+        }
+    }
+
+    fn resolve(&mut self, _env: napi::Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
     }
 }
 
@@ -820,11 +1019,12 @@ pub struct Synthesizer {
     default_poll_host: Option<(String, cpal::Host)>,
     fallback_warning: Option<String>,
     next_update_id: u64,
-    wav_cache: WavCache,
-    drawing_cache: drawing_cache::DrawingCache,
+    wav_cache: Arc<Mutex<WavCache>>,
+    drawing_cache: Arc<Mutex<drawing_cache::DrawingCache>>,
     link_enabled: bool,
     session_clock_config: Option<crate::session_clock::SessionClockConfig>,
-    staged_patch: Option<StagedPatch>,
+    staged_patch: Arc<Mutex<Option<StagedPatch>>>,
+    staged_prepare_gen: Arc<AtomicU64>,
 }
 
 #[napi]
@@ -884,11 +1084,12 @@ impl Synthesizer {
             default_poll_host: None,
             fallback_warning,
             next_update_id: 0,
-            wav_cache: WavCache::new(PathBuf::new()),
-            drawing_cache: drawing_cache::DrawingCache::default(),
+            wav_cache: Arc::new(Mutex::new(WavCache::new(PathBuf::new()))),
+            drawing_cache: Arc::new(Mutex::new(drawing_cache::DrawingCache::default())),
             link_enabled: false,
             session_clock_config: None,
-            staged_patch: None,
+            staged_patch: Arc::new(Mutex::new(None)),
+            staged_prepare_gen: Arc::new(AtomicU64::new(0)),
         })
     }
 
@@ -1100,6 +1301,11 @@ impl Synthesizer {
         (trigger, reset_clock, at_bar)
     }
 
+    pub(crate) fn clear_staged_patch(&self) {
+        self.staged_prepare_gen.fetch_add(1, Ordering::AcqRel);
+        *self.staged_patch.lock() = None;
+    }
+
     /// `stamp` comes from `begin_patch_update`: every `set_module_param` edit
     /// made after it is applied on top of `patch`'s params, except where the
     /// edited params are no longer valid for the patch.
@@ -1113,7 +1319,7 @@ impl Synthesizer {
         at_bar: Option<f64>,
     ) -> PatchUpdateResult {
         // Any direct patch update supersedes a previously staged prepare.
-        self.staged_patch = None;
+        self.clear_staged_patch();
         // Drain deferred deallocations from the audio thread
         self.state.drain_garbage();
 
@@ -1140,14 +1346,15 @@ impl Synthesizer {
         // patch swaps in.
         let transport_meta = Self::extract_transport_meta(&patch, tempo_set);
 
-        let wav_data_snapshot = self.wav_cache.snapshot();
+        let wav_data_snapshot = self.wav_cache.lock().snapshot();
+        let drawing_data_snapshot = self.drawing_cache.lock().snapshot();
         let errors = self.state.handle_set_patch(PatchSubmission {
             graph: patch,
             sample_rate: self.streams.sample_rate as f32,
             trigger,
             update_id,
             wav_data: wav_data_snapshot,
-            drawing_data: self.drawing_cache.snapshot(),
+            drawing_data: drawing_data_snapshot,
             transport_meta,
             reset_clock,
             at_bar,
@@ -1159,16 +1366,12 @@ impl Synthesizer {
         }
     }
 
-    /// Phase 1 of 2-phase session patch commit: validate, construct all modules,
-    /// settle connections/bounds, and run `prepare_resources` (e.g. FFT mipmaps,
-    /// convolution IR partitioning) on the main thread WITHOUT mutating the
-    /// running audio engine or sending any audio-thread commands.
-    ///
-    /// Call `commit_prepared_patch` with the returned `update_id` to install the
-    /// staged patch in sub-millisecond time, or `discard_prepared_patch` to drop it.
+    /// Phase 1 of 2-phase session patch commit (synchronous): validate,
+    /// construct all modules, settle connections/bounds, and run
+    /// `prepare_resources` WITHOUT mutating the running audio engine.
     #[napi]
     pub fn prepare_patch(&mut self, mut patch: PatchGraph, stamp: f64) -> PatchUpdateResult {
-        self.staged_patch = None;
+        self.clear_staged_patch();
         self.state.drain_garbage();
 
         let tempo_set = Self::strip_tempo_set(&mut patch);
@@ -1186,20 +1389,22 @@ impl Synthesizer {
             }));
         let transport_meta = Self::extract_transport_meta(&patch, tempo_set);
         let sample_rate = self.streams.sample_rate;
+        let wav_data = self.wav_cache.lock().snapshot();
+        let drawing_data = self.drawing_cache.lock().snapshot();
 
         match self.state.prepare_patch(PatchSubmission {
             graph: patch,
             sample_rate: sample_rate as f32,
             trigger: QueuedTrigger::Immediate,
             update_id,
-            wav_data: self.wav_cache.snapshot(),
-            drawing_data: self.drawing_cache.snapshot(),
+            wav_data,
+            drawing_data,
             transport_meta,
             reset_clock: false,
             at_bar: None,
         }) {
             Ok(prepared) => {
-                self.staged_patch = Some(StagedPatch {
+                *self.staged_patch.lock() = Some(StagedPatch {
                     update_id,
                     sample_rate,
                     prepared,
@@ -1218,6 +1423,61 @@ impl Synthesizer {
         }
     }
 
+    /// Phase 1 of 2-phase session patch commit (off-thread): validates,
+    /// constructs modules, and runs `prepare_resources` (FFT mipmaps,
+    /// convolution IRs) on a background worker thread so the Electron main
+    /// process event loop and network keepalives stay responsive.
+    #[napi(ts_return_type = "Promise<PatchUpdateResult>")]
+    pub fn prepare_patch_async(
+        &mut self,
+        mut patch: PatchGraph,
+        stamp: f64,
+    ) -> AsyncTask<PreparePatchTask> {
+        let expected_gen = self.staged_prepare_gen.fetch_add(1, Ordering::AcqRel) + 1;
+        *self.staged_patch.lock() = None;
+        self.state.drain_garbage();
+
+        let tempo_set = Self::strip_tempo_set(&mut patch);
+        self.state.apply_param_edits(&mut patch, stamp as u64);
+
+        self.next_update_id += 1;
+        let update_id = self.next_update_id;
+
+        let (midi_devices, wants_all_midi) =
+            midi::wanted_devices(patch.modules.iter().map(|module| {
+                (
+                    module.module_type.as_str(),
+                    module.params.get("device").and_then(|v| v.as_str()),
+                )
+            }));
+        let transport_meta = Self::extract_transport_meta(&patch, tempo_set);
+        let sample_rate = self.streams.sample_rate;
+        let wav_data = self.wav_cache.lock().snapshot();
+        let drawing_data = self.drawing_cache.lock().snapshot();
+
+        AsyncTask::new(PreparePatchTask {
+            state: Arc::clone(&self.state),
+            staged_patch: Arc::clone(&self.staged_patch),
+            staged_prepare_gen: Arc::clone(&self.staged_prepare_gen),
+            expected_gen,
+            submission: Some(PatchSubmission {
+                graph: patch,
+                sample_rate: sample_rate as f32,
+                trigger: QueuedTrigger::Immediate,
+                update_id,
+                wav_data,
+                drawing_data,
+                transport_meta,
+                reset_clock: false,
+                at_bar: None,
+            }),
+            update_id,
+            sample_rate,
+            midi_devices,
+            wants_all_midi,
+        })
+    }
+
     /// Phase 2 of 2-phase session patch commit: install the previously staged
     /// patch matching `update_id` onto the audio thread. Returns `true` if the
     /// staged patch was committed, or `false` if no matching staged patch is
@@ -1232,14 +1492,20 @@ impl Synthesizer {
         at_bar: Option<f64>,
     ) -> Result<bool> {
         let target_id = update_id as u64;
-        let matches = self
-            .staged_patch
-            .as_ref()
-            .is_some_and(|s| s.update_id == target_id && s.sample_rate == self.streams.sample_rate);
-        if !matches {
+        let staged = {
+            let mut guard = self.staged_patch.lock();
+            if guard
+                .as_ref()
+                .is_some_and(|s| s.update_id == target_id && s.sample_rate == self.streams.sample_rate)
+            {
+                guard.take()
+            } else {
+                None
+            }
+        };
+        let Some(staged) = staged else {
             return Ok(false);
-        }
-        let staged = self.staged_patch.take().unwrap();
+        };
         let (trigger, reset_clock, at_bar) =
             self.normalize_commit_timing(trigger, reset_clock, at_bar);
 
@@ -1257,22 +1523,21 @@ impl Synthesizer {
         Ok(true)
     }
 
-    /// Drop any staged patch prepared by `prepare_patch` (optionally scoped to
-    /// `update_id`) on the main thread without touching the running audio engine.
+    /// Drop any staged patch prepared by `prepare_patch` or
+    /// `prepare_patch_async` (optionally scoped to `update_id`) without
+    /// touching the running audio engine.
     #[napi]
     pub fn discard_prepared_patch(&mut self, update_id: Option<f64>) {
         match update_id {
             Some(id) => {
-                if self
-                    .staged_patch
-                    .as_ref()
-                    .is_some_and(|s| s.update_id == id as u64)
-                {
-                    self.staged_patch = None;
+                let mut guard = self.staged_patch.lock();
+                if guard.as_ref().is_some_and(|s| s.update_id == id as u64) {
+                    self.staged_prepare_gen.fetch_add(1, Ordering::AcqRel);
+                    *guard = None;
                 }
             }
             None => {
-                self.staged_patch = None;
+                self.clear_staged_patch();
             }
         }
     }
@@ -1281,7 +1546,17 @@ impl Synthesizer {
     /// sample. `path` starts with `/`, the workspace root.
     #[napi]
     pub fn load_wav(&mut self, path: String) -> Result<WavLoadInfo> {
-        self.wav_cache.load(&path)
+        self.wav_cache.lock().load(&path)
+    }
+
+    /// Decode a WAV file into the cache on a background worker thread so large
+    /// files never block the Electron main process event loop or VM timeout.
+    #[napi(ts_return_type = "Promise<WavLoadInfo>")]
+    pub fn preload_wav(&self, path: String) -> AsyncTask<PreloadWavTask> {
+        AsyncTask::new(PreloadWavTask {
+            wav_cache: Arc::clone(&self.wav_cache),
+            path,
+        })
     }
 
     /// Decode the audio track of a workspace media file into the cache. `None`
@@ -1289,7 +1564,17 @@ impl Synthesizer {
     /// parameter uses to refer to the decoded audio.
     #[napi]
     pub fn load_media_audio(&mut self, path: String) -> Result<Option<WavLoadInfo>> {
-        self.wav_cache.load_media_audio(&path)
+        self.wav_cache.lock().load_media_audio(&path)
+    }
+
+    /// Decode a workspace media file's audio track into the cache on a
+    /// background worker thread.
+    #[napi(ts_return_type = "Promise<WavLoadInfo | null>")]
+    pub fn preload_media_audio(&self, path: String) -> AsyncTask<PreloadMediaAudioTask> {
+        AsyncTask::new(PreloadMediaAudioTask {
+            wav_cache: Arc::clone(&self.wav_cache),
+            path,
+        })
     }
 
     /// Traces the SVG drawing at `path`, a workspace (`/...`) or bundled
@@ -1302,15 +1587,32 @@ impl Synthesizer {
         path: String,
         blend: Option<bool>,
     ) -> Result<drawing_cache::DrawingLoadInfo> {
-        let file = self.wav_cache.asset_file(&path)?;
-        self.drawing_cache.load(&path, &file, blend.unwrap_or(true))
+        let file = self.wav_cache.lock().asset_file(&path)?;
+        self.drawing_cache
+            .lock()
+            .load(&path, &file, blend.unwrap_or(true))
+    }
+
+    /// Trace an SVG drawing into the cache on a background worker thread.
+    #[napi(ts_return_type = "Promise<DrawingLoadInfo>")]
+    pub fn preload_drawing(
+        &self,
+        path: String,
+        blend: Option<bool>,
+    ) -> AsyncTask<PreloadDrawingTask> {
+        AsyncTask::new(PreloadDrawingTask {
+            wav_cache: Arc::clone(&self.wav_cache),
+            drawing_cache: Arc::clone(&self.drawing_cache),
+            path,
+            need_morphs: blend.unwrap_or(true),
+        })
     }
 
     /// The DX7 voices of a `.syx` file, in file order. `path` is a workspace
     /// (`/...`) or bundled (`builtin/...`) path.
     #[napi]
     pub fn load_syx(&self, path: String) -> Result<Vec<SyxVoiceInfo>> {
-        let file = self.wav_cache.asset_file(&path)?;
+        let file = self.wav_cache.lock().asset_file(&path)?;
         let bytes = std::fs::read(&file)
             .map_err(|e| napi::Error::from_reason(format!("cannot read {path} ({e})")))?;
         syx_voices(&bytes).map_err(|e| napi::Error::from_reason(format!("{path}: {e}")))
@@ -1320,23 +1622,26 @@ impl Synthesizer {
     #[napi]
     pub fn set_wav_workspace(&mut self, workspace_path: String) {
         let workspace_path = PathBuf::from(workspace_path);
-        if self.wav_cache.workspace_path != workspace_path {
-            self.drawing_cache.forget_workspace();
+        let mut wav_cache = self.wav_cache.lock();
+        if wav_cache.workspace_path != workspace_path {
+            self.drawing_cache.lock().forget_workspace();
         }
-        self.wav_cache.set_workspace_path(workspace_path);
+        wav_cache.set_workspace_path(workspace_path);
     }
 
     /// Set the folder holding the assets bundled with the app, which
     /// `builtin/...` paths name.
     #[napi]
     pub fn set_builtin_assets(&mut self, builtin_path: String) {
-        self.wav_cache.set_builtin_path(PathBuf::from(builtin_path));
+        self.wav_cache
+            .lock()
+            .set_builtin_path(PathBuf::from(builtin_path));
     }
 
     /// Get the list of currently cached WAV file paths.
     #[napi]
     pub fn get_wav_cache_snapshot(&self) -> Vec<String> {
-        self.wav_cache.entries.keys().cloned().collect()
+        self.wav_cache.lock().entries.keys().cloned().collect()
     }
 
     /// Change one module's params without a patch update, keeping its running
@@ -1409,7 +1714,7 @@ impl Synthesizer {
         trigger: Option<QueuedTrigger>,
         at_bar: Option<f64>,
     ) -> Result<bool> {
-        let wav_data = self.wav_cache.snapshot();
+        let wav_data = self.wav_cache.lock().snapshot();
         self.state
             .try_apply_slot_update(
                 &slot_id,

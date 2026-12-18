@@ -79,15 +79,18 @@ export declare class Synthesizer {
    */
   updatePatch(patch: PatchGraph, trigger: QueuedTrigger | undefined | null, resetClock: boolean | undefined | null, stamp: number, atBar?: number | undefined | null): PatchUpdateResult
   /**
-   * Phase 1 of 2-phase session patch commit: validate, construct all modules,
-   * settle connections/bounds, and run `prepare_resources` (e.g. FFT mipmaps,
-   * convolution IR partitioning) on the main thread WITHOUT mutating the
-   * running audio engine or sending any audio-thread commands.
-   *
-   * Call `commit_prepared_patch` with the returned `update_id` to install the
-   * staged patch in sub-millisecond time, or `discard_prepared_patch` to drop it.
+   * Phase 1 of 2-phase session patch commit (synchronous): validate,
+   * construct all modules, settle connections/bounds, and run
+   * `prepare_resources` WITHOUT mutating the running audio engine.
    */
   preparePatch(patch: PatchGraph, stamp: number): PatchUpdateResult
+  /**
+   * Phase 1 of 2-phase session patch commit (off-thread): validates,
+   * constructs modules, and runs `prepare_resources` (FFT mipmaps,
+   * convolution IRs) on a background worker thread so the Electron main
+   * process event loop and network keepalives stay responsive.
+   */
+  preparePatchAsync(patch: PatchGraph, stamp: number): Promise<PatchUpdateResult>
   /**
    * Phase 2 of 2-phase session patch commit: install the previously staged
    * patch matching `update_id` onto the audio thread. Returns `true` if the
@@ -97,8 +100,9 @@ export declare class Synthesizer {
    */
   commitPreparedPatch(updateId: number, trigger?: QueuedTrigger | undefined | null, resetClock?: boolean | undefined | null, atBar?: number | undefined | null): boolean
   /**
-   * Drop any staged patch prepared by `prepare_patch` (optionally scoped to
-   * `update_id`) on the main thread without touching the running audio engine.
+   * Drop any staged patch prepared by `prepare_patch` or
+   * `prepare_patch_async` (optionally scoped to `update_id`) without
+   * touching the running audio engine.
    */
   discardPreparedPatch(updateId?: number | undefined | null): void
   /**
@@ -107,11 +111,21 @@ export declare class Synthesizer {
    */
   loadWav(path: string): WavLoadInfo
   /**
+   * Decode a WAV file into the cache on a background worker thread so large
+   * files never block the Electron main process event loop or VM timeout.
+   */
+  preloadWav(path: string): Promise<WavLoadInfo>
+  /**
    * Decode the audio track of a workspace media file into the cache. `None`
    * means the file has no audio track. The returned `path` is the key a `Wav`
    * parameter uses to refer to the decoded audio.
    */
   loadMediaAudio(path: string): WavLoadInfo | null
+  /**
+   * Decode a workspace media file's audio track into the cache on a
+   * background worker thread.
+   */
+  preloadMediaAudio(path: string): Promise<WavLoadInfo | null>
   /**
    * Traces the SVG drawing at `path`, a workspace (`/...`) or bundled
    * (`builtin/...`) path, into the cache unless it is there unchanged.
@@ -119,6 +133,8 @@ export declare class Synthesizer {
    * to `true` when omitted). The returned reference names it in a patch.
    */
   loadDrawing(path: string, blend?: boolean | undefined | null): DrawingLoadInfo
+  /** Trace an SVG drawing into the cache on a background worker thread. */
+  preloadDrawing(path: string, blend?: boolean | undefined | null): Promise<DrawingLoadInfo>
   /**
    * The DX7 voices of a `.syx` file, in file order. `path` is a workspace
    * (`/...`) or bundled (`builtin/...`) path.

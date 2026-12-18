@@ -6,7 +6,10 @@ import { Duplex } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import type { StreamBlobToWriter } from '../assetBlobWriter';
-import { cleanupStaleSessionMirrors } from '../assetHelpers';
+import {
+    cleanupStaleSessionMirrors,
+    extractPreloadAssetTargets,
+} from '../assetHelpers';
 import {
     barAtHostMs,
     ClockSyncFilter,
@@ -753,5 +756,23 @@ describe('HostAssetStore & GuestAssetCache', () => {
             'wavs/kick.wav',
         );
         expect(Buffer.compare(await fsp.readFile(mirrored), wavBytes)).toBe(0);
+    });
+
+    it('extracts deduped preload targets for workspace wavs, drawings, videos, and builtins while rejecting traversal', () => {
+        const src = [
+            "a: $sampler('/wavs/long.wav', 5)",
+            "b: $sampler('/wavs/long.wav', 5)",
+            "c: $sampler('builtin/breaks/amen.wav', 5)",
+            "d: $scopeXY($svg('/drawings/logo.svg', $ramp('10hz')))",
+            "e: $v.video('/clips/film.mp4').audio",
+            "const bad = '/../escape.wav'",
+            "const note = 'c4'",
+        ].join('\n');
+        expect(extractPreloadAssetTargets(src, 'song.sl')).toEqual([
+            { kind: 'wav', path: '/wavs/long.wav' },
+            { kind: 'wav', path: 'builtin/breaks/amen.wav' },
+            { kind: 'drawing', path: '/drawings/logo.svg' },
+            { kind: 'mediaAudio', path: 'clips/film.mp4' },
+        ]);
     });
 });
