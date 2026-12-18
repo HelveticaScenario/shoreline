@@ -8,9 +8,9 @@ import type {
 import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
 import {
     clearLocalControlsDiverged,
+    flushPendingAutoClaims,
     fromSessionBufferPath,
     getSessionBridgeState,
-    isFocusOwnedSlots,
     isInMultiplayerSession,
     toSessionBufferPath,
 } from '../../session/sessionBridge';
@@ -348,6 +348,7 @@ export function usePatchRunner({
 
         const slotRun: SlotRunPayload = {
             bufferId,
+            committedSource: code,
             diff: mergedDiff,
             patch: result.appliedPatch,
             source: editorSource ?? code,
@@ -400,18 +401,17 @@ export function usePatchRunner({
         if (isInMultiplayerSession()) {
             const relPath = toSessionBufferPath(effectiveBufferId);
             if (relPath) {
+                await flushPendingAutoClaims();
                 let scope: { mode: 'claimed' } | undefined;
-                if (isFocusOwnedSlots()) {
-                    const { snapshot } = getSessionBridgeState();
-                    const claims = snapshot.claims?.[relPath];
-                    const hasClaimed =
-                        Boolean(snapshot.selfId && claims) &&
-                        Object.values(claims!).some(
-                            (c) => c.peerId === snapshot.selfId,
-                        );
-                    if (hasClaimed) {
-                        scope = { mode: 'claimed' };
-                    }
+                const { snapshot } = getSessionBridgeState();
+                const claims = snapshot.claims?.[relPath];
+                const hasClaimed =
+                    Boolean(snapshot.selfId && claims) &&
+                    Object.values(claims!).some(
+                        (c) => c.peerId === snapshot.selfId,
+                    );
+                if (hasClaimed) {
+                    scope = { mode: 'claimed' };
                 }
                 await electronAPI.session.playbackRun(
                     relPath,

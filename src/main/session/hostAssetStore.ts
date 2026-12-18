@@ -14,7 +14,7 @@ import {
 
 import type { SessionChannels } from './protocol';
 
-const MAX_CONCURRENT_ASSET_STREAMS_PER_GUEST = 4;
+const MAX_CONCURRENT_ASSET_STREAMS_PER_GUEST = 6;
 
 interface StatCacheEntry {
     mtimeMs: number;
@@ -227,6 +227,14 @@ export class HostAssetStore {
                 if (!drained) {
                     const ok = await channels.waitForDrain(ac.signal);
                     if (!ok) {
+                        if (!ac.signal.aborted && !isDisposed()) {
+                            channels.sendControl({
+                                error: 'Asset stream closed before drain',
+                                ok: false,
+                                reqId,
+                                type: 'assetEnd',
+                            });
+                        }
                         return;
                     }
                 }

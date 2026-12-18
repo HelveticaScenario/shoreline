@@ -115,8 +115,24 @@ export function setFocusOwnedSlots(enabled: boolean): void {
     notify();
 }
 
-export function isFocusOwnedSlots(): boolean {
-    return isInMultiplayerSession() && state.focusOwnedSlots;
+const pendingAutoClaims = new Set<Promise<unknown>>();
+
+export function trackPendingAutoClaim(promise: Promise<unknown>): void {
+    pendingAutoClaims.add(promise);
+    void promise.finally(() => {
+        pendingAutoClaims.delete(promise);
+    });
+}
+
+export async function flushPendingAutoClaims(timeoutMs = 500): Promise<void> {
+    if (pendingAutoClaims.size === 0) {
+        return;
+    }
+    const snapshot = [...pendingAutoClaims];
+    await Promise.race([
+        Promise.allSettled(snapshot),
+        new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+    ]);
 }
 
 // ---------------------------------------------------------------------------

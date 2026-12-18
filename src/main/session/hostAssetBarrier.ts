@@ -8,12 +8,18 @@ import type { ConnectedGuest } from './hostPeers';
 
 const PROGRESS_BROADCAST_INTERVAL_MS = 100;
 
+export interface AssetBarrierResult {
+    ready: boolean;
+    error?: string;
+}
+
 interface ActiveBarrier {
     syncId: string;
     bufferPath: string;
     assetCount: number;
     peers: Map<string, SessionPeerAssetProgress>;
-    resolve: (ready: boolean) => void;
+    guests: Map<string, ConnectedGuest>;
+    resolve: (result: AssetBarrierResult) => void;
     lastEmitMs: number;
     throttleTimer: ReturnType<typeof setTimeout> | null;
 }
@@ -44,14 +50,14 @@ export class HostAssetBarrier {
         bufferPath: string,
         assets: readonly AssetManifestEntry[],
         guests: ReadonlyMap<string, ConnectedGuest>,
-    ): Promise<boolean> {
-        // Supersede any prior in-flight start barrier cleanly.
+    ): Promise<AssetBarrierResult> {
+        // Supersede any prior in-flight start barrier cleanly and tell guests to abort old transfers.
         if (this.active) {
-            this.finishActive(false, false);
+            this.finishActive({ ready: false }, false, true);
         }
         if (assets.length === 0 || guests.size === 0) {
             this.broadcastState(null);
-            return Promise.resolve(true);
+            return Promise.resolve({ ready: true });
         }
 
         const syncId = randomUUID();
@@ -60,7 +66,9 @@ export class HostAssetBarrier {
             0,
         );
         const peers = new Map<string, SessionPeerAssetProgress>();
+        const participatingGuests = new Map<string, ConnectedGuest>();
         for (const [peerId, guest] of guests) {
+            participatingGuests.set(peerId, guest);
             peers.set(peerId, {
                 bytesDone: 0,
                 bytesTotal: bytesTotalPerPeer,
@@ -70,10 +78,11 @@ export class HostAssetBarrier {
             });
         }
 
-        return new Promise<boolean>((resolve) => {
+        return new Promise<AssetBarrierResult>((resolve) => {
             const barrier: ActiveBarrier = {
                 assetCount: assets.length,
                 bufferPath,
+                guests: participatingGuests,
                 lastEmitMs: Date.now(),
                 peers,
                 resolve,
@@ -83,7 +92,7 @@ export class HostAssetBarrier {
             this.active = barrier;
 
             const assetList = [...assets];
-            for (const guest of guests.values()) {
+            for (const guest of participatingGuests.values()) {
                 guest.channels.sendControl({
                     assets: assetList,
                     bufferPath,
@@ -116,16 +125,29 @@ export class HostAssetBarrier {
         }
         const total = Math.max(peer.bytesTotal, update.bytesTotal);
         peer.bytesTotal = total;
-        peer.bytesDone = update.done
-            ? total
-            : Math.min(total, Math.max(peer.bytesDone, update.bytesDone));
+        peer.bytesDone =
+            update.done && !update.error
+                ? total
+                : Math.min(total, Math.max(peer.bytesDone, update.bytesDone));
         peer.done = update.done;
         if (update.error) {
             peer.error = update.error;
         }
 
         if (this.allDone(barrier)) {
-            this.finishActive(true, true);
+            const failed = this.firstError(barrier);
+            if (failed) {
+                this.finishActive(
+                    {
+                        error: `Asset sync failed for ${failed.name}: ${failed.error}`,
+                        ready: false,
+                    },
+                    true,
+                    false,
+                );
+                return;
+            }
+            this.finishActive({ ready: true }, true, false);
             return;
         }
         this.scheduleEmit(barrier, update.done);
@@ -136,8 +158,19 @@ export class HostAssetBarrier {
         if (!barrier || !barrier.peers.delete(peerId)) {
             return;
         }
+        barrier.guests.delete(peerId);
         if (this.allDone(barrier)) {
-            this.finishActive(true, true);
+            const failed = this.firstError(barrier);
+            this.finishActive(
+                failed
+                    ? {
+                          error: `Asset sync failed for ${failed.name}: ${failed.error}`,
+                          ready: false,
+                      }
+                    : { ready: true },
+                true,
+                false,
+            );
             return;
         }
         this.scheduleEmit(barrier, true);
@@ -147,8 +180,19 @@ export class HostAssetBarrier {
         if (!this.active) {
             return false;
         }
-        this.finishActive(false, true);
+        this.finishActive({ ready: false }, true, true);
         return true;
+    }
+
+    private firstError(
+        barrier: ActiveBarrier,
+    ): { name: string; error: string } | null {
+        for (const peer of barrier.peers.values()) {
+            if (peer.error) {
+                return { error: peer.error, name: peer.name };
+            }
+        }
+        return null;
     }
 
     private allDone(barrier: ActiveBarrier): boolean {
@@ -160,7 +204,11 @@ export class HostAssetBarrier {
         return true;
     }
 
-    private finishActive(ready: boolean, emitCleared: boolean): void {
+    private finishActive(
+        result: AssetBarrierResult,
+        emitCleared: boolean,
+        notifyGuestsCancel: boolean,
+    ): void {
         const barrier = this.active;
         if (!barrier) {
             return;
@@ -170,10 +218,18 @@ export class HostAssetBarrier {
             clearTimeout(barrier.throttleTimer);
             barrier.throttleTimer = null;
         }
+        if (notifyGuestsCancel) {
+            for (const guest of barrier.guests.values()) {
+                guest.channels.sendControl({
+                    syncId: barrier.syncId,
+                    type: 'cancelPrepareAssets',
+                });
+            }
+        }
         if (emitCleared) {
             this.broadcastState(null);
         }
-        barrier.resolve(ready);
+        barrier.resolve(result);
     }
 
     private scheduleEmit(barrier: ActiveBarrier, immediate: boolean): void {

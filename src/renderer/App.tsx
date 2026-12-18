@@ -297,10 +297,9 @@ function App() {
         return session.join(options);
     };
     const inSession = session.snapshot.status !== 'disconnected';
+    // `FS_SELECT_WORKSPACE` leaves any active session only after the user
+    // actually chooses a new folder, so cancelling Cmd+O keeps the session alive.
     const switchWorkspace = async () => {
-        if (inSession) {
-            await session.leave();
-        }
         await fileActions.switchWorkspace();
     };
     useEffect(() => {

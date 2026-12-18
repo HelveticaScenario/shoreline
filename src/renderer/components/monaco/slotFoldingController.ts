@@ -15,6 +15,21 @@ export interface TrackSlotSummary {
     kind: PatchSlotKind;
 }
 
+export interface ScopedFoldTarget {
+    slotId: string;
+    /** 0-based start line (what Monaco's `editor.fold` / `editor.unfold` `selectionLines` expects). */
+    startLine: number;
+    /** 0-based end line (inclusive). */
+    endLine: number;
+}
+
+export interface SlotFoldingRange {
+    /** 1-based start line (what Monaco's `FoldingRangeProvider` expects). */
+    start: number;
+    /** 1-based end line (inclusive). */
+    end: number;
+}
+
 export interface SlotOwnerBadge {
     slotId: string;
     /** 1-based line number of the slot's header line. */
@@ -23,6 +38,15 @@ export interface SlotOwnerBadge {
     endColumn: number;
     ownerName: string;
     isSelf: boolean;
+}
+
+function isClaimableKind(kind: PatchSlotKind): boolean {
+    return (
+        isTrackSlotKind(kind) ||
+        kind === 'const' ||
+        kind === 'globalSetting' ||
+        kind === 'globalCall'
+    );
 }
 
 /**
@@ -40,9 +64,29 @@ export function listTrackSlots(tree: PatchDocumentTree): TrackSlotSummary[] {
 }
 
 /**
+ * Lists all top-level claimable slots (tracks, groups, buses, const bindings,
+ * and global settings/calls) in source order.
+ */
+export function listClaimableSlots(
+    tree: PatchDocumentTree,
+): TrackSlotSummary[] {
+    const out: TrackSlotSummary[] = [];
+    for (const slot of tree.slots) {
+        if (!isClaimableKind(slot.kind)) {
+            continue;
+        }
+        const label = slot.name ?? slot.id.replace(/^[a-z]+:/, '');
+        if (!label) {
+            continue;
+        }
+        out.push({ id: slot.id, kind: slot.kind, name: label });
+    }
+    return out;
+}
+
+/**
  * Returns the top-level track/group/bus slot covering UTF-16 `offset`, or
- * `null` if the cursor is outside any track slot (e.g. inside a `const` or
- * blank line).
+ * `null` if the cursor is outside any track slot.
  */
 export function findTrackSlotAtOffset(
     tree: PatchDocumentTree,
@@ -60,23 +104,66 @@ export function findTrackSlotAtOffset(
 }
 
 /**
- * Returns 1-based start line numbers of multiline track/group/bus slots that
- * should be folded to their 1-line header when Scoped View (`focusOwnedOnly`)
- * is enabled in a multiplayer session.
+ * Returns any top-level claimable slot (track, group, bus, const, setting, or
+ * global call) covering UTF-16 `offset`, or `null` if outside any claimable slot.
+ */
+export function findClaimableSlotAtOffset(
+    tree: PatchDocumentTree,
+    offset: number,
+): TrackSlotSummary | null {
+    for (const slot of tree.slots) {
+        if (!isClaimableKind(slot.kind)) {
+            continue;
+        }
+        if (offset >= slot.span.start && offset <= slot.span.end) {
+            const label = slot.name ?? slot.id.replace(/^[a-z]+:/, '');
+            return { id: slot.id, kind: slot.kind, name: label };
+        }
+    }
+    return null;
+}
+
+/**
+ * Returns 1-based folding ranges for every multiline top-level slot so Monaco
+ * can fold any track/const to its 1-line header synchronously without waiting
+ * on async LSP folding ranges or skipping 2-line closing-bracket tracks.
+ */
+export function computeSlotFoldingRanges(
+    tree: PatchDocumentTree,
+): SlotFoldingRange[] {
+    const lines = new LineIndex(tree.source);
+    const ranges: SlotFoldingRange[] = [];
+    for (const slot of tree.slots) {
+        if (!isClaimableKind(slot.kind)) {
+            continue;
+        }
+        const startLine = lines.positionAt(slot.span.start).line;
+        const endLine = lines.positionAt(slot.span.end).line;
+        if (endLine > startLine) {
+            ranges.push({ end: endLine + 1, start: startLine + 1 });
+        }
+    }
+    return ranges;
+}
+
+/**
+ * Returns 0-based fold targets for multiline track/group/bus slots that should
+ * be folded to their 1-line header when Scoped View (`focusOwnedOnly`) is
+ * enabled in a multiplayer session.
  *
  * Keeps `const`, global settings, and slots owned by `selfPeerId` expanded.
  */
-export function computeScopedFoldLines(
+export function computeScopedFoldTargets(
     tree: PatchDocumentTree,
     claims: BufferSlotClaims | undefined,
     selfPeerId: string | null,
     focusOwnedOnly: boolean,
-): number[] {
+): ScopedFoldTarget[] {
     if (!focusOwnedOnly || !selfPeerId) {
         return [];
     }
     const lines = new LineIndex(tree.source);
-    const foldLines: number[] = [];
+    const targets: ScopedFoldTarget[] = [];
     for (const slot of tree.slots) {
         if (!isTrackSlotKind(slot.kind)) {
             continue;
@@ -88,10 +175,29 @@ export function computeScopedFoldLines(
         const startLine = lines.positionAt(slot.span.start).line;
         const endLine = lines.positionAt(slot.span.end).line;
         if (endLine > startLine) {
-            foldLines.push(startLine + 1);
+            targets.push({ endLine, slotId: slot.id, startLine });
         }
     }
-    return foldLines;
+    return targets;
+}
+
+/**
+ * Returns 0-based start line numbers of multiline track/group/bus slots that
+ * should be folded to their 1-line header when Scoped View (`focusOwnedOnly`)
+ * is enabled in a multiplayer session.
+ */
+export function computeScopedFoldLines(
+    tree: PatchDocumentTree,
+    claims: BufferSlotClaims | undefined,
+    selfPeerId: string | null,
+    focusOwnedOnly: boolean,
+): number[] {
+    return computeScopedFoldTargets(
+        tree,
+        claims,
+        selfPeerId,
+        focusOwnedOnly,
+    ).map((t) => t.startLine);
 }
 
 /**

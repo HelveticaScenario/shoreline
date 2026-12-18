@@ -393,14 +393,27 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
                 guestB.getSnapshot().claims?.['main.sl']?.['track:bass']
                     ?.peerId === guestA.getSnapshot().selfId,
         );
-        // Guest B cannot steal Guest A's claimed track.
-        const stolen = await guestB.claimSlot(
+        // Auto-claim never steals another peer's claimed track.
+        const autoSteal = await guestB.claimSlot(
+            'main.sl',
+            'track:bass',
+            'auto',
+        );
+        expect(autoSteal.ok).toBe(false);
+        // Any peer may manually take over an existing claim.
+        const taken = await guestB.claimSlot(
             'main.sl',
             'track:bass',
             'explicit',
+            true,
         );
-        expect(stolen.ok).toBe(false);
-        expect(await guestA.releaseSlot('main.sl', 'track:bass')).toBe(true);
+        expect(taken.ok).toBe(true);
+        await waitFor(
+            () =>
+                host.getSnapshot().claims?.['main.sl']?.['track:bass']
+                    ?.peerId === guestB.getSnapshot().selfId,
+        );
+        expect(await guestB.releaseSlot('main.sl', 'track:bass')).toBe(true);
         await waitFor(
             () => !guestB.getSnapshot().claims?.['main.sl']?.['track:bass'],
         );

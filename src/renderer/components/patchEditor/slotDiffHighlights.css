@@ -1,9 +1,25 @@
 .shoreline-slot-diff-updated {
-    background-color: oklch(0.78 0.06 195 / 0.09);
-    border-left: 2px solid oklch(0.78 0.08 195 / 0.55);
+    background-color: oklch(0.78 0.06 195 / 0.1);
+    border-left: 2px solid oklch(0.78 0.09 195 / 0.65);
 }
 
-.shoreline-slot-diff-stale {
-    background-color: oklch(0.76 0.08 75 / 0.08);
-    border-left: 2px solid oklch(0.78 0.1 75 / 0.55);
+.shoreline-slot-status-dirty {
+    border-left: 2px solid oklch(0.76 0.09 215 / 0.55);
+}
+
+.shoreline-slot-status-broken {
+    background-color: oklch(0.68 0.14 25 / 0.09);
+    border-left: 2px solid oklch(0.72 0.16 25 / 0.8);
+}
+
+.shoreline-slot-status-transient {
+    background-color: oklch(0.78 0.1 75 / 0.07);
+    border-left: 2px dashed oklch(0.8 0.12 75 / 0.72);
+}
+
+.shoreline-slot-transient-badge {
+    color: oklch(0.82 0.1 75 / 0.78);
+    font-size: 0.85em;
+    font-style: italic;
+    pointer-events: none;
 }

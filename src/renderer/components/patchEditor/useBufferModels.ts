@@ -4,7 +4,11 @@ import type { Monaco } from '../../hooks/useCustomMonaco';
 import type { EditorViewStates } from '../../app/editorViewStates';
 import { formatPath } from '../monaco/monacoHelpers';
 import { createModelValueSync } from '../monaco/modelValueSync';
-import { isSessionApplyingRemote } from '../../session/sessionBridge';
+import {
+    isInMultiplayerSession,
+    isSessionApplyingRemote,
+    setSessionApplyingRemote,
+} from '../../session/sessionBridge';
 
 interface BufferModelsParams {
     editor: editor.IStandaloneCodeEditor | null;
@@ -30,6 +34,10 @@ function writeModelText(
     writing: { current: boolean },
 ) {
     writing.current = true;
+    const suppressYjs = isInMultiplayerSession() && !isSessionApplyingRemote();
+    if (suppressYjs) {
+        setSessionApplyingRemote(true);
+    }
     try {
         editor.executeEdits('', [
             {
@@ -40,6 +48,9 @@ function writeModelText(
         ]);
         editor.pushUndoStop();
     } finally {
+        if (suppressYjs) {
+            setSessionApplyingRemote(false);
+        }
         writing.current = false;
     }
 }

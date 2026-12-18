@@ -44,10 +44,10 @@ describe('HostAssetBarrier', () => {
             ['peer-b', b.guest],
         ]);
 
-        let resolved: boolean | undefined;
-        const wait = barrier.prepare('song.sl', ASSETS, guests).then((ok) => {
-            resolved = ok;
-            return ok;
+        let resolved: { ready: boolean; error?: string } | undefined;
+        const wait = barrier.prepare('song.sl', ASSETS, guests).then((res) => {
+            resolved = res;
+            return res;
         });
 
         expect(a.sent).toHaveLength(1);
@@ -95,12 +95,12 @@ describe('HostAssetBarrier', () => {
             syncId,
         });
 
-        expect(await wait).toBe(true);
+        expect(await wait).toEqual({ ready: true });
         expect(barrier.getState()).toBeNull();
         expect(states.at(-1)).toBeNull();
     });
 
-    it('unblocks when a slow peer disconnects and cancels cleanly on Stop', async () => {
+    it('unblocks when a slow peer disconnects, sends cancelPrepareAssets on Stop, and surfaces peer sync errors', async () => {
         const states: Array<SessionAssetSyncState | null> = [];
         const barrier = new HostAssetBarrier((state) => states.push(state));
         const a = makeGuest('peer-a', 'Alex');
@@ -108,14 +108,34 @@ describe('HostAssetBarrier', () => {
 
         const wait1 = barrier.prepare('song.sl', ASSETS, guests);
         barrier.handlePeerDisconnected('peer-a');
-        expect(await wait1).toBe(true);
+        expect(await wait1).toEqual({ ready: true });
         expect(barrier.getState()).toBeNull();
 
         const b = makeGuest('peer-b', 'Sam');
         const guests2 = new Map<string, ConnectedGuest>([['peer-b', b.guest]]);
         const wait2 = barrier.prepare('song.sl', ASSETS, guests2);
         expect(barrier.cancel()).toBe(true);
-        expect(await wait2).toBe(false);
+        expect(await wait2).toEqual({ ready: false });
+        expect(b.sent.some((m) => m.type === 'cancelPrepareAssets')).toBe(true);
         expect(barrier.getState()).toBeNull();
+
+        const c = makeGuest('peer-c', 'Kai');
+        const guests3 = new Map<string, ConnectedGuest>([['peer-c', c.guest]]);
+        const wait3 = barrier.prepare('song.sl', ASSETS, guests3);
+        const prepMsg = c.sent[0];
+        if (prepMsg.type !== 'prepareAssets') {
+            throw new Error('expected prepareAssets');
+        }
+        barrier.handlePeerProgress('peer-c', {
+            bytesDone: 500,
+            bytesTotal: 5000,
+            done: true,
+            error: 'Timed out downloading asset',
+            syncId: prepMsg.syncId,
+        });
+        expect(await wait3).toEqual({
+            error: 'Asset sync failed for Kai: Timed out downloading asset',
+            ready: false,
+        });
     });
 });

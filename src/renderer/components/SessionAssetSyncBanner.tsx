@@ -45,13 +45,15 @@ export function SessionAssetSyncBanner({
                   Math.round((sync.bytesDone / sync.bytesTotal) * 100),
               )
             : 100;
+    const errored = sync.peers.find((p) => p.error);
     const waiting = sync.peers.filter((p) => !p.done);
-    const waitingLabel =
-        waiting.length === 1
-            ? `Waiting on ${waiting[0].name}`
-            : waiting.length > 1
-              ? `Waiting on ${waiting.length} peers`
-              : 'Starting playback…';
+    const waitingLabel = errored
+        ? `${errored.name}: ${errored.error}`
+        : waiting.length === 1
+          ? `Waiting on ${waiting[0].name}`
+          : waiting.length > 1
+            ? `Waiting on ${waiting.length} peers`
+            : 'Starting playback…';
 
     const assetLabel = `${sync.assetCount} asset${sync.assetCount === 1 ? '' : 's'}`;
 

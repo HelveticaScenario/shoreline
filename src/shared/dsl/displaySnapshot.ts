@@ -5,7 +5,11 @@ import type {
     PatchSlotSpec,
 } from '@modular/core';
 import { LineIndex, type PatchDocumentTree } from '@shoreline/lang';
-import type { PatchUpdateDiff, SlotStatusEntry } from './slotTypes';
+import type {
+    PatchUpdateDiff,
+    SlotBlockReason,
+    SlotStatusEntry,
+} from './slotTypes';
 
 export type SlotChangeKind =
     'added' | 'updated' | 'stale' | 'hole' | 'unchanged';
@@ -30,6 +34,8 @@ export interface DisplaySlotSummary {
     symbolicDeps: readonly string[];
     moduleCount: number;
     errorMessage?: string;
+    reason?: SlotBlockReason;
+    blockers?: readonly string[];
 }
 
 /**
@@ -97,6 +103,9 @@ export function buildDisplayPatchSnapshot(
         const patchSlot = patchSlotById.get(slot.id);
 
         slots.push({
+            ...(status?.blockers && status.blockers.length > 0
+                ? { blockers: status.blockers }
+                : {}),
             change,
             endLine,
             endOffset: slot.span.end,
@@ -106,6 +115,7 @@ export function buildDisplayPatchSnapshot(
             kind: slot.kind,
             moduleCount: patchSlot?.moduleIds.length ?? 0,
             name: slot.name,
+            ...(status?.reason ? { reason: status.reason } : {}),
             startLine,
             startOffset: slot.span.start,
             symbolicDeps: patchSlot?.symbolicDeps ?? [

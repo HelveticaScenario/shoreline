@@ -304,8 +304,7 @@ export function useControlActions({
         if (
             phase === 'commit' &&
             activeSessionDrag &&
-            (bufferPath !== activeSessionDrag.bufferPath ||
-                (!slider && activeSessionDrag.callStart === callStart))
+            (bufferPath !== activeSessionDrag.bufferPath || !slider)
         ) {
             flushSessionSliderDrag();
             endDrag();

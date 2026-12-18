@@ -16,6 +16,7 @@ import type { editor } from 'monaco-editor';
 
 import { executeCommand, getCommand } from './commands';
 import { isSurfaceCommand, runSurfaceCommand } from './surfaceCommands';
+import { runSessionUndoRedo } from '../session/sessionBridge';
 
 let activeEditor: editor.IStandaloneCodeEditor | null = null;
 
@@ -64,6 +65,9 @@ export function dispatchCommand(
     }
     if (options?.requireEditorFocus && !ed.hasTextFocus()) {
         return false;
+    }
+    if ((id === 'undo' || id === 'redo') && runSessionUndoRedo(id)) {
+        return true;
     }
     // `trigger` routes editor actions (incl. registerAction2 commands via the
     // command service), core editor commands, and clipboard; the source

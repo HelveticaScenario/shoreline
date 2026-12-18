@@ -47,6 +47,7 @@ export interface GuestMessageContext {
         syncId: string,
         assets: readonly AssetManifestEntry[],
     ) => void;
+    onCancelPrepareAssets: (syncId: string) => void;
     onDisconnect: (reason: string) => void;
 }
 
@@ -213,6 +214,9 @@ export function handleGuestHostMessage(
             break;
         case 'prepareAssets':
             ctx.onPrepareAssets(msg.syncId, msg.assets);
+            break;
+        case 'cancelPrepareAssets':
+            ctx.onCancelPrepareAssets(msg.syncId);
             break;
         case 'assetSync':
             ctx.assetSync = msg.state;

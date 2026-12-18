@@ -205,10 +205,15 @@ export function registerHostRpcResponders(
     rpc.respond('playbackStop', () => target.requestPlaybackStop(peerId));
 
     rpc.respond('claimSlot', (params) => {
-        const { bufferPath, mode, slotId } =
+        const { bufferPath, mode, slotId, takeover } =
             RpcClaimSlotParamSchema.parse(params);
-        // Guests may never force-takeover another peer's claimed slot.
-        return target.claimSlot(bufferPath, slotId, mode, false, peerId);
+        return target.claimSlot(
+            bufferPath,
+            slotId,
+            mode,
+            takeover ?? mode === 'explicit',
+            peerId,
+        );
     });
 
     rpc.respond('releaseSlot', (params) => {

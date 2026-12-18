@@ -36,6 +36,36 @@ export function SliderControl({
 
     /** The value set since the last commit, while there is one. */
     const uncommitted = useRef<number | null>(null);
+    const windowReleaseCleanup = useRef<(() => void) | null>(null);
+
+    // A press or key that set no value commits nothing.
+    const commit = () => {
+        windowReleaseCleanup.current?.();
+        windowReleaseCleanup.current = null;
+        const value = uncommitted.current;
+        uncommitted.current = null;
+        if (value !== null) {
+            onChange(slider.callStart, value, 'commit');
+        }
+    };
+
+    const commitOnGlobalRelease = useEffectEvent(commit);
+
+    const handlePointerDown = (e: React.PointerEvent<HTMLInputElement>) => {
+        commit();
+        try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+            // Synthetic or non-capturable pointer events fall back to window listeners.
+        }
+        const onUp = () => commitOnGlobalRelease();
+        window.addEventListener('pointerup', onUp, { once: true });
+        window.addEventListener('pointercancel', onUp, { once: true });
+        windowReleaseCleanup.current = () => {
+            window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onUp);
+        };
+    };
 
     const handleInput = (e: React.ChangeEvent<HTMLInputElement>) => {
         const newValue = positionToVolts(
@@ -45,15 +75,6 @@ export function SliderControl({
         setLocalValue(newValue);
         uncommitted.current = newValue;
         onChange(slider.callStart, newValue, 'move');
-    };
-
-    // A press or key that set no value commits nothing.
-    const commit = () => {
-        const value = uncommitted.current;
-        uncommitted.current = null;
-        if (value !== null) {
-            onChange(slider.callStart, value, 'commit');
-        }
     };
 
     const commitOnUnmount = useEffectEvent(commit);
@@ -93,7 +114,7 @@ export function SliderControl({
                 value={voltsToPosition(localValue, slider)}
                 disabled={slider.incomplete}
                 onChange={handleInput}
-                onPointerDown={commit}
+                onPointerDown={handlePointerDown}
                 onPointerUp={commit}
                 onPointerCancel={commit}
                 onLostPointerCapture={commit}

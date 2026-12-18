@@ -413,11 +413,11 @@ export class HostSession implements HostRpcTarget {
         bufferPath: string,
         slotId: string,
         mode: 'auto' | 'explicit' = 'explicit',
-        takeover = false,
+        takeover = mode === 'explicit',
         senderId = this.peerRegistry.selfId,
     ): SlotClaimResult {
         const normalized = normalizeRelativePath(bufferPath);
-        const allowTakeover = takeover && senderId === this.peerRegistry.selfId;
+        const allowTakeover = mode === 'explicit' && takeover;
         const result = this.claims.claim(
             normalized,
             slotId,
@@ -471,25 +471,48 @@ export class HostSession implements HostRpcTarget {
             source = this.docs.getContent(normalized) ?? loaded.content;
         }
         this.controlQueue.clearBuffer(normalized);
-        const liveSlotIds = new Set(
-            buildPatchDocumentTree(
-                parseShoreline(source, {
-                    cache: false,
-                    recover: true,
-                }),
-            ).slots.map((s) => s.id),
+        const liveTree = buildPatchDocumentTree(
+            parseShoreline(source, {
+                cache: false,
+                recover: true,
+            }),
         );
-        if (this.claims.pruneBufferSlots(normalized, liveSlotIds)) {
+        const liveSlotIds = new Set(liveTree.slots.map((s) => s.id));
+        const hasBrokenSlots = liveTree.slots.some((s) => s.kind === 'broken');
+        if (
+            !hasBrokenSlots &&
+            this.claims.pruneBufferSlots(normalized, liveSlotIds)
+        ) {
             this.broadcastClaims();
         }
+        const claimedByOthers = this.claims.slotsClaimedByOthers(
+            normalized,
+            senderId,
+        );
+        const unclaimedSettings = liveTree.slots
+            .filter(
+                (s) =>
+                    (s.kind === 'globalSetting' || s.kind === 'globalCall') &&
+                    !claimedByOthers.has(s.id),
+            )
+            .map((s) => s.id);
+
         let targetSlotIds: string[] | undefined;
         if (scope?.mode === 'claimed') {
-            targetSlotIds = this.claims.claimedSlotsForPeer(
-                normalized,
-                senderId,
-            );
+            const mine = this.claims.claimedSlotsForPeer(normalized, senderId);
+            if (mine.length > 0) {
+                targetSlotIds = [...new Set([...mine, ...unclaimedSettings])];
+            } else {
+                targetSlotIds = [];
+            }
         } else if (scope?.mode === 'slots') {
             targetSlotIds = [...scope.slotIds];
+        } else if (this.playback.isPlaying() && claimedByOthers.size > 0) {
+            // Protect other peers' actively claimed in-progress slots when
+            // running unscoped while playback is already active.
+            targetSlotIds = [...liveSlotIds].filter(
+                (id) => !claimedByOthers.has(id),
+            );
         }
 
         // When starting from stopped with connected guests, pre-sync all
@@ -505,18 +528,20 @@ export class HostSession implements HostRpcTarget {
                 normalized,
             );
             if (needed.length > 0 && this.peerRegistry.guests.size > 0) {
-                const ready = await this.assetBarrier.prepare(
+                const syncResult = await this.assetBarrier.prepare(
                     normalized,
                     needed,
                     this.peerRegistry.guests,
                 );
-                if (!ready || this.disposed) {
-                    throw new Error('Playback start cancelled');
+                if (!syncResult.ready || this.disposed) {
+                    throw new Error(
+                        syncResult.error ?? 'Playback start cancelled',
+                    );
                 }
             }
         }
 
-        return this.playback.run(
+        const command = this.playback.run(
             normalized,
             source,
             trigger,
@@ -524,6 +549,17 @@ export class HostSession implements HostRpcTarget {
             tempoMeta,
             targetSlotIds,
         );
+        // Auto-release the sender's claims on slots that committed cleanly.
+        if (
+            this.claims.releaseSlotsForPeer(
+                normalized,
+                senderId,
+                this.playback.getLastCommittedSlotIds(),
+            )
+        ) {
+            this.broadcastClaims();
+        }
+        return command;
     }
 
     requestPlaybackStop(

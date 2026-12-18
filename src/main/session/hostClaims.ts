@@ -6,7 +6,7 @@ import type {
 } from '../../shared/sessionTypes';
 import { matchesOrUnder, remapPath } from './hostPlayback';
 
-const SLOT_ID_RE = /^(?:track|const|setting|call):[A-Za-z0-9_$#.-]{1,120}$/;
+const SLOT_ID_RE = /^(?:track|const|setting|call):[^\s]{1,120}$/;
 const MAX_CLAIMS_PER_BUFFER = 128;
 
 export function isValidClaimSlotId(slotId: string): boolean {
@@ -14,11 +14,12 @@ export function isValidClaimSlotId(slotId: string): boolean {
 }
 
 /**
- * Authoritative Host store for per-buffer `.sl2` slot ownership claims.
+ * Authoritative Host store for per-buffer slot ownership claims.
  *
  * - `mode: 'auto'` claims a slot only if currently unclaimed (never steals).
  * - `mode: 'explicit'` claims an unclaimed slot, renews the caller's own claim
- *   as explicit, or takes over when `takeover` is true (Host privilege).
+ *   as explicit, or takes over when `takeover` is true (any peer may manually
+ *   take ownership of a slot).
  * - Disconnecting peers automatically release all their claimed slots.
  */
 export class HostClaimStore {
@@ -109,6 +110,43 @@ export class HostClaimStore {
             this.claims.delete(normalizedPath);
         }
         return true;
+    }
+
+    releaseSlotsForPeer(
+        normalizedPath: string,
+        peerId: string,
+        slotIds: Iterable<string>,
+    ): boolean {
+        const bySlot = this.claims.get(normalizedPath);
+        if (!bySlot) {
+            return false;
+        }
+        let changed = false;
+        for (const slotId of slotIds) {
+            const existing = bySlot.get(slotId);
+            if (existing && existing.peerId === peerId) {
+                bySlot.delete(slotId);
+                changed = true;
+            }
+        }
+        if (bySlot.size === 0) {
+            this.claims.delete(normalizedPath);
+        }
+        return changed;
+    }
+
+    slotsClaimedByOthers(normalizedPath: string, peerId: string): Set<string> {
+        const out = new Set<string>();
+        const bySlot = this.claims.get(normalizedPath);
+        if (!bySlot) {
+            return out;
+        }
+        for (const [slotId, rec] of bySlot) {
+            if (rec.peerId !== peerId) {
+                out.add(slotId);
+            }
+        }
+        return out;
     }
 
     releaseAllForPeer(peerId: string): boolean {

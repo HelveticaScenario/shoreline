@@ -19,6 +19,14 @@ import {
     mapConcurrent,
 } from './assetHelpers';
 
+const MAX_CONCURRENT_PREPARE_DOWNLOADS = 2;
+
+interface InFlightBlob {
+    promise: Promise<string>;
+    receivedBytes: number;
+    listeners: Set<(delta: number) => void>;
+}
+
 /**
  * Guest-side SHA-256 content-addressed blob cache and virtual workspace mirror.
  *
@@ -33,8 +41,12 @@ export class GuestAssetCache {
     readonly sessionWorkspaceDir: string;
     private manifestByPath = new Map<string, AssetManifestEntry>();
     private manifestByLowerPath = new Map<string, AssetManifestEntry>();
+    private readonly pinnedPrepareEntries = new Map<
+        string,
+        AssetManifestEntry
+    >();
     private readonly mirrorShaByPath = new Map<string, string>();
-    private readonly inFlightBlobs = new Map<string, Promise<string>>();
+    private readonly inFlightBlobs = new Map<string, InFlightBlob>();
     private readonly inFlightMirrors = new Map<string, Promise<string>>();
     private readonly mirrorOpQueues = new Map<string, Promise<unknown>>();
     private evictInFlight: Promise<void> | null = null;
@@ -80,6 +92,12 @@ export class GuestAssetCache {
                 nextLower.set(clean.toLowerCase(), { ...entry, path: clean });
             } catch {
                 // Skip unsafe paths.
+            }
+        }
+        for (const [clean, pinned] of this.pinnedPrepareEntries) {
+            if (!next.has(clean)) {
+                next.set(clean, pinned);
+                nextLower.set(clean.toLowerCase(), pinned);
             }
         }
         // Unlink mirrored files that were deleted, renamed, or replaced with a new SHA-256
@@ -177,6 +195,7 @@ export class GuestAssetCache {
     async ensureAsset(
         entry: AssetManifestEntry,
         streamBlob: StreamBlobToWriter,
+        onChunkBytes?: (delta: number) => void,
     ): Promise<string> {
         const normalized = normalizeSessionRelPath(entry.path);
         const mirrorPath = path.join(this.sessionWorkspaceDir, normalized);
@@ -192,6 +211,18 @@ export class GuestAssetCache {
         const mirrorKey = `${mirrorPath}\0${targetSha}`;
         const existingMirror = this.inFlightMirrors.get(mirrorKey);
         if (existingMirror) {
+            if (onChunkBytes) {
+                const inflight = this.inFlightBlobs.get(targetSha);
+                if (inflight) {
+                    if (inflight.receivedBytes > 0) {
+                        onChunkBytes(inflight.receivedBytes);
+                    }
+                    inflight.listeners.add(onChunkBytes);
+                    void existingMirror.finally(() => {
+                        inflight.listeners.delete(onChunkBytes);
+                    });
+                }
+            }
             return existingMirror;
         }
 
@@ -200,6 +231,7 @@ export class GuestAssetCache {
                 entry,
                 targetSha,
                 streamBlob,
+                onChunkBytes,
             );
             return this.materializeMirror(
                 normalized,
@@ -219,6 +251,7 @@ export class GuestAssetCache {
         entry: AssetManifestEntry,
         targetSha: string,
         streamBlob: StreamBlobToWriter,
+        onChunkBytes?: (delta: number) => void,
     ): Promise<string> {
         if (this.hasBlob(targetSha)) {
             const blobFile = this.blobPath(targetSha);
@@ -226,13 +259,38 @@ export class GuestAssetCache {
             await fsp.utimes(blobFile, now, now).catch(() => {});
             return blobFile;
         }
-        let pending = this.inFlightBlobs.get(targetSha);
-        if (!pending) {
+        let inflight = this.inFlightBlobs.get(targetSha);
+        if (!inflight) {
             const maxBytes = Math.min(MAX_ASSET_BYTES, Math.max(entry.size, 0));
-            pending = (async () => {
+            const listeners = new Set<(delta: number) => void>();
+            const record: InFlightBlob = {
+                listeners,
+                promise: Promise.resolve(''),
+                receivedBytes: 0,
+            };
+            record.promise = (async () => {
                 const writer = await this.createBlobWriter(targetSha, maxBytes);
+                const origWriteChunk = writer.writeChunk;
+                const wrappedWriter: AssetBlobWriter = {
+                    abort: () => writer.abort(),
+                    expectedSha256: writer.expectedSha256,
+                    finish: () => writer.finish(),
+                    maxBytes: writer.maxBytes,
+                    get receivedBytes() {
+                        return writer.receivedBytes;
+                    },
+                    writeChunk: async (offset, data) => {
+                        await origWriteChunk(offset, data);
+                        if (data.byteLength > 0) {
+                            record.receivedBytes += data.byteLength;
+                            for (const cb of record.listeners) {
+                                cb(data.byteLength);
+                            }
+                        }
+                    },
+                };
                 try {
-                    await streamBlob(writer);
+                    await streamBlob(wrappedWriter);
                     const dest = await writer.finish();
                     void this.evictBlobsIfNeeded();
                     return dest;
@@ -243,9 +301,21 @@ export class GuestAssetCache {
             })().finally(() => {
                 this.inFlightBlobs.delete(targetSha);
             });
-            this.inFlightBlobs.set(targetSha, pending);
+            this.inFlightBlobs.set(targetSha, record);
+            inflight = record;
         }
-        return pending;
+        if (onChunkBytes) {
+            if (inflight.receivedBytes > 0) {
+                onChunkBytes(inflight.receivedBytes);
+            }
+            inflight.listeners.add(onChunkBytes);
+            try {
+                return await inflight.promise;
+            } finally {
+                inflight.listeners.delete(onChunkBytes);
+            }
+        }
+        return inflight.promise;
     }
 
     private materializeMirror(
@@ -331,10 +401,25 @@ export class GuestAssetCache {
         streamBlob: (
             writer: AssetBlobWriter,
             onChunkBytes: (bytes: number) => void,
+            signal?: AbortSignal,
         ) => Promise<void>,
         onProgress?: (bytesDone: number, bytesTotal: number) => void,
+        signal?: AbortSignal,
     ): Promise<{ bytesDone: number; bytesTotal: number; error?: string }> {
         this.mergeManifestEntries(entries);
+        const pinnedKeys: string[] = [];
+        for (const entry of entries) {
+            try {
+                const clean = normalizeSessionRelPath(entry.path);
+                this.pinnedPrepareEntries.set(clean, {
+                    ...entry,
+                    path: clean,
+                });
+                pinnedKeys.push(clean);
+            } catch {
+                // Ignore unsafe paths.
+            }
+        }
         const bytesTotal = entries.reduce(
             (sum, entry) => sum + Math.max(0, entry.size),
             0,
@@ -347,13 +432,18 @@ export class GuestAssetCache {
         };
         report();
 
-        await mapConcurrent(entries, MAX_CONCURRENT_IO, async (entry) => {
-            const targetSha = entry.sha256.toLowerCase();
-            const entrySize = Math.max(0, entry.size);
-            let credited = 0;
-            try {
-                await this.ensureAsset(entry, (writer) =>
-                    streamBlob(writer, (delta) => {
+        try {
+            await mapConcurrent(
+                entries,
+                MAX_CONCURRENT_PREPARE_DOWNLOADS,
+                async (entry) => {
+                    if (signal?.aborted) {
+                        return;
+                    }
+                    const targetSha = entry.sha256.toLowerCase();
+                    const entrySize = Math.max(0, entry.size);
+                    let credited = 0;
+                    const onDelta = (delta: number) => {
                         const nextCredited = Math.min(
                             entrySize,
                             credited + delta,
@@ -361,24 +451,40 @@ export class GuestAssetCache {
                         bytesDone += nextCredited - credited;
                         credited = nextCredited;
                         report();
-                    }),
-                );
-                if (credited < entrySize) {
-                    bytesDone += entrySize - credited;
-                    credited = entrySize;
-                    report();
-                }
-            } catch (err) {
-                if (!firstError) {
-                    firstError =
-                        err instanceof Error ? err.message : String(err);
-                }
-                console.warn(
-                    `[session] failed to pre-sync asset "${entry.path}" (${targetSha}):`,
-                    err,
-                );
+                    };
+                    try {
+                        await this.ensureAsset(
+                            entry,
+                            (writer) => streamBlob(writer, () => {}, signal),
+                            onDelta,
+                        );
+                        if (credited < entrySize) {
+                            bytesDone += entrySize - credited;
+                            credited = entrySize;
+                            report();
+                        }
+                    } catch (err) {
+                        if (signal?.aborted) {
+                            return;
+                        }
+                        if (!firstError) {
+                            firstError =
+                                err instanceof Error
+                                    ? err.message
+                                    : String(err);
+                        }
+                        console.warn(
+                            `[session] failed to pre-sync asset "${entry.path}" (${targetSha}):`,
+                            err,
+                        );
+                    }
+                },
+            );
+        } finally {
+            for (const key of pinnedKeys) {
+                this.pinnedPrepareEntries.delete(key);
             }
-        });
+        }
 
         return {
             bytesDone: Math.min(bytesDone, bytesTotal),

@@ -3,7 +3,7 @@ import type { AssetBlobWriter } from './assetBlobWriter';
 import type { AssetChunkMessage, SessionChannels } from './protocol';
 
 const RPC_TIMEOUT_MS = 15_000;
-const ASSET_INACTIVITY_TIMEOUT_MS = 20_000;
+const ASSET_INACTIVITY_TIMEOUT_MS = 45_000;
 
 interface PendingAssetDownload {
     writer: AssetBlobWriter;
@@ -56,18 +56,40 @@ export class GuestTransport {
     streamAssetFromHost(
         writer: AssetBlobWriter,
         onChunkBytes?: (bytes: number) => void,
+        signal?: AbortSignal,
     ): Promise<void> {
         const channels = this.getChannels();
         if (!channels) {
             return Promise.reject(new Error('Not connected to session host'));
         }
+        if (signal?.aborted) {
+            return Promise.reject(new Error('Asset sync cancelled'));
+        }
         const reqId = randomUUID();
         return new Promise<void>((resolve, reject) => {
+            const cleanupSignal = () => {
+                signal?.removeEventListener('abort', onAbort);
+            };
+            const onAbort = () => {
+                const active = this.pendingAssets.get(reqId);
+                if (!active) {
+                    return;
+                }
+                active.failed = true;
+                this.pendingAssets.delete(reqId);
+                clearTimeout(active.timer);
+                this.getChannels()?.sendControl({
+                    reqId,
+                    type: 'assetCancel',
+                });
+                reject(new Error('Asset sync cancelled'));
+            };
             const onTimeout = () => {
                 const active = this.pendingAssets.get(reqId);
                 if (!active) {
                     return;
                 }
+                cleanupSignal();
                 active.failed = true;
                 this.pendingAssets.delete(reqId);
                 this.getChannels()?.sendControl({
@@ -84,7 +106,10 @@ export class GuestTransport {
                 failed: false,
                 onChunkBytes,
                 receivedWireBytes: 0,
-                reject,
+                reject: (err) => {
+                    cleanupSignal();
+                    reject(err);
+                },
                 resetTimer: () => {
                     clearTimeout(dl.timer);
                     dl.timer = setTimeout(
@@ -92,11 +117,15 @@ export class GuestTransport {
                         ASSET_INACTIVITY_TIMEOUT_MS,
                     );
                 },
-                resolve,
+                resolve: () => {
+                    cleanupSignal();
+                    resolve();
+                },
                 timer: setTimeout(onTimeout, ASSET_INACTIVITY_TIMEOUT_MS),
                 writeQueue: Promise.resolve(),
                 writer,
             };
+            signal?.addEventListener('abort', onAbort, { once: true });
             this.pendingAssets.set(reqId, dl);
             channels.sendControl({
                 reqId,

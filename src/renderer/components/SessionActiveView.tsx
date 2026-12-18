@@ -9,7 +9,7 @@ import {
     toSessionBufferPath,
 } from '../session/sessionBridge';
 import type { SessionSnapshot } from '../../shared/sessionTypes';
-import { listTrackSlots } from './monaco/slotFoldingController';
+import { listClaimableSlots } from './monaco/slotFoldingController';
 import './SessionActiveView.css';
 
 interface SessionActiveViewProps {
@@ -66,7 +66,7 @@ export function SessionActiveView({
                 recover: true,
             }),
         );
-        return listTrackSlots(tree);
+        return listClaimableSlots(tree);
     }, [activeRelPath, activeCode]);
 
     const peerById = useMemo(
@@ -252,7 +252,7 @@ export function SessionActiveView({
             {activeRelPath && trackSlots.length > 0 && (
                 <div className="session-section">
                     <div className="session-section-header">
-                        <span>Tracks</span>
+                        <span>Tracks &amp; Bindings</span>
                         {ownedTrackIds.length > 0 && (
                             <button
                                 type="button"
@@ -278,10 +278,7 @@ export function SessionActiveView({
                             const isSelf =
                                 claim !== undefined &&
                                 claim.peerId === snapshot.selfId;
-                            const canTake =
-                                !isSelf &&
-                                owner !== undefined &&
-                                snapshot.role === 'host';
+                            const canTake = !isSelf && owner !== undefined;
                             return (
                                 <li key={slot.id} className="session-track-row">
                                     <span

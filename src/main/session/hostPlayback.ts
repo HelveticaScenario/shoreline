@@ -109,6 +109,12 @@ export class HostPlaybackController {
         }
     }
 
+    private lastCommittedSlotIds: string[] = [];
+
+    getLastCommittedSlotIds(): readonly string[] {
+        return this.lastCommittedSlotIds;
+    }
+
     run(
         normalizedPath: string,
         source: string,
@@ -227,6 +233,11 @@ export class HostPlaybackController {
             trigger,
             ...(updatedSlots.length > 0 ? { updatedSlots } : {}),
         };
+        this.lastCommittedSlotIds = [
+            ...plan.diff.addedSlots,
+            ...plan.diff.updatedSlots,
+            ...plan.diff.unchangedSlots,
+        ];
         this.lastPlayback = command;
         this.bridge.onClockConfig(toLocalClockConfig(this.clock, 0));
         this.broadcastPlayback(command);
@@ -236,6 +247,7 @@ export class HostPlaybackController {
 
     stop(senderId: string): SessionPlaybackCommand {
         this.committedRegistries.clear();
+        this.lastCommittedSlotIds = [];
         const now = Date.now();
         this.clock = {
             ...this.clock,

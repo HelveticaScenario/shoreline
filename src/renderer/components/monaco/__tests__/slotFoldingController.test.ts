@@ -55,14 +55,14 @@ describe('slotFoldingController', () => {
             [],
         );
 
-        // Peer A focused -> folds `lead:` (line 5, multiline, owned by peer-b), keeps `bass:` (owned) and `hat:` (single line)
+        // Peer A focused -> folds `lead:` (0-based line 4, multiline, owned by peer-b), keeps `bass:` (owned) and `hat:` (single line)
         expect(computeScopedFoldLines(tree, claims, 'peer-a', true)).toEqual([
-            5,
+            4,
         ]);
 
-        // Peer B focused -> folds `bass:` (line 2, multiline, owned by peer-a)
+        // Peer B focused -> folds `bass:` (0-based line 1, multiline, owned by peer-a)
         expect(computeScopedFoldLines(tree, claims, 'peer-b', true)).toEqual([
-            2,
+            1,
         ]);
     });
 

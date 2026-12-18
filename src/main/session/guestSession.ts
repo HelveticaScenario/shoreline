@@ -181,10 +181,26 @@ export class GuestSession implements GuestMessageContext {
         );
     };
 
+    private activePrepare: { syncId: string; ac: AbortController } | null =
+        null;
+
+    onCancelPrepareAssets = (syncId: string): void => {
+        if (this.activePrepare && this.activePrepare.syncId === syncId) {
+            this.activePrepare.ac.abort();
+            this.activePrepare = null;
+        }
+    };
+
     onPrepareAssets = (
         syncId: string,
         assets: readonly AssetManifestEntry[],
     ): void => {
+        if (this.activePrepare) {
+            this.activePrepare.ac.abort();
+        }
+        const ac = new AbortController();
+        this.activePrepare = { ac, syncId };
+
         let lastSentMs = 0;
         const sendProgress = (
             bytesDone: number,
@@ -192,7 +208,7 @@ export class GuestSession implements GuestMessageContext {
             done: boolean,
             error?: string,
         ) => {
-            if (this.disposed) {
+            if (this.disposed || ac.signal.aborted) {
                 return;
             }
             const now = Date.now();
@@ -213,13 +229,21 @@ export class GuestSession implements GuestMessageContext {
         void this.assetCache
             .ensureAssetsWithProgress(
                 assets,
-                (writer, onChunkBytes) =>
-                    this.transport.streamAssetFromHost(writer, onChunkBytes),
+                (writer, onChunkBytes, signal) =>
+                    this.transport.streamAssetFromHost(
+                        writer,
+                        onChunkBytes,
+                        signal,
+                    ),
                 (bytesDone, bytesTotal) => {
                     sendProgress(bytesDone, bytesTotal, false);
                 },
+                ac.signal,
             )
             .then((result) => {
+                if (this.activePrepare?.ac === ac) {
+                    this.activePrepare = null;
+                }
                 sendProgress(
                     result.bytesDone,
                     result.bytesTotal,
@@ -228,6 +252,9 @@ export class GuestSession implements GuestMessageContext {
                 );
             })
             .catch((err) => {
+                if (this.activePrepare?.ac === ac) {
+                    this.activePrepare = null;
+                }
                 const msg = err instanceof Error ? err.message : String(err);
                 const total = assets.reduce(
                     (sum, a) => sum + Math.max(0, a.size),
@@ -257,6 +284,10 @@ export class GuestSession implements GuestMessageContext {
     }
 
     private async runDispose(): Promise<void> {
+        if (this.activePrepare) {
+            this.activePrepare.ac.abort();
+            this.activePrepare = null;
+        }
         this.clockSync.dispose();
         this.transport.dispose(this.connection.channels);
         this.files.clearPendingOpens();
@@ -382,11 +413,13 @@ export class GuestSession implements GuestMessageContext {
         bufferPath: string,
         slotId: string,
         mode: 'auto' | 'explicit' = 'explicit',
+        takeover = mode === 'explicit',
     ): Promise<SlotClaimResult> {
         return this.transport.sendRpc('claimSlot', {
             bufferPath: normalizeRelativePath(bufferPath),
             mode,
             slotId,
+            takeover,
         }) as Promise<SlotClaimResult>;
     }
 

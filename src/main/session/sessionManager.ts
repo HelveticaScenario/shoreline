@@ -359,14 +359,14 @@ export class SessionManager {
         bufferPath: string,
         slotId: string,
         mode: 'auto' | 'explicit' = 'explicit',
-        takeover = false,
+        takeover = mode === 'explicit',
     ): Promise<SlotClaimResult> {
         return Promise.resolve().then(() => {
             const active = this.requireActive();
             if (active instanceof HostSession) {
                 return active.claimSlot(bufferPath, slotId, mode, takeover);
             }
-            return active.claimSlot(bufferPath, slotId, mode);
+            return active.claimSlot(bufferPath, slotId, mode, takeover);
         });
     }
 
