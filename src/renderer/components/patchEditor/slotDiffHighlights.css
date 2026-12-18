@@ -6,6 +6,10 @@
     border-radius: var(--radius-sm);
 }
 
+.shoreline-dirty-span--empty-line {
+    min-width: 1ch;
+}
+
 .shoreline-dirty-span--self {
     background-color: color-mix(
         in srgb,

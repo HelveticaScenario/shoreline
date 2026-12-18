@@ -247,9 +247,12 @@ export function useSlotDiffHighlights({
             }
 
             for (const seg of segments) {
+                const className = seg.isEmptyLine
+                    ? `shoreline-dirty-span shoreline-dirty-span--${seg.group} shoreline-dirty-span--empty-line`
+                    : `shoreline-dirty-span shoreline-dirty-span--${seg.group}`;
                 next.push({
                     options: {
-                        className: `shoreline-dirty-span shoreline-dirty-span--${seg.group}`,
+                        className,
                         hoverMessage: { value: seg.message },
                         overviewRuler: {
                             color: overviewColorFor(seg.group),
