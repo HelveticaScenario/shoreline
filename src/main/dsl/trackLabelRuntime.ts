@@ -11,7 +11,6 @@ import {
     SL_MIXER_FN,
     SL_SLOT_FN,
     SL_TRACK_FN,
-    SL_VOID_FN,
     unwrittenMixerMessage,
     type PatchPositions,
     type PatchSlotKind,
@@ -126,19 +125,6 @@ export function installTracks(
         enumerable: false,
         value: <T>(name: string, fn: () => T): T =>
             builder.withBinding(name, fn),
-        writable: false,
-    });
-    Object.defineProperty(sandbox, SL_VOID_FN, {
-        configurable: false,
-        enumerable: false,
-        value: <T>(name: string, callStart: number, fn: () => T): void => {
-            const result = builder.withBinding(name, fn);
-            if (result !== undefined) {
-                throw new Error(
-                    `Top-level call to ${name} must return void; assign it to a track or const${lineSuffix(positions.at(callStart))}`,
-                );
-            }
-        },
         writable: false,
     });
     Object.defineProperty(sandbox, SL_SLOT_FN, {

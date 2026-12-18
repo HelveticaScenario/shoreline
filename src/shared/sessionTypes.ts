@@ -86,7 +86,7 @@ export interface SessionAssetSyncState {
     peers: SessionPeerAssetProgress[];
 }
 
-/** Ownership claim on a top-level `.sl2` slot (typically a track/group/bus) inside a session buffer. */
+/** Ownership claim on a top-level patch slot (typically a track/group/bus) inside a session buffer. */
 export interface SlotClaimRecord {
     slotId: string;
     peerId: string;
@@ -343,7 +343,7 @@ export interface SessionSnapshot {
     openEditorsRev?: number;
     /** Host's currently active editor buffer path (used to focus the same tab when joining). */
     hostActiveEditor?: string | null;
-    /** Live per-buffer `.sl2` slot ownership claims across connected peers. */
+    /** Live per-buffer slot ownership claims across connected peers. */
     claims?: SessionSlotClaims;
     /** Active pre-start asset sync progress while delaying playback from stopped. */
     assetSync?: SessionAssetSyncState | null;

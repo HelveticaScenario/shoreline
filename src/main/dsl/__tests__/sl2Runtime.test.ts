@@ -43,8 +43,12 @@ describe('.sl2 runtime module IDs and void global calls', () => {
         expect(ids).toContain('$setEndOfChainCb/$reverb-1');
     });
 
-    it('rejects top-level Shoreline `$` calls that return a non-void value while allowing standard JS statements', () => {
-        expect(() => runSl2('$saw("c2")')).toThrow(/must return void/);
+    it('allows bare top-level `$` calls and standard JS statements', () => {
+        const bare = runSl2('$saw("c2").scope()');
+        expect(bare.patch.modules.some((m) => m.moduleType === '$saw')).toBe(
+            true,
+        );
+        expect(bare.patch.scopes.length).toBe(1);
         expect(() =>
             runSl2(
                 'const cfg = { cutoff: 800 }\nObject.assign(cfg, { cutoff: 1200 })\nbass: $saw("c2").lpf(cfg.cutoff)',
@@ -395,9 +399,8 @@ describe('.sl2 automatic binding cGroups', () => {
         );
     });
 
-    it('reports line number on non-void top-level global calls', () => {
-        expect(() => runSl2('$setTempo(120)\n$saw("c2")')).toThrow(
-            /must return void.*\(line 2\)/,
-        );
+    it('allows non-void top-level global calls alongside settings', () => {
+        const res = runSl2('$setTempo(120)\n$saw("c2")');
+        expect(res.patch.modules.map((m) => m.id)).toContain('$saw/$saw-1');
     });
 });

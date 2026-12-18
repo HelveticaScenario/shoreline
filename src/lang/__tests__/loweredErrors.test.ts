@@ -6,14 +6,6 @@ import { run } from './loweringRunner';
 describe('an error in a lowered patch is at its place in the patch', () => {
     const helpers = {
         __sl_in: (_name: string, fn: () => unknown) => fn(),
-        __sl_void: (_name: string, _callStart: number, fn: () => unknown) => {
-            const result = fn();
-            if (result !== undefined) {
-                throw new Error(
-                    `Top-level call to ${_name} must return void; assign it to a track or const`,
-                );
-            }
-        },
         boom: () => {
             throw new Error('kaboom');
         },

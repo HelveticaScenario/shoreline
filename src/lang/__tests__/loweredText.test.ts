@@ -7,7 +7,7 @@ describe('the text a patch is lowered to', () => {
           "
           --- check
           const KEY = (octave?: number) => \`a\${octave}(dorian)\`
-          __sl_void($setTempo(130));
+          $setTempo(130)
 
           const __sl_t0 = __sl_track(0, $tr909.kick($\`0 0 0 <0!3 [0 0]>\`));
           void sc; const __sl_t1 = __sl_track(1, (() => { let seq; return $saw((seq = __sl_bind($\`<0 4 9 2>\`.scale(KEY(1))))).amp($perc(seq)); })());
@@ -23,7 +23,7 @@ describe('the text a patch is lowered to', () => {
 
           --- runtime
           const KEY = __sl_in("KEY", () => ((octave?: number) => \`a\${octave}(dorian)\`));
-          __sl_void("$setTempo", 54, () => ($setTempo(130)));
+          __sl_in("$setTempo", () => ($setTempo(130)));
 
           const __sl_t0 = __sl_track(0, __sl_in("kick", () => ( $tr909.kick($\`0 0 0 <0!3 [0 0]>\`))));
           const __sl_t1 = __sl_track(1, __sl_in("bass", () => ( (() => { let seq; return $saw((seq = $\`<0 4 9 2>\`.scale(KEY(1)))).amp($perc(seq)); })())));

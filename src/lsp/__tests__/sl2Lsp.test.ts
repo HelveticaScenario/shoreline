@@ -57,8 +57,8 @@ describe('.sl2 in shoreline-lsp', () => {
         expect(diags).toEqual([]);
     });
 
-    it('reports type errors on non-void top-level global calls, explicit id, and leaked := while allowing $cycle, .cycle(), top-level let, and destructuring', async () => {
-        const uri = 'file:///workspace/errors.sl2.mts';
+    it('reports type errors on explicit id and leaked := while allowing bare top-level $ calls, $cycle, .cycle(), top-level let, and destructuring', async () => {
+        const uri = 'file:///workspace/errors.sl.mts';
         const text = [
             '$saw("c2")',
             'let x = 42',
@@ -76,16 +76,8 @@ describe('.sl2 in shoreline-lsp', () => {
             typeof d.message === 'string' ? d.message : d.message.value,
         );
         expect(JSON.stringify(diags)).not.toMatch(/__sl_/);
-        // Non-void global call at line 0 reports reworded void-return diagnostic
-        expect(
-            diags.some(
-                (d) =>
-                    d.range.start.line === 0 &&
-                    typeof d.message === 'string' &&
-                    d.message.includes("instead of 'void'"),
-            ),
-        ).toBe(true);
-        // let and destructuring const at top level are valid and do not report SL1004
+        // Bare top-level $ call, let, destructuring, $cycle, and .cycle() are all valid
+        expect(diags.filter((d) => d.range.start.line === 0)).toEqual([]);
         expect(
             diags.some((d) => d.range.start.line === 1 && d.code === 'SL1004'),
         ).toBe(false);
@@ -97,18 +89,6 @@ describe('.sl2 in shoreline-lsp', () => {
         expect(diags.filter((d) => d.range.start.line === 4)).toEqual([]);
         expect(messages.some((m) => m.includes("'id'"))).toBe(true);
         expect(messages.some((m) => m.includes("'seq'"))).toBe(true);
-
-        // Parenthesized top-level non-void call also gets the reworded diagnostic
-        const parenUri = 'file:///workspace/paren-void.sl2.mts';
-        client.open(parenUri, '($saw("c2"))\n');
-        const parenDiags = await client.diagnostics(parenUri);
-        expect(
-            parenDiags.some(
-                (d) =>
-                    typeof d.message === 'string' &&
-                    d.message.includes("instead of 'void'"),
-            ),
-        ).toBe(true);
     });
 
     it('supports hover, rename, and inline variable refactor for const bindings in .sl2', async () => {
@@ -250,7 +230,6 @@ describe('.sl2 in shoreline-lsp', () => {
         if (result.status === 'ok') {
             expect(result.compiled.dialect).toBe('sl');
             expect(result.compiled.jsCode).toContain('__sl_in');
-            expect(result.compiled.jsCode).toContain('__sl_void');
         }
     });
 
@@ -416,22 +395,15 @@ describe('.sl2 in shoreline-lsp', () => {
         expect(patLabels).toContain('.mono()');
     });
 
-    it('checks $cycle void diagnostics, id rejection, kit.cycle go-to-def, and $cycle signature help', async () => {
-        const diagUri = 'file:///workspace/cycle-diags.sl2.mts';
+    it('checks $cycle id rejection, kit.cycle go-to-def, and $cycle signature help', async () => {
+        const diagUri = 'file:///workspace/cycle-diags.sl.mts';
         const diagText = [
             '$cycle($`c4`)',
             "const badCycleId = $cycle($`c4`, { id: 'x' })",
         ].join('\n');
         client.open(diagUri, diagText);
         const diags = await client.diagnostics(diagUri);
-        expect(
-            diags.some(
-                (d) =>
-                    d.range.start.line === 0 &&
-                    typeof d.message === 'string' &&
-                    d.message.includes("instead of 'void'"),
-            ),
-        ).toBe(true);
+        expect(diags.filter((d) => d.range.start.line === 0)).toEqual([]);
         expect(
             diags.some(
                 (d) =>

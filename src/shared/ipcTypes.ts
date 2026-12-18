@@ -245,7 +245,7 @@ export interface DslExecuteRequest {
      * locations back onto exact editor offsets.
      */
     editorSource?: string;
-    /** When set, restricts `.sl2` sub-program commits to the given slot IDs (e.g. claimed tracks). */
+    /** When set, restricts sub-program commits to the given slot IDs (e.g. claimed tracks). */
     targetSlotIds?: string[];
 }
 
@@ -300,13 +300,13 @@ export interface DSLExecuteResult {
     keyframesPanels?: KeyframesPanelDef[];
     /** One entry per `$v.preview` call, in the order the shader draws them */
     videoPreviews?: VideoPreviewSite[];
-    /** True when a `.sl2` sub-program update held stale/hole slots while updating valid slots. */
+    /** True when a sub-program update held stale/hole slots while updating valid slots. */
     partial?: boolean;
-    /** Structured slot-level diff produced by a `.sl2` sub-program update. */
+    /** Structured slot-level diff produced by a sub-program update. */
     slotDiff?: PatchUpdateDiff;
-    /** Per-slot runtime status (`synced`, `stale_running`, `hole`) for `.sl2` patches. */
+    /** Per-slot runtime status (`synced`, `stale_running`, `hole`) for patch slots. */
     slotStatuses?: readonly SlotStatusEntry[];
-    /** Non-fatal per-slot errors from a partial `.sl2` update. */
+    /** Non-fatal per-slot errors from a partial sub-program update. */
     slotErrors?: readonly Sl2SlotError[];
 }
 

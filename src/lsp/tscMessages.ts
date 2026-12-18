@@ -3,13 +3,10 @@ import {
     declaredTypes,
     GENERATED_NAMES,
     GENERATED_WORDS,
-    isSameSpan,
     nameAt,
-    outerRange,
     sendsPlaceAt,
     SendsReader,
     SL_UNMIXED_TYPE,
-    sl2GlobalCall,
     trackOfValueName,
     unwrittenMixerMessage,
     type SourceSpan,
@@ -190,31 +187,11 @@ export class TscRewording {
             ?.some((name) => this.patchTypes.has(name));
     }
 
-    private isTopLevelGlobalCall(span: SourceSpan): boolean {
-        const { parsed, scopes } = this.doc;
-        return parsed.program.body.some((stmt) => {
-            const call = sl2GlobalCall(stmt, scopes);
-            return (
-                call !== null &&
-                (isSameSpan(call.call, span) ||
-                    isSameSpan(outerRange(call.call), span))
-            );
-        });
-    }
-
     private rewordMismatch(
         message: string,
         span: SourceSpan,
     ): Reworded[] | null {
         const all = readMismatches(message);
-        if (all[0]?.target === 'void' && this.isTopLevelGlobalCall(span)) {
-            return [
-                {
-                    message: `Top-level call returns '${all[0].source}' instead of 'void'; assign it to a track or \`const\`.`,
-                    span,
-                },
-            ];
-        }
         const unwritten =
             all[0]?.target === SL_UNMIXED_TYPE &&
             unwrittenMixerMessage(

@@ -1,6 +1,6 @@
 kind: Breaking
 body: |-
-  Module IDs are now derived automatically from their enclosing track or binding (explicit `id` options on modules and `$buffer` are no longer supported), `:=` inline bindings stay scoped to their enclosing track or declaration rather than leaking to sibling tracks, and non-void top-level `$` module calls must be assigned to a track or binding:
+  Module IDs are now derived automatically from their enclosing track or binding (explicit `id` options on modules and `$buffer` are no longer supported), and `:=` inline bindings stay scoped to their enclosing track or declaration rather than leaking to sibling tracks:
 
   ```js
   // before

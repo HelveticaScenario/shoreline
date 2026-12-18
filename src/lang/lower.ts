@@ -29,7 +29,6 @@ import {
     SL_MIXER_FN,
     SL_SLOT_FN,
     SL_TRACK_FN,
-    SL_VOID_FN,
     SpanEmitter,
     trackValueName,
 } from './spanEmitter';
@@ -54,7 +53,6 @@ export {
     SL_MIXER_FN,
     SL_SLOT_FN,
     SL_TRACK_FN,
-    SL_VOID_FN,
     projectOriginalPosition,
 } from './spanEmitter';
 import { resultsOf } from './nodeQueries';
@@ -425,7 +423,7 @@ class PatchLowerer {
             const { call, calleeName } = globalCall;
             const callRange = outerRange(call);
             emitter.writeSynthetic(
-                `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, ${JSON.stringify(slot.kind)}, ${depsJson}, () => { ${SL_VOID_FN}(${JSON.stringify(calleeName)}, ${call.start}, () => (`,
+                `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, ${JSON.stringify(slot.kind)}, ${depsJson}, () => { ${SL_IN_FN}(${JSON.stringify(calleeName)}, () => (`,
             );
             this.emitRange(call, callRange);
             emitter.writeSynthetic(')); });');
@@ -482,7 +480,8 @@ class PatchLowerer {
             this.emitSl2Const(constBinding);
             return;
         }
-        const globalCall = this.topLevelCalls.get(node);
+        const globalCall =
+            this.mode === 'runtime' ? this.topLevelCalls.get(node) : undefined;
         if (globalCall) {
             this.emitSl2GlobalCall(globalCall);
             return;
@@ -669,17 +668,11 @@ class PatchLowerer {
             statement.end > callRange.end &&
             this.source[statement.end - 1] === ';';
         emitter.writeVerbatim(statement.start, callRange.start);
-        if (this.mode === 'check') {
-            emitter.writeSynthetic(`${SL_VOID_FN}(`);
-            this.emitRange(call, callRange);
-            emitter.writeSynthetic(semicolon ? ')' : ');');
-        } else {
-            emitter.writeSynthetic(
-                `${SL_VOID_FN}(${JSON.stringify(calleeName)}, ${call.start}, () => (`,
-            );
-            this.emitRange(call, callRange);
-            emitter.writeSynthetic(semicolon ? '))' : '));');
-        }
+        emitter.writeSynthetic(
+            `${SL_IN_FN}(${JSON.stringify(calleeName)}, () => (`,
+        );
+        this.emitRange(call, callRange);
+        emitter.writeSynthetic(semicolon ? '))' : '));');
         emitter.writeVerbatim(callRange.end, statement.end);
     }
 

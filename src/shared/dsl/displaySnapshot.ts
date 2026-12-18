@@ -15,7 +15,7 @@ export type SlotChangeKind =
     'added' | 'updated' | 'stale' | 'hole' | 'unchanged';
 
 /**
- * Serializable, display-oriented view of one top-level `.sl2` slot, combining
+ * Serializable, display-oriented view of one top-level patch slot, combining
  * AST structure, live change diff, and Rust patch ownership. Designed to drive
  * editor change visualizations and a future display-only Performance Window dialect.
  */

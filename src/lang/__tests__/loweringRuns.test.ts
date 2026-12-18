@@ -13,14 +13,6 @@ function run(js: string, globals: Record<string, unknown> = {}): unknown[] {
             logged.push(args);
             return args[1];
         },
-        __sl_void: (name: string, _callStart: number, fn: () => unknown) => {
-            const result = fn();
-            if (result !== undefined) {
-                throw new Error(
-                    `Top-level call to ${name} must return void; assign it to a track or const`,
-                );
-            }
-        },
         log: (...values: unknown[]) => {
             logged.push(...values);
         },

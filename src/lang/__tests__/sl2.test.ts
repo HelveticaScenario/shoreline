@@ -91,17 +91,17 @@ describe('.sl2 top-level const bindings and void global calls', () => {
             ].join('\n'),
         );
         const check = lowerShoreline(parsed, 'check');
-        expect(check.code).toContain('__sl_void($setTempo(120));');
-        expect(check.code).toContain('__sl_void(console.log("ok"));');
+        expect(check.code).toContain('$setTempo(120)');
+        expect(check.code).toContain('console.log("ok")');
         expect(check.code).toContain('const x: number = 1 + 2');
         expect(check.code).not.toContain('__sl_in');
 
         const runtime = lowerShoreline(parsed, 'runtime');
         expect(runtime.code).toContain(
-            '__sl_void("$setTempo", 0, () => ($setTempo(120)));',
+            '__sl_in("$setTempo", () => ($setTempo(120)));',
         );
         expect(runtime.code).toContain(
-            '__sl_void("console.log", 15, () => (console.log("ok")));',
+            '__sl_in("console.log", () => (console.log("ok")));',
         );
         expect(runtime.code).toContain(
             'const x: number = __sl_in("x", () => (1 + 2));',
@@ -160,7 +160,7 @@ describe('.sl2 top-level const bindings and void global calls', () => {
         const lowered = lowerShoreline(parsed, 'check');
         expect(lowered.code).not.toMatch(/^let (bpm|f|seq);/m);
         expect(lowered.code).toContain(
-            '__sl_void((() => { let bpm; return $setTempo((bpm =',
+            '(() => { let bpm; return $setTempo((bpm =',
         );
         expect(lowered.code).toContain(
             'const s = (() => { let f; return $saw((f =',
