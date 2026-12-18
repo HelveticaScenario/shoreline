@@ -43,10 +43,12 @@ export interface ConnectedGuest {
 export interface HostPeerCallbacks {
     isDisposed: () => boolean;
     getWelcomeState: () => {
+        activeEditor: string | null;
         claims: SessionSlotClaims;
         clock: SessionClockState;
         fileTree: FileTreeEntry[];
         lastPlayback: SessionPlaybackCommand | null;
+        openEditors: string[];
     };
     onGuestAdmitted: (peerId: string, guest: ConnectedGuest) => void;
     onGuestControl: (peerId: string, msg: ControlMessage) => void;
@@ -200,6 +202,7 @@ export class HostPeerRegistry {
         this.peers = [...this.peers, peer];
         const welcome = this.callbacks.getWelcomeState();
         entry.channels.sendControl({
+            activeEditor: welcome.activeEditor,
             assignedColor: color,
             assignedPeerId: peer.id,
             claims: welcome.claims,
@@ -210,6 +213,7 @@ export class HostPeerRegistry {
             lastPlayback: welcome.lastPlayback,
             manifest: this.assetStore.getManifest(),
             manifestReady: this.assetStore.isReady(),
+            openEditors: welcome.openEditors,
             peers: this.peers,
             t0: entry.helloT0,
             t1: Date.now(),

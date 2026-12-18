@@ -10,6 +10,7 @@ import {
 import type { QueuedTrigger } from '@modular/core';
 import type Hyperswarm from 'hyperswarm';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
+import { isSessionUntitledPath, normalizeLf } from '../../shared/sessionPaths';
 import type {
     ControlCommitResult,
     HostSessionOptions,
@@ -30,7 +31,11 @@ import { HostClaimStore } from './hostClaims';
 import { HostControlCommitQueue } from './hostControlQueue';
 import { HostFileStore } from './hostFileStore';
 import { HostPeerRegistry } from './hostPeers';
-import { HostPlaybackController } from './hostPlayback';
+import {
+    HostPlaybackController,
+    matchesOrUnder,
+    remapPath,
+} from './hostPlayback';
 import {
     handleGuestControlMessage,
     handleGuestYjsSync,
@@ -61,6 +66,8 @@ export class HostSession implements HostRpcTarget {
 
     private swarm: Hyperswarm | null = null;
     private fileTree: FileTreeEntry[] = [];
+    private openEditors: string[] = [];
+    private hostActiveEditor: string | null = null;
 
     private readonly assetStore: HostAssetStore;
     private readonly assetBarrier: HostAssetBarrier;
@@ -119,8 +126,21 @@ export class HostSession implements HostRpcTarget {
                 this.peerRegistry.deletePaths(normalized);
                 this.playback.deletePath(normalized);
                 this.controlQueue.deletePaths(normalized);
+                const prevEditorsLen = this.openEditors.length;
+                this.openEditors = this.openEditors.filter(
+                    (p) => !matchesOrUnder(p, normalized),
+                );
+                if (
+                    this.hostActiveEditor &&
+                    matchesOrUnder(this.hostActiveEditor, normalized)
+                ) {
+                    this.hostActiveEditor = this.openEditors[0] ?? null;
+                }
                 if (this.claims.deletePath(normalized)) {
                     this.broadcastClaims();
+                }
+                if (this.openEditors.length !== prevEditorsLen) {
+                    this.broadcastOpenEditors();
                 }
                 this.peerRegistry.broadcastControl({
                     path: normalized,
@@ -131,8 +151,32 @@ export class HostSession implements HostRpcTarget {
                 this.peerRegistry.remapPaths(oldNorm, newNorm);
                 this.playback.remapPath(oldNorm, newNorm);
                 this.controlQueue.remapPaths(oldNorm, newNorm);
+                let editorsChanged = false;
+                const nextEditors: string[] = [];
+                for (const p of this.openEditors) {
+                    const remapped = remapPath(p, oldNorm, newNorm);
+                    if (remapped !== p) {
+                        editorsChanged = true;
+                    }
+                    if (!nextEditors.includes(remapped)) {
+                        nextEditors.push(remapped);
+                    }
+                }
+                if (editorsChanged) {
+                    this.openEditors = nextEditors;
+                }
+                if (this.hostActiveEditor) {
+                    this.hostActiveEditor = remapPath(
+                        this.hostActiveEditor,
+                        oldNorm,
+                        newNorm,
+                    );
+                }
                 if (this.claims.remapPath(oldNorm, newNorm)) {
                     this.broadcastClaims();
+                }
+                if (editorsChanged) {
+                    this.broadcastOpenEditors();
                 }
                 this.peerRegistry.broadcastControl({
                     newPath: newNorm,
@@ -168,10 +212,12 @@ export class HostSession implements HostRpcTarget {
             {
                 emitState: () => this.emitState(),
                 getWelcomeState: () => ({
+                    activeEditor: this.hostActiveEditor,
                     claims: this.claims.getSnapshot(),
                     clock: this.playback.getClock(),
                     fileTree: this.fileTree,
                     lastPlayback: this.playback.getLastPlayback(),
+                    openEditors: [...this.openEditors],
                 }),
                 isDisposed: () => this.disposed,
                 onGuestAdmitted: (peerId, guest) =>
@@ -195,6 +241,31 @@ export class HostSession implements HostRpcTarget {
             },
         );
         this.files.seedInitialBuffers(options.initialBuffers);
+        const seedPaths =
+            options.initialOpenEditors ??
+            options.initialBuffers?.map((b) => b.path) ??
+            [];
+        for (const rawPath of seedPaths) {
+            try {
+                const norm = normalizeRelativePath(rawPath);
+                if (!this.openEditors.includes(norm)) {
+                    this.openEditors.push(norm);
+                }
+            } catch {
+                // Skip invalid or external paths.
+            }
+        }
+        if (options.initialActiveEditor) {
+            try {
+                this.hostActiveEditor = normalizeRelativePath(
+                    options.initialActiveEditor,
+                );
+            } catch {
+                this.hostActiveEditor = this.openEditors[0] ?? null;
+            }
+        } else {
+            this.hostActiveEditor = this.openEditors[0] ?? null;
+        }
     }
 
     getSnapshot(): SessionSnapshot {
@@ -203,7 +274,9 @@ export class HostSession implements HostRpcTarget {
             claims: this.claims.getSnapshot(),
             clockOffsetMs: 0,
             fileTree: this.fileTree,
+            hostActiveEditor: this.hostActiveEditor,
             hostName: this.peerRegistry.selfName,
+            openEditors: [...this.openEditors],
             peers: this.peerRegistry.getPeersSnapshot(),
             pendingJoinRequests: this.peerRegistry.getPendingJoinRequests(),
             role: 'host',
@@ -425,6 +498,9 @@ export class HostSession implements HostRpcTarget {
             return;
         }
         const normalized = sanitizeCursor(cursor);
+        if (normalized?.filePath) {
+            this.hostActiveEditor = normalized.filePath;
+        }
         this.peerRegistry.updatePeerActiveFile(
             this.peerRegistry.selfId,
             normalized?.filePath,
@@ -463,6 +539,76 @@ export class HostSession implements HostRpcTarget {
         rawContent: string,
     ): Promise<{ path: string; savedContent: string }> {
         return this.files.writeFileContent(relativePath, rawContent);
+    }
+
+    private broadcastOpenEditors(): void {
+        const openEditors = [...this.openEditors];
+        this.peerRegistry.broadcastControl({
+            openEditors,
+            type: 'openEditors',
+        });
+        this.emitState();
+    }
+
+    async openSharedEditor(relativePath: string): Promise<void> {
+        const normalized = normalizeRelativePath(relativePath);
+        await this.files.loadFile(normalized);
+        if (!this.openEditors.includes(normalized)) {
+            this.openEditors = [...this.openEditors, normalized];
+            this.broadcastOpenEditors();
+        }
+    }
+
+    createUntitledBuffer(content: string): { path: string } {
+        const used = new Set<number>();
+        for (const p of this.openEditors) {
+            const match = /^untitled:(\d+)$/i.exec(p);
+            if (match) {
+                used.add(Number(match[1]));
+            }
+        }
+        let n = 1;
+        while (used.has(n) || this.docs.has(`untitled:${n}`)) {
+            n += 1;
+        }
+        const path = `untitled:${n}`;
+        this.docs.ensureDoc(path, normalizeLf(content));
+        this.openEditors = [...this.openEditors, path];
+        this.broadcastOpenEditors();
+        return { path };
+    }
+
+    closeSharedEditor(relativePath: string): void {
+        const normalized = normalizeRelativePath(relativePath);
+        if (!this.openEditors.includes(normalized)) {
+            return;
+        }
+        this.openEditors = this.openEditors.filter((p) => p !== normalized);
+        if (this.hostActiveEditor === normalized) {
+            this.hostActiveEditor = this.openEditors[0] ?? null;
+        }
+        if (isSessionUntitledPath(normalized)) {
+            this.docs.delete(normalized);
+            this.peerRegistry.deletePaths(normalized);
+            this.playback.deletePath(normalized);
+            this.controlQueue.deletePaths(normalized);
+            if (this.claims.deletePath(normalized)) {
+                this.broadcastClaims();
+            }
+        }
+        this.broadcastOpenEditors();
+    }
+
+    promoteUntitled(
+        untitledPath: string,
+        filePath: string,
+        rawContent: string,
+    ): Promise<{ path: string; savedContent: string }> {
+        return this.files.promoteUntitledToFile(
+            untitledPath,
+            filePath,
+            rawContent,
+        );
     }
 
     createFolder(relativePath: string): Promise<{ path: string }> {

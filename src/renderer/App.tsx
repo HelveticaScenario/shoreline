@@ -67,6 +67,10 @@ import { MixerController } from './mixer/MixerController';
 import { fetchModuleStates } from './app/moduleStates';
 import { useMixerJump } from './mixer/useMixerJump';
 import {
+    fromUntitledSessionPath,
+    isSessionUntitledPath,
+} from '../shared/sessionPaths';
+import {
     fromSessionBufferPath,
     isGuestSession,
     isInMultiplayerSession,
@@ -177,16 +181,26 @@ function App() {
         },
     );
     const session = useSession({
+        activeBufferId,
         buffers,
         onError: errors.show,
         onGuestSessionEnter: () => {
             playbackGenRef.current += 1;
-            files.closeAllFiles();
+            files.enterGuestSession();
         },
         onGuestSessionLeave: () => {
             playbackGenRef.current += 1;
-            files.closeAllFiles();
+            files.leaveGuestSession();
             void patch.stopLocal();
+        },
+        onRemoteBufferClosed: (bufferId) => {
+            files.closeRemoteBuffer(bufferId);
+        },
+        onRemoteFileOpened: (absPath, content, savedContent, activate) => {
+            files.openRemoteFile(absPath, content, savedContent, activate);
+        },
+        onRemoteUntitledOpened: (id, content, activate) => {
+            files.openRemoteUntitled(id, content, activate);
         },
         onRemoteControlApply: (event) => {
             if (toSessionBufferPath(patch.shownBufferId) !== event.bufferPath) {
@@ -270,11 +284,31 @@ function App() {
                     (isGuestSession() &&
                         toSessionBufferPath(activeBufferId) === null);
                 if (needsOpen) {
-                    const openPromise = absPath
-                        ? files
-                              .openAbsoluteFile(absPath)
-                              .catch(() => fileActions.open(command.bufferPath))
-                        : fileActions.open(command.bufferPath);
+                    const openPromise = isSessionUntitledPath(
+                        command.bufferPath,
+                    )
+                        ? electronAPI.session
+                              .openFile(command.bufferPath)
+                              .then((loaded) => {
+                                  const id = fromUntitledSessionPath(
+                                      command.bufferPath,
+                                  );
+                                  if (id) {
+                                      files.openRemoteUntitled(
+                                          id,
+                                          loaded.content,
+                                          true,
+                                      );
+                                  }
+                              })
+                              .catch(() => {})
+                        : absPath
+                          ? files
+                                .openAbsoluteFile(absPath)
+                                .catch(() =>
+                                    fileActions.open(command.bufferPath),
+                                )
+                          : fileActions.open(command.bufferPath);
                     void openPromise.finally(() => {
                         if (
                             playbackGenRef.current === gen &&

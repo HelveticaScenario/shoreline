@@ -553,6 +553,10 @@ export const IPC_CHANNELS = {
     SESSION_GET_STATE: 'modular:session:get-state',
     SESSION_OPEN_FILE: 'modular:session:open-file',
     SESSION_CLOSE_FILE: 'modular:session:close-file',
+    SESSION_OPEN_SHARED_EDITOR: 'modular:session:open-shared-editor',
+    SESSION_CREATE_UNTITLED: 'modular:session:create-untitled',
+    SESSION_CLOSE_SHARED_EDITOR: 'modular:session:close-shared-editor',
+    SESSION_PROMOTE_UNTITLED: 'modular:session:promote-untitled',
     SESSION_GET_DOC_STATE: 'modular:session:get-doc-state',
     SESSION_APPLY_YJS_UPDATE: 'modular:session:apply-yjs-update',
     SESSION_UPDATE_CURSOR: 'modular:session:update-cursor',
@@ -823,6 +827,20 @@ export interface IPCHandlers {
         relativePath: string,
     ) => Promise<{ content: string; savedContent: string; state: Uint8Array }>;
     [IPC_CHANNELS.SESSION_CLOSE_FILE]: (relativePath: string) => void;
+    [IPC_CHANNELS.SESSION_OPEN_SHARED_EDITOR]: (
+        relativePath: string,
+    ) => Promise<void>;
+    [IPC_CHANNELS.SESSION_CREATE_UNTITLED]: (
+        content: string,
+    ) => Promise<{ path: string }>;
+    [IPC_CHANNELS.SESSION_CLOSE_SHARED_EDITOR]: (
+        relativePath: string,
+    ) => Promise<void>;
+    [IPC_CHANNELS.SESSION_PROMOTE_UNTITLED]: (
+        untitledPath: string,
+        filePath: string,
+        content: string,
+    ) => Promise<{ path: string; savedContent: string }>;
     [IPC_CHANNELS.SESSION_GET_DOC_STATE]: (
         relativePath: string,
     ) => Uint8Array | null;

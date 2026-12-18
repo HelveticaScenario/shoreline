@@ -1,7 +1,12 @@
 import { useState, type Dispatch } from 'react';
-import electronAPI from '../../electronAPI';
-import type { EditorBuffer, FileBuffer } from '../../types/editor';
 import { PATCH_EXTENSION } from '../../../shared/patchFiles';
+import { isSessionUntitledPath } from '../../../shared/sessionPaths';
+import electronAPI from '../../electronAPI';
+import {
+    isInMultiplayerSession,
+    toSessionBufferPath,
+} from '../../session/sessionBridge';
+import type { EditorBuffer, FileBuffer } from '../../types/editor';
 import { fsError } from '../../utils/errorUtils';
 import { findBuffer } from '../bufferList';
 import type { BufferAction } from '../bufferState';
@@ -52,12 +57,23 @@ export function useBufferSaving({
 
         // The save dialog only ever returns workspace-relative paths.
         const filePath = toAbsoluteWorkspacePath(workspaceRoot, normalized);
-        const result = await electronAPI.filesystem.writeFile(
-            filePath,
-            savedContent,
-        );
-        if (!result.success) {
-            throw fsError(result, SAVE_FAILED);
+        const untitledRel = isInMultiplayerSession()
+            ? toSessionBufferPath(buffer.id)
+            : null;
+        if (untitledRel && isSessionUntitledPath(untitledRel)) {
+            await electronAPI.session.promoteUntitled(
+                untitledRel,
+                normalized,
+                savedContent,
+            );
+        } else {
+            const result = await electronAPI.filesystem.writeFile(
+                filePath,
+                savedContent,
+            );
+            if (!result.success) {
+                throw fsError(result, SAVE_FAILED);
+            }
         }
 
         viewStates.move(buffer.id, filePath);

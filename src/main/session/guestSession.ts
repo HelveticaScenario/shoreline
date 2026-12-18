@@ -53,6 +53,8 @@ export class GuestSession implements GuestMessageContext {
     claims: SessionSlotClaims = {};
     assetSync: SessionAssetSyncState | null = null;
     fileTree: FileTreeEntry[] = [];
+    openEditors: string[] = [];
+    hostActiveEditor: string | null = null;
     clock: SessionClockState = defaultClock();
     manifestReady = false;
     disposed = false;
@@ -130,7 +132,9 @@ export class GuestSession implements GuestMessageContext {
             claims: this.claims,
             clockOffsetMs: this.clockSync.roundedOffsetMs,
             fileTree: this.fileTree,
+            hostActiveEditor: this.hostActiveEditor,
             hostName: this.hostName,
+            openEditors: [...this.openEditors],
             peers: this.peers.map((p) => ({ ...p })),
             role: 'guest',
             roomCode: this.roomCode,
@@ -383,6 +387,39 @@ export class GuestSession implements GuestMessageContext {
         content: string,
     ): Promise<{ path: string; savedContent: string }> {
         return this.files.writeFileContent(relativePath, content);
+    }
+
+    async openSharedEditor(relativePath: string): Promise<void> {
+        await this.transport.sendRpc('openSharedEditor', {
+            path: normalizeRelativePath(relativePath),
+        });
+    }
+
+    async createUntitledBuffer(content: string): Promise<{ path: string }> {
+        return (await this.transport.sendRpc('createUntitled', {
+            content,
+        })) as { path: string };
+    }
+
+    async closeSharedEditor(relativePath: string): Promise<void> {
+        await this.transport.sendRpc('closeSharedEditor', {
+            path: normalizeRelativePath(relativePath),
+        });
+    }
+
+    async promoteUntitled(
+        untitledPath: string,
+        filePath: string,
+        content: string,
+    ): Promise<{ path: string; savedContent: string }> {
+        const res = (await this.transport.sendRpc('promoteUntitled', {
+            content,
+            filePath: normalizeRelativePath(filePath),
+            untitledPath: normalizeRelativePath(untitledPath),
+        })) as { path: string; savedContent: string };
+        this.docs.rename(normalizeRelativePath(untitledPath), res.path);
+        this.docs.markSaved(res.path, res.savedContent);
+        return res;
     }
 
     createFolder(relativePath: string): Promise<{ path: string }> {

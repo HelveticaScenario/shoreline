@@ -337,6 +337,10 @@ export interface SessionSnapshot {
     workspaceRoot: string | null;
     /** Currently active synced file tree when in a session. */
     fileTree: FileTreeEntry[];
+    /** Shared open editor buffer paths (workspace-relative files and `untitled:<n>`) synced across all peers. */
+    openEditors?: string[];
+    /** Host's currently active editor buffer path (used to focus the same tab when joining). */
+    hostActiveEditor?: string | null;
     /** Live per-buffer `.sl2` slot ownership claims across connected peers. */
     claims?: SessionSlotClaims;
     /** Active pre-start asset sync progress while delaying playback from stopped. */
@@ -349,6 +353,10 @@ export interface HostSessionOptions {
     displayName: string;
     roomCode?: string;
     initialBuffers?: InitialHostBuffer[];
+    /** Ordered list of open editor session paths (workspace files & `untitled:<n>`) when hosting starts. */
+    initialOpenEditors?: string[];
+    /** Host's active editor session path when hosting starts. */
+    initialActiveEditor?: string | null;
 }
 
 export interface JoinSessionOptions {

@@ -228,14 +228,19 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     guest.window.getByRole('button', { name: 'Leave Session' }),
                 ).toBeVisible({ timeout: 25_000 });
 
-                // Guest opens song.sl
-                await guest.window
-                    .getByRole('button', { name: 'Explorer' })
-                    .click();
-                await guest.window.getByText('song.sl').first().click();
+                // Guest automatically receives Host's shared open `song.sl` editor on join!
                 await expect(
                     guest.window.locator('.monaco-editor').first(),
-                ).toBeVisible();
+                ).toBeVisible({ timeout: 10_000 });
+                await expect
+                    .poll(
+                        () =>
+                            guest.window.evaluate(() =>
+                                window.__TEST_API__!.getEditorValue(),
+                            ),
+                        { timeout: 10_000 },
+                    )
+                    .toContain('kick: $sampler(kickWav,');
 
                 // ── 1. Asset pre-sync from stopped ──────────────────────────
                 await host.window.evaluate(() =>
@@ -669,6 +674,59 @@ base.describe('Multiplayer 2-instance E2E', () => {
                         .locator('.shoreline-slot-transient-badge')
                         .first(),
                 ).toBeVisible({ timeout: 5_000 });
+
+                // ── 8. Shared untitled buffers & synchronized open/close editors ──
+                // Host creates a new untitled buffer (`Cmd+N`) -> Guest automatically receives `Untitled-1` in Open Editors!
+                await host.window.keyboard.press(`${mod}+n`);
+                await guest.window
+                    .getByRole('button', { name: 'Explorer' })
+                    .click();
+                const guestUntitledItem = guest.window
+                    .locator('.buffer-item', { hasText: /untitled-1/i })
+                    .first();
+                await expect(guestUntitledItem).toBeVisible({
+                    timeout: 10_000,
+                });
+
+                // Host edits the shared untitled buffer -> Guest switches to it and sees the live Yjs content!
+                await host.window
+                    .locator('.monaco-editor .view-line')
+                    .first()
+                    .click();
+                await host.window.keyboard.press('End');
+                await host.window.keyboard.type(' // shared-untitled', {
+                    delay: 10,
+                });
+                await guestUntitledItem.click();
+                await expect
+                    .poll(
+                        () =>
+                            guest.window.evaluate(() =>
+                                window.__TEST_API__!.getEditorValue(),
+                            ),
+                        { timeout: 10_000 },
+                    )
+                    .toContain('// shared-untitled');
+
+                // Guest closes `Untitled-1` (dismiss unsaved dialog with "Don't Save") -> closes on Host too!
+                await guest.app.evaluate(({ dialog }) => {
+                    dialog.showMessageBox = async () => ({
+                        checkboxChecked: false,
+                        response: 1,
+                    });
+                });
+                await host.window
+                    .getByRole('button', { name: 'Explorer' })
+                    .click();
+                await guestUntitledItem.locator('.close-button').click();
+                await expect(guestUntitledItem).toHaveCount(0, {
+                    timeout: 10_000,
+                });
+                await expect(
+                    host.window.locator('.buffer-item', {
+                        hasText: /untitled-1/i,
+                    }),
+                ).toHaveCount(0, { timeout: 10_000 });
             } catch (err) {
                 if (host.logs.length > 0) {
                     console.log('--- HOST LOGS ---\n' + host.logs.join('\n'));

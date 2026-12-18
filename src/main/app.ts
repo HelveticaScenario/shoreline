@@ -59,6 +59,7 @@ import { codeStyleFromPrettier } from '@shoreline/lang';
 import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
 import { SessionManager } from './session/sessionManager';
 import {
+    isSessionUntitledPath,
     normalizeSessionRelPath,
     toSessionRelativePath,
 } from '../shared/sessionPaths';
@@ -1168,10 +1169,10 @@ function activeWorkspaceRoot(): string | null {
     return currentWorkspaceRoot;
 }
 
-/** Convert an absolute or relative path inside the active workspace into a normalized relative path, or null if outside. */
+/** Convert an absolute or relative path inside the active workspace into a normalized relative path, or null if outside or untitled. */
 function sessionRelPath(filePath: string): string | null {
     const raw = toSessionRelativePath(activeWorkspaceRoot(), filePath);
-    if (!raw) {
+    if (!raw || isSessionUntitledPath(raw)) {
         return null;
     }
     try {
@@ -3151,6 +3152,20 @@ registerIPCHandler('SESSION_OPEN_FILE', (relativePath) =>
 registerIPCHandler('SESSION_CLOSE_FILE', (relativePath) => {
     sessionManager.closeFile(relativePath);
 });
+registerIPCHandler('SESSION_OPEN_SHARED_EDITOR', (relativePath) =>
+    sessionManager.openSharedEditor(relativePath),
+);
+registerIPCHandler('SESSION_CREATE_UNTITLED', (content) =>
+    sessionManager.createUntitledBuffer(content),
+);
+registerIPCHandler('SESSION_CLOSE_SHARED_EDITOR', (relativePath) =>
+    sessionManager.closeSharedEditor(relativePath),
+);
+registerIPCHandler(
+    'SESSION_PROMOTE_UNTITLED',
+    (untitledPath, filePath, content) =>
+        sessionManager.promoteUntitled(untitledPath, filePath, content),
+);
 registerIPCHandler('SESSION_GET_DOC_STATE', (relativePath) =>
     sessionManager.getDocState(relativePath),
 );

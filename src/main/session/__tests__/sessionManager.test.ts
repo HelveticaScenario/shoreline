@@ -544,6 +544,54 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
             value: 3.25,
         });
 
+        // 10c. Shared open editors (including untitled buffers): create, open, promote, and close sync across all peers.
+        const createdUntitled = await guestA.createUntitledBuffer(
+            "scratch: $sine('c4')\n",
+        );
+        expect(createdUntitled.path).toBe('untitled:1');
+        await waitFor(
+            () =>
+                (host.getSnapshot().openEditors ?? []).includes('untitled:1') &&
+                (guestA.getSnapshot().openEditors ?? []).includes(
+                    'untitled:1',
+                ) &&
+                (guestB.getSnapshot().openEditors ?? []).includes('untitled:1'),
+        );
+        const openedUntitledB = await guestB.openFile('untitled:1');
+        expect(openedUntitledB.content).toBe("scratch: $sine('c4')\n");
+
+        // Promote shared untitled buffer to a real workspace file
+        const promoted = await guestB.promoteUntitled(
+            'untitled:1',
+            'promoted.sl',
+            "scratch: $sine('e4')\n",
+        );
+        expect(promoted.path).toBe('promoted.sl');
+        await waitFor(
+            () =>
+                !(host.getSnapshot().openEditors ?? []).includes(
+                    'untitled:1',
+                ) &&
+                (host.getSnapshot().openEditors ?? []).includes(
+                    'promoted.sl',
+                ) &&
+                (guestA.getSnapshot().openEditors ?? []).includes(
+                    'promoted.sl',
+                ),
+        );
+
+        // Closing a shared editor removes it for all peers
+        await guestA.closeSharedEditor('promoted.sl');
+        await waitFor(
+            () =>
+                !(host.getSnapshot().openEditors ?? []).includes(
+                    'promoted.sl',
+                ) &&
+                !(guestB.getSnapshot().openEditors ?? []).includes(
+                    'promoted.sl',
+                ),
+        );
+
         // 11. Host leaving cleanly notifies Guests with hostLeaving and disconnects them.
         await host.leaveSession();
         await waitFor(() => guestA.getSnapshot().status === 'disconnected');

@@ -131,6 +131,7 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
         type: z.literal('hello'),
     }),
     z.object({
+        activeEditor: z.string().min(1).max(512).nullable().optional(),
         assignedColor: z.string().min(1).max(32),
         assignedPeerId: z.string().min(1).max(128),
         claims: SessionSlotClaimsSchema.optional(),
@@ -141,10 +142,15 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
         lastPlayback: SessionPlaybackCommandSchema.nullable(),
         manifest: z.array(AssetManifestEntrySchema),
         manifestReady: z.boolean().optional(),
+        openEditors: z.array(z.string().min(1).max(512)).max(256).optional(),
         peers: z.array(SessionPeerSchema),
         t0: z.number().finite(),
         t1: z.number().finite(),
         type: z.literal('welcome'),
+    }),
+    z.object({
+        openEditors: z.array(z.string().min(1).max(512)).max(256),
+        type: z.literal('openEditors'),
     }),
     z.object({
         peers: z.array(SessionPeerSchema),
@@ -263,6 +269,16 @@ export const RpcPathParamSchema = z.object({
 export const RpcWriteFileParamSchema = z.object({
     content: z.string(),
     path: z.string().min(1).max(1024),
+});
+
+export const RpcCreateUntitledParamSchema = z.object({
+    content: z.string().max(4 * 1024 * 1024),
+});
+
+export const RpcPromoteUntitledParamSchema = z.object({
+    content: z.string().max(4 * 1024 * 1024),
+    filePath: z.string().min(1).max(1024),
+    untitledPath: z.string().min(1).max(1024),
 });
 
 export const RpcRenamePathParamSchema = z.object({

@@ -1,5 +1,14 @@
 import { useState, type Dispatch } from 'react';
+import { fromUntitledSessionPath } from '../../../shared/sessionPaths';
 import electronAPI from '../../electronAPI';
+import {
+    clearLocalSharedClose,
+    clearLocalSharedOpen,
+    isInMultiplayerSession,
+    markLocalSharedClose,
+    markLocalSharedOpen,
+    toSessionBufferPath,
+} from '../../session/sessionBridge';
 import type { EditorBuffer } from '../../types/editor';
 import { findBuffer, findFileBuffer, newFileBuffer } from '../bufferList';
 import type { BufferAction } from '../bufferState';
@@ -56,8 +65,23 @@ export function useBufferTabs({
     /** Show the buffer open on `absPath`, reading the file if none is. */
     const openPath = async (absPath: string, preview: boolean | undefined) => {
         const keep = preview === false;
+        const notifyShared = () => {
+            if (!isInMultiplayerSession()) {
+                return;
+            }
+            const rel = toSessionBufferPath(absPath);
+            if (!rel) {
+                return;
+            }
+            markLocalSharedOpen(rel);
+            void electronAPI.session
+                .openSharedEditor(rel)
+                .catch(() => {})
+                .finally(() => clearLocalSharedOpen(rel));
+        };
         if (findFileBuffer(buffers, absPath)) {
             dispatch({ filePath: absPath, keep, type: 'showFile' });
+            notifyShared();
             return;
         }
         const content = await readFile(absPath);
@@ -66,6 +90,7 @@ export function useBufferTabs({
             keep,
             type: 'openFile',
         });
+        notifyShared();
     };
 
     const openFile = async (
@@ -85,16 +110,54 @@ export function useBufferTabs({
     // in userData, which has no workspace-relative path.
     const openAbsoluteFile = (absPath: string) => openPath(absPath, undefined);
 
-    const createUntitledFile = () =>
-        dispatch({ content: defaultPatch, type: 'createUntitled' });
+    const createUntitledFile = () => {
+        if (!isInMultiplayerSession()) {
+            dispatch({ content: defaultPatch, type: 'createUntitled' });
+            return;
+        }
+        void electronAPI.session
+            .createUntitled(defaultPatch)
+            .then(({ path }) => {
+                const id = fromUntitledSessionPath(path);
+                if (!id) {
+                    return;
+                }
+                markLocalSharedOpen(path);
+                dispatch({
+                    activate: true,
+                    content: defaultPatch,
+                    id,
+                    type: 'openRemoteUntitled',
+                });
+                clearLocalSharedOpen(path);
+            })
+            .catch(() => {
+                dispatch({ content: defaultPatch, type: 'createUntitled' });
+            });
+    };
 
     const closeBuffer = async (bufferId: string) => {
+        const finishClose = (idToClose: string) => {
+            dispatch({ bufferId: idToClose, type: 'close' });
+            if (!isInMultiplayerSession()) {
+                return;
+            }
+            const rel = toSessionBufferPath(idToClose);
+            if (!rel) {
+                return;
+            }
+            markLocalSharedClose(rel);
+            void electronAPI.session
+                .closeSharedEditor(rel)
+                .catch(() => {})
+                .finally(() => clearLocalSharedClose(rel));
+        };
         const buffer = findBuffer(buffers, bufferId);
         if (!buffer) {
             return;
         }
         if (!buffer.dirty) {
-            dispatch({ bufferId, type: 'close' });
+            finishClose(bufferId);
             return;
         }
 
@@ -105,7 +168,7 @@ export function useBufferTabs({
             return;
         }
         if (response !== 0) {
-            dispatch({ bufferId, type: 'close' });
+            finishClose(bufferId);
             return;
         }
 
@@ -115,7 +178,7 @@ export function useBufferTabs({
             // aborts the close so the unsaved content is not discarded.
             const savedId = await saveFile(bufferId);
             if (savedId !== undefined) {
-                dispatch({ bufferId: savedId, type: 'close' });
+                finishClose(savedId);
             }
         } catch (error) {
             // A failed save aborts the close: the content never reached

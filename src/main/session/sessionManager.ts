@@ -289,6 +289,38 @@ export class SessionManager {
         this.active?.closeFile(relativePath);
     }
 
+    openSharedEditor(relativePath: string): Promise<void> {
+        return Promise.resolve().then(() =>
+            this.requireActive().openSharedEditor(relativePath),
+        );
+    }
+
+    createUntitledBuffer(content: string): Promise<{ path: string }> {
+        return Promise.resolve().then(() =>
+            this.requireActive().createUntitledBuffer(content),
+        );
+    }
+
+    closeSharedEditor(relativePath: string): Promise<void> {
+        return Promise.resolve().then(() =>
+            this.requireActive().closeSharedEditor(relativePath),
+        );
+    }
+
+    promoteUntitled(
+        untitledPath: string,
+        filePath: string,
+        content: string,
+    ): Promise<{ path: string; savedContent: string }> {
+        return Promise.resolve().then(() =>
+            this.requireActive().promoteUntitled(
+                untitledPath,
+                filePath,
+                content,
+            ),
+        );
+    }
+
     applyLocalYjsUpdate(relativePath: string, update: Uint8Array): void {
         this.active?.applyLocalYjsUpdate(relativePath, update);
     }

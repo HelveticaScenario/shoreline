@@ -350,6 +350,14 @@ export interface ElectronAPI {
             state: Uint8Array;
         }>;
         closeFile: (relativePath: string) => Promise<void>;
+        openSharedEditor: (relativePath: string) => Promise<void>;
+        createUntitled: (content: string) => Promise<{ path: string }>;
+        closeSharedEditor: (relativePath: string) => Promise<void>;
+        promoteUntitled: (
+            untitledPath: string,
+            filePath: string,
+            content: string,
+        ) => Promise<{ path: string; savedContent: string }>;
         getDocState: (relativePath: string) => Promise<Uint8Array | null>;
         applyYjsUpdate: (
             relativePath: string,
@@ -688,6 +696,19 @@ const electronAPI: ElectronAPI = {
             invokeIPC('SESSION_OPEN_FILE', relativePath),
         closeFile: (relativePath) =>
             invokeIPC('SESSION_CLOSE_FILE', relativePath),
+        openSharedEditor: (relativePath) =>
+            invokeIPC('SESSION_OPEN_SHARED_EDITOR', relativePath),
+        createUntitled: (content) =>
+            invokeIPC('SESSION_CREATE_UNTITLED', content),
+        closeSharedEditor: (relativePath) =>
+            invokeIPC('SESSION_CLOSE_SHARED_EDITOR', relativePath),
+        promoteUntitled: (untitledPath, filePath, content) =>
+            invokeIPC(
+                'SESSION_PROMOTE_UNTITLED',
+                untitledPath,
+                filePath,
+                content,
+            ),
         getDocState: (relativePath) =>
             invokeIPC('SESSION_GET_DOC_STATE', relativePath),
         applyYjsUpdate: (relativePath, update) =>

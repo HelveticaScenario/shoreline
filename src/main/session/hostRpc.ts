@@ -19,8 +19,10 @@ import {
 } from './protocolControlSchemas';
 import {
     RpcClaimSlotParamSchema,
+    RpcCreateUntitledParamSchema,
     RpcPathParamSchema,
     RpcPlaybackRunParamSchema,
+    RpcPromoteUntitledParamSchema,
     RpcReleaseSlotParamSchema,
     RpcRenamePathParamSchema,
     RpcWriteFileParamSchema,
@@ -70,6 +72,14 @@ export interface HostRpcTarget {
     saveFile: (relativePath: string) => Promise<{ savedContent: string }>;
     writeFileContent: (
         relativePath: string,
+        content: string,
+    ) => Promise<{ path: string; savedContent: string }>;
+    openSharedEditor: (relativePath: string) => Promise<void>;
+    createUntitledBuffer: (content: string) => { path: string };
+    closeSharedEditor: (relativePath: string) => void;
+    promoteUntitled: (
+        untitledPath: string,
+        filePath: string,
         content: string,
     ) => Promise<{ path: string; savedContent: string }>;
     createFolder: (relativePath: string) => Promise<{ path: string }>;
@@ -149,6 +159,39 @@ export function registerHostRpcResponders(
         const { path: rawPath } = RpcPathParamSchema.parse(params);
         guest.openFiles.delete(normalizeRelativePath(rawPath));
         return { ok: true };
+    });
+
+    rpc.respond('openSharedEditor', async (params) => {
+        const { path: rawPath } = RpcPathParamSchema.parse(params);
+        await target.openSharedEditor(rawPath);
+        return { ok: true };
+    });
+
+    rpc.respond('createUntitled', (params) => {
+        const { content } = RpcCreateUntitledParamSchema.parse(params);
+        return target.createUntitledBuffer(content);
+    });
+
+    rpc.respond('closeSharedEditor', (params) => {
+        const { path: rawPath } = RpcPathParamSchema.parse(params);
+        target.closeSharedEditor(rawPath);
+        return { ok: true };
+    });
+
+    rpc.respond('promoteUntitled', async (params) => {
+        const { content, filePath, untitledPath } =
+            RpcPromoteUntitledParamSchema.parse(params);
+        const res = await target.promoteUntitled(
+            untitledPath,
+            filePath,
+            content,
+        );
+        guest.openFiles.add(res.path);
+        const step2 = target.docs.encodeSyncStep2(res.path);
+        if (step2) {
+            guest.channels.sendYjs({ filePath: res.path, payload: step2 });
+        }
+        return res;
     });
 
     rpc.respond('saveFile', (params) => {

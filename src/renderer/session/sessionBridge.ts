@@ -124,6 +124,39 @@ export function trackPendingAutoClaim(promise: Promise<unknown>): void {
     });
 }
 
+// ---------------------------------------------------------------------------
+// In-flight local open/close guards for shared session openEditors sync
+// ---------------------------------------------------------------------------
+
+const pendingLocalSharedOpens = new Set<string>();
+const pendingLocalSharedCloses = new Set<string>();
+
+export function markLocalSharedOpen(relPath: string): void {
+    pendingLocalSharedOpens.add(relPath);
+    pendingLocalSharedCloses.delete(relPath);
+}
+
+export function clearLocalSharedOpen(relPath: string): void {
+    pendingLocalSharedOpens.delete(relPath);
+}
+
+export function isLocalSharedOpenPending(relPath: string): boolean {
+    return pendingLocalSharedOpens.has(relPath);
+}
+
+export function markLocalSharedClose(relPath: string): void {
+    pendingLocalSharedCloses.add(relPath);
+    pendingLocalSharedOpens.delete(relPath);
+}
+
+export function clearLocalSharedClose(relPath: string): void {
+    pendingLocalSharedCloses.delete(relPath);
+}
+
+export function isLocalSharedClosePending(relPath: string): boolean {
+    return pendingLocalSharedCloses.has(relPath);
+}
+
 export async function flushPendingAutoClaims(timeoutMs = 500): Promise<void> {
     if (pendingAutoClaims.size === 0) {
         return;

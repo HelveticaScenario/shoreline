@@ -13,28 +13,18 @@ import './slotDiffHighlights.css';
 
 const CHANGE_FLASH_MS = 1800;
 const LIVE_REPARSE_DEBOUNCE_MS = 100;
-const SAFE_CSS_COLOR_RE =
-    /^(?:#[0-9a-fA-F]{3,8}|(?:rgb|rgba|hsl|hsla|oklch)\([0-9a-zA-Z.,%\s/-]+\))$/;
 
 interface UseSlotDiffHighlightsParams {
     editor: editor.IStandaloneCodeEditor | null;
     monaco: Monaco | null;
 }
 
-function sanitizePeerColor(color: string | null | undefined): string | null {
-    if (!color) {
-        return null;
-    }
-    const trimmed = color.trim();
-    return SAFE_CSS_COLOR_RE.test(trimmed) ? trimmed : null;
-}
-
 /**
  * Visualizes live code state directly inside the Monaco patch buffer:
  * - In-code highlight + crisp outline on every dirty expression/facet
- *   (mute/solo, inline pattern, module param, slider, EQ, keyframes, track mix),
- *   colored to distinguish edits claimed by you vs edits claimed by other peers
- *   (with the claiming peer's name).
+ *   (mute/solo, inline pattern, module param, slider, EQ, keyframes, track mix):
+ *   one color for edits you own (`.shoreline-dirty-span--self`) and a distinct
+ *   shared color for edits owned by any other peer (`.shoreline-dirty-span--other`).
  * - Transient 1.8s flash on slots just applied via `Cmd+Enter`.
  * - In-code red highlight on broken slots and amber highlight + `blocked by ...`
  *   tag on transitively blocked downstream slots.
@@ -54,34 +44,6 @@ export function useSlotDiffHighlights({
     const runStateRef = useRef(runState);
     const sessionRef = useRef(sessionSnapshot);
     const applyLiveRef = useRef<(() => void) | null>(null);
-
-    // Maintain a dynamic stylesheet mapping each peer index -> its exact peer
-    // color so every peer's dirty code outline matches their Participant dot.
-    useEffect(() => {
-        if (typeof document === 'undefined') {
-            return;
-        }
-        const styleId = 'shoreline-peer-dirty-styles';
-        let styleEl = document.getElementById(
-            styleId,
-        ) as HTMLStyleElement | null;
-        if (!styleEl) {
-            styleEl = document.createElement('style');
-            styleEl.id = styleId;
-            document.head.appendChild(styleEl);
-        }
-        const rules: string[] = [];
-        sessionSnapshot.peers.forEach((peer, idx) => {
-            const color = sanitizePeerColor(peer.color);
-            if (!color) {
-                return;
-            }
-            rules.push(
-                `.shoreline-dirty-peer-${idx} { background-color: color-mix(in oklch, ${color} 15%, transparent); outline: 1px solid color-mix(in oklch, ${color} 68%, transparent); border-radius: 3px; }`,
-            );
-        });
-        styleEl.textContent = rules.join('\n');
-    }, [sessionSnapshot.peers]);
 
     // 1. Transient flash on newly applied slots after each run.
     useEffect(() => {
@@ -140,7 +102,7 @@ export function useSlotDiffHighlights({
         applyLiveRef.current?.();
     }, [runState, sessionSnapshot]);
 
-    // 2. Continuous live visualization of dirty facets (+ claiming peer),
+    // 2. Continuous live visualization of dirty facets (self vs others),
     // broken slots, and transitively broken slots while typing.
     useEffect(() => {
         if (!editor || !monaco) {
@@ -167,9 +129,6 @@ export function useSlotDiffHighlights({
                 ? modelUriToSessionBufferPath(model.uri)
                 : null;
             const bufferClaims = relPath ? sess.claims?.[relPath] : undefined;
-
-            const peerIndexById = new Map<string, number>();
-            sess.peers.forEach((p, idx) => peerIndexById.set(p.id, idx));
 
             const { dirtyFacets, slots } = computeLiveBufferVisuals(
                 model.getValue(),
@@ -247,36 +206,26 @@ export function useSlotDiffHighlights({
                 }
             }
 
-            // B. In-code dirty facet highlight + outline (distinguishing self vs other peers)
+            // B. In-code dirty facet highlight + outline (one color for self, one color for all others)
             for (const f of dirtyFacets) {
                 const startLine = Math.max(1, Math.min(f.startLine, maxLine));
                 const endLine = Math.max(
                     startLine,
                     Math.min(f.endLine, maxLine),
                 );
-                const peerIdx = f.ownerPeerId
-                    ? peerIndexById.get(f.ownerPeerId)
-                    : undefined;
                 const isOther = Boolean(f.ownerPeerId && !f.isSelf);
-                const roleClass = isOther
-                    ? 'shoreline-dirty-span--other'
-                    : 'shoreline-dirty-span--self';
-                const peerClass =
-                    peerIdx !== undefined
-                        ? ` shoreline-dirty-peer-${peerIdx}`
-                        : '';
-                const inlineClassName = `shoreline-dirty-span ${roleClass}${peerClass}`;
+                const inlineClassName = isOther
+                    ? 'shoreline-dirty-span shoreline-dirty-span--other'
+                    : 'shoreline-dirty-span shoreline-dirty-span--self';
 
                 next.push({
                     options: {
                         hoverMessage: { value: f.message },
                         inlineClassName,
                         overviewRuler: {
-                            color:
-                                sanitizePeerColor(f.ownerColor) ??
-                                (isOther
-                                    ? 'rgba(251, 146, 60, 0.78)'
-                                    : 'rgba(56, 189, 248, 0.72)'),
+                            color: isOther
+                                ? 'rgba(251, 146, 60, 0.8)'
+                                : 'rgba(56, 189, 248, 0.78)',
                             position: monaco.editor.OverviewRulerLane.Left,
                         },
                         stickiness:
