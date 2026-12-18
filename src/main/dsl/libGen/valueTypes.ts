@@ -6,7 +6,7 @@ import { declared, type LibText } from './libText';
 
 /** The values a module input takes: notes, signals, warps, curves and buffers. */
 export function valueTypeDeclarations(): readonly LibText[] {
-    const patternLink = '{@link Pattern}';
+    const patternLink = '{@link $cycle}';
     return [
         declared(
             'NoteNames',

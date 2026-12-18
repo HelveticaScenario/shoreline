@@ -78,9 +78,8 @@ const ENTRIES = [
     ...GLOBAL_ENTRIES,
 ];
 
-/** Internal modules, `$buffer`, and `$cycle` have no factory in the lib. */
-const inLib = (name: string) =>
-    !name.startsWith('_') && name !== '$buffer' && name !== '$cycle';
+/** Internal modules and `$buffer` have no factory in the lib. */
+const inLib = (name: string) => !name.startsWith('_') && name !== '$buffer';
 
 const CATEGORY_NAMES = new Set(referenceCategories.map((c) => c.name));
 

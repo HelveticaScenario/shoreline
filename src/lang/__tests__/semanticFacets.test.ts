@@ -1,13 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-    buildPatchDocumentTree,
     diffSlotFacets,
-    extractSlotFacets,
     facetCovers,
     facetsConflict,
-    findFacetAtOffset,
     parseFacetId,
-    parseShoreline,
     spliceSlotFacets,
 } from '../index';
 
@@ -236,27 +232,6 @@ describe('semanticFacets', () => {
         );
     });
 
-    it('resolves findFacetAtOffset accurately across track label, pattern, and params', () => {
-        const source =
-            '_kick: $tr808.kick($`x ~ x ~`, { tone: 0.7 })\n  .track({ gain: 4 })';
-        const tree = buildPatchDocumentTree(
-            parseShoreline(source, { cache: false, recover: true }),
-        );
-        const slot = tree.byId.get('track:kick')!;
-        expect(extractSlotFacets(slot).length).toBeGreaterThanOrEqual(4);
-
-        expect(findFacetAtOffset(slot, 0)).toBe('track:kick::state');
-        expect(findFacetAtOffset(slot, source.indexOf('x ~ x'))).toBe(
-            'track:kick::tr808.kick.0',
-        );
-        expect(findFacetAtOffset(slot, source.indexOf('0.7'))).toBe(
-            'track:kick::tr808.kick.tone',
-        );
-        expect(findFacetAtOffset(slot, source.indexOf('4'))).toBe(
-            'track:kick::track.gain',
-        );
-    });
-
     it('returns empty diff when only formatting or comments changed', () => {
         const committed = 'kick: $saw("c2").track({ gain: 4 })';
         const live = "kick: $saw('c2')\n  .track({ gain: 4 }) // note";
@@ -330,7 +305,8 @@ describe('semanticFacets', () => {
         expect(onlyDelLpf.sourceText).not.toContain('.lpf');
         expect(onlyDelLpf.sourceText).toContain('}).reverb(2)');
 
-        // 3. Swap `.lpf(800).reverb(2)` -> `.reverb(4).lpf(800)` (move + param edit!)
+        // 3. Reordering chain steps (`.lpf(800).reverb(2)` -> `.reverb(4).lpf(800)`)
+        //    is a structural routing change and falls back cleanly to `::body`.
         const swapped = [
             "keys: $enosc('c', $enosc.scale.fifthsMinor, {",
             '  crossFm:2,',
@@ -339,25 +315,8 @@ describe('semanticFacets', () => {
         ].join('\n');
         const swapDiff = diffSlotFacets(committed, swapped, 'track:keys');
         expect(swapDiff.facets.map((f) => f.facetId)).toEqual([
-            'track:keys::reverb.0',
-            'track:keys::order.lpf',
+            'track:keys::body',
         ]);
-        // Apply ONLY param edit `reverb.0` -> committed order with `4`!
-        const paramOnly = spliceSlotFacets(
-            committed,
-            swapped,
-            'track:keys',
-            new Set(['track:keys::reverb.0']),
-        );
-        expect(paramOnly.sourceText).toContain('.lpf(800).reverb(4)');
-        // Apply ONLY reorder `order.lpf` -> new order with committed `2`!
-        const orderOnly = spliceSlotFacets(
-            committed,
-            swapped,
-            'track:keys',
-            new Set(['track:keys::order.lpf']),
-        );
-        expect(orderOnly.sourceText).toContain('.reverb(2).lpf(800)');
     });
 
     it('granularly handles source swaps, member tap swaps, duplicate modules, arrays, and binary routing', () => {
@@ -443,22 +402,31 @@ describe('semanticFacets', () => {
             ).sourceText,
         ).toBe("pad: $mix([$saw('c3'), $sine('g3'), $tri('e4')])");
 
-        // 5. Binary routing expression (`$saw('c2') + $sine('g2')`) and wrapping
-        const binC = "bass: $saw('c2')";
-        const binL = "bass: $saw('d2') + $sine('g2')";
-        const binDiff = diffSlotFacets(binC, binL, 'track:bass');
-        expect(binDiff.facets.map((f) => f.facetId)).toEqual([
-            'track:bass::saw.0',
-            'track:bass::op',
-        ]);
+        // 5. Same-operator binary routing (`$saw('c2') + $sine('g2')`) stays granular,
+        //    while wrapping into a new binary operator falls back cleanly to `::body`.
+        const binSameC = "bass: $saw('c2') + $sine('g2')";
+        const binSameL = "bass: $saw('d2') + $sine('a2')";
+        expect(
+            diffSlotFacets(binSameC, binSameL, 'track:bass').facets.map(
+                (f) => f.facetId,
+            ),
+        ).toEqual(['track:bass::lhs/saw.0', 'track:bass::rhs/sine.0']);
         expect(
             spliceSlotFacets(
-                binC,
-                binL,
+                binSameC,
+                binSameL,
                 'track:bass',
-                new Set(['track:bass::op']),
+                new Set(['track:bass::rhs/sine.0']),
             ).sourceText,
-        ).toBe("bass: $saw('c2') + $sine('g2')");
+        ).toBe("bass: $saw('c2') + $sine('a2')");
+
+        const binWrapC = "bass: $saw('c2')";
+        const binWrapL = "bass: $saw('d2') + $sine('g2')";
+        expect(
+            diffSlotFacets(binWrapC, binWrapL, 'track:bass').facets.map(
+                (f) => f.facetId,
+            ),
+        ).toEqual(['track:bass::body']);
 
         // 6. Editing the first of two identical duplicate modules must NOT invert pairing or emit bogus moves
         const sameDupC = "keys: $saw('c2').lpf(800).reverb(0.3).lpf(800)";

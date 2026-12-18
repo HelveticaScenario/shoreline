@@ -166,6 +166,7 @@ function createHarness(initialSource: string, filePath = 'song.sl') {
             docs.getContent(filePath),
             playback.getCommittedSlotSources(filePath),
             claims,
+            (rel) => docs.resolveRelativePosition(filePath, rel),
         );
         return cmd;
     };
@@ -448,26 +449,24 @@ describe('HostFacetTracker', () => {
                 'track:keys::routing': 'peer-guest',
             });
 
-            // Guest applies routing `$2`, then Host edits `.reverb(2)` -> `.reverb(4)` while Guest swaps `.lpf(800)` & `.reverb(4)`!
+            // Guest applies routing `$2`, then Host edits `.reverb(2)` -> `.reverb(4)` while Guest removes `.delay(0.8)` through syntax-broken Backspace steps!
             h.runPlayback('peer-guest', 'claimed');
             h.editReplace(h.hostPeerId, '.reverb(2)', '.reverb(4)');
+            h.editReplace('peer-guest', '.delay(0.8)', '.delay(');
+            h.editReplace('peer-guest', '.delay(', '');
+            expect(h.claimOwners()).toEqual({
+                'track:keys::delay': 'peer-guest',
+                'track:keys::reverb.0': h.hostPeerId,
+            });
+
+            // Reordering `.lpf(800)` & `.reverb(4)` falls back cleanly to `::body` owned by the reordering peer.
             h.editReplace(
                 'peer-guest',
                 '.lpf(800).reverb(4)',
                 '.reverb(4).lpf(800)',
             );
             expect(h.claimOwners()).toEqual({
-                'track:keys::order.lpf': 'peer-guest',
-                'track:keys::reverb.0': h.hostPeerId,
-            });
-
-            // Guest removes `.delay(0.8)` through intermediate syntax-broken Backspace steps
-            h.editReplace('peer-guest', '.delay(0.8)', '.delay(');
-            h.editReplace('peer-guest', '.delay(', '');
-            expect(h.claimOwners()).toEqual({
-                'track:keys::delay': 'peer-guest',
-                'track:keys::order.lpf': 'peer-guest',
-                'track:keys::reverb.0': h.hostPeerId,
+                'track:keys::body': 'peer-guest',
             });
         } finally {
             h.dispose();

@@ -1,20 +1,16 @@
 kind: Breaking
 body: |-
-  Patches now require top-level code to be track declarations, `const` bindings, void global calls (such as `$setTempo`), or `type`/`interface` declarations; multi-statement setup inside a track or `const` uses `{ ... }` block expressions, `:=` bindings are scoped to their enclosing track, and `$cycle` / `.cycle()` are replaced by pattern methods (`.groove()`, `.velocity()`, `.ribbon()`, `.playhead()`):
+  Module IDs are now derived automatically from their enclosing track or binding (explicit `id` options on modules and `$buffer` are no longer supported), `:=` inline bindings stay scoped to their enclosing track or declaration rather than leaking to sibling tracks, and non-void top-level `$` module calls must be assigned to a track or binding:
 
   ```js
   // before
-  let cutoff = 'c5'
-  const bass = $cycle($`c2*4`, { groove: 0 })
-  $v.out($v.osc(8).hsv())
-  function voice(p) { return $saw(p).lpf(cutoff) }
-  lead: voice(bass)
+  const osc = $saw('c2', { id: 'bassOsc' })
+  bass: $saw(seq := $`c2 e2`).amp($perc(seq))
+  lead: $sine(seq)
 
   // after
-  const cutoff = 'c5'
-  const bass = $`c2*4`.groove(0)
-  const visual = $v.out($v.osc(8).hsv())
-  const voice = (p: Signal) => $saw(p).lpf(cutoff)
-  lead: voice(bass)
+  const seq = $`c2 e2`
+  bass: $saw(seq).amp($perc(seq))
+  lead: $sine(seq)
   ```
 time: 2026-12-17T13:30:00.000000-05:00

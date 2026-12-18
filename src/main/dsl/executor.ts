@@ -1084,13 +1084,9 @@ export function executePatchScript(
         });
     }
 
-    const exposedNamespaceTree = Object.fromEntries(
-        Object.entries(userNamespaceTree).filter(([name]) => name !== '$cycle'),
-    );
-
     const dslGlobals = {
-        // Prefixed namespace tree (modules and namespaces, minus _clock and $cycle)
-        ...exposedNamespaceTree,
+        // Prefixed namespace tree (modules and namespaces, minus _clock)
+        ...userNamespaceTree,
         // Helper functions with $ prefix
         $hzToV,
         $note: note,

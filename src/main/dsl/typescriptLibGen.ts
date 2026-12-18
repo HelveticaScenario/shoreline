@@ -79,25 +79,16 @@ export function buildDeclarations(schemas: Schemas): {
 /** The declarations of the modules and their chain methods, as lines. */
 function generateDSL(schemas: Schemas): LibText[] {
     const allowId = false;
-    // Modules named with a leading `_` are internal, `$buffer` has a custom
-    // declaration below, and `$cycle` is omitted as a function while keeping
-    // its `CycleOutputs` interface for patterns.
+    // Modules named with a leading `_` are internal, and `$buffer` has a custom
+    // declaration below.
     const userFacingSchemas = schemas.filter(
-        (s) =>
-            !s.name.startsWith('_') &&
-            s.name !== '$buffer' &&
-            s.name !== '$cycle',
+        (s) => !s.name.startsWith('_') && s.name !== '$buffer',
     );
     const lines: LibText[] = renderTree(
         moduleTree(userFacingSchemas.map((s) => [s.name, s])),
         [],
         allowId,
     );
-
-    const cycleSchema = schemas.find((s) => s.name === '$cycle');
-    if (cycleSchema) {
-        lines.push('', ...generateMultiOutputInterface(cycleSchema, ''));
-    }
 
     // `$clock` is a ready-made `_clock`, whose outputs `userFacingSchemas`
     // leaves out.

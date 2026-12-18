@@ -35,6 +35,14 @@ function isRemotePeerOrigin(origin: unknown): origin is RemotePeerOrigin {
     );
 }
 
+export interface DocEditedRange {
+    startOffset: number;
+    endOffset: number;
+    startRel: Uint8Array;
+    endRel: Uint8Array;
+    isDelete: boolean;
+}
+
 export interface DocTextMutation {
     filePath: string;
     beforeText: string;
@@ -43,8 +51,8 @@ export interface DocTextMutation {
     authorKind: 'local-renderer' | 'remote-peer' | 'host-control';
     /** Authoring peer ID when known (`undefined` for local renderer -> Host selfId, or disk sync). */
     authorPeerId?: string;
-    /** Exact character positions touched in `afterText`, anchored via Yjs RelativePosition. */
-    editedPositions: ReadonlyArray<{ offset: number; relPos: Uint8Array }>;
+    /** Contiguous non-formatting ranges touched in `afterText`, anchored via Yjs RelativePosition. */
+    editedRanges: readonly DocEditedRange[];
     /** Resolves an earlier encoded `Y.RelativePosition` against this doc's current text. */
     resolveRelPos: (relPos: Uint8Array) => number | null;
 }
@@ -177,55 +185,168 @@ export class WorkspaceDocStore {
             } else {
                 return;
             }
-            let cursor = 0;
-            const rawOffsets = new Set<number>();
-            for (const op of yEvent.delta) {
-                if (typeof op.retain === 'number') {
-                    cursor += op.retain;
-                } else if (typeof op.insert === 'string') {
-                    rawOffsets.add(cursor);
-                    cursor += op.insert.length;
-                    if (op.insert.length > 0) {
-                        rawOffsets.add(cursor);
-                    }
-                } else if (typeof op.delete === 'number') {
-                    rawOffsets.add(cursor);
+            let afterCursor = 0;
+            let beforeCursor = 0;
+            const isWord = (ch: string | undefined): boolean =>
+                ch !== undefined && /[\w$]/.test(ch);
+            const editedRanges: DocEditedRange[] = [];
+            const pushInsertRange = (
+                startOffset: number,
+                endOffset: number,
+            ) => {
+                if (endOffset <= startOffset) {
+                    return;
                 }
-            }
-            const editedPositions: Array<{
-                offset: number;
-                relPos: Uint8Array;
-            }> = [];
-            for (const offset of rawOffsets) {
-                const clamped = Math.max(0, Math.min(offset, text.length));
-                const relPos = Y.encodeRelativePosition(
-                    Y.createRelativePositionFromTypeIndex(text, clamped),
+                const inserted = afterText.slice(startOffset, endOffset);
+                const purelyFormatting =
+                    inserted.trim().length === 0 &&
+                    !(
+                        isWord(afterText[startOffset - 1]) &&
+                        isWord(afterText[endOffset])
+                    );
+                if (purelyFormatting) {
+                    return;
+                }
+                const clampedStart = Math.max(
+                    0,
+                    Math.min(startOffset, text.length),
                 );
-                editedPositions.push({ offset: clamped, relPos });
+                const clampedEnd = Math.max(
+                    clampedStart,
+                    Math.min(endOffset, text.length),
+                );
+                const startRel = Y.encodeRelativePosition(
+                    Y.createRelativePositionFromTypeIndex(
+                        text,
+                        clampedStart,
+                        0,
+                    ),
+                );
+                const endRel = Y.encodeRelativePosition(
+                    Y.createRelativePositionFromTypeIndex(
+                        text,
+                        clampedEnd,
+                        clampedEnd > clampedStart ? -1 : 0,
+                    ),
+                );
+                editedRanges.push({
+                    endOffset: clampedEnd,
+                    endRel,
+                    isDelete: false,
+                    startOffset: clampedStart,
+                    startRel,
+                });
+            };
+            const pushDeleteRange = (atAfter: number, deleted: string) => {
+                if (deleted.length === 0) {
+                    return;
+                }
+                const purelyFormatting =
+                    deleted.trim().length === 0 &&
+                    !(
+                        isWord(afterText[atAfter - 1]) &&
+                        isWord(afterText[atAfter])
+                    );
+                if (purelyFormatting) {
+                    return;
+                }
+                const clamped = Math.max(0, Math.min(atAfter, text.length));
+                const rel = Y.encodeRelativePosition(
+                    Y.createRelativePositionFromTypeIndex(text, clamped, 0),
+                );
+                editedRanges.push({
+                    endOffset: clamped,
+                    endRel: rel,
+                    isDelete: true,
+                    startOffset: clamped,
+                    startRel: rel,
+                });
+            };
+
+            const ops = yEvent.delta;
+            for (let i = 0; i < ops.length; i++) {
+                const op = ops[i];
+                if (typeof op.retain === 'number') {
+                    afterCursor += op.retain;
+                    beforeCursor += op.retain;
+                    continue;
+                }
+                // Coalesce adjacent delete+insert (or insert+delete) replacement
+                // pairs and strip their common prefix/suffix so bulk replacements
+                // (e.g. Prettier / Monaco format edits) only stamp the exact diff.
+                const next = ops[i + 1];
+                const isDelIns =
+                    typeof op.delete === 'number' &&
+                    typeof next?.insert === 'string';
+                const isInsDel =
+                    typeof op.insert === 'string' &&
+                    typeof next?.delete === 'number';
+                if (isDelIns || isInsDel) {
+                    const delLen = isDelIns
+                        ? (op.delete as number)
+                        : (next.delete as number);
+                    const insStr = isInsDel
+                        ? (op.insert as string)
+                        : (next.insert as string);
+                    const deleted = beforeText.slice(
+                        beforeCursor,
+                        beforeCursor + delLen,
+                    );
+                    let prefix = 0;
+                    const minLen = Math.min(deleted.length, insStr.length);
+                    while (
+                        prefix < minLen &&
+                        deleted.charCodeAt(prefix) === insStr.charCodeAt(prefix)
+                    ) {
+                        prefix += 1;
+                    }
+                    let suffix = 0;
+                    while (
+                        suffix < minLen - prefix &&
+                        deleted.charCodeAt(deleted.length - 1 - suffix) ===
+                            insStr.charCodeAt(insStr.length - 1 - suffix)
+                    ) {
+                        suffix += 1;
+                    }
+                    const diffStart = afterCursor + prefix;
+                    const diffEnd = afterCursor + insStr.length - suffix;
+                    const diffDeleted = deleted.slice(
+                        prefix,
+                        deleted.length - suffix,
+                    );
+                    if (diffEnd > diffStart) {
+                        pushInsertRange(diffStart, diffEnd);
+                    } else if (diffDeleted.length > 0) {
+                        pushDeleteRange(diffStart, diffDeleted);
+                    }
+                    beforeCursor += delLen;
+                    afterCursor += insStr.length;
+                    i += 1;
+                    continue;
+                }
+                if (typeof op.insert === 'string') {
+                    const startOffset = afterCursor;
+                    const endOffset = afterCursor + op.insert.length;
+                    afterCursor = endOffset;
+                    pushInsertRange(startOffset, endOffset);
+                } else if (typeof op.delete === 'number') {
+                    const deleted = beforeText.slice(
+                        beforeCursor,
+                        beforeCursor + op.delete,
+                    );
+                    beforeCursor += op.delete;
+                    pushDeleteRange(afterCursor, deleted);
+                }
             }
             this.callbacks.onTextMutated({
                 afterText,
                 authorKind,
                 authorPeerId,
                 beforeText,
-                editedPositions,
+                editedRanges,
                 filePath: entry.path,
-                resolveRelPos: (relBytes: Uint8Array) => {
-                    try {
-                        const rel = Y.decodeRelativePosition(relBytes);
-                        const abs =
-                            Y.createAbsolutePositionFromRelativePosition(
-                                rel,
-                                doc,
-                            );
-                        if (!abs || abs.type !== text) {
-                            return null;
-                        }
-                        return abs.index;
-                    } catch {
-                        return null;
-                    }
-                },
+                resolveRelPos: (relBytes: Uint8Array) =>
+                    this.resolveRelativePosition(entry.path, relBytes),
             });
         });
 
@@ -327,14 +448,18 @@ export class WorkspaceDocStore {
      */
     resolveRelativePosition(
         filePath: string,
-        relPosBytes: readonly number[],
+        relPosBytes: Uint8Array | readonly number[],
     ): number | null {
         const entry = this.docs.get(filePath);
         if (!entry || relPosBytes.length === 0) {
             return null;
         }
         try {
-            const rel = Y.decodeRelativePosition(new Uint8Array(relPosBytes));
+            const bytes =
+                relPosBytes instanceof Uint8Array
+                    ? relPosBytes
+                    : new Uint8Array(relPosBytes);
+            const rel = Y.decodeRelativePosition(bytes);
             const abs = Y.createAbsolutePositionFromRelativePosition(
                 rel,
                 entry.doc,

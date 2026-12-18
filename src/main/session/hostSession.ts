@@ -670,6 +670,7 @@ export class HostSession implements HostRpcTarget {
                 source,
                 committedSources,
                 this.claims,
+                (rel) => this.docs.resolveRelativePosition(normalized, rel),
             )
         ) {
             this.broadcastClaims();
@@ -752,6 +753,7 @@ export class HostSession implements HostRpcTarget {
             this.docs.getContent(normalized),
             this.playback.getCommittedSlotSources(normalized),
             this.claims,
+            (rel) => this.docs.resolveRelativePosition(normalized, rel),
         );
         if (released || prunedAfterCommit) {
             this.broadcastClaims();

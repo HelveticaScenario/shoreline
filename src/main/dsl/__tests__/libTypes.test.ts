@@ -21,16 +21,17 @@ describe('generated DSL lib', () => {
         ]);
     });
 
-    test('lib omits $cycle, .cycle(), explicit id, DropFirst, KitOutputs, and KitPattern.lanes', () => {
-        expect(libSource).not.toContain('export function $cycle');
-        expect(libSource).not.toMatch(/^\s*cycle\s*\(/m);
-        expect(libSource).not.toContain('type DropFirst');
-        expect(libSource).not.toContain('type KitOutputs');
+    test('lib includes $cycle and .cycle() while omitting explicit id and KitPattern.lanes', () => {
+        expect(libSource).toContain('export function $cycle');
+        expect(libSource).toMatch(/^\s*cycle\s*\(/m);
+        expect(libSource).toContain('type DropFirst');
+        expect(libSource).toContain('type KitOutputs');
         expect(libSource).not.toMatch(/\bid\?:\s*string/);
         const kitStart = libSource.indexOf('interface KitPattern');
         expect(kitStart).toBeGreaterThan(-1);
         const kitEnd = libSource.indexOf('\n}', kitStart);
         expect(libSource.slice(kitStart, kitEnd)).not.toMatch(/\blanes\s*\(/);
+        expect(libSource.slice(kitStart, kitEnd)).toMatch(/\bcycle\s*\(/);
     });
 
     test('collections index and iterate as one-lane collections', async () => {

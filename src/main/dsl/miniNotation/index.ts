@@ -25,6 +25,7 @@ import {
     cycleOf,
     cycleSettings,
     isPatternPayload,
+    makeCycle,
     type PAYLOAD,
     patternPayload,
     registerPattern,
@@ -730,6 +731,7 @@ function factorArgumentSpans(
  * module takes it.
  */
 export const PATTERN_METHODS = [
+    'cycle',
     'fast',
     'slow',
     'struct',
@@ -802,6 +804,7 @@ function patternHandle<T extends PatternPayload>(
     const methods = {
         beat: (t: number | string, div: number | string) =>
             makeBeat(pattern, t, div),
+        cycle: (...rest: unknown[]) => makeCycle(pattern, rest),
         fast: (factor: number | string) => makeFast(pattern, factor),
         glide: (g: number | string, curve?: GlideCurve, mode?: GlideMode) =>
             makeGlide(pitched(pattern, 'glide'), g, curve, mode),

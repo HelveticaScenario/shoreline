@@ -246,7 +246,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
     Pattern: {
         description:
             'A mini-notation pattern, made by `$` or `$arrange`. A pattern is a pure blueprint until a track or `const` reads its outputs (`_cv`, `_gate`, `_trig`, `_velocity`) or chains a module onto it. ' +
-            'The pattern methods each give a new pattern; `.trans` transposes by scale degrees on a `.scale(...)` pattern, or by integer semitones in V/Oct otherwise. Use `.groove(...)`, `.velocity(...)`, `.ribbon(...)` and `.playhead(...)` to customize timing and playback.',
+            'The pattern methods each give a new pattern; `.trans` transposes by scale degrees on a `.scale(...)` pattern, or by integer semitones in V/Oct otherwise. Use `.groove(...)`, `.velocity(...)`, `.ribbon(...)` and `.playhead(...)` — or `$cycle(pattern, ...)` / `.cycle(...)` — to customize timing and playback.',
         examples: [
             'const seq = $`c e g a`\nmelody: $saw(seq).amp($perc(seq))   // one sequencer: pitch for the saw, triggers for the envelope',
             "melody: $`c3 ~ g3 ~`.fast(2).saw().lpf('800hz')   // pattern methods, then chain modules",
@@ -331,6 +331,13 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
                     'const g = $groove({ timing: [0, 0.3], velocity: [1, 0.6], grid: 8 })\nconst seq = $`c4 e4 g4 c5`.groove(g).velocity(g._velocity)',
                 name: 'velocity',
                 signature: 'velocity(velocity: LaneSum<Signal>): Pattern',
+            },
+            {
+                description:
+                    'Play this pattern through a `$cycle` of its own, with `$cycle` settings',
+                example: 'const seq = $`c e g`.cycle({ ribbon: [0, 2] })',
+                name: 'cycle',
+                signature: 'cycle(config?): CycleOutputs',
             },
             {
                 description:
@@ -487,9 +494,11 @@ export const DOCS_ALIASES: Readonly<Record<string, DocsAlias>> = {
     CaseVariants: type('Scale'),
     ControlGroupParams: { name: '$cGroup', symbolType: 'global' },
     DefaultKit: type('Pattern'),
+    DropFirst: type('Pattern'),
     ElementsOf: { name: '$cartesian', symbolType: 'global' },
     GlideMode: type('GlideCurve'),
     KitLanes: type('Pattern'),
+    KitOutputs: type('Pattern'),
     KitPattern: type('Pattern'),
     LaneSum: type('LaneSum<Signal>'),
     ModeString: type('Scale'),

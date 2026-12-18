@@ -15,7 +15,6 @@ import { openNode } from './nodeBase';
 import { dotMember, unwrapAssertions } from './nodeQueries';
 import { parseShoreline } from './parser';
 import { canonical } from './sameProgram';
-import type { PatchSlotNode } from './slotTree';
 import { labelParts, splitTrackPrefix, withTrackState } from './trackLabels';
 
 /** Separator between a top-level slot ID (`track:kick`) and a sub-slot facet key (`state`, `tr808.kick.tone`). */
@@ -209,34 +208,6 @@ function hasDirectDotAt(
             continue;
         }
         return ch === '.' || (ch === '?' && source[i + 1] === '.');
-    }
-    return false;
-}
-
-/** Returns true if the first non-whitespace token at `offset` is `)` (parenthesized operand). */
-function startsWithClosingParen(
-    source: string,
-    offset: number,
-    limit: number,
-): boolean {
-    let i = offset;
-    while (i < limit) {
-        const ch = source[i];
-        if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
-            i += 1;
-            continue;
-        }
-        if (ch === '/' && source[i + 1] === '/') {
-            const nl = source.indexOf('\n', i + 2);
-            i = nl === -1 ? limit : nl + 1;
-            continue;
-        }
-        if (ch === '/' && source[i + 1] === '*') {
-            const close = source.indexOf('*/', i + 2);
-            i = close === -1 ? limit : close + 2;
-            continue;
-        }
-        return ch === ')';
     }
     return false;
 }
@@ -477,17 +448,6 @@ function trimmedDotStart(
     return i;
 }
 
-function methodHeaderEnd(source: string, step: TailStep): number {
-    if (step.kind === 'member') {
-        return step.node.end;
-    }
-    const openParen = source.indexOf('(', step.dotStart);
-    if (openParen !== -1 && openParen < step.node.end) {
-        return openParen;
-    }
-    return step.node.end;
-}
-
 function tailStepsEqualOwn(cStep: TailStep, lStep: TailStep): boolean {
     if (cStep.kind !== lStep.kind || cStep.name !== lStep.name) {
         return false;
@@ -507,35 +467,6 @@ function tailStepsEqualOwn(cStep: TailStep, lStep: TailStep): boolean {
         }
     }
     return true;
-}
-
-/** Longest Increasing Subsequence indices (into `values`) for order-change detection. */
-function computeLisIndices(values: readonly number[]): Set<number> {
-    const n = values.length;
-    if (n === 0) {
-        return new Set();
-    }
-    const dp = new Array<number>(n).fill(1);
-    const prev = new Array<number>(n).fill(-1);
-    let bestEnd = 0;
-    for (let i = 0; i < n; i++) {
-        for (let j = 0; j < i; j++) {
-            if (values[j] < values[i] && dp[j] + 1 > dp[i]) {
-                dp[i] = dp[j] + 1;
-                prev[i] = j;
-            }
-        }
-        if (dp[i] > dp[bestEnd]) {
-            bestEnd = i;
-        }
-    }
-    const kept = new Set<number>();
-    let cur = bestEnd;
-    while (cur !== -1) {
-        kept.add(cur);
-        cur = prev[cur];
-    }
-    return kept;
 }
 
 /** Canonical LCS matching of array elements, returning matched `(ci, li)` pairs in ascending order. */
@@ -718,225 +649,6 @@ function isBinaryExpression(node: ShorelineNode): node is ShorelineNode & {
     return node.type === 'BinaryExpression';
 }
 
-function exprsShareStructure(a: ShorelineNode, b: ShorelineNode): boolean {
-    if (canonicalEqual(a, b)) {
-        return true;
-    }
-    const aUn = unwrapAssertions(a);
-    const bUn = unwrapAssertions(b);
-    if (isSimpleObject(aUn) && isSimpleObject(bUn)) {
-        return true;
-    }
-    if (isSimpleArray(aUn) && isSimpleArray(bUn)) {
-        return true;
-    }
-    if (
-        isBinaryExpression(aUn) &&
-        isBinaryExpression(bUn) &&
-        aUn.operator === bUn.operator
-    ) {
-        return true;
-    }
-    const aSteps = unwindChain(aUn);
-    const bSteps = unwindChain(bUn);
-    if (aSteps.length === 0 || bSteps.length === 0) {
-        return false;
-    }
-    if (
-        (aSteps[0].kind === 'call' || aSteps.length > 1) &&
-        headsAlign(aSteps[0], bSteps[0])
-    ) {
-        return true;
-    }
-    const aTail = aSteps.slice(1).filter(isTailStep);
-    const bTail = bSteps.slice(1).filter(isTailStep);
-    return pairChainTails(aTail, bTail).length > 0;
-}
-
-// ── Facet extraction (for offset hit-testing / auto-claim) ──────────────────
-
-function extractExpressionFacets(
-    expr: ShorelineNode,
-    slotId: string,
-    prefix: string,
-    out: SlotFacet[],
-): void {
-    const unwrapped = unwrapAssertions(expr);
-    if (isSimpleObject(unwrapped)) {
-        for (const prop of unwrapped.properties) {
-            const name = propertyKeyName(prop);
-            if (!name) {
-                continue;
-            }
-            const propKey = prefix ? `${prefix}.${name}` : name;
-            const val = unwrapAssertions(prop.value);
-            if (
-                isSimpleObject(val) ||
-                isSimpleArray(val) ||
-                val.type === 'CallExpression' ||
-                val.type === 'MemberExpression'
-            ) {
-                extractExpressionFacets(
-                    val,
-                    slotId,
-                    val.type === 'CallExpression' ||
-                        val.type === 'MemberExpression'
-                        ? `${propKey}/`
-                        : propKey,
-                    out,
-                );
-            } else {
-                out.push({
-                    facetId: makeFacetId(slotId, propKey),
-                    facetKey: propKey,
-                    label: name,
-                    slotId,
-                    span: { end: prop.end, start: prop.start },
-                });
-            }
-        }
-        return;
-    }
-
-    if (isSimpleArray(unwrapped)) {
-        for (let i = 0; i < unwrapped.elements.length; i++) {
-            const el = unwrapped.elements[i];
-            if (!el) {
-                continue;
-            }
-            const itemKey = prefix ? `${prefix}.${i}` : String(i);
-            const val = unwrapAssertions(el);
-            if (
-                isSimpleObject(val) ||
-                isSimpleArray(val) ||
-                val.type === 'CallExpression' ||
-                val.type === 'MemberExpression'
-            ) {
-                extractExpressionFacets(
-                    val,
-                    slotId,
-                    val.type === 'CallExpression' ||
-                        val.type === 'MemberExpression'
-                        ? `${itemKey}/`
-                        : itemKey,
-                    out,
-                );
-            } else {
-                out.push({
-                    facetId: makeFacetId(slotId, itemKey),
-                    facetKey: itemKey,
-                    label: formatFacetLabel(itemKey),
-                    slotId,
-                    span: { end: el.end, start: el.start },
-                });
-            }
-        }
-        return;
-    }
-
-    const steps = unwindChain(unwrapped);
-    if (steps.length === 1 && steps[0].kind === 'base') {
-        if (prefix) {
-            const cleanKey = prefix.endsWith('/')
-                ? prefix.slice(0, -1)
-                : prefix;
-            out.push({
-                facetId: makeFacetId(slotId, cleanKey),
-                facetKey: cleanKey,
-                label:
-                    steps[0].name === 'pattern'
-                        ? 'pattern'
-                        : formatFacetLabel(cleanKey),
-                slotId,
-                span: { end: unwrapped.end, start: unwrapped.start },
-            });
-        }
-        return;
-    }
-
-    const joinStep = (key: string): string => {
-        if (!prefix) {
-            return key;
-        }
-        return prefix.endsWith('/') ? `${prefix}${key}` : `${prefix}/${key}`;
-    };
-
-    for (const step of steps) {
-        if (step.kind === 'base' && step.name === 'pattern') {
-            const key = joinStep('pattern');
-            out.push({
-                facetId: makeFacetId(slotId, key),
-                facetKey: key,
-                label: 'pattern',
-                slotId,
-                span: { end: step.node.end, start: step.node.start },
-            });
-            continue;
-        }
-        if (step.kind !== 'call' && step.kind !== 'method') {
-            continue;
-        }
-        const args = step.node.arguments;
-        const stepKey = joinStep(step.key);
-        if (hasSpreadArg(args)) {
-            out.push({
-                facetId: makeFacetId(slotId, stepKey),
-                facetKey: stepKey,
-                label: step.name,
-                slotId,
-                span: { end: step.node.end, start: step.node.start },
-            });
-            continue;
-        }
-        const singleObjectArg =
-            args.filter((a) => isSimpleObject(unwrapAssertions(a))).length ===
-            1;
-        for (let i = 0; i < args.length; i++) {
-            const arg = args[i];
-            const argUnwrapped = unwrapAssertions(arg);
-            if (isSimpleObject(argUnwrapped)) {
-                const objPrefix = singleObjectArg ? stepKey : `${stepKey}.${i}`;
-                extractExpressionFacets(argUnwrapped, slotId, objPrefix, out);
-                continue;
-            }
-            const argKey = `${stepKey}.${i}`;
-            if (isSimpleArray(argUnwrapped)) {
-                extractExpressionFacets(argUnwrapped, slotId, argKey, out);
-                continue;
-            }
-            if (
-                argUnwrapped.type === 'CallExpression' ||
-                argUnwrapped.type === 'MemberExpression'
-            ) {
-                const beforeLen = out.length;
-                extractExpressionFacets(
-                    argUnwrapped,
-                    slotId,
-                    `${argKey}/`,
-                    out,
-                );
-                if (out.length === beforeLen) {
-                    out.push({
-                        facetId: makeFacetId(slotId, argKey),
-                        facetKey: argKey,
-                        label: labelForArgNode(step.name, args, i, arg, argKey),
-                        slotId,
-                        span: { end: arg.end, start: arg.start },
-                    });
-                }
-                continue;
-            }
-            out.push({
-                facetId: makeFacetId(slotId, argKey),
-                facetKey: argKey,
-                label: labelForArgNode(step.name, args, i, arg, argKey),
-                slotId,
-                span: { end: arg.end, start: arg.start },
-            });
-        }
-    }
-}
-
 function statementRootExpression(stmt: Statement): Expression | null {
     if (isTrackStatement(stmt)) {
         return stmt.body;
@@ -948,119 +660,6 @@ function statementRootExpression(stmt: Statement): Expression | null {
         return stmt.expression;
     }
     return null;
-}
-
-/**
- * Extracts all leaf semantic facets (mute/solo state, routing, patterns,
- * module params, options, slider defaults, EQ/keyframes items) from a valid slot.
- */
-export function extractSlotFacets(slot: PatchSlotNode): SlotFacet[] {
-    if (!slot.node || slot.broken) {
-        return [];
-    }
-    const out: SlotFacet[] = [];
-    if (isTrackStatement(slot.node)) {
-        const { label } = slot.node;
-        const parts = labelParts(label.raw);
-        const stateEnd = label.start + parts.prefixLength + parts.name.length;
-        out.push({
-            facetId: makeFacetId(slot.id, 'state'),
-            facetKey: 'state',
-            label: 'mute/solo',
-            slotId: slot.id,
-            span: { end: stateEnd, start: label.start },
-        });
-        if (parts.suffix !== null) {
-            const dollarIdx = label.raw.indexOf('$', parts.prefixLength);
-            if (dollarIdx !== -1) {
-                out.push({
-                    facetId: makeFacetId(slot.id, 'routing'),
-                    facetKey: 'routing',
-                    label: 'routing',
-                    slotId: slot.id,
-                    span: { end: label.end, start: label.start + dollarIdx },
-                });
-            }
-        }
-        extractExpressionFacets(slot.node.body, slot.id, '', out);
-        return out;
-    }
-    const expr = statementRootExpression(slot.node);
-    if (expr) {
-        extractExpressionFacets(expr, slot.id, '', out);
-    }
-    return out;
-}
-
-/**
- * Finds the narrowest claimable facet ID covering `offset` within `slot`.
- * When `committedSlotSource` is provided, dirty facets take precedence so
- * edits inside newly added/modified properties or structural changes resolve
- * to the exact facet that will be spliced on `Cmd+Enter`.
- */
-export function findFacetAtOffset(
-    slot: PatchSlotNode,
-    offset: number,
-    committedSlotSource?: string,
-): string {
-    if (!slot.node || slot.broken) {
-        return slot.id;
-    }
-    if (committedSlotSource !== undefined) {
-        const diff = diffSlotFacets(
-            committedSlotSource,
-            slot.sourceText,
-            slot.id,
-            slot.span.start,
-        );
-        let bestDirty: DirtySlotFacet | null = null;
-        for (const f of diff.facets) {
-            if (offset >= f.span.start && offset <= f.span.end) {
-                if (
-                    !bestDirty ||
-                    f.span.end - f.span.start <
-                        bestDirty.span.end - bestDirty.span.start
-                ) {
-                    bestDirty = f;
-                }
-            }
-        }
-        if (bestDirty) {
-            return bestDirty.facetId;
-        }
-        if (diff.facets.length === 1 && diff.structural) {
-            return diff.facets[0].facetId;
-        }
-    }
-
-    if (isTrackStatement(slot.node)) {
-        const { label } = slot.node;
-        if (offset >= label.start && offset <= label.end) {
-            const parts = labelParts(label.raw);
-            const dollarIdx = label.raw.indexOf('$', parts.prefixLength);
-            if (dollarIdx !== -1 && offset >= label.start + dollarIdx) {
-                return makeFacetId(slot.id, 'routing');
-            }
-            return makeFacetId(slot.id, 'state');
-        }
-    }
-
-    const facets = extractSlotFacets(slot);
-    let best: SlotFacet | null = null;
-    for (const f of facets) {
-        if (offset >= f.span.start && offset <= f.span.end) {
-            if (
-                !best ||
-                f.span.end - f.span.start < best.span.end - best.span.start
-            ) {
-                best = f;
-            }
-        }
-    }
-    if (best) {
-        return best.facetId;
-    }
-    return isTrackStatement(slot.node) ? makeFacetId(slot.id, 'body') : slot.id;
 }
 
 // ── Structural AST diff + recursive surgical splice ─────────────────────────
@@ -1830,95 +1429,9 @@ function diffAndSpliceExpr(
         );
     }
 
-    // Wrapping an expression in a binary op (`$saw('c2')` -> `$saw('c2') + $sine('g2')`).
-    if (
-        !isBinaryExpression(cUn) &&
-        isBinaryExpression(lUn) &&
-        !startsWithClosingParen(ctx.liveSource, lUn.left.end, lUn.end) &&
-        exprsShareStructure(cUn, lUn.left)
-    ) {
-        const nextLeft = diffAndSpliceExpr(
-            cUn,
-            lUn.left,
-            prefix,
-            fallbackLabel,
-            ctx,
-            selected,
-            applied,
-        );
-        const opKey = cleanPrefix ? `${cleanPrefix}.op` : 'op';
-        const opFacetId = makeFacetId(ctx.slotId, opKey);
-        const opStart = trimmedDotStart(ctx.liveSource, lUn.left.end, lUn.end);
-        ctx.facets.push({
-            facetId: opFacetId,
-            facetKey: opKey,
-            kind: 'added',
-            label: `${lUn.operator} expr`,
-            slotId: ctx.slotId,
-            span: shiftSpan({ end: lUn.end, start: opStart }, ctx.liveOffset),
-        });
-        const includeOp = Boolean(
-            selected && isFacetSelected(selected, opFacetId),
-        );
-        if (includeOp) {
-            applied.add(opFacetId);
-        }
-        if (!selected) {
-            return '';
-        }
-        const suffix = includeOp
-            ? ctx.liveSource.slice(lUn.left.end, lUn.end)
-            : '';
-        return applyReplacements(ctx.committedSource, cNode.start, cNode.end, [
-            { end: cUn.end, start: cUn.start, text: nextLeft + suffix },
-        ]);
-    }
-
-    // Unwrapping a binary op (`$saw('c2') + $sine('g2')` -> `$saw('c2')`).
-    if (
-        isBinaryExpression(cUn) &&
-        !isBinaryExpression(lUn) &&
-        !startsWithClosingParen(ctx.committedSource, cUn.left.end, cUn.end) &&
-        exprsShareStructure(cUn.left, lUn)
-    ) {
-        const nextLeft = diffAndSpliceExpr(
-            cUn.left,
-            lUn,
-            prefix,
-            fallbackLabel,
-            ctx,
-            selected,
-            applied,
-        );
-        const opKey = cleanPrefix ? `${cleanPrefix}.op` : 'op';
-        const opFacetId = makeFacetId(ctx.slotId, opKey);
-        ctx.facets.push({
-            facetId: opFacetId,
-            facetKey: opKey,
-            kind: 'removed',
-            label: `${cUn.operator} expr`,
-            slotId: ctx.slotId,
-            span: shiftSpan({ end: lUn.end, start: lUn.end }, ctx.liveOffset),
-        });
-        const removeOp = Boolean(
-            selected && isFacetSelected(selected, opFacetId),
-        );
-        if (removeOp) {
-            applied.add(opFacetId);
-        }
-        if (!selected) {
-            return '';
-        }
-        const suffix = removeOp
-            ? ''
-            : ctx.committedSource.slice(cUn.left.end, cUn.end);
-        return applyReplacements(ctx.committedSource, cNode.start, cNode.end, [
-            { end: cUn.end, start: cUn.start, text: nextLeft + suffix },
-        ]);
-    }
-
-    // Sequence-aligned fluent chain diff & splice (handles added, removed,
-    // reordered/swapped modules, head swaps, member taps, and nested param edits).
+    // Sequence-aligned fluent chain diff & splice (handles added/removed
+    // modules, head swaps, member taps, and nested param edits; reordered
+    // chains fall back cleanly to `::body` since signal routing order changed).
     const cSteps = unwindChain(cUn);
     const lSteps = unwindChain(lUn);
     const isChainCandidate =
@@ -1945,9 +1458,15 @@ function diffAndSpliceExpr(
             );
         const headAligned = headsAlign(c0, l0);
         const paired = directDotsOnly ? pairChainTails(cTail, lTail) : [];
-        const alignedCount = directDotsOnly
-            ? (headAligned ? 1 : 0) + paired.length
-            : 0;
+        // Reordered chains (non-monotonic `ci` order) are structural routing
+        // changes and fall back cleanly to `::body`.
+        const isMonotonic = paired.every(
+            (p, idx) => idx === 0 || p.ci > paired[idx - 1].ci,
+        );
+        const alignedCount =
+            directDotsOnly && isMonotonic
+                ? (headAligned ? 1 : 0) + paired.length
+                : 0;
 
         if (alignedCount > 0) {
             const joinStep = (key: string): string => {
@@ -1970,13 +1489,9 @@ function diffAndSpliceExpr(
             // alone in the same gap between aligned steps.
             const tapSwapByC = new Map<number, { li: number; key: string }>();
             const tapSwapByL = new Map<number, number>();
-            const lisIndices = computeLisIndices(paired.map((p) => p.ci));
-            const monotonicAnchors = paired.filter((_, idx) =>
-                lisIndices.has(idx),
-            );
             const gapBounds = [
                 { ci: -1, li: -1 },
-                ...monotonicAnchors,
+                ...paired,
                 { ci: cTail.length, li: lTail.length },
             ];
             let tapSwapCount = 0;
@@ -2110,12 +1625,10 @@ function diffAndSpliceExpr(
                 }
             }
 
-            // 2. Detect reordered/moved paired tail steps via LIS on committed indices
-            const moveSelectedLive = new Set<number>();
+            // 2. Paired tail steps (monotonic order)
             const pairedStepTextByC = new Map<number, string>();
 
-            for (let idx = 0; idx < paired.length; idx++) {
-                const { ci, li } = paired[idx];
+            for (const { ci, li } of paired) {
                 const cStep = cTail[ci];
                 const lStep = lTail[li];
                 if (cStep.kind === 'method' && lStep.kind === 'method') {
@@ -2148,34 +1661,6 @@ function diffAndSpliceExpr(
                             cStep.node.end,
                         ),
                     );
-                }
-
-                if (!lisIndices.has(idx)) {
-                    const orderKey = joinStep(`order.${cStep.key}`);
-                    const orderFacetId = makeFacetId(ctx.slotId, orderKey);
-                    const dotPos = trimmedDotStart(
-                        ctx.liveSource,
-                        lStep.dotStart,
-                        lStep.node.end,
-                    );
-                    ctx.facets.push({
-                        facetId: orderFacetId,
-                        facetKey: orderKey,
-                        kind: 'modified',
-                        label: `move .${lStep.name}`,
-                        slotId: ctx.slotId,
-                        span: shiftSpan(
-                            {
-                                end: methodHeaderEnd(ctx.liveSource, lStep),
-                                start: dotPos,
-                            },
-                            ctx.liveOffset,
-                        ),
-                    });
-                    if (selected && isFacetSelected(selected, orderFacetId)) {
-                        applied.add(orderFacetId);
-                        moveSelectedLive.add(li);
-                    }
                 }
             }
 
@@ -2305,8 +1790,8 @@ function diffAndSpliceExpr(
             }
 
             // 6. Reconstruct spliced chain preserving formatting & independent edits:
-            //    start with committed skeleton (minus selected removals and selected moves),
-            //    then insert selected additions & moves at their live positions.
+            //    start with committed skeleton (minus selected removals),
+            //    then insert selected additions at their live positions.
             const pieces: Array<{ li: number | null; text: string }> = [];
             for (let ci = 0; ci < cTail.length; ci++) {
                 if (remSelectedC.has(ci)) {
@@ -2322,9 +1807,6 @@ function diffAndSpliceExpr(
                 }
                 const li = pairedByC.get(ci);
                 if (li !== undefined) {
-                    if (moveSelectedLive.has(li)) {
-                        continue;
-                    }
                     pieces.push({
                         li,
                         text: pairedStepTextByC.get(ci) ?? '',
@@ -2343,9 +1825,7 @@ function diffAndSpliceExpr(
             }
 
             for (let li = 0; li < lTail.length; li++) {
-                const isAdd = addSelectedLive.has(li);
-                const isMove = moveSelectedLive.has(li);
-                if (!isAdd && !isMove) {
+                if (!addSelectedLive.has(li)) {
                     continue;
                 }
                 let insertIdx = 0;
@@ -2356,13 +1836,13 @@ function diffAndSpliceExpr(
                         break;
                     }
                 }
-                const text = isAdd
-                    ? ctx.liveSource.slice(
-                          lTail[li].dotStart,
-                          lTail[li].node.end,
-                      )
-                    : (pairedStepTextByC.get(pairedByL.get(li)!) ?? '');
-                pieces.splice(insertIdx, 0, { li, text });
+                pieces.splice(insertIdx, 0, {
+                    li,
+                    text: ctx.liveSource.slice(
+                        lTail[li].dotStart,
+                        lTail[li].node.end,
+                    ),
+                });
             }
 
             const reconstructed = headText + pieces.map((p) => p.text).join('');

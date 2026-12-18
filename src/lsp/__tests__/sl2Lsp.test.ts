@@ -57,14 +57,15 @@ describe('.sl2 in shoreline-lsp', () => {
         expect(diags).toEqual([]);
     });
 
-    it('reports type errors on non-void top-level global calls, $cycle, .cycle, explicit id, and leaked := while allowing top-level let and destructuring', async () => {
+    it('reports type errors on non-void top-level global calls, explicit id, and leaked := while allowing $cycle, .cycle(), top-level let, and destructuring', async () => {
         const uri = 'file:///workspace/errors.sl2.mts';
         const text = [
             '$saw("c2")',
             'let x = 42',
             'const [a, b] = [1, 2]',
-            'const badCycle = $cycle($`c4 e4`)',
-            'const badMethod = $`c4 e4`.cycle()',
+            'const goodCycle = $cycle($`c4 e4`, { ribbon: [0, 2] })',
+            'const goodMethod = $`c4 e4`.cycle({ ribbon: [0, 2] })',
+            'cycleTrack: $saw(goodCycle).add($sine(goodMethod))',
             'const badId = $saw("c2", { id: "foo" })',
             'bass: $saw(seq := $`c2 e2`).amp($perc(seq))',
             'lead: $sine(seq)',
@@ -91,8 +92,9 @@ describe('.sl2 in shoreline-lsp', () => {
         expect(
             diags.some((d) => d.range.start.line === 2 && d.code === 'SL1004'),
         ).toBe(false);
-        expect(messages.some((m) => m.includes('$cycle'))).toBe(true);
-        expect(messages.some((m) => m.includes('cycle'))).toBe(true);
+        // $cycle and .cycle() are valid with zero diagnostics on lines 3 and 4
+        expect(diags.filter((d) => d.range.start.line === 3)).toEqual([]);
+        expect(diags.filter((d) => d.range.start.line === 4)).toEqual([]);
         expect(messages.some((m) => m.includes("'id'"))).toBe(true);
         expect(messages.some((m) => m.includes("'seq'"))).toBe(true);
 
@@ -367,7 +369,7 @@ describe('.sl2 in shoreline-lsp', () => {
         const compItem = comps.items.find((i) => i.label === '$comp');
         expect(compItem?.labelDetails?.description).toBe('experimental');
 
-        // Broken dot-completion `seq.` offers .sl2 pattern methods and not `cycle`
+        // Broken dot-completion `seq.` offers pattern methods including `cycle`, `groove`, `velocity`, `lanes`
         const dotUri = 'file:///workspace/broken-dot.sl2.mts';
         client.open(dotUri, 'const seq = $`c4 e4`\nlead: seq.');
         const dotComps = await client.request<CompletionList>(
@@ -379,10 +381,10 @@ describe('.sl2 in shoreline-lsp', () => {
             },
         );
         const dotLabels = dotComps.items.map((i) => i.label);
+        expect(dotLabels).toContain('cycle');
         expect(dotLabels).toContain('groove');
         expect(dotLabels).toContain('velocity');
         expect(dotLabels).toContain('lanes');
-        expect(dotLabels).not.toContain('cycle');
     });
 
     it('emits pattern .groove and .velocity output resolution and mono-fold hints', async () => {

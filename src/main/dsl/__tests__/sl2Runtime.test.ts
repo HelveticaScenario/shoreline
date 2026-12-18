@@ -153,24 +153,45 @@ describe('.sl2 patterns and cycle replacement', () => {
         ]);
     });
 
-    it('removes $cycle global and .cycle() method, and exposes .groove/.velocity/.lanes on patterns', () => {
-        expect(() => runSl2('lead: $saw($cycle($`c4 e4`))')).toThrow();
-        expect(() => runSl2('lead: $saw($`c4 e4`.cycle())')).toThrow();
-
+    it('supports $cycle global and .cycle() method alongside .groove/.velocity/.lanes on patterns', () => {
         const res = runSl2(
             [
                 'const g = $groove({ timing: [0, 0.3], velocity: [1, 0.6], grid: 8 })',
                 'const seq = $`c4 e4 g4 c5 g4 e4 c4 g3`.groove(g).velocity(g._velocity).lanes(3).ribbon(0, 2)',
                 'melody: $sine(seq).amp($adsr(seq)).amp(seq._velocity)',
+                'explicit: $saw($cycle($`c3 e3`, { ribbon: [0, 2], lanes: 2 }))',
+                'chained: $saw($`c4 g4`.groove(0).cycle({ ribbon: [1, 2] }))',
+                'drums: $tr808.kick($`bd sd`.kit().cycle({ groove: 0 }).k.bd)',
             ].join('\n'),
         );
-        const cycle = res.patch.modules.find((m) => m.moduleType === '$cycle');
-        expect(cycle).toBeDefined();
-        expect(cycle!.id).toBe('melody/$cycle-1');
-        expect(cycle!.params.lanes).toBe(3);
-        expect(cycle!.params.ribbon).toEqual([0, 2]);
-        expect(cycle!.params.groove).toBeDefined();
-        expect(cycle!.params.velocity).toBeDefined();
+        const byId = new Map(
+            res.patch.modules
+                .filter((m) => m.moduleType === '$cycle')
+                .map((m) => [m.id, m]),
+        );
+        expect([...byId.keys()].sort()).toEqual([
+            'chained/$cycle-1',
+            'drums/$cycle-1',
+            'explicit/$cycle-1',
+            'melody/$cycle-1',
+        ]);
+
+        const melodyCycle = byId.get('melody/$cycle-1')!;
+        expect(melodyCycle.params.lanes).toBe(3);
+        expect(melodyCycle.params.ribbon).toEqual([0, 2]);
+        expect(melodyCycle.params.groove).toBeDefined();
+        expect(melodyCycle.params.velocity).toBeDefined();
+
+        const explicitCycle = byId.get('explicit/$cycle-1')!;
+        expect(explicitCycle.params.lanes).toBe(2);
+        expect(explicitCycle.params.ribbon).toEqual([0, 2]);
+
+        const chainedCycle = byId.get('chained/$cycle-1')!;
+        expect(chainedCycle.params.groove).toBeDefined();
+        expect(chainedCycle.params.ribbon).toEqual([1, 2]);
+
+        const drumsCycle = byId.get('drums/$cycle-1')!;
+        expect(drumsCycle.params.groove).toBeDefined();
     });
 
     it('does not leak := inline bindings outside their label, const, or void global call', () => {

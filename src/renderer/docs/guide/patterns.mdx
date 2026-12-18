@@ -20,9 +20,11 @@ melody: $saw(seq).lpf('c5', 1).amp($adsr(seq))
 | `c3:M7`         | a chord, each note on a voice of its own              |
 | `d3(dorian)`    | every note of a scale at once                         |
 
-That is enough to get going. The `Pattern` type page on the Types tab covers
-the pattern methods (`.fast`, `.slow`, `.struct`, `.scale`, `.trans`,
-`.ribbon`, `.groove`, `.kit`), chord symbols, scales and tunings.
+That is enough to get going. The `$cycle` page on the Modules tab covers the
+full syntax, including chord symbols, scales and tunings, and parts that drift
+against each other; the `Pattern` page on the Types tab covers the pattern
+methods (`.fast`, `.slow`, `.struct`, `.scale`, `.trans`, `.ribbon`, `.groove`,
+`.velocity`, `.lanes`, `.cycle`, `.kit`).
 
 A pattern declared in a top-level `const` is a pure blueprint: every track that
 plays it runs its own clock-locked voice, so editing one track never disturbs
