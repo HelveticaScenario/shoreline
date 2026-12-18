@@ -195,10 +195,6 @@ describe('layoutDirtyHighlights', () => {
         expect(segments).toEqual([
             {
                 endColumn: 30,
-                flatBL: false,
-                flatBR: false,
-                flatTL: false,
-                flatTR: false,
                 group: 'self',
                 line: 1,
                 message:
@@ -207,10 +203,6 @@ describe('layoutDirtyHighlights', () => {
             },
             {
                 endColumn: 40,
-                flatBL: false,
-                flatBR: false,
-                flatTL: false,
-                flatTR: false,
                 group: 'other',
                 line: 1,
                 message: 'Unapplied delay edit · Sam',
@@ -219,7 +211,7 @@ describe('layoutDirtyHighlights', () => {
         ]);
     });
 
-    it('expands multi-line spans with exact stepped corner flattening and skips empty interior lines', () => {
+    it('expands multi-line spans into one segment per non-empty line and skips empty interior lines', () => {
         // Line 1: len 18 (maxCol 19), Line 2: len 11 (maxCol 12), Line 3: len 12 (maxCol 13)
         const lineMax = [0, 19, 12, 13];
         const { segments } = layoutDirtyHighlights(
@@ -240,37 +232,22 @@ describe('layoutDirtyHighlights', () => {
         );
 
         expect(segments).toEqual([
-            // Line 1 [1..19] over Line 2 [1..12]: left edge straight (flatBL), right overhang rounded (!flatBR)
             {
                 endColumn: 19,
-                flatBL: true,
-                flatBR: false,
-                flatTL: false,
-                flatTR: false,
                 group: 'self',
                 line: 1,
                 message: 'New slot · you',
                 startColumn: 1,
             },
-            // Line 2 [1..12] between [1..19] and [1..13]: all 4 corners tucked/aligned
             {
                 endColumn: 12,
-                flatBL: true,
-                flatBR: true,
-                flatTL: true,
-                flatTR: true,
                 group: 'self',
                 line: 2,
                 message: 'New slot · you',
                 startColumn: 1,
             },
-            // Line 3 [1..13] under Line 2 [1..12]: left aligned (flatTL), right overhangs (!flatTR)
             {
                 endColumn: 13,
-                flatBL: false,
-                flatBR: false,
-                flatTL: true,
-                flatTR: false,
                 group: 'self',
                 line: 3,
                 message: 'New slot · you',
@@ -295,7 +272,7 @@ describe('layoutDirtyHighlights', () => {
         expect(withBlank.segments.map((s) => s.line)).toEqual([1, 3]);
     });
 
-    it('flattens vertically touching same-group facets but never across different groups', () => {
+    it('separates zero-width removed markers from spanned highlights', () => {
         const { removedMarkers, segments } = layoutDirtyHighlights(
             [
                 facet({
@@ -303,21 +280,6 @@ describe('layoutDirtyHighlights', () => {
                     endLine: 1,
                     startColumn: 3,
                     startLine: 1,
-                }),
-                facet({
-                    endColumn: 10,
-                    endLine: 2,
-                    startColumn: 8,
-                    startLine: 2,
-                }),
-                facet({
-                    endColumn: 12,
-                    endLine: 3,
-                    isSelf: false,
-                    ownerName: 'Sam',
-                    ownerPeerId: 'peer-b',
-                    startColumn: 5,
-                    startLine: 3,
                 }),
                 facet({
                     endColumn: 6,
@@ -329,54 +291,27 @@ describe('layoutDirtyHighlights', () => {
                     startLine: 2,
                 }),
             ],
-            3,
+            2,
             () => 20,
             true,
         );
 
-        expect(removedMarkers).toHaveLength(1);
-        expect(removedMarkers[0]).toMatchObject({
-            column: 6,
-            group: 'self',
-            label: 'reverb',
-            line: 2,
-        });
+        expect(removedMarkers).toEqual([
+            {
+                column: 6,
+                group: 'self',
+                label: 'reverb',
+                line: 2,
+                message: 'Removed reverb · you',
+            },
+        ]);
         expect(segments).toEqual([
-            // Line 1 (self) [3..15] over Line 2 (self) [8..10]: neither corner of line 1 is covered
             {
                 endColumn: 15,
-                flatBL: false,
-                flatBR: false,
-                flatTL: false,
-                flatTR: false,
                 group: 'self',
                 line: 1,
                 message: 'Unapplied x edit · you',
                 startColumn: 3,
-            },
-            // Line 2 (self) [8..10] under Line 1 (self) [3..15]: both top corners flat; bottom NOT flat because line 3 is 'other'
-            {
-                endColumn: 10,
-                flatBL: false,
-                flatBR: false,
-                flatTL: true,
-                flatTR: true,
-                group: 'self',
-                line: 2,
-                message: 'Unapplied x edit · you',
-                startColumn: 8,
-            },
-            // Line 3 (other) [5..12]: unaffected by self above
-            {
-                endColumn: 12,
-                flatBL: false,
-                flatBR: false,
-                flatTL: false,
-                flatTR: false,
-                group: 'other',
-                line: 3,
-                message: 'Unapplied x edit · you',
-                startColumn: 5,
             },
         ]);
     });

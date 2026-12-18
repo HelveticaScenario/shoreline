@@ -247,26 +247,9 @@ export function useSlotDiffHighlights({
             }
 
             for (const seg of segments) {
-                const classes = [
-                    'shoreline-dirty-span',
-                    `shoreline-dirty-span--${seg.group}`,
-                ];
-                if (seg.flatTL) {
-                    classes.push('shoreline-dirty-span--tl-flat');
-                }
-                if (seg.flatTR) {
-                    classes.push('shoreline-dirty-span--tr-flat');
-                }
-                if (seg.flatBL) {
-                    classes.push('shoreline-dirty-span--bl-flat');
-                }
-                if (seg.flatBR) {
-                    classes.push('shoreline-dirty-span--br-flat');
-                }
-
                 next.push({
                     options: {
-                        className: classes.join(' '),
+                        className: `shoreline-dirty-span shoreline-dirty-span--${seg.group}`,
                         hoverMessage: { value: seg.message },
                         overviewRuler: {
                             color: overviewColorFor(seg.group),

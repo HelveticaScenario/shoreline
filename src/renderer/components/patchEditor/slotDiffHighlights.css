@@ -2,125 +2,38 @@
     background-color: color-mix(in srgb, var(--palette-teal) 10%, transparent);
 }
 
-/*
- * Isolate `.view-overlays` as its own stacking context (staying strictly behind
- * `.view-lines` code text) so the two-layer z-index dirty borders/fills never
- * cover code text, while keeping `.selected-text` above dirty outlines.
- */
-.monaco-editor .view-overlays {
-    isolation: isolate;
-}
-
-.monaco-editor .view-overlays .selected-text {
-    z-index: 10;
-}
-
-/*
- * Two-layer continuous highlight + outline:
- * Each color group paints all 1px-expanded borders (`::before`) at a lower
- * z-index, then all opaque-blended fills (`::after`) on top of them. Touching
- * rectangles of the same group automatically fuse into one continuous shape
- * with zero internal seams (including ragged multi-line steps), while
- * different-color groups keep a crisp boundary between them.
- */
 .shoreline-dirty-span {
-    --dirty-r-tl: 3px;
-    --dirty-r-tr: 3px;
-    --dirty-r-br: 3px;
-    --dirty-r-bl: 3px;
-    --dirty-outer-tl: 4px;
-    --dirty-outer-tr: 4px;
-    --dirty-outer-br: 4px;
-    --dirty-outer-bl: 4px;
-    pointer-events: none;
-}
-
-.shoreline-dirty-span::before,
-.shoreline-dirty-span::after {
-    content: '';
-    position: absolute;
-    pointer-events: none;
-}
-
-.shoreline-dirty-span::before {
-    inset: -1px;
-    background-color: var(--dirty-border);
-    border-radius: var(--dirty-outer-tl) var(--dirty-outer-tr)
-        var(--dirty-outer-br) var(--dirty-outer-bl);
-    z-index: var(--dirty-z-border);
-}
-
-.shoreline-dirty-span::after {
-    inset: 0;
-    background-color: var(--dirty-fill);
-    border-radius: var(--dirty-r-tl) var(--dirty-r-tr) var(--dirty-r-br)
-        var(--dirty-r-bl);
-    z-index: var(--dirty-z-fill);
-}
-
-.shoreline-dirty-span--tl-flat {
-    --dirty-r-tl: 0px;
-    --dirty-outer-tl: 0px;
-}
-
-.shoreline-dirty-span--tr-flat {
-    --dirty-r-tr: 0px;
-    --dirty-outer-tr: 0px;
-}
-
-.shoreline-dirty-span--bl-flat {
-    --dirty-r-bl: 0px;
-    --dirty-outer-bl: 0px;
-}
-
-.shoreline-dirty-span--br-flat {
-    --dirty-r-br: 0px;
-    --dirty-outer-br: 0px;
+    border-radius: var(--radius-sm);
 }
 
 .shoreline-dirty-span--self {
-    --dirty-fill: color-mix(
+    background-color: color-mix(
         in srgb,
         var(--session-accent) 14%,
-        var(--bg-primary)
+        transparent
     );
-    --dirty-border: color-mix(
-        in srgb,
-        var(--session-accent) 65%,
-        var(--bg-primary)
-    );
-    --dirty-z-border: 1;
-    --dirty-z-fill: 2;
+    outline: 1px solid
+        color-mix(in srgb, var(--session-accent) 65%, transparent);
 }
 
 .shoreline-dirty-span--other {
-    --dirty-fill: color-mix(
+    background-color: color-mix(
         in srgb,
         var(--session-warning) 15%,
-        var(--bg-primary)
+        transparent
     );
-    --dirty-border: color-mix(
-        in srgb,
-        var(--session-warning) 72%,
-        var(--bg-primary)
-    );
-    --dirty-z-border: 3;
-    --dirty-z-fill: 4;
+    outline: 1px solid
+        color-mix(in srgb, var(--session-warning) 72%, transparent);
 }
 
 .shoreline-dirty-span--unclaimed {
-    --dirty-fill: color-mix(
+    background-color: color-mix(
         in srgb,
         var(--text-secondary) 12%,
-        var(--bg-primary)
+        transparent
     );
-    --dirty-border: color-mix(
-        in srgb,
-        var(--text-secondary) 55%,
-        var(--bg-primary)
-    );
-    --dirty-z-border: 5;
-    --dirty-z-fill: 6;
+    outline: 1px solid
+        color-mix(in srgb, var(--text-secondary) 55%, transparent);
 }
 
 .shoreline-dirty-removed {

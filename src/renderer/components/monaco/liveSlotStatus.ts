@@ -376,10 +376,6 @@ export interface DirtyHighlightSegment {
     endColumn: number;
     group: DirtyHighlightGroup;
     message: string;
-    flatTL: boolean;
-    flatTR: boolean;
-    flatBL: boolean;
-    flatBR: boolean;
 }
 
 export interface DirtyRemovedMarker {
@@ -391,11 +387,10 @@ export interface DirtyRemovedMarker {
 }
 
 /**
- * Expands dirty facet ranges into per-line segments, merges horizontally
- * touching or overlapping segments of the same visual group (self / other /
- * unclaimed), and computes corner-flattening flags for vertically adjacent
- * segments of the same group so contiguous highlights render as one continuous
- * outlined shape with zero internal seams.
+ * Expands dirty facet ranges into per-line segments and merges horizontally
+ * touching or overlapping segments of the same visual group (`self`, `other`,
+ * `unclaimed`) on each line so adjacent highlights render as one continuous
+ * outline.
  */
 export function layoutDirtyHighlights(
     dirtyFacets: readonly LiveDirtyFacetVisual[],
@@ -470,9 +465,8 @@ export function layoutDirtyHighlights(
         }
     }
 
-    // Merge touching or overlapping horizontal segments per (group, line).
-    const mergedByGroupAndLine = new Map<string, RawSeg[]>();
-    for (const [key, list] of byGroupAndLine) {
+    const segments: DirtyHighlightSegment[] = [];
+    for (const list of byGroupAndLine.values()) {
         list.sort(
             (a, b) =>
                 a.startColumn - b.startColumn || a.endColumn - b.endColumn,
@@ -493,40 +487,9 @@ export function layoutDirtyHighlights(
                 merged.push({ ...seg, messages: [...seg.messages] });
             }
         }
-        mergedByGroupAndLine.set(key, merged);
-    }
-
-    // Compute corner flattening against adjacent lines of the same group.
-    const coversLeft = (
-        neighbors: readonly RawSeg[] | undefined,
-        col: number,
-    ): boolean =>
-        Boolean(
-            neighbors?.some((n) => n.startColumn <= col && n.endColumn > col),
-        );
-    const coversRight = (
-        neighbors: readonly RawSeg[] | undefined,
-        col: number,
-    ): boolean =>
-        Boolean(
-            neighbors?.some((n) => n.startColumn < col && n.endColumn >= col),
-        );
-
-    const segments: DirtyHighlightSegment[] = [];
-    for (const list of mergedByGroupAndLine.values()) {
-        for (const seg of list) {
-            const above = mergedByGroupAndLine.get(
-                `${seg.group}:${seg.line - 1}`,
-            );
-            const below = mergedByGroupAndLine.get(
-                `${seg.group}:${seg.line + 1}`,
-            );
+        for (const seg of merged) {
             segments.push({
                 endColumn: seg.endColumn,
-                flatBL: coversLeft(below, seg.startColumn),
-                flatBR: coversRight(below, seg.endColumn),
-                flatTL: coversLeft(above, seg.startColumn),
-                flatTR: coversRight(above, seg.endColumn),
                 group: seg.group,
                 line: seg.line,
                 message: seg.messages.join('\n'),
