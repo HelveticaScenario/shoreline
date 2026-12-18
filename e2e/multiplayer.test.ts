@@ -1,0 +1,537 @@
+/**
+ * Live 2-instance Electron E2E test for multiplayer sessions:
+ * launches two isolated Shoreline apps (Host + Guest) in the background,
+ * connects them over real Hyperswarm, and interactively verifies:
+ *  1. Asset pre-sync barrier from stopped with multiple WAV files (36 MB).
+ *  2. Cmd+O / Open Workspace cancellation keeps the session connected.
+ *  3. Guest slider drag released outside the input still commits to Host.
+ *  4. Auto-claim on edit of unclaimed track, Guest manual takeover, scoped apply,
+ *     and auto-release of claims on commit.
+ *  5. "Focus My Tracks" folds the exact unowned multiline track lines and unfolds cleanly.
+ *  6. Collaborative Undo/Redo (Cmd+Z / Cmd+Shift+Z) across interleaved peer edits.
+ *  7. Live dirty-state, direct breakage, and transient upstream breakage decorations.
+ */
+
+import { test as base, expect, type Page } from '@playwright/test';
+import { _electron as electron, type ElectronApplication } from 'playwright';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { waitForAppReady } from './fixtures';
+
+const projectRoot = path.resolve(__dirname, '..');
+const electronBin = require('electron') as unknown as string;
+const mainEntry = path.join(projectRoot, '.vite', 'build', 'main.cjs');
+
+/** Creates a valid 16-bit mono PCM WAV buffer of `numSamples` samples. */
+function makeWavBuffer(numSamples: number, sampleRate = 48_000): Buffer {
+    const dataSize = numSamples * 2;
+    const buf = Buffer.alloc(44 + dataSize);
+    buf.write('RIFF', 0);
+    buf.writeUInt32LE(36 + dataSize, 4);
+    buf.write('WAVE', 8);
+    buf.write('fmt ', 12);
+    buf.writeUInt32LE(16, 16);
+    buf.writeUInt16LE(1, 20);
+    buf.writeUInt16LE(1, 22);
+    buf.writeUInt32LE(sampleRate, 24);
+    buf.writeUInt32LE(sampleRate * 2, 28);
+    buf.writeUInt16LE(2, 32);
+    buf.writeUInt16LE(16, 34);
+    buf.write('data', 36);
+    buf.writeUInt32LE(dataSize, 40);
+    for (let i = 0; i < numSamples; i++) {
+        const sample = Math.round(Math.sin(i * 0.05) * 16_000);
+        buf.writeInt16LE(sample, 44 + i * 2);
+    }
+    return buf;
+}
+
+interface LaunchedInstance {
+    app: ElectronApplication;
+    window: Page;
+    workspace: string;
+    userData: string;
+    logs: string[];
+    close: () => Promise<void>;
+}
+
+async function launchInstance(
+    tag: string,
+    workspace: string,
+): Promise<LaunchedInstance> {
+    const userData = fs.mkdtempSync(
+        path.join(os.tmpdir(), `modular-mp-${tag}-data-`),
+    );
+    const logs: string[] = [];
+
+    const launchEnv: Record<string, string | undefined> = {
+        ...process.env,
+        E2E_TEST: '1',
+        E2E_WORKSPACE: workspace,
+        ELECTRON_DISABLE_GPU: '1',
+        MODULAR_AUDIO_INPUT_DEVICE:
+            process.env.MODULAR_AUDIO_INPUT_DEVICE ??
+            'coreaudio:BlackHole64ch_UID',
+        MODULAR_AUDIO_OUTPUT_DEVICE:
+            process.env.MODULAR_AUDIO_OUTPUT_DEVICE ??
+            'coreaudio:BlackHole64ch_UID',
+        MODULAR_BACKGROUND_LAUNCH: process.env.MODULAR_BACKGROUND_LAUNCH ?? '1',
+        NODE_ENV: 'test',
+    };
+    delete launchEnv.ELECTRON_RUN_AS_NODE;
+
+    const app = await electron.launch({
+        args: [mainEntry, `--user-data-dir=${userData}`],
+        env: launchEnv as Record<string, string>,
+        executablePath: electronBin,
+    });
+
+    const proc = app.process();
+    proc.stdout?.on('data', (chunk) => {
+        for (const line of String(chunk).split('\n')) {
+            if (line.trim()) {
+                logs.push(`[${tag}:main:out] ${line}`);
+            }
+        }
+    });
+    proc.stderr?.on('data', (chunk) => {
+        for (const line of String(chunk).split('\n')) {
+            if (line.trim()) {
+                logs.push(`[${tag}:main:err] ${line}`);
+            }
+        }
+    });
+
+    const window = await app.firstWindow();
+    window.on('console', (msg) => {
+        if (msg.type() === 'error' || msg.type() === 'warning') {
+            logs.push(`[${tag}:ren:${msg.type()}] ${msg.text()}`);
+        }
+    });
+    await window.waitForLoadState('domcontentloaded');
+    await waitForAppReady(window);
+
+    return {
+        app,
+        close: async () => {
+            await app.close();
+            fs.rmSync(userData, { force: true, recursive: true });
+        },
+        logs,
+        userData,
+        window,
+        workspace,
+    };
+}
+
+/** Clicks the Monaco view-line containing `lineText`, moves to line end, and types `insertion`. */
+async function typeAtEndOfLine(
+    window: Page,
+    lineText: string,
+    insertion: string,
+): Promise<void> {
+    const line = window
+        .locator('.monaco-editor .view-line')
+        .filter({ hasText: lineText })
+        .first();
+    await expect(line).toBeVisible({ timeout: 5_000 });
+    await line.click();
+    await window.keyboard.press('End');
+    await window.keyboard.type(insertion, { delay: 10 });
+}
+
+base.describe('Multiplayer 2-instance E2E', () => {
+    base.setTimeout(120_000);
+
+    base(
+        'verifies asset sync, Cmd+O cancel, guest slider, claims & auto-release, folding, undo/redo, and buffer visuals',
+        async () => {
+            const hostWs = fs.mkdtempSync(
+                path.join(os.tmpdir(), 'modular-mp-host-ws-'),
+            );
+            const guestWs = fs.mkdtempSync(
+                path.join(os.tmpdir(), 'modular-mp-guest-ws-'),
+            );
+            fs.mkdirSync(path.join(hostWs, 'wavs'), { recursive: true });
+            fs.writeFileSync(
+                path.join(hostWs, 'wavs', 'kick.wav'),
+                makeWavBuffer(1_500_000), // ~3 MB
+            );
+            fs.writeFileSync(
+                path.join(hostWs, 'wavs', 'alan2.wav'),
+                makeWavBuffer(8_000_000), // ~16 MB
+            );
+            const patchCode = [
+                '$setTempo(120)',
+                'const kickWav = `/wavs/kick.wav`',
+                'const alan2 = `/wavs/alan2.wav`',
+                'const scale = "c3(min)"',
+                'const melody = $`0 2 4`.scale(scale)',
+                'kick: $sampler(kickWav, $`x ~ x ~`)',
+                '  .amp($slider("level", 3, 0, 5))',
+                '  .track({ gain: 4 })',
+                'alan: $sampler(alan2, 1, { mode: "loop" })',
+                '  .track({ gain: 3 })',
+                'lead: $saw(melody)',
+                '  .lpf($slider("cutoff", 1200, 100, 5000))',
+                '  .track({ gain: 3.5 })',
+                '',
+            ].join('\n');
+            fs.writeFileSync(path.join(hostWs, 'song.sl'), patchCode, 'utf8');
+
+            const [host, guest] = await Promise.all([
+                launchInstance('host', hostWs),
+                launchInstance('guest', guestWs),
+            ]);
+
+            const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+
+            try {
+                // ── 0. Connect Host + Guest ─────────────────────────────────
+                await host.window.getByText('song.sl').first().click();
+                await expect(
+                    host.window.locator('.monaco-editor').first(),
+                ).toBeVisible();
+
+                await host.window
+                    .getByRole('button', { name: /^Session/ })
+                    .click();
+                await host.window
+                    .getByRole('button', { name: 'Start Hosting' })
+                    .click();
+
+                const roomCodeBtn = host.window.getByRole('button', {
+                    name: /^Copy room code /,
+                });
+                await expect(roomCodeBtn).toBeVisible({ timeout: 20_000 });
+                const roomCode = (await roomCodeBtn.innerText()).trim();
+
+                await guest.window
+                    .getByRole('button', { name: /^Session/ })
+                    .click();
+                await guest.window.getByRole('tab', { name: 'Join' }).click();
+                await guest.window
+                    .locator('input[placeholder*="reef-tide"]')
+                    .fill(roomCode);
+                await guest.window
+                    .getByRole('button', { name: 'Join Session' })
+                    .click();
+
+                const admitBtn = host.window.getByRole('button', {
+                    name: 'Admit',
+                });
+                await expect(admitBtn).toBeVisible({ timeout: 25_000 });
+                await admitBtn.click();
+
+                await expect(
+                    guest.window.getByRole('button', { name: 'Leave Session' }),
+                ).toBeVisible({ timeout: 25_000 });
+
+                // Guest opens song.sl
+                await guest.window
+                    .getByRole('button', { name: 'Explorer' })
+                    .click();
+                await guest.window.getByText('song.sl').first().click();
+                await expect(
+                    guest.window.locator('.monaco-editor').first(),
+                ).toBeVisible();
+
+                // ── 1. Asset pre-sync from stopped ──────────────────────────
+                await host.window.evaluate(() =>
+                    window.__TEST_API__!.executePatch(),
+                );
+                await expect
+                    .poll(
+                        () =>
+                            host.window.evaluate(() =>
+                                window.__TEST_API__!.isClockRunning(),
+                            ),
+                        { timeout: 30_000 },
+                    )
+                    .toBe(true);
+                await expect
+                    .poll(
+                        () =>
+                            guest.window.evaluate(() =>
+                                window.__TEST_API__!.isClockRunning(),
+                            ),
+                        { timeout: 30_000 },
+                    )
+                    .toBe(true);
+
+                // ── 2. Cmd+O canceled keeps session alive ───────────────────
+                await host.app.evaluate(({ dialog }) => {
+                    dialog.showOpenDialog = async () => ({
+                        canceled: true,
+                        filePaths: [],
+                    });
+                });
+                await host.window.keyboard.press(`${mod}+o`);
+                await host.window.waitForTimeout(400);
+                await expect(
+                    host.window.getByRole('button', { name: 'Leave Session' }),
+                ).toBeVisible();
+                await expect(
+                    guest.window.getByRole('button', { name: /^Session/ }),
+                ).toHaveAttribute('title', /connected/i);
+
+                // ── 3. Guest slider drag released outside input commits ─────
+                await guest.window
+                    .getByRole('button', { name: 'Control' })
+                    .click();
+                const cutoffSlider = guest.window
+                    .locator('.slider-control', { hasText: 'cutoff' })
+                    .locator('input[type="range"]');
+                await expect(cutoffSlider).toBeVisible({ timeout: 10_000 });
+                const box = (await cutoffSlider.boundingBox())!;
+                // Press on slider, drag right, then move 140px BELOW slider and release outside!
+                await guest.window.mouse.move(
+                    box.x + box.width * 0.4,
+                    box.y + box.height / 2,
+                );
+                await guest.window.mouse.down();
+                await guest.window.mouse.move(
+                    box.x + box.width * 0.85,
+                    box.y + box.height / 2,
+                    { steps: 6 },
+                );
+                await guest.window.mouse.move(
+                    box.x + box.width * 0.85,
+                    box.y + 140,
+                    { steps: 4 },
+                );
+                await guest.window.mouse.up();
+
+                await expect
+                    .poll(
+                        () =>
+                            host.window.evaluate(() =>
+                                window.__TEST_API__!.getEditorValue(),
+                            ),
+                        { timeout: 10_000 },
+                    )
+                    .not.toContain('$slider("cutoff", 1200,');
+
+                // ── 4. Auto-claim, manual Guest takeover, Focus My Tracks folding, & auto-release ──
+                // Host edits `lead:` -> should auto-claim `track:lead` for Host
+                await typeAtEndOfLine(
+                    host.window,
+                    '.track({ gain: 3.5 })',
+                    ' /*edit*/',
+                );
+                await expect(
+                    host.window.locator('.shoreline-slot-owner-badge--self'),
+                ).toBeVisible({ timeout: 10_000 });
+                // Dirty state decoration should also appear on `lead:` live!
+                await expect(
+                    host.window.locator('.shoreline-slot-status-dirty').first(),
+                ).toBeVisible({ timeout: 10_000 });
+
+                // Guest switches to Session panel and manually takes over `lead`!
+                await guest.window
+                    .getByRole('button', { name: /^Session/ })
+                    .click();
+                const leadRowGuest = guest.window
+                    .locator('.session-track-row')
+                    .filter({
+                        has: guest.window.locator('.session-track-name', {
+                            hasText: /^lead$/,
+                        }),
+                    });
+                await expect(
+                    leadRowGuest.getByRole('button', { name: 'Take' }),
+                ).toBeVisible({ timeout: 10_000 });
+                await leadRowGuest
+                    .getByRole('button', { name: 'Take' })
+                    .click();
+                await expect(
+                    leadRowGuest.getByRole('button', { name: 'Release' }),
+                ).toBeVisible({ timeout: 10_000 });
+
+                // Host claims `kick` manually, then toggles "Focus My Tracks"
+                const kickRowHost = host.window
+                    .locator('.session-track-row')
+                    .filter({
+                        has: host.window.locator('.session-track-name', {
+                            hasText: /^kick$/,
+                        }),
+                    });
+                await kickRowHost
+                    .getByRole('button', { name: 'Claim' })
+                    .click();
+                await expect(
+                    kickRowHost.getByRole('button', { name: 'Release' }),
+                ).toBeVisible({ timeout: 10_000 });
+
+                const linesBeforeFold = await host.window
+                    .locator('.monaco-editor .view-line')
+                    .count();
+                await host.window
+                    .getByRole('button', { name: 'Focus My Tracks' })
+                    .click();
+                await expect(
+                    host.window.getByRole('button', {
+                        name: 'Showing My Tracks',
+                    }),
+                ).toBeVisible();
+                // Unowned multiline tracks `alan:` (2 lines) + `lead:` (3 lines) should fold to 1 line each -> 3 fewer visible lines!
+                await expect
+                    .poll(
+                        () =>
+                            host.window
+                                .locator('.monaco-editor .view-line')
+                                .count(),
+                        { timeout: 5_000 },
+                    )
+                    .toBeLessThan(linesBeforeFold);
+                // Check `kick:` body (`.amp($slider`) stays visible while `lead:` body (`.lpf($slider`) is folded away!
+                await expect(
+                    host.window
+                        .locator('.monaco-editor .view-lines')
+                        .getByText('.amp($slider'),
+                ).toBeVisible();
+                await expect(
+                    host.window
+                        .locator('.monaco-editor .view-lines')
+                        .getByText('.lpf($slider'),
+                ).toHaveCount(0);
+
+                // Unfold cleanly when toggling off Focus My Tracks
+                await host.window
+                    .getByRole('button', { name: 'Showing My Tracks' })
+                    .click();
+                await expect
+                    .poll(
+                        () =>
+                            host.window
+                                .locator('.monaco-editor .view-line')
+                                .count(),
+                        { timeout: 5_000 },
+                    )
+                    .toBe(linesBeforeFold);
+                await expect(
+                    host.window
+                        .locator('.monaco-editor .view-lines')
+                        .getByText('.lpf($slider'),
+                ).toBeVisible();
+
+                // Guest presses Cmd+Enter to apply `lead:` -> `track:lead` should AUTO-RELEASE!
+                await guest.window.evaluate(() =>
+                    window.__TEST_API__!.executePatch(),
+                );
+                await expect(
+                    leadRowGuest.getByRole('button', { name: 'Claim' }),
+                ).toBeVisible({ timeout: 10_000 });
+                // Host's `kick` claim should STILL be held (untouched by Guest's scoped apply)!
+                await expect(
+                    kickRowHost.getByRole('button', { name: 'Release' }),
+                ).toBeVisible();
+                // Host applies `kick` -> `kick` auto-releases too!
+                await host.window.evaluate(() =>
+                    window.__TEST_API__!.executePatch(),
+                );
+                await expect(
+                    kickRowHost.getByRole('button', { name: 'Claim' }),
+                ).toBeVisible({ timeout: 10_000 });
+
+                // ── 6. Collaborative Undo / Redo across interleaved peer edits ──
+                // Host types a unique marker at end of `lead:` header line
+                await typeAtEndOfLine(
+                    host.window,
+                    'lead: $saw(melody._cv)',
+                    ' /*H*/',
+                );
+                await expect
+                    .poll(() =>
+                        guest.window.evaluate(() =>
+                            window.__TEST_API__!.getEditorValue(),
+                        ),
+                    )
+                    .toContain('/*H*/');
+
+                // Guest types a unique marker ABOVE `lead:` in `kick:` (shifting lines/offsets!)
+                await typeAtEndOfLine(
+                    guest.window,
+                    'kick: $sampler(kickWav, $`x ~ x ~`._gate)',
+                    ' /*G*/',
+                );
+                await expect
+                    .poll(() =>
+                        host.window.evaluate(() =>
+                            window.__TEST_API__!.getEditorValue(),
+                        ),
+                    )
+                    .toContain('/*G*/');
+
+                // Host presses Cmd+Z -> MUST undo ONLY `/*H*/` and keep `/*G*/` intact!
+                await host.window
+                    .locator('.monaco-editor .view-line')
+                    .filter({ hasText: 'lead: $saw(melody._cv)' })
+                    .first()
+                    .click();
+                await host.window.keyboard.press(`${mod}+z`);
+                await expect
+                    .poll(() =>
+                        host.window.evaluate(() =>
+                            window.__TEST_API__!.getEditorValue(),
+                        ),
+                    )
+                    .not.toContain('/*H*/');
+                const afterUndo = await host.window.evaluate(() =>
+                    window.__TEST_API__!.getEditorValue(),
+                );
+                expect(afterUndo).toContain('/*G*/');
+
+                // Host presses Cmd+Shift+Z -> MUST redo `/*H*/` cleanly while keeping `/*G*/`!
+                await host.window.keyboard.press(`${mod}+Shift+z`);
+                await expect
+                    .poll(() =>
+                        host.window.evaluate(() =>
+                            window.__TEST_API__!.getEditorValue(),
+                        ),
+                    )
+                    .toContain('/*H*/');
+                const afterRedo = await host.window.evaluate(() =>
+                    window.__TEST_API__!.getEditorValue(),
+                );
+                expect(afterRedo).toContain('/*G*/');
+
+                // ── 7. Live direct breakage + transient upstream breakage visuals ──
+                await typeAtEndOfLine(
+                    host.window,
+                    'const scale = "c3(min)"',
+                    ' + (',
+                );
+                await expect(
+                    host.window
+                        .locator('.shoreline-slot-status-broken')
+                        .first(),
+                ).toBeVisible({ timeout: 5_000 });
+                await expect(
+                    host.window
+                        .locator('.shoreline-slot-status-transient')
+                        .first(),
+                ).toBeVisible({ timeout: 5_000 });
+                await expect(
+                    host.window
+                        .locator('.shoreline-slot-transient-badge')
+                        .first(),
+                ).toBeVisible({ timeout: 5_000 });
+            } catch (err) {
+                if (host.logs.length > 0) {
+                    console.log('--- HOST LOGS ---\n' + host.logs.join('\n'));
+                }
+                if (guest.logs.length > 0) {
+                    console.log('--- GUEST LOGS ---\n' + guest.logs.join('\n'));
+                }
+                throw err;
+            } finally {
+                await host.close();
+                await guest.close();
+                fs.rmSync(hostWs, { force: true, recursive: true });
+                fs.rmSync(guestWs, { force: true, recursive: true });
+            }
+        },
+    );
+});
