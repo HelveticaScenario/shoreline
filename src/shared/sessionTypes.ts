@@ -66,6 +66,26 @@ export interface AssetManifestEntry {
     kind: AssetKind;
 }
 
+/** Per-peer download progress during a pre-playback asset sync barrier. */
+export interface SessionPeerAssetProgress {
+    peerId: string;
+    name: string;
+    bytesDone: number;
+    bytesTotal: number;
+    done: boolean;
+    error?: string;
+}
+
+/** Live progress while the Host waits for all peers to cache assets before starting playback. */
+export interface SessionAssetSyncState {
+    syncId: string;
+    bufferPath: string;
+    assetCount: number;
+    bytesDone: number;
+    bytesTotal: number;
+    peers: SessionPeerAssetProgress[];
+}
+
 /** Ownership claim on a top-level `.sl2` slot (typically a track/group/bus) inside a session buffer. */
 export interface SlotClaimRecord {
     slotId: string;
@@ -319,6 +339,8 @@ export interface SessionSnapshot {
     fileTree: FileTreeEntry[];
     /** Live per-buffer `.sl2` slot ownership claims across connected peers. */
     claims?: SessionSlotClaims;
+    /** Active pre-start asset sync progress while delaying playback from stopped. */
+    assetSync?: SessionAssetSyncState | null;
     /** Last error surfaced to the user, if any. */
     error?: string;
 }

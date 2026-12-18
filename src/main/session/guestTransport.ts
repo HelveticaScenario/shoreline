@@ -10,6 +10,7 @@ interface PendingAssetDownload {
     receivedWireBytes: number;
     writeQueue: Promise<void>;
     failed: boolean;
+    onChunkBytes?: (bytes: number) => void;
     resolve: () => void;
     reject: (err: Error) => void;
     timer: ReturnType<typeof setTimeout>;
@@ -52,7 +53,10 @@ export class GuestTransport {
         }
     }
 
-    streamAssetFromHost(writer: AssetBlobWriter): Promise<void> {
+    streamAssetFromHost(
+        writer: AssetBlobWriter,
+        onChunkBytes?: (bytes: number) => void,
+    ): Promise<void> {
         const channels = this.getChannels();
         if (!channels) {
             return Promise.reject(new Error('Not connected to session host'));
@@ -78,6 +82,7 @@ export class GuestTransport {
             };
             const dl: PendingAssetDownload = {
                 failed: false,
+                onChunkBytes,
                 receivedWireBytes: 0,
                 reject,
                 resetTimer: () => {
@@ -129,6 +134,7 @@ export class GuestTransport {
         }
         dl.receivedWireBytes = nextTotal;
         dl.resetTimer();
+        dl.onChunkBytes?.(msg.data.byteLength);
 
         const copy = new Uint8Array(msg.data);
         dl.writeQueue = dl.writeQueue.then(async () => {

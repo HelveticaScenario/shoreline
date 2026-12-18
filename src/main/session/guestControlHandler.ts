@@ -1,5 +1,7 @@
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type {
+    AssetManifestEntry,
+    SessionAssetSyncState,
     SessionClockState,
     SessionPeer,
     SessionSlotClaims,
@@ -28,6 +30,7 @@ export interface GuestMessageContext {
     hostName: string | null;
     peers: SessionPeer[];
     claims: SessionSlotClaims;
+    assetSync: SessionAssetSyncState | null;
     fileTree: FileTreeEntry[];
     clock: SessionClockState;
     manifestReady: boolean;
@@ -40,6 +43,10 @@ export interface GuestMessageContext {
     readonly transport: GuestTransport;
     emitState: (treeChanged?: boolean) => void;
     startClockSync: () => void;
+    onPrepareAssets: (
+        syncId: string,
+        assets: readonly AssetManifestEntry[],
+    ) => void;
     onDisconnect: (reason: string) => void;
 }
 
@@ -203,6 +210,13 @@ export function handleGuestHostMessage(
             break;
         case 'assetEnd':
             ctx.transport.handleAssetEnd(msg.reqId, msg.ok, msg.error);
+            break;
+        case 'prepareAssets':
+            ctx.onPrepareAssets(msg.syncId, msg.assets);
+            break;
+        case 'assetSync':
+            ctx.assetSync = msg.state;
+            ctx.emitState();
             break;
         case 'hostLeaving':
             if (!ctx.disposed) {

@@ -62,6 +62,10 @@ export class HostPlaybackController {
         return this.clock;
     }
 
+    isPlaying(): boolean {
+        return this.clock.playing;
+    }
+
     getLastPlayback(): SessionPlaybackCommand | null {
         return this.lastPlayback;
     }

@@ -99,6 +99,74 @@ export function extractStringLiterals(
     return literals;
 }
 
+/**
+ * Find every manifest asset entry referenced by a string/template literal in
+ * `source` (falling back to substring match if parsing fails).
+ */
+export function findReferencedManifestEntries(
+    source: string,
+    manifestByPath: ReadonlyMap<string, AssetManifestEntry>,
+    manifestByLowerPath: ReadonlyMap<string, AssetManifestEntry>,
+    filePath?: string,
+): AssetManifestEntry[] {
+    if (manifestByPath.size === 0) {
+        return [];
+    }
+    const literals = extractStringLiterals(source, filePath);
+    const neededMap = new Map<string, AssetManifestEntry>();
+    if (literals.length > 0) {
+        for (const lit of literals) {
+            const cleaned = lit
+                .replace(/\\/g, '/')
+                .replace(/^\.\//, '')
+                .replace(/^\/+/, '');
+            const exact =
+                manifestByPath.get(cleaned) ??
+                manifestByLowerPath.get(cleaned.toLowerCase());
+            if (exact) {
+                neededMap.set(exact.path, exact);
+                continue;
+            }
+            const lowerLit = cleaned.toLowerCase();
+            for (const entry of manifestByPath.values()) {
+                const lowerEntry = entry.path.toLowerCase();
+                if (
+                    lowerLit.endsWith(`/${lowerEntry}`) ||
+                    lowerEntry.endsWith(`/${lowerLit}`)
+                ) {
+                    neededMap.set(entry.path, entry);
+                }
+            }
+        }
+    } else {
+        const lowerSource = source.toLowerCase();
+        for (const entry of manifestByPath.values()) {
+            if (lowerSource.includes(entry.path.toLowerCase())) {
+                neededMap.set(entry.path, entry);
+            }
+        }
+    }
+    return [...neededMap.values()];
+}
+
+/** Convenience wrapper over an array manifest (e.g. on the Host). */
+export function findReferencedManifestEntriesFromList(
+    source: string,
+    manifest: readonly AssetManifestEntry[],
+    filePath?: string,
+): AssetManifestEntry[] {
+    if (manifest.length === 0) {
+        return [];
+    }
+    const byPath = new Map<string, AssetManifestEntry>();
+    const byLower = new Map<string, AssetManifestEntry>();
+    for (const entry of manifest) {
+        byPath.set(entry.path, entry);
+        byLower.set(entry.path.toLowerCase(), entry);
+    }
+    return findReferencedManifestEntries(source, byPath, byLower, filePath);
+}
+
 /** Asynchronously sweep orphaned `<cacheRoot>/sessions/*` directories left by prior crashes. */
 export async function cleanupStaleSessionMirrors(
     cacheRoot: string,

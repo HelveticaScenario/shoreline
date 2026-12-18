@@ -3,8 +3,10 @@ import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type {
     AssetManifestEntry,
     PlaybackRunScope,
+    SessionAssetSyncState,
     SessionClockState,
     SessionPeer,
+    SessionPeerAssetProgress,
     SessionPlaybackCommand,
     SessionSlotClaims,
     SlotClaimRecord,
@@ -33,6 +35,25 @@ const AssetManifestEntrySchema: z.ZodType<AssetManifestEntry> = z.object({
     path: z.string().min(1),
     sha256: z.string().regex(/^[a-f0-9]{64}$/i),
     size: z.number().int().nonnegative(),
+});
+
+const SessionPeerAssetProgressSchema: z.ZodType<SessionPeerAssetProgress> =
+    z.object({
+        bytesDone: z.number().int().nonnegative(),
+        bytesTotal: z.number().int().nonnegative(),
+        done: z.boolean(),
+        error: z.string().max(512).optional(),
+        name: z.string().max(64),
+        peerId: z.string().min(1).max(128),
+    });
+
+const SessionAssetSyncStateSchema: z.ZodType<SessionAssetSyncState> = z.object({
+    assetCount: z.number().int().nonnegative(),
+    bufferPath: z.string().min(1),
+    bytesDone: z.number().int().nonnegative(),
+    bytesTotal: z.number().int().nonnegative(),
+    peers: z.array(SessionPeerAssetProgressSchema),
+    syncId: z.string().min(1).max(128),
 });
 
 const SessionClockStateSchema: z.ZodType<SessionClockState> = z.object({
@@ -197,6 +218,24 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
         ok: z.boolean(),
         reqId: z.string().min(1).max(128),
         type: z.literal('assetEnd'),
+    }),
+    z.object({
+        assets: z.array(AssetManifestEntrySchema),
+        bufferPath: z.string().min(1),
+        syncId: z.string().min(1).max(128),
+        type: z.literal('prepareAssets'),
+    }),
+    z.object({
+        bytesDone: z.number().int().nonnegative(),
+        bytesTotal: z.number().int().nonnegative(),
+        done: z.boolean(),
+        error: z.string().max(512).optional(),
+        syncId: z.string().min(1).max(128),
+        type: z.literal('assetSyncProgress'),
+    }),
+    z.object({
+        state: SessionAssetSyncStateSchema.nullable(),
+        type: z.literal('assetSync'),
     }),
     z.object({
         hostName: z.string().min(1).max(64),

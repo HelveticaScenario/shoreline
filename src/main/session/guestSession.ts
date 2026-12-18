@@ -9,6 +9,7 @@ import type {
     PlaybackRunScope,
     RemoteCursorState,
     SemanticControlIntent,
+    SessionAssetSyncState,
     SessionClockState,
     SessionControlApplyEvent,
     SessionPeer,
@@ -50,6 +51,7 @@ export class GuestSession implements GuestMessageContext {
     hostName: string | null = null;
     peers: SessionPeer[] = [];
     claims: SessionSlotClaims = {};
+    assetSync: SessionAssetSyncState | null = null;
     fileTree: FileTreeEntry[] = [];
     clock: SessionClockState = defaultClock();
     manifestReady = false;
@@ -123,6 +125,7 @@ export class GuestSession implements GuestMessageContext {
 
     getSnapshot(): SessionSnapshot {
         return {
+            assetSync: this.assetSync,
             awaitingApproval: this.awaitingApproval,
             claims: this.claims,
             clockOffsetMs: this.clockSync.roundedOffsetMs,
@@ -176,6 +179,62 @@ export class GuestSession implements GuestMessageContext {
         this.clockSync.start(() =>
             this.disposed ? null : this.connection.channels,
         );
+    };
+
+    onPrepareAssets = (
+        syncId: string,
+        assets: readonly AssetManifestEntry[],
+    ): void => {
+        let lastSentMs = 0;
+        const sendProgress = (
+            bytesDone: number,
+            bytesTotal: number,
+            done: boolean,
+            error?: string,
+        ) => {
+            if (this.disposed) {
+                return;
+            }
+            const now = Date.now();
+            if (!done && now - lastSentMs < 100) {
+                return;
+            }
+            lastSentMs = now;
+            this.connection.channels?.sendControl({
+                bytesDone,
+                bytesTotal,
+                done,
+                ...(error ? { error: error.slice(0, 512) } : {}),
+                syncId,
+                type: 'assetSyncProgress',
+            });
+        };
+
+        void this.assetCache
+            .ensureAssetsWithProgress(
+                assets,
+                (writer, onChunkBytes) =>
+                    this.transport.streamAssetFromHost(writer, onChunkBytes),
+                (bytesDone, bytesTotal) => {
+                    sendProgress(bytesDone, bytesTotal, false);
+                },
+            )
+            .then((result) => {
+                sendProgress(
+                    result.bytesDone,
+                    result.bytesTotal,
+                    true,
+                    result.error,
+                );
+            })
+            .catch((err) => {
+                const msg = err instanceof Error ? err.message : String(err);
+                const total = assets.reduce(
+                    (sum, a) => sum + Math.max(0, a.size),
+                    0,
+                );
+                sendProgress(0, total, true, msg);
+            });
     };
 
     async start(): Promise<SessionSnapshot> {
@@ -345,12 +404,18 @@ export class GuestSession implements GuestMessageContext {
         tempoMeta?: { tempo: number; numerator: number; denominator: number },
         scope?: PlaybackRunScope,
     ): Promise<SessionPlaybackCommand> {
-        return this.transport.sendRpc('playbackRun', {
-            bufferPath: normalizeRelativePath(bufferPath),
-            ...(scope ? { scope } : {}),
-            tempoMeta,
-            trigger,
-        }) as Promise<SessionPlaybackCommand>;
+        return this.transport.sendRpc(
+            'playbackRun',
+            {
+                bufferPath: normalizeRelativePath(bufferPath),
+                ...(scope ? { scope } : {}),
+                tempoMeta,
+                trigger,
+            },
+            // Starting from stopped may wait while guests download large assets;
+            // cancellation or disconnect still rejects immediately.
+            0,
+        ) as Promise<SessionPlaybackCommand>;
     }
 
     requestPlaybackStop(): Promise<SessionPlaybackCommand> {

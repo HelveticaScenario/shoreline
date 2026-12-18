@@ -439,7 +439,11 @@ export function usePatchRunner({
 
     const submit = (trigger?: QueuedTrigger, targetBufferId?: string) =>
         run(trigger, targetBufferId).catch((err) => {
-            errors.fail(getErrorMessage(err, 'Unknown error'));
+            const msg = getErrorMessage(err, 'Unknown error');
+            if (/Playback start cancelled/i.test(msg)) {
+                return;
+            }
+            errors.fail(msg);
         });
 
     /** Apply a synced Play / Update / Stop command broadcast by the session Host. */

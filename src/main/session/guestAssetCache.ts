@@ -15,7 +15,7 @@ import {
     MAX_BLOB_CACHE_BYTES,
     MAX_CONCURRENT_IO,
     cleanupStaleSessionMirrors,
-    extractStringLiterals,
+    findReferencedManifestEntries,
     mapConcurrent,
 } from './assetHelpers';
 
@@ -99,6 +99,20 @@ export class GuestAssetCache {
         }
         this.manifestByPath = next;
         this.manifestByLowerPath = nextLower;
+    }
+
+    /** Ensure specific manifest entries are registered (e.g. from `prepareAssets`). */
+    mergeManifestEntries(entries: readonly AssetManifestEntry[]): void {
+        for (const entry of entries) {
+            try {
+                const clean = normalizeSessionRelPath(entry.path);
+                const normalized = { ...entry, path: clean };
+                this.manifestByPath.set(clean, normalized);
+                this.manifestByLowerPath.set(clean.toLowerCase(), normalized);
+            } catch {
+                // Skip unsafe paths.
+            }
+        }
     }
 
     private mirrorPathsByRel(): Array<[string, string]> {
@@ -294,50 +308,83 @@ export class GuestAssetCache {
         streamBlob: StreamBlobToWriter,
         filePath?: string,
     ): Promise<void> {
-        if (this.manifestByPath.size === 0) {
-            return;
-        }
-        const literals = extractStringLiterals(source, filePath);
-        const neededMap = new Map<string, AssetManifestEntry>();
-        if (literals.length > 0) {
-            for (const lit of literals) {
-                const cleaned = lit
-                    .replace(/\\/g, '/')
-                    .replace(/^\.\//, '')
-                    .replace(/^\/+/, '');
-                const exact =
-                    this.manifestByPath.get(cleaned) ??
-                    this.manifestByLowerPath.get(cleaned.toLowerCase());
-                if (exact) {
-                    neededMap.set(exact.path, exact);
-                    continue;
-                }
-                const lowerLit = cleaned.toLowerCase();
-                for (const entry of this.manifestByPath.values()) {
-                    const lowerEntry = entry.path.toLowerCase();
-                    if (
-                        lowerLit.endsWith(`/${lowerEntry}`) ||
-                        lowerEntry.endsWith(`/${lowerLit}`)
-                    ) {
-                        neededMap.set(entry.path, entry);
-                    }
-                }
-            }
-        } else {
-            const lowerSource = source.toLowerCase();
-            for (const entry of this.manifestByPath.values()) {
-                if (lowerSource.includes(entry.path.toLowerCase())) {
-                    neededMap.set(entry.path, entry);
-                }
-            }
-        }
-        const needed = [...neededMap.values()];
+        const needed = findReferencedManifestEntries(
+            source,
+            this.manifestByPath,
+            this.manifestByLowerPath,
+            filePath,
+        );
         if (needed.length === 0) {
             return;
         }
         await mapConcurrent(needed, MAX_CONCURRENT_IO, async (entry) => {
             await this.ensureAsset(entry, streamBlob);
         });
+    }
+
+    /**
+     * Ensure an explicit list of manifest assets is cached and mirrored,
+     * reporting byte-level progress across both already-cached and streamed files.
+     */
+    async ensureAssetsWithProgress(
+        entries: readonly AssetManifestEntry[],
+        streamBlob: (
+            writer: AssetBlobWriter,
+            onChunkBytes: (bytes: number) => void,
+        ) => Promise<void>,
+        onProgress?: (bytesDone: number, bytesTotal: number) => void,
+    ): Promise<{ bytesDone: number; bytesTotal: number; error?: string }> {
+        this.mergeManifestEntries(entries);
+        const bytesTotal = entries.reduce(
+            (sum, entry) => sum + Math.max(0, entry.size),
+            0,
+        );
+        let bytesDone = 0;
+        let firstError: string | undefined;
+
+        const report = () => {
+            onProgress?.(Math.min(bytesDone, bytesTotal), bytesTotal);
+        };
+        report();
+
+        await mapConcurrent(entries, MAX_CONCURRENT_IO, async (entry) => {
+            const targetSha = entry.sha256.toLowerCase();
+            const entrySize = Math.max(0, entry.size);
+            let credited = 0;
+            try {
+                await this.ensureAsset(entry, (writer) =>
+                    streamBlob(writer, (delta) => {
+                        const nextCredited = Math.min(
+                            entrySize,
+                            credited + delta,
+                        );
+                        bytesDone += nextCredited - credited;
+                        credited = nextCredited;
+                        report();
+                    }),
+                );
+                if (credited < entrySize) {
+                    bytesDone += entrySize - credited;
+                    credited = entrySize;
+                    report();
+                }
+            } catch (err) {
+                if (!firstError) {
+                    firstError =
+                        err instanceof Error ? err.message : String(err);
+                }
+                console.warn(
+                    `[session] failed to pre-sync asset "${entry.path}" (${targetSha}):`,
+                    err,
+                );
+            }
+        });
+
+        return {
+            bytesDone: Math.min(bytesDone, bytesTotal),
+            bytesTotal,
+            ...(firstError ? { error: firstError } : {}),
+        };
     }
 
     /** Best-effort serialized LRU eviction (and stale `.tmp` sweep) when cached blobs exceed `maxBlobCacheBytes`. */

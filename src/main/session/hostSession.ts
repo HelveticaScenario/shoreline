@@ -15,7 +15,9 @@ import type {
     SessionStatus,
     SlotClaimResult,
 } from '../../shared/sessionTypes';
+import { findReferencedManifestEntriesFromList } from './assetHelpers';
 import { sanitizeCursor } from './clockSync';
+import { HostAssetBarrier } from './hostAssetBarrier';
 import { HostAssetStore } from './hostAssetStore';
 import { HostClaimStore } from './hostClaims';
 import { HostControlCommitQueue } from './hostControlQueue';
@@ -54,6 +56,7 @@ export class HostSession implements HostRpcTarget {
     private fileTree: FileTreeEntry[] = [];
 
     private readonly assetStore: HostAssetStore;
+    private readonly assetBarrier: HostAssetBarrier;
     readonly docs: WorkspaceDocStore;
     private readonly files: HostFileStore;
     readonly peerRegistry: HostPeerRegistry;
@@ -75,6 +78,10 @@ export class HostSession implements HostRpcTarget {
             ? normalizeRoomCode(options.roomCode)
             : generateRoomCode();
         this.assetStore = new HostAssetStore(workspaceRoot);
+        this.assetBarrier = new HostAssetBarrier((state) => {
+            this.peerRegistry.broadcastControl({ state, type: 'assetSync' });
+            this.emitState();
+        });
         this.docs = new WorkspaceDocStore({
             onNetworkUpdate: (filePath, update, excludePeerId) => {
                 const payload = this.docs.encodeUpdateWire(update);
@@ -168,6 +175,7 @@ export class HostSession implements HostRpcTarget {
                     handleGuestYjsSync(this.docs, peerId, guest, msg),
                 onPeerDisconnected: (peerId) => {
                     this.bridge.onCursor?.({ cursor: null, peerId });
+                    this.assetBarrier.handlePeerDisconnected(peerId);
                     if (this.claims.releaseAllForPeer(peerId)) {
                         this.peerRegistry.broadcastControl({
                             claims: this.claims.getSnapshot(),
@@ -182,6 +190,7 @@ export class HostSession implements HostRpcTarget {
 
     getSnapshot(): SessionSnapshot {
         return {
+            assetSync: this.assetBarrier.getState(),
             claims: this.claims.getSnapshot(),
             clockOffsetMs: 0,
             fileTree: this.fileTree,
@@ -275,6 +284,7 @@ export class HostSession implements HostRpcTarget {
     }
 
     private async runDispose(): Promise<void> {
+        this.assetBarrier.cancel();
         await this.peerRegistry.disposeAll();
         this.files.clearPendingOpens();
 
@@ -482,6 +492,31 @@ export class HostSession implements HostRpcTarget {
         } else if (scope?.mode === 'slots') {
             targetSlotIds = [...scope.slotIds];
         }
+
+        // When starting from stopped with connected guests, pre-sync all
+        // assets referenced by the patch so every machine starts in lockstep.
+        if (!this.playback.isPlaying() && this.peerRegistry.guests.size > 0) {
+            const manifest = await this.assetStore.waitReady();
+            if (this.disposed) {
+                throw new Error('Playback start cancelled');
+            }
+            const needed = findReferencedManifestEntriesFromList(
+                source,
+                manifest,
+                normalized,
+            );
+            if (needed.length > 0 && this.peerRegistry.guests.size > 0) {
+                const ready = await this.assetBarrier.prepare(
+                    normalized,
+                    needed,
+                    this.peerRegistry.guests,
+                );
+                if (!ready || this.disposed) {
+                    throw new Error('Playback start cancelled');
+                }
+            }
+        }
+
         return this.playback.run(
             normalized,
             source,
@@ -495,7 +530,21 @@ export class HostSession implements HostRpcTarget {
     requestPlaybackStop(
         senderId = this.peerRegistry.selfId,
     ): SessionPlaybackCommand {
+        this.assetBarrier.cancel();
         return this.playback.stop(senderId);
+    }
+
+    onAssetSyncProgress(
+        peerId: string,
+        update: {
+            syncId: string;
+            bytesDone: number;
+            bytesTotal: number;
+            done: boolean;
+            error?: string;
+        },
+    ): void {
+        this.assetBarrier.handlePeerProgress(peerId, update);
     }
 
     loadFile(

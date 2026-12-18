@@ -104,6 +104,16 @@ export interface HostRpcTarget {
         senderId: string,
     ) => boolean;
     waitAssetManifest: () => Promise<AssetManifestEntry[]>;
+    onAssetSyncProgress: (
+        peerId: string,
+        update: {
+            syncId: string;
+            bytesDone: number;
+            bytesTotal: number;
+            done: boolean;
+            error?: string;
+        },
+    ) => void;
     onControlApply: (event: SessionControlApplyEvent) => void;
     onCursor: (peerId: string, cursor: RemoteCursorState | null) => void;
 }
@@ -276,6 +286,9 @@ export function handleGuestControlMessage(
             }
             break;
         }
+        case 'assetSyncProgress':
+            target.onAssetSyncProgress(peerId, msg);
+            break;
         default:
             break;
     }

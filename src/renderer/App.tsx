@@ -46,6 +46,7 @@ import { ModuleProfile } from './components/ModuleProfile';
 import { MonacoPatchEditor as PatchEditor } from './components/MonacoPatchEditor';
 import { PerformancePanel } from './components/PerformancePanel';
 import { SaveConflicts } from './components/SaveConflicts';
+import { SessionAssetSyncBanner } from './components/SessionAssetSyncBanner';
 import { SessionControls } from './components/SessionControls';
 import { Sidebar } from './components/Sidebar';
 import { TransportDisplay } from './components/TransportDisplay';
@@ -463,6 +464,7 @@ function App() {
                 />
                 <AudioControls
                     isRunning={isClockRunning}
+                    isSyncingAssets={Boolean(session.snapshot.assetSync)}
                     isRecording={recording.isRecording}
                     onStop={patch.stop}
                     onStartRecording={recording.start}
@@ -471,6 +473,7 @@ function App() {
                 />
             </header>
 
+            <SessionAssetSyncBanner onCancel={() => void patch.stop()} />
             <ErrorDisplay
                 error={errors.error}
                 errors={errors.validationErrors}
