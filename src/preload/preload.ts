@@ -380,6 +380,7 @@ export interface ElectronAPI {
             scope?: PlaybackRunScope,
         ) => Promise<SessionPlaybackCommand>;
         playbackStop: () => Promise<SessionPlaybackCommand>;
+        cancelAssetSync: () => Promise<boolean>;
         claimSlot: (
             bufferPath: string,
             slotId: string,
@@ -727,6 +728,7 @@ const electronAPI: ElectronAPI = {
                 scope,
             ),
         playbackStop: () => invokeIPC('SESSION_PLAYBACK_STOP'),
+        cancelAssetSync: () => invokeIPC('SESSION_CANCEL_ASSET_SYNC'),
         claimSlot: (bufferPath, slotId, mode, takeover) =>
             invokeIPC('SESSION_CLAIM_SLOT', bufferPath, slotId, mode, takeover),
         releaseSlot: (bufferPath, slotId) =>

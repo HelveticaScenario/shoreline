@@ -229,7 +229,7 @@ export function useSlotDiffHighlights({
                 next.push({
                     options: {
                         after: {
-                            content: ` −${m.label}`,
+                            content: ` ${m.label}`,
                             inlineClassName: `shoreline-dirty-removed shoreline-dirty-removed--${m.group}`,
                         },
                         hoverMessage: { value: m.message },

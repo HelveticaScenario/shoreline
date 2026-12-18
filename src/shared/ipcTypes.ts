@@ -562,6 +562,7 @@ export const IPC_CHANNELS = {
     SESSION_SEND_LIVE_CONTROL: 'modular:session:send-live-control',
     SESSION_PLAYBACK_RUN: 'modular:session:playback-run',
     SESSION_PLAYBACK_STOP: 'modular:session:playback-stop',
+    SESSION_CANCEL_ASSET_SYNC: 'modular:session:cancel-asset-sync',
     SESSION_CLAIM_SLOT: 'modular:session:claim-slot',
     SESSION_RELEASE_SLOT: 'modular:session:release-slot',
     SESSION_ON_STATE: 'modular:session:on-state',
@@ -862,6 +863,7 @@ export interface IPCHandlers {
         scope?: PlaybackRunScope,
     ) => Promise<SessionPlaybackCommand>;
     [IPC_CHANNELS.SESSION_PLAYBACK_STOP]: () => Promise<SessionPlaybackCommand>;
+    [IPC_CHANNELS.SESSION_CANCEL_ASSET_SYNC]: () => Promise<boolean>;
     [IPC_CHANNELS.SESSION_CLAIM_SLOT]: (
         bufferPath: string,
         slotId: string,

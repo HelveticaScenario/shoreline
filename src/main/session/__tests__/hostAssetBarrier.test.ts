@@ -32,7 +32,55 @@ const ASSETS: AssetManifestEntry[] = [
 ];
 
 describe('HostAssetBarrier', () => {
-    it('delays playback until all guests finish caching assets and reports aggregate progress', async () => {
+    it('stays silent when all guests already have assets cached (no status bar flicker)', async () => {
+        const states: Array<SessionAssetSyncState | null> = [];
+        const barrier = new HostAssetBarrier((state) => {
+            states.push(state);
+        });
+        const a = makeGuest('peer-a', 'Alex');
+        const b = makeGuest('peer-b', 'Sam');
+        const guests = new Map<string, ConnectedGuest>([
+            ['peer-a', a.guest],
+            ['peer-b', b.guest],
+        ]);
+
+        const wait = barrier.prepare('song.sl', ASSETS, guests);
+        const msg = a.sent[0];
+        expect(msg.type).toBe('prepareAssets');
+        if (msg.type !== 'prepareAssets') {
+            throw new Error('expected prepareAssets');
+        }
+        const syncId = msg.syncId;
+
+        // Nothing broadcast yet while waiting to see whether any peer lacks the cache.
+        expect(states).toHaveLength(0);
+        expect(barrier.getState()).toBeNull();
+
+        barrier.handlePeerProgress('peer-a', {
+            assetCount: 0,
+            bytesDone: 0,
+            bytesTotal: 0,
+            done: true,
+            needsTransfer: false,
+            syncId,
+        });
+        expect(states).toHaveLength(0);
+
+        barrier.handlePeerProgress('peer-b', {
+            assetCount: 0,
+            bytesDone: 0,
+            bytesTotal: 0,
+            done: true,
+            needsTransfer: false,
+            syncId,
+        });
+
+        expect(await wait).toEqual({ ready: true });
+        expect(states).toHaveLength(0);
+        expect(barrier.getState()).toBeNull();
+    });
+
+    it('delays playback until all guests finish caching assets and reveals progress only for peers needing transfer', async () => {
         const states: Array<SessionAssetSyncState | null> = [];
         const barrier = new HostAssetBarrier((state) => {
             states.push(state);
@@ -59,39 +107,58 @@ describe('HostAssetBarrier', () => {
         }
         const syncId = msg.syncId;
 
-        expect(states[0]).toMatchObject({
-            assetCount: 2,
-            bufferPath: 'song.sl',
-            bytesDone: 0,
-            bytesTotal: 10_000,
-            syncId,
-        });
+        // Hidden until a peer reports it actually needs bytes.
+        expect(states).toHaveLength(0);
         expect(resolved).toBeUndefined();
 
-        // Peer A finishes immediately (e.g. already cached)
+        // Peer A finishes immediately (already cached locally) -> still hidden.
         barrier.handlePeerProgress('peer-a', {
-            bytesDone: 5000,
-            bytesTotal: 5000,
+            assetCount: 0,
+            bytesDone: 0,
+            bytesTotal: 0,
             done: true,
+            needsTransfer: false,
             syncId,
         });
         await Promise.resolve();
         expect(resolved).toBeUndefined();
-        expect(barrier.getState()?.bytesDone).toBe(5000);
+        expect(states).toHaveLength(0);
 
-        // Peer B reports partial progress then finishes
+        // Peer B reports it needs 4000 bytes for 1 uncached asset -> banner reveals immediately at 0 / 4000.
         barrier.handlePeerProgress('peer-b', {
-            bytesDone: 2500,
-            bytesTotal: 5000,
+            assetCount: 1,
+            bytesDone: 0,
+            bytesTotal: 4000,
             done: false,
+            needsTransfer: true,
             syncId,
         });
-        expect(barrier.getState()?.bytesDone).toBe(7500);
+        expect(states[0]).toMatchObject({
+            assetCount: 1,
+            bufferPath: 'song.sl',
+            bytesDone: 0,
+            bytesTotal: 4000,
+            syncId,
+        });
+
+        // Peer B reports partial progress then finishes.
+        barrier.handlePeerProgress('peer-b', {
+            assetCount: 1,
+            bytesDone: 2500,
+            bytesTotal: 4000,
+            done: false,
+            needsTransfer: true,
+            syncId,
+        });
+        expect(barrier.getState()?.bytesDone).toBe(2500);
+        expect(barrier.getState()?.bytesTotal).toBe(4000);
 
         barrier.handlePeerProgress('peer-b', {
-            bytesDone: 5000,
-            bytesTotal: 5000,
+            assetCount: 1,
+            bytesDone: 4000,
+            bytesTotal: 4000,
             done: true,
+            needsTransfer: true,
             syncId,
         });
 

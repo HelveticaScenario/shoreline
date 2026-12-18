@@ -237,10 +237,12 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
         type: z.literal('cancelPrepareAssets'),
     }),
     z.object({
+        assetCount: z.number().int().nonnegative().optional(),
         bytesDone: z.number().int().nonnegative(),
         bytesTotal: z.number().int().nonnegative(),
         done: z.boolean(),
         error: z.string().max(512).optional(),
+        needsTransfer: z.boolean().optional(),
         syncId: z.string().min(1).max(128),
         type: z.literal('assetSyncProgress'),
     }),

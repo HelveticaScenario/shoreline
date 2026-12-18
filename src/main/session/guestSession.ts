@@ -207,67 +207,123 @@ export class GuestSession implements GuestMessageContext {
         const ac = new AbortController();
         this.activePrepare = { ac, syncId };
 
+        const missing: AssetManifestEntry[] = [];
+        const cached: AssetManifestEntry[] = [];
+        for (const entry of assets) {
+            if (this.assetCache.hasBlob(entry.sha256)) {
+                cached.push(entry);
+            } else {
+                missing.push(entry);
+            }
+        }
+        const needsTransfer = missing.length > 0;
+        const missingBytes = missing.reduce(
+            (sum, entry) => sum + Math.max(0, entry.size),
+            0,
+        );
+
         let lastSentMs = 0;
         const sendProgress = (
             bytesDone: number,
             bytesTotal: number,
             done: boolean,
             error?: string,
+            force = false,
         ) => {
             if (this.disposed || ac.signal.aborted) {
                 return;
             }
             const now = Date.now();
-            if (!done && now - lastSentMs < 100) {
+            if (!done && !force && now - lastSentMs < 100) {
                 return;
             }
             lastSentMs = now;
             this.connection.channels?.sendControl({
+                assetCount: missing.length,
                 bytesDone,
                 bytesTotal,
                 done,
                 ...(error ? { error: error.slice(0, 512) } : {}),
+                needsTransfer,
                 syncId,
                 type: 'assetSyncProgress',
             });
         };
 
-        void this.assetCache
-            .ensureAssetsWithProgress(
-                assets,
-                (writer, onChunkBytes, signal) =>
-                    this.transport.streamAssetFromHost(
-                        writer,
-                        onChunkBytes,
-                        signal,
-                    ),
-                (bytesDone, bytesTotal) => {
-                    sendProgress(bytesDone, bytesTotal, false);
-                },
-                ac.signal,
-            )
-            .then((result) => {
-                if (this.activePrepare?.ac === ac) {
-                    this.activePrepare = null;
+        const streamBlob = (
+            writer: import('./assetBlobWriter').AssetBlobWriter,
+            onChunkBytes: (bytes: number) => void,
+            signal?: AbortSignal,
+        ) => this.transport.streamAssetFromHost(writer, onChunkBytes, signal);
+
+        void (async () => {
+            const [missingRes, cachedRes] = await Promise.all([
+                needsTransfer
+                    ? this.assetCache.ensureAssetsWithProgress(
+                          missing,
+                          streamBlob,
+                          (bytesDone, bytesTotal) => {
+                              sendProgress(bytesDone, bytesTotal, false);
+                          },
+                          ac.signal,
+                      )
+                    : Promise.resolve({
+                          bytesDone: 0,
+                          bytesTotal: 0,
+                          error: undefined as string | undefined,
+                      }),
+                cached.length > 0
+                    ? this.assetCache.ensureAssetsWithProgress(
+                          cached,
+                          streamBlob,
+                          undefined,
+                          ac.signal,
+                      )
+                    : Promise.resolve({
+                          bytesDone: 0,
+                          bytesTotal: 0,
+                          error: undefined as string | undefined,
+                      }),
+            ]);
+            const error = missingRes.error ?? cachedRes.error;
+            if (!error && !this.disposed && !ac.signal.aborted) {
+                if (needsTransfer) {
+                    sendProgress(
+                        missingRes.bytesDone,
+                        missingRes.bytesTotal,
+                        false,
+                        undefined,
+                        true,
+                    );
                 }
-                sendProgress(
-                    result.bytesDone,
-                    result.bytesTotal,
-                    true,
-                    result.error,
-                );
-            })
-            .catch((err) => {
-                if (this.activePrepare?.ac === ac) {
-                    this.activePrepare = null;
+                if (this.bridge.prewarmAsset) {
+                    for (const entry of assets) {
+                        if (this.disposed || ac.signal.aborted) {
+                            return;
+                        }
+                        await this.bridge.prewarmAsset(entry);
+                        await new Promise<void>((resolve) =>
+                            setImmediate(resolve),
+                        );
+                    }
                 }
-                const msg = err instanceof Error ? err.message : String(err);
-                const total = assets.reduce(
-                    (sum, a) => sum + Math.max(0, a.size),
-                    0,
-                );
-                sendProgress(0, total, true, msg);
-            });
+            }
+            if (this.activePrepare?.ac === ac) {
+                this.activePrepare = null;
+            }
+            sendProgress(
+                missingRes.bytesDone,
+                missingRes.bytesTotal,
+                true,
+                error,
+            );
+        })().catch((err) => {
+            if (this.activePrepare?.ac === ac) {
+                this.activePrepare = null;
+            }
+            const msg = err instanceof Error ? err.message : String(err);
+            sendProgress(0, missingBytes, true, msg);
+        });
     };
 
     async start(): Promise<SessionSnapshot> {
@@ -527,6 +583,13 @@ export class GuestSession implements GuestMessageContext {
             'playbackStop',
             {},
         ) as Promise<SessionPlaybackCommand>;
+    }
+
+    async cancelAssetSync(): Promise<boolean> {
+        const res = (await this.transport.sendRpc('cancelAssetSync', {})) as {
+            ok?: boolean;
+        } | null;
+        return Boolean(res?.ok);
     }
 
     async ensureAssetsForSource(

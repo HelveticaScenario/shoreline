@@ -440,6 +440,12 @@ export class SessionManager {
         );
     }
 
+    cancelAssetSync(): Promise<boolean> {
+        return Promise.resolve().then(() =>
+            this.active ? this.active.cancelAssetSync() : false,
+        );
+    }
+
     async ensureAssetsForSource(
         source: string,
         filePath?: string,

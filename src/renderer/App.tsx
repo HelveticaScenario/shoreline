@@ -498,7 +498,9 @@ function App() {
                 />
             </header>
 
-            <SessionAssetSyncBanner onCancel={() => void patch.stop()} />
+            <SessionAssetSyncBanner
+                onCancel={() => void electronAPI.session.cancelAssetSync()}
+            />
             <ErrorDisplay
                 error={errors.error}
                 errors={errors.validationErrors}

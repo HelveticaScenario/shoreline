@@ -3156,6 +3156,18 @@ const sessionManager = new SessionManager({
     onYjsUpdate: (event) => {
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_YJS_UPDATE, event);
     },
+    prewarmAsset: (entry) => {
+        const rooted = `/${entry.path.replace(/^\/+/, '')}`;
+        try {
+            if (entry.kind === 'wav') {
+                inWavWorkspace((p) => synth.loadWav(p))(rooted);
+            } else if (entry.kind === 'drawing') {
+                inWavWorkspace((p) => synth.loadDrawing(p))(rooted);
+            }
+        } catch {
+            // Best-effort pre-warm; actual DSL execution surfaces decode errors.
+        }
+    },
     readFileForEditor: async (absPath) => readEditorContent(absPath),
     trashPath: async (absPath) => {
         await shell.trashItem(absPath);
@@ -3172,14 +3184,42 @@ const sessionManager = new SessionManager({
         const uri = root
             ? pathToFileURL(path.join(root, bufferPath)).href
             : undefined;
+        const baseOptions = buildExecutionOptions();
+        const accessedAssets = new Set<string>();
+        const trackAsset = (assetPath: string) => {
+            const clean = assetPath.replace(/\\/g, '/').replace(/^\/+/, '');
+            if (clean && !clean.startsWith('builtin/')) {
+                accessedAssets.add(clean);
+            }
+        };
         const sub = await executeSl2Subprograms(
             source,
             schemas,
             cloneReg,
             lspSubprogramTranspiler(uri, new AbortController().signal),
             {
-                ...buildExecutionOptions(),
+                ...baseOptions,
                 autoCommit: false,
+                loadDrawing: (drawingPath, blend) => {
+                    trackAsset(drawingPath);
+                    return baseOptions.loadDrawing(drawingPath, blend);
+                },
+                loadMediaAudio: (mediaPath) => {
+                    trackAsset(mediaPath);
+                    return baseOptions.loadMediaAudio(mediaPath);
+                },
+                loadSyx: (syxPath) => {
+                    trackAsset(syxPath);
+                    return baseOptions.loadSyx(syxPath);
+                },
+                loadWav: (wavPath) => {
+                    trackAsset(wavPath);
+                    return baseOptions.loadWav(wavPath);
+                },
+                mediaExists: (relative) => {
+                    trackAsset(relative);
+                    return baseOptions.mediaExists(relative);
+                },
                 targetSlotIds,
                 validatePatch: validatePatchGraph,
             },
@@ -3202,7 +3242,10 @@ const sessionManager = new SessionManager({
                 runtimeErrors.set(err.slotId, err.message);
             }
         }
-        return runtimeErrors;
+        return {
+            accessedAssets: [...accessedAssets],
+            runtimeErrors,
+        };
     },
     writeFileFromEditor: async (absPath, content) => {
         const toWrite = isPatchPath(absPath)
@@ -3290,6 +3333,9 @@ registerIPCHandler(
 );
 registerIPCHandler('SESSION_PLAYBACK_STOP', () =>
     sessionManager.requestPlaybackStop(),
+);
+registerIPCHandler('SESSION_CANCEL_ASSET_SYNC', () =>
+    sessionManager.cancelAssetSync(),
 );
 registerIPCHandler('SESSION_CLAIM_SLOT', (bufferPath, slotId, mode, takeover) =>
     sessionManager.claimSlot(bufferPath, slotId, mode, takeover),

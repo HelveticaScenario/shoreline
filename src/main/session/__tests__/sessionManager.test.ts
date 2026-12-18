@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -597,4 +597,241 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         await waitFor(() => guestA.getSnapshot().status === 'disconnected');
         expect(guestA.getSnapshot().error).toMatch(/Host ended/i);
     }, 25_000);
+
+    it('delays eval and shows asset sync progress for uncached samples (stopped & live), skips banner when cached, and cancels without stopping playback', async () => {
+        const testnet = await createTestnet(3);
+        cleanups.push(() => testnet.destroy());
+        process.env.MODULAR_SESSION_BOOTSTRAP = testnet.bootstrap
+            .map((b) => `${b.host}:${b.port}`)
+            .join(',');
+
+        const tmpRoot = await fsp.mkdtemp(
+            path.join(os.tmpdir(), 'shoreline-asset-barrier-test-'),
+        );
+        cleanups.push(() => fsp.rm(tmpRoot, { force: true, recursive: true }));
+
+        const hostWorkspace = path.join(tmpRoot, 'host-ws');
+        const hostCache = path.join(tmpRoot, 'host-cache');
+        const guestCache = path.join(tmpRoot, 'guest-cache');
+        await fsp.mkdir(path.join(hostWorkspace, 'wavs'), { recursive: true });
+
+        // 1.5 MiB samples so multiple 256 KiB chunks stream across the P2P connection.
+        const bigA = randomBytes(1_500_000);
+        const bigB = randomBytes(1_500_000);
+        await fsp.writeFile(path.join(hostWorkspace, 'wavs', 'bigA.wav'), bigA);
+        await fsp.writeFile(
+            path.join(hostWorkspace, 'main.sl'),
+            "trackA: $sampler('/wavs/bigA.wav', 5)\n",
+        );
+
+        const hostStates: SessionSnapshot[] = [];
+        const guestStates: SessionSnapshot[] = [];
+        const hostPlaybacks: SessionPlaybackCommand[] = [];
+        const guestPlaybacks: SessionPlaybackCommand[] = [];
+
+        // Gate Guest prewarm on a specific asset path so we can deterministically
+        // verify that Host holds eval until Guest finishes downloading AND pre-warming,
+        // and can test cancelling mid-sync.
+        let releasePrewarm: (() => void) | null = null;
+        let prewarmGate: Promise<void> | null = null;
+        let gatedPath: string | null = null;
+        const prewarmedPaths: string[] = [];
+
+        const host = new SessionManager({
+            cacheRoot: hostCache,
+            getCodeStyle: () => DEFAULT_STYLE,
+            getHostWorkspaceRoot: () => hostWorkspace,
+            listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
+            onClockConfig: () => {},
+            onFileSaved: () => {},
+            onPlaybackCommand: (cmd) => hostPlaybacks.push(cmd),
+            onStateChange: (s) => hostStates.push(s),
+            onYjsUpdate: () => {},
+            validatePlaybackCandidate: async (_bufferPath, source) => {
+                // Simulate dynamic asset access (e.g. computed path resolved at runtime).
+                const accessedAssets: string[] = [];
+                if (source.includes('dynamicBigC')) {
+                    accessedAssets.push('wavs/bigC.wav');
+                }
+                return { accessedAssets, runtimeErrors: new Map() };
+            },
+        });
+        cleanups.push(() => host.leaveSession());
+
+        const guest = new SessionManager({
+            cacheRoot: guestCache,
+            getCodeStyle: () => DEFAULT_STYLE,
+            getHostWorkspaceRoot: () => null,
+            listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
+            onClockConfig: () => {},
+            onFileSaved: () => {},
+            onPlaybackCommand: (cmd) => guestPlaybacks.push(cmd),
+            onStateChange: (s) => guestStates.push(s),
+            onYjsUpdate: () => {},
+            prewarmAsset: async (entry) => {
+                prewarmedPaths.push(entry.path);
+                if (prewarmGate && entry.path === gatedPath) {
+                    await prewarmGate;
+                }
+            },
+        });
+        cleanups.push(() => guest.leaveSession());
+
+        const hostSnap = await host.hostSession({ displayName: 'Host' });
+        const joinP = guest.joinSession({
+            displayName: 'Guest',
+            roomCode: hostSnap.roomCode!,
+        });
+        await waitFor(
+            () => (host.getSnapshot().pendingJoinRequests?.length ?? 0) > 0,
+        );
+        host.approveJoinRequest(host.getSnapshot().pendingJoinRequests![0].id);
+        await joinP;
+        await waitFor(() => host.getSnapshot().peers.length === 2);
+
+        // 1. Starting from stopped with uncached bigA.wav:
+        //    Host MUST hold playback until Guest downloads & pre-warms bigA.wav,
+        //    and BOTH Host and Guest must observe non-null assetSync progress.
+        gatedPath = 'wavs/bigA.wav';
+        prewarmGate = new Promise<void>((resolve) => {
+            releasePrewarm = resolve;
+        });
+        const run1 = host.requestPlaybackRun('main.sl', 'Immediate');
+
+        await waitFor(() => prewarmedPaths.includes('wavs/bigA.wav'));
+        // While Guest is still inside prewarmAsset, Host must NOT have broadcast playback yet!
+        expect(hostPlaybacks).toHaveLength(0);
+        expect(guestPlaybacks).toHaveLength(0);
+        // Both Host and Guest saw the progress banner during transfer.
+        await waitFor(
+            () =>
+                hostStates.some(
+                    (s) =>
+                        s.assetSync !== null &&
+                        s.assetSync !== undefined &&
+                        s.assetSync.bytesTotal === bigA.byteLength,
+                ) &&
+                guestStates.some(
+                    (s) =>
+                        s.assetSync !== null &&
+                        s.assetSync !== undefined &&
+                        s.assetSync.bytesTotal === bigA.byteLength,
+                ),
+        );
+
+        releasePrewarm!();
+        prewarmGate = null;
+        await run1;
+        await waitFor(
+            () => hostPlaybacks.length === 1 && guestPlaybacks.length === 1,
+        );
+        expect(host.getSnapshot().assetSync).toBeNull();
+        expect(guest.getSnapshot().assetSync).toBeNull();
+
+        // 2. Stop and restart with bigA.wav ALREADY cached everywhere -> ZERO banner flicker!
+        await host.requestPlaybackStop();
+        await waitFor(
+            () => hostPlaybacks.length === 2 && guestPlaybacks.length === 2,
+        );
+        const hostStateCountBeforeRestart = hostStates.length;
+        const guestStateCountBeforeRestart = guestStates.length;
+
+        await host.requestPlaybackRun('main.sl', 'Immediate');
+        await waitFor(
+            () => hostPlaybacks.length === 3 && guestPlaybacks.length === 3,
+        );
+        const restartHostSyncs = hostStates
+            .slice(hostStateCountBeforeRestart)
+            .filter((s) => s.assetSync != null);
+        const restartGuestSyncs = guestStates
+            .slice(guestStateCountBeforeRestart)
+            .filter((s) => s.assetSync != null);
+        expect(restartHostSyncs).toHaveLength(0);
+        expect(restartGuestSyncs).toHaveLength(0);
+
+        // 3. While ALREADY PLAYING, drop a brand-new large sample bigB.wav and edit main.sl to use it:
+        //    Barrier MUST run while playing too, delay eval until Guest finishes downloading & prewarming,
+        //    and show progress on both Host and Guest (only counting the 1 newly added uncached asset!).
+        await fsp.writeFile(path.join(hostWorkspace, 'wavs', 'bigB.wav'), bigB);
+        await host.refreshHostWorkspace();
+        await host.writeFileContent(
+            'main.sl',
+            "trackA: $sampler('/wavs/bigA.wav', 5)\ntrackB: $sampler('/wavs/bigB.wav', 5)\n",
+        );
+
+        const hostStatesBeforeLive = hostStates.length;
+        const guestStatesBeforeLive = guestStates.length;
+        gatedPath = 'wavs/bigB.wav';
+        prewarmGate = new Promise<void>((resolve) => {
+            releasePrewarm = resolve;
+        });
+
+        const liveRun = guest.requestPlaybackRun('main.sl', 'NextBar');
+        await waitFor(() => prewarmedPaths.includes('wavs/bigB.wav'));
+        // Still held at 3 playbacks — eval has NOT fired yet!
+        expect(hostPlaybacks).toHaveLength(3);
+        expect(guestPlaybacks).toHaveLength(3);
+        await waitFor(
+            () =>
+                hostStates
+                    .slice(hostStatesBeforeLive)
+                    .some(
+                        (s) =>
+                            s.assetSync?.assetCount === 1 &&
+                            s.assetSync.bytesTotal === bigB.byteLength,
+                    ) &&
+                guestStates
+                    .slice(guestStatesBeforeLive)
+                    .some(
+                        (s) =>
+                            s.assetSync?.assetCount === 1 &&
+                            s.assetSync.bytesTotal === bigB.byteLength,
+                    ),
+        );
+
+        releasePrewarm!();
+        prewarmGate = null;
+        await liveRun;
+        await waitFor(
+            () => hostPlaybacks.length === 4 && guestPlaybacks.length === 4,
+        );
+        expect(host.getSnapshot().assetSync).toBeNull();
+        expect(guest.getSnapshot().assetSync).toBeNull();
+
+        // 4. Dynamically computed sample path dropped on disk WITHOUT prior refreshHostWorkspace:
+        //    Host auto-refreshes manifest from accessedAssets, syncs bigC.wav, and cancelling via
+        //    guest.cancelAssetSync() aborts the pending update WITHOUT stopping active playback!
+        const bigC = randomBytes(1_000_000);
+        await fsp.writeFile(path.join(hostWorkspace, 'wavs', 'bigC.wav'), bigC);
+        await host.writeFileContent(
+            'main.sl',
+            "const dynamicBigC = '/wavs/' + 'big' + 'C.wav'\ntrackA: $sampler('/wavs/bigA.wav', 5)\ntrackC: $sampler(dynamicBigC, 5)\n",
+        );
+
+        gatedPath = 'wavs/bigC.wav';
+        prewarmGate = new Promise<void>((resolve) => {
+            releasePrewarm = resolve;
+        });
+        const cancelRun = host.requestPlaybackRun('main.sl', 'NextBar').then(
+            () => null,
+            (err: unknown) => err,
+        );
+        await waitFor(() => prewarmedPaths.includes('wavs/bigC.wav'));
+        await waitFor(() => host.getSnapshot().assetSync !== null);
+
+        // Guest cancels the pending sync — playback must NOT receive a stop command!
+        const cancelled = await guest.cancelAssetSync();
+        expect(cancelled).toBe(true);
+        releasePrewarm!();
+        prewarmGate = null;
+        const cancelErr = await cancelRun;
+        expect(cancelErr).toBeInstanceOf(Error);
+        expect((cancelErr as Error).message).toMatch(
+            /Playback start cancelled/i,
+        );
+        expect(hostPlaybacks).toHaveLength(4);
+        expect(guestPlaybacks).toHaveLength(4);
+        expect(host.getSnapshot().assetSync).toBeNull();
+        await waitFor(() => guest.getSnapshot().assetSync === null);
+    }, 30_000);
 });

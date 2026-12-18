@@ -53,7 +53,7 @@ export function SessionAssetSyncBanner({
           ? `Waiting on ${waiting[0].name}`
           : waiting.length > 1
             ? `Waiting on ${waiting.length} peers`
-            : 'Starting playback…';
+            : 'Applying patch…';
 
     const assetLabel = `${sync.assetCount} asset${sync.assetCount === 1 ? '' : 's'}`;
 

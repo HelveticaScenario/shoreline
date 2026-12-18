@@ -3,6 +3,7 @@ import type { CodeStyle } from '@shoreline/lang';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type { SlotRegistry } from '../dsl/slotRegistry';
 import type {
+    AssetManifestEntry,
     SessionControlApplyEvent,
     SessionCursorEvent,
     SessionPathDeletedEvent,
@@ -12,6 +13,13 @@ import type {
     SessionYjsUpdateEvent,
 } from '../../shared/sessionTypes';
 
+export type PlaybackValidationResult =
+    | ReadonlyMap<string, string>
+    | {
+          runtimeErrors: ReadonlyMap<string, string>;
+          accessedAssets?: readonly string[];
+      };
+
 export interface SessionHostBridge {
     cacheRoot: string;
     getHostWorkspaceRoot: () => string | null;
@@ -20,15 +28,21 @@ export interface SessionHostBridge {
     /**
      * Optional authoritative runtime + Rust graph validation of a candidate
      * playback merge before Host commits and broadcasts it. Returns a map of
-     * `slotId -> errorMessage` for any slots that failed runtime or graph
-     * validation, or throws if the whole candidate is unrunnable.
+     * `slotId -> errorMessage` (or `{ runtimeErrors, accessedAssets }`) for any
+     * slots that failed runtime or graph validation, or throws if the whole
+     * candidate is unrunnable.
      */
     validatePlaybackCandidate?: (
         bufferPath: string,
         source: string,
         committedRegistry: SlotRegistry,
         targetSlotIds?: ReadonlySet<string>,
-    ) => Promise<ReadonlyMap<string, string>>;
+    ) => Promise<PlaybackValidationResult>;
+    /**
+     * Optional guest-side asset pre-warm hook (e.g. decoding mirrored WAVs or
+     * SVG drawings into the native cache before signaling barrier ready).
+     */
+    prewarmAsset?: (entry: AssetManifestEntry) => Promise<void> | void;
     /** Read a workspace file for editor/Yjs display (stripping any version stamp). */
     readFileForEditor?: (absPath: string) => Promise<string>;
     /** Write a workspace file from editor/Yjs content (adding any version stamp). */

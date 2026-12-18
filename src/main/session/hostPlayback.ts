@@ -164,7 +164,7 @@ export class HostPlaybackController {
         return out;
     }
 
-    private prepareRun(
+    prepareRun(
         normalizedPath: string,
         source: string,
         targetSlotIds?: readonly string[],
@@ -385,7 +385,7 @@ export class HostPlaybackController {
         };
     }
 
-    private finalizeRun(
+    finalizeRun(
         normalizedPath: string,
         trigger: QueuedTrigger,
         senderId: string,
@@ -590,6 +590,35 @@ export class HostPlaybackController {
         );
     }
 
+    async validatePrepared(
+        normalizedPath: string,
+        prepared: ReturnType<HostPlaybackController['prepareRun']>,
+        isStillCurrent?: () => boolean,
+    ): Promise<{
+        runtimeErrors: ReadonlyMap<string, string> | undefined;
+        accessedAssets: readonly string[];
+    }> {
+        if (!this.bridge.validatePlaybackCandidate) {
+            return { accessedAssets: [], runtimeErrors: undefined };
+        }
+        const raw = await this.bridge.validatePlaybackCandidate(
+            normalizedPath,
+            prepared.runSource,
+            prepared.registry,
+            prepared.effectiveTargetSet,
+        );
+        if (isStillCurrent && !isStillCurrent()) {
+            throw new Error('Playback start cancelled');
+        }
+        if ('runtimeErrors' in raw) {
+            return {
+                accessedAssets: raw.accessedAssets ?? [],
+                runtimeErrors: raw.runtimeErrors,
+            };
+        }
+        return { accessedAssets: [], runtimeErrors: raw };
+    }
+
     async runValidated(
         normalizedPath: string,
         source: string,
@@ -606,18 +635,11 @@ export class HostPlaybackController {
             targetSlotIds,
             excludedClaimIds,
         );
-        let runtimeErrors: ReadonlyMap<string, string> | undefined;
-        if (this.bridge.validatePlaybackCandidate) {
-            runtimeErrors = await this.bridge.validatePlaybackCandidate(
-                normalizedPath,
-                prepared.runSource,
-                prepared.registry,
-                prepared.effectiveTargetSet,
-            );
-            if (isStillCurrent && !isStillCurrent()) {
-                throw new Error('Playback start cancelled');
-            }
-        }
+        const { runtimeErrors } = await this.validatePrepared(
+            normalizedPath,
+            prepared,
+            isStillCurrent,
+        );
         return this.finalizeRun(
             normalizedPath,
             trigger,

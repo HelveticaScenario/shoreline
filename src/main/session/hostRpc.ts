@@ -106,6 +106,7 @@ export interface HostRpcTarget {
         scope?: PlaybackRunScope,
     ) => Promise<SessionPlaybackCommand>;
     requestPlaybackStop: (senderId: string) => SessionPlaybackCommand;
+    cancelAssetSync: () => boolean;
     claimSlot: (
         bufferPath: string,
         slotId: string,
@@ -127,6 +128,8 @@ export interface HostRpcTarget {
             bytesTotal: number;
             done: boolean;
             error?: string;
+            needsTransfer?: boolean;
+            assetCount?: number;
         },
     ) => void;
     onControlApply: (event: SessionControlApplyEvent) => void;
@@ -257,6 +260,8 @@ export function registerHostRpcResponders(
     });
 
     rpc.respond('playbackStop', () => target.requestPlaybackStop(peerId));
+
+    rpc.respond('cancelAssetSync', () => ({ ok: target.cancelAssetSync() }));
 
     rpc.respond('claimSlot', (params) => {
         const { bufferPath, mode, slotId, takeover } =

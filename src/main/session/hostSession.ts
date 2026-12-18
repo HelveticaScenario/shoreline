@@ -9,6 +9,7 @@ import type Hyperswarm from 'hyperswarm';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import { isSessionUntitledPath, normalizeLf } from '../../shared/sessionPaths';
 import type {
+    AssetManifestEntry,
     ControlCommitResult,
     HostSessionOptions,
     PlaybackRunScope,
@@ -675,6 +676,46 @@ export class HostSession implements HostRpcTarget {
         this.emitState();
     }
 
+    private matchManifestEntries(
+        source: string,
+        accessedAssets: readonly string[],
+        manifest: readonly AssetManifestEntry[],
+        filePath: string,
+    ): { entries: AssetManifestEntry[]; hasUnindexedAccess: boolean } {
+        const byPath = new Map<string, AssetManifestEntry>();
+        const byLower = new Map<string, AssetManifestEntry>();
+        for (const entry of manifest) {
+            byPath.set(entry.path, entry);
+            byLower.set(entry.path.toLowerCase(), entry);
+        }
+        const matched = new Map<string, AssetManifestEntry>();
+        let hasUnindexedAccess = false;
+        for (const raw of accessedAssets) {
+            const cleaned = raw
+                .replace(/\\/g, '/')
+                .replace(/^\.\//, '')
+                .replace(/^\/+/, '');
+            if (!cleaned || cleaned.startsWith('builtin/')) {
+                continue;
+            }
+            const exact =
+                byPath.get(cleaned) ?? byLower.get(cleaned.toLowerCase());
+            if (exact) {
+                matched.set(exact.path, exact);
+            } else {
+                hasUnindexedAccess = true;
+            }
+        }
+        for (const entry of findReferencedManifestEntriesFromList(
+            source,
+            manifest,
+            filePath,
+        )) {
+            matched.set(entry.path, entry);
+        }
+        return { entries: [...matched.values()], hasUnindexedAccess };
+    }
+
     async requestPlaybackRun(
         bufferPath: string,
         trigger: QueuedTrigger,
@@ -683,166 +724,237 @@ export class HostSession implements HostRpcTarget {
         scope?: PlaybackRunScope,
     ): Promise<SessionPlaybackCommand> {
         const gen = ++this.playbackRequestGen;
+        const isCurrent = () =>
+            !this.disposed && gen === this.playbackRequestGen;
         const assertCurrent = () => {
-            if (this.disposed || gen !== this.playbackRequestGen) {
+            if (!isCurrent()) {
                 throw new Error('Playback start cancelled');
             }
         };
         await this.controlQueue.drain();
         assertCurrent();
         const normalized = normalizeRelativePath(bufferPath);
-        let source = this.docs.getContent(normalized);
-        if (source === null) {
+        const existingSource = this.docs.getContent(normalized);
+        let source: string;
+        if (existingSource === null) {
             const loaded = await this.files.loadFile(normalized);
             assertCurrent();
             source = this.docs.getContent(normalized) ?? loaded.content;
+        } else {
+            source = existingSource;
         }
 
-        // When starting from stopped with connected guests, pre-sync all
-        // assets referenced by the patch so every machine starts in lockstep.
-        if (!this.playback.isPlaying() && this.peerRegistry.guests.size > 0) {
-            const manifest = await this.assetStore.waitReady();
-            assertCurrent();
-            const needed = findReferencedManifestEntriesFromList(
-                source,
-                manifest,
-                normalized,
+        const syncedShas = new Set<string>();
+        const maxPasses = 3;
+
+        for (let pass = 0; pass < maxPasses; pass++) {
+            const liveTree = buildPatchDocumentTree(
+                parseShoreline(source, {
+                    cache: false,
+                    recover: true,
+                }),
             );
-            if (needed.length > 0 && this.peerRegistry.guests.size > 0) {
-                const syncResult = await this.assetBarrier.prepare(
+            const playingThisBuffer = this.playback.isPlayingBuffer(normalized);
+            const committedSources = playingThisBuffer
+                ? this.playback.getCommittedSlotSources(normalized)
+                : null;
+            const keepSlotIds = new Set<string>([
+                ...liveTree.slots.map((s) => s.id),
+                ...(committedSources ? committedSources.keys() : []),
+            ]);
+            const hasBrokenSlots = liveTree.slots.some(
+                (s) =>
+                    s.kind === 'broken' ||
+                    Boolean(s.broken) ||
+                    s.validity === 'syntax_error',
+            );
+            if (
+                !hasBrokenSlots &&
+                this.claims.pruneBufferSlots(normalized, keepSlotIds)
+            ) {
+                this.broadcastClaims();
+            }
+            if (
+                playingThisBuffer &&
+                this.facetTracker.onPlaybackCommitted(
                     normalized,
-                    needed,
-                    this.peerRegistry.guests,
+                    source,
+                    committedSources,
+                    this.claims,
+                    (rel) => this.docs.resolveRelativePosition(normalized, rel),
+                )
+            ) {
+                this.broadcastClaims();
+            }
+            const claimedByOthers = this.claims.slotsClaimedByOthers(
+                normalized,
+                senderId,
+            );
+            const unclaimedSettings = liveTree.slots
+                .filter(
+                    (s) =>
+                        (s.kind === 'globalSetting' ||
+                            s.kind === 'globalCall') &&
+                        ![...claimedByOthers].some((cid) =>
+                            belongsToSlot(cid, s.id),
+                        ),
+                )
+                .map((s) => s.id);
+
+            let targetSlotIds: string[] | undefined;
+            let excludedClaimIds: ReadonlySet<string> | undefined;
+            if (scope?.mode === 'claimed') {
+                const mine = this.claims.claimedSlotsForPeer(
+                    normalized,
+                    senderId,
                 );
-                if (!syncResult.ready) {
-                    throw new Error(
-                        syncResult.error ?? 'Playback start cancelled',
+                if (mine.length > 0) {
+                    targetSlotIds = [
+                        ...new Set([...mine, ...unclaimedSettings]),
+                    ];
+                } else {
+                    targetSlotIds = [];
+                }
+            } else if (scope?.mode === 'slots') {
+                targetSlotIds = [...scope.slotIds];
+            } else if (scope?.mode === 'all') {
+                if (playingThisBuffer && claimedByOthers.size > 0) {
+                    excludedClaimIds = claimedByOthers;
+                }
+            } else if (playingThisBuffer) {
+                // Host-authoritative default: if the sender holds claims in this
+                // playing buffer, apply only their claimed edits; otherwise run
+                // unscoped while protecting other peers' active claims.
+                const mine = this.claims.claimedSlotsForPeer(
+                    normalized,
+                    senderId,
+                );
+                if (mine.length > 0) {
+                    targetSlotIds = [
+                        ...new Set([...mine, ...unclaimedSettings]),
+                    ];
+                } else if (claimedByOthers.size > 0) {
+                    excludedClaimIds = claimedByOthers;
+                }
+            }
+
+            const prepared = this.playback.prepareRun(
+                normalized,
+                source,
+                targetSlotIds,
+                excludedClaimIds,
+            );
+            const { accessedAssets, runtimeErrors } =
+                await this.playback.validatePrepared(
+                    normalized,
+                    prepared,
+                    isCurrent,
+                );
+            assertCurrent();
+
+            // Pre-sync all referenced assets with connected guests (both when
+            // starting from stopped and when updating a running patch) so every
+            // machine has them cached and decoded before the scheduled bar.
+            if (this.peerRegistry.guests.size > 0) {
+                let manifest = await this.assetStore.waitReady();
+                assertCurrent();
+                let matched = this.matchManifestEntries(
+                    prepared.runSource,
+                    accessedAssets,
+                    manifest,
+                    normalized,
+                );
+                if (matched.hasUnindexedAccess) {
+                    await this.files.refreshWorkspace();
+                    assertCurrent();
+                    manifest = await this.assetStore.waitReady();
+                    assertCurrent();
+                    matched = this.matchManifestEntries(
+                        prepared.runSource,
+                        accessedAssets,
+                        manifest,
+                        normalized,
                     );
                 }
-                assertCurrent();
-                // Re-read the latest doc content in case edits arrived during
-                // asset sync so we never commit a stale pre-await snapshot.
-                source = this.docs.getContent(normalized) ?? source;
+                const needed = matched.entries.filter(
+                    (e) => !syncedShas.has(e.sha256.toLowerCase()),
+                );
+                if (needed.length > 0 && this.peerRegistry.guests.size > 0) {
+                    const syncResult = await this.assetBarrier.prepare(
+                        normalized,
+                        needed,
+                        this.peerRegistry.guests,
+                    );
+                    if (!syncResult.ready) {
+                        throw new Error(
+                            syncResult.error ?? 'Playback start cancelled',
+                        );
+                    }
+                    assertCurrent();
+                    for (const entry of needed) {
+                        syncedShas.add(entry.sha256.toLowerCase());
+                    }
+                    const latestSource =
+                        this.docs.getContent(normalized) ?? source;
+                    if (latestSource !== source && pass + 1 < maxPasses) {
+                        source = latestSource;
+                        continue;
+                    }
+                } else if (this.assetBarrier.isActive()) {
+                    this.assetBarrier.cancel();
+                }
+            } else if (this.assetBarrier.isActive()) {
+                this.assetBarrier.cancel();
             }
-        }
 
-        const liveTree = buildPatchDocumentTree(
-            parseShoreline(source, {
-                cache: false,
-                recover: true,
-            }),
-        );
-        const playingThisBuffer = this.playback.isPlayingBuffer(normalized);
-        const committedSources = playingThisBuffer
-            ? this.playback.getCommittedSlotSources(normalized)
-            : null;
-        const keepSlotIds = new Set<string>([
-            ...liveTree.slots.map((s) => s.id),
-            ...(committedSources ? committedSources.keys() : []),
-        ]);
-        const hasBrokenSlots = liveTree.slots.some(
-            (s) =>
-                s.kind === 'broken' ||
-                Boolean(s.broken) ||
-                s.validity === 'syntax_error',
-        );
-        if (
-            !hasBrokenSlots &&
-            this.claims.pruneBufferSlots(normalized, keepSlotIds)
-        ) {
-            this.broadcastClaims();
-        }
-        if (
-            playingThisBuffer &&
-            this.facetTracker.onPlaybackCommitted(
+            const command = this.playback.finalizeRun(
                 normalized,
-                source,
-                committedSources,
+                trigger,
+                senderId,
+                tempoMeta,
+                targetSlotIds,
+                prepared,
+                runtimeErrors,
+            );
+            this.controlQueue.clearBuffer(normalized);
+            // Switching to a different playing buffer clears stale facet stamps &
+            // auto claims left on prior buffers.
+            let claimsChanged = false;
+            if (!playingThisBuffer) {
+                this.facetTracker.clearExcept(normalized);
+                if (this.claims.clearAutoClaimsExcept(normalized)) {
+                    claimsChanged = true;
+                }
+            }
+            // Auto-release the sender's claims on slots that committed cleanly and
+            // sync the facet tracker's baseline against the newly committed sources.
+            const released = this.claims.releaseSlotsForPeer(
+                normalized,
+                senderId,
+                this.playback.getLastCommittedSlotIds(),
+            );
+            const prunedAfterCommit = this.facetTracker.onPlaybackCommitted(
+                normalized,
+                this.docs.getContent(normalized),
+                this.playback.getCommittedSlotSources(normalized),
                 this.claims,
                 (rel) => this.docs.resolveRelativePosition(normalized, rel),
-            )
-        ) {
-            this.broadcastClaims();
-        }
-        const claimedByOthers = this.claims.slotsClaimedByOthers(
-            normalized,
-            senderId,
-        );
-        const unclaimedSettings = liveTree.slots
-            .filter(
-                (s) =>
-                    (s.kind === 'globalSetting' || s.kind === 'globalCall') &&
-                    ![...claimedByOthers].some((cid) =>
-                        belongsToSlot(cid, s.id),
-                    ),
-            )
-            .map((s) => s.id);
-
-        let targetSlotIds: string[] | undefined;
-        let excludedClaimIds: ReadonlySet<string> | undefined;
-        if (scope?.mode === 'claimed') {
-            const mine = this.claims.claimedSlotsForPeer(normalized, senderId);
-            if (mine.length > 0) {
-                targetSlotIds = [...new Set([...mine, ...unclaimedSettings])];
-            } else {
-                targetSlotIds = [];
+            );
+            if (claimsChanged || released || prunedAfterCommit) {
+                this.broadcastClaims();
             }
-        } else if (scope?.mode === 'slots') {
-            targetSlotIds = [...scope.slotIds];
-        } else if (scope?.mode === 'all') {
-            if (playingThisBuffer && claimedByOthers.size > 0) {
-                excludedClaimIds = claimedByOthers;
-            }
-        } else if (playingThisBuffer) {
-            // Host-authoritative default: if the sender holds claims in this
-            // playing buffer, apply only their claimed edits; otherwise run
-            // unscoped while protecting other peers' active claims.
-            const mine = this.claims.claimedSlotsForPeer(normalized, senderId);
-            if (mine.length > 0) {
-                targetSlotIds = [...new Set([...mine, ...unclaimedSettings])];
-            } else if (claimedByOthers.size > 0) {
-                excludedClaimIds = claimedByOthers;
-            }
+            return command;
         }
 
-        const command = await this.playback.runValidated(
-            normalized,
-            source,
-            trigger,
-            senderId,
-            tempoMeta,
-            targetSlotIds,
-            excludedClaimIds,
-            () => !this.disposed && gen === this.playbackRequestGen,
-        );
-        this.controlQueue.clearBuffer(normalized);
-        // Switching to a different playing buffer clears stale facet stamps &
-        // auto claims left on prior buffers.
-        let claimsChanged = false;
-        if (!playingThisBuffer) {
-            this.facetTracker.clearExcept(normalized);
-            if (this.claims.clearAutoClaimsExcept(normalized)) {
-                claimsChanged = true;
-            }
+        throw new Error('Playback start cancelled');
+    }
+
+    cancelAssetSync(): boolean {
+        if (!this.assetBarrier.isActive()) {
+            return false;
         }
-        // Auto-release the sender's claims on slots that committed cleanly and
-        // sync the facet tracker's baseline against the newly committed sources.
-        const released = this.claims.releaseSlotsForPeer(
-            normalized,
-            senderId,
-            this.playback.getLastCommittedSlotIds(),
-        );
-        const prunedAfterCommit = this.facetTracker.onPlaybackCommitted(
-            normalized,
-            this.docs.getContent(normalized),
-            this.playback.getCommittedSlotSources(normalized),
-            this.claims,
-            (rel) => this.docs.resolveRelativePosition(normalized, rel),
-        );
-        if (claimsChanged || released || prunedAfterCommit) {
-            this.broadcastClaims();
-        }
-        return command;
+        this.playbackRequestGen += 1;
+        return this.assetBarrier.cancel();
     }
 
     requestPlaybackStop(
@@ -865,6 +977,8 @@ export class HostSession implements HostRpcTarget {
             bytesTotal: number;
             done: boolean;
             error?: string;
+            needsTransfer?: boolean;
+            assetCount?: number;
         },
     ): void {
         this.assetBarrier.handlePeerProgress(peerId, update);

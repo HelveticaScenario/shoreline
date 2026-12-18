@@ -17,6 +17,8 @@ interface ActiveBarrier {
     syncId: string;
     bufferPath: string;
     assetCount: number;
+    transferAssetCount: number;
+    revealed: boolean;
     peers: Map<string, SessionPeerAssetProgress>;
     guests: Map<string, ConnectedGuest>;
     resolve: (result: AssetBarrierResult) => void;
@@ -25,10 +27,12 @@ interface ActiveBarrier {
 }
 
 /**
- * Coordinates a pre-playback asset sync barrier on the Host when starting a
- * patch from stopped with connected guests. Broadcasts live byte progress to
- * every peer and resolves once all participating guests have cached the patch's
- * assets (or disconnects/cancels cleanly without deadlocking).
+ * Coordinates a pre-playback asset sync barrier on the Host whenever a patch
+ * run references workspace assets with connected guests. Checks with every
+ * guest first and only reveals the sync progress banner if at least one peer
+ * actually lacks a cached copy (avoiding any flicker when assets are cached
+ * everywhere), resolving once all participating guests have cached & pre-warmed
+ * the patch's assets (or disconnects/cancels cleanly without deadlocking).
  */
 export class HostAssetBarrier {
     private active: ActiveBarrier | null = null;
@@ -39,8 +43,12 @@ export class HostAssetBarrier {
         ) => void,
     ) {}
 
+    isActive(): boolean {
+        return this.active !== null;
+    }
+
     getState(): SessionAssetSyncState | null {
-        if (!this.active) {
+        if (!this.active || !this.active.revealed) {
             return null;
         }
         return this.buildSnapshot(this.active);
@@ -53,25 +61,20 @@ export class HostAssetBarrier {
     ): Promise<AssetBarrierResult> {
         // Supersede any prior in-flight start barrier cleanly and tell guests to abort old transfers.
         if (this.active) {
-            this.finishActive({ ready: false }, false, true);
+            this.finishActive({ ready: false }, this.active.revealed, true);
         }
         if (assets.length === 0 || guests.size === 0) {
-            this.broadcastState(null);
             return Promise.resolve({ ready: true });
         }
 
         const syncId = randomUUID();
-        const bytesTotalPerPeer = assets.reduce(
-            (sum, entry) => sum + Math.max(0, entry.size),
-            0,
-        );
         const peers = new Map<string, SessionPeerAssetProgress>();
         const participatingGuests = new Map<string, ConnectedGuest>();
         for (const [peerId, guest] of guests) {
             participatingGuests.set(peerId, guest);
             peers.set(peerId, {
                 bytesDone: 0,
-                bytesTotal: bytesTotalPerPeer,
+                bytesTotal: 0,
                 done: false,
                 name: guest.peer.name,
                 peerId,
@@ -83,11 +86,13 @@ export class HostAssetBarrier {
                 assetCount: assets.length,
                 bufferPath,
                 guests: participatingGuests,
-                lastEmitMs: Date.now(),
+                lastEmitMs: 0,
                 peers,
                 resolve,
+                revealed: false,
                 syncId,
                 throttleTimer: null,
+                transferAssetCount: 0,
             };
             this.active = barrier;
 
@@ -100,8 +105,6 @@ export class HostAssetBarrier {
                     type: 'prepareAssets',
                 });
             }
-
-            this.broadcastState(this.buildSnapshot(barrier));
         });
     }
 
@@ -113,6 +116,8 @@ export class HostAssetBarrier {
             bytesTotal: number;
             done: boolean;
             error?: string;
+            needsTransfer?: boolean;
+            assetCount?: number;
         },
     ): void {
         const barrier = this.active;
@@ -133,6 +138,19 @@ export class HostAssetBarrier {
         if (update.error) {
             peer.error = update.error;
         }
+        const peerNeedsTransfer =
+            update.needsTransfer ?? (!update.done && total > 0);
+        if (peerNeedsTransfer && update.assetCount !== undefined) {
+            barrier.transferAssetCount = Math.max(
+                barrier.transferAssetCount,
+                update.assetCount,
+            );
+        }
+
+        const justRevealed = !barrier.revealed && peerNeedsTransfer;
+        if (justRevealed) {
+            barrier.revealed = true;
+        }
 
         if (this.allDone(barrier)) {
             const failed = this.firstError(barrier);
@@ -142,15 +160,17 @@ export class HostAssetBarrier {
                         error: `Asset sync failed for ${failed.name}: ${failed.error}`,
                         ready: false,
                     },
-                    true,
+                    barrier.revealed,
                     false,
                 );
                 return;
             }
-            this.finishActive({ ready: true }, true, false);
+            this.finishActive({ ready: true }, barrier.revealed, false);
             return;
         }
-        this.scheduleEmit(barrier, update.done);
+        if (barrier.revealed) {
+            this.scheduleEmit(barrier, justRevealed || update.done);
+        }
     }
 
     handlePeerDisconnected(peerId: string): void {
@@ -168,19 +188,21 @@ export class HostAssetBarrier {
                           ready: false,
                       }
                     : { ready: true },
-                true,
+                barrier.revealed,
                 false,
             );
             return;
         }
-        this.scheduleEmit(barrier, true);
+        if (barrier.revealed) {
+            this.scheduleEmit(barrier, true);
+        }
     }
 
     cancel(): boolean {
         if (!this.active) {
             return false;
         }
-        this.finishActive({ ready: false }, true, true);
+        this.finishActive({ ready: false }, this.active.revealed, true);
         return true;
     }
 
@@ -273,7 +295,10 @@ export class HostAssetBarrier {
             peers.push({ ...peer });
         }
         return {
-            assetCount: barrier.assetCount,
+            assetCount:
+                barrier.transferAssetCount > 0
+                    ? barrier.transferAssetCount
+                    : barrier.assetCount,
             bufferPath: barrier.bufferPath,
             bytesDone,
             bytesTotal,
