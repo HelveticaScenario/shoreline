@@ -2,25 +2,42 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { editor } from 'monaco-editor';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import { getSlotRunState, subscribeSlotRunState } from '../../app/slotRunState';
-import { computeLiveSlotVisuals } from '../monaco/liveSlotStatus';
+import {
+    getSessionBridgeState,
+    modelUriToSessionBufferPath,
+    subscribeSessionBridge,
+} from '../../session/sessionBridge';
+import { computeLiveBufferVisuals } from '../monaco/liveSlotStatus';
 import { formatPath } from '../monaco/monacoHelpers';
 import './slotDiffHighlights.css';
 
 const CHANGE_FLASH_MS = 1800;
-const LIVE_REPARSE_DEBOUNCE_MS = 120;
+const LIVE_REPARSE_DEBOUNCE_MS = 100;
+const SAFE_CSS_COLOR_RE =
+    /^(?:#[0-9a-fA-F]{3,8}|(?:rgb|rgba|hsl|hsla|oklch)\([0-9a-zA-Z.,%\s/-]+\))$/;
 
 interface UseSlotDiffHighlightsParams {
     editor: editor.IStandaloneCodeEditor | null;
     monaco: Monaco | null;
 }
 
+function sanitizePeerColor(color: string | null | undefined): string | null {
+    if (!color) {
+        return null;
+    }
+    const trimmed = color.trim();
+    return SAFE_CSS_COLOR_RE.test(trimmed) ? trimmed : null;
+}
+
 /**
- * Visualizes live slot status directly inside the Monaco patch buffer:
- * - Transient 1.8s cyan-chalk flash on slots just applied via `Cmd+Enter`.
- * - Live dirty gutter accent on valid slots edited since the last apply.
- * - Live direct breakage highlight (coral/red) on syntax/validation/runtime errors.
- * - Live transient breakage highlight (dashed amber + inline blocker tag) on
- *   downstream slots blocked by a broken upstream `const`/group/bus/tap.
+ * Visualizes live code state directly inside the Monaco patch buffer:
+ * - In-code highlight + crisp outline on every dirty expression/facet
+ *   (mute/solo, inline pattern, module param, slider, EQ, keyframes, track mix),
+ *   colored to distinguish edits claimed by you vs edits claimed by other peers
+ *   (with the claiming peer's name).
+ * - Transient 1.8s flash on slots just applied via `Cmd+Enter`.
+ * - In-code red highlight on broken slots and amber highlight + `blocked by ...`
+ *   tag on transitively blocked downstream slots.
  */
 export function useSlotDiffHighlights({
     editor,
@@ -30,8 +47,41 @@ export function useSlotDiffHighlights({
         subscribeSlotRunState,
         getSlotRunState,
     );
+    const { snapshot: sessionSnapshot } = useSyncExternalStore(
+        subscribeSessionBridge,
+        getSessionBridgeState,
+    );
     const runStateRef = useRef(runState);
+    const sessionRef = useRef(sessionSnapshot);
     const applyLiveRef = useRef<(() => void) | null>(null);
+
+    // Maintain a dynamic stylesheet mapping each peer index -> its exact peer
+    // color so every peer's dirty code outline matches their Participant dot.
+    useEffect(() => {
+        if (typeof document === 'undefined') {
+            return;
+        }
+        const styleId = 'shoreline-peer-dirty-styles';
+        let styleEl = document.getElementById(
+            styleId,
+        ) as HTMLStyleElement | null;
+        if (!styleEl) {
+            styleEl = document.createElement('style');
+            styleEl.id = styleId;
+            document.head.appendChild(styleEl);
+        }
+        const rules: string[] = [];
+        sessionSnapshot.peers.forEach((peer, idx) => {
+            const color = sanitizePeerColor(peer.color);
+            if (!color) {
+                return;
+            }
+            rules.push(
+                `.shoreline-dirty-peer-${idx} { background-color: color-mix(in oklch, ${color} 15%, transparent); outline: 1px solid color-mix(in oklch, ${color} 68%, transparent); border-radius: 3px; }`,
+            );
+        });
+        styleEl.textContent = rules.join('\n');
+    }, [sessionSnapshot.peers]);
 
     // 1. Transient flash on newly applied slots after each run.
     useEffect(() => {
@@ -86,11 +136,12 @@ export function useSlotDiffHighlights({
 
     useEffect(() => {
         runStateRef.current = runState;
+        sessionRef.current = sessionSnapshot;
         applyLiveRef.current?.();
-    }, [runState]);
+    }, [runState, sessionSnapshot]);
 
-    // 2. Continuous live visualization of dirty, broken, and transiently broken
-    // slots while typing and across model switches.
+    // 2. Continuous live visualization of dirty facets (+ claiming peer),
+    // broken slots, and transitively broken slots while typing.
     useEffect(() => {
         if (!editor || !monaco) {
             applyLiveRef.current = null;
@@ -105,25 +156,42 @@ export function useSlotDiffHighlights({
                 return;
             }
             const state = runStateRef.current;
+            const sess = sessionRef.current;
+            const connected = sess.status === 'connected';
             const expectedUri = state.bufferId
                 ? monaco.Uri.parse(formatPath(state.bufferId)).toString()
                 : null;
             const isRunningBuffer =
                 expectedUri !== null && model.uri.toString() === expectedUri;
+            const relPath = connected
+                ? modelUriToSessionBufferPath(model.uri)
+                : null;
+            const bufferClaims = relPath ? sess.claims?.[relPath] : undefined;
 
-            const visuals = computeLiveSlotVisuals(model.getValue(), {
-                committedSources: isRunningBuffer
-                    ? state.committedSources
-                    : new Map(),
-                isRunningBuffer,
-                runtimeStatuses: isRunningBuffer
-                    ? state.runtimeStatuses
-                    : new Map(),
-            });
+            const peerIndexById = new Map<string, number>();
+            sess.peers.forEach((p, idx) => peerIndexById.set(p.id, idx));
+
+            const { dirtyFacets, slots } = computeLiveBufferVisuals(
+                model.getValue(),
+                {
+                    claims: bufferClaims,
+                    committedSources: isRunningBuffer
+                        ? state.committedSources
+                        : new Map(),
+                    isRunningBuffer,
+                    peers: connected ? sess.peers : undefined,
+                    runtimeStatuses: isRunningBuffer
+                        ? state.runtimeStatuses
+                        : new Map(),
+                    selfId: connected ? sess.selfId : null,
+                },
+            );
 
             const maxLine = model.getLineCount();
             const next: editor.IModelDeltaDecoration[] = [];
-            for (const v of visuals) {
+
+            // A. Broken & transitively broken slot highlights
+            for (const v of slots) {
                 const startLine = Math.max(1, Math.min(v.startLine, maxLine));
                 const endLine = Math.max(
                     startLine,
@@ -176,21 +244,54 @@ export function useSlotDiffHighlights({
                             ),
                         });
                     }
-                } else if (v.kind === 'dirty') {
-                    next.push({
-                        options: {
-                            className: 'shoreline-slot-status-dirty',
-                            hoverMessage: { value: v.message },
-                            isWholeLine: true,
-                            overviewRuler: {
-                                color: 'rgba(56, 189, 248, 0.7)',
-                                position: monaco.editor.OverviewRulerLane.Left,
-                            },
-                        },
-                        range: new monaco.Range(startLine, 1, endLine, 1),
-                    });
                 }
             }
+
+            // B. In-code dirty facet highlight + outline (distinguishing self vs other peers)
+            for (const f of dirtyFacets) {
+                const startLine = Math.max(1, Math.min(f.startLine, maxLine));
+                const endLine = Math.max(
+                    startLine,
+                    Math.min(f.endLine, maxLine),
+                );
+                const peerIdx = f.ownerPeerId
+                    ? peerIndexById.get(f.ownerPeerId)
+                    : undefined;
+                const isOther = Boolean(f.ownerPeerId && !f.isSelf);
+                const roleClass = isOther
+                    ? 'shoreline-dirty-span--other'
+                    : 'shoreline-dirty-span--self';
+                const peerClass =
+                    peerIdx !== undefined
+                        ? ` shoreline-dirty-peer-${peerIdx}`
+                        : '';
+                const inlineClassName = `shoreline-dirty-span ${roleClass}${peerClass}`;
+
+                next.push({
+                    options: {
+                        hoverMessage: { value: f.message },
+                        inlineClassName,
+                        overviewRuler: {
+                            color:
+                                sanitizePeerColor(f.ownerColor) ??
+                                (isOther
+                                    ? 'rgba(251, 146, 60, 0.78)'
+                                    : 'rgba(56, 189, 248, 0.72)'),
+                            position: monaco.editor.OverviewRulerLane.Left,
+                        },
+                        stickiness:
+                            monaco.editor.TrackedRangeStickiness
+                                .NeverGrowsWhenTypingAtEdges,
+                    },
+                    range: new monaco.Range(
+                        startLine,
+                        f.startColumn,
+                        endLine,
+                        f.endColumn,
+                    ),
+                });
+            }
+
             liveDecorations.set(next);
         };
 

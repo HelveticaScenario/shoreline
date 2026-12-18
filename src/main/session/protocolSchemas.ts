@@ -77,7 +77,7 @@ const QueuedTriggerSchema = z.enum(['Immediate', 'NextBeat', 'NextBar']);
 
 const SlotIdSchema = z
     .string()
-    .regex(/^(?:track|const|setting|call):[^\s]{1,120}$/);
+    .regex(/^(?:track|const|setting|call):[^\s]{1,200}$/);
 
 const SlotClaimRecordSchema: z.ZodType<SlotClaimRecord> = z.object({
     mode: z.enum(['auto', 'explicit']),

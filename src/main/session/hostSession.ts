@@ -1,5 +1,12 @@
 import type { Duplex } from 'node:stream';
-import { buildPatchDocumentTree, parseShoreline } from '@shoreline/lang';
+import {
+    belongsToSlot,
+    buildPatchDocumentTree,
+    diffSlotFacets,
+    facetCovers,
+    parseFacetId,
+    parseShoreline,
+} from '@shoreline/lang';
 import type { QueuedTrigger } from '@modular/core';
 import type Hyperswarm from 'hyperswarm';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
@@ -171,8 +178,10 @@ export class HostSession implements HostRpcTarget {
                     registerHostRpcResponders(this, peerId, guest),
                 onGuestControl: (peerId, msg) =>
                     handleGuestControlMessage(this, peerId, msg),
-                onGuestYjs: (peerId, guest, msg) =>
-                    handleGuestYjsSync(this.docs, peerId, guest, msg),
+                onGuestYjs: (peerId, guest, msg) => {
+                    handleGuestYjsSync(this.docs, peerId, guest, msg);
+                    this.scheduleCleanAutoClaimPrune(msg.filePath);
+                },
                 onPeerDisconnected: (peerId) => {
                     this.bridge.onCursor?.({ cursor: null, peerId });
                     this.assetBarrier.handlePeerDisconnected(peerId);
@@ -284,6 +293,10 @@ export class HostSession implements HostRpcTarget {
     }
 
     private async runDispose(): Promise<void> {
+        for (const timer of this.cleanPruneTimers.values()) {
+            clearTimeout(timer);
+        }
+        this.cleanPruneTimers.clear();
         this.assetBarrier.cancel();
         await this.peerRegistry.disposeAll();
         this.files.clearPendingOpens();
@@ -316,6 +329,69 @@ export class HostSession implements HostRpcTarget {
         // Host retains open docs while peers or local tabs may still edit them.
     }
 
+    private readonly cleanPruneTimers = new Map<
+        string,
+        ReturnType<typeof setTimeout>
+    >();
+
+    private scheduleCleanAutoClaimPrune(normalizedPath: string): void {
+        if (this.disposed || !this.playback.isPlaying()) {
+            return;
+        }
+        const prev = this.cleanPruneTimers.get(normalizedPath);
+        if (prev) {
+            clearTimeout(prev);
+        }
+        const timer = setTimeout(() => {
+            this.cleanPruneTimers.delete(normalizedPath);
+            if (!this.disposed) {
+                this.pruneCleanAutoClaimsNow(normalizedPath);
+            }
+        }, 160);
+        this.cleanPruneTimers.set(normalizedPath, timer);
+    }
+
+    private pruneCleanAutoClaimsNow(normalizedPath: string): void {
+        const committed = this.playback.getCommittedSlotSources(normalizedPath);
+        const source = this.docs.getContent(normalizedPath);
+        if (!committed || source === null) {
+            return;
+        }
+        const tree = buildPatchDocumentTree(
+            parseShoreline(source, { cache: false, recover: true }),
+        );
+        const dirtyBySlot = new Map<string, readonly string[]>();
+        const changed = this.claims.pruneCleanAutoClaims(
+            normalizedPath,
+            (claimId) => {
+                const { slotId } = parseFacetId(claimId);
+                const liveSlot = tree.byId.get(slotId);
+                const committedText = committed.get(slotId);
+                if (
+                    !liveSlot ||
+                    liveSlot.broken ||
+                    liveSlot.validity === 'syntax_error' ||
+                    committedText === undefined
+                ) {
+                    return false;
+                }
+                let dirtyFacets = dirtyBySlot.get(slotId);
+                if (!dirtyFacets) {
+                    dirtyFacets = diffSlotFacets(
+                        committedText,
+                        liveSlot.sourceText,
+                        slotId,
+                    ).facets.map((f) => f.facetId);
+                    dirtyBySlot.set(slotId, dirtyFacets);
+                }
+                return !dirtyFacets.some((fid) => facetCovers(claimId, fid));
+            },
+        );
+        if (changed) {
+            this.broadcastClaims();
+        }
+    }
+
     applyLocalYjsUpdate(relativePath: string, update: Uint8Array): void {
         if (!this.isConnected()) {
             return;
@@ -325,6 +401,7 @@ export class HostSession implements HostRpcTarget {
             return;
         }
         this.docs.applyLocalRendererUpdate(normalized, update);
+        this.scheduleCleanAutoClaimPrune(normalized);
     }
 
     syncHostFileFromDisk(relativePath: string, diskContent: string): void {
@@ -413,17 +490,16 @@ export class HostSession implements HostRpcTarget {
         bufferPath: string,
         slotId: string,
         mode: 'auto' | 'explicit' = 'explicit',
-        takeover = mode === 'explicit',
+        takeover = true,
         senderId = this.peerRegistry.selfId,
     ): SlotClaimResult {
         const normalized = normalizeRelativePath(bufferPath);
-        const allowTakeover = mode === 'explicit' && takeover;
         const result = this.claims.claim(
             normalized,
             slotId,
             senderId,
             mode,
-            allowTakeover,
+            takeover,
         );
         if (result.changed) {
             this.broadcastClaims();
@@ -485,6 +561,7 @@ export class HostSession implements HostRpcTarget {
         ) {
             this.broadcastClaims();
         }
+        this.pruneCleanAutoClaimsNow(normalized);
         const claimedByOthers = this.claims.slotsClaimedByOthers(
             normalized,
             senderId,
@@ -493,11 +570,14 @@ export class HostSession implements HostRpcTarget {
             .filter(
                 (s) =>
                     (s.kind === 'globalSetting' || s.kind === 'globalCall') &&
-                    !claimedByOthers.has(s.id),
+                    ![...claimedByOthers].some((cid) =>
+                        belongsToSlot(cid, s.id),
+                    ),
             )
             .map((s) => s.id);
 
         let targetSlotIds: string[] | undefined;
+        let excludedClaimIds: ReadonlySet<string> | undefined;
         if (scope?.mode === 'claimed') {
             const mine = this.claims.claimedSlotsForPeer(normalized, senderId);
             if (mine.length > 0) {
@@ -508,11 +588,9 @@ export class HostSession implements HostRpcTarget {
         } else if (scope?.mode === 'slots') {
             targetSlotIds = [...scope.slotIds];
         } else if (this.playback.isPlaying() && claimedByOthers.size > 0) {
-            // Protect other peers' actively claimed in-progress slots when
-            // running unscoped while playback is already active.
-            targetSlotIds = [...liveSlotIds].filter(
-                (id) => !claimedByOthers.has(id),
-            );
+            // Protect other peers' actively claimed in-progress slots & facets
+            // when running unscoped while playback is already active.
+            excludedClaimIds = claimedByOthers;
         }
 
         // When starting from stopped with connected guests, pre-sync all
@@ -548,6 +626,7 @@ export class HostSession implements HostRpcTarget {
             senderId,
             tempoMeta,
             targetSlotIds,
+            excludedClaimIds,
         );
         // Auto-release the sender's claims on slots that committed cleanly.
         if (

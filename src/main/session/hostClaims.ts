@@ -1,3 +1,4 @@
+import { facetCovers, facetsConflict, parseFacetId } from '@shoreline/lang';
 import type {
     BufferSlotClaims,
     SessionSlotClaims,
@@ -6,21 +7,26 @@ import type {
 } from '../../shared/sessionTypes';
 import { matchesOrUnder, remapPath } from './hostPlayback';
 
-const SLOT_ID_RE = /^(?:track|const|setting|call):[^\s]{1,120}$/;
-const MAX_CLAIMS_PER_BUFFER = 128;
+const SLOT_ID_RE = /^(?:track|const|setting|call):[^\s]{1,200}$/;
+const MAX_CLAIMS_PER_BUFFER = 256;
 
 export function isValidClaimSlotId(slotId: string): boolean {
     return SLOT_ID_RE.test(slotId);
 }
 
 /**
- * Authoritative Host store for per-buffer slot ownership claims.
+ * Authoritative Host store for per-buffer slot & semantic-facet ownership claims.
  *
- * - `mode: 'auto'` claims a slot only if currently unclaimed (never steals).
- * - `mode: 'explicit'` claims an unclaimed slot, renews the caller's own claim
- *   as explicit, or takes over when `takeover` is true (any peer may manually
- *   take ownership of a slot).
- * - Disconnecting peers automatically release all their claimed slots.
+ * Invariant: no two active claims in a buffer ever conflict hierarchically
+ * (`facetsConflict(a, b)` is always false for `a !== b`), so sibling facets
+ * on the same track (e.g. `track:kick::state` and `track:kick::tr808.kick.tone`)
+ * can be owned concurrently by different peers while each facet has one
+ * unambiguous owner.
+ *
+ * - Last editor is owner: `takeover: true` (default for both `auto` edits and
+ *   `explicit` manual takes) transfers any conflicting claim to the caller.
+ * - `takeover: false` claims only when no other peer holds a conflicting claim.
+ * - Disconnecting peers automatically release all their claimed slots/facets.
  */
 export class HostClaimStore {
     private readonly claims = new Map<string, Map<string, SlotClaimRecord>>();
@@ -30,7 +36,7 @@ export class HostClaimStore {
         slotId: string,
         peerId: string,
         mode: 'auto' | 'explicit',
-        takeover = false,
+        takeover = true,
         now = Date.now(),
     ): SlotClaimResult & { changed: boolean } {
         if (!isValidClaimSlotId(slotId)) {
@@ -52,19 +58,61 @@ export class HostClaimStore {
                 }
                 return { changed: false, ok: true, ownerPeerId: peerId };
             }
-            if (mode === 'explicit' && takeover) {
-                bySlot!.set(slotId, { mode, peerId, since: now, slotId });
-                return { changed: true, ok: true, ownerPeerId: peerId };
+            if (!takeover) {
+                return {
+                    changed: false,
+                    ok: false,
+                    ownerPeerId: existing.peerId,
+                };
             }
-            return { changed: false, ok: false, ownerPeerId: existing.peerId };
+            bySlot!.set(slotId, { mode, peerId, since: now, slotId });
+            return { changed: true, ok: true, ownerPeerId: peerId };
         }
 
-        if (bySlot && bySlot.size >= MAX_CLAIMS_PER_BUFFER) {
+        // Check hierarchical conflicts (parent slot vs sub-facet, or ancestor vs child facet).
+        const conflicting: SlotClaimRecord[] = [];
+        if (bySlot) {
+            for (const rec of bySlot.values()) {
+                if (facetsConflict(slotId, rec.slotId)) {
+                    conflicting.push(rec);
+                }
+            }
+        }
+
+        // If the caller already holds an explicit ancestor covering `slotId`
+        // (e.g. manually claimed whole `track:kick`) and this is an `auto` edit
+        // inside it, preserve the explicit whole-track claim.
+        if (
+            mode === 'auto' &&
+            conflicting.some(
+                (rec) =>
+                    rec.peerId === peerId &&
+                    rec.mode === 'explicit' &&
+                    facetCovers(rec.slotId, slotId),
+            )
+        ) {
+            return { changed: false, ok: true, ownerPeerId: peerId };
+        }
+
+        const otherConflict = conflicting.find((rec) => rec.peerId !== peerId);
+        if (otherConflict && !takeover) {
+            return {
+                changed: false,
+                ok: false,
+                ownerPeerId: otherConflict.peerId,
+            };
+        }
+
+        const projectedSize = (bySlot?.size ?? 0) - conflicting.length + 1;
+        if (projectedSize > MAX_CLAIMS_PER_BUFFER) {
             return { changed: false, ok: false };
         }
         if (!bySlot) {
             bySlot = new Map();
             this.claims.set(normalizedPath, bySlot);
+        }
+        for (const rec of conflicting) {
+            bySlot.delete(rec.slotId);
         }
         bySlot.set(slotId, { mode, peerId, since: now, slotId });
         return { changed: true, ok: true, ownerPeerId: peerId };
@@ -79,9 +127,31 @@ export class HostClaimStore {
             return false;
         }
         let changed = false;
-        for (const slotId of [...bySlot.keys()]) {
-            if (!liveSlotIds.has(slotId)) {
-                bySlot.delete(slotId);
+        for (const claimId of [...bySlot.keys()]) {
+            const parentSlot = parseFacetId(claimId).slotId;
+            if (!liveSlotIds.has(parentSlot)) {
+                bySlot.delete(claimId);
+                changed = true;
+            }
+        }
+        if (bySlot.size === 0) {
+            this.claims.delete(normalizedPath);
+        }
+        return changed;
+    }
+
+    pruneCleanAutoClaims(
+        normalizedPath: string,
+        isClean: (claimId: string) => boolean,
+    ): boolean {
+        const bySlot = this.claims.get(normalizedPath);
+        if (!bySlot) {
+            return false;
+        }
+        let changed = false;
+        for (const [claimId, rec] of [...bySlot]) {
+            if (rec.mode === 'auto' && isClean(claimId)) {
+                bySlot.delete(claimId);
                 changed = true;
             }
         }
@@ -115,17 +185,23 @@ export class HostClaimStore {
     releaseSlotsForPeer(
         normalizedPath: string,
         peerId: string,
-        slotIds: Iterable<string>,
+        committedIds: Iterable<string>,
     ): boolean {
         const bySlot = this.claims.get(normalizedPath);
         if (!bySlot) {
             return false;
         }
+        const committed = [...committedIds];
+        if (committed.length === 0) {
+            return false;
+        }
         let changed = false;
-        for (const slotId of slotIds) {
-            const existing = bySlot.get(slotId);
-            if (existing && existing.peerId === peerId) {
-                bySlot.delete(slotId);
+        for (const [claimId, rec] of [...bySlot]) {
+            if (rec.peerId !== peerId) {
+                continue;
+            }
+            if (committed.some((cid) => facetCovers(cid, claimId))) {
+                bySlot.delete(claimId);
                 changed = true;
             }
         }

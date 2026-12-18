@@ -410,7 +410,7 @@ export function usePatchRunner({
                     Object.values(claims!).some(
                         (c) => c.peerId === snapshot.selfId,
                     );
-                if (hasClaimed) {
+                if (hasClaimed && running.bufferId === effectiveBufferId) {
                     scope = { mode: 'claimed' };
                 }
                 await electronAPI.session.playbackRun(

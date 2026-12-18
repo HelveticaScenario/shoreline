@@ -8,19 +8,22 @@ import {
 import electronAPI from '../../electronAPI';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import { registerCommand, unregisterCommand } from '../../keybindings/commands';
+import { getSlotRunState } from '../../app/slotRunState';
 import {
     getSessionBridgeState,
     isSessionApplyingRemote,
+    isSessionLocalUndoRedo,
     modelUriToSessionBufferPath,
     subscribeSessionBridge,
     trackPendingAutoClaim,
 } from '../../session/sessionBridge';
+import { formatPath } from '../monaco/monacoHelpers';
 import { PATCH_LANGUAGE } from '../monaco/patchLanguage';
 import {
+    computeEditClaimActions,
     computeScopedFoldTargets,
     computeSlotFoldingRanges,
     computeSlotOwnerBadges,
-    detectAutoClaimSlot,
     findClaimableSlotAtOffset,
 } from '../monaco/slotFoldingController';
 import './slotOwnerBadges.css';
@@ -359,7 +362,10 @@ export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
             }
             modelSub = model.onDidChangeContent((event) => {
                 scheduleRefresh();
-                if (isSessionApplyingRemote() || event.changes.length === 0) {
+                if (
+                    (isSessionApplyingRemote() && !isSessionLocalUndoRedo()) ||
+                    event.changes.length === 0
+                ) {
                     return;
                 }
                 const relPath = modelUriToSessionBufferPath(model.uri);
@@ -368,28 +374,52 @@ export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
                 }
                 const tree = parseSlTree(model.getValue());
                 const bufferClaims = claimsRef.current?.[relPath];
-                const claimedSlotIds = new Set<string>();
-                for (const change of event.changes) {
-                    const postEditOffset =
-                        change.rangeOffset + change.text.length;
-                    const slotId = detectAutoClaimSlot(
-                        tree,
-                        postEditOffset,
-                        bufferClaims,
-                        selfIdRef.current,
-                    );
-                    if (slotId) {
-                        claimedSlotIds.add(slotId);
-                    }
-                }
-                for (const slotId of claimedSlotIds) {
-                    const key = `${relPath}::${slotId}`;
+                const runState = getSlotRunState();
+                const expectedUri = runState.bufferId
+                    ? monaco.Uri.parse(formatPath(runState.bufferId)).toString()
+                    : null;
+                const isRunningBuffer =
+                    expectedUri !== null &&
+                    model.uri.toString() === expectedUri;
+                const editOffsets = event.changes.map(
+                    (change) => change.rangeOffset + change.text.length,
+                );
+                const { toClaim, toRelease } = computeEditClaimActions(
+                    tree,
+                    editOffsets,
+                    bufferClaims,
+                    selfIdRef.current,
+                    {
+                        committedSources: isRunningBuffer
+                            ? runState.committedSources
+                            : new Map(),
+                        isRunningBuffer,
+                    },
+                );
+
+                for (const claimId of toClaim) {
+                    const key = `claim:${relPath}::${claimId}`;
                     if (inFlightClaimsRef.current.has(key)) {
                         continue;
                     }
                     inFlightClaimsRef.current.add(key);
                     const req = electronAPI.session
-                        .claimSlot(relPath, slotId, 'auto')
+                        .claimSlot(relPath, claimId, 'auto', true)
+                        .catch(() => {})
+                        .finally(() => {
+                            inFlightClaimsRef.current.delete(key);
+                        });
+                    trackPendingAutoClaim(req);
+                }
+
+                for (const claimId of toRelease) {
+                    const key = `release:${relPath}::${claimId}`;
+                    if (inFlightClaimsRef.current.has(key)) {
+                        continue;
+                    }
+                    inFlightClaimsRef.current.add(key);
+                    const req = electronAPI.session
+                        .releaseSlot(relPath, claimId)
                         .catch(() => {})
                         .finally(() => {
                             inFlightClaimsRef.current.delete(key);

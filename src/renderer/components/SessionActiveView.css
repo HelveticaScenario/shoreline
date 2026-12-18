@@ -324,6 +324,49 @@
     white-space: nowrap;
 }
 
+.session-track-group {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.session-facet-list {
+    list-style: none;
+    margin: 0 0 2px 14px;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.session-facet-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 6px;
+    border-radius: 3px;
+    background: oklch(0.2 0.01 250 / 0.5);
+    border: 1px solid oklch(0.35 0.01 250 / 0.35);
+}
+
+.session-facet-name {
+    font-family: var(--font-mono, monospace);
+    font-size: 10px;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.session-facet-owner {
+    font-size: 10px;
+    color: var(--text-muted);
+    margin-right: auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .session-track-action-btn {
     height: 22px;
     padding: 0 7px;

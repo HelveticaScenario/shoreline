@@ -413,7 +413,7 @@ export class GuestSession implements GuestMessageContext {
         bufferPath: string,
         slotId: string,
         mode: 'auto' | 'explicit' = 'explicit',
-        takeover = mode === 'explicit',
+        takeover = true,
     ): Promise<SlotClaimResult> {
         return this.transport.sendRpc('claimSlot', {
             bufferPath: normalizeRelativePath(bufferPath),

@@ -1,8 +1,15 @@
 import {
     buildPatchDocumentTree,
+    diffSlotFacets,
+    facetCovers,
     LineIndex,
     parseShoreline,
 } from '@shoreline/lang';
+import type {
+    BufferSlotClaims,
+    SessionPeer,
+    SlotClaimRecord,
+} from '../../../shared/sessionTypes';
 import type { RecordedSlotRuntimeStatus } from '../../app/slotRunState';
 
 export type LiveSlotVisualKind = 'broken' | 'transient_broken' | 'dirty';
@@ -20,6 +27,33 @@ export interface LiveSlotVisual {
     message: string;
     /** Optional short inline badge for transient breakages (e.g. "blocked by const scale"). */
     inlineBadge?: string;
+}
+
+export interface LiveDirtyFacetVisual {
+    slotId: string;
+    facetId: string;
+    label: string;
+    /** 1-based start line of the dirty code span. */
+    startLine: number;
+    /** 1-based start column of the dirty code span. */
+    startColumn: number;
+    /** 1-based end line of the dirty code span. */
+    endLine: number;
+    /** 1-based end column of the dirty code span. */
+    endColumn: number;
+    /** Claiming peer metadata when in a multiplayer session; null if solo / unclaimed. */
+    ownerPeerId: string | null;
+    ownerName: string | null;
+    ownerColor: string | null;
+    isSelf: boolean;
+    message: string;
+}
+
+export interface LiveBufferVisuals {
+    /** Slot-level error / transient-error highlights. */
+    slots: LiveSlotVisual[];
+    /** Exact in-code dirty expression/facet highlights + owner metadata. */
+    dirtyFacets: LiveDirtyFacetVisual[];
 }
 
 function formatSlotName(slotId: string): string {
@@ -52,50 +86,130 @@ function headerEndCol(
     return end - lineStart + 1;
 }
 
+function findOwnerClaim(
+    claims: BufferSlotClaims | undefined,
+    facetId: string,
+): SlotClaimRecord | null {
+    if (!claims) {
+        return null;
+    }
+    const direct = claims[facetId];
+    if (direct) {
+        return direct;
+    }
+    let best: SlotClaimRecord | null = null;
+    for (const rec of Object.values(claims)) {
+        if (facetCovers(rec.slotId, facetId)) {
+            // Prefer the most specific covering claim.
+            if (!best || rec.slotId.length > best.slotId.length) {
+                best = rec;
+            }
+        }
+    }
+    return best;
+}
+
 /**
- * Computes live per-slot visual states directly from the current buffer source
- * and the latest applied run snapshot:
- * - `broken`: direct syntax, validation, or runtime error in this slot.
- * - `transient_broken`: downstream slot blocked by a broken upstream `const`,
- *   group, bus, or track tap (both statically while typing and from runtime
- *   propagation).
- * - `dirty`: statically valid slot whose live source diverges from the
- *   currently running committed graph (unapplied edits waiting for Cmd+Enter).
+ * Computes live per-slot error states AND exact in-code dirty facet highlights
+ * directly from the current buffer source, last applied committed sources, and
+ * active multiplayer claims:
+ * - `slots` (`broken` / `transient_broken`): direct syntax/validation/runtime
+ *   errors and downstream slots transitively blocked by them.
+ * - `dirtyFacets`: exact in-code spans of unapplied edits (mute/solo, patterns,
+ *   params, slider values, EQ/keyframes, track options, or new slots) with
+ *   owner peer metadata so the editor outlines what is dirty and who claimed it.
  */
-export function computeLiveSlotVisuals(
+export function computeLiveBufferVisuals(
     source: string,
     options: {
         isRunningBuffer: boolean;
         committedSources: ReadonlyMap<string, string>;
         runtimeStatuses: ReadonlyMap<string, RecordedSlotRuntimeStatus>;
+        claims?: BufferSlotClaims;
+        peers?: readonly SessionPeer[];
+        selfId?: string | null;
     },
-): LiveSlotVisual[] {
+): LiveBufferVisuals {
     if (!source.trim()) {
-        return [];
+        return { dirtyFacets: [], slots: [] };
     }
     const parsed = parseShoreline(source, { cache: false, recover: true });
     const tree = buildPatchDocumentTree(parsed);
     const lines = new LineIndex(source);
-    const { committedSources, isRunningBuffer, runtimeStatuses } = options;
+    const {
+        claims,
+        committedSources,
+        isRunningBuffer,
+        peers,
+        runtimeStatuses,
+        selfId,
+    } = options;
+    const peerById = new Map((peers ?? []).map((p) => [p.id, p]));
 
-    // Identify slots that are directly broken statically or at runtime, so we
-    // can also mark downstream symbolic dependents (group/bus/trackTap) as
-    // transiently broken when their target isn't committed yet.
-    const brokenSlotIds = new Set<string>();
     const brokenUncommittedTrackIds = new Set<string>();
     for (const slot of tree.slots) {
         if (
             slot.validity === 'syntax_error' ||
             slot.validity === 'validation_error'
         ) {
-            brokenSlotIds.add(slot.id);
             if (!committedSources.has(slot.id)) {
                 brokenUncommittedTrackIds.add(slot.id);
             }
         }
     }
 
-    const visuals: LiveSlotVisual[] = [];
+    const slots: LiveSlotVisual[] = [];
+    const dirtyFacets: LiveDirtyFacetVisual[] = [];
+
+    const pushDirtyFacet = (
+        slotId: string,
+        facetId: string,
+        label: string,
+        startOffset: number,
+        endOffset: number,
+        isNewSlot = false,
+    ) => {
+        const clampedStart = Math.max(0, Math.min(startOffset, source.length));
+        const clampedEnd = Math.max(
+            clampedStart,
+            Math.min(
+                endOffset > clampedStart ? endOffset : clampedStart + 1,
+                source.length,
+            ),
+        );
+        const startPos = lines.positionAt(clampedStart);
+        const endPos = lines.positionAt(clampedEnd);
+        const claim = findOwnerClaim(claims, facetId);
+        const peer = claim ? peerById.get(claim.peerId) : undefined;
+        const isSelf = Boolean(claim && selfId && claim.peerId === selfId);
+        const ownerName = claim
+            ? isSelf
+                ? 'you'
+                : (peer?.name ?? 'Peer')
+            : null;
+        const message = isNewSlot
+            ? ownerName
+                ? `New slot edited by ${ownerName} (Cmd+Enter to apply)`
+                : 'New slot not yet applied (Cmd+Enter to apply)'
+            : ownerName
+              ? `Unapplied ${label} edit · ${ownerName}${isSelf ? ' (Cmd+Enter to apply)' : ''}`
+              : `Unapplied ${label} edit (Cmd+Enter to apply)`;
+        dirtyFacets.push({
+            endColumn: endPos.character + 1,
+            endLine: endPos.line + 1,
+            facetId,
+            isSelf,
+            label,
+            message,
+            ownerColor: peer?.color ?? null,
+            ownerName,
+            ownerPeerId: claim?.peerId ?? null,
+            slotId,
+            startColumn: startPos.character + 1,
+            startLine: startPos.line + 1,
+        });
+    };
+
     for (const slot of tree.slots) {
         if (slot.kind === 'type') {
             continue;
@@ -125,7 +239,7 @@ export function computeLiveSlotVisuals(
                 (slot.validity === 'syntax_error'
                     ? 'Syntax error'
                     : 'Validation error');
-            visuals.push({
+            slots.push({
                 endLine,
                 headerEndColumn,
                 kind: 'broken',
@@ -155,7 +269,7 @@ export function computeLiveSlotVisuals(
             ];
             const names = blockers.map(formatSlotName);
             const label = names.length > 0 ? names.join(', ') : 'upstream';
-            visuals.push({
+            slots.push({
                 endLine,
                 headerEndColumn,
                 inlineBadge: `blocked by ${label}`,
@@ -185,7 +299,7 @@ export function computeLiveSlotVisuals(
                 isTransient && blockerNames.length > 0
                     ? `blocked by ${blockerNames.join(', ')}`
                     : undefined;
-            visuals.push({
+            slots.push({
                 endLine,
                 headerEndColumn,
                 ...(inlineBadge ? { inlineBadge } : {}),
@@ -201,30 +315,72 @@ export function computeLiveSlotVisuals(
             continue;
         }
 
-        // 4. Dirty state: buffer is running and this valid slot differs from committed audio
+        // 4. Granular dirty state: exact changed code spans vs currently running committed audio
         if (isRunningBuffer && committedSources.size > 0) {
             const committedText = committedSources.get(slot.id);
             if (committedText === undefined) {
-                visuals.push({
-                    endLine,
-                    headerEndColumn,
-                    kind: 'dirty',
-                    message: 'New slot not yet applied (Cmd+Enter to apply)',
-                    slotId: slot.id,
-                    startLine,
-                });
+                pushDirtyFacet(
+                    slot.id,
+                    slot.id,
+                    'new',
+                    slot.span.start,
+                    slot.span.end,
+                    true,
+                );
             } else if (committedText !== slot.sourceText) {
-                visuals.push({
-                    endLine,
-                    headerEndColumn,
-                    kind: 'dirty',
-                    message: 'Unapplied edits (Cmd+Enter to apply)',
-                    slotId: slot.id,
-                    startLine,
-                });
+                const diff = diffSlotFacets(
+                    committedText,
+                    slot.sourceText,
+                    slot.id,
+                    slot.span.start,
+                );
+                for (const facet of diff.facets) {
+                    pushDirtyFacet(
+                        slot.id,
+                        facet.facetId,
+                        facet.label,
+                        facet.span.start,
+                        facet.span.end,
+                    );
+                }
             }
         }
     }
 
-    return visuals;
+    return { dirtyFacets, slots };
+}
+
+/**
+ * Backward-compatible summary returning slot-level visuals including a `dirty`
+ * entry for any slot that has one or more dirty facets.
+ */
+export function computeLiveSlotVisuals(
+    source: string,
+    options: {
+        isRunningBuffer: boolean;
+        committedSources: ReadonlyMap<string, string>;
+        runtimeStatuses: ReadonlyMap<string, RecordedSlotRuntimeStatus>;
+        claims?: BufferSlotClaims;
+        peers?: readonly SessionPeer[];
+        selfId?: string | null;
+    },
+): LiveSlotVisual[] {
+    const res = computeLiveBufferVisuals(source, options);
+    const seen = new Set(res.slots.map((s) => s.slotId));
+    const out = [...res.slots];
+    for (const f of res.dirtyFacets) {
+        if (seen.has(f.slotId)) {
+            continue;
+        }
+        seen.add(f.slotId);
+        out.push({
+            endLine: f.endLine,
+            headerEndColumn: f.endColumn,
+            kind: 'dirty',
+            message: f.message,
+            slotId: f.slotId,
+            startLine: f.startLine,
+        });
+    }
+    return out;
 }

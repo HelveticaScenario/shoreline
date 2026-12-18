@@ -313,19 +313,31 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     )
                     .not.toContain('$slider("cutoff", 1200,');
 
-                // ── 4. Auto-claim, manual Guest takeover, Focus My Tracks folding, & auto-release ──
-                // Host edits `lead:` -> should auto-claim `track:lead` for Host
-                await typeAtEndOfLine(
-                    host.window,
-                    '.track({ gain: 3.5 })',
-                    ' /*edit*/',
-                );
+                // ── 4. Granular semantic claims, in-code dirty/owner outlines, revert auto-unclaim, last-editor-wins, & selective apply ──
+                // Host edits `lead`'s gain (`3.5` -> `4.2`) -> auto-claims `track:lead::track.gain` & shows in-code outline
+                const leadGainLineHost = host.window
+                    .locator('.monaco-editor .view-line')
+                    .filter({ hasText: '.track({ gain: 3.5 })' })
+                    .first();
+                await expect(leadGainLineHost).toBeVisible({ timeout: 5_000 });
+                await leadGainLineHost.click();
+                await host.window.keyboard.press('End');
+                await host.window.keyboard.press('ArrowLeft');
+                await host.window.keyboard.press('ArrowLeft');
+                await host.window.keyboard.press('ArrowLeft');
+                await host.window.keyboard.press('Backspace');
+                await host.window.keyboard.press('Backspace');
+                await host.window.keyboard.press('Backspace');
+                await host.window.keyboard.type('4.2', { delay: 10 });
+
+                // Host sees self dirty outline on `4.2`; Guest sees other-peer dirty outline!
                 await expect(
-                    host.window.locator('.shoreline-slot-owner-badge--self'),
+                    host.window.locator('.shoreline-dirty-span--self').first(),
                 ).toBeVisible({ timeout: 10_000 });
-                // Dirty state decoration should also appear on `lead:` live!
                 await expect(
-                    host.window.locator('.shoreline-slot-status-dirty').first(),
+                    guest.window
+                        .locator('.shoreline-dirty-span--other')
+                        .first(),
                 ).toBeVisible({ timeout: 10_000 });
 
                 // Guest switches to Session panel and manually takes over `lead`!
@@ -375,7 +387,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                         name: 'Showing My Tracks',
                     }),
                 ).toBeVisible();
-                // Unowned multiline tracks `alan:` (2 lines) + `lead:` (3 lines) should fold to 1 line each -> 3 fewer visible lines!
+                // Unowned multiline tracks `alan:` (2 lines) + `lead:` (3 lines) should fold to 1 line each
                 await expect
                     .poll(
                         () =>
@@ -385,7 +397,6 @@ base.describe('Multiplayer 2-instance E2E', () => {
                         { timeout: 5_000 },
                     )
                     .toBeLessThan(linesBeforeFold);
-                // Check `kick:` body (`.amp($slider`) stays visible while `lead:` body (`.lpf($slider`) is folded away!
                 await expect(
                     host.window
                         .locator('.monaco-editor .view-lines')
@@ -435,6 +446,146 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     kickRowHost.getByRole('button', { name: 'Claim' }),
                 ).toBeVisible({ timeout: 10_000 });
 
+                // ── 5. Granular multi-peer edits on the SAME track (`kick:`), revert auto-unclaim, last-editor-wins, & selective apply ──
+                // Host edits `kick`'s inline pattern (`x ~ x ~` -> `x ~ x x`)
+                const kickPatLineHost = host.window
+                    .locator('.monaco-editor .view-line')
+                    .filter({ hasText: 'kick: $sampler(kickWav,' })
+                    .first();
+                await kickPatLineHost.click();
+                await host.window.keyboard.press('End');
+                await host.window.keyboard.press('ArrowLeft');
+                await host.window.keyboard.press('ArrowLeft');
+                await host.window.keyboard.press('Backspace');
+                await host.window.keyboard.type('x', { delay: 10 });
+                await expect
+                    .poll(() =>
+                        guest.window.evaluate(() =>
+                            window.__TEST_API__!.getEditorValue(),
+                        ),
+                    )
+                    .toContain('$`x ~ x x`');
+
+                // Guest edits TWO DIFFERENT facets on the SAME `kick` track: mute (`_kick:`) AND `gain: 4` -> `gain: 2.5`!
+                const kickGainLineGuest = guest.window
+                    .locator('.monaco-editor .view-line')
+                    .filter({ hasText: '.track({ gain: 4 })' })
+                    .first();
+                await kickGainLineGuest.click();
+                await guest.window.keyboard.press('End');
+                await guest.window.keyboard.press('ArrowLeft');
+                await guest.window.keyboard.press('ArrowLeft');
+                await guest.window.keyboard.press('ArrowLeft');
+                await guest.window.keyboard.press('Backspace');
+                await guest.window.keyboard.type('2.5', { delay: 10 });
+
+                const kickLineGuest = guest.window
+                    .locator('.monaco-editor .view-line')
+                    .filter({ hasText: 'kick: $sampler(kickWav,' })
+                    .first();
+                await kickLineGuest.click();
+                await guest.window.keyboard.press('Home');
+                await guest.window.keyboard.type('_', { delay: 10 });
+
+                // Both peers see BOTH self-owned AND other-owned dirty outlines inside `kick:` simultaneously!
+                await expect(
+                    host.window.locator('.shoreline-dirty-span--self').first(),
+                ).toBeVisible({ timeout: 10_000 });
+                await expect(
+                    host.window.locator('.shoreline-dirty-span--other').first(),
+                ).toBeVisible({ timeout: 10_000 });
+
+                // Guest reverts `gain: 2.5` BACK to `4` -> Guest's `gain` facet auto-releases!
+                const kickGainRevertGuest = guest.window
+                    .locator('.monaco-editor .view-line')
+                    .filter({ hasText: '.track({ gain: 2.5 })' })
+                    .first();
+                await kickGainRevertGuest.click();
+                await guest.window.keyboard.press('End');
+                await guest.window.keyboard.press('ArrowLeft');
+                await guest.window.keyboard.press('ArrowLeft');
+                await guest.window.keyboard.press('ArrowLeft');
+                await guest.window.keyboard.press('Backspace');
+                await guest.window.keyboard.press('Backspace');
+                await guest.window.keyboard.press('Backspace');
+                await guest.window.keyboard.type('4', { delay: 10 });
+                await expect
+                    .poll(
+                        () =>
+                            guest.window
+                                .locator('.session-facet-name', {
+                                    hasText: /^gain$/,
+                                })
+                                .count(),
+                        { timeout: 10_000 },
+                    )
+                    .toBe(0);
+
+                // Guest re-edits `gain: 4` -> `gain: 2.5`, then Host edits `_kick:` -> `S_kick:` (last editor wins on `state`!)
+                await kickGainLineGuest.click();
+                await guest.window.keyboard.press('End');
+                await guest.window.keyboard.press('ArrowLeft');
+                await guest.window.keyboard.press('ArrowLeft');
+                await guest.window.keyboard.press('ArrowLeft');
+                await guest.window.keyboard.press('Backspace');
+                await guest.window.keyboard.type('2.5', { delay: 10 });
+                await expect(
+                    guest.window
+                        .locator('.session-facet-name', { hasText: /^gain$/ })
+                        .first(),
+                ).toBeVisible({ timeout: 10_000 });
+
+                const mutedKickHost = host.window
+                    .locator('.monaco-editor .view-line')
+                    .filter({ hasText: '_kick: $sampler(kickWav,' })
+                    .first();
+                await mutedKickHost.click();
+                await host.window.keyboard.press('Home');
+                await host.window.keyboard.type('S', { delay: 10 });
+                await expect
+                    .poll(() =>
+                        guest.window.evaluate(() =>
+                            window.__TEST_API__!.getEditorValue(),
+                        ),
+                    )
+                    .toContain('S_kick:');
+
+                // Host presses Cmd+Enter -> applies ONLY Host's owned facets (`pattern` + `state`),
+                // leaving Guest's `gain: 2.5` dirty & claimed by Guest!
+                await host.window.evaluate(() =>
+                    window.__TEST_API__!.executePatch(),
+                );
+                await expect
+                    .poll(
+                        () =>
+                            host.window
+                                .locator('.shoreline-dirty-span--self')
+                                .count(),
+                        { timeout: 10_000 },
+                    )
+                    .toBe(0);
+                // Guest's `gain: 2.5` MUST still show as dirty & owned by Guest!
+                await expect(
+                    host.window.locator('.shoreline-dirty-span--other').first(),
+                ).toBeVisible({ timeout: 10_000 });
+                await expect(
+                    guest.window.locator('.shoreline-dirty-span--self').first(),
+                ).toBeVisible({ timeout: 10_000 });
+
+                // Guest presses Cmd+Enter -> Guest's `gain: 2.5` applies cleanly & all dirty highlights clear!
+                await guest.window.evaluate(() =>
+                    window.__TEST_API__!.executePatch(),
+                );
+                await expect
+                    .poll(
+                        () =>
+                            host.window
+                                .locator('.shoreline-dirty-span')
+                                .count(),
+                        { timeout: 10_000 },
+                    )
+                    .toBe(0);
+
                 // ── 6. Collaborative Undo / Redo across interleaved peer edits ──
                 // Host types a unique marker at end of `lead:` header line
                 await typeAtEndOfLine(
@@ -453,7 +604,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 // Guest types a unique marker ABOVE `lead:` in `kick:` (shifting lines/offsets!)
                 await typeAtEndOfLine(
                     guest.window,
-                    'kick: $sampler(kickWav, $`x ~ x ~`._gate)',
+                    'S_kick: $sampler(kickWav,',
                     ' /*G*/',
                 );
                 await expect

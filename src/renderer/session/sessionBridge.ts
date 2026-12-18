@@ -235,9 +235,23 @@ export function setSessionUndoRedoHandler(
     undoRedoHandler = handler;
 }
 
+let localUndoRedoDepth = 0;
+
+export function isSessionLocalUndoRedo(): boolean {
+    return localUndoRedoDepth > 0;
+}
+
 /** Route Undo/Redo through `Y.UndoManager` when editing a session file. Returns true if handled. */
 export function runSessionUndoRedo(command: 'undo' | 'redo'): boolean {
-    return undoRedoHandler ? undoRedoHandler(command) : false;
+    if (!undoRedoHandler) {
+        return false;
+    }
+    localUndoRedoDepth += 1;
+    try {
+        return undoRedoHandler(command);
+    } finally {
+        localUndoRedoDepth = Math.max(0, localUndoRedoDepth - 1);
+    }
 }
 
 // ---------------------------------------------------------------------------

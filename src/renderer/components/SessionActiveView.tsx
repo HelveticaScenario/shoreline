@@ -1,6 +1,12 @@
 import { useMemo, useSyncExternalStore } from 'react';
 import { Check, Copy, Dices, LogOut, Radio, UserCheck, X } from 'lucide-react';
-import { buildPatchDocumentTree, parseShoreline } from '@shoreline/lang';
+import {
+    belongsToSlot,
+    buildPatchDocumentTree,
+    formatFacetLabel,
+    parseFacetId,
+    parseShoreline,
+} from '@shoreline/lang';
 import electronAPI from '../electronAPI';
 import {
     getSessionBridgeState,
@@ -80,10 +86,10 @@ export function SessionActiveView({
         if (!bufferClaims || !snapshot.selfId) {
             return [];
         }
-        return trackSlots
-            .filter((slot) => bufferClaims[slot.id]?.peerId === snapshot.selfId)
-            .map((slot) => slot.id);
-    }, [bufferClaims, snapshot.selfId, trackSlots]);
+        return Object.values(bufferClaims)
+            .filter((rec) => rec.peerId === snapshot.selfId)
+            .map((rec) => rec.slotId);
+    }, [bufferClaims, snapshot.selfId]);
 
     return (
         <div className="session-panel-body">
@@ -272,88 +278,191 @@ export function SessionActiveView({
                     <ul className="session-track-list">
                         {trackSlots.map((slot) => {
                             const claim = bufferClaims?.[slot.id];
+                            const subClaims = bufferClaims
+                                ? Object.values(bufferClaims).filter(
+                                      (rec) =>
+                                          rec.slotId !== slot.id &&
+                                          belongsToSlot(rec.slotId, slot.id),
+                                  )
+                                : [];
                             const owner = claim
                                 ? peerById.get(claim.peerId)
                                 : undefined;
                             const isSelf =
                                 claim !== undefined &&
                                 claim.peerId === snapshot.selfId;
-                            const canTake = !isSelf && owner !== undefined;
+                            const hasOtherSubClaims = subClaims.some(
+                                (rec) => rec.peerId !== snapshot.selfId,
+                            );
+                            const canTake =
+                                !isSelf &&
+                                (owner !== undefined || hasOtherSubClaims);
                             return (
-                                <li key={slot.id} className="session-track-row">
-                                    <span
-                                        className={`session-peer-dot${owner ? '' : ' is-unclaimed'}`}
-                                        style={
-                                            owner
-                                                ? {
-                                                      backgroundColor:
-                                                          owner.color,
-                                                  }
-                                                : undefined
-                                        }
-                                    />
-                                    <div className="session-track-info">
-                                        <span className="session-track-name">
-                                            {slot.name}
-                                        </span>
-                                        <span className="session-track-owner">
-                                            {isSelf
-                                                ? 'You'
-                                                : owner
-                                                  ? owner.name
-                                                  : 'Unclaimed'}
-                                        </span>
+                                <li
+                                    key={slot.id}
+                                    className="session-track-group"
+                                >
+                                    <div className="session-track-row">
+                                        <span
+                                            className={`session-peer-dot${owner ? '' : ' is-unclaimed'}`}
+                                            style={
+                                                owner
+                                                    ? {
+                                                          backgroundColor:
+                                                              owner.color,
+                                                      }
+                                                    : undefined
+                                            }
+                                        />
+                                        <div className="session-track-info">
+                                            <span className="session-track-name">
+                                                {slot.name}
+                                            </span>
+                                            <span className="session-track-owner">
+                                                {isSelf
+                                                    ? 'You'
+                                                    : owner
+                                                      ? owner.name
+                                                      : subClaims.length > 0
+                                                        ? `${subClaims.length} active edit${subClaims.length === 1 ? '' : 's'}`
+                                                        : 'Unclaimed'}
+                                            </span>
+                                        </div>
+                                        {isSelf ? (
+                                            <button
+                                                type="button"
+                                                className="session-track-action-btn is-release"
+                                                onClick={() =>
+                                                    void electronAPI.session
+                                                        .releaseSlot(
+                                                            activeRelPath,
+                                                            slot.id,
+                                                        )
+                                                        .catch(() => {})
+                                                }
+                                            >
+                                                Release
+                                            </button>
+                                        ) : canTake ? (
+                                            <button
+                                                type="button"
+                                                className="session-track-action-btn"
+                                                title={
+                                                    owner
+                                                        ? `Take over from ${owner.name}`
+                                                        : `Take over ${slot.name}`
+                                                }
+                                                onClick={() =>
+                                                    void electronAPI.session
+                                                        .claimSlot(
+                                                            activeRelPath,
+                                                            slot.id,
+                                                            'explicit',
+                                                            true,
+                                                        )
+                                                        .catch(() => {})
+                                                }
+                                            >
+                                                Take
+                                            </button>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                className="session-track-action-btn"
+                                                onClick={() =>
+                                                    void electronAPI.session
+                                                        .claimSlot(
+                                                            activeRelPath,
+                                                            slot.id,
+                                                            'explicit',
+                                                        )
+                                                        .catch(() => {})
+                                                }
+                                            >
+                                                Claim
+                                            </button>
+                                        )}
                                     </div>
-                                    {isSelf ? (
-                                        <button
-                                            type="button"
-                                            className="session-track-action-btn is-release"
-                                            onClick={() =>
-                                                void electronAPI.session
-                                                    .releaseSlot(
-                                                        activeRelPath,
-                                                        slot.id,
-                                                    )
-                                                    .catch(() => {})
-                                            }
-                                        >
-                                            Release
-                                        </button>
-                                    ) : !owner ? (
-                                        <button
-                                            type="button"
-                                            className="session-track-action-btn"
-                                            onClick={() =>
-                                                void electronAPI.session
-                                                    .claimSlot(
-                                                        activeRelPath,
-                                                        slot.id,
-                                                        'explicit',
-                                                    )
-                                                    .catch(() => {})
-                                            }
-                                        >
-                                            Claim
-                                        </button>
-                                    ) : canTake ? (
-                                        <button
-                                            type="button"
-                                            className="session-track-action-btn"
-                                            title={`Take over from ${owner.name}`}
-                                            onClick={() =>
-                                                void electronAPI.session
-                                                    .claimSlot(
-                                                        activeRelPath,
-                                                        slot.id,
-                                                        'explicit',
-                                                        true,
-                                                    )
-                                                    .catch(() => {})
-                                            }
-                                        >
-                                            Take
-                                        </button>
-                                    ) : null}
+                                    {subClaims.length > 0 && (
+                                        <ul className="session-facet-list">
+                                            {subClaims.map((sub) => {
+                                                const subOwner = peerById.get(
+                                                    sub.peerId,
+                                                );
+                                                const subIsSelf =
+                                                    sub.peerId ===
+                                                    snapshot.selfId;
+                                                const { facetKey } =
+                                                    parseFacetId(sub.slotId);
+                                                const facetLabel =
+                                                    formatFacetLabel(facetKey);
+                                                return (
+                                                    <li
+                                                        key={sub.slotId}
+                                                        className="session-facet-row"
+                                                    >
+                                                        <span
+                                                            className="session-peer-dot"
+                                                            style={
+                                                                subOwner
+                                                                    ? {
+                                                                          backgroundColor:
+                                                                              subOwner.color,
+                                                                      }
+                                                                    : undefined
+                                                            }
+                                                        />
+                                                        <span className="session-facet-name">
+                                                            {facetLabel}
+                                                        </span>
+                                                        <span className="session-facet-owner">
+                                                            {subIsSelf
+                                                                ? 'You'
+                                                                : (subOwner?.name ??
+                                                                  'Peer')}
+                                                        </span>
+                                                        {subIsSelf ? (
+                                                            <button
+                                                                type="button"
+                                                                className="session-track-action-btn is-release"
+                                                                onClick={() =>
+                                                                    void electronAPI.session
+                                                                        .releaseSlot(
+                                                                            activeRelPath,
+                                                                            sub.slotId,
+                                                                        )
+                                                                        .catch(
+                                                                            () => {},
+                                                                        )
+                                                                }
+                                                            >
+                                                                Release
+                                                            </button>
+                                                        ) : (
+                                                            <button
+                                                                type="button"
+                                                                className="session-track-action-btn"
+                                                                onClick={() =>
+                                                                    void electronAPI.session
+                                                                        .claimSlot(
+                                                                            activeRelPath,
+                                                                            sub.slotId,
+                                                                            'explicit',
+                                                                            true,
+                                                                        )
+                                                                        .catch(
+                                                                            () => {},
+                                                                        )
+                                                                }
+                                                            >
+                                                                Take
+                                                            </button>
+                                                        )}
+                                                    </li>
+                                                );
+                                            })}
+                                        </ul>
+                                    )}
                                 </li>
                             );
                         })}

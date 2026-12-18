@@ -393,15 +393,20 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
                 guestB.getSnapshot().claims?.['main.sl']?.['track:bass']
                     ?.peerId === guestA.getSnapshot().selfId,
         );
-        // Auto-claim never steals another peer's claimed track.
-        const autoSteal = await guestB.claimSlot(
+        // Last editor wins: auto-claim transfers ownership to the editing peer.
+        const autoTake = await guestB.claimSlot(
             'main.sl',
             'track:bass',
             'auto',
         );
-        expect(autoSteal.ok).toBe(false);
-        // Any peer may manually take over an existing claim.
-        const taken = await guestB.claimSlot(
+        expect(autoTake.ok).toBe(true);
+        await waitFor(
+            () =>
+                host.getSnapshot().claims?.['main.sl']?.['track:bass']
+                    ?.peerId === guestB.getSnapshot().selfId,
+        );
+        // Any peer may manually take over an existing claim as well.
+        const taken = await guestA.claimSlot(
             'main.sl',
             'track:bass',
             'explicit',
@@ -411,11 +416,13 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         await waitFor(
             () =>
                 host.getSnapshot().claims?.['main.sl']?.['track:bass']
-                    ?.peerId === guestB.getSnapshot().selfId,
+                    ?.peerId === guestA.getSnapshot().selfId,
         );
-        expect(await guestB.releaseSlot('main.sl', 'track:bass')).toBe(true);
+        expect(await guestA.releaseSlot('main.sl', 'track:bass')).toBe(true);
         await waitFor(
-            () => !guestB.getSnapshot().claims?.['main.sl']?.['track:bass'],
+            () =>
+                !guestA.getSnapshot().claims?.['main.sl']?.['track:bass'] &&
+                !guestB.getSnapshot().claims?.['main.sl']?.['track:bass'],
         );
 
         // 6. Rename & delete propagate onPathRenamed / onPathDeleted events to guests.

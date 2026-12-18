@@ -1,5 +1,15 @@
 import type { QueuedTrigger } from '@modular/core';
-import { buildPatchDocumentTree, parseShoreline } from '@shoreline/lang';
+import {
+    applyEdits,
+    belongsToSlot,
+    buildPatchDocumentTree,
+    diffSlotFacets,
+    facetCovers,
+    parseFacetId,
+    parseShoreline,
+    spliceSlotFacets,
+    type SourceEdit,
+} from '@shoreline/lang';
 import { extractPatchTempoMeta } from '../../shared/sessionAst';
 import type {
     SessionClockState,
@@ -115,6 +125,20 @@ export class HostPlaybackController {
         return this.lastCommittedSlotIds;
     }
 
+    getCommittedSlotSources(
+        normalizedPath: string,
+    ): ReadonlyMap<string, string> | null {
+        const reg = this.committedRegistries.get(normalizedPath);
+        if (!reg || reg.snapshots.size === 0) {
+            return null;
+        }
+        const out = new Map<string, string>();
+        for (const [id, snap] of reg.snapshots) {
+            out.set(id, snap.sourceText);
+        }
+        return out;
+    }
+
     run(
         normalizedPath: string,
         source: string,
@@ -122,29 +146,178 @@ export class HostPlaybackController {
         senderId: string,
         tempoMeta?: { tempo: number; numerator: number; denominator: number },
         targetSlotIds?: readonly string[],
+        excludedClaimIds?: ReadonlySet<string>,
     ): SessionPlaybackCommand {
-        const parsed = parseShoreline(source, {
+        const parsedLive = parseShoreline(source, {
             cache: false,
             recover: true,
         });
-        const tree = buildPatchDocumentTree(parsed);
+        const liveTree = buildPatchDocumentTree(parsedLive);
         let registry = this.committedRegistries.get(normalizedPath);
         if (!registry) {
             registry = new SlotRegistry();
             this.committedRegistries.set(normalizedPath, registry);
         }
-        const targetSet =
-            targetSlotIds !== undefined ? new Set(targetSlotIds) : undefined;
-        const plan = registry.planMerge(tree, undefined, targetSet);
+
+        // Partition target / excluded claims into top-level slot IDs and
+        // sub-slot semantic facets (`track:kick::tr808.kick.tone`, `track:kick::state`, etc.).
+        const partialAppliedBySlot = new Map<string, readonly string[]>();
+        const noopClaimIds: string[] = [];
+        const spliceEdits: SourceEdit[] = [];
+        let effectiveTargetSet: Set<string> | undefined;
+
+        if (targetSlotIds !== undefined) {
+            const rawTargetSet = new Set(targetSlotIds);
+            effectiveTargetSet = new Set<string>();
+            const subFacetsBySlot = new Map<string, Set<string>>();
+
+            for (const claimId of targetSlotIds) {
+                const { facetKey, slotId } = parseFacetId(claimId);
+                if (facetKey === null) {
+                    effectiveTargetSet.add(slotId);
+                } else {
+                    let set = subFacetsBySlot.get(slotId);
+                    if (!set) {
+                        set = new Set();
+                        subFacetsBySlot.set(slotId, set);
+                    }
+                    set.add(claimId);
+                }
+            }
+
+            for (const [slotId, subFacets] of subFacetsBySlot) {
+                if (effectiveTargetSet.has(slotId)) {
+                    continue;
+                }
+                const liveSlot = liveTree.byId.get(slotId);
+                const committed = registry.snapshots.get(slotId);
+                if (!liveSlot) {
+                    continue;
+                }
+                if (!committed) {
+                    // Brand-new slot with no committed baseline yet: apply the whole slot.
+                    effectiveTargetSet.add(slotId);
+                    continue;
+                }
+                const spliced = spliceSlotFacets(
+                    committed.sourceText,
+                    liveSlot.sourceText,
+                    slotId,
+                    rawTargetSet,
+                );
+                if (spliced.changed) {
+                    effectiveTargetSet.add(slotId);
+                    partialAppliedBySlot.set(slotId, spliced.appliedFacetIds);
+                    if (spliced.sourceText !== liveSlot.sourceText) {
+                        spliceEdits.push({
+                            end: liveSlot.span.end,
+                            start: liveSlot.span.start,
+                            text: spliced.sourceText,
+                        });
+                    }
+                } else {
+                    // Owned sub-facets already matched committed audio (reverted/clean).
+                    for (const fid of subFacets) {
+                        noopClaimIds.push(fid);
+                    }
+                }
+            }
+        } else if (excludedClaimIds && excludedClaimIds.size > 0) {
+            // Unscoped run while other peers hold claims: protect whole-slot
+            // claims AND sub-slot facet claims held by other peers.
+            const excludedWhole = new Set<string>();
+            const excludedSubBySlot = new Map<string, Set<string>>();
+            for (const cid of excludedClaimIds) {
+                const { facetKey, slotId } = parseFacetId(cid);
+                if (facetKey === null) {
+                    excludedWhole.add(slotId);
+                } else {
+                    let set = excludedSubBySlot.get(slotId);
+                    if (!set) {
+                        set = new Set();
+                        excludedSubBySlot.set(slotId, set);
+                    }
+                    set.add(cid);
+                }
+            }
+            effectiveTargetSet = new Set<string>();
+            for (const slot of liveTree.slots) {
+                if (slot.kind === 'type' || excludedWhole.has(slot.id)) {
+                    continue;
+                }
+                const subExcl = excludedSubBySlot.get(slot.id);
+                const committed = registry.snapshots.get(slot.id);
+                if (subExcl && committed) {
+                    const diff = diffSlotFacets(
+                        committed.sourceText,
+                        slot.sourceText,
+                        slot.id,
+                    );
+                    const allowed = new Set<string>();
+                    for (const f of diff.facets) {
+                        const blockedByOther = [...subExcl].some((ex) =>
+                            facetCovers(ex, f.facetId),
+                        );
+                        if (!blockedByOther) {
+                            allowed.add(f.facetId);
+                        }
+                    }
+                    if (allowed.size > 0) {
+                        const spliced = spliceSlotFacets(
+                            committed.sourceText,
+                            slot.sourceText,
+                            slot.id,
+                            allowed,
+                        );
+                        if (spliced.changed) {
+                            effectiveTargetSet.add(slot.id);
+                            partialAppliedBySlot.set(
+                                slot.id,
+                                spliced.appliedFacetIds,
+                            );
+                            if (spliced.sourceText !== slot.sourceText) {
+                                spliceEdits.push({
+                                    end: slot.span.end,
+                                    start: slot.span.start,
+                                    text: spliced.sourceText,
+                                });
+                            }
+                        }
+                    }
+                } else if (!subExcl) {
+                    effectiveTargetSet.add(slot.id);
+                }
+            }
+        }
+
+        const runSource =
+            spliceEdits.length > 0
+                ? applyEdits(source, spliceEdits).text
+                : source;
+        const tree =
+            spliceEdits.length > 0
+                ? buildPatchDocumentTree(
+                      parseShoreline(runSource, {
+                          cache: false,
+                          recover: true,
+                      }),
+                  )
+                : liveTree;
+
+        const plan = registry.planMerge(tree, undefined, effectiveTargetSet);
 
         let effectiveSource: string;
-        if (plan.isComplete && !targetSet) {
-            effectiveSource = source;
+        if (
+            plan.isComplete &&
+            !effectiveTargetSet &&
+            spliceEdits.length === 0
+        ) {
+            effectiveSource = runSource;
             registry.commit(plan.nextCommitted);
         } else if (plan.orderedCommitted.length > 0 || plan.isComplete) {
             effectiveSource = assembleCommittedSource(plan.orderedCommitted);
             registry.commit(plan.nextCommitted);
-        } else if (targetSet && targetSet.size === 0) {
+        } else if (effectiveTargetSet && effectiveTargetSet.size === 0) {
             throw new Error(
                 'Cannot run claimed tracks: you have no claimed tracks in this buffer',
             );
@@ -233,11 +406,39 @@ export class HostPlaybackController {
             trigger,
             ...(updatedSlots.length > 0 ? { updatedSlots } : {}),
         };
-        this.lastCommittedSlotIds = [
+        const committedClaims: string[] = [...noopClaimIds];
+        for (const slotId of [
             ...plan.diff.addedSlots,
             ...plan.diff.updatedSlots,
             ...plan.diff.unchangedSlots,
-        ];
+        ]) {
+            const partialFacets = partialAppliedBySlot.get(slotId);
+            if (partialFacets) {
+                committedClaims.push(...partialFacets);
+            } else {
+                committedClaims.push(slotId);
+            }
+        }
+        // Also ensure any whole-slot target that was already committed & unchanged
+        // or had sub-facets fully applied is included for auto-release.
+        if (targetSlotIds) {
+            const committedSlotSet = new Set([
+                ...plan.diff.addedSlots,
+                ...plan.diff.updatedSlots,
+                ...plan.diff.unchangedSlots,
+            ]);
+            for (const cid of targetSlotIds) {
+                const { slotId } = parseFacetId(cid);
+                if (
+                    committedSlotSet.has(slotId) &&
+                    !partialAppliedBySlot.has(slotId) &&
+                    belongsToSlot(cid, slotId)
+                ) {
+                    committedClaims.push(cid);
+                }
+            }
+        }
+        this.lastCommittedSlotIds = [...new Set(committedClaims)];
         this.lastPlayback = command;
         this.bridge.onClockConfig(toLocalClockConfig(this.clock, 0));
         this.broadcastPlayback(command);

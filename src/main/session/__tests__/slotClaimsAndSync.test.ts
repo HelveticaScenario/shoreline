@@ -26,7 +26,7 @@ function makeBridge(): SessionHostBridge {
 }
 
 describe('HostClaimStore', () => {
-    it('supports auto-claim without stealing, explicit Host takeover, release, and disconnect cleanup', () => {
+    it('supports last-editor-wins auto-claim, explicit takeover, non-takeover guard, release, and disconnect cleanup', () => {
         const store = new HostClaimStore();
 
         // Peer A auto-claims track:bass
@@ -36,18 +36,20 @@ describe('HostClaimStore', () => {
             ownerPeerId: 'peer-a',
         });
 
-        // Peer B cannot steal via auto or non-takeover explicit claim
-        expect(store.claim('song.sl', 'track:bass', 'peer-b', 'auto')).toEqual({
-            changed: false,
-            ok: false,
-            ownerPeerId: 'peer-a',
-        });
+        // Non-takeover claim respects existing owner
         expect(
             store.claim('song.sl', 'track:bass', 'peer-b', 'explicit', false),
         ).toEqual({
             changed: false,
             ok: false,
             ownerPeerId: 'peer-a',
+        });
+
+        // Last editor wins on auto-claim
+        expect(store.claim('song.sl', 'track:bass', 'peer-b', 'auto')).toEqual({
+            changed: true,
+            ok: true,
+            ownerPeerId: 'peer-b',
         });
 
         // Host explicit takeover succeeds
@@ -85,6 +87,86 @@ describe('HostClaimStore', () => {
 
         expect(store.deletePath('sets')).toBe(true);
         expect(store.getSnapshot()).toEqual({});
+    });
+
+    it('supports concurrent sibling semantic facets on the same track and selective facet apply', () => {
+        const store = new HostClaimStore();
+        expect(
+            store.claim('song.sl', 'track:kick::tr808.kick.0', 'peer-a', 'auto')
+                .ok,
+        ).toBe(true);
+        expect(
+            store.claim('song.sl', 'track:kick::state', 'peer-b', 'auto').ok,
+        ).toBe(true);
+        expect(
+            store.claim(
+                'song.sl',
+                'track:kick::tr808.kick.tone',
+                'peer-b',
+                'auto',
+            ).ok,
+        ).toBe(true);
+
+        // Both peers hold disjoint sibling facets simultaneously
+        expect(store.claimedSlotsForPeer('song.sl', 'peer-a')).toEqual([
+            'track:kick::tr808.kick.0',
+        ]);
+        expect(store.claimedSlotsForPeer('song.sl', 'peer-b')).toEqual([
+            'track:kick::state',
+            'track:kick::tr808.kick.tone',
+        ]);
+
+        const broadcasts: SessionPlaybackCommand[] = [];
+        const playback = new HostPlaybackController(makeBridge(), (cmd) =>
+            broadcasts.push(cmd),
+        );
+        const base =
+            'kick: $tr808.kick($`x ~ x ~`, { tone: 0.5, decay: 0.4 }).track({ gain: 4 })';
+        playback.run('song.sl', base, 'Immediate', 'host');
+
+        const bothEdited =
+            '_kick: $tr808.kick($`x ~ x x`, { tone: 0.85, decay: 0.4 }).track({ gain: 4 })';
+
+        // Peer A applies ONLY their pattern facet -> mute & tone stay at committed values!
+        const runA = playback.run(
+            'song.sl',
+            bothEdited,
+            'Immediate',
+            'peer-a',
+            undefined,
+            store.claimedSlotsForPeer('song.sl', 'peer-a'),
+        );
+        expect(runA.kind).toBe('run');
+        if (runA.kind === 'run') {
+            expect(runA.source).toBe(
+                'kick: $tr808.kick($`x ~ x x`, { tone: 0.5, decay: 0.4 }).track({ gain: 4 })',
+            );
+        }
+        // Auto-release releases ONLY Peer A's applied pattern facet
+        store.releaseSlotsForPeer(
+            'song.sl',
+            'peer-a',
+            playback.getLastCommittedSlotIds(),
+        );
+        expect(store.claimedSlotsForPeer('song.sl', 'peer-a')).toEqual([]);
+        expect(store.claimedSlotsForPeer('song.sl', 'peer-b')).toEqual([
+            'track:kick::state',
+            'track:kick::tr808.kick.tone',
+        ]);
+
+        // Peer B now applies mute & tone on top of Peer A's already-committed pattern!
+        const runB = playback.run(
+            'song.sl',
+            bothEdited,
+            'Immediate',
+            'peer-b',
+            undefined,
+            store.claimedSlotsForPeer('song.sl', 'peer-b'),
+        );
+        expect(runB.kind).toBe('run');
+        if (runB.kind === 'run') {
+            expect(runB.source).toBe(bothEdited);
+        }
     });
 
     it('rejects invalid slotIds and prunes dead claims for deleted tracks', () => {

@@ -211,7 +211,7 @@ export function registerHostRpcResponders(
             bufferPath,
             slotId,
             mode,
-            takeover ?? mode === 'explicit',
+            takeover ?? true,
             peerId,
         );
     });
