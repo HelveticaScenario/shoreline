@@ -15,11 +15,13 @@ import {
     fromSessionBufferPath,
     getSessionBridgeState,
     isInMultiplayerSession,
+    isSessionApplyingRemote,
     modelUriToSessionBufferPath,
     setBufferGestureHook,
     setBufferStateEncoder,
     setSessionApplyingRemote,
     setSessionRelPosEncoder,
+    setSessionResyncModelHandler,
     setSessionUndoRedoHandler,
     subscribeSessionBridge,
     toSessionBufferPath,
@@ -236,6 +238,10 @@ export function useSessionEditorSync({
             const bufferId = fromSessionBufferPath(pathOrRel) ?? pathOrRel;
             return binding.encodeRelPos(bufferId, offset);
         });
+        setSessionResyncModelHandler((pathOrRel) => {
+            const bufferId = fromSessionBufferPath(pathOrRel) ?? pathOrRel;
+            binding.resyncModel(bufferId);
+        });
         setSessionUndoRedoHandler((command) => {
             const bufferId = resolveActiveBufferId();
             if (!bufferId || !binding.hasDoc(bufferId)) {
@@ -266,6 +272,9 @@ export function useSessionEditorSync({
             }
             binding.attachModel(bufferId, model);
             const changeSub = model.onDidChangeContent((event) => {
+                if (isSessionApplyingRemote()) {
+                    return;
+                }
                 const targetId = uriToBufferId(model.uri, idByUriRef.current);
                 if (!targetId) {
                     return;
@@ -318,6 +327,7 @@ export function useSessionEditorSync({
             setBufferGestureHook(null);
             setSessionRelPosEncoder(null);
             setSessionUndoRedoHandler(null);
+            setSessionResyncModelHandler(null);
             ctxKey.set(false);
             inSessionDocKeyRef.current = null;
         };

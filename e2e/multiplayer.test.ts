@@ -301,6 +301,23 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     box.y + box.height / 2,
                     { steps: 6 },
                 );
+                // Mid-drag (before release): Guest's own editor updates LIVE, while Host's stays at 1200!
+                await expect
+                    .poll(
+                        () =>
+                            guest.window.evaluate(() =>
+                                window.__TEST_API__!.getEditorValue(),
+                            ),
+                        { timeout: 5_000 },
+                    )
+                    .not.toContain('$slider("cutoff", 1200,');
+                await host.window.waitForTimeout(250);
+                expect(
+                    await host.window.evaluate(() =>
+                        window.__TEST_API__!.getEditorValue(),
+                    ),
+                ).toContain('$slider("cutoff", 1200,');
+
                 await guest.window.mouse.move(
                     box.x + box.width * 0.85,
                     box.y + 140,

@@ -287,6 +287,20 @@ export function runSessionUndoRedo(command: 'undo' | 'redo'): boolean {
     }
 }
 
+type SessionResyncModelHandler = (bufferPath: string) => void;
+let resyncModelHandler: SessionResyncModelHandler | null = null;
+
+export function setSessionResyncModelHandler(
+    handler: SessionResyncModelHandler | null,
+): void {
+    resyncModelHandler = handler;
+}
+
+/** Reconcile a local Monaco model back to its authoritative `Y.Doc` text. */
+export function resyncSessionModel(bufferPath: string): void {
+    resyncModelHandler?.(bufferPath);
+}
+
 // ---------------------------------------------------------------------------
 // Yjs RelativePosition encoder hook (registered by yjsModelBinding)
 // ---------------------------------------------------------------------------

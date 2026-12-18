@@ -24,8 +24,10 @@ import {
     isInMultiplayerSession,
     markLocalControlsDiverged,
     modelUriToSessionBufferPath,
+    resyncSessionModel,
     runSessionUndoRedo,
     sendSessionLiveControl,
+    setSessionApplyingRemote,
 } from '../../session/sessionBridge';
 
 export type HistoryCommand = 'redo' | 'undo';
@@ -149,6 +151,15 @@ export function useControlViews(
     };
 }
 
+function withLocalSessionPreview<T>(fn: () => T): T {
+    setSessionApplyingRemote(true);
+    try {
+        return fn();
+    } finally {
+        setSessionApplyingRemote(false);
+    }
+}
+
 /**
  * What the control panel's gestures do: write the value into the visible
  * buffer's code and, for a bound control, into the running patch.
@@ -201,6 +212,10 @@ export function useControlActions({
             kind: 'slider',
             label: active.label,
             value: active.value,
+        }).then((res) => {
+            if (!res.applied) {
+                resyncSessionModel(active.bufferPath);
+            }
         });
         if (active.live) {
             sendSessionLiveControl({
@@ -313,14 +328,18 @@ export function useControlActions({
 
         if (slider) {
             onUse(slider.argsStart);
-            const written = applySliderChange(
-                slider,
-                views.sliders,
-                newValue,
-                slider.moduleId,
-                bufferPath ? null : dragOf(slider),
-                electronAPI.synthesizer.setModuleParam,
-            );
+            const runWrite = () =>
+                applySliderChange(
+                    slider,
+                    views.sliders,
+                    newValue,
+                    slider.moduleId,
+                    dragOf(slider),
+                    electronAPI.synthesizer.setModuleParam,
+                );
+            const written = bufferPath
+                ? withLocalSessionPreview(runWrite)
+                : runWrite();
             const isLive = slider.moduleId !== null;
             if (slider.moduleId !== null) {
                 setSliderValue(slider.moduleId, written);
@@ -346,6 +365,10 @@ export function useControlActions({
                         kind: 'slider',
                         label: slider.label,
                         value: written,
+                    }).then((res) => {
+                        if (!res.applied) {
+                            resyncSessionModel(bufferPath);
+                        }
                     });
                     if (isLive) {
                         sendSessionLiveControl({

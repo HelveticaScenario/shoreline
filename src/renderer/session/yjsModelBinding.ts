@@ -304,10 +304,27 @@ export class YjsModelBinding {
         }
     }
 
-    /**
-     * Prepare a Monaco model for collaborative editing: force LF EOL, ensure its
-     * Yjs doc exists, and reconcile the model if the doc is already hydrated.
-     */
+    /** Reconcile a model back to its authoritative `Y.Doc` text (e.g. after a rejected local drag preview). */
+    resyncModel(relPath: string): void {
+        const entry = this.docs.get(relPath);
+        if (!entry || entry.disposed || !entry.hydrated) {
+            return;
+        }
+        const model = this.host.getModel(relPath);
+        if (!model || model.isDisposed()) {
+            return;
+        }
+        const text = entry.text.toJSON();
+        if (normalizeLf(model.getValue()) !== text) {
+            replaceModelText(model, text, this.withApplyingRemote);
+            if (this.host.isActiveModel(model)) {
+                this.host.onModelSynced(text);
+            }
+            this.host.onRemoteContent(relPath, text);
+        }
+    }
+
+    /** Force a Monaco model to match its Yjs doc if already hydrated. */
     attachModel(relPath: string, model: BindableTextModel): void {
         if (model.isDisposed()) {
             return;
