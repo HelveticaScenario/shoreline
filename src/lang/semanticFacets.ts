@@ -1557,10 +1557,32 @@ function diffAndSpliceExpr(
                 pairedByL.set(p.li, p.ci);
             }
 
-            // Detect in-place member output tap swaps (`._wet` -> `._dry`) sitting
-            // alone in the same gap between aligned steps.
-            const tapSwapByC = new Map<number, { li: number; key: string }>();
-            const tapSwapByL = new Map<number, number>();
+            // Detect in-place 1-to-1 replacements sitting alone in the same gap
+            // between aligned steps: member output tap swaps (`._wet` -> `._dry`)
+            // and method replacements (`.lpf(400)` -> `.hpf(800)`).
+            const stepSwapByC = new Map<
+                number,
+                { li: number; key: string; label: string }
+            >();
+            const stepSwapByL = new Map<number, number>();
+            const usedStepKeys = new Set<string>(
+                [...pairedByC.keys()].map((ci) => cTail[ci].key),
+            );
+            const allocateStepKey = (
+                baseName: string,
+                preferredKey: string,
+            ) => {
+                let candidate = preferredKey;
+                if (usedStepKeys.has(candidate)) {
+                    let n = 2;
+                    while (usedStepKeys.has(`${baseName}@${n}`)) {
+                        n += 1;
+                    }
+                    candidate = `${baseName}@${n}`;
+                }
+                usedStepKeys.add(candidate);
+                return candidate;
+            };
             const gapBounds = [
                 { ci: -1, li: -1 },
                 ...paired,
@@ -1588,19 +1610,41 @@ function diffAndSpliceExpr(
                         lGap.push(li);
                     }
                 }
-                if (
-                    cGap.length === 1 &&
-                    lGap.length === 1 &&
-                    cTail[cGap[0]].kind === 'member' &&
-                    lTail[lGap[0]].kind === 'member'
-                ) {
-                    tapSwapCount += 1;
-                    const key =
-                        tapSwapCount === 1
-                            ? joinStep('tap')
-                            : joinStep(`tap@${tapSwapCount}`);
-                    tapSwapByC.set(cGap[0], { key, li: lGap[0] });
-                    tapSwapByL.set(lGap[0], cGap[0]);
+                if (cGap.length === 1 && lGap.length === 1) {
+                    const cOnly = cTail[cGap[0]];
+                    const lOnly = lTail[lGap[0]];
+                    if (cOnly.kind === 'member' && lOnly.kind === 'member') {
+                        tapSwapCount += 1;
+                        const key =
+                            tapSwapCount === 1
+                                ? joinStep('tap')
+                                : joinStep(`tap@${tapSwapCount}`);
+                        stepSwapByC.set(cGap[0], {
+                            key,
+                            label: `.${lOnly.name}`,
+                            li: lGap[0],
+                        });
+                        stepSwapByL.set(lGap[0], cGap[0]);
+                    } else if (
+                        cOnly.kind === 'method' &&
+                        lOnly.kind === 'method'
+                    ) {
+                        const uniqueKey = allocateStepKey(
+                            lOnly.name,
+                            lOnly.key,
+                        );
+                        stepSwapByC.set(cGap[0], {
+                            key: joinStep(uniqueKey),
+                            label: lOnly.name,
+                            li: lGap[0],
+                        });
+                        stepSwapByL.set(lGap[0], cGap[0]);
+                    }
+                }
+            }
+            for (let ci = 0; ci < cTail.length; ci++) {
+                if (!pairedByC.has(ci) && !stepSwapByC.has(ci)) {
+                    usedStepKeys.add(cTail[ci].key);
                 }
             }
 
@@ -1736,9 +1780,9 @@ function diffAndSpliceExpr(
                 }
             }
 
-            // 3. In-place member output tap swaps
-            const tapSwapTextByC = new Map<number, string>();
-            for (const [ci, info] of tapSwapByC) {
+            // 3. In-place member output tap & method replacements
+            const stepSwapTextByC = new Map<number, string>();
+            for (const [ci, info] of stepSwapByC) {
                 const cStep = cTail[ci];
                 const lStep = lTail[info.li];
                 const facetId = makeFacetId(ctx.slotId, info.key);
@@ -1751,7 +1795,7 @@ function diffAndSpliceExpr(
                     facetId,
                     facetKey: info.key,
                     kind: 'modified',
-                    label: `.${lStep.name}`,
+                    label: info.label,
                     slotId: ctx.slotId,
                     span: shiftSpan(
                         { end: lStep.node.end, start: dotPos },
@@ -1761,7 +1805,7 @@ function diffAndSpliceExpr(
                 if (selected) {
                     if (isFacetSelected(selected, facetId)) {
                         applied.add(facetId);
-                        tapSwapTextByC.set(
+                        stepSwapTextByC.set(
                             ci,
                             ctx.liveSource.slice(
                                 lStep.dotStart,
@@ -1769,7 +1813,7 @@ function diffAndSpliceExpr(
                             ),
                         );
                     } else {
-                        tapSwapTextByC.set(
+                        stepSwapTextByC.set(
                             ci,
                             ctx.committedSource.slice(
                                 cStep.dotStart,
@@ -1781,22 +1825,13 @@ function diffAndSpliceExpr(
             }
 
             // 4. Added tail steps (anywhere in the chain)
-            const usedStepKeys = new Set<string>(cTail.map((step) => step.key));
             const addSelectedLive = new Set<number>();
             for (let li = 0; li < lTail.length; li++) {
-                if (pairedByL.has(li) || tapSwapByL.has(li)) {
+                if (pairedByL.has(li) || stepSwapByL.has(li)) {
                     continue;
                 }
                 const lStep = lTail[li];
-                let uniqueStepKey = lStep.key;
-                if (usedStepKeys.has(uniqueStepKey)) {
-                    let n = 2;
-                    while (usedStepKeys.has(`${lStep.name}@${n}`)) {
-                        n += 1;
-                    }
-                    uniqueStepKey = `${lStep.name}@${n}`;
-                }
-                usedStepKeys.add(uniqueStepKey);
+                const uniqueStepKey = allocateStepKey(lStep.name, lStep.key);
                 const addKey = joinStep(uniqueStepKey);
                 const addFacetId = makeFacetId(ctx.slotId, addKey);
                 const dotPos = trimmedDotStart(
@@ -1824,7 +1859,7 @@ function diffAndSpliceExpr(
             // 5. Removed tail steps (anywhere in the chain)
             const remSelectedC = new Set<number>();
             for (let ci = 0; ci < cTail.length; ci++) {
-                if (pairedByC.has(ci) || tapSwapByC.has(ci)) {
+                if (pairedByC.has(ci) || stepSwapByC.has(ci)) {
                     continue;
                 }
                 const cStep = cTail[ci];
@@ -1836,7 +1871,7 @@ function diffAndSpliceExpr(
                 let prevLi = -1;
                 for (let prevC = ci - 1; prevC >= 0; prevC--) {
                     const matchedLi =
-                        pairedByC.get(prevC) ?? tapSwapByC.get(prevC)?.li;
+                        pairedByC.get(prevC) ?? stepSwapByC.get(prevC)?.li;
                     if (matchedLi !== undefined) {
                         prevLi = matchedLi;
                         break;
@@ -1885,11 +1920,11 @@ function diffAndSpliceExpr(
                 if (remSelectedC.has(ci)) {
                     continue;
                 }
-                const tapInfo = tapSwapByC.get(ci);
-                if (tapInfo) {
+                const swapInfo = stepSwapByC.get(ci);
+                if (swapInfo) {
                     pieces.push({
-                        li: tapInfo.li,
-                        text: tapSwapTextByC.get(ci) ?? '',
+                        li: swapInfo.li,
+                        text: stepSwapTextByC.get(ci) ?? '',
                     });
                     continue;
                 }

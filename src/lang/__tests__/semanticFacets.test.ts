@@ -795,6 +795,12 @@ describe('semanticFacets', () => {
                 name: 'top-level const binding multi-arg edit',
                 slotId: 'const:env',
             },
+            {
+                committed: "bass: $saw('c2').lpf(400).reverb(2)",
+                live: "bass: $saw('c2').hpf(800).reverb(5)",
+                name: 'in-place 1-to-1 chain method swap (.lpf -> .hpf) alongside reverb edit',
+                slotId: 'track:bass',
+            },
         ];
 
         function assertParsesCleanly(code: string, context: string) {

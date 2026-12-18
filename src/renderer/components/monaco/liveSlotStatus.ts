@@ -376,7 +376,6 @@ export interface DirtyHighlightSegment {
     endColumn: number;
     group: DirtyHighlightGroup;
     message: string;
-    isEmptyLine?: boolean;
 }
 
 export interface DirtyRemovedMarker {
@@ -409,7 +408,6 @@ export function layoutDirtyHighlights(
         endColumn: number;
         group: DirtyHighlightGroup;
         messages: string[];
-        isEmptyLine?: boolean;
     }
     const byGroupAndLine = new Map<string, RawSeg[]>();
 
@@ -448,9 +446,7 @@ export function layoutDirtyHighlights(
                 line === endLine
                     ? Math.max(startColumn, Math.min(f.endColumn, lineMax))
                     : lineMax;
-            const isInteriorBlank =
-                line > startLine && line < endLine && endColumn <= startColumn;
-            if (endColumn <= startColumn && !isInteriorBlank) {
+            if (endColumn <= startColumn) {
                 continue;
             }
             const key = `${group}:${line}`;
@@ -462,7 +458,6 @@ export function layoutDirtyHighlights(
             bucket.push({
                 endColumn,
                 group,
-                isEmptyLine: isInteriorBlank,
                 line,
                 messages: [f.message],
                 startColumn,
@@ -482,7 +477,6 @@ export function layoutDirtyHighlights(
             if (prev && seg.startColumn <= prev.endColumn) {
                 if (seg.endColumn > prev.endColumn) {
                     prev.endColumn = seg.endColumn;
-                    prev.isEmptyLine = false;
                 }
                 for (const m of seg.messages) {
                     if (!prev.messages.includes(m)) {
@@ -497,7 +491,6 @@ export function layoutDirtyHighlights(
             segments.push({
                 endColumn: seg.endColumn,
                 group: seg.group,
-                ...(seg.isEmptyLine ? { isEmptyLine: true } : {}),
                 line: seg.line,
                 message: seg.messages.join('\n'),
                 startColumn: seg.startColumn,

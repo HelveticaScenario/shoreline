@@ -708,18 +708,28 @@ describe('HostFacetTracker', () => {
                 'track:kick::tr808.kick.0': 'peer-guest',
             });
 
-            // 4. EOF deletion + append: Guest deletes `.delay(0.5)` at end of `keys`,
-            //    then Host appends `.reverb(3)` at EOF — Guest keeps `.delay` removal, Host gets `.reverb`.
+            // 4. EOF deletion + in-place replacement: Guest deletes `.delay(0.5)` at EOF
+            //    (Guest owns the deletion), then Host edits `'c2'` -> `'d2'` (Guest keeps
+            //    `.delay` deletion), then Host replaces that slot with `.reverb(3)` (atomic
+            //    1-to-1 replacement, last-editor-wins -> Host owns `track:keys::reverb`).
             const hEof = createHarness("keys: $saw('c2').delay(0.5)");
             try {
                 hEof.runPlayback(hEof.hostPeerId);
                 hEof.editReplace('peer-guest', '.delay(0.5)', '');
+                expect(hEof.claimOwners()).toEqual({
+                    'track:keys::delay': 'peer-guest',
+                });
+                hEof.editReplace(hEof.hostPeerId, "'c2'", "'d2'");
+                expect(hEof.claimOwners()).toEqual({
+                    'track:keys::delay': 'peer-guest',
+                    'track:keys::saw.0': hEof.hostPeerId,
+                });
                 hEof.host.doc.transact(() => {
                     hEof.host.text.insert(hEof.host.text.length, '.reverb(3)');
                 }, 'local');
                 expect(hEof.claimOwners()).toEqual({
-                    'track:keys::delay': 'peer-guest',
                     'track:keys::reverb': hEof.hostPeerId,
+                    'track:keys::saw.0': hEof.hostPeerId,
                 });
             } finally {
                 hEof.dispose();
@@ -1082,6 +1092,42 @@ describe('HostFacetTracker', () => {
             const c3 = h.runPlayback('peer-guest', 'claimed');
             expect(c3.source).toContain('.lpf(850, 3).reverb(6)');
             expect(c3.source).toContain('.gain(5).delay(0.45)');
+            expect(h.claimOwners()).toEqual({});
+        } finally {
+            h.dispose();
+        }
+    });
+
+    it('treats in-place method replacement (.lpf(400) -> .hpf(800)) as one atomic facet with last-editor-wins', () => {
+        const h = createHarness("bass: $saw('c2').lpf(400).reverb(2)");
+        try {
+            h.runPlayback(h.hostPeerId);
+
+            // Host swaps .lpf -> .hpf (single atomic modified facet, no separate -lpf removal)
+            h.editReplace('peer-host', '.lpf(', '.hpf(');
+            expect(h.claimOwners()).toEqual({
+                'track:bass::hpf': 'peer-host',
+            });
+
+            // Guest edits cutoff 400 -> 800 inside the swapped .hpf(800):
+            // last-editor-wins transfers the whole atomic .hpf(800) swap to Guest!
+            h.editReplace('peer-guest', '400', '800');
+            expect(h.claimOwners()).toEqual({
+                'track:bass::hpf': 'peer-guest',
+            });
+
+            // Host edits reverb(2) -> 5 and commits:
+            // Must apply ONLY reverb(5) and keep .lpf(400) intact (never 0 filters or 2 filters!)
+            h.editReplace('peer-host', '.reverb(2)', '.reverb(5)');
+            const c1 = h.runPlayback('peer-host', 'claimed');
+            expect(c1.source).toBe("bass: $saw('c2').lpf(400).reverb(5)");
+            expect(h.claimOwners()).toEqual({
+                'track:bass::hpf': 'peer-guest',
+            });
+
+            // Guest commits -> swaps .lpf(400) -> .hpf(800) atomically while preserving reverb(5)
+            const c2 = h.runPlayback('peer-guest', 'claimed');
+            expect(c2.source).toBe("bass: $saw('c2').hpf(800).reverb(5)");
             expect(h.claimOwners()).toEqual({});
         } finally {
             h.dispose();

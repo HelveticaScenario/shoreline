@@ -211,7 +211,7 @@ describe('layoutDirtyHighlights', () => {
         ]);
     });
 
-    it('expands multi-line spans into one segment per line, keeping blank interior lines visible', () => {
+    it('expands multi-line spans into one segment per non-empty line and skips blank interior lines', () => {
         // Line 1: len 18 (maxCol 19), Line 2: len 11 (maxCol 12), Line 3: len 12 (maxCol 13)
         const lineMax = [0, 19, 12, 13];
         const { segments } = layoutDirtyHighlights(
@@ -255,7 +255,7 @@ describe('layoutDirtyHighlights', () => {
             },
         ]);
 
-        // Empty interior line (e.g. blank line inside a multi-line template string) is preserved
+        // Empty interior line is skipped cleanly
         const withBlank = layoutDirtyHighlights(
             [
                 facet({
@@ -269,30 +269,7 @@ describe('layoutDirtyHighlights', () => {
             (line) => (line === 2 ? 1 : 12),
             false,
         );
-        expect(withBlank.segments).toEqual([
-            {
-                endColumn: 12,
-                group: 'self',
-                line: 1,
-                message: 'Unapplied x edit · you',
-                startColumn: 1,
-            },
-            {
-                endColumn: 1,
-                group: 'self',
-                isEmptyLine: true,
-                line: 2,
-                message: 'Unapplied x edit · you',
-                startColumn: 1,
-            },
-            {
-                endColumn: 10,
-                group: 'self',
-                line: 3,
-                message: 'Unapplied x edit · you',
-                startColumn: 1,
-            },
-        ]);
+        expect(withBlank.segments.map((s) => s.line)).toEqual([1, 3]);
     });
 
     it('separates zero-width removed markers from spanned highlights', () => {
