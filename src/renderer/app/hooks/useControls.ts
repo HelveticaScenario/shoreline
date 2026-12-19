@@ -321,7 +321,13 @@ export function useControlActions({
         const slider = views.sliders.find((s) => s.callStart === callStart);
 
         drags.flushStaleSolo(callStart, bufferId, bufferPath);
-        if (drags.flushStaleSession(callStart, bufferPath)) {
+        if (
+            drags.flushStaleSession(
+                callStart,
+                bufferPath,
+                slider ? sliderControlLockId(slider.group, slider.label) : null,
+            )
+        ) {
             endDrag();
             if (phase === 'commit' && (!slider || !bufferPath)) {
                 return;

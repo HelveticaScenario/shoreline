@@ -2,7 +2,9 @@ import type { CodeStyle } from '@shoreline/lang';
 import { syncCommittedControlIntent } from '../app/slotRunState';
 import type { MixerControlAction } from '../../shared/sessionTypes';
 import {
+    clearLocalControlsDiverged,
     isInMultiplayerSession,
+    markLocalControlsDiverged,
     sendSessionLiveControl,
 } from '../session/sessionBridge';
 import {
@@ -10,24 +12,24 @@ import {
     setSessionControlLock,
 } from '../session/sessionControlDrag';
 import {
+    applySessionCodePreview,
+    getSessionModelText,
     resyncSessionModel,
     syncLocalPreviewToYjs,
 } from '../session/sessionEditorBinding';
+import { computeSemanticControlCommit } from '../../shared/controlCommit';
 import { mixerControlLockId } from '../../shared/controlLockIds';
-import { markLocalControlsDiverged } from '../session/sessionBridge';
+import { LiveThrottle } from '../session/liveThrottle';
 import type { ControlEdit, MakeTrackEdit } from './mixerSourceEdits';
-
-/** Minimum interval between live best-effort mixer updates streamed to peers (~30 Hz). */
-const LIVE_MIXER_THROTTLE_MS = 33;
 
 interface MixerSessionDrag {
     bufferPath: string;
     controlId: string;
     hadPreview: boolean;
-    lastSentAt: number;
+    /** The latest action streamed live, which a flush ends the stream at. */
+    liveAction: MixerControlAction | null;
+    liveSends: LiveThrottle<MixerControlAction>;
     main: boolean | undefined;
-    pendingAction: MixerControlAction | null;
-    timer: ReturnType<typeof setTimeout> | null;
     trackKey: string;
 }
 
@@ -37,8 +39,16 @@ export const dragKey = (key: string, control: string) => `${key}:${control}`;
 export interface MixerSessionHost {
     /** Whether track `key` feeds the main output. */
     mainOf(key: string): boolean | undefined;
-    /** Show `makeEdit` for track `key` as a preview in `target`'s model. */
-    preview(key: string, makeEdit: MakeTrackEdit, target: string): boolean;
+    /**
+     * Show `makeEdit` for track `key` as a preview in `target`'s model, or
+     * `action` where the editor does not show the track's code.
+     */
+    preview(
+        key: string,
+        makeEdit: MakeTrackEdit,
+        target: string,
+        action: MixerControlAction | undefined,
+    ): boolean;
     /** Record `action` as the committed control intent of track `key`'s buffer. */
     syncIntent(
         key: string,
@@ -64,6 +74,38 @@ export function syncMixerIntent(
         { action, bufferPath, kind: 'mixer', main, trackKey },
         style ?? undefined,
     );
+}
+
+/**
+ * Preview `action` on track `trackKey` in `target`'s model, finding the track
+ * by name; returns whether the model shows it and whether it takes the value
+ * out of the track's code.
+ */
+export function previewMixerAction(
+    target: string,
+    trackKey: string,
+    action: MixerControlAction,
+    main: boolean | undefined,
+    style: CodeStyle,
+): { previewed: boolean; dropsTrack: boolean } {
+    const source = getSessionModelText(target);
+    const computed =
+        source === null
+            ? null
+            : computeSemanticControlCommit(
+                  source,
+                  { action, bufferPath: target, kind: 'mixer', main, trackKey },
+                  { style },
+              );
+    const previewed =
+        computed !== null &&
+        computed.result.applied &&
+        computed.edits !== undefined &&
+        applySessionCodePreview(target, computed.edits);
+    return {
+        dropsTrack: previewed && computed?.result.dropsTrack === true,
+        previewed,
+    };
 }
 
 /** End a session mixer drag at `action`, landing its preview or committing through the Host. */
@@ -167,7 +209,12 @@ export class MixerSessionDrags {
         liveAudioChanged: boolean,
     ): void {
         const main = this.host.mainOf(key);
-        const previewed = this.host.preview(key, edit.makeEdit, bufferPath);
+        const previewed = this.host.preview(
+            key,
+            edit.makeEdit,
+            bufferPath,
+            edit.semanticAction,
+        );
         if (liveAudioChanged) {
             markLocalControlsDiverged();
             if (edit.semanticAction) {
@@ -201,7 +248,12 @@ export class MixerSessionDrags {
         const main = this.host.mainOf(key);
         const hadPreview = this.stopTimer(dragKey(key, control));
         const previewed =
-            this.host.preview(key, edit.makeEdit, bufferPath) || hadPreview;
+            this.host.preview(
+                key,
+                edit.makeEdit,
+                bufferPath,
+                edit.semanticAction,
+            ) || hadPreview;
         if (edit.semanticAction) {
             if (liveAudioChanged) {
                 this.host.syncIntent(
@@ -240,16 +292,16 @@ export class MixerSessionDrags {
         if (this.drags.has(id)) {
             return;
         }
-        this.drags.set(id, {
+        const drag: MixerSessionDrag = {
             bufferPath,
             controlId,
             hadPreview: false,
-            lastSentAt: 0,
+            liveAction: null,
+            liveSends: new LiveThrottle((action) => sendLive(drag, action)),
             main,
-            pendingAction: null,
-            timer: null,
             trackKey,
-        });
+        };
+        this.drags.set(id, drag);
         setSessionControlLock(bufferPath, controlId, true);
     }
 
@@ -273,11 +325,7 @@ export class MixerSessionDrags {
         if (!state) {
             return false;
         }
-        if (state.timer !== null) {
-            clearTimeout(state.timer);
-            state.timer = null;
-        }
-        state.pendingAction = null;
+        state.liveSends.clear();
         return state.hadPreview;
     }
 
@@ -296,44 +344,35 @@ export class MixerSessionDrags {
             state.hadPreview = true;
         }
         state.main = main;
-        if (action === null) {
-            return;
-        }
-        const now = Date.now();
-        const elapsed = now - state.lastSentAt;
-        if (elapsed >= LIVE_MIXER_THROTTLE_MS && state.timer === null) {
-            state.lastSentAt = now;
-            state.pendingAction = null;
-            sendLive(state, action);
-            return;
-        }
-        state.pendingAction = action;
-        if (state.timer === null) {
-            const wait = Math.max(1, LIVE_MIXER_THROTTLE_MS - elapsed);
-            state.timer = setTimeout(() => {
-                state.timer = null;
-                const pending = state.pendingAction;
-                state.pendingAction = null;
-                if (!pending || !isInMultiplayerSession()) {
-                    return;
-                }
-                state.lastSentAt = Date.now();
-                sendLive(state, pending);
-            }, wait);
+        if (action !== null) {
+            state.liveAction = action;
+            state.liveSends.queue(action);
         }
     }
 
-    /** Land every drag's preview in its shared doc and release every lock. */
+    /**
+     * Land every drag's preview in its shared doc and settle peers on its
+     * latest value, so a run hears what the drags play. The drags keep their
+     * locks: each still ends with its `release`.
+     */
     commitAll(): void {
-        for (const [id, state] of [...this.drags]) {
-            if (state.timer !== null) {
-                clearTimeout(state.timer);
+        for (const state of this.drags.values()) {
+            state.liveSends.flush();
+            if (state.liveAction && isInMultiplayerSession()) {
+                sendSessionLiveControl({
+                    action: state.liveAction,
+                    bufferPath: state.bufferPath,
+                    kind: 'mixer',
+                    live: false,
+                    main: state.main,
+                    trackKey: state.trackKey,
+                });
+                clearLocalControlsDiverged();
             }
-            if (state.hadPreview) {
-                syncLocalPreviewToYjs(state.bufferPath);
+            state.liveAction = null;
+            if (state.hadPreview && syncLocalPreviewToYjs(state.bufferPath)) {
+                state.hadPreview = false;
             }
-            this.drags.delete(id);
-            setSessionControlLock(state.bufferPath, state.controlId, false);
         }
     }
 }

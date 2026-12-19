@@ -29,6 +29,8 @@ import { encodeBufferYjsState } from './sessionBufferHooks';
 interface UseSessionParams {
     buffers: EditorBuffer[];
     activeBufferId: string | undefined;
+    /** The buffer the playing patch was run from: its path identity and stable id. */
+    running: { bufferId: string | null; sourceId: string | null };
     workspaceRoot: string | null;
     onRemoteControlApply: (event: SessionControlApplyEvent) => void;
     onRemotePlayback: (command: SessionPlaybackCommand) => void;
@@ -60,6 +62,7 @@ interface UseSessionParams {
 export function useSession({
     buffers,
     activeBufferId,
+    running,
     workspaceRoot,
     onRemoteControlApply,
     onRemotePlayback,
@@ -328,11 +331,17 @@ export function useSession({
         const initialActiveEditor = activeBufferId
             ? toSessionRelativePath(workspaceRoot, activeBufferId)
             : null;
+        const playingPath = running.bufferId
+            ? toSessionRelativePath(workspaceRoot, running.bufferId)
+            : null;
         return electronAPI.session.host({
             ...options,
             initialActiveEditor,
             initialBuffers,
             initialOpenEditors,
+            initialPlaying: playingPath
+                ? { path: playingPath, sourceId: running.sourceId }
+                : null,
         });
     };
 

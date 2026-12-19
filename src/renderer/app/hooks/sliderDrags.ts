@@ -2,7 +2,6 @@ import {
     clearLocalControlsDiverged,
     fromSessionBufferPath,
     getSessionBridgeState,
-    isInMultiplayerSession,
     sendSessionLiveControl,
     setControlDragActive,
 } from '../../session/sessionBridge';
@@ -15,9 +14,7 @@ import {
     resyncSessionModel,
     syncLocalPreviewToYjs,
 } from '../../session/sessionEditorBinding';
-
-/** Minimum interval between live best-effort slider updates streamed to peers (~30 Hz). */
-const LIVE_SLIDER_THROTTLE_MS = 33;
+import { LiveThrottle } from '../../session/liveThrottle';
 
 interface LiveSliderValue {
     bufferPath: string;
@@ -99,42 +96,11 @@ export class SliderDrags {
     private session: SessionSliderDrag | null = null;
     /** Active control lock currently held by this user in a session. */
     private lock: { bufferPath: string; controlId: string } | null = null;
-    /** Leading+trailing throttle state for live mid-drag slider streaming. */
-    private lastSentAt = 0;
-    private pending: LiveSliderValue | null = null;
-    private timer: ReturnType<typeof setTimeout> | null = null;
+    /** Live mid-drag slider values streamed to peers. */
+    private readonly liveSends = new LiveThrottle(sendLiveSlider);
 
     clearLiveThrottle(): void {
-        if (this.timer !== null) {
-            clearTimeout(this.timer);
-            this.timer = null;
-        }
-        this.pending = null;
-    }
-
-    private queueLiveSend(value: LiveSliderValue): void {
-        const now = Date.now();
-        const elapsed = now - this.lastSentAt;
-        if (elapsed >= LIVE_SLIDER_THROTTLE_MS && this.timer === null) {
-            this.lastSentAt = now;
-            this.pending = null;
-            sendLiveSlider(value);
-            return;
-        }
-        this.pending = value;
-        if (this.timer === null) {
-            const wait = Math.max(1, LIVE_SLIDER_THROTTLE_MS - elapsed);
-            this.timer = setTimeout(() => {
-                this.timer = null;
-                const pending = this.pending;
-                this.pending = null;
-                if (!pending || !isInMultiplayerSession()) {
-                    return;
-                }
-                this.lastSentAt = Date.now();
-                sendLiveSlider(pending);
-            }, wait);
-        }
+        this.liveSends.clear();
     }
 
     acquireLock(bufferPath: string, controlId: string): void {
@@ -225,12 +191,23 @@ export class SliderDrags {
         }
     }
 
-    /** Commit a session drag on a different slider or buffer; returns whether one was committed. */
-    flushStaleSession(callStart: number, bufferPath: string | null): boolean {
+    /**
+     * Commit a session drag on a different slider or buffer; returns whether
+     * one was committed. A slider is the one under the drag when its lock is,
+     * wherever peers' edits have moved its call.
+     */
+    flushStaleSession(
+        callStart: number,
+        bufferPath: string | null,
+        controlId: string | null,
+    ): boolean {
         const active = this.session;
         if (
             active &&
-            (active.callStart !== callStart || active.bufferPath !== bufferPath)
+            (active.bufferPath !== bufferPath ||
+                (controlId === null
+                    ? active.callStart !== callStart
+                    : active.controlId !== controlId))
         ) {
             this.flushSession();
             return true;
@@ -285,7 +262,7 @@ export class SliderDrags {
         }
         this.session = drag;
         if (drag.live) {
-            this.queueLiveSend(drag);
+            this.liveSends.queue(drag);
         }
     }
 

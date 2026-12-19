@@ -1,9 +1,6 @@
 import type { SemanticControlIntent } from '../../shared/sessionTypes';
-import { isInMultiplayerSession } from '../session/sessionBridge';
+import { LiveThrottle } from '../session/liveThrottle';
 import type { WritablePanel } from './codeWriter';
-
-/** Minimum interval between live best-effort inline panel updates streamed to peers (~30 Hz). */
-const LIVE_PANEL_THROTTLE_MS = 33;
 
 export type InlinePanelPreviewIntent = Extract<
     SemanticControlIntent,
@@ -18,34 +15,26 @@ export function asInlinePreviewIntent(
         : undefined;
 }
 
-interface BroadcastState {
-    lastSentAt: number;
-    pending: {
-        bufferPath: string;
-        previewIntent?: InlinePanelPreviewIntent;
-    } | null;
-    timer: ReturnType<typeof setTimeout> | null;
-}
-
 type SendLive = (
     bufferPath: string,
     previewIntent?: InlinePanelPreviewIntent,
 ) => void;
 
-/** Leading+trailing throttle state for live mid-drag panel streaming. */
+interface LiveParams {
+    bufferPath: string;
+    previewIntent?: InlinePanelPreviewIntent;
+    send: SendLive;
+}
+
+/** Each panel's live mid-drag params streamed to peers. */
 export class PanelLiveBroadcasts {
-    private readonly states = new WeakMap<WritablePanel, BroadcastState>();
+    private readonly throttles = new WeakMap<
+        WritablePanel,
+        LiveThrottle<LiveParams>
+    >();
 
     clear(panel: WritablePanel): void {
-        const state = this.states.get(panel);
-        if (!state) {
-            return;
-        }
-        if (state.timer !== null) {
-            clearTimeout(state.timer);
-            state.timer = null;
-        }
-        state.pending = null;
+        this.throttles.get(panel)?.clear();
     }
 
     /** Stream `panel`'s live params through `send`, at most once per throttle interval. */
@@ -55,33 +44,13 @@ export class PanelLiveBroadcasts {
         previewIntent: InlinePanelPreviewIntent | undefined,
         send: SendLive,
     ): void {
-        let state = this.states.get(panel);
-        if (!state) {
-            state = { lastSentAt: 0, pending: null, timer: null };
-            this.states.set(panel, state);
+        let throttle = this.throttles.get(panel);
+        if (!throttle) {
+            throttle = new LiveThrottle<LiveParams>((params) =>
+                params.send(params.bufferPath, params.previewIntent),
+            );
+            this.throttles.set(panel, throttle);
         }
-        const now = Date.now();
-        const elapsed = now - state.lastSentAt;
-        if (elapsed >= LIVE_PANEL_THROTTLE_MS && state.timer === null) {
-            state.lastSentAt = now;
-            state.pending = null;
-            send(bufferPath, previewIntent);
-            return;
-        }
-        state.pending = { bufferPath, previewIntent };
-        if (state.timer === null) {
-            const throttled = state;
-            const wait = Math.max(1, LIVE_PANEL_THROTTLE_MS - elapsed);
-            throttled.timer = setTimeout(() => {
-                throttled.timer = null;
-                const pending = throttled.pending;
-                throttled.pending = null;
-                if (!pending || !isInMultiplayerSession()) {
-                    return;
-                }
-                throttled.lastSentAt = Date.now();
-                send(pending.bufferPath, pending.previewIntent);
-            }, wait);
-        }
+        throttle.queue({ bufferPath, previewIntent, send });
     }
 }

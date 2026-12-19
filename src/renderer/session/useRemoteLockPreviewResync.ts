@@ -3,25 +3,34 @@ import type { SessionSnapshot } from '../../shared/sessionTypes';
 import { fromSessionBufferPath } from './sessionBridge';
 import type { YjsModelBinding } from './yjsModelBinding';
 
+/** How long a released lock's commit has to land before its preview is dropped. */
+const RELEASE_GRACE_MS = 250;
+
+interface HeldLock {
+    relPath: string;
+    controlId: string;
+}
+
+const lockKey = (relPath: string, controlId: string) =>
+    `${relPath}\u0000${controlId}`;
+
 /**
- * If a remote peer releases a control lock (e.g. cancelled drag or abrupt
- * disconnect) without a Yjs commit landing, reconcile any lingering live code
- * preview back to authoritative Y.Doc text after a brief grace window.
- * Pending resyncs outlive snapshot changes: a later snapshot (another peer's
- * claim, a join request) must not cancel one, so they are keyed by path and
- * cleared only when that path is locked again or on unmount.
+ * When a remote peer releases a control lock (a cancelled drag, an abrupt
+ * disconnect) without a Yjs commit landing, drop that control's live preview
+ * from the model after a brief grace window, keeping every other preview.
+ * Pending drops outlive snapshot changes: a later snapshot (another peer's
+ * claim, a join request) must not cancel one, so they are keyed by control
+ * and cleared only when that control is locked again or on unmount.
  */
 export function useRemoteLockPreviewResync(
     connected: boolean,
     snapshot: SessionSnapshot,
     bindingRef: RefObject<YjsModelBinding | null>,
 ): void {
-    const prevRemoteLockPathsRef = useRef(new Set<string>());
-    const pendingResyncsRef = useRef(
-        new Map<string, ReturnType<typeof setTimeout>>(),
-    );
+    const prevLocksRef = useRef(new Map<string, HeldLock>());
+    const pendingRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
     useEffect(() => {
-        const pending = pendingResyncsRef.current;
+        const pending = pendingRef.current;
         return () => {
             for (const t of pending.values()) {
                 clearTimeout(t);
@@ -30,43 +39,43 @@ export function useRemoteLockPreviewResync(
         };
     }, []);
     useEffect(() => {
-        const currentRemotePaths = new Set<string>();
+        const current = new Map<string, HeldLock>();
         if (connected && snapshot.controlLocks) {
             for (const [relPath, locks] of Object.entries(
                 snapshot.controlLocks,
             )) {
-                for (const lock of Object.values(locks)) {
+                for (const [controlId, lock] of Object.entries(locks)) {
                     if (lock.peerId !== snapshot.selfId) {
-                        currentRemotePaths.add(relPath);
-                        break;
+                        current.set(lockKey(relPath, controlId), {
+                            controlId,
+                            relPath,
+                        });
                     }
                 }
             }
         }
-        const pending = pendingResyncsRef.current;
-        for (const path of currentRemotePaths) {
-            const t = pending.get(path);
+        const pending = pendingRef.current;
+        for (const key of current.keys()) {
+            const t = pending.get(key);
             if (t) {
                 clearTimeout(t);
-                pending.delete(path);
+                pending.delete(key);
             }
         }
-        for (const prevPath of prevRemoteLockPathsRef.current) {
-            if (currentRemotePaths.has(prevPath) || pending.has(prevPath)) {
+        for (const [key, released] of prevLocksRef.current) {
+            if (current.has(key) || pending.has(key)) {
                 continue;
             }
-            const absPath = fromSessionBufferPath(prevPath) ?? prevPath;
+            const { controlId, relPath } = released;
+            const absPath = fromSessionBufferPath(relPath) ?? relPath;
             pending.set(
-                prevPath,
+                key,
                 setTimeout(() => {
-                    pending.delete(prevPath);
-                    const binding = bindingRef.current;
-                    if (binding?.hasPreview(absPath)) {
-                        binding.resyncModel(absPath);
-                    }
-                }, 250),
+                    pending.delete(key);
+                    bindingRef.current?.revertPreview(absPath, controlId);
+                }, RELEASE_GRACE_MS),
             );
         }
-        prevRemoteLockPathsRef.current = currentRemotePaths;
+        prevLocksRef.current = current;
     }, [bindingRef, connected, snapshot.controlLocks, snapshot.selfId]);
 }

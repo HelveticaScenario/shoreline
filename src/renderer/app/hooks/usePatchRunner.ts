@@ -41,6 +41,7 @@ import {
     recordSlotRun,
     renameSlotRunBuffer,
 } from '../slotRunState';
+import { runActivity } from '../runActivity';
 import { slotRunOutcome } from './slotRunOutcome';
 import type { PatchErrors } from './usePatchErrors';
 
@@ -132,14 +133,15 @@ export function usePatchRunner({
     /** The UI on screen, whose editor decorations are released when the
      *  next one replaces it. */
     const shownRef = useRef(NO_PATCH_UI);
-    /** The UI of a queued update the audio thread has yet to apply, and the
-     *  running buffer to point back at if the update is cancelled. */
+    /** The UI and error of a queued update the audio thread has yet to
+     *  apply, and the running buffer to point back at if it is cancelled. */
     const pendingRef = useRef<{
         updateId: number;
         ui: PatchUi;
         clickMark: number;
         previousRunning: RunningBuffer;
         slotRun: SlotRunPayload;
+        failure: string | null;
     } | null>(null);
     const lastResultRef = useRef<DSLExecuteResult | null>(null);
     /** Bumped by each show and stop, so a `getModuleParams` reply for an
@@ -327,11 +329,6 @@ export function usePatchRunner({
             sessionSlotStatuses,
             sessionStaleSlots,
         });
-        if (failure === null) {
-            errors.clear();
-        } else {
-            errors.fail(failure);
-        }
 
         // Read at call time, so a run started as the editor mounts still
         // decorates it, while never attaching decorations to a different tab.
@@ -359,6 +356,7 @@ export function usePatchRunner({
             // applies, so its view zones keep working meanwhile.
             pendingRef.current = {
                 clickMark,
+                failure,
                 previousRunning,
                 slotRun,
                 ui,
@@ -366,8 +364,18 @@ export function usePatchRunner({
             };
         } else {
             pendingRef.current = null;
+            showRunFailure(failure);
             recordSlotRun(slotRun);
             show(ui, clickMark);
+        }
+    };
+
+    /** Show the error of a run once what it plays is heard, or clear the last one's. */
+    const showRunFailure = (failure: string | null) => {
+        if (failure === null) {
+            errors.clear();
+        } else {
+            errors.fail(failure);
         }
     };
 
@@ -408,10 +416,14 @@ export function usePatchRunner({
         });
     };
 
-    const submit = (trigger?: QueuedTrigger, targetBufferId?: string) =>
-        run(trigger, targetBufferId).catch((err) => {
-            errors.fail(getErrorMessage(err, 'Unknown error'));
-        });
+    const submit = (trigger?: QueuedTrigger, targetBufferId?: string) => {
+        const token = runActivity.begin();
+        return run(trigger, targetBufferId)
+            .catch((err) => {
+                errors.fail(getErrorMessage(err, 'Unknown error'));
+            })
+            .finally(() => runActivity.end(token));
+    };
 
     /** Apply a synced Play / Update / Stop command broadcast by the session Host. */
     const applySessionPlayback = (command: SessionPlaybackCommand) => {
@@ -426,6 +438,7 @@ export function usePatchRunner({
         const sourceId = matching?.id ?? absPath;
         const liveEditorSource =
             absPath === activeBufferId ? getCode() : matching?.content;
+        const token = runActivity.begin();
         void executeLocal({
             atBar: command.atBar,
             bufferId: absPath,
@@ -440,9 +453,11 @@ export function usePatchRunner({
             sessionStaleSlots: command.staleSlots,
             sourceId,
             trigger: command.trigger,
-        }).catch((err) => {
-            errors.fail(getErrorMessage(err, 'Unknown error'));
-        });
+        })
+            .catch((err) => {
+                errors.fail(getErrorMessage(err, 'Unknown error'));
+            })
+            .finally(() => runActivity.end(token));
     };
 
     /** Show or drop the queued update's UI once `transport` reports the
@@ -454,6 +469,7 @@ export function usePatchRunner({
         }
         if (transport.lastAppliedUpdateId >= pending.updateId) {
             pendingRef.current = null;
+            showRunFailure(pending.failure);
             recordSlotRun(pending.slotRun);
             show(pending.ui, pending.clickMark);
         } else if (transport.lastCancelledUpdateId === pending.updateId) {
@@ -526,6 +542,7 @@ export function usePatchRunner({
         isClockRunning,
         patchUi,
         renameRunningBuffer,
+        running,
         runningBufferId: running.bufferId,
         setButtonValue,
         setSliderValue,

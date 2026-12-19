@@ -19,10 +19,15 @@ import {
     replaceModelText,
     resolveRelPosInDoc,
     setModelLfQuietly,
+    yDeltaToEditOps,
     type BindableTextModel,
     type LocalContentChange,
 } from './yjsModelOps';
-import { applyLocalChangesToEntry, type CodePreviewEdit } from './yjsPreview';
+import {
+    applyLocalChangesToEntry,
+    clearPreview,
+    type CodePreviewEdit,
+} from './yjsPreview';
 import { YjsDocPreviews } from './yjsPreviewOps';
 import { YjsSessionAttach } from './yjsSessionAttach';
 import { UndoGestures } from './yjsUndoGestures';
@@ -89,8 +94,14 @@ export class YjsModelBinding {
     applyCodePreviewEdits(
         relPath: string,
         edits: readonly CodePreviewEdit[],
+        owner?: string,
     ): boolean {
-        return this.previews.applyCodePreviewEdits(relPath, edits);
+        return this.previews.applyCodePreviewEdits(relPath, edits, owner);
+    }
+
+    /** See `YjsDocPreviews.revertPreview`. */
+    revertPreview(relPath: string, owner: string): void {
+        this.previews.revertPreview(relPath, owner);
     }
 
     /** Ensure a renderer Y.Doc exists for `relPath` and seed/hydrate it. */
@@ -226,7 +237,7 @@ export class YjsModelBinding {
         const entry = this.docs.get(relPath);
         if (entry && !entry.disposed) {
             if (entry.hydrated) {
-                entry.previewSpan = null;
+                clearPreview(entry);
                 const text = entry.text.toJSON();
                 if (normalizeLf(model.getValue()) !== text) {
                     replaceModelText(model, text, this.withApplyingRemote);
@@ -406,7 +417,7 @@ export class YjsModelBinding {
             }
 
             if (state && state.byteLength > 0) {
-                entry.previewSpan = null;
+                clearPreview(entry);
                 const currentDocText = entry.text.toJSON();
                 const model = this.host.getModel(entry.path);
                 if (model && !model.isDisposed()) {
@@ -460,23 +471,42 @@ export class YjsModelBinding {
         fullText: string,
     ): void {
         const entry = this.docs.get(relPath);
-        if (entry) {
-            entry.previewSpan = null;
-        }
         const model = this.host.getModel(relPath);
-        if (model && !model.isDisposed()) {
-            applyYDeltaToModel(
-                model,
-                delta,
-                fullText,
-                this.host.eolLf,
-                this.withApplyingRemote,
-            );
-            if (this.host.isActiveModel(model)) {
-                this.host.onModelSynced(fullText);
+        const live = model && !model.isDisposed() ? model : null;
+        const previewText =
+            entry && live
+                ? this.previews.applyDocEditsAroundPreviews(
+                      entry,
+                      live,
+                      yDeltaToEditOps(delta),
+                      fullText,
+                  )
+                : null;
+        if (entry && previewText === null) {
+            clearPreview(entry);
+        }
+        if (live) {
+            if (previewText === null) {
+                applyYDeltaToModel(
+                    live,
+                    delta,
+                    fullText,
+                    this.host.eolLf,
+                    this.withApplyingRemote,
+                );
+            }
+            if (this.host.isActiveModel(live)) {
+                this.host.onModelSynced(previewText ?? fullText);
             }
         }
-        this.host.onRemoteContent(relPath, fullText);
+        if (previewText === null) {
+            this.host.onRemoteContent(relPath, fullText);
+        } else {
+            (this.host.onPreviewContent ?? this.host.onRemoteContent)(
+                relPath,
+                previewText,
+            );
+        }
         this.host.onDocChanged?.(relPath);
     }
 

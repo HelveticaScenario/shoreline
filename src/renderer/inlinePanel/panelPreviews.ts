@@ -1,4 +1,5 @@
 import { syncCommittedControlIntent } from '../app/slotRunState';
+import type { LiveControlAnchor } from '../../shared/liveControlSlotSync';
 import type { SemanticControlIntent } from '../../shared/sessionTypes';
 import {
     modelUriToBufferId,
@@ -52,6 +53,18 @@ export class PanelPreviews<P extends WritablePanel, W> {
             return null;
         }
         return modelUriToBufferId(model.uri);
+    }
+
+    /** The panel's call in its model, which ties its intents to that one call. */
+    liveAnchor(ctx: PanelContext<P>, panel: P): LiveControlAnchor | undefined {
+        const model = ctx.setup?.model;
+        if (!model || model.isDisposed()) {
+            return undefined;
+        }
+        const offset = callAnchor(ctx, panel, model);
+        return offset === null
+            ? undefined
+            : { offset, source: model.getValue() };
     }
 
     buildIntent(
@@ -141,7 +154,12 @@ export class PanelPreviews<P extends WritablePanel, W> {
             return false;
         }
         this.previewing.set(panel, soloTarget);
-        syncCommittedControlIntent(soloTarget, previewIntent, ctx.codeStyle);
+        syncCommittedControlIntent(
+            soloTarget,
+            previewIntent,
+            ctx.codeStyle,
+            this.liveAnchor(ctx, panel),
+        );
         return true;
     }
 
@@ -167,6 +185,7 @@ export class PanelPreviews<P extends WritablePanel, W> {
                 previewTarget,
                 commitIntent,
                 ctx.codeStyle ?? undefined,
+                this.liveAnchor(ctx, panel),
             );
         }
         syncLocalPreviewToYjs(previewTarget);
@@ -196,6 +215,7 @@ export class PanelPreviews<P extends WritablePanel, W> {
                 soloTarget,
                 syncIntent,
                 ctx.codeStyle ?? undefined,
+                this.liveAnchor(ctx, panel),
             );
         }
     }
@@ -222,6 +242,7 @@ export class PanelPreviews<P extends WritablePanel, W> {
                 this.soloBufferId(ctx),
                 previewIntent,
                 ctx.codeStyle ?? undefined,
+                this.liveAnchor(ctx, panel),
             );
         }
         return previewIntent;

@@ -5,13 +5,14 @@ import {
     type BindableTextModel,
     type LocalContentChange,
 } from './yjsModelOps';
-
-/** The region where a model showing an uncommitted preview differs from its doc. */
-export interface PreviewSpan {
-    start: number;
-    docEnd: number;
-    modelEnd: number;
-}
+import {
+    composePreview,
+    computePreviewSpan,
+    LOCAL_PREVIEW_OWNER,
+    regionsAfterLanding,
+    shiftRegions,
+    type PreviewSpan,
+} from './yjsPreviewRegions';
 
 export interface CodePreviewEdit {
     start: number;
@@ -19,34 +20,10 @@ export interface CodePreviewEdit {
     text: string;
 }
 
-export function computePreviewSpan(
-    docText: string,
-    modelText: string,
-): PreviewSpan | null {
-    if (docText === modelText) {
-        return null;
-    }
-    const minLen = Math.min(docText.length, modelText.length);
-    let prefix = 0;
-    while (
-        prefix < minLen &&
-        docText.charCodeAt(prefix) === modelText.charCodeAt(prefix)
-    ) {
-        prefix += 1;
-    }
-    let suffix = 0;
-    while (
-        suffix < minLen - prefix &&
-        docText.charCodeAt(docText.length - 1 - suffix) ===
-            modelText.charCodeAt(modelText.length - 1 - suffix)
-    ) {
-        suffix += 1;
-    }
-    return {
-        docEnd: docText.length - suffix,
-        modelEnd: modelText.length - suffix,
-        start: prefix,
-    };
+/** Forget `entry`'s previews: its model shows its doc. */
+export function clearPreview(entry: RendererDocEntry): void {
+    entry.previewSpan = null;
+    entry.previewRegions = [];
 }
 
 /** Apply sequential offset edits to `model`, inside `withApplyingRemote` so listeners ignore them. */
@@ -99,20 +76,36 @@ export function applyModelDiff(
 
 /**
  * Commit the model's text into `entry`'s doc as one undo step of its own,
- * clearing the preview. Returns whether the doc changed.
+ * keeping the previews of other peers' controls while the model shows
+ * nothing else. Returns whether the doc changed.
  */
 export function commitPreviewText(
     entry: RendererDocEntry,
     modelText: string,
 ): boolean {
-    entry.previewSpan = null;
-    if (modelText === entry.text.toJSON()) {
+    const docText = entry.text.toJSON();
+    const regions =
+        entry.previewRegions !== null &&
+        composePreview(docText, entry.previewRegions) === modelText
+            ? entry.previewRegions
+            : [];
+    const kept = regionsAfterLanding(regions, LOCAL_PREVIEW_OWNER);
+    const target =
+        kept.length > 0
+            ? composePreview(
+                  docText,
+                  regions.filter((r) => r.owner === LOCAL_PREVIEW_OWNER),
+              )
+            : modelText;
+    entry.previewRegions = kept;
+    entry.previewSpan = computePreviewSpan(target, modelText);
+    if (target === docText) {
         return false;
     }
     // Closing the capture group on both sides keeps a continuous drag one
     // atomic undo step, never merged with preceding typing.
     entry.undoManager.stopCapturing();
-    applyModelDiff(entry, modelText);
+    applyModelDiff(entry, target);
     entry.undoManager.stopCapturing();
     entry.lastEditKind = null;
     return true;
@@ -155,6 +148,9 @@ export function applyLocalChangesAroundPreview(
             modelEnd: span.modelEnd + shiftBefore,
             start: span.start + shiftBefore,
         };
+        entry.previewRegions =
+            entry.previewRegions &&
+            shiftRegions(entry.previewRegions, shiftBefore);
         return;
     }
     // An edit touching the preview was typed against the preview text, so the
@@ -163,7 +159,7 @@ export function applyLocalChangesAroundPreview(
     if (modelText !== null) {
         applyModelDiff(entry, modelText);
     }
-    entry.previewSpan = null;
+    clearPreview(entry);
 }
 
 /** Apply local Monaco changes to a hydrated doc, mapping them around any preview the model shows. */

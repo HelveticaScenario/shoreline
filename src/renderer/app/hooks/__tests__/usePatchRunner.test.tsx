@@ -247,6 +247,31 @@ describe('a run queued for the next bar', () => {
         expect(electronAPI.synthesizer.getModuleParams).toHaveBeenCalledOnce();
     });
 
+    test('shows its errors only once the audio thread applies it', async () => {
+        const runner = mountRunner();
+        electronAPI.executeDSL.mockResolvedValue({
+            ...PLAYED,
+            partial: true,
+            slotErrors: [{ message: 'bad gain', slotId: 'track:lead' }],
+        });
+        await act(() => runner.submit('NextBar'));
+        expect(errors.fail).not.toHaveBeenCalled();
+        expect(errors.clear).not.toHaveBeenCalled();
+        await act(async () => runner.settleQueuedUpdate(transport(QUEUED)));
+        expect(errors.fail).toHaveBeenCalledWith(
+            expect.stringContaining('track:lead: bad gain'),
+        );
+    });
+
+    test("that is cancelled keeps the playing patch's errors", async () => {
+        const runner = mountRunner();
+        electronAPI.executeDSL.mockResolvedValue(PLAYED);
+        await act(() => runner.submit('NextBar'));
+        act(() => runner.settleQueuedUpdate(transport(0, QUEUED)));
+        expect(errors.clear).not.toHaveBeenCalled();
+        expect(errors.fail).not.toHaveBeenCalled();
+    });
+
     test('that is cancelled gives the running marker back', async () => {
         const runner = mountRunner();
         electronAPI.executeDSL.mockResolvedValue(PLAYED);

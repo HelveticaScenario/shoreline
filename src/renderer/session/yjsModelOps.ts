@@ -40,7 +40,8 @@ interface RawEditOp {
     text: string;
 }
 
-function yDeltaToEditOps(delta: Y.YTextEvent['delta']): RawEditOp[] {
+/** A `Y.Text` delta as edits in the changed doc's old offsets. */
+export function yDeltaToEditOps(delta: Y.YTextEvent['delta']): RawEditOp[] {
     const ops: RawEditOp[] = [];
     let preOffset = 0;
     for (const item of delta) {

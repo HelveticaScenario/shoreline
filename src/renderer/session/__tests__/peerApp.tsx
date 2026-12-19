@@ -24,7 +24,7 @@ export async function loadRendererModules() {
         controls,
         patchRunner,
         mixer,
-        remotePreview,
+        remoteApply,
     ] = await Promise.all([
         import('../sessionBridge'),
         import('../sessionControlDrag'),
@@ -34,10 +34,10 @@ export async function loadRendererModules() {
         import('../../app/hooks/useControls'),
         import('../../app/hooks/usePatchRunner'),
         import('../../mixer/MixerController'),
-        import('../../app/remoteControlPreview'),
+        import('../../app/remoteControlApply'),
     ]);
     return {
-        applyRemoteCodePreview: remotePreview.applyRemoteCodePreview,
+        applyRemoteControl: remoteApply.applyRemoteControl,
         bridge,
         controlDrag,
         MixerController: mixer.MixerController,
@@ -69,7 +69,12 @@ const NO_ERRORS = {
     showFailure: () => {},
     validationErrors: null,
 };
-const NO_PANEL = { commit: () => {}, flushCode: () => {}, stage: () => [] };
+const NO_PANEL = {
+    applyRemoteParams: () => {},
+    commit: () => {},
+    flushCode: () => {},
+    stage: () => [],
+};
 
 /** The parts of `App` and `MonacoPatchEditor` a session runs through. */
 export function PeerApp({ peer }: { peer: Peer }): ReactElement | null {
@@ -111,14 +116,28 @@ export function PeerApp({ peer }: { peer: Peer }): ReactElement | null {
         keyframesController: NO_PANEL as never,
         mixer: peer.mixer,
     });
+    const running =
+        useSyncExternalStore(peer.engine.subscribe, peer.engine.getSnapshot) ??
+        runner.patchUi;
     const session = m.useSession({
         activeBufferId: files.activeBufferId,
         buffers: files.buffers,
+        running: runner.running,
         onGuestSessionEnter: files.enterGuestSession,
         onGuestSessionLeave: files.leaveGuestSession,
         onRemoteBufferClosed: files.closeRemoteBuffer,
         onRemoteControlApply: (event) =>
-            m.applyRemoteCodePreview(event, active, CODE_STYLE),
+            m.applyRemoteControl(event, {
+                codeStyle: CODE_STYLE,
+                eq: NO_PANEL,
+                keyframes: NO_PANEL,
+                mixer: peer.mixer,
+                patchUi: running,
+                setButtonValue: peer.engine.setButtonValue,
+                setModuleParam: peer.engine.setModuleParam as never,
+                setSliderValue: peer.engine.setSliderValue,
+                shownBufferId: running.sourceId ?? active,
+            }),
         onRemoteFileOpened: files.openRemoteFile,
         onRemoteFileSaved: () => {},
         onRemotePathDeleted: () => {},
@@ -136,13 +155,13 @@ export function PeerApp({ peer }: { peer: Peer }): ReactElement | null {
         onRemoteBufferContent: files.applyRemoteContent,
         openFiles,
     });
-    const controls = m.useControlViews(active ?? '', code, runner.patchUi);
+    const controls = m.useControlViews(active ?? '', code, running);
     const actions = m.useControlActions({
         codeStyle: CODE_STYLE,
         editorInstance: peer.surface.editor,
         onUse: () => {},
-        setButtonValue: () => {},
-        setSliderValue: () => {},
+        setButtonValue: peer.engine.setButtonValue,
+        setSliderValue: peer.engine.setSliderValue,
         views: controls.views,
     });
     useEffect(() => {

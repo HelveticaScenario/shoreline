@@ -307,6 +307,7 @@ export class PanelWriter<
             soloTarget,
             intent,
             ctx.codeStyle ?? undefined,
+            this.previews.liveAnchor(ctx, panel),
         );
         finishSessionControlDrag({
             bufferPath: sessionBuf,
@@ -365,6 +366,7 @@ export class PanelWriter<
                     this.previews.soloBufferId(ctx),
                     intent,
                     ctx.codeStyle ?? undefined,
+                    this.previews.liveAnchor(ctx, panel),
                 );
                 void commitSessionControl(intent).then((res) => {
                     if (
@@ -469,6 +471,7 @@ export class PanelWriter<
                     soloTarget,
                     soloIntent,
                     ctx.codeStyle ?? undefined,
+                    this.previews.liveAnchor(ctx, panel),
                 );
             }
         }

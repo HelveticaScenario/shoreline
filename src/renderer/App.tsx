@@ -7,7 +7,7 @@ import {
 } from 'react';
 import type { editor } from 'monaco-editor';
 import './App.css';
-import { codeStyleFromPrettier, controlKey } from '@shoreline/lang';
+import { codeStyleFromPrettier } from '@shoreline/lang';
 import { formatBufferLabel, getBufferId } from './app/buffers';
 import { useAppCommands } from './app/hooks/useAppCommands';
 import { useControlActions, useControlViews } from './app/hooks/useControls';
@@ -22,10 +22,7 @@ import { useRecording } from './app/hooks/useRecording';
 import { useTestApi } from './app/hooks/useTestApi';
 import { useWorkspace } from './app/hooks/useWorkspace';
 import { ScopeCanvases } from './app/scopeCanvases';
-import {
-    applyRemoteCodePreview,
-    remoteSliderRampSeconds,
-} from './app/remoteControlPreview';
+import { applyRemoteControl } from './app/remoteControlApply';
 import { updateTransport } from './app/transportStore';
 import { PerformancePreview } from './app/video/PerformancePreview';
 import { VideoBackdrop } from './app/video/VideoBackdrop';
@@ -52,9 +49,7 @@ import { Sidebar } from './components/Sidebar';
 import { TransportDisplay } from './components/TransportDisplay';
 import { useKeyboardMidi } from './keyboardMidi/useKeyboardMidi';
 import { VuMeterPanel } from './components/VuMeterPanel';
-import { GATE_HIGH_VOLTAGE } from '../shared/dsl/buttonTypes';
 import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
-import { setSmoothValue, setValue } from '../shared/paramOps';
 import electronAPI from './electronAPI';
 import { EqPanelController } from './eq/eqPanelController';
 import { KeyframesPanelController } from './keyframes/keyframesPanelController';
@@ -178,6 +173,7 @@ function App() {
     const session = useSession({
         activeBufferId,
         buffers,
+        running: patch.running,
         onError: errors.show,
         onGuestSessionEnter: () => {
             playbackGenRef.current += 1;
@@ -197,84 +193,18 @@ function App() {
         onRemoteUntitledOpened: (id, content, activate) => {
             files.openRemoteUntitled(id, content, activate);
         },
-        onRemoteControlApply: (event) => {
-            if (toSessionBufferPath(patch.shownBufferId) !== event.bufferPath) {
-                return;
-            }
-            const previewRemote = () =>
-                applyRemoteCodePreview(event, patch.shownBufferId, codeStyle);
-            if (event.kind === 'slider') {
-                const targetKey = controlKey({
-                    group: event.group,
-                    label: event.label,
-                });
-                const def = patchUi.sliderDefs.find(
-                    (s) => controlKey(s) === targetKey,
-                );
-                if (!def) {
-                    return;
-                }
-                const clamped = Math.min(
-                    def.max,
-                    Math.max(def.min, event.value),
-                );
-                const rampSeconds = remoteSliderRampSeconds(
-                    def.unit,
-                    event.live,
-                );
-                void electronAPI.synthesizer.setModuleParam(
-                    def.moduleId,
-                    '_smoothControl',
-                    setSmoothValue(clamped, rampSeconds),
-                );
-                patch.setSliderValue(def.moduleId, clamped);
-                previewRemote();
-                return;
-            }
-            if (event.kind === 'button') {
-                const targetKey = controlKey({
-                    group: event.group,
-                    label: event.label,
-                });
-                const def = patchUi.buttonDefs.find(
-                    (b) => controlKey(b) === targetKey,
-                );
-                if (!def) {
-                    return;
-                }
-                void electronAPI.synthesizer.setModuleParam(
-                    def.moduleId,
-                    '$signal',
-                    setValue(event.pressed ? GATE_HIGH_VOLTAGE : 0),
-                );
-                patch.setButtonValue(def.moduleId, event.pressed);
-                previewRemote();
-                return;
-            }
-            if (event.kind === 'mixer') {
-                mixer.applyRemote(
-                    event.trackKey,
-                    event.action,
-                    event.live === true,
-                );
-                previewRemote();
-                return;
-            }
-            if (event.kind === 'inlinePanel') {
-                if (event.panelKind === 'eq') {
-                    eqController.applyRemoteParams(
-                        event.panelIndex,
-                        event.params,
-                    );
-                } else {
-                    keyframesController.applyRemoteParams(
-                        event.panelIndex,
-                        event.params,
-                    );
-                }
-                previewRemote();
-            }
-        },
+        onRemoteControlApply: (event) =>
+            applyRemoteControl(event, {
+                codeStyle,
+                eq: eqController,
+                keyframes: keyframesController,
+                mixer,
+                patchUi,
+                setButtonValue: patch.setButtonValue,
+                setModuleParam: electronAPI.synthesizer.setModuleParam,
+                setSliderValue: patch.setSliderValue,
+                shownBufferId: patch.shownBufferId,
+            }),
         onRemoteFileSaved: (absPath, content) => {
             files.markRemoteFileSaved(absPath, content);
         },

@@ -20,6 +20,7 @@ import {
 import {
     dragKey,
     MixerSessionDrags,
+    previewMixerAction,
     syncMixerIntent,
 } from './mixerSessionDrags';
 import type { MixerStore } from './mixerStore';
@@ -77,8 +78,9 @@ export class MixerSourceEdits {
         dropTrack: (key) =>
             this.store.updateOutput(key, (o) => ({ ...o, fromTrack: false })),
         mainOf: (key) => this.store.output(key)?.main,
-        preview: (key, makeEdit, target) =>
-            this.previewEditOnModel(key, makeEdit, target),
+        preview: (key, makeEdit, target, action) =>
+            this.previewEditOnModel(key, makeEdit, target) ||
+            (action !== undefined && this.previewAction(key, action, target)),
         syncIntent: (key, action, main, bufferPath) =>
             this.syncIntent(key, action, main, bufferPath),
     });
@@ -402,6 +404,28 @@ export class MixerSourceEdits {
             this.store.updateOutput(key, (o) => ({ ...o, fromTrack: false }));
         }
         return ok;
+    }
+
+    /** Preview `action` where the editor does not show track `key`'s code. */
+    private previewAction(
+        key: string,
+        action: MixerControlAction,
+        target: string,
+    ): boolean {
+        if (!this.codeStyle) {
+            return false;
+        }
+        const { dropsTrack, previewed } = previewMixerAction(
+            target,
+            key,
+            action,
+            this.store.output(key)?.main,
+            this.codeStyle,
+        );
+        if (dropsTrack) {
+            this.store.updateOutput(key, (o) => ({ ...o, fromTrack: false }));
+        }
+        return previewed;
     }
 
     /** The model that holds the code of the track named `key`, or null when

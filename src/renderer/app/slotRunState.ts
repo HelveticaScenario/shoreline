@@ -16,6 +16,7 @@ import type {
 import {
     applyLiveControlIntentToSlotSources,
     controlApplyEventToIntent,
+    type LiveControlAnchor,
 } from '../../shared/liveControlSlotSync';
 import type {
     SemanticControlIntent,
@@ -154,7 +155,12 @@ export function recordSlotRun(params: SlotRunPayload): void {
                 nextCommitted.set(slot.id, committedText);
             }
         } else if (slot.change === 'stale') {
-            const prior = committedText ?? prevCommitted.get(slot.id);
+            // A stale slot keeps playing what it played before. Only a run
+            // that executed other text than the editor's can name that text
+            // itself; otherwise its slice here is the held, unapplied edit.
+            const prior =
+                prevCommitted.get(slot.id) ??
+                (committedTree === tree ? undefined : committedText);
             if (prior !== undefined) {
                 nextCommitted.set(slot.id, prior);
             }
@@ -197,15 +203,72 @@ export function renameSlotRunBuffer(oldId: string, newId: string): void {
     notify();
 }
 
+/** How long a control holds still before Main records it, so a drag
+ *  sends its resting value once rather than every step. */
+const RECORD_SETTLE_MS = 120;
+
+const pendingRecords = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** Tells Main the playing patch took `intent` live, so a session hosted
+ *  from here hands peers the patch as it sounds. */
+function recordInEngine(
+    intent: SemanticControlIntent,
+    liveAnchor: LiveControlAnchor | undefined,
+): void {
+    const synth =
+        typeof window === 'undefined'
+            ? undefined
+            : window.electronAPI?.synthesizer;
+    if (!synth?.commitLiveControl) {
+        return;
+    }
+    const key = JSON.stringify(controlIdentity(intent));
+    clearTimeout(pendingRecords.get(key));
+    pendingRecords.set(
+        key,
+        setTimeout(() => {
+            pendingRecords.delete(key);
+            void synth.commitLiveControl(intent, liveAnchor).catch(() => {});
+        }, RECORD_SETTLE_MS),
+    );
+}
+
+/** What a control intent edits, without the value it sets. An intent
+ *  that edits by steps (EQ, keyframes) is its own identity. */
+function controlIdentity(intent: SemanticControlIntent): unknown {
+    switch (intent.kind) {
+        case 'slider':
+        case 'button':
+        case 'groupCollapse':
+            return [intent.kind, intent.group, intent.label];
+        case 'mixer': {
+            const { action } = intent;
+            return [
+                intent.kind,
+                intent.trackKey,
+                intent.main,
+                action.type,
+                action.type === 'state' ? action.prop : undefined,
+                'target' in action ? action.target : undefined,
+            ];
+        }
+        default:
+            return intent;
+    }
+}
+
 /**
  * Mirror a live-applied UI control edit into `committedSources` for the
  * running buffer so already-live edits (mute, solo, `$slider`, `$toggleBtn`,
  * mixer gain/pan/send, EQ, keyframes) never highlight as unapplied dirty diffs.
+ * An `eq`/`keyframes` intent edits the call at `liveAnchor`, its call in the
+ * live buffer; without one it lands only where a single call accepts it.
  */
 export function syncCommittedControlIntent(
     bufferId: string | null | undefined,
     intent: SemanticControlIntent,
     style?: CodeStyle,
+    liveAnchor?: LiveControlAnchor,
 ): void {
     if (
         !bufferId ||
@@ -217,11 +280,12 @@ export function syncCommittedControlIntent(
     const updated = applyLiveControlIntentToSlotSources(
         currentState.committedSources,
         intent,
-        { style },
+        { liveAnchor, style },
     );
     if (!updated) {
         return;
     }
+    recordInEngine(intent, liveAnchor);
     const nextCommitted = new Map(currentState.committedSources);
     nextCommitted.set(updated.slotId, updated.nextSourceText);
     currentState = {
@@ -239,10 +303,11 @@ export function syncCommittedControlEvent(
     bufferId: string | null | undefined,
     event: SessionControlApplyEvent,
     style?: CodeStyle,
+    liveAnchor?: LiveControlAnchor,
 ): void {
     const intent = controlApplyEventToIntent(event);
     if (intent) {
-        syncCommittedControlIntent(bufferId, intent, style);
+        syncCommittedControlIntent(bufferId, intent, style, liveAnchor);
     }
 }
 

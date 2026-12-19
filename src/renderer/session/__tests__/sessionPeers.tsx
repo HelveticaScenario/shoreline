@@ -28,6 +28,7 @@ import {
     type RendererModules,
 } from './peerApp';
 import type { VuMeterDef } from '../../../shared/dsl/vuMeterTypes';
+import { RunningPatchStub } from './runningPatchStub';
 
 /** The peer whose renderer code is running, for code reading `window.electronAPI` at call time. */
 const current = new AsyncLocalStorage<Peer>();
@@ -56,6 +57,8 @@ export class Peer {
     readonly surface = new EditorSurface();
     readonly ui = {} as PeerUi;
     readonly playbacks: SessionPlaybackCommand[] = [];
+    /** The patch this peer runs and its engine. */
+    readonly engine = new RunningPatchStub();
     /** The session path of every Yjs update main sent this renderer. */
     readonly yjsUpdates: string[] = [];
     manager!: SessionManager;
@@ -183,8 +186,8 @@ export class Peer {
         },
         synthesizer: {
             getModuleParams: async () => ({}),
-            setMixerMuteSolo: async () => ({}),
-            setModuleParam: async () => {},
+            setMixerMuteSolo: this.engine.setMixerMuteSolo,
+            setModuleParam: this.engine.setModuleParam,
             stop: async () => {},
         },
     };
@@ -255,6 +258,19 @@ export class Peer {
         return this.modules.bridge.getSessionBridgeState().snapshot;
     }
 
+    /** Run the patch of session path `rel`, playing these controls. */
+    runControls(
+        rel: string,
+        sliders: Parameters<RunningPatchStub['show']>[1],
+        buttons: Parameters<RunningPatchStub['show']>[2],
+    ): void {
+        const abs = this.absPath(rel);
+        if (abs === null) {
+            throw new Error(`${this.name} has no path for ${rel}`);
+        }
+        this.engine.show(abs, sliders, buttons);
+    }
+
     /** Show the mixer track `key` of the patch in session path `rel`. */
     showMixerTrack(rel: string, key: string): void {
         const track = {
@@ -273,6 +289,7 @@ export class Peer {
             sends: [],
             solo: false,
         } as unknown as VuMeterDef;
+        this.mixer.edits.setCodeStyle(CODE_STYLE);
         this.mixer.commit(
             [track],
             null,

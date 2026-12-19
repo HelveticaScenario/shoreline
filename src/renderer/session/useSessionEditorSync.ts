@@ -28,6 +28,7 @@ import {
     uriToBufferId,
 } from './editorYjsBinding';
 import { useRemoteLockPreviewResync } from './useRemoteLockPreviewResync';
+import { runYjsHistory } from './yjsUndoCommand';
 
 const CURSOR_THROTTLE_MS = 50;
 
@@ -117,18 +118,18 @@ export function useSessionEditorSync({
         });
         bindingRef.current = binding;
 
-        const runYjsUndo = () => {
+        /** Undo or redo through the active buffer's doc, else Monaco's own history. */
+        const runHistory = (command: 'undo' | 'redo') => {
             const bufferId = resolveActiveBufferId();
-            if (bufferId) {
-                binding.undo(bufferId);
+            if (
+                !bufferId ||
+                !runYjsHistory(editor, binding, bufferId, command)
+            ) {
+                editor.trigger('keyboard', command, null);
             }
         };
-        const runYjsRedo = () => {
-            const bufferId = resolveActiveBufferId();
-            if (bufferId) {
-                binding.redo(bufferId);
-            }
-        };
+        const runYjsUndo = () => runHistory('undo');
+        const runYjsRedo = () => runHistory('redo');
 
         editor.addCommand(
             monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyZ,
@@ -153,15 +154,10 @@ export function useSessionEditorSync({
         setSessionEditorBinding(binding);
         setSessionUndoRedoHandler((command) => {
             const bufferId = resolveActiveBufferId();
-            if (!bufferId || !binding.hasDoc(bufferId)) {
-                return false;
-            }
-            if (command === 'undo') {
-                binding.undo(bufferId);
-            } else {
-                binding.redo(bufferId);
-            }
-            return true;
+            return (
+                bufferId !== null &&
+                runYjsHistory(editor, binding, bufferId, command)
+            );
         });
 
         const models = trackAllModels(

@@ -28,11 +28,21 @@ export function SessionTrackClaims({
     const bufferClaims = activeRelPath
         ? snapshot.claims?.[activeRelPath]
         : undefined;
-    const [debouncedCode, setDebouncedCode] = useState(activeCode);
+    const [debounced, setDebounced] = useState({
+        bufferId: activeBufferId,
+        code: activeCode,
+    });
     useEffect(() => {
-        const timer = setTimeout(() => setDebouncedCode(activeCode), 120);
+        const timer = setTimeout(
+            () => setDebounced({ bufferId: activeBufferId, code: activeCode }),
+            120,
+        );
         return () => clearTimeout(timer);
-    }, [activeCode]);
+    }, [activeBufferId, activeCode]);
+    // Typing waits for the debounce, but another buffer's slots never show
+    // under this one's path.
+    const debouncedCode =
+        debounced.bufferId === activeBufferId ? debounced.code : activeCode;
 
     const trackSlots = useMemo(() => {
         if (!activeRelPath) {

@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'In a session, a peer''s slider and mixer drags, mute and solo clicks, `$btn` presses and `$toggleBtn` flips play and show on every other peer as they happen, and a peer not playing the patch sees them in its code. A `$btn` held down by a performer who leaves the session is released for everyone.'
+time: 2026-12-19T05:27:44.078824-05:00

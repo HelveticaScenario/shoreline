@@ -31,6 +31,7 @@ export interface SessionEditorBinding {
     applyCodePreviewEdits(
         bufferId: string,
         edits: readonly SessionCodePreviewEdit[],
+        owner?: string,
     ): boolean;
     getModelText(bufferId: string): string | null;
     encodeRelPos(bufferId: string, offset: number): number[] | undefined;
@@ -83,11 +84,13 @@ export interface SessionCodePreviewEdit {
 export function applySessionCodePreview(
     pathOrBufferId: string,
     edits: readonly SessionCodePreviewEdit[],
+    owner?: string,
 ): boolean {
     return (
         editorBinding?.applyCodePreviewEdits(
             bufferIdOf(pathOrBufferId),
             edits,
+            owner,
         ) ?? false
     );
 }
@@ -100,12 +103,13 @@ export function getSessionModelText(pathOrBufferId: string): string | null {
 /**
  * Preview `intent` on `bufferPath`'s model without touching its `Y.Doc`.
  * `resolvedAnchor` is the call offset in the model text for intents anchored
- * to a call (EQ, keyframes). Returns true when the model shows the intent.
+ * to a call (EQ, keyframes), and `owner` names a peer's control lock for a
+ * remote preview. Returns true when the model shows the intent.
  */
 export function previewSemanticIntent(
     bufferPath: string,
     intent: SemanticControlIntent,
-    options: { resolvedAnchor?: number; style?: CodeStyle },
+    options: { resolvedAnchor?: number; style?: CodeStyle; owner?: string },
 ): boolean {
     const source = getSessionModelText(bufferPath);
     if (source === null) {
@@ -113,11 +117,15 @@ export function previewSemanticIntent(
     }
     const computed = computeSemanticControlCommit(source, intent, options);
     if (computed.result.applied && computed.edits) {
-        return applySessionCodePreview(bufferPath, computed.edits);
+        return applySessionCodePreview(
+            bufferPath,
+            computed.edits,
+            options.owner,
+        );
     }
     return (
         computed.result.reason === 'no-change' &&
-        applySessionCodePreview(bufferPath, [])
+        applySessionCodePreview(bufferPath, [], options.owner)
     );
 }
 

@@ -2,6 +2,10 @@ import { UNITY_OUT_GAIN, type VuMeterDef } from '../../shared/dsl/vuMeterTypes';
 import { setSmoothValue } from '../../shared/paramOps';
 import type { MixerControlAction } from '../../shared/sessionTypes';
 import type { ModelAnchors } from '../app/modelAnchors';
+import {
+    REMOTE_LIVE_RAMP_S,
+    REMOTE_SETTLE_RAMP_S,
+} from '../app/remoteControlPreview';
 import { MixerGain } from './mixerGain';
 import { MixerKnobs } from './mixerKnobs';
 import { MixerMeters } from './mixerMeters';
@@ -71,7 +75,7 @@ export class MixerController {
         if (!output) {
             return;
         }
-        const rampSeconds = live ? 0.08 : 0.03;
+        const rampSeconds = live ? REMOTE_LIVE_RAMP_S : REMOTE_SETTLE_RAMP_S;
         if (action.type === 'gain') {
             if (!output.gain.moduleId) {
                 return;

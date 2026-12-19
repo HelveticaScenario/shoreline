@@ -9,13 +9,16 @@
  * - Text typed in either peer reaches both models.
  * - A slider drag shows only in the dragging peer's model until release,
  *   then lands in the shared doc as one edit and one undo step, even when a
- *   peer's edit moves the slider mid-drag.
+ *   peer's edit moves the slider mid-drag; the drag's preview stays through
+ *   that edit.
  * - Run lands a slider drag still in flight before the host compiles.
  * - A peer's live preview is dropped once its lock is released without a
- *   commit.
+ *   commit, and only that control's: other locks' previews and the peer's
+ *   own drag stay.
  * - Tabs peers open at once stay open through the snapshots racing them.
  * - Undo takes back only the peer's own edits.
- * - A mixer drag commits once on release; claims and takeovers reach both.
+ * - A mixer drag commits once on release as one undo step of the dragging
+ *   peer; claims and takeovers reach both.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -27,8 +30,12 @@ vi.mock('../../components/monaco/languageServer/formatStatement', () => ({
     requestStatementFormat: vi.fn(async () => null),
 }));
 
-import { sliderControlLockId } from '../../../shared/controlLockIds';
-import { createPeers, waitFor, type Peer } from './sessionPeers';
+import {
+    mixerControlLockId,
+    sliderControlLockId,
+} from '../../../shared/controlLockIds';
+import { startSession } from './sessionFixture';
+import { waitFor, type Peer } from './sessionPeers';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
 
@@ -39,10 +46,10 @@ const MAIN = [
 ].join('\n');
 const OTHER = "lead: $sine('c4')\n";
 const THIRD = "pad: $tri('e3')\n";
-const ROOM = 'reef-1234-test';
 /** A slider bound to a `const` is grouped under the const's name. */
 const CUTOFF_GROUP = ['cutoff'];
 const CUTOFF_LOCK = sliderControlLockId(CUTOFF_GROUP, 'cutoff');
+const BASS_GAIN_LOCK = mixerControlLockId('bass', 'gain');
 
 /** Long enough for any message in flight to cross both IPC hops and the swarm. */
 const settle = () => new Promise((r) => setTimeout(r, 20));
@@ -55,34 +62,12 @@ afterEach(async () => {
 
 /** A host sharing `main.sl` and a guest it admitted, both showing it. */
 async function inSession(): Promise<{ host: Peer; guest: Peer }> {
-    const peers = await createPeers({
-        'main.sl': MAIN,
-        'other.sl': OTHER,
-        'third.sl': THIRD,
-    });
+    const peers = await startSession(
+        { 'main.sl': MAIN, 'other.sl': OTHER, 'third.sl': THIRD },
+        'main.sl',
+    );
     cleanup = peers.dispose;
-    const { host, guest } = peers;
-    await waitFor(() => !!host.ui.files && !!guest.ui.files, 'mount');
-    await host.run(() => host.ui.files.openFile('main.sl'));
-    await waitFor(
-        () => host.surface.shown?.text() === MAIN,
-        'host shows main.sl',
-    );
-    await host.run(() =>
-        host.ui.session.host({ displayName: 'Alice', roomCode: ROOM }),
-    );
-    const joined = guest.run(() =>
-        guest.ui.session.join({ displayName: 'Bob', roomCode: ROOM }),
-    );
-    await waitFor(
-        () => (host.snapshot().pendingJoinRequests?.length ?? 0) === 1,
-        'join request',
-    );
-    const request = host.snapshot().pendingJoinRequests![0];
-    await host.run(() => host.ui.session.approveJoin(request.id));
-    await joined;
-    await waitFor(() => guest.text('main.sl') === MAIN, 'guest shows main.sl');
-    return { guest, host };
+    return peers;
 }
 
 /** The `callStart` of slider `label` in what `peer` shows, once its panel lists it. */
@@ -99,8 +84,51 @@ function countDocUpdates(peer: Peer, rel: string): () => number {
     return () => peer.yjsUpdates.slice(from).filter((p) => p === rel).length;
 }
 
-const withCutoff = (value: string) =>
-    MAIN.replace("'cutoff', 1,", `'cutoff', ${value},`);
+const withCutoff = (value: string, source = MAIN) =>
+    source.replace("'cutoff', 1,", `'cutoff', ${value},`);
+
+const withBassGain = (source: string) =>
+    source.replace('.lpf(cutoff)', '.lpf(cutoff).track({ gain: 4 })');
+
+/** `peer` locks `controlId` in `main.sl` and streams a live value for it. */
+function streamLive(peer: Peer, controlId: string): void {
+    peer.run(() => {
+        peer.modules.controlDrag.setSessionControlLock(
+            'main.sl',
+            controlId,
+            true,
+        );
+        peer.modules.bridge.sendSessionLiveControl(
+            controlId === CUTOFF_LOCK
+                ? {
+                      bufferPath: 'main.sl',
+                      group: CUTOFF_GROUP,
+                      kind: 'slider',
+                      label: 'cutoff',
+                      live: true,
+                      value: 3,
+                  }
+                : {
+                      action: { type: 'gain', value: 4 },
+                      bufferPath: 'main.sl',
+                      kind: 'mixer',
+                      live: true,
+                      main: false,
+                      trackKey: 'bass',
+                  },
+        );
+    });
+}
+
+function releaseLock(peer: Peer, controlId: string): void {
+    peer.run(() =>
+        peer.modules.controlDrag.setSessionControlLock(
+            'main.sl',
+            controlId,
+            false,
+        ),
+    );
+}
 
 describe('two renderers in one session', () => {
     it('converges when both peers type', async () => {
@@ -166,6 +194,10 @@ describe('two renderers in one session', () => {
         await waitFor(
             () => guest.manager.getDocContent('main.sl') === moved,
             "the host's edit reaches the guest",
+        );
+        await waitFor(
+            () => guest.text('main.sl') === withCutoff('3', moved),
+            "the guest's drag preview stays through the host's edit",
         );
         await waitFor(
             () => guest.ui.controls.views.sliders[0]?.callStart !== before,
@@ -240,6 +272,46 @@ describe('two renderers in one session', () => {
             'the host resyncs to the doc',
         );
         expect(guest.text('main.sl')).toBe(MAIN);
+    });
+
+    it("drops only the released lock's preview while another lock on the file stays", async () => {
+        const { host, guest } = await inSession();
+        streamLive(guest, CUTOFF_LOCK);
+        streamLive(guest, BASS_GAIN_LOCK);
+        const both = withBassGain(withCutoff('3'));
+        await waitFor(
+            () => host.text('main.sl') === both,
+            'both live previews on the host',
+        );
+
+        releaseLock(guest, CUTOFF_LOCK);
+        await waitFor(
+            () => host.text('main.sl') === withBassGain(MAIN),
+            "the slider's preview leaves the host",
+        );
+        releaseLock(guest, BASS_GAIN_LOCK);
+        await waitFor(
+            () => host.text('main.sl') === MAIN,
+            "the mixer's preview leaves the host",
+        );
+    });
+
+    it("keeps a peer's own drag preview when another peer's lock is released", async () => {
+        const { host, guest } = await inSession();
+        const at = await sliderAt(host, 'cutoff');
+        host.run(() => host.ui.actions.changeSlider(at, 2, 'move'));
+        streamLive(guest, BASS_GAIN_LOCK);
+        await waitFor(
+            () => host.text('main.sl') === withBassGain(withCutoff('2')),
+            "the guest's live preview beside the host's drag",
+        );
+
+        releaseLock(guest, BASS_GAIN_LOCK);
+        await waitFor(
+            () => host.text('main.sl') === withCutoff('2'),
+            "the guest's preview leaves the host",
+        );
+        expect(host.manager.getDocContent('main.sl')).toBe(MAIN);
     });
 
     it('keeps the tabs both peers open at once through the snapshots racing them', async () => {
@@ -339,6 +411,14 @@ describe('two renderers in one session', () => {
         expect(committed).toMatch(/\.track\(\{ gain: [\d.]+ \}\)/);
         expect(host.text('main.sl')).toBe(committed);
         expect(hostUpdates()).toBe(1);
+
+        guest.run(() => guest.modules.bridge.runSessionUndoRedo('undo'));
+        await waitFor(
+            () =>
+                host.manager.getDocContent('main.sl') === MAIN &&
+                guest.text('main.sl') === MAIN,
+            'one undo takes back the mixer drag',
+        );
 
         const claimed = await guest.run(() =>
             guest.api.session.claimSlot('main.sl', 'track:bass', 'explicit'),
