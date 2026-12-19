@@ -16,17 +16,28 @@ const LOST_AFTER_MS = 2_000;
  * before it, which an earlier run still on its way would commit.
  */
 export class SessionCommits {
-    /** Forwarded runs, by seq: true once its `DSL_EXECUTE` started. */
-    private readonly runs = new Map<number, boolean>();
+    /** Forwarded runs, by seq: who sent each, and whether its `DSL_EXECUTE` started. */
+    private readonly runs = new Map<
+        number,
+        { senderId: string; started: boolean }
+    >();
     private readonly waiters = new Set<() => void>();
 
     /** Notes `command` going to the renderer; a stop drops every run before it. */
     forwarded(command: SessionPlaybackCommand): void {
         if (command.kind === 'run') {
-            this.runs.set(command.seq, false);
+            this.runs.set(command.seq, {
+                senderId: command.senderId,
+                started: false,
+            });
         } else {
             this.clear();
         }
+    }
+
+    /** The peer who sent forwarded run `seq`, while it waits or commits. */
+    senderOf(seq: number | undefined): string | undefined {
+        return seq === undefined ? undefined : this.runs.get(seq)?.senderId;
     }
 
     /** Forgets every forwarded run, as leaving the session does. */
@@ -47,8 +58,9 @@ export class SessionCommits {
         if (seq === undefined) {
             return execute();
         }
-        if (this.runs.has(seq)) {
-            this.runs.set(seq, true);
+        const run = this.runs.get(seq);
+        if (run) {
+            run.started = true;
         }
         try {
             await this.wait((earlier) => earlier < seq, false);
@@ -92,7 +104,7 @@ export class SessionCommits {
                 }
             };
             const timer = setTimeout(() => {
-                for (const [seq, started] of this.runs) {
+                for (const [seq, { started }] of this.runs) {
                     if (!started && blocks(seq)) {
                         this.runs.delete(seq);
                     }

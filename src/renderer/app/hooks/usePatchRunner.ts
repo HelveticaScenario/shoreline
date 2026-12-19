@@ -107,6 +107,8 @@ export function usePatchRunner({
     const executeLocal = async (params: {
         bufferId: string;
         sourceId: string | null;
+        /** The patch file run, absolute; none for an untitled buffer. */
+        filePath?: string;
         code: string;
         editorSource?: string;
         trigger?: QueuedTrigger;
@@ -122,6 +124,7 @@ export function usePatchRunner({
             bufferId,
             code,
             editorSource,
+            filePath,
             fromSession,
             sessionHoleSlots,
             sessionSeq,
@@ -152,6 +155,7 @@ export function usePatchRunner({
         const result = await electronAPI.executeDSL({
             atBar,
             ...(editorSource !== undefined ? { editorSource } : {}),
+            filePath,
             sessionSeq,
             source: code,
             sourceId: sourceId ?? undefined,
@@ -268,13 +272,14 @@ export function usePatchRunner({
                 return;
             }
         }
-        const matching =
-            effectiveBufferId === activeBufferId
-                ? null
-                : buffers.find((b) => getBufferId(b) === effectiveBufferId);
+        const target = buffers.find(
+            (b) => getBufferId(b) === effectiveBufferId,
+        );
+        const matching = effectiveBufferId === activeBufferId ? null : target;
         await executeLocal({
             bufferId: effectiveBufferId,
             code: matching ? matching.content : getCode(),
+            filePath: target?.kind === 'file' ? target.filePath : undefined,
             sourceId:
                 effectiveBufferId === activeBufferId
                     ? (activeSourceId ?? null)
@@ -310,6 +315,7 @@ export function usePatchRunner({
             atBar: command.atBar,
             bufferId: absPath,
             code: command.source,
+            filePath: absPath,
             ...(liveEditorSource !== undefined &&
             liveEditorSource !== command.source
                 ? { editorSource: liveEditorSource }

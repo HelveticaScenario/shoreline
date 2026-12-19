@@ -50,6 +50,7 @@ import { createPlayingPatchReader } from './playingPatch';
 import { SessionManager } from './session/sessionManager';
 import { registerSessionEditingHandlers } from './sessionEditingIpcHandlers';
 import {
+    fromSessionRelativePath,
     isSessionUntitledPath,
     normalizeSessionRelPath,
     toSessionRelativePath,
@@ -125,6 +126,7 @@ import * as path from 'path';
 import { createOpenFileWatcher } from './openFileWatcher';
 import { createSyxVoiceNames } from './syxVoiceNames';
 import { workspaceAssets } from './workspaceAssets';
+import { createHistoryWiring } from './history/historyWiring';
 import { z } from 'zod';
 
 // Enable Node's source-map support so production stack traces (panics, errors)
@@ -765,6 +767,24 @@ function startConfigWatcher() {
 /** What became of each run submitted to the engine. */
 const ledger = new UpdateLedger(synth);
 
+/** Each patch's history of what played and was saved, in the workspace folder. */
+const histories = createHistoryWiring({
+    ledger,
+    notifyWindow: (filePath) =>
+        sendToMainWindow(IPC_CHANNELS.HISTORY_ON_CHANGE, filePath),
+    schemas: () => schemas,
+    session: () => sessionManager,
+    sessionFilePath: (relPath) =>
+        fromSessionRelativePath(activeWorkspaceRoot(), relPath),
+    sessionRelPath: (filePath) => sessionRelPath(filePath),
+    transport: () => synth.getTransportState(),
+});
+
+function setWorkspaceRoot(root: string | null): void {
+    currentWorkspaceRoot = root;
+    histories.setWorkspaceRoot(root);
+}
+
 const DEBUG_LOG =
     process.env.MODULAR_DEBUG_LOG === '1' ||
     process.env.MODULAR_DEBUG_LOG === 'true';
@@ -972,6 +992,8 @@ registerIPCHandler('GET_SCHEMAS', () => schemas);
 registerIPCHandler('SYPHON_TOGGLE', () => toggleSyphonPublish());
 registerIPCHandler('SYPHON_IS_SUPPORTED', () => SyphonBridge.supported);
 
+histories.registerIpc(registerIPCHandler);
+
 function sendLanguageStatus(status: LanguageStatus) {
     if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send(IPC_CHANNELS.LANGUAGE_STATUS, status);
@@ -1129,6 +1151,7 @@ const {
     activeWorkspaceRoot,
     sessionCommits,
     buildExecutionOptions,
+    history: histories,
     ledger,
     lspSupervisor,
     maxBaselineRetries: MAX_BASELINE_RETRIES,
@@ -1353,12 +1376,14 @@ registerIPCHandler('SYNTH_SET_MIXER_MUTE_SOLO', (key, mute, solo) =>
 );
 
 registerIPCHandler('SYNTH_COMMIT_LIVE_CONTROL', (intent, liveAnchor) => {
-    applyLiveControl(ledger, intent, {
-        liveAnchor,
-        style: codeStyleFromPrettier(
-            resolvePrettierOptions(configStore.load().prettier),
-        ),
-    });
+    histories.commitLiveControl(intent, () =>
+        applyLiveControl(ledger, intent, {
+            liveAnchor,
+            style: codeStyleFromPrettier(
+                resolvePrettierOptions(configStore.load().prettier),
+            ),
+        }),
+    );
 });
 
 registerIPCHandler('SYNTH_GET_TRANSPORT_STATE', () =>
@@ -1634,7 +1659,7 @@ registerIPCHandler('FS_SELECT_WORKSPACE', async () => {
     }
 
     const workspaceRoot = result.filePaths[0];
-    currentWorkspaceRoot = workspaceRoot;
+    setWorkspaceRoot(workspaceRoot);
     console.log('Workspace selected:', workspaceRoot);
     watchWorkspace(workspaceRoot);
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1878,6 +1903,7 @@ registerIPCHandler(
 
             fs.writeFileSync(absolutePath, toWrite, 'utf-8');
             lastWrittenContent.set(absolutePath, content);
+            histories.recorder.noteSave(absolutePath, content);
             return { success: true };
         } catch (error) {
             console.error('Error writing file:', error);
@@ -1941,6 +1967,7 @@ registerIPCHandler('FS_RENAME_FILE', async (oldPath, newPath) => {
         }
 
         moveEntry(oldAbsolutePath, newAbsolutePath);
+        histories.recorder.notePathMoved(oldAbsolutePath, newAbsolutePath);
         return { success: true };
     } catch (error) {
         console.error('Error renaming file:', error);
@@ -2011,6 +2038,7 @@ registerIPCHandler('FS_MOVE_FILE', async (sourcePath, destPath) => {
         }
 
         moveEntry(sourceAbsolutePath, destAbsolutePath);
+        histories.recorder.notePathMoved(sourceAbsolutePath, destAbsolutePath);
         return { success: true };
     } catch (error) {
         console.error('Error moving file:', error);
@@ -2883,13 +2911,17 @@ const sessionManager = new SessionManager({
             console.warn('Failed to update session clock:', err);
         }
     },
-    onControlApply: (event) => {
+    onControlApply: (event, senderId) => {
+        histories.bridge.onControlApply(event, senderId);
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_CONTROL_APPLY, event);
     },
     onCursor: (event) => {
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_CURSOR, event);
     },
-    onFileSaved: (filePath, content) => {
+    history: histories.bridge.history,
+    onHistoryChanged: histories.bridge.onHistoryChanged,
+    onFileSaved: (filePath, content, senderId) => {
+        histories.bridge.onFileSaved(filePath, content, senderId);
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_FILE_SAVED, {
             content,
             filePath,
@@ -2899,6 +2931,7 @@ const sessionManager = new SessionManager({
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_PATH_DELETED, event);
     },
     onPathRenamed: (event) => {
+        histories.bridge.onPathRenamed(event);
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_PATH_RENAMED, event);
     },
     onPlaybackCommand: (command) => {
@@ -2909,6 +2942,7 @@ const sessionManager = new SessionManager({
         if (snapshot.status === 'disconnected') {
             sessionCommits.clear();
         }
+        histories.sessionChanged(snapshot);
         if (snapshot.status === 'connecting') {
             try {
                 synth.enableLink(false);
@@ -3014,13 +3048,13 @@ app.on('ready', () => {
 
     // In E2E test mode, use the workspace provided via env var
     if (process.env.E2E_WORKSPACE && fs.existsSync(process.env.E2E_WORKSPACE)) {
-        currentWorkspaceRoot = process.env.E2E_WORKSPACE;
+        setWorkspaceRoot(process.env.E2E_WORKSPACE);
         console.log('E2E workspace:', currentWorkspaceRoot);
     } else {
         // Load last opened folder
         const config = configStore.load();
         if (config.lastOpenedFolder && fs.existsSync(config.lastOpenedFolder)) {
-            currentWorkspaceRoot = config.lastOpenedFolder;
+            setWorkspaceRoot(config.lastOpenedFolder);
             console.log('Restored last opened folder:', currentWorkspaceRoot);
         }
     }
@@ -3063,18 +3097,28 @@ app.on('ready', () => {
     }
 });
 
-let sessionQuitFlushed = false;
+/** `work`, or nothing once `ms` pass. */
+const atMost = (work: Promise<unknown>, ms: number) =>
+    Promise.race([
+        work,
+        new Promise<void>((resolve) => setTimeout(resolve, ms)),
+    ]);
+
+let quitFlushed = false;
 app.on('before-quit', (event) => {
-    if (!sessionQuitFlushed && sessionManager.isActive()) {
-        sessionQuitFlushed = true;
-        event.preventDefault();
-        void Promise.race([
-            sessionManager.leaveSession(),
-            new Promise<void>((resolve) => setTimeout(resolve, 150)),
-        ]).finally(() => {
-            app.quit();
-        });
+    if (quitFlushed) {
+        return;
     }
+    quitFlushed = true;
+    event.preventDefault();
+    void Promise.all([
+        sessionManager.isActive()
+            ? atMost(sessionManager.leaveSession(), 150)
+            : null,
+        atMost(histories.flush(), 1000),
+    ]).finally(() => {
+        app.quit();
+    });
 });
 
 app.on('will-quit', () => {

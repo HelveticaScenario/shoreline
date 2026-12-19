@@ -14,16 +14,38 @@ import { updateVideoShader } from './videoBridge';
 
 /** Submitting a run's patch to the engine and noting what it now plays. */
 export function createPatchSubmission(host: SlotRunHost) {
-    const { ledger, lspSupervisor, maxBaselineRetries, synth } = host;
+    const {
+        history,
+        ledger,
+        lspSupervisor,
+        maxBaselineRetries,
+        sessionCommits,
+        synth,
+    } = host;
 
-    /** Notes in the ledger that the engine took `patch`, planned by `plan`, as update `updateId`. */
+    /**
+     * Notes in the ledger and the patch history that the engine took `patch`,
+     * planned by `plan`, as update `updateId`.
+     */
     function recordCommit(
-        { source, sourceId }: DslExecuteRequest,
+        {
+            editorSource,
+            filePath,
+            sessionSeq,
+            source,
+            sourceId,
+        }: DslExecuteRequest,
         plan: SlotMergePlan,
         patch: PatchGraph,
         updateId: number,
         commit: PatchCommit,
     ): void {
+        history.noteSubmitted(updateId, {
+            bufferText: editorSource ?? source,
+            filePath,
+            senderId: sessionCommits.senderOf(sessionSeq),
+            sourceId: sourceId ?? null,
+        });
         ledger.record(
             runOfPlan(plan, source, sourceId, patch, updateId, commit),
         );

@@ -60,6 +60,11 @@ export const GUIDE_CHAPTERS: readonly GuideChapter[] = [
         title: 'Multiplayer sessions',
     },
     {
+        id: 'history',
+        lede: 'Every update and save of a patch, kept so you can go back to any moment and branch from it.',
+        title: 'History',
+    },
+    {
         id: 'cheatsheet',
         lede: 'Everything on one page.',
         title: 'Cheat sheet',

@@ -1,0 +1,3 @@
+kind: New
+body: 'Every patch in a workspace folder now keeps a history in `.shoreline/history`, safe to commit and kept through renames, of each run that changes the sound, each settled control edit and each save, and the new History tab lists its saves, tagged moments and updates on branch rails, marking what is playing. Star, label or name a moment as a scene like `intro`, click a row to preview its code against your buffer, and **Restore** it as one undoable edit to branch from there, with unsaved edits kept first; in a session the host keeps the history, credits each change to the player who made it, and guests can browse it.'
+time: 2026-12-19T11:15:18.971452-05:00

@@ -14,6 +14,9 @@ import {
 
 type Snapshots = ReadonlyMap<string, CommittedSlot>;
 
+/** How often runs still waiting on the engine are settled while someone listens. */
+const PENDING_POLL_MS = 250;
+
 /** A run the engine took, as its commit reported it. */
 export interface SubmittedRun {
     updateId: number;
@@ -50,6 +53,8 @@ interface View {
     source: string;
     sourceId: string | null;
     graph: PatchGraph;
+    /** The newest run the view takes from. */
+    updateId: number;
 }
 
 /** The patch the engine plays, and the buffer it was run from. */
@@ -58,7 +63,19 @@ export interface PlayedSubmission {
     /** The run's source, or its committed slots assembled when some were held. */
     source: string;
     snapshots: ReadonlyMap<string, CommittedSlot>;
+    /** The newest run it takes from. */
+    updateId: number;
 }
+
+/**
+ * Called with what plays each time it changes; null once nothing does.
+ * `revised` is true when a control edit (`revise`) made the change, false
+ * when a run landed or the engine stopped.
+ */
+export type PlayedListener = (
+    played: PlayedSubmission | null,
+    revised: boolean,
+) => void;
 
 /** The module ids, wiring and buffer of what the engine plays. */
 export interface PlayingBaseline {
@@ -124,9 +141,9 @@ function overlay(
     if (taken === 'none' || (taken !== 'all' && taken.size === 0)) {
         return view;
     }
-    const { graph, snapshots, source, sourceId } = run;
+    const { graph, snapshots, source, sourceId, updateId } = run;
     if (taken === 'all' || view === null) {
-        return { graph, snapshots, source, sourceId };
+        return { graph, snapshots, source, sourceId, updateId };
     }
     const next = new Map(view.snapshots);
     for (const id of taken) {
@@ -144,6 +161,7 @@ function overlay(
             ? source
             : assembleSnapshots(next),
         sourceId,
+        updateId,
     };
 }
 
@@ -153,11 +171,15 @@ function overlay(
  * the ones after it. A whole run replaces every slot; a slot run replaces
  * only the slots it changed, as the engine reports them firing. The engine
  * settles each run (`updateOutcomes`), which the ledger asks for whenever it
- * is read.
+ * is read, and every 250 ms while a run waits and someone watches.
  */
 export class UpdateLedger {
     private base: View | null = null;
     private runs: Submission[] = [];
+    private readonly listeners = new Set<PlayedListener>();
+    /** What plays as listeners last heard it. */
+    private heard: Pick<View, 'source' | 'sourceId'> | null = null;
+    private poll: ReturnType<typeof setInterval> | null = null;
 
     constructor(private readonly synth: Pick<Synthesizer, 'updateOutcomes'>) {}
 
@@ -179,6 +201,9 @@ export class UpdateLedger {
             sentSlots: commit.route === 'whole' ? 'all' : new Set(commit.slots),
             status: 'pending',
         });
+        if (this.listeners.size > 0) {
+            this.poll ??= setInterval(() => this.settle(), PENDING_POLL_MS);
+        }
     }
 
     /**
@@ -195,14 +220,26 @@ export class UpdateLedger {
     /** What the engine plays, or null when it plays no run. */
     played(): PlayedSubmission | null {
         this.settle();
-        const played = this.view(true);
-        return (
-            played && {
-                snapshots: played.snapshots,
-                source: played.source,
-                sourceId: played.sourceId,
-            }
-        );
+        return this.playedNow();
+    }
+
+    /**
+     * Calls `listener` each time the source or buffer of what plays changes,
+     * as settling, a control edit or `clear` finds it; a run landing is heard
+     * within 250 ms with no other reader. Returns a function that stops the
+     * calls.
+     */
+    watchPlayed(listener: PlayedListener): () => void {
+        if (this.listeners.size === 0) {
+            this.heard = this.playedNow();
+        }
+        this.listeners.add(listener);
+        return () => this.listeners.delete(listener);
+    }
+
+    /** Whether a run waits on the engine to apply, fire or cancel it, as last settled. */
+    hasPending(): boolean {
+        return this.runs.some((run) => run.status === 'pending');
     }
 
     /**
@@ -223,6 +260,7 @@ export class UpdateLedger {
      * playing buffer, as the engine applies a control edit to each of them.
      */
     revise(revise: SubmissionRevision): void {
+        // Runs that landed are heard before the edit, as changes of their own.
         this.settle();
         const played = this.view(true);
         if (played === null) {
@@ -237,12 +275,59 @@ export class UpdateLedger {
         this.runs = this.runs.map((run) =>
             run.status === 'cancelled' ? run : apply(run),
         );
+        this.notifyPlayed(true);
     }
 
-    /** The engine holds no patch any more. */
+    /**
+     * The engine holds no patch any more. Runs that landed before it stopped
+     * are settled first, so listeners hear what played up to the stop.
+     */
     clear(): void {
+        this.settle();
         this.base = null;
         this.runs = [];
+        this.stopPolling();
+        this.notifyPlayed(false);
+    }
+
+    private playedNow(): PlayedSubmission | null {
+        const played = this.view(true);
+        return (
+            played && {
+                snapshots: played.snapshots,
+                source: played.source,
+                sourceId: played.sourceId,
+                updateId: played.updateId,
+            }
+        );
+    }
+
+    private stopPolling(): void {
+        if (this.poll) {
+            clearInterval(this.poll);
+            this.poll = null;
+        }
+    }
+
+    private notifyPlayed(revised: boolean): void {
+        if (this.listeners.size === 0) {
+            return;
+        }
+        const played = this.playedNow();
+        const heard = this.heard;
+        if (
+            played?.source === heard?.source &&
+            played?.sourceId === heard?.sourceId
+        ) {
+            return;
+        }
+        this.heard = played && {
+            source: played.source,
+            sourceId: played.sourceId,
+        };
+        for (const listener of this.listeners) {
+            listener(played, revised);
+        }
     }
 
     private view(playing: boolean): View | null {
@@ -254,6 +339,7 @@ export class UpdateLedger {
 
     private settle(): void {
         const pending = this.runs.filter((run) => run.status === 'pending');
+        let settled = false;
         if (pending.length > 0) {
             const outcomes = new Map(
                 this.synth
@@ -262,18 +348,30 @@ export class UpdateLedger {
             );
             this.runs = this.runs.map((run) => {
                 const outcome = outcomes.get(run.updateId);
-                return outcome
-                    ? {
-                          ...run,
-                          fired: new Set(outcome.firedSlots),
-                          status: outcome.status,
-                      }
-                    : run;
+                if (
+                    !outcome ||
+                    (outcome.status === run.status &&
+                        outcome.firedSlots.length === run.fired.size)
+                ) {
+                    return run;
+                }
+                settled = true;
+                return {
+                    ...run,
+                    fired: new Set(outcome.firedSlots),
+                    status: outcome.status,
+                };
             });
         }
         while (this.runs.length > 0 && this.runs[0].status !== 'pending') {
             const run = this.runs.shift()!;
             this.base = overlay(this.base, run, contribution(run, true));
+        }
+        if (!this.hasPending()) {
+            this.stopPolling();
+        }
+        if (settled) {
+            this.notifyPlayed(false);
         }
     }
 }

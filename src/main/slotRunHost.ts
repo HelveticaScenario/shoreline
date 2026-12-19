@@ -1,5 +1,6 @@
 import type { Synthesizer } from '@modular/core';
 import type { DSLExecutionOptions } from './dsl/executor';
+import type { HistoryRecorder } from './history/historyRecorder';
 import type { LspSupervisor } from './languageService/supervisor';
 import type { ReconcileOptions } from './patchSimilarityRemap';
 import type { SessionCommits } from './sessionCommits';
@@ -25,6 +26,7 @@ export type SlotRunExecutionOptions = Required<
 export interface SlotRunHost {
     activeWorkspaceRoot: () => string | null;
     buildExecutionOptions: () => SlotRunExecutionOptions;
+    history: Pick<HistoryRecorder, 'noteSubmitted'>;
     ledger: UpdateLedger;
     lspSupervisor: LspSupervisor;
     /** Rebuilds of a patch update whose baseline went stale while it was prepared. */

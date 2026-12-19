@@ -1,0 +1,84 @@
+/* Over the patch editor and the performance preview in its corner. */
+.history-preview {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-primary);
+}
+
+.history-preview-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    font-family: var(--font-mono);
+    font-size: var(--text-md);
+    color: var(--text-secondary);
+    background: var(--bg-secondary);
+    border-bottom: 1px solid var(--border-subtle);
+    box-shadow: inset 2px 0 0 var(--palette-sky);
+}
+
+.history-preview-title {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+}
+
+.history-preview-kind {
+    color: var(--text-primary);
+}
+
+.history-preview-hint {
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+}
+
+.history-preview-banner .history-row-facets,
+.history-preview-banner .history-row-summary {
+    flex: 1;
+    min-width: 0;
+}
+
+.history-preview-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-left: auto;
+}
+
+.history-preview-actions button {
+    display: flex;
+    align-items: center;
+    padding: var(--space-1) var(--space-2);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+    background: transparent;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+}
+
+.history-preview-actions button:hover:not(:disabled) {
+    color: var(--text-primary);
+    background: var(--bg-hover);
+}
+
+.history-preview-actions button:disabled {
+    cursor: default;
+    opacity: 0.5;
+}
+
+.history-preview-actions .history-preview-restore {
+    color: var(--palette-sky);
+    border-color: color-mix(in srgb, var(--palette-sky) 45%, transparent);
+}
+
+.history-preview-editor {
+    flex: 1;
+    min-height: 0;
+}

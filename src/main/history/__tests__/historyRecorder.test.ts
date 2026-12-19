@@ -1,0 +1,114 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+    ledgerWithEngine,
+    recordWhole,
+} from '../../__tests__/updateLedgerFixture';
+import { controlKeyOf } from '../historyControls';
+import { HistoryRecorder } from '../historyRecorder';
+import { parseLines } from '../historyRecords';
+import { HistoryStore } from '../historyStore';
+import { historyFilePath } from '../historyWriter';
+
+let root: string;
+beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'history-recorder-'));
+});
+afterEach(() => {
+    fs.rmSync(root, { force: true, recursive: true });
+});
+
+describe('HistoryRecorder on disk', () => {
+    it('writes the update a landing run plays and a save linked to it', async () => {
+        const file = path.join(root, 'song.sl');
+        fs.writeFileSync(file, 'bass: $saw("c2")');
+        const { engine, ledger } = ledgerWithEngine();
+        const recorder = new HistoryRecorder({
+            ledger,
+            transport: () => ({ bar: 7, bpm: 96 }),
+        });
+        const store = new HistoryStore(root);
+        recorder.setStore(store);
+
+        const source = 'bass: $saw("c2")\npad: $tri("e3")';
+        recorder.noteSubmitted(1, { filePath: file, sourceId: 'song' });
+        recordWhole(ledger, 'song', source, 1);
+        engine.settle(1, 'applied');
+        ledger.played();
+        recorder.noteSave(file, source);
+        await recorder.flush();
+
+        const history = (await store.open(file))!;
+        const records = parseLines(
+            fs.readFileSync(
+                historyFilePath(path.join(root, '.shoreline'), history.rootId),
+                'utf8',
+            ),
+        );
+        const update = records.find((r) => r.t === 'u' && r.p.length > 0);
+        expect(update).toMatchObject({
+            bar: 7,
+            bpm: 96,
+            facets: ['+pad'],
+            p: [history.rootId],
+            src: source,
+        });
+        expect(records.find((r) => r.t === 's')).toMatchObject({
+            prev: null,
+            src: source,
+            u: update!.id,
+        });
+        expect(
+            fs.readFileSync(
+                path.join(root, '.shoreline', '.gitattributes'),
+                'utf8',
+            ),
+        ).toContain('history/**/*.jsonl merge=union');
+    });
+});
+
+describe('controlKeyOf', () => {
+    const slider = {
+        bufferPath: 'a.sl',
+        group: ['g'],
+        kind: 'slider' as const,
+        label: 'cut',
+        value: 1,
+    };
+
+    it('keys a control without the value it sets', () => {
+        expect(controlKeyOf(slider)).toBe(
+            controlKeyOf({ ...slider, value: 2 }),
+        );
+        expect(controlKeyOf(slider)).not.toBe(
+            controlKeyOf({ ...slider, label: 'res' }),
+        );
+        const gain = {
+            action: { type: 'gain' as const, value: 3 },
+            bufferPath: 'a.sl',
+            kind: 'mixer' as const,
+            trackKey: 'bass',
+        };
+        expect(controlKeyOf(gain)).toBe(
+            controlKeyOf({ ...gain, action: { type: 'gain', value: 4 } }),
+        );
+        expect(controlKeyOf(gain)).not.toBe(
+            controlKeyOf({ ...gain, action: { type: 'pan', value: 4 } }),
+        );
+    });
+
+    it('keys nothing for an edit that leaves audio alone', () => {
+        expect(controlKeyOf({ ...slider, codeOnly: true })).toBeNull();
+        expect(
+            controlKeyOf({
+                bufferPath: 'a.sl',
+                collapsed: true,
+                group: ['g'],
+                kind: 'groupCollapse',
+                label: 'g',
+            }),
+        ).toBeNull();
+    });
+});

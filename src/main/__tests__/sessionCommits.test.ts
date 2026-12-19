@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SessionPlaybackCommand } from '../../shared/sessionTypes';
 import { SessionCommits } from '../sessionCommits';
 
-const run = (seq: number) => ({ kind: 'run', seq }) as SessionPlaybackCommand;
+const run = (seq: number, senderId = 'peer') =>
+    ({ kind: 'run', senderId, seq }) as SessionPlaybackCommand;
 const stop = { kind: 'stop' } as SessionPlaybackCommand;
 
 const NUM_RUNS = Number(process.env.SHORELINE_FUZZ_RUNS ?? 100);
@@ -183,5 +184,34 @@ describe('committing forwarded runs', () => {
             ),
             { numRuns: NUM_RUNS, seed: SEED },
         );
+    });
+});
+
+describe('the sender of a forwarded run', () => {
+    it('is known while the run waits and commits, and forgotten after', async () => {
+        const commits = new SessionCommits();
+        commits.forwarded(run(1, 'ana'));
+        commits.forwarded(run(2, 'ben'));
+        expect(commits.senderOf(1)).toBe('ana');
+        expect(commits.senderOf(2)).toBe('ben');
+        expect(commits.senderOf(3)).toBeUndefined();
+        expect(commits.senderOf(undefined)).toBeUndefined();
+        const seen: (string | undefined)[] = [];
+        await commits.commit(1, async () => {
+            seen.push(commits.senderOf(1));
+        });
+        expect(seen).toEqual(['ana']);
+        expect(commits.senderOf(1)).toBeUndefined();
+        expect(commits.senderOf(2)).toBe('ben');
+    });
+
+    it('is forgotten when a stop or leaving drops the run', () => {
+        const commits = new SessionCommits();
+        commits.forwarded(run(1, 'ana'));
+        commits.forwarded(stop);
+        expect(commits.senderOf(1)).toBeUndefined();
+        commits.forwarded(run(2, 'ben'));
+        commits.clear();
+        expect(commits.senderOf(2)).toBeUndefined();
     });
 });

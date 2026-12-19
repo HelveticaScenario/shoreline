@@ -42,6 +42,8 @@ import { SessionAssetSyncBanner } from './components/SessionAssetSyncBanner';
 import { SessionControls } from './components/SessionControls';
 import { Sidebar } from './components/Sidebar';
 import { TransportDisplay } from './components/TransportDisplay';
+import { HistoryPreview } from './history/HistoryPreview';
+import { HistoryContent } from './history/HistoryContent';
 import { useKeyboardMidi } from './keyboardMidi/useKeyboardMidi';
 import { VuMeterPanel } from './components/VuMeterPanel';
 import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
@@ -258,6 +260,14 @@ function App() {
         scopeCanvases.setViews(patchUi.scopeViews);
     }, [scopeCanvases, patchUi.scopeViews]);
     const recording = useRecording();
+    const historyContent = (
+        <HistoryContent
+            activeBufferId={activeBufferId}
+            buffers={buffers}
+            session={session.snapshot}
+            workspaceRoot={workspace.root}
+        />
+    );
 
     const controls = useControlViews(activeSourceId, patchCode, patchUi);
     const revealInPerformance = usePerformanceWindow({
@@ -459,6 +469,10 @@ function App() {
                                 onRemoteBufferContent={files.applyRemoteContent}
                             />
                             <PerformancePreview />
+                            <HistoryPreview
+                                liveEditor={editorInstance}
+                                buffers={buffers}
+                            />
                         </div>
                     )}
                     <BottomPanel
@@ -524,6 +538,7 @@ function App() {
                             onKeepBuffer={files.keepBuffer}
                         />
                     }
+                    historyContent={historyContent}
                     performContent={<PerformancePanel />}
                     controlContent={
                         <ControlPanel
