@@ -1,0 +1,208 @@
+import { describe, expect, it } from 'vitest';
+import type {
+    AssetManifestEntry,
+    SessionAssetSyncState,
+} from '../../../shared/sessionTypes';
+import { HostAssetBarrier } from '../hostAssetBarrier';
+import type { ConnectedGuest } from '../hostPeers';
+import type { ControlMessage } from '../protocolSchemas';
+
+function makeGuest(
+    id: string,
+    name: string,
+): { guest: ConnectedGuest; sent: ControlMessage[] } {
+    const sent: ControlMessage[] = [];
+    const guest = {
+        activeAssetStreams: new Map(),
+        channels: {
+            sendControl: (msg: ControlMessage) => {
+                sent.push(msg);
+                return true;
+            },
+        },
+        openFiles: new Set<string>(),
+        peer: { color: '#5ec2f2', id, name, role: 'guest' as const },
+    } as unknown as ConnectedGuest;
+    return { guest, sent };
+}
+
+const ASSETS: AssetManifestEntry[] = [
+    { kind: 'wav', path: 'wavs/kick.wav', sha256: 'a'.repeat(64), size: 1000 },
+    { kind: 'wav', path: 'wavs/alan2.wav', sha256: 'b'.repeat(64), size: 4000 },
+];
+
+describe('HostAssetBarrier', () => {
+    it('stays silent when all guests already have assets cached (no status bar flicker)', async () => {
+        const states: Array<SessionAssetSyncState | null> = [];
+        const barrier = new HostAssetBarrier((state) => {
+            states.push(state);
+        });
+        const a = makeGuest('peer-a', 'Alex');
+        const b = makeGuest('peer-b', 'Sam');
+        const guests = new Map<string, ConnectedGuest>([
+            ['peer-a', a.guest],
+            ['peer-b', b.guest],
+        ]);
+
+        const wait = barrier.prepare('song.sl', ASSETS, guests);
+        const msg = a.sent[0];
+        expect(msg.type).toBe('prepareAssets');
+        if (msg.type !== 'prepareAssets') {
+            throw new Error('expected prepareAssets');
+        }
+        const syncId = msg.syncId;
+
+        // Nothing broadcast yet while waiting to see whether any peer lacks the cache.
+        expect(states).toHaveLength(0);
+        expect(barrier.getState()).toBeNull();
+
+        barrier.handlePeerProgress('peer-a', {
+            assetCount: 0,
+            bytesDone: 0,
+            bytesTotal: 0,
+            done: true,
+            needsTransfer: false,
+            syncId,
+        });
+        expect(states).toHaveLength(0);
+
+        barrier.handlePeerProgress('peer-b', {
+            assetCount: 0,
+            bytesDone: 0,
+            bytesTotal: 0,
+            done: true,
+            needsTransfer: false,
+            syncId,
+        });
+
+        expect(await wait).toEqual({ ready: true });
+        expect(states).toHaveLength(0);
+        expect(barrier.getState()).toBeNull();
+    });
+
+    it('delays playback until all guests finish caching assets and reveals progress only for peers needing transfer', async () => {
+        const states: Array<SessionAssetSyncState | null> = [];
+        const barrier = new HostAssetBarrier((state) => {
+            states.push(state);
+        });
+        const a = makeGuest('peer-a', 'Alex');
+        const b = makeGuest('peer-b', 'Sam');
+        const guests = new Map<string, ConnectedGuest>([
+            ['peer-a', a.guest],
+            ['peer-b', b.guest],
+        ]);
+
+        let resolved: { ready: boolean; error?: string } | undefined;
+        const wait = barrier.prepare('song.sl', ASSETS, guests).then((res) => {
+            resolved = res;
+            return res;
+        });
+
+        expect(a.sent).toHaveLength(1);
+        expect(b.sent).toHaveLength(1);
+        const msg = a.sent[0];
+        expect(msg.type).toBe('prepareAssets');
+        if (msg.type !== 'prepareAssets') {
+            throw new Error('expected prepareAssets');
+        }
+        const syncId = msg.syncId;
+
+        // Hidden until a peer reports it actually needs bytes.
+        expect(states).toHaveLength(0);
+        expect(resolved).toBeUndefined();
+
+        // Peer A finishes immediately (already cached locally) -> still hidden.
+        barrier.handlePeerProgress('peer-a', {
+            assetCount: 0,
+            bytesDone: 0,
+            bytesTotal: 0,
+            done: true,
+            needsTransfer: false,
+            syncId,
+        });
+        await Promise.resolve();
+        expect(resolved).toBeUndefined();
+        expect(states).toHaveLength(0);
+
+        // Peer B reports it needs 4000 bytes for 1 uncached asset -> banner reveals immediately at 0 / 4000.
+        barrier.handlePeerProgress('peer-b', {
+            assetCount: 1,
+            bytesDone: 0,
+            bytesTotal: 4000,
+            done: false,
+            needsTransfer: true,
+            syncId,
+        });
+        expect(states[0]).toMatchObject({
+            assetCount: 1,
+            bufferPath: 'song.sl',
+            bytesDone: 0,
+            bytesTotal: 4000,
+            syncId,
+        });
+
+        // Peer B reports partial progress then finishes.
+        barrier.handlePeerProgress('peer-b', {
+            assetCount: 1,
+            bytesDone: 2500,
+            bytesTotal: 4000,
+            done: false,
+            needsTransfer: true,
+            syncId,
+        });
+        expect(barrier.getState()?.bytesDone).toBe(2500);
+        expect(barrier.getState()?.bytesTotal).toBe(4000);
+
+        barrier.handlePeerProgress('peer-b', {
+            assetCount: 1,
+            bytesDone: 4000,
+            bytesTotal: 4000,
+            done: true,
+            needsTransfer: true,
+            syncId,
+        });
+
+        expect(await wait).toEqual({ ready: true });
+        expect(barrier.getState()).toBeNull();
+        expect(states.at(-1)).toBeNull();
+    });
+
+    it('unblocks when a slow peer disconnects, sends cancelPrepareAssets on Stop, and surfaces peer sync errors', async () => {
+        const states: Array<SessionAssetSyncState | null> = [];
+        const barrier = new HostAssetBarrier((state) => states.push(state));
+        const a = makeGuest('peer-a', 'Alex');
+        const guests = new Map<string, ConnectedGuest>([['peer-a', a.guest]]);
+
+        const wait1 = barrier.prepare('song.sl', ASSETS, guests);
+        barrier.handlePeerDisconnected('peer-a');
+        expect(await wait1).toEqual({ ready: true });
+        expect(barrier.getState()).toBeNull();
+
+        const b = makeGuest('peer-b', 'Sam');
+        const guests2 = new Map<string, ConnectedGuest>([['peer-b', b.guest]]);
+        const wait2 = barrier.prepare('song.sl', ASSETS, guests2);
+        expect(barrier.cancel()).toBe(true);
+        expect(await wait2).toEqual({ ready: false });
+        expect(b.sent.some((m) => m.type === 'cancelPrepareAssets')).toBe(true);
+        expect(barrier.getState()).toBeNull();
+
+        const c = makeGuest('peer-c', 'Kai');
+        const guests3 = new Map<string, ConnectedGuest>([['peer-c', c.guest]]);
+        const wait3 = barrier.prepare('song.sl', ASSETS, guests3);
+        const prepMsg = c.sent[0];
+        if (prepMsg.type !== 'prepareAssets') {
+            throw new Error('expected prepareAssets');
+        }
+        barrier.handlePeerProgress('peer-c', {
+            bytesDone: 500,
+            bytesTotal: 5000,
+            done: true,
+            error: 'Timed out downloading asset',
+            syncId: prepMsg.syncId,
+        });
+        expect(await wait3).toEqual({
+            error: 'Asset sync failed for Kai: Timed out downloading asset',
+            ready: false,
+        });
+    });
+});

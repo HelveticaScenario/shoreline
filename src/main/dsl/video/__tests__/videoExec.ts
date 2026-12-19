@@ -1,3 +1,4 @@
+import type { PatchDialect } from '@shoreline/lang';
 import type { DSLExecutionOptions } from '../../executor';
 import { runPatch } from '../../__tests__/runPatch';
 
@@ -22,7 +23,10 @@ export const loadMediaAudio = (path: string) => {
 };
 
 /** Runs a patch as the app does, with a workspace and media audio stubbed. */
-export const exec = (source: string, extra?: DSLExecutionOptions) =>
+export const exec = (
+    source: string,
+    extra?: DSLExecutionOptions & { dialect?: PatchDialect },
+) =>
     runPatch(source, {
         loadMediaAudio,
         ...extra,

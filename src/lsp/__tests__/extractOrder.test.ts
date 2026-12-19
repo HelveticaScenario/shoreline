@@ -10,9 +10,7 @@ extracts('A constant is worked out when it was before', [
         {
             function: [
                 'let q = 3',
-                'function extractedFn() {',
-                '  return q > 0',
-                '}',
+                'const extractedFn = () => q > 0',
                 'while (extractedFn()) q--',
             ],
         },
@@ -23,9 +21,7 @@ extracts('A constant is worked out when it was before', [
         {
             function: [
                 'const k = 1',
-                'function extractedFn(i: number) {',
-                '  return k + i',
-                '}',
+                'const extractedFn = (i: number) => k + i',
                 'for (let i = 0; i < 3; i += extractedFn(i)) {}',
             ],
         },
@@ -36,9 +32,7 @@ extracts('A constant is worked out when it was before', [
         {
             function: [
                 'const q: any = null',
-                'function extractedFn() {',
-                '  return q.foo.bar',
-                '}',
+                'const extractedFn = () => q.foo.bar',
                 'const z = q && extractedFn()',
             ],
         },
@@ -49,9 +43,7 @@ extracts('A constant is worked out when it was before', [
         {
             function: [
                 'const q: any = null',
-                'function extractedFn() {',
-                '  return q.foo',
-                '}',
+                'const extractedFn = () => q.foo',
                 'kick: $saw(q ? extractedFn() : 1)',
             ],
         },
@@ -61,9 +53,8 @@ extracts('A constant is worked out when it was before', [
         'const f = (x: number | { valueOf(): number }, c: boolean) => (c ? «+x» : 0)',
         {
             function: [
-                'function extractedFn(x: number | { valueOf(): number }) {',
-                '  return +x',
-                '}',
+                'const extractedFn = (x: number | { valueOf(): number }) =>',
+                '  +x',
                 'const f = (',
                 '  x: number | { valueOf(): number },',
                 '  c: boolean,',
@@ -82,9 +73,7 @@ extracts('A constant is worked out when it was before', [
                 '}',
             ],
             function: [
-                'function extractedFn(x: number) {',
-                '  return +x',
-                '}',
+                'const extractedFn = (x: number) => +x',
                 'const f = (x: number, c: boolean) =>',
                 '  c ? extractedFn(x) : 0',
             ],
@@ -96,9 +85,7 @@ extracts('A constant is worked out when it was before', [
         {
             function: [
                 'const c = true',
-                'function extractedFn() {',
-                '  return $saw(1)',
-                '}',
+                'const extractedFn = () => $saw(1)',
                 'kick: c ? extractedFn() : $sine(2)',
             ],
         },
@@ -114,9 +101,7 @@ extracts('A constant is worked out when it was before', [
             ],
             function: [
                 'const c = true',
-                'function extractedFn() {',
-                '  return 220 * 2',
-                '}',
+                'const extractedFn = () => 220 * 2',
                 'kick: c ? $saw(extractedFn()) : $sine(2)',
             ],
         },
@@ -132,9 +117,7 @@ extracts('A constant is worked out when it was before', [
             function: [
                 'let i = 0',
                 'const next = () => i++',
-                'function extractedFn() {',
-                '  return next() + 1',
-                '}',
+                'const extractedFn = () => next() + 1',
                 'console.log(next(), extractedFn())',
             ],
         },
@@ -145,9 +128,7 @@ extracts('A constant is worked out when it was before', [
         {
             function: [
                 'let i = 0',
-                'function extractedFn() {',
-                '  return i + 1',
-                '}',
+                'const extractedFn = () => i + 1',
                 'console.log((i = 2), extractedFn())',
             ],
         },
@@ -163,9 +144,7 @@ extracts('A constant is worked out when it was before', [
             ],
             function: [
                 'let x = 1',
-                'function extractedFn() {',
-                '  return x++',
-                '}',
+                'const extractedFn = () => x++',
                 'const y = extractedFn() + 1',
             ],
         },
@@ -181,9 +160,7 @@ extracts('A constant is worked out when it was before', [
             ],
             function: [
                 'const o: any = {}',
-                'function extractedFn() {',
-                '  return 1 + 1',
-                '}',
+                'const extractedFn = () => 1 + 1',
                 'const z = o?.a(extractedFn())',
             ],
         },
@@ -194,9 +171,7 @@ extracts('A constant is worked out when it was before', [
         {
             function: [
                 'const o: any = {}',
-                'function extractedFn() {',
-                '  return o.b',
-                '}',
+                'const extractedFn = () => o.b',
                 'const z = o?.a(extractedFn())',
             ],
         },
@@ -206,9 +181,7 @@ extracts('A constant is worked out when it was before', [
         'const fb: any = $saw(«() => fb»)',
         {
             function: [
-                'function extractedFn() {',
-                '  return () => fb',
-                '}',
+                'const extractedFn = () => () => fb',
                 'const fb: any = $saw(extractedFn())',
             ],
         },
@@ -286,9 +259,7 @@ extracts('A name nothing else has', [
                 '}',
             ],
             function: [
-                'function extractedFn() {',
-                '  return 2 * 3',
-                '}',
+                'const extractedFn = () => 2 * 3',
                 'const f = (extracted: number) => extracted + extractedFn()',
             ],
         },
@@ -316,9 +287,7 @@ extracts('A name nothing else has', [
                 '  const extracted = 5',
                 '  return extracted',
                 '}',
-                'function extractedFn() {',
-                '  return 1 + 2',
-                '}',
+                'const extractedFn = () => 1 + 2',
                 'kick: $saw(extractedFn())',
             ],
         },
@@ -334,9 +303,7 @@ extracts('A name nothing else has', [
             ],
             function: [
                 'const extractedBass = 1',
-                'function extractedFn() {',
-                '  return 1 + 2',
-                '}',
+                'const extractedFn = () => 1 + 2',
                 'kick: $saw(extractedFn())',
             ],
         },
@@ -352,9 +319,7 @@ extracts('A name nothing else has', [
             ],
             function: [
                 '// const extracted is nice',
-                'function extractedFn() {',
-                '  return 1 + 2',
-                '}',
+                'const extractedFn = () => 1 + 2',
                 'kick: $saw(extractedFn())',
             ],
         },
@@ -370,9 +335,7 @@ extracts('A name nothing else has', [
             ],
             function: [
                 'kick: $saw(extractes)',
-                'function extractedFn() {',
-                '  return 1 + 2',
-                '}',
+                'const extractedFn = () => 1 + 2',
                 'lead: $saw(extractedFn())',
             ],
         },

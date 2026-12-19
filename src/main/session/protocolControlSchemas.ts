@@ -142,55 +142,6 @@ const KeyframesInlineParamsSchema = z
     })
     .strict();
 
-export const SessionControlApplySchema: z.ZodType<SessionControlApplyEvent> =
-    z.discriminatedUnion('kind', [
-        z.object({
-            bufferPath: z.string().min(1).max(1024),
-            group: GroupPathSchema,
-            kind: z.literal('slider'),
-            label: z.string().min(1).max(128),
-            value: z.number().finite(),
-        }),
-        z.object({
-            bufferPath: z.string().min(1).max(1024),
-            group: GroupPathSchema,
-            kind: z.literal('button'),
-            label: z.string().min(1).max(128),
-            mode: z.enum(['toggle', 'gate']),
-            pressed: z.boolean(),
-        }),
-        z.object({
-            action: MixerActionSchema,
-            bufferPath: z.string().min(1).max(1024),
-            kind: z.literal('mixer'),
-            trackKey: z.string().min(1).max(128),
-        }),
-        z
-            .object({
-                bufferPath: z.string().min(1).max(1024),
-                kind: z.literal('inlinePanel'),
-                panelIndex: NonNegIntSchema,
-                panelKind: z.enum(['eq', 'keyframes']),
-                params: z.union([
-                    EqInlineParamsSchema,
-                    KeyframesInlineParamsSchema,
-                ]),
-            })
-            .superRefine((val, ctx) => {
-                const ok =
-                    val.panelKind === 'eq'
-                        ? EqInlineParamsSchema.safeParse(val.params).success
-                        : KeyframesInlineParamsSchema.safeParse(val.params)
-                              .success;
-                if (!ok) {
-                    ctx.addIssue({
-                        code: 'custom',
-                        message: `Invalid inlinePanel params for ${val.panelKind}`,
-                    });
-                }
-            }),
-    ]);
-
 const FieldValueSchema = z.object({
     quoted: z.boolean().optional(),
     text: z.string().max(64),
@@ -287,6 +238,87 @@ const KeyframesOpSchema = z.discriminatedUnion('kind', [
     }),
 ]);
 
+const EqIntentSchema = z.object({
+    anchorOffset: AnchorOffsetSchema.optional(),
+    anchorRelPos: RelPosSchema,
+    bufferPath: z.string().min(1).max(1024),
+    kind: z.literal('eq'),
+    laneOp: z
+        .object({ listCount: NonNegIntSchema, op: EqLaneOpSchema })
+        .optional(),
+    ops: z.array(EqOpSchema).max(64),
+    target: z.object({
+        count: NonNegIntSchema,
+        list: NonNegIntSchema.nullable(),
+        listCount: NonNegIntSchema,
+    }),
+});
+
+const KeyframesIntentSchema = z.object({
+    anchorOffset: AnchorOffsetSchema.optional(),
+    anchorRelPos: RelPosSchema,
+    bufferPath: z.string().min(1).max(1024),
+    expectedCount: NonNegIntSchema,
+    kind: z.literal('keyframes'),
+    ops: z.array(KeyframesOpSchema).max(64),
+});
+
+export const SessionControlApplySchema: z.ZodType<SessionControlApplyEvent> =
+    z.discriminatedUnion('kind', [
+        z.object({
+            bufferPath: z.string().min(1).max(1024),
+            group: GroupPathSchema,
+            kind: z.literal('slider'),
+            label: z.string().min(1).max(128),
+            live: z.boolean().optional(),
+            value: z.number().finite(),
+        }),
+        z.object({
+            bufferPath: z.string().min(1).max(1024),
+            group: GroupPathSchema,
+            kind: z.literal('button'),
+            label: z.string().min(1).max(128),
+            mode: z.enum(['toggle', 'gate']),
+            pressed: z.boolean(),
+        }),
+        z.object({
+            action: MixerActionSchema,
+            bufferPath: z.string().min(1).max(1024),
+            kind: z.literal('mixer'),
+            live: z.boolean().optional(),
+            main: z.boolean().optional(),
+            trackKey: z.string().min(1).max(128),
+        }),
+        z
+            .object({
+                bufferPath: z.string().min(1).max(1024),
+                kind: z.literal('inlinePanel'),
+                live: z.boolean().optional(),
+                panelIndex: NonNegIntSchema,
+                panelKind: z.enum(['eq', 'keyframes']),
+                params: z.union([
+                    EqInlineParamsSchema,
+                    KeyframesInlineParamsSchema,
+                ]),
+                previewIntent: z
+                    .union([EqIntentSchema, KeyframesIntentSchema])
+                    .optional(),
+            })
+            .superRefine((val, ctx) => {
+                const ok =
+                    val.panelKind === 'eq'
+                        ? EqInlineParamsSchema.safeParse(val.params).success
+                        : KeyframesInlineParamsSchema.safeParse(val.params)
+                              .success;
+                if (!ok) {
+                    ctx.addIssue({
+                        code: 'custom',
+                        message: `Invalid inlinePanel params for ${val.panelKind}`,
+                    });
+                }
+            }),
+    ]);
+
 const ScopeTriggerSourceSchema = z.union([
     z.enum(['L', 'R']),
     z.number().int().min(0).max(64),
@@ -314,6 +346,7 @@ export const RpcControlCommitSchema: z.ZodType<SemanticControlIntent> =
     z.discriminatedUnion('kind', [
         z.object({
             bufferPath: z.string().min(1).max(1024),
+            codeOnly: z.boolean().optional(),
             group: GroupPathSchema,
             kind: z.literal('slider'),
             label: z.string().min(1).max(128),
@@ -336,33 +369,13 @@ export const RpcControlCommitSchema: z.ZodType<SemanticControlIntent> =
         z.object({
             action: MixerActionSchema,
             bufferPath: z.string().min(1).max(1024),
+            codeOnly: z.boolean().optional(),
             kind: z.literal('mixer'),
             main: z.boolean().optional(),
             trackKey: z.string().min(1).max(128),
         }),
-        z.object({
-            anchorOffset: AnchorOffsetSchema.optional(),
-            anchorRelPos: RelPosSchema,
-            bufferPath: z.string().min(1).max(1024),
-            kind: z.literal('eq'),
-            laneOp: z
-                .object({ listCount: NonNegIntSchema, op: EqLaneOpSchema })
-                .optional(),
-            ops: z.array(EqOpSchema).max(64),
-            target: z.object({
-                count: NonNegIntSchema,
-                list: NonNegIntSchema.nullable(),
-                listCount: NonNegIntSchema,
-            }),
-        }),
-        z.object({
-            anchorOffset: AnchorOffsetSchema.optional(),
-            anchorRelPos: RelPosSchema,
-            bufferPath: z.string().min(1).max(1024),
-            expectedCount: NonNegIntSchema,
-            kind: z.literal('keyframes'),
-            ops: z.array(KeyframesOpSchema).max(64),
-        }),
+        EqIntentSchema,
+        KeyframesIntentSchema,
         z.object({
             anchorOffset: AnchorOffsetSchema.optional(),
             anchorRelPos: RelPosSchema,

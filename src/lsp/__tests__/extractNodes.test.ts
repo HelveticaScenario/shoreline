@@ -10,9 +10,7 @@ extracts('The expression a selection covers', [
         {
             constant: ['const extracted = 2 + 3', 'const a = extracted * 4'],
             function: [
-                'function extractedFn() {',
-                '  return 2 + 3',
-                '}',
+                'const extractedFn = () => 2 + 3',
                 'const a = extractedFn() * 4',
             ],
         },
@@ -23,9 +21,7 @@ extracts('The expression a selection covers', [
         {
             constant: ['const extracted = 2 + 3', 'const a = extracted * 4'],
             function: [
-                'function extractedFn() {',
-                '  return 2 + 3',
-                '}',
+                'const extractedFn = () => 2 + 3',
                 'const a = extractedFn() * 4',
             ],
         },
@@ -36,9 +32,7 @@ extracts('The expression a selection covers', [
         {
             constant: ['const extracted = 1 + 2', 'kick: $saw(extracted)'],
             function: [
-                'function extractedFn() {',
-                '  return 1 + 2',
-                '}',
+                'const extractedFn = () => 1 + 2',
                 'kick: $saw(extractedFn())',
             ],
         },
@@ -54,9 +48,7 @@ extracts('The expression a selection covers', [
             ],
             function: [
                 'const x: number = 1',
-                'function extractedFn() {',
-                '  return -x',
-                '}',
+                'const extractedFn = () => -x',
                 'const y = extractedFn()',
             ],
         },
@@ -72,9 +64,7 @@ extracts('The expression a selection covers', [
             ],
             function: [
                 'const x: number = 1',
-                'function extractedFn() {',
-                '  return x.toFixed(1)',
-                '}',
+                'const extractedFn = () => x.toFixed(1)',
                 'const y = -extractedFn()',
             ],
         },
@@ -85,9 +75,7 @@ extracts('The expression a selection covers', [
         {
             constant: 'const extracted = $setTempo(120)',
             function: [
-                'function extractedFn() {',
-                '  return $setTempo(120)',
-                '}',
+                'const extractedFn = () => $setTempo(120)',
                 'extractedFn()',
             ],
         },
@@ -102,9 +90,7 @@ extracts('The expression a selection covers', [
                 'kick: $saw(a)',
             ],
             function: [
-                'function extractedFn() {',
-                '  return 1 + 2',
-                '}',
+                'const extractedFn = () => 1 + 2',
                 'const a = extractedFn()',
                 'kick: $saw(a)',
             ],
@@ -121,9 +107,7 @@ extracts('The expression a selection covers', [
             ],
             function: [
                 'const o: any = {}',
-                'function extractedFn() {',
-                '  return o?.a?.b',
-                '}',
+                'const extractedFn = () => o?.a?.b',
                 'const z = extractedFn()',
             ],
         },
@@ -137,9 +121,7 @@ extracts('The expression a selection covers', [
                 'kick: $saw(extracted)',
             ],
             function: [
-                'function extractedFn() {',
-                '  return /* pitch */ 1 + 1',
-                '}',
+                'const extractedFn = () => /* pitch */ 1 + 1',
                 'kick: $saw(extractedFn())',
             ],
         },
@@ -155,9 +137,7 @@ extracts('The expression a selection covers', [
             ],
             function: [
                 '$sine(a := 1)',
-                'function extractedFn() {',
-                '  return 800',
-                '}',
+                'const extractedFn = () => 800',
                 "bass: $saw('c2').lpf(extractedFn())",
             ],
         },
@@ -196,16 +176,16 @@ offersNoExtract('Control arguments stay literal', [
 extracts('Controls', [
     [
         'a cursor in a control argument takes the control',
-        "kick: $saw($slider('c¦ut', 1, 0, 5))",
+        ["const g = $cGroup('G')", "kick: $saw($slider('c¦ut', 1, 0, 5, g))"],
         {
             constant: [
-                "const extracted = $slider('cut', 1, 0, 5)",
+                "const g = $cGroup('G')",
+                "const extracted = $slider('cut', 1, 0, 5, g)",
                 'kick: $saw(extracted)',
             ],
             function: [
-                'function extractedFn() {',
-                "  return $slider('cut', 1, 0, 5)",
-                '}',
+                "const g = $cGroup('G')",
+                "const extractedFn = () => $slider('cut', 1, 0, 5, g)",
                 'kick: $saw(extractedFn())',
             ],
         },

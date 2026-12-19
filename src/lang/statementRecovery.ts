@@ -1,6 +1,6 @@
 import { getLineInfo, tokTypes, type Options } from 'acorn';
 import { isIdentifierStart } from 'typescript-7/ast/scanner';
-import { StrictShorelineParser, StrictShorelineV2Parser } from './acornPlugin';
+import { StrictShorelineParser } from './acornPlugin';
 import type {
     Comment,
     Program,
@@ -18,6 +18,7 @@ import { parseLoosely } from './looseRecovery';
 import type { GrammarError, LenientParser } from './lenientPlugin';
 import { NAME_PART } from './nodeQueries';
 import type { AcornError, ParserConstructor } from './parserInternals';
+import { parseTrackLabel } from './trackLabels';
 
 /**
  * The text from a statement that does not parse up to the next one that does,
@@ -43,13 +44,11 @@ const UNREADABLE =
 
 const StrictParser =
     StrictShorelineParser as unknown as ParserConstructor<LenientParser>;
-const StrictV2Parser =
-    StrictShorelineV2Parser as unknown as ParserConstructor<LenientParser>;
 
 function strictParserFor(
-    dialect: PatchDialect,
+    _dialect: PatchDialect,
 ): ParserConstructor<LenientParser> {
-    return dialect === 'sl2' ? StrictV2Parser : StrictParser;
+    return StrictParser;
 }
 
 function parserOptions(comments: Comment[]): Options {
@@ -103,6 +102,48 @@ function parseError(thrown: unknown, start: number): AcornError {
           });
 }
 
+/**
+ * Whether cutting a broken `.sl2` statement at `tokenStart` would steal a
+ * column-0 `.sl2` top-level declaration (`label: ...`, `const ...`, `type ...`,
+ * `interface ...`) on a later line onto the broken statement
+ * (e.g. `bass: $saw('c2').\nlead: $sine('e4')` or `bass: $saw('c2').\nconst y = 1`).
+ */
+function cutsIntoSl2TopLevelStarter(
+    source: string,
+    statementStart: number,
+    tokenStart: number,
+): boolean {
+    let lineStart = tokenStart;
+    while (
+        lineStart > statementStart &&
+        source[lineStart - 1] !== '\n' &&
+        source[lineStart - 1] !== '\r' &&
+        source[lineStart - 1] !== '\u2028' &&
+        source[lineStart - 1] !== '\u2029'
+    ) {
+        lineStart -= 1;
+    }
+    if (lineStart <= statementStart) {
+        return false;
+    }
+    const prefix = source.slice(lineStart, tokenStart);
+    if (prefix.length === 0 || /^\s/.test(prefix)) {
+        return false;
+    }
+    if (
+        /^(?:const|let|var|function|async|class|enum|namespace|type|interface)\s+$/.test(
+            prefix,
+        )
+    ) {
+        return true;
+    }
+    if (source[tokenStart] !== ':' || isBindingColon(source, tokenStart + 1)) {
+        return false;
+    }
+    const label = prefix.trimEnd();
+    return label.length > 0 && !('error' in parseTrackLabel(label));
+}
+
 /** Parses the statements from `start` on, until one does not parse. */
 function parseRun(
     source: string,
@@ -127,7 +168,11 @@ function parseRun(
         const error = parseError(thrown, statementStart);
         const before = comments.filter((c) => c.start < statementStart);
         const { tokenStart = -1 } = error;
-        if (tokenStart > statementStart && tokenStart < source.length) {
+        if (
+            tokenStart > statementStart &&
+            tokenStart < source.length &&
+            !cutsIntoSl2TopLevelStarter(source, statementStart, tokenStart)
+        ) {
             // The parser reads one token past the end of a statement.
             const cut = parseRun(
                 source.slice(0, tokenStart),

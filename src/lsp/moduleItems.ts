@@ -43,17 +43,9 @@ export function moduleLabels(
     offset: number,
     labels: ReadonlySet<string>,
 ): (label: string) => boolean {
-    const sl2 = doc.parsed.dialect === 'sl2';
-    const listed = moduleGroups(schemas)
-        .map((group) => {
-            if (!sl2 || !group.has('$cycle')) {
-                return group;
-            }
-            const next = new Set(group);
-            next.delete('$cycle');
-            return next;
-        })
-        .filter((group) => group.size > 0 && group.isSubsetOf(labels));
+    const listed = moduleGroups(schemas).filter((group) =>
+        group.isSubsetOf(labels),
+    );
     return (label) =>
         listed.some((group) => group.has(label)) &&
         !(label.startsWith('$') && isPatchName(doc, label, offset));

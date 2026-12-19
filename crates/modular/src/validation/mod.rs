@@ -375,6 +375,23 @@ pub(crate) fn validate_patch(
         }
     }
 
+    if let Some(ref slots) = patch.slots {
+        crate::patch_slots::validate_slots(slots, &module_by_id, &mut errors);
+    }
+
+    if let Some(ref mixer) = patch.mixer {
+        crate::patch_mixer::validate_mixer(mixer, &module_by_id, &mut errors);
+    }
+
+    if let Some(ref control_groups) = patch.control_groups {
+        crate::patch_slots::validate_control_groups(
+            control_groups,
+            patch.slots.as_deref(),
+            &module_by_id,
+            &mut errors,
+        );
+    }
+
     // === Result ===
     // Return Ok for a clean patch; otherwise return all collected errors.
     if errors.is_empty() {

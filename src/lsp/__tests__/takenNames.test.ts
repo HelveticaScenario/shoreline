@@ -54,7 +54,7 @@ describe('a track with the name of a global', () => {
 
     test.each<[patch: string, error: [unknown, string]]>([
         [
-            'console: $saw(1)\nconst o = { ...console, f: $saw(1) }\no.f.nope()',
+            'console: $saw(1)\nconst o = { ...console, f: $saw(1) }\nconst _c = o.f.nope()',
             [2339, 'nope'],
         ],
         [
@@ -62,7 +62,7 @@ describe('a track with the name of a global', () => {
             [2322, 'n'],
         ],
         [
-            'Array: $saw(1)\nconst a = [$saw(1), ...Array]\na[0].nope()',
+            'Array: $saw(1)\nconst a = [$saw(1), ...Array]\nconst _c = a[0].nope()',
             [2339, 'nope'],
         ],
     ])(
@@ -76,9 +76,11 @@ describe('a track with the name of a global', () => {
 
     test('that is refused hides no error about another track', async () => {
         expect(
-            (await errorsIn('console: $saw(1)\nkick: $saw(2)\nkick.nope')).map(
-                ([code, text]) => [code, text],
-            ),
+            (
+                await errorsIn(
+                    'console: $saw(1)\nkick: $saw(2)\nconst _c = kick.nope',
+                )
+            ).map(([code, text]) => [code, text]),
         ).toEqual([
             ['SL2001', 'console'],
             [2339, 'nope'],

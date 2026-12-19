@@ -12,7 +12,7 @@ const { diagnosticsFor, errorsIn, found } = server;
 describe('type errors', () => {
     test.each<[patch: string, error: Found]>([
         [
-            'const a: number = "x"\na',
+            'const a: number = "x"\nconst _b = a',
             [2322, 'a', "Type 'string' is not assignable to type 'number'."],
         ],
         [
@@ -45,7 +45,7 @@ describe('type errors', () => {
             [2322, 'x', "Type 'string' is not assignable to type 'number'."],
         ],
         [
-            'lead: $saw(seq).amp(1)\nbass: $saw(seq := 1)',
+            'const y = seq\nconst seq = 1\nlead: $saw(y)',
             [
                 2448,
                 'seq',
@@ -61,7 +61,7 @@ describe('type errors', () => {
             [2554, 'f', 'Expected 1 arguments, but got 0.'],
         ],
         [
-            '$sine(1).lpff(2)',
+            'kick: $sine(1).lpff(2)',
             [
                 2551,
                 'lpff',
@@ -82,21 +82,21 @@ describe('type errors', () => {
     test('untyped names raise no errors', async () => {
         expect(
             await errorsIn(`
+const voice = (s, { gain }, ...rest) => $saw(s).amp(gain)
+const self = () => self()
 const seqs = []
 for (let i = 0; i < 3; i++) seqs.push($('c e g'))
-function voice(s, { gain }, ...rest) { return $saw(s).amp(gain) }
 const table = {}
 table['x'] = 1
 let later
 later = voice('c3', { gain: 1 })
-const self = () => self()
 `),
         ).toEqual([]);
     });
 
     test('an empty array takes its type from what is put in it', async () => {
         expect(
-            await errorsIn('let seq\nseq = [1]\nconst bad: string = seq\nbad'),
+            await errorsIn('let seq; seq = [1]; const bad: string = seq'),
         ).toEqual([
             [
                 2322,
@@ -112,7 +112,7 @@ const self = () => self()
 
     test('code that never runs has a hint', async () => {
         const [, hint] = await diagnosticsFor(
-            'function f() { return 1; console.log(2) }',
+            'const f = () => { return 1; console.log(2) }',
         );
         expect(hint).toMatchObject({ code: 7027, severity: 4 });
     });

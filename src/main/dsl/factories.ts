@@ -7,7 +7,12 @@ import {
     CollectionWithRange,
 } from './GraphBuilder';
 import type { Channels } from '../../shared/dsl/channels';
-import type { PatchLocation, RunTableCall, SourceSpan } from '@shoreline/lang';
+import type {
+    PatchDialect,
+    PatchLocation,
+    RunTableCall,
+    SourceSpan,
+} from '@shoreline/lang';
 import {
     chooseOutput,
     elementSlot,
@@ -250,7 +255,7 @@ export class DSLContext {
         throw new Error(`${module}: .syx loading is not available`);
     };
 
-    constructor(schemas: ModuleSchema[], dialect: 'sl' | 'sl2' = 'sl') {
+    constructor(schemas: ModuleSchema[], dialect: PatchDialect = 'sl') {
         this.builder = new GraphBuilder(schemas, dialect);
 
         const factories = new Map(
@@ -403,13 +408,9 @@ export class DSLContext {
             }
             if (config) {
                 const { id: configId, ...restConfig } = config;
-                if (
-                    configId !== undefined &&
-                    this.builder.dialect === 'sl2' &&
-                    !this.builder.allowsInternalId
-                ) {
+                if (configId !== undefined && !this.builder.allowsInternalId) {
                     throw new Error(
-                        `${schema.name}: explicit \`id\` is not allowed in .sl2; module IDs are derived from their binding`,
+                        `${schema.name}: explicit \`id\` is not allowed; module IDs are derived from their binding`,
                     );
                 }
                 id = configId;

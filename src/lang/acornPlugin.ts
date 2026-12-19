@@ -3,14 +3,12 @@ import { tsPlugin } from '@sveltejs/acorn-typescript';
 import {
     isIdentifier,
     isInlineBindingExpression,
-    type BlockExpression,
     type Identifier,
     type InlineBindingExpression,
     type InvalidPatternQuote,
     type ShorelineNode,
 } from './ast';
 import { colonPlugin, isBindingColon, type ColonParser } from './colonPlugin';
-import type { PatchDialect } from './dialect';
 import { lenientPlugin } from './lenientPlugin';
 import { openNode, type BaseNode } from './nodeBase';
 import type {
@@ -21,444 +19,255 @@ import type {
 import { labelTargetMessage } from './trackLabels';
 import { typescriptPlugin } from './typescriptPlugin';
 
-function createShorelinePlugin(
-    dialect: PatchDialect,
-): (BaseParser: typeof Parser) => typeof Parser {
-    const sl2 = dialect === 'sl2';
+function shorelinePlugin(BaseParser: typeof Parser): typeof Parser {
+    const Base = BaseParser as unknown as ParserConstructor<ColonParser>;
 
-    return function shorelinePlugin(BaseParser: typeof Parser): typeof Parser {
-        const Base = BaseParser as unknown as ParserConstructor<ColonParser>;
+    class ShorelineAcornParser extends Base {
+        statementStart = -1;
 
-        class ShorelineAcornParser extends Base {
-            statementStart = -1;
-            inTopLevel = false;
-            private readonly forceBlockStarts = new Set<number>();
-            private readonly shorthandObjByPos = new Map<number, number>();
-            private retryBlockStart = -1;
-            private inBlockRetry = false;
-
-            nextToken(): void {
-                try {
-                    super.nextToken();
-                } catch (error) {
-                    if (error instanceof SyntaxError) {
-                        const thrown = error as AcornError;
-                        // A comment left open is found before its token starts.
-                        thrown.tokenStart ??=
-                            this.start < this.end ? thrown.pos : this.start;
-                    }
-                    throw error;
+        nextToken(): void {
+            try {
+                super.nextToken();
+            } catch (error) {
+                if (error instanceof SyntaxError) {
+                    const thrown = error as AcornError;
+                    // A comment left open is found before its token starts.
+                    thrown.tokenStart ??=
+                        this.start < this.end ? thrown.pos : this.start;
                 }
-            }
-
-            // Statements and labels
-
-            parseStatement(
-                context: string | null,
-                topLevel?: boolean,
-                exports?: Record<string, boolean>,
-            ): ShorelineNode {
-                if (sl2 && !this.inBlockRetry) {
-                    this.inBlockRetry = true;
-                    try {
-                        while (true) {
-                            this.retryBlockStart = -1;
-                            const attempt = this.tryParse(() =>
-                                this.parseStatementBody(
-                                    context,
-                                    topLevel,
-                                    exports,
-                                ),
-                            );
-                            if (attempt.node) {
-                                return attempt.node;
-                            }
-                            if (
-                                this.retryBlockStart >= 0 &&
-                                !this.forceBlockStarts.has(this.retryBlockStart)
-                            ) {
-                                this.forceBlockStarts.add(this.retryBlockStart);
-                                continue;
-                            }
-                            throw attempt.error;
-                        }
-                    } finally {
-                        this.inBlockRetry = false;
-                        this.retryBlockStart = -1;
-                    }
-                }
-                return this.parseStatementBody(context, topLevel, exports);
-            }
-
-            private parseStatementBody(
-                context: string | null,
-                topLevel?: boolean,
-                exports?: Record<string, boolean>,
-            ): ShorelineNode {
-                const previous = this.statementStart;
-                const previousTopLevel = this.inTopLevel;
-                // A name that starts a statement is a label up to its `:`, so
-                // `name: Type := value` cannot start one.
-                this.statementStart = context === 'label' ? -1 : this.start;
-                this.inTopLevel = Boolean(topLevel);
-                try {
-                    return this.apart(() =>
-                        this.atKeywordLabel()
-                            ? this.parseKeywordLabel(context)
-                            : // What a label may stand before is for the validator.
-                              super.parseStatement(
-                                  context === 'label' ? null : context,
-                                  topLevel,
-                                  exports,
-                              ),
-                    );
-                } finally {
-                    this.statementStart = previous;
-                    this.inTopLevel = previousTopLevel;
-                }
-            }
-
-            parseLabeledStatement(
-                node: BaseNode,
-                name: string,
-                label: Identifier,
-                context: string | null,
-            ): ShorelineNode {
-                // A track still to be written, above the next one.
-                if (
-                    !context &&
-                    this.startLoc.column === 0 &&
-                    this.atName() &&
-                    this.labelColonFollows()
-                ) {
-                    this.raise(label.start, labelTargetMessage(name));
-                }
-                // In `.sl2`, `{ ... }` immediately after a top-level track label
-                // is an expression (anonymous block or object literal), not a
-                // BlockStatement, so `bass: { const s = $saw('c2'); s }` and
-                // `bass: { ... }.track({ gain: 4 })` parse as track expressions.
-                if (
-                    sl2 &&
-                    this.inTopLevel &&
-                    !context &&
-                    this.type === tokTypes.braceL
-                ) {
-                    const exprStmt = this.startNode();
-                    const expression = this.apart(() => this.parseExpression());
-                    this.semicolon();
-                    const body = this.finishNode(
-                        Object.assign(exprStmt, { expression }),
-                        'ExpressionStatement',
-                    );
-                    return this.finishNode(
-                        Object.assign(node, { body, label }),
-                        'LabeledStatement',
-                    );
-                }
-                // An attempt is undone by array, and cannot undo labels that end
-                // inside it.
-                const { labels } = this;
-                this.labels = [...labels];
-                const labeled = super.parseLabeledStatement(
-                    node,
-                    name,
-                    label,
-                    context,
-                );
-                this.labels = labels;
-                return labeled;
-            }
-
-            checkExpressionErrors(
-                refDestructuringErrors?: unknown,
-                andThrow?: boolean,
-            ): boolean {
-                const errors = refDestructuringErrors as
-                    Record<string, number> | undefined;
-                if (sl2 && andThrow && errors && errors.shorthandAssign >= 0) {
-                    const objStart = this.shorthandObjByPos.get(
-                        errors.shorthandAssign,
-                    );
-                    if (
-                        objStart !== undefined &&
-                        !this.forceBlockStarts.has(objStart)
-                    ) {
-                        this.retryBlockStart = objStart;
-                    }
-                }
-                return super.checkExpressionErrors(
-                    refDestructuringErrors,
-                    andThrow,
-                );
-            }
-
-            /** Disambiguates `{ ... }` in expression position between ObjectExpression and BlockExpression in `.sl2`. */
-            parseObj(
-                isPattern: boolean,
-                refDestructuringErrors?: Record<string, number>,
-            ): ShorelineNode {
-                if (!sl2 || isPattern) {
-                    return super.parseObj(isPattern, refDestructuringErrors);
-                }
-                if (this.forceBlockStarts.has(this.start)) {
-                    return this.parseBlockExpression();
-                }
-                const savedErrors = refDestructuringErrors
-                    ? { ...refDestructuringErrors }
-                    : undefined;
-                const prevShorthand =
-                    refDestructuringErrors?.shorthandAssign ?? -1;
-                const attempt = this.attemptReading((abort) => {
-                    const localErrors = refDestructuringErrors
-                        ? { ...refDestructuringErrors }
-                        : {
-                              doubleProto: -1,
-                              parenthesizedAssign: -1,
-                              parenthesizedBind: -1,
-                              shorthandAssign: -1,
-                              trailingComma: -1,
-                          };
-                    const obj = super.parseObj(false, localErrors);
-                    const shorthand = localErrors.shorthandAssign ?? -1;
-                    if (shorthand >= 0 && shorthand !== prevShorthand) {
-                        if (!refDestructuringErrors) {
-                            abort();
-                        }
-                        if (!this.shorthandObjByPos.has(shorthand)) {
-                            this.shorthandObjByPos.set(shorthand, obj.start);
-                        }
-                    }
-                    if (refDestructuringErrors) {
-                        Object.assign(refDestructuringErrors, localErrors);
-                    }
-                    return obj;
-                });
-                if (attempt.node) {
-                    return attempt.node;
-                }
-                if (this.retryBlockStart >= 0) {
-                    // An inner `{ a = 1 }` failed `checkExpressionErrors`:
-                    // propagate to the statement retry loop instead of falling
-                    // back the enclosing object literal to a BlockExpression.
-                    throw attempt.error;
-                }
-                if (refDestructuringErrors && savedErrors) {
-                    Object.assign(refDestructuringErrors, savedErrors);
-                }
-                return this.parseBlockExpression();
-            }
-
-            /** Parses `{ stmt1; stmt2; lastExpr }` as a `BlockExpression`. */
-            private parseBlockExpression(): ShorelineNode {
-                const node = this.startNode();
-                this.expect(tokTypes.braceL);
-                const body: ShorelineNode[] = [];
-                while (this.type !== tokTypes.braceR) {
-                    if (this.type === tokTypes.braceL) {
-                        const stmt = this.startNode();
-                        const expression = this.apart(() =>
-                            this.parseExpression(),
-                        );
-                        this.semicolon();
-                        body.push(
-                            this.finishNode(
-                                Object.assign(stmt, { expression }),
-                                'ExpressionStatement',
-                            ),
-                        );
-                    } else {
-                        body.push(this.parseStatement(null));
-                    }
-                }
-                this.expect(tokTypes.braceR);
-                return this.finishNode<BlockExpression>(
-                    Object.assign(node, { body }),
-                    'BlockExpression',
-                );
-            }
-
-            /** Whether a name TypeScript gives a token of its own is a label here. */
-            private atKeywordLabel(): boolean {
-                return (
-                    this.type !== tokTypes.name &&
-                    this.value !== 'enum' &&
-                    this.atName() &&
-                    this.labelColonFollows()
-                );
-            }
-
-            private atName(): boolean {
-                return this.acornTypeScript.tokenIsIdentifier(this.type);
-            }
-
-            private labelColonFollows(): boolean {
-                const next = this.nextTokenStart();
-                return (
-                    this.input[next] === ':' &&
-                    !isBindingColon(this.input, next + 1)
-                );
-            }
-
-            private parseKeywordLabel(context: string | null): ShorelineNode {
-                const node = this.startNode();
-                const label = this.parseIdent();
-                this.expect(tokTypes.colon);
-                return this.parseLabeledStatement(
-                    node,
-                    label.name,
-                    label,
-                    context,
-                );
-            }
-
-            parseSubscript(
-                ...args: Parameters<ParserInternals['parseSubscript']>
-            ): ShorelineNode {
-                const [base, startPos, startLoc, , maybeAsyncArrow] = args;
-                if (
-                    isIdentifier(base) &&
-                    base.name === '$' &&
-                    this.type === tokTypes.string &&
-                    this.start === base.end
-                ) {
-                    const node = this.startNodeAt(startPos, startLoc);
-                    const rawString = this.input.slice(this.start, this.end);
-                    this.next();
-                    return this.finishNode<InvalidPatternQuote>(
-                        Object.assign(node, { rawString }),
-                        'InvalidPatternQuote',
-                    );
-                }
-                const read = (): ShorelineNode => super.parseSubscript(...args);
-                return maybeAsyncArrow && this.type === tokTypes.parenL
-                    ? this.readingArrow(true, read)
-                    : read();
-            }
-
-            // Inline bindings
-
-            parseExpression(
-                ...args: Parameters<ParserInternals['parseExpression']>
-            ): ShorelineNode {
-                const isCaseValue =
-                    this.start !== this.statementStart &&
-                    this.input.slice(this.lastTokStart, this.lastTokEnd) ===
-                        'case';
-                return this.withColon(isCaseValue, () =>
-                    super.parseExpression(...args),
-                );
-            }
-
-            parseParenItem(node: ShorelineNode): ShorelineNode {
-                if (
-                    this.type === tokTypes.colon &&
-                    isBindingColon(this.input, this.end)
-                ) {
-                    return node;
-                }
-                return super.parseParenItem(node);
-            }
-
-            parseMaybeAssignOrigin(
-                forInit?: boolean | string,
-                errors?: unknown,
-                afterLeft?: unknown,
-            ): ShorelineNode {
-                const { start, startLoc } = this;
-                const left = super.parseMaybeAssignOrigin(
-                    forInit,
-                    errors,
-                    afterLeft,
-                );
-                if (this.type !== tokTypes.colon) {
-                    return left;
-                }
-                const readBinding = (
-                    id: ShorelineNode,
-                    typeAnnotation: ShorelineNode | null,
-                ): ShorelineNode => {
-                    const node = this.startNodeAt(start, startLoc);
-                    const operatorStart = this.start;
-                    this.next();
-                    const operatorEnd = this.end;
-                    this.expect(tokTypes.eq);
-                    const right = this.parseMaybeAssign(forInit);
-                    return this.finishNode<InlineBindingExpression>(
-                        Object.assign(node, {
-                            id,
-                            typeAnnotation,
-                            operatorStart,
-                            operatorEnd,
-                            right,
-                        }),
-                        'InlineBindingExpression',
-                    );
-                };
-
-                if (isBindingColon(this.input, this.end)) {
-                    const hasType =
-                        left.type === 'TSTypeCastExpression' &&
-                        !openNode(left.expression).optional;
-                    return hasType
-                        ? readBinding(left.expression, left.typeAnnotation)
-                        : readBinding(left, null);
-                }
-                if (
-                    !isIdentifier(left) ||
-                    left.start !== start ||
-                    start === this.statementStart ||
-                    this.untypedNames.has(left.start) ||
-                    !this.bindingAhead() ||
-                    !this.mayReread
-                ) {
-                    return left;
-                }
-                const attempt = this.attemptReading((abort) => {
-                    const typeAnnotation = this.apart(() =>
-                        this.tsParseTypeAnnotation(),
-                    );
-                    if (
-                        this.type !== tokTypes.colon ||
-                        !isBindingColon(this.input, this.end)
-                    ) {
-                        abort();
-                    }
-                    const node = readBinding(left, typeAnnotation);
-                    if (this.awaitsColon && this.type !== tokTypes.colon) {
-                        abort();
-                    }
-                    return node;
-                });
-                if (attempt.node && this.awaitsColon) {
-                    this.typedNames.push(left.start);
-                }
-                return attempt.node ?? left;
-            }
-
-            toAssignable(
-                ...args: Parameters<ParserInternals['toAssignable']>
-            ): ShorelineNode {
-                const [node] = args;
-                if (isInlineBindingExpression(node)) {
-                    this.unexpected(node.operatorStart);
-                }
-                return super.toAssignable(...args);
-            }
-
-            tsTryParseIndexSignature(
-                node: BaseNode,
-            ): ShorelineNode | undefined {
-                const read = (): ShorelineNode | undefined =>
-                    super.tsTryParseIndexSignature(node);
-                // `[name := value]` starts like `[name: Type]`.
-                return this.type === tokTypes.bracketL && this.bindingAhead()
-                    ? (this.tryParse((abort) => read() ?? abort()).node ??
-                          undefined)
-                    : read();
+                throw error;
             }
         }
-        return ShorelineAcornParser as unknown as typeof Parser;
-    };
+
+        // Statements and labels
+
+        parseStatement(
+            context: string | null,
+            topLevel?: boolean,
+            exports?: Record<string, boolean>,
+        ): ShorelineNode {
+            const previous = this.statementStart;
+            // A name that starts a statement is a label up to its `:`, so
+            // `name: Type := value` cannot start one.
+            this.statementStart = context === 'label' ? -1 : this.start;
+            try {
+                return this.apart(() =>
+                    this.atKeywordLabel()
+                        ? this.parseKeywordLabel(context)
+                        : // What a label may stand before is for the validator.
+                          super.parseStatement(
+                              context === 'label' ? null : context,
+                              topLevel,
+                              exports,
+                          ),
+                );
+            } finally {
+                this.statementStart = previous;
+            }
+        }
+
+        parseLabeledStatement(
+            node: BaseNode,
+            name: string,
+            label: Identifier,
+            context: string | null,
+        ): ShorelineNode {
+            // A track still to be written, above the next one.
+            if (
+                !context &&
+                this.startLoc.column === 0 &&
+                this.atName() &&
+                this.labelColonFollows()
+            ) {
+                this.raise(label.start, labelTargetMessage(name));
+            }
+            // An attempt is undone by array, and cannot undo labels that end
+            // inside it.
+            const { labels } = this;
+            this.labels = [...labels];
+            const labeled = super.parseLabeledStatement(
+                node,
+                name,
+                label,
+                context,
+            );
+            this.labels = labels;
+            return labeled;
+        }
+
+        /** Whether a name TypeScript gives a token of its own is a label here. */
+        private atKeywordLabel(): boolean {
+            return (
+                this.type !== tokTypes.name &&
+                this.value !== 'enum' &&
+                this.atName() &&
+                this.labelColonFollows()
+            );
+        }
+
+        private atName(): boolean {
+            return this.acornTypeScript.tokenIsIdentifier(this.type);
+        }
+
+        private labelColonFollows(): boolean {
+            const next = this.nextTokenStart();
+            return (
+                this.input[next] === ':' &&
+                !isBindingColon(this.input, next + 1)
+            );
+        }
+
+        private parseKeywordLabel(context: string | null): ShorelineNode {
+            const node = this.startNode();
+            const label = this.parseIdent();
+            this.expect(tokTypes.colon);
+            return this.parseLabeledStatement(node, label.name, label, context);
+        }
+
+        parseSubscript(
+            ...args: Parameters<ParserInternals['parseSubscript']>
+        ): ShorelineNode {
+            const [base, startPos, startLoc, , maybeAsyncArrow] = args;
+            if (
+                isIdentifier(base) &&
+                base.name === '$' &&
+                this.type === tokTypes.string &&
+                this.start === base.end
+            ) {
+                const node = this.startNodeAt(startPos, startLoc);
+                const rawString = this.input.slice(this.start, this.end);
+                this.next();
+                return this.finishNode<InvalidPatternQuote>(
+                    Object.assign(node, { rawString }),
+                    'InvalidPatternQuote',
+                );
+            }
+            const read = (): ShorelineNode => super.parseSubscript(...args);
+            return maybeAsyncArrow && this.type === tokTypes.parenL
+                ? this.readingArrow(true, read)
+                : read();
+        }
+
+        // Inline bindings
+
+        parseExpression(
+            ...args: Parameters<ParserInternals['parseExpression']>
+        ): ShorelineNode {
+            const isCaseValue =
+                this.start !== this.statementStart &&
+                this.input.slice(this.lastTokStart, this.lastTokEnd) === 'case';
+            return this.withColon(isCaseValue, () =>
+                super.parseExpression(...args),
+            );
+        }
+
+        parseParenItem(node: ShorelineNode): ShorelineNode {
+            if (
+                this.type === tokTypes.colon &&
+                isBindingColon(this.input, this.end)
+            ) {
+                return node;
+            }
+            return super.parseParenItem(node);
+        }
+
+        parseMaybeAssignOrigin(
+            forInit?: boolean | string,
+            errors?: unknown,
+            afterLeft?: unknown,
+        ): ShorelineNode {
+            const { start, startLoc } = this;
+            const left = super.parseMaybeAssignOrigin(
+                forInit,
+                errors,
+                afterLeft,
+            );
+            if (this.type !== tokTypes.colon) {
+                return left;
+            }
+            const readBinding = (
+                id: ShorelineNode,
+                typeAnnotation: ShorelineNode | null,
+            ): ShorelineNode => {
+                const node = this.startNodeAt(start, startLoc);
+                const operatorStart = this.start;
+                this.next();
+                const operatorEnd = this.end;
+                this.expect(tokTypes.eq);
+                const right = this.parseMaybeAssign(forInit);
+                return this.finishNode<InlineBindingExpression>(
+                    Object.assign(node, {
+                        id,
+                        typeAnnotation,
+                        operatorStart,
+                        operatorEnd,
+                        right,
+                    }),
+                    'InlineBindingExpression',
+                );
+            };
+
+            if (isBindingColon(this.input, this.end)) {
+                const hasType =
+                    left.type === 'TSTypeCastExpression' &&
+                    !openNode(left.expression).optional;
+                return hasType
+                    ? readBinding(left.expression, left.typeAnnotation)
+                    : readBinding(left, null);
+            }
+            if (
+                !isIdentifier(left) ||
+                left.start !== start ||
+                start === this.statementStart ||
+                this.untypedNames.has(left.start) ||
+                !this.bindingAhead() ||
+                !this.mayReread
+            ) {
+                return left;
+            }
+            const attempt = this.attemptReading((abort) => {
+                const typeAnnotation = this.apart(() =>
+                    this.tsParseTypeAnnotation(),
+                );
+                if (
+                    this.type !== tokTypes.colon ||
+                    !isBindingColon(this.input, this.end)
+                ) {
+                    abort();
+                }
+                const node = readBinding(left, typeAnnotation);
+                if (this.awaitsColon && this.type !== tokTypes.colon) {
+                    abort();
+                }
+                return node;
+            });
+            if (attempt.node && this.awaitsColon) {
+                this.typedNames.push(left.start);
+            }
+            return attempt.node ?? left;
+        }
+
+        toAssignable(
+            ...args: Parameters<ParserInternals['toAssignable']>
+        ): ShorelineNode {
+            const [node] = args;
+            if (isInlineBindingExpression(node)) {
+                this.unexpected(node.operatorStart);
+            }
+            return super.toAssignable(...args);
+        }
+
+        tsTryParseIndexSignature(node: BaseNode): ShorelineNode | undefined {
+            const read = (): ShorelineNode | undefined =>
+                super.tsTryParseIndexSignature(node);
+            // `[name := value]` starts like `[name: Type]`.
+            return this.type === tokTypes.bracketL && this.bindingAhead()
+                ? (this.tryParse((abort) => read() ?? abort()).node ??
+                      undefined)
+                : read();
+        }
+    }
+    return ShorelineAcornParser as unknown as typeof Parser;
 }
 
 export const StrictShorelineParser = Parser.extend(
@@ -466,13 +275,5 @@ export const StrictShorelineParser = Parser.extend(
     typescriptPlugin,
     lenientPlugin,
     colonPlugin,
-    createShorelinePlugin('sl'),
-);
-
-export const StrictShorelineV2Parser = Parser.extend(
-    tsPlugin(),
-    typescriptPlugin,
-    lenientPlugin,
-    colonPlugin,
-    createShorelinePlugin('sl2'),
+    shorelinePlugin,
 );

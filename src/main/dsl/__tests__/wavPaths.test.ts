@@ -150,23 +150,25 @@ describe('WAV paths and $wavMeta', () => {
     test('$wavMeta returns every field of the file', () => {
         const result = runPatch(
             `const m = $wavMeta('/wavs/loop.wav')
-            if (JSON.stringify(m) !== ${JSON.stringify(
-                JSON.stringify({
-                    path: '/wavs/loop.wav',
-                    channels: 1,
-                    sampleRate: 44100,
-                    frameCount: 44100,
-                    duration: 1,
-                    bitDepth: 24,
-                    pitch: 0.75,
-                    playback: 'loop',
-                    bpm: 120,
-                    beats: 4,
-                    timeSignature: { num: 4, den: 4 },
-                    loops: [{ type: 'forward', start: 0, end: 0.5 }],
-                    cuePoints: [{ position: 0.5, label: 'Middle' }],
-                }),
-            )}) throw new Error('unexpected meta: ' + JSON.stringify(m))
+            const _ = (() => {
+                if (JSON.stringify(m) !== ${JSON.stringify(
+                    JSON.stringify({
+                        path: '/wavs/loop.wav',
+                        channels: 1,
+                        sampleRate: 44100,
+                        frameCount: 44100,
+                        duration: 1,
+                        bitDepth: 24,
+                        pitch: 0.75,
+                        playback: 'loop',
+                        bpm: 120,
+                        beats: 4,
+                        timeSignature: { num: 4, den: 4 },
+                        loops: [{ type: 'forward', start: 0, end: 0.5 }],
+                        cuePoints: [{ position: 0.5, label: 'Middle' }],
+                    }),
+                )}) throw new Error('unexpected meta: ' + JSON.stringify(m))
+            })()
             out: $sine(0)`,
             {
                 loadWav: (path: string) => ({

@@ -160,6 +160,9 @@ export function applyYDeltaToModel(
     withApplyingRemote: (fn: () => void) => void,
 ): void {
     setModelLfQuietly(model, eolLf, withApplyingRemote);
+    if (normalizeLf(model.getValue()) === expectedText) {
+        return;
+    }
     const ops = yDeltaToEditOps(delta);
     withApplyingRemote(() => {
         if (ops.length > 0) {

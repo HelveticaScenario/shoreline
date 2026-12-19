@@ -24,7 +24,7 @@ test('chain modules and .wet type on outputs, collections and named outputs', as
                 `out: $saw('c3').delay(0.25, { feedback: 2 }).wet(2)`,
                 `out: $saw($spread(0, 5, 3)).setLanes(2, { mode: 'average' })`,
                 `out: $saw('c3').addHz(2).mulHz(1.5)`,
-                `$v.osc(8).hsv().kaleid(5).wet(0.5).out()`,
+                `const v = $v.osc(8).hsv().kaleid(5).wet(0.5).out()`,
             ),
         ),
     ).toEqual([]);
@@ -42,17 +42,19 @@ test('a pattern types as the module that plays it', async () => {
                 `const seq = $('c3 e3 g3')`,
                 `out: $saw(seq).amp($perc(seq._trig)).lpf(seq.range(-1, 1, 'c4', 'c6'))`,
                 `out: seq.fast(2).glide(0.1).saw()`,
-                `seq[0].scope()`,
+                `const s0 = seq[0].scope()`,
                 `out: $('0 2 4').scale('c(maj)').trans.squeeze('0 7').add(1)`,
                 `out: $arrange([2, seq], [1, seq.slow(2)]).mul(2)`,
-                `out: $cycle(seq.struct('x ~ x x'))`,
+                `out: seq.struct('x ~ x x')`,
             ),
         ),
     ).toEqual([]);
     // A lane, a slice or the receiver `.scope()` returns is the sequencer's
     // signal, which has no pattern methods.
-    expect(await errorsIn(`$('c3').scope().fast(2)`)).toHaveLength(1);
-    expect(await errorsIn(`$('c3')[0].glide(0.1)`)).toHaveLength(1);
+    expect(await errorsIn(`const bad = $('c3').scope().fast(2)`)).toHaveLength(
+        1,
+    );
+    expect(await errorsIn(`const bad = $('c3')[0].glide(0.1)`)).toHaveLength(1);
 });
 
 test('a scale pattern keeps .trans through every pattern method', async () => {
@@ -68,7 +70,7 @@ test('a scale pattern keeps .trans through every pattern method', async () => {
             ),
         ),
     ).toEqual([]);
-    expect(await errorsIn(`$.s('0', 'c(maj)')`)).toHaveLength(1);
+    expect(await errorsIn(`const bad = $.s('0', 'c(maj)')`)).toHaveLength(1);
 });
 
 test('a plain pattern takes .trans and still plays', async () => {
@@ -106,27 +108,27 @@ test('a two-argument .range() needs a signal the engine gives a range', async ()
         await errorsIn(
             patch(
                 lfo,
-                `lfo.erratic(2).range(0, 1)`,
-                `lfo.erratic(2, { mode: 'clamp' }).range(0, 1)`,
-                `lfo.erratic(2, { mode: 'blend', sparse: true }).range(0, 1)`,
-                `$erratic(lfo, 2).range(0, 1)`,
-                `lfo.add(1).div(2).round().range(-5, 5)`,
-                `$clamp(lfo, { min: 0 }).range(0, 1)`,
-                `$signal(3, { min: 0, max: 10 }).range(0, 1)`,
+                `out: lfo.erratic(2).range(0, 1)`,
+                `out: lfo.erratic(2, { mode: 'clamp' }).range(0, 1)`,
+                `out: lfo.erratic(2, { mode: 'blend', sparse: true }).range(0, 1)`,
+                `out: $erratic(lfo, 2).range(0, 1)`,
+                `out: lfo.add(1).div(2).round().range(-5, 5)`,
+                `out: $clamp(lfo, { min: 0 }).range(0, 1)`,
+                `out: $signal(3, { min: 0, max: 10 }).range(0, 1)`,
             ),
         ),
     ).toEqual([]);
     for (const unranged of [
-        `lfo.erratic(2, { mode: 'shift' }).range(0, 1)`,
-        `un.erratic(2).range(0, 1)`,
-        `un.erratic(2, { mode: 'clamp' }).range(0, 1)`,
-        `$erratic(un, 2).range(0, 1)`,
-        `$erratic($c('c3'), 2).range(0, 1)`,
-        `$clamp(un, { min: 0 }).range(0, 1)`,
-        `$clamp(un).range(0, 1)`,
-        `$signal(3).range(0, 1)`,
-        `$r(un)`,
-        `lfo.div(lfo).range(0, 1)`,
+        `out: lfo.erratic(2, { mode: 'shift' }).range(0, 1)`,
+        `out: un.erratic(2).range(0, 1)`,
+        `out: un.erratic(2, { mode: 'clamp' }).range(0, 1)`,
+        `out: $erratic(un, 2).range(0, 1)`,
+        `out: $erratic($c('c3'), 2).range(0, 1)`,
+        `out: $clamp(un, { min: 0 }).range(0, 1)`,
+        `out: $clamp(un).range(0, 1)`,
+        `out: $signal(3).range(0, 1)`,
+        `out: $r(un)`,
+        `out: lfo.div(lfo).range(0, 1)`,
     ]) {
         expect(await errorsIn(patch(lfo, un, unranged)), unranged).toHaveLength(
             1,
@@ -135,8 +137,8 @@ test('a two-argument .range() needs a signal the engine gives a range', async ()
 });
 
 test('a call whose config holds a required param needs that config', async () => {
-    expect(await errorsIn(`$midiCC()`)).toHaveLength(1);
-    expect(await errorsIn(`$midiCC({ cc: 1 })`)).toEqual([]);
+    expect(await errorsIn(`const cc = $midiCC()`)).toHaveLength(1);
+    expect(await errorsIn(`const cc = $midiCC({ cc: 1 })`)).toEqual([]);
 });
 
 test('a kit types its lanes by symbol', async () => {
@@ -147,8 +149,7 @@ test('a kit types its lanes by symbol', async () => {
                 `out: $tr909.kick(drums.k.bd).amp(drums.k.bd._velocity)`,
                 `out: $perc(drums.k.sd._trig)`,
                 `out: $tr909.snare(drums.fast(2).struct('x x').k.sd)`,
-                `out: $tr909.kick($cycle(drums).k.bd)`,
-                `out: $tr909.kick(drums.cycle({ ribbon: [0, 2] }).k.ch)`,
+                `out: $tr909.kick(drums.ribbon(0, 2).k.ch)`,
                 `out: $tr909.kick($('bd').kit().k.ht)`,
                 `out: $tr909.kick($arrange([1, drums], [1, drums.slow(2)]).k.sd)`,
                 `out: $saw(drums[0]).mul(drums)`,
@@ -156,14 +157,14 @@ test('a kit types its lanes by symbol', async () => {
         ),
     ).toEqual([]);
     for (const line of [
-        `$('bd').kit(['bd']).k.sd`,
-        `$('bd').kit().k.tom`,
-        `$('c4').k`,
-        `$('bd').kit()[0].k`,
-        `$('bd').kit().scale('c(maj)')`,
-        `$('bd').kit().trans('1')`,
-        `$('bd').kit().glide(0.1)`,
-        `$('bd').kit().kit()`,
+        `const bad = $('bd').kit(['bd']).k.sd`,
+        `const bad = $('bd').kit().k.tom`,
+        `const bad = $('c4').k`,
+        `const bad = $('bd').kit()[0].k`,
+        `const bad = $('bd').kit().scale('c(maj)')`,
+        `const bad = $('bd').kit().trans('1')`,
+        `const bad = $('bd').kit().glide(0.1)`,
+        `const bad = $('bd').kit().kit()`,
     ]) {
         expect(await errorsIn(line), line).toHaveLength(1);
     }

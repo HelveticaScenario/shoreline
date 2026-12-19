@@ -160,12 +160,15 @@ export class ChannelReader {
 
     /**
      * Whether `type` is always mono: plain data (numbers, strings, booleans,
-     * `undefined`, and arrays of them) or a pattern, the mono `$cycle` that plays it.
+     * `undefined`, and arrays of them) or a pattern / kit output, the mono
+     * `$cycle` that plays it.
      */
     private isPlain(type: TypeFacts): boolean {
         return (
             type.plain ||
-            (type.name !== undefined && PATTERN_TYPES.includes(type.name)) ||
+            (type.name !== undefined &&
+                (PATTERN_TYPES.includes(type.name) ||
+                    type.name === 'KitOutputs')) ||
             (type.union ?? type.elements)?.every((t) => this.isPlain(t)) ===
                 true
         );
@@ -207,12 +210,6 @@ export class ChannelReader {
         }
         if (isIdentifier(value)) {
             return this.nameChannels(value);
-        }
-        if (value.type === 'BlockExpression') {
-            const last = value.body.at(-1);
-            return last?.type === 'ExpressionStatement'
-                ? this.channelsOf(last.expression)
-                : 'mono';
         }
         // Either side may be the value.
         if (value.type === 'ConditionalExpression') {
@@ -278,13 +275,6 @@ export class ChannelReader {
                 this.followed(value, (init) =>
                     this.isMonoOutput(init, port),
                 ) === true
-            );
-        }
-        if (value.type === 'BlockExpression') {
-            const last = value.body.at(-1);
-            return (
-                last?.type === 'ExpressionStatement' &&
-                this.isMonoOutput(last.expression, port)
             );
         }
         if (value.type !== 'CallExpression') {
@@ -442,6 +432,10 @@ export class ChannelReader {
                 name: '$cycle',
                 receiver,
             });
+        }
+        // `.kit()` yields a kit pattern played by mono `$cycle`.
+        if (name === 'kit' && this.isPlain(this.typeOf(receiver))) {
+            return 'mono';
         }
         const parts = [receiver, ...callArguments(call)];
         // `.range()` builds a `$remap`, which lifts with its bounds.

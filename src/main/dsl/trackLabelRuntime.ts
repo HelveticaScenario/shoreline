@@ -9,10 +9,11 @@ import vm from 'node:vm';
 import {
     SL_IN_FN,
     SL_MIXER_FN,
+    SL_SLOT_FN,
     SL_TRACK_FN,
-    SL_VOID_FN,
     unwrittenMixerMessage,
     type PatchPositions,
+    type PatchSlotKind,
     type TrackCallSpan,
 } from '@shoreline/lang';
 import { RECEIVER_SLOT } from '../../shared/dsl/outputResolutionRule';
@@ -26,12 +27,21 @@ import {
 } from './GraphBuilder';
 import { createTrackTap } from './trackTap';
 
-/** Defines `__sl_track` and the track names on the patch's global. */
+export type SlotRunnerHook = (
+    slotId: string,
+    kind: PatchSlotKind,
+    hardDeps: readonly string[],
+    fn: () => void,
+) => void;
+
+/** Defines `__sl_track`, `__sl_slot`, and the track names on the patch's global. */
 export function installTracks(
     sandbox: vm.Context,
     builder: GraphBuilder,
     tracks: readonly TrackCallSpan[],
     positions: PatchPositions,
+    slotRunner?: SlotRunnerHook,
+    extraTrackNames?: readonly string[],
 ): void {
     const builtins = new Set(
         vm.runInContext(
@@ -39,15 +49,20 @@ export function installTracks(
             sandbox,
         ) as string[],
     );
-    for (const {
-        label: { name },
-        labelStart,
-    } of tracks) {
-        if (name in sandbox || builtins.has(name)) {
-            throw new Error(
-                `track ${name} has the name of a DSL global, so it cannot be bound${lineSuffix(positions.at(labelStart))}`,
-            );
+    const installedNames = new Set<string>();
+    const defineTrackGetter = (name: string, labelStart?: number): void => {
+        if (installedNames.has(name)) {
+            return;
         }
+        if (name in sandbox || builtins.has(name)) {
+            if (labelStart !== undefined) {
+                throw new Error(
+                    `track ${name} has the name of a DSL global, so it cannot be bound${lineSuffix(positions.at(labelStart))}`,
+                );
+            }
+            return;
+        }
+        installedNames.add(name);
         Object.defineProperty(sandbox, name, {
             configurable: false,
             enumerable: false,
@@ -62,6 +77,15 @@ export function installTracks(
                 );
             },
         });
+    };
+    for (const {
+        label: { name },
+        labelStart,
+    } of tracks) {
+        defineTrackGetter(name, labelStart);
+    }
+    for (const name of extraTrackNames ?? []) {
+        defineTrackGetter(name);
     }
     // `__sl_mixer` takes the tracks whose value the patch reads as always a
     // bus or a group, and `__sl_track` every other.
@@ -103,15 +127,19 @@ export function installTracks(
             builder.withBinding(name, fn),
         writable: false,
     });
-    Object.defineProperty(sandbox, SL_VOID_FN, {
+    Object.defineProperty(sandbox, SL_SLOT_FN, {
         configurable: false,
         enumerable: false,
-        value: <T>(name: string, callStart: number, fn: () => T): void => {
-            const result = builder.withBinding(name, fn);
-            if (result !== undefined) {
-                throw new Error(
-                    `Top-level call to ${name} must return void in .sl2; assign it to a track or const${lineSuffix(positions.at(callStart))}`,
-                );
+        value: (
+            slotId: string,
+            kind: PatchSlotKind,
+            hardDeps: readonly string[],
+            fn: () => void,
+        ): void => {
+            if (slotRunner) {
+                slotRunner(slotId, kind, hardDeps, fn);
+            } else {
+                fn();
             }
         },
         writable: false,

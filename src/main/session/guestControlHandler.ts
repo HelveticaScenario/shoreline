@@ -1,7 +1,11 @@
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type {
+    AssetManifestEntry,
+    SessionAssetSyncState,
     SessionClockState,
+    SessionControlLocks,
     SessionPeer,
+    SessionSlotClaims,
     SessionStatus,
 } from '../../shared/sessionTypes';
 import { sanitizeCursor } from './clockSync';
@@ -26,7 +30,13 @@ export interface GuestMessageContext {
     selfId: string;
     hostName: string | null;
     peers: SessionPeer[];
+    claims: SessionSlotClaims;
+    controlLocks: SessionControlLocks;
+    assetSync: SessionAssetSyncState | null;
     fileTree: FileTreeEntry[];
+    openEditors: string[];
+    openEditorsRev: number;
+    hostActiveEditor: string | null;
     clock: SessionClockState;
     manifestReady: boolean;
     disposed: boolean;
@@ -38,6 +48,13 @@ export interface GuestMessageContext {
     readonly transport: GuestTransport;
     emitState: (treeChanged?: boolean) => void;
     startClockSync: () => void;
+    onPrepareAssets: (
+        syncId: string,
+        bufferPath: string,
+        assets: readonly AssetManifestEntry[],
+        source?: string,
+    ) => void;
+    onCancelPrepareAssets: (syncId: string) => void;
     onDisconnect: (reason: string) => void;
 }
 
@@ -87,7 +104,12 @@ export function handleGuestHostMessage(
             ctx.selfId = msg.assignedPeerId;
             ctx.hostName = msg.hostName;
             ctx.peers = msg.peers;
+            ctx.claims = msg.claims ?? {};
+            ctx.controlLocks = msg.controlLocks ?? {};
             ctx.fileTree = msg.fileTree;
+            ctx.openEditors = msg.openEditors ? [...msg.openEditors] : [];
+            ctx.openEditorsRev = msg.openEditorsRev ?? 0;
+            ctx.hostActiveEditor = msg.activeEditor ?? null;
             ctx.clock = msg.clock;
             ctx.manifestReady = msg.manifestReady ?? true;
             ctx.assetCache.updateManifest(msg.manifest);
@@ -119,6 +141,29 @@ export function handleGuestHostMessage(
             if (hostPeer) {
                 ctx.hostName = hostPeer.name;
             }
+            ctx.emitState();
+            break;
+        }
+        case 'claims':
+            ctx.claims = msg.claims;
+            ctx.emitState();
+            break;
+        case 'controlLocks':
+            ctx.controlLocks = msg.controlLocks;
+            ctx.emitState();
+            break;
+        case 'openEditors': {
+            const incomingRev = msg.openEditorsRev;
+            if (
+                incomingRev !== undefined &&
+                incomingRev <= ctx.openEditorsRev
+            ) {
+                break;
+            }
+            if (incomingRev !== undefined) {
+                ctx.openEditorsRev = incomingRev;
+            }
+            ctx.openEditors = [...msg.openEditors];
             ctx.emitState();
             break;
         }
@@ -196,6 +241,21 @@ export function handleGuestHostMessage(
             break;
         case 'assetEnd':
             ctx.transport.handleAssetEnd(msg.reqId, msg.ok, msg.error);
+            break;
+        case 'prepareAssets':
+            ctx.onPrepareAssets(
+                msg.syncId,
+                msg.bufferPath,
+                msg.assets,
+                msg.source,
+            );
+            break;
+        case 'cancelPrepareAssets':
+            ctx.onCancelPrepareAssets(msg.syncId);
+            break;
+        case 'assetSync':
+            ctx.assetSync = msg.state;
+            ctx.emitState();
             break;
         case 'hostLeaving':
             if (!ctx.disposed) {

@@ -335,6 +335,7 @@ impl Synthesizer {
         // when it arrives.
         drop(returning_engine);
         let bpm = self.state.transport_meter.read_bpm();
+        self.clear_staged_patch();
         let previous_state = std::mem::replace(&mut self.state, state);
         // The fresh AudioState starts with a zero profiling refcount, so reset
         // the process-global profiling flag to match. Otherwise switching audio

@@ -52,8 +52,9 @@ export interface Sl2GlobalCall {
 
 /**
  * Matches a top-level call to a global function or global object method
- * (e.g. `$setTempo(120)`, `$setMainGain(5)`, `console.log(...)`).
- * TypeScript and runtime `__sl_void` verify that the call returns `void`.
+ * (e.g. `$setTempo(120)`, `$setMainGain(5)`, `console.log(...)`, `$saw('c').scope()`).
+ * Runtime lowering wraps it in `__sl_in(calleeName, ...)` so any nested modules
+ * created inside the call receive deterministic binding-scoped IDs.
  */
 export function sl2GlobalCall(
     node: ShorelineNode,
@@ -76,7 +77,11 @@ export function sl2GlobalCall(
         parts.unshift(cur.property.name);
         cur = unwrapAssertions(cur.object);
     }
-    if (!isIdentifier(cur) || scopes.resolve(cur) !== null) {
+    if (
+        !isIdentifier(cur) ||
+        scopes.resolve(cur) !== null ||
+        (!cur.name.startsWith('$') && cur.name !== 'console')
+    ) {
         return null;
     }
     parts.unshift(cur.name);

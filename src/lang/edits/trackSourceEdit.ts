@@ -137,13 +137,6 @@ function unscoped(expression: ShorelineNode): Omit<TrackCall, 'parsed'> {
             scoped = true;
             continue;
         }
-        if (node.type === 'BlockExpression') {
-            const last = node.body.at(-1);
-            if (last?.type === 'ExpressionStatement') {
-                node = unwrapAssertions(last.expression);
-                continue;
-            }
-        }
         return { node, scoped };
     }
 }
@@ -158,7 +151,6 @@ export function trackCallOf(
 
 const CHAINABLE_TYPES = new Set([
     'ArrayExpression',
-    'BlockExpression',
     'CallExpression',
     'ChainExpression',
     'Identifier',

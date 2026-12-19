@@ -103,8 +103,8 @@ c: $sine('g4')
         expect(ids(`_lead: $sine('c4')`)).toEqual(ids(`lead: $sine('c4')`));
     });
 
-    test('an unlabelled expression is not heard', () => {
-        const { patch } = runPatch(`$sine('c4')`);
+    test('a const binding is not heard', () => {
+        const { patch } = runPatch(`const x = $sine('c4')`);
         expect(meters(patch)).toEqual([]);
     });
 
@@ -121,9 +121,9 @@ c: $sine('g4')
     });
 
     test.each([
-        `$sine('c4').track({ gain: 3 })`,
+        `const _ = $sine('c4').track({ gain: 3 })`,
         `const lead = $sine('c4').track()\nlead: lead`,
-        `function mk() { return $sine('c4').track() }\nlead: mk()`,
+        `const mk = () => $sine('c4').track()\nlead: mk()`,
         `lead: true ? $sine('c4').track() : $sine('c5').track()`,
     ])(".track goes only on a track's whole value: %j", (source) => {
         expect(() => runPatch(source)).toThrow(/only on a track's whole value/);
@@ -171,7 +171,8 @@ describe('track label errors', () => {
         ['a-b: 1', /Unexpected token `:`/],
         ['x$63: 1', /channel must be 0-62/],
         ['function f() { inner: 1 }', /top level/],
-        ['a: { }', /goes before a signal/],
+        ['a: { }', /a track label goes before/],
+        ['a: undefined', /track a must be/],
         ['a: 1, 2', /one expression/],
         ['a: 1\na$2: 2', /already a track named a/],
         ['const a = 1\na: 2', /already declared/],
@@ -180,8 +181,6 @@ describe('track label errors', () => {
         ['_S_S_x: 1', /cannot start with s_/],
         ['arguments: 1', /cannot name a track/],
         ['let: 1', /cannot name a track/],
-        ['if (1) { var a = 1 }\na: 2', /already declared/],
-        ['for (var a of [1]) {}\na: 2', /already declared/],
         ['$sine: 1', /not a track label/],
         ['console: 1', /DSL global/],
     ])('%s', (source, message) => {
@@ -191,7 +190,7 @@ describe('track label errors', () => {
     test('a loop variable does not take a track name', () => {
         expect(() =>
             runPatch(
-                `for (let i = 0; i < 2; i++) { $sine('c3') }\ni: $saw('c3')`,
+                `const _ = (() => { for (let i = 0; i < 2; i++) { $sine('c3') } })()\ni: $saw('c3')`,
             ),
         ).not.toThrow();
     });
@@ -268,7 +267,9 @@ kick: $sine('c1')
     });
 
     test('a name cannot be assigned', () => {
-        expect(() => runPatch(`kick: $sine('c1')\nkick = 1`)).toThrow(
+        expect(() =>
+            runPatch(`kick: $sine('c1')\nconst _ = (kick = 1)`),
+        ).toThrow(
             'track kick is bound by its label and cannot be assigned (line 2)',
         );
     });

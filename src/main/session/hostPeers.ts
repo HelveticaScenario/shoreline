@@ -4,8 +4,10 @@ import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type {
     PendingJoinRequest,
     SessionClockState,
+    SessionControlLocks,
     SessionPeer,
     SessionPlaybackCommand,
+    SessionSlotClaims,
 } from '../../shared/sessionTypes';
 import { sanitizeDisplayName } from './clockSync';
 import type { HostAssetStore } from './hostAssetStore';
@@ -42,9 +44,14 @@ export interface ConnectedGuest {
 export interface HostPeerCallbacks {
     isDisposed: () => boolean;
     getWelcomeState: () => {
+        activeEditor: string | null;
+        claims: SessionSlotClaims;
         clock: SessionClockState;
+        controlLocks: SessionControlLocks;
         fileTree: FileTreeEntry[];
         lastPlayback: SessionPlaybackCommand | null;
+        openEditors: string[];
+        openEditorsRev: number;
     };
     onGuestAdmitted: (peerId: string, guest: ConnectedGuest) => void;
     onGuestControl: (peerId: string, msg: ControlMessage) => void;
@@ -198,15 +205,20 @@ export class HostPeerRegistry {
         this.peers = [...this.peers, peer];
         const welcome = this.callbacks.getWelcomeState();
         entry.channels.sendControl({
+            activeEditor: welcome.activeEditor,
             assignedColor: color,
             assignedPeerId: peer.id,
+            claims: welcome.claims,
             clock: welcome.clock,
+            controlLocks: welcome.controlLocks,
             fileTree: welcome.fileTree,
             hostId: this.selfId,
             hostName: this.selfName,
             lastPlayback: welcome.lastPlayback,
             manifest: this.assetStore.getManifest(),
             manifestReady: this.assetStore.isReady(),
+            openEditors: welcome.openEditors,
+            openEditorsRev: welcome.openEditorsRev,
             peers: this.peers,
             t0: entry.helloT0,
             t1: Date.now(),
@@ -237,6 +249,9 @@ export class HostPeerRegistry {
                     pendingJoinId === null &&
                     !socket.destroyed
                 ) {
+                    console.warn(
+                        '[session] host hello timeout; closing unauthenticated peer',
+                    );
                     socket.destroy();
                 }
             },
@@ -332,7 +347,11 @@ export class HostPeerRegistry {
                     });
                 },
             });
-        } catch {
+        } catch (err) {
+            console.warn(
+                '[session] host failed to attach session channels:',
+                err,
+            );
             clearHelloTimer();
             this.pendingSockets.delete(socket);
             socket.destroy();

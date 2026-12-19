@@ -194,7 +194,9 @@ describe('a broken statement leaves the ones around it whole', () => {
     });
 
     test('names resolve across a broken statement', () => {
-        const { program } = parse('seq := $`c`\nkick: $sine(\nbass: $saw(seq)');
+        const { program } = parse(
+            'const seq = $`c`\nkick: $sine(\nbass: $saw(seq)',
+        );
         const scopes = buildScopes(program);
         const resolved: (string | undefined)[] = [];
         walkAst(program.body.at(-1)!, (node) => {
@@ -202,7 +204,7 @@ describe('a broken statement leaves the ones around it whole', () => {
                 resolved.push(scopes.resolve(node)?.kind);
             }
         });
-        expect(resolved).toEqual(['inline']);
+        expect(resolved).toEqual(['const']);
     });
 });
 
@@ -408,7 +410,7 @@ test.each([
     'f(([a := 1]) => 2)',
     'f(async (a := 1) => 2)',
     'function f(a := 1) {}',
-    '({ a := 1 })',
+    'const { a := 1 } = x',
     'class A { x := 1 }',
     'for (a := 1 of b) {}',
     '(a := 1) = 2',

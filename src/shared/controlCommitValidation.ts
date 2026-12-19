@@ -17,12 +17,12 @@ import {
     type ShorelineDiagnostic,
     type SourceEdit,
 } from '@shoreline/lang';
-import { resolvePrettierOptions } from '../../shared/dsl/prettierOptions';
+import { resolvePrettierOptions } from './dsl/prettierOptions';
 import type {
     ControlCommitResult,
     SemanticControlIntent,
     SerializedFieldValue,
-} from '../../shared/sessionTypes';
+} from './sessionTypes';
 
 export const DEFAULT_STYLE: CodeStyle = codeStyleFromPrettier(
     resolvePrettierOptions(),

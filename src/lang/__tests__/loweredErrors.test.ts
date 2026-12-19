@@ -5,6 +5,7 @@ import { run } from './loweringRunner';
 
 describe('an error in a lowered patch is at its place in the patch', () => {
     const helpers = {
+        __sl_in: (_name: string, fn: () => unknown) => fn(),
         boom: () => {
             throw new Error('kaboom');
         },
@@ -45,7 +46,11 @@ describe('an error in a lowered patch is at its place in the patch', () => {
             'kick: id(true ? (a := 1) : 0, boom(1))',
             'boom(1))',
         ],
-        ['a line after a name', 'kick: id(a := 1)\nlead: boom(a)', 'boom(a)'],
+        [
+            'a line after a name',
+            '{\n    id(a := 1)\n    boom(a)\n}',
+            'boom(a)\n}',
+        ],
         [
             'an undefined name in a call over lines',
             'kick: id(\n    1,\n    missing,\n)',
@@ -76,14 +81,10 @@ describe('an error in a lowered patch is at its place in the patch', () => {
             'kick: id(o)\n    .first(a := 1)\n    .boom(a)\n    .last()',
             'boom(a)\n    .last()',
         ],
-        [
-            'a line after an enum',
-            'enum E { A, B }\nkick: boom(E.A)',
-            'boom(E.A)',
-        ],
+        ['a line after an enum', 'enum E { A, B }\nboom(E.A)', 'boom(E.A)'],
         [
             'a line after a namespace',
-            'namespace N {\n    export const x = 1\n}\nkick: boom(N.x)',
+            'namespace N {\n    export const x = 1\n}\nboom(N.x)',
             'boom(N.x)',
         ],
         [

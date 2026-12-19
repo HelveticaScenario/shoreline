@@ -4,6 +4,7 @@ import {
     SpanMapFeature,
     type CallExpression,
     type Node as RemoteNode,
+    type SourceFile,
 } from 'typescript-7/ast';
 import {
     isCallExpression,
@@ -32,9 +33,14 @@ import { LibIndex, type LibCallable } from './libIndex';
 import { moduleCall } from './moduleCall';
 import type { ResolvedCall } from './resolvedCall';
 
+interface CachedIndex {
+    index: LibIndex;
+    text: string;
+}
+
 /** What one set of declarations has told the server so far. */
 interface LibCache {
-    indices: Map<string, LibIndex>;
+    indices: Map<string, CachedIndex>;
     /** By the declaration's file and place in it. */
     callables: Map<string, LibCallable | null>;
 }
@@ -44,6 +50,38 @@ const cacheOf = oncePer((_schemas: readonly ModuleSchema[]): LibCache => ({
     indices: new Map(),
 }));
 
+/**
+ * Return the `LibIndex` for `file`, rebuilding if its text changed (e.g. when
+ * `tsc --lsp` finishes reloading `shoreline.d.ts` after startup). Never caches
+ * an empty placeholder file (`export {};\n`), which would otherwise poison
+ * control quick fixes for the lifetime of the server.
+ */
+function indexForFile(
+    cache: LibCache,
+    file: SourceFile,
+    aliasKey?: string,
+): LibIndex {
+    const existing = cache.indices.get(file.fileName);
+    if (existing && existing.text === file.text) {
+        if (aliasKey && cache.indices.get(aliasKey) !== existing) {
+            cache.indices.set(aliasKey, existing);
+        }
+        return existing.index;
+    }
+    const index = new LibIndex(file);
+    if (!index.isEmpty) {
+        if (existing) {
+            cache.callables.clear();
+        }
+        const entry: CachedIndex = { index, text: file.text };
+        cache.indices.set(file.fileName, entry);
+        if (aliasKey) {
+            cache.indices.set(aliasKey, entry);
+        }
+    }
+    return index;
+}
+
 async function indexOf(
     cache: LibCache,
     program: Program,
@@ -51,16 +89,13 @@ async function indexOf(
 ): Promise<LibIndex | null> {
     const known = cache.indices.get(libPath);
     if (known) {
-        return known;
+        return known.index;
     }
     const file = await program.getSourceFile(libPath);
     if (!file) {
         return null;
     }
-    const index = new LibIndex(file);
-    cache.indices.set(libPath, index);
-    cache.indices.set(file.fileName, index);
-    return index;
+    return indexForFile(cache, file, libPath);
 }
 
 /** The calls in `root`, by where their argument lists start. */
@@ -175,13 +210,11 @@ export async function resolveCalls(
         if (!node || !file) {
             return null;
         }
-        let index = cache.indices.get(file.fileName);
-        if (!index) {
-            index = new LibIndex(file);
-            cache.indices.set(file.fileName, index);
-        }
+        const index = indexForFile(cache, file, libPath);
         const callable = index.at(node.pos);
-        cache.callables.set(key, callable);
+        if (!index.isEmpty) {
+            cache.callables.set(key, callable);
+        }
         return callable;
     };
 

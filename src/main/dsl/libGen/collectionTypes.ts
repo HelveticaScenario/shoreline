@@ -51,9 +51,9 @@ interface BaseCollection extends ModuleChain {}`,
    * \`size\` lanes long except the last, which holds the remainder.
    *
    * \`\`\`js
-   * const [low, high] = $saw(['c3', 'e3', 'g3', 'b3']).chunk(2)
-   * sound: low.track({ pan: -5 })
-   * sound2: high.track({ pan: 5 })
+   * const chunks = $saw(['c3', 'e3', 'g3', 'b3']).chunk(2)
+   * sound: chunks[0].track({ pan: -5 })
+   * sound2: chunks[1].track({ pan: 5 })
    * \`\`\`
    * @param size Lanes per chunk (a positive integer)
    */
@@ -129,7 +129,7 @@ ${renderOptionsJsDocList(TRACK_OPTIONS)}
    * @param inMin Input minimum as {@link Poly<Signal>}
    * @param inMax Input maximum as {@link Poly<Signal>}
    * @returns A {@link CollectionWithRange} carrying the remapped signal
-   * @example $sine('c4').range(0, 1, -5, 5)
+   * @example const mod = $sine('c4').range(0, 1, -5, 5)
    * @see {@link CollectionWithRange.range} - for automatic input range
    */
   range(outMin: Poly<Signal>, outMax: Poly<Signal>, inMin: Poly<Signal>, inMax: Poly<Signal>): CollectionWithRange;
@@ -145,7 +145,7 @@ ${renderOptionsJsDocList(TRACK_OPTIONS)}
    *
    * @example
    * // Inline transform
-   * $sine('a').pipe(s => s.amp(0.5).add(1))
+   * tone: $sine('a').pipe(s => s.amp(0.5).add(1))
    *
    * @example
    * // Reusable helper
@@ -222,9 +222,9 @@ ${renderOptionsJsDocList(TRACK_OPTIONS)}
  * @example
  * const voices = $c($sine('c3'), $sine('e3'), $sine('g3'))
  * keys: voices.amp(0.5)          // Apply amplitude to all
- * for (const v of voices) v.scope()    // Iterate
+ * for (const v of voices) v.scope() // Iterate
  * const arr = [...voices]              // Spread to array
- * voices[0]                            // Index access
+ * const first = voices[0]              // Index access
  *
  * @see {@link CollectionWithRange} - for signals with a known range
  * @see {@link $c} - helper to create Collection
@@ -252,8 +252,8 @@ class RangedCollection extends BaseCollection {
    * @param inMin Input value that maps to \`outMin\` (default: the start of the signal's range)
    * @param inMax Input value that maps to \`outMax\` (default: the end of the signal's range)
    * @returns A {@link CollectionWithRange} carrying the remapped signal
-   * @example $sine("1hz").range("C3", "C5")
-   * @example $sine("1hz").range(0, 5).range(5, 0)  // flipped
+   * @example const sweep = $sine("1hz").range("C3", "C5")
+   * @example const flipped = $sine("1hz").range(0, 5).range(5, 0)  // flipped
    */
   override range(outMin: Poly<Signal>, outMax: Poly<Signal>, inMin?: Poly<Signal>, inMax?: Poly<Signal>): CollectionWithRange;
 }`,
@@ -270,8 +270,8 @@ class RangedCollection extends BaseCollection {
  * 
  * @example
  * const lfo = $sine('2hz')             // Outputs -5 to +5
- * lfo.range(200, 2000)                 // Remap to 200-2000
- * $adsr($clock._beatTrigger, { attack: 0.1 }).range(0, 1)
+ * const cutoff = lfo.range(200, 2000)  // Remap to 200-2000
+ * const env = $adsr($clock._beatTrigger, { attack: 0.1 }).range(0, 1)
  * tone: $r($sine('1hz'), $sine('2hz')).range(0, 5)  // Each maps from its own range
  *
  * @see {@link Collection} - for signals without a known range

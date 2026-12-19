@@ -280,7 +280,7 @@ describe('.sl2 automatic binding cGroups', () => {
             `kick: $tr808.kick(map._bd, { decay: $slider('decay', 3, 0, 5) }).amp($toggleBtn('on', true))`,
             `snare: $tr808.snare($btn('hit'))`,
         ].join('\n');
-        const { buttons, groups, sliders } = extractControls(source, 'sl2');
+        const { buttons, groups, sliders } = extractControls(source, 'sl');
         expect(
             groups.map((g) => [g.group, g.label, g.collapsed, g.collapsible]),
         ).toEqual([
@@ -308,7 +308,7 @@ describe('.sl2 automatic binding cGroups', () => {
             `drums: $group()`,
             `unusedGroup: $group()`,
         ].join('\n');
-        const { groups, sliders } = extractControls(source, 'sl2');
+        const { groups, sliders } = extractControls(source, 'sl');
         expect(groups.map((g) => [g.group, g.label])).toEqual([
             [['drums'], 'kick'],
             [['drums', 'perc'], 'conga'],
@@ -327,7 +327,7 @@ describe('.sl2 automatic binding cGroups', () => {
             `b$a: $group()`,
             `orphan$missing: $saw('c2').lpf($slider('cut', 2, 0, 5))`,
         ].join('\n');
-        const { groups, sliders } = extractControls(source, 'sl2');
+        const { groups, sliders } = extractControls(source, 'sl');
         expect(sliders.map((s) => [s.group, s.label])).toEqual([
             [['a'], 'decay'],
             [['orphan'], 'cut'],
@@ -344,7 +344,7 @@ describe('.sl2 automatic binding cGroups', () => {
             `drums: $group()`,
             `kick$drums: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5, fx) })`,
         ].join('\n');
-        const { groups, sliders } = extractControls(source, 'sl2');
+        const { groups, sliders } = extractControls(source, 'sl');
         expect(groups.map((g) => [g.group, g.label, g.collapsed])).toEqual([
             [[], 'fx', true],
         ]);
@@ -371,7 +371,7 @@ describe('.sl2 automatic binding cGroups', () => {
             `bass: $saw('c2').lpf($slider('cut', 2, 0, 5)) // @collapsed`,
             `lead: $sine('c4').amp($slider('lvl', 1, 0, 5))`,
         ].join('\n');
-        const { groups } = extractControls(source, 'sl2');
+        const { groups } = extractControls(source, 'sl');
         expect(groups.map((g) => [g.group, g.label, g.collapsed])).toEqual([
             [[], 'map', true],
             [[], 'drums', true],
@@ -386,7 +386,7 @@ describe('.sl2 automatic binding cGroups', () => {
             `// Main kick`,
             `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
         ].join('\n');
-        const [kick] = extractControls(source, 'sl2').groups;
+        const [kick] = extractControls(source, 'sl').groups;
         expect(kick.collapsed).toBe(false);
 
         const collapseEdit = groupCollapseEdit(
@@ -394,7 +394,7 @@ describe('.sl2 automatic binding cGroups', () => {
             kick.callStart,
             true,
             STYLE,
-            'sl2',
+            'sl',
         );
         const collapsed = applyEdit(source, collapseEdit!);
         expect(collapsed).toBe(
@@ -405,7 +405,7 @@ describe('.sl2 automatic binding cGroups', () => {
             ].join('\n'),
         );
 
-        const [collapsedKick] = extractControls(collapsed, 'sl2').groups;
+        const [collapsedKick] = extractControls(collapsed, 'sl').groups;
         expect(collapsedKick.collapsed).toBe(true);
         // No-op when already collapsed
         expect(
@@ -414,7 +414,7 @@ describe('.sl2 automatic binding cGroups', () => {
                 collapsedKick.callStart,
                 true,
                 STYLE,
-                'sl2',
+                'sl',
             ),
         ).toBeNull();
 
@@ -423,7 +423,7 @@ describe('.sl2 automatic binding cGroups', () => {
             collapsedKick.callStart,
             false,
             STYLE,
-            'sl2',
+            'sl',
         );
         expect(applyEdit(collapsed, expandEdit!)).toBe(source);
     });
@@ -440,11 +440,11 @@ describe('.sl2 automatic binding cGroups', () => {
             `kick$drums: $tr808.kick(map._bd, { decay: $slider('decay', 3, 0, 5) })`,
         ].join('\n');
         const formatted = await prettier.format(source, {
-            dialect: 'sl2',
+            dialect: 'sl',
             parser: SHORELINE_PARSER,
             plugins: SHORELINE_PRETTIER_PLUGINS,
         });
-        const { groups } = extractControls(formatted, 'sl2');
+        const { groups } = extractControls(formatted, 'sl');
         expect(groups.map((g) => [g.group, g.label, g.collapsed])).toEqual([
             [[], 'map', true],
             [[], 'drums', true],
@@ -452,30 +452,34 @@ describe('.sl2 automatic binding cGroups', () => {
         ]);
     });
 
-    test('does not create automatic binding cGroups in .sl', () => {
+    test('creates automatic binding cGroups by default in .sl', () => {
         const { groups, sliders } = extractControls(
             `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
         );
-        expect(groups).toEqual([]);
-        expect(sliders.map((s) => [s.group, s.label])).toEqual([[[], 'decay']]);
+        expect(groups.map((g) => [g.group, g.label, g.auto])).toEqual([
+            [[], 'kick', true],
+        ]);
+        expect(sliders.map((s) => [s.group, s.label])).toEqual([
+            [['kick'], 'decay'],
+        ]);
     });
 
     test('does not emit empty ghost auto cGroup for brand-new incomplete control, while retaining group for previously valid edit', () => {
         const brandNew = resolveControls(
             extractControls(
                 `kick: $tr808.kick($\`x\`, { decay: $slider(`,
-                'sl2',
+                'sl',
             ),
         );
         expect(brandNew.sliders).toEqual([]);
         expect(brandNew.groups).toEqual([]);
 
         const validSource = `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`;
-        const prev = resolveControls(extractControls(validSource, 'sl2'));
+        const prev = resolveControls(extractControls(validSource, 'sl'));
         const editing = resolveControls(
             extractControls(
                 `kick: $tr808.kick($\`x\`, { decay: $slider('decay', , 0, 5) })`,
-                'sl2',
+                'sl',
             ),
             prev,
         );
@@ -491,27 +495,27 @@ describe('.sl2 automatic binding cGroups', () => {
             `// @collapsed`,
             `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
         ].join('\n');
-        const [dupKick] = extractControls(dupSource, 'sl2').groups;
+        const [dupKick] = extractControls(dupSource, 'sl').groups;
         expect(dupKick.collapsed).toBe(true);
         const expandDup = groupCollapseEdit(
             dupSource,
             dupKick.callStart,
             false,
             STYLE,
-            'sl2',
+            'sl',
         );
         expect(applyEdit(dupSource, expandDup!)).toBe(
             `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
         );
 
         const sameLine = `  const a = 1; kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`;
-        const [slKick] = extractControls(sameLine, 'sl2').groups;
+        const [slKick] = extractControls(sameLine, 'sl').groups;
         const collapseSame = groupCollapseEdit(
             sameLine,
             slKick.callStart,
             true,
             STYLE,
-            'sl2',
+            'sl',
         );
         const afterCollapse = applyEdit(sameLine, collapseSame!);
         expect(afterCollapse).toBe(
@@ -519,24 +523,21 @@ describe('.sl2 automatic binding cGroups', () => {
         );
     });
 
-    test('preserves automatic binding cGroup under loose recovery mid-edit for const bindings and block tracks', () => {
+    test('preserves automatic binding cGroup under loose recovery mid-edit for const bindings and tracks', () => {
         const brokenConst = [
             `const map = $drumMap({ chaos: $slider('chaos', 2, 0, 5) })`,
             `lead: $saw(`,
         ].join('\n');
-        const resConst = extractControls(brokenConst, 'sl2');
+        const resConst = extractControls(brokenConst, 'sl');
         expect(resConst.sliders.map((s) => [s.group, s.label])).toEqual([
             [['map'], 'chaos'],
         ]);
 
-        const brokenBlock = [
-            `kick: {`,
-            `  const d = $slider('decay', 3, 0, 5)`,
-            `  $tr808.kick($\`x\`, { decay: d }).`,
-            `}`,
+        const brokenTrack = [
+            `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) }).`,
         ].join('\n');
-        const resBlock = extractControls(brokenBlock, 'sl2');
-        expect(resBlock.sliders.map((s) => [s.group, s.label])).toEqual([
+        const resTrack = extractControls(brokenTrack, 'sl');
+        expect(resTrack.sliders.map((s) => [s.group, s.label])).toEqual([
             [['kick'], 'decay'],
         ]);
     });
@@ -549,7 +550,7 @@ describe('.sl2 automatic binding cGroups', () => {
             `kick$drumsA: $tr808.kick($\`x\`, { decay: $slider('decayA', 3, 0, 5) })`,
             `kick$drumsB: $tr808.kick($\`x\`, { decay: $slider('decayB', 4, 0, 5) })`,
         ].join('\n');
-        const dupRes = extractControls(dupTracks, 'sl2');
+        const dupRes = extractControls(dupTracks, 'sl');
         expect(dupRes.sliders.map((s) => [s.group, s.label])).toEqual([
             [['drumsA', 'kick'], 'decayA'],
             [['drumsB', 'kick'], 'decayB'],
@@ -561,7 +562,7 @@ describe('.sl2 automatic binding cGroups', () => {
             `// @collapsed`,
             `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
         ].join('\n');
-        const [kickGroup] = extractControls(shadowed, 'sl2').groups;
+        const [kickGroup] = extractControls(shadowed, 'sl').groups;
         expect(kickGroup.label).toBe('kick');
         expect(kickGroup.callStart).toBe(shadowed.indexOf('kick:'));
         expect(kickGroup.collapsed).toBe(true);
@@ -573,14 +574,14 @@ describe('.sl2 automatic binding cGroups', () => {
             `// @collapsed`,
             `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
         ].join('\n');
-        const [ncKick] = extractControls(nonContig, 'sl2').groups;
+        const [ncKick] = extractControls(nonContig, 'sl').groups;
         expect(ncKick.collapsed).toBe(true);
         const expandNc = groupCollapseEdit(
             nonContig,
             ncKick.callStart,
             false,
             STYLE,
-            'sl2',
+            'sl',
         );
         const afterExpand = applyEdit(nonContig, expandNc!);
         expect(afterExpand).toBe(
@@ -589,7 +590,7 @@ describe('.sl2 automatic binding cGroups', () => {
                 `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
             ].join('\n'),
         );
-        expect(extractControls(afterExpand, 'sl2').groups[0].collapsed).toBe(
+        expect(extractControls(afterExpand, 'sl').groups[0].collapsed).toBe(
             false,
         );
     });

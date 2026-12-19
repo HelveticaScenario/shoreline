@@ -29,13 +29,14 @@ export interface CompileForRuntimeRequest {
     requestId: string;
     uri?: string;
     source: string;
+    /** Transpile `source` directly as already-lowered TypeScript (for `.sl2` sub-program runs). */
+    preLowered?: boolean;
 }
 
 export type MainToLspMessage =
     | {
           type: 'declarationsUpdated';
           libSource: string;
-          libSourceV2?: string;
           docsIndex: DocsIndex;
           schemas: readonly ModuleSchema[];
       }

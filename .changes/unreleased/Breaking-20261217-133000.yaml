@@ -1,0 +1,17 @@
+kind: Breaking
+body: |-
+  Module IDs are now derived automatically from their enclosing track or binding (explicit `id` options on modules and `$buffer` are no longer supported), and `:=` inline bindings stay scoped to their enclosing track or declaration rather than leaking to sibling tracks:
+
+  ```js
+  // before
+  const osc = $saw('c2', { id: 'bassOsc' })
+  bass: $saw(seq := $`c2 e2`).amp($perc(seq))
+  lead: $sine(seq)
+
+  // after
+  const osc = $saw('c2')
+  const seq = $`c2 e2`
+  bass: $saw(seq).amp($perc(seq))
+  lead: $sine(seq)
+  ```
+time: 2026-12-17T13:30:00.000000-05:00

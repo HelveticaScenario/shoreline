@@ -7,7 +7,9 @@ describe('$v media sources', () => {
         const wgslOf = (source: string) => exec(source).video!.wgsl;
 
         it('samples a workspace image at the coordinate being drawn', () => {
-            const { video } = exec(`$v.out($v.image('/pictures/photo.png'));`);
+            const { video } = exec(
+                `const v = $v.out($v.image('/pictures/photo.png'));`,
+            );
             expect(video!.sources).toEqual([
                 { kind: 'image', path: 'pictures/photo.png' },
             ]);
@@ -24,7 +26,7 @@ describe('$v media sources', () => {
             const { video } = exec(`
                 const a = $v.image('/a.png');
                 const b = $v.video('/b.mp4', { fit: 'contain' });
-                $v.out($v.mix(a, b, 0.5).add($v.image('/a.png', { fit: 'stretch' })));
+                const v = $v.out($v.mix(a, b, 0.5).add($v.image('/a.png', { fit: 'stretch' })));
             `);
             expect(video!.sources).toEqual([
                 { kind: 'image', path: 'a.png' },
@@ -36,7 +38,7 @@ describe('$v media sources', () => {
 
         it('gives a video its speed and loop points', () => {
             const { video } = exec(`
-                $v.video('/a.mp4', { speed: 0.5, loop: [1, 2.5] }).out();
+                const v = $v.video('/a.mp4', { speed: 0.5, loop: [1, 2.5] }).out();
             `);
             expect(video!.sources).toEqual([
                 {
@@ -51,13 +53,15 @@ describe('$v media sources', () => {
 
         it('leaves out settings that are the defaults', () => {
             const { video } = exec(`
-                $v.video('/a.mp4', { speed: 1, loop: [0] }).out();
+                const v = $v.video('/a.mp4', { speed: 1, loop: [0] }).out();
             `);
             expect(video!.sources).toEqual([{ kind: 'video', path: 'a.mp4' }]);
         });
 
         it('loops from a start to the end of the file', () => {
-            const { video } = exec(`$v.video('/a.mp4', { loop: [2] }).out();`);
+            const { video } = exec(
+                `const v = $v.video('/a.mp4', { loop: [2] }).out();`,
+            );
             expect(video!.sources).toEqual([
                 { kind: 'video', loopStart: 2, path: 'a.mp4' },
             ]);
@@ -65,11 +69,11 @@ describe('$v media sources', () => {
 
         it('plays one file twice when the settings differ', () => {
             const { video } = exec(`
-                $v.mix($v.video('/a.mp4'), $v.video('/a.mp4', { speed: 2 }), 0.5).out();
+                const v = $v.mix($v.video('/a.mp4'), $v.video('/a.mp4', { speed: 2 }), 0.5).out();
             `);
             expect(video!.sources).toHaveLength(2);
             const same = exec(`
-                $v.mix($v.video('/a.mp4', { speed: 2 }), $v.video('/a.mp4', { speed: 2 }), 0.5).out();
+                const v = $v.mix($v.video('/a.mp4', { speed: 2 }), $v.video('/a.mp4', { speed: 2 }), 0.5).out();
             `);
             expect(same.video!.sources).toHaveLength(1);
         });
@@ -77,7 +81,7 @@ describe('$v media sources', () => {
         it('rejects a speed or loop it cannot play', () => {
             for (const speed of ['-1', '17', "'fast'", 'NaN']) {
                 expect(() =>
-                    exec(`$v.video('/a.mp4', { speed: ${speed} });`),
+                    exec(`const v = $v.video('/a.mp4', { speed: ${speed} });`),
                 ).toThrow(/\$v\.video: speed must be a number from 0 to 16/);
             }
             for (const loop of [
@@ -90,7 +94,7 @@ describe('$v media sources', () => {
                 "['a']",
             ]) {
                 expect(() =>
-                    exec(`$v.video('/a.mp4', { loop: ${loop} });`),
+                    exec(`const v = $v.video('/a.mp4', { loop: ${loop} });`),
                 ).toThrow(
                     /\$v\.video: loop must be \[start\] or \[start, end\]/,
                 );
@@ -98,16 +102,16 @@ describe('$v media sources', () => {
         });
 
         it('rejects speed and loop on an image', () => {
-            expect(() => exec(`$v.image('/a.png', { speed: 2 });`)).toThrow(
-                /\$v\.image: speed and loop apply only to video/,
-            );
+            expect(() =>
+                exec(`const v = $v.image('/a.png', { speed: 2 });`),
+            ).toThrow(/\$v\.image: speed and loop apply only to video/);
         });
 
         it('binds media after the feedback and audio history textures', () => {
             const { video } = exec(`
                 const trail = $v.buffer();
                 const wave = $v.fromAudio($sine('110hz'));
-                $v.image('/a.png').add(trail.read().mult(0.9)).write(trail).mult($v.hsv(wave)).out();
+                const v = $v.image('/a.png').add(trail.read().mult(0.9)).write(trail).mult($v.hsv(wave)).out();
             `);
             expect(video!.wgsl).toContain('var fb_0: texture_2d<f32>');
             expect(video!.wgsl).toContain(
@@ -117,25 +121,27 @@ describe('$v media sources', () => {
         });
 
         it('moves with the warps like any other pattern', () => {
-            const wgsl = wgslOf(`$v.image('/a.png').kaleid(6).out();`);
+            const wgsl = wgslOf(
+                `const v = $v.image('/a.png').kaleid(6).out();`,
+            );
             expect(wgsl).toMatch(
                 /fn node0\(uv: vec2f\) -> vec4f \{\n    return video_source\(src_0/,
             );
         });
 
         it('declares no media for a patch without any', () => {
-            const wgsl = wgslOf(`$v.out($v.hsv(0.5));`);
+            const wgsl = wgslOf(`const v = $v.out($v.hsv(0.5));`);
             expect(wgsl).not.toContain('src_0');
             expect(wgsl).not.toContain('fb_sampler');
         });
 
         it('rejects a bad path, extension or fit', () => {
-            expect(() => exec(`$v.image(3);`)).toThrow(
+            expect(() => exec(`const v = $v.image(3);`)).toThrow(
                 /\$v\.image: a file is a path starting with "\/" \(the workspace folder\), like '\/pictures\/photo\.png', got 3/,
             );
-            expect(() => exec(`$v.image('pictures/photo.png');`)).toThrow(
-                /\$v\.image: a file is a path starting with "\/"/,
-            );
+            expect(() =>
+                exec(`const v = $v.image('pictures/photo.png');`),
+            ).toThrow(/\$v\.image: a file is a path starting with "\/"/);
             for (const path of [
                 '/../photo.png',
                 '//photo.png',
@@ -143,24 +149,24 @@ describe('$v media sources', () => {
                 '/pictures//photo.png',
                 '/pictures\\\\photo.png',
             ]) {
-                expect(() => exec(`$v.image('${path}');`)).toThrow(
+                expect(() => exec(`const v = $v.image('${path}');`)).toThrow(
                     /path must stay inside the workspace folder, with a plain name between each "\/"/,
                 );
             }
-            expect(() => exec(`$v.image('/notes.txt');`)).toThrow(
+            expect(() => exec(`const v = $v.image('/notes.txt');`)).toThrow(
                 /"\/notes\.txt" must be one of \.png/,
             );
-            expect(() => exec(`$v.video('/clip.png');`)).toThrow(
+            expect(() => exec(`const v = $v.video('/clip.png');`)).toThrow(
                 /\$v\.video: "\/clip\.png" must be one of \.mp4/,
             );
-            expect(() => exec(`$v.image('/a.png', { fit: 'zoom' });`)).toThrow(
-                /\$v\.image: fit must be one of cover, contain, stretch/,
-            );
+            expect(() =>
+                exec(`const v = $v.image('/a.png', { fit: 'zoom' });`),
+            ).toThrow(/\$v\.image: fit must be one of cover, contain, stretch/);
         });
 
         it('names a file the workspace does not have', () => {
             expect(() =>
-                runPatch(`$v.image('/missing.png');`, {
+                runPatch(`const v = $v.image('/missing.png');`, {
                     mediaExists: () => false,
                 }),
             ).toThrow(
@@ -213,7 +219,7 @@ describe('$v media sources', () => {
 
         it('makes no player for a video whose audio is not read', () => {
             expect(
-                audioModule(`$v.video('/clips/loop.mp4').out();`),
+                audioModule(`const v = $v.video('/clips/loop.mp4').out();`),
             ).toHaveLength(0);
         });
 
@@ -246,7 +252,7 @@ describe('$v media sources', () => {
 
         it('leaves a video without sound alone while its audio is unread', () => {
             expect(() =>
-                exec(`$v.video('/clips/silent.mp4').out();`),
+                exec(`const v = $v.video('/clips/silent.mp4').out();`),
             ).not.toThrow();
         });
 
@@ -254,10 +260,12 @@ describe('$v media sources', () => {
             const { video } = exec(`
                 const camera = $v.camera();
                 const image = $v.image('/pictures/a.png');
-                if (camera.audio !== undefined || image.audio !== undefined) {
-                    throw new Error('has audio');
-                }
-                $v.out(image);
+                const _ = (() => {
+                    if (camera.audio !== undefined || image.audio !== undefined) {
+                        throw new Error('has audio');
+                    }
+                })();
+                const v = $v.out(image);
             `);
             expect(video).not.toBeNull();
         });
@@ -265,8 +273,10 @@ describe('$v media sources', () => {
         it('keeps the audio after a chain is taken from the video, not on the chain', () => {
             const { video } = exec(`
                 const clip = $v.video('/clips/loop.mp4');
-                if (clip.invert().audio !== undefined) throw new Error('chained audio');
-                $v.out(clip);
+                const _ = (() => {
+                    if (clip.invert().audio !== undefined) throw new Error('chained audio');
+                })();
+                const v = $v.out(clip);
             `);
             expect(video).not.toBeNull();
         });
@@ -286,7 +296,7 @@ describe('$v media sources', () => {
         it('exposes the playback position in seconds as an f64 _videoPlayhead signal', () => {
             const { modules, video } = playheadModules(`
                 const clip = $v.video('/clips/loop.mp4');
-                clip.out();
+                const v = clip.out();
                 out: $sine(clip._playhead.mul(100));
             `);
             expect(video!.playheads).toEqual([
@@ -300,8 +310,8 @@ describe('$v media sources', () => {
         it('initializes the playhead signal to loopStart when loop is set', () => {
             const { modules } = playheadModules(`
                 const clip = $v.video('/clips/loop.mp4', { loop: [2.5, 5] });
-                clip.out();
-                clip._playhead.scope();
+                const v = clip.out();
+                const p = clip._playhead.scope();
             `);
             expect(modules).toHaveLength(1);
             expect(modules[0].params).toMatchObject({ value: 2.5 });
@@ -309,7 +319,7 @@ describe('$v media sources', () => {
 
         it('keeps _playhead on what out and preview return', () => {
             const { video } = playheadModules(`
-                $v.video('/clips/loop.mp4').preview().out()._playhead.scope();
+                const p = $v.video('/clips/loop.mp4').preview().out()._playhead.scope();
             `);
             expect(video!.playheads).toEqual([
                 { id: '__videoPlayhead_0', source: 0 },
@@ -319,10 +329,10 @@ describe('$v media sources', () => {
         it('shares one playhead signal across repeated reads and identical clips', () => {
             const { modules, video } = playheadModules(`
                 const clip = $v.video('/clips/loop.mp4');
-                clip.out();
-                clip._playhead.scope();
-                clip._playhead.scope();
-                $v.video('/clips/loop.mp4')._playhead.scope();
+                const v = clip.out();
+                const p1 = clip._playhead.scope();
+                const p2 = clip._playhead.scope();
+                const p3 = $v.video('/clips/loop.mp4')._playhead.scope();
             `);
             expect(modules).toHaveLength(1);
             expect(video!.playheads).toHaveLength(1);
@@ -332,9 +342,9 @@ describe('$v media sources', () => {
             const { modules, video } = playheadModules(`
                 const normal = $v.video('/clips/loop.mp4');
                 const fast = $v.video('/clips/loop.mp4', { speed: 2 });
-                $v.mix(normal, fast, 0.5).out();
-                normal._playhead.scope();
-                fast._playhead.scope();
+                const v = $v.mix(normal, fast, 0.5).out();
+                const p1 = normal._playhead.scope();
+                const p2 = fast._playhead.scope();
             `);
             expect(modules).toHaveLength(2);
             expect(video!.playheads).toEqual([
@@ -345,7 +355,7 @@ describe('$v media sources', () => {
 
         it('makes no playhead signal when _playhead is unread', () => {
             const { modules, video } = playheadModules(
-                `$v.video('/clips/loop.mp4').out();`,
+                `const v = $v.video('/clips/loop.mp4').out();`,
             );
             expect(modules).toHaveLength(0);
             expect(video!.playheads).toEqual([]);
@@ -371,7 +381,7 @@ describe('$v media sources', () => {
         it('closes the loop: playhead drives video', () => {
             const { video } = playheadModules(`
                 const clip = $v.video('/clips/loop.mp4');
-                clip.hue(clip._playhead.mul(0.2)).out();
+                const v = clip.hue(clip._playhead.mul(0.2)).out();
             `);
             expect(video!.playheads).toEqual([
                 { id: '__videoPlayhead_0', source: 0 },
@@ -384,14 +394,16 @@ describe('$v media sources', () => {
                 const camera = $v.camera();
                 const image = $v.image('/pictures/a.png');
                 const clip = $v.video('/clips/loop.mp4');
-                if (
-                    camera._playhead !== undefined ||
-                    image._playhead !== undefined ||
-                    clip.invert()._playhead !== undefined
-                ) {
-                    throw new Error('unexpected _playhead');
-                }
-                $v.out(clip);
+                const _ = (() => {
+                    if (
+                        camera._playhead !== undefined ||
+                        image._playhead !== undefined ||
+                        clip.invert()._playhead !== undefined
+                    ) {
+                        throw new Error('unexpected _playhead');
+                    }
+                })();
+                const v = $v.out(clip);
             `);
             expect(video).not.toBeNull();
         });
@@ -399,53 +411,56 @@ describe('$v media sources', () => {
 
     describe('camera and screen', () => {
         it('draws a camera as a color source with no file', () => {
-            const { video } = exec(`$v.camera().out();`);
+            const { video } = exec(`const v = $v.camera().out();`);
             expect(video!.sources).toEqual([{ kind: 'camera', path: '' }]);
             expect(video!.wgsl).toContain('video_source(src_0, uv, 1)');
         });
 
         it('chooses a camera by name and a display by number', () => {
             expect(
-                exec(`$v.camera({ device: 'FaceTime' }).out();`).video!.sources,
+                exec(`const v = $v.camera({ device: 'FaceTime' }).out();`)
+                    .video!.sources,
             ).toEqual([{ device: 'FaceTime', kind: 'camera', path: '' }]);
             expect(
-                exec(`$v.screen({ display: 2 }).out();`).video!.sources,
+                exec(`const v = $v.screen({ display: 2 }).out();`).video!
+                    .sources,
             ).toEqual([{ display: 2, kind: 'screen', path: '' }]);
-            expect(exec(`$v.screen().out();`).video!.sources).toEqual([
-                { kind: 'screen', path: '' },
-            ]);
+            expect(exec(`const v = $v.screen().out();`).video!.sources).toEqual(
+                [{ kind: 'screen', path: '' }],
+            );
         });
 
         it('shares a source between uses of one camera and splits different ones', () => {
             const same = exec(`
-                $v.mix($v.camera(), $v.camera({ fit: 'contain' }), 2.5).out();
+                const v = $v.mix($v.camera(), $v.camera({ fit: 'contain' }), 2.5).out();
             `);
             expect(same.video!.sources).toHaveLength(1);
             const different = exec(`
-                $v.mix($v.camera({ device: 'a' }), $v.camera({ device: 'b' }), 2.5).out();
+                const v = $v.mix($v.camera({ device: 'a' }), $v.camera({ device: 'b' }), 2.5).out();
             `);
             expect(different.video!.sources).toHaveLength(2);
         });
 
         it('takes the fit option as images do', () => {
             expect(
-                exec(`$v.camera({ fit: 'stretch' }).out();`).video!.wgsl,
+                exec(`const v = $v.camera({ fit: 'stretch' }).out();`).video!
+                    .wgsl,
             ).toContain('video_source(src_0, uv, 0)');
-            expect(() => exec(`$v.screen({ fit: 'zoom' });`)).toThrow(
+            expect(() => exec(`const v = $v.screen({ fit: 'zoom' });`)).toThrow(
                 /\$v\.screen: fit must be one of cover, contain, stretch/,
             );
         });
 
         it('rejects a camera name or display that cannot be right', () => {
-            expect(() => exec(`$v.camera({ device: '' });`)).toThrow(
+            expect(() => exec(`const v = $v.camera({ device: '' });`)).toThrow(
                 /\$v\.camera: device must be part of a camera's name/,
             );
-            expect(() => exec(`$v.camera({ device: 3 });`)).toThrow(
+            expect(() => exec(`const v = $v.camera({ device: 3 });`)).toThrow(
                 /\$v\.camera: device must be part of a camera's name/,
             );
             for (const display of ['0', '1.5', "'two'"]) {
                 expect(() =>
-                    exec(`$v.screen({ display: ${display} });`),
+                    exec(`const v = $v.screen({ display: ${display} });`),
                 ).toThrow(/\$v\.screen: display must be a whole number from 1/);
             }
         });
@@ -457,7 +472,7 @@ describe('$v media sources', () => {
                 `$v.image('https://example.com/a.png')`,
                 `$v.video('http://a.example/b.mp4')`,
             ]) {
-                expect(() => exec(`${call};`)).toThrow(
+                expect(() => exec(`const v = ${call};`)).toThrow(
                     /\$v\.(image|video): https?:\/\/ addresses cannot be loaded; use a file in the workspace folder/,
                 );
             }
@@ -469,16 +484,16 @@ describe('$v media sources', () => {
                 'ftp://files.example/a.png',
                 'file:///etc/a.png',
             ]) {
-                expect(() => exec(`$v.image('${url}');`)).toThrow(
+                expect(() => exec(`const v = $v.image('${url}');`)).toThrow(
                     /\$v\.image: [a-z]+:\/\/ addresses cannot be loaded; use a file in the workspace folder/,
                 );
             }
         });
 
         it('still keeps files inside the workspace', () => {
-            expect(() => exec(`$v.video('/clips/../../a.mp4');`)).toThrow(
-                /must stay inside the workspace folder/,
-            );
+            expect(() =>
+                exec(`const v = $v.video('/clips/../../a.mp4');`),
+            ).toThrow(/must stay inside the workspace folder/);
         });
     });
 });

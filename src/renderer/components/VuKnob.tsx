@@ -9,6 +9,7 @@ import {
 } from '../mixer/knobPaint';
 import type { MixerController } from '../mixer/MixerController';
 import type { KnobId } from '../mixer/mixerKnobId';
+import type { RemoteControlLockInfo } from '../session/sessionBridge';
 import { isJumpGesture } from './controlPanel/controlChrome';
 
 /** Vertical drag pixels across the knob's whole range. */
@@ -32,6 +33,7 @@ export function Knob({
     step,
     resetValue,
     locked,
+    remoteLock,
     detent,
     className,
     title,
@@ -47,6 +49,8 @@ export function Knob({
     step: number;
     resetValue: number;
     locked: boolean;
+    /** Non-null while another session peer actively controls this knob. */
+    remoteLock?: RemoteControlLockInfo | null;
     /** Marks the knob's centre with a triangle above it. */
     detent?: boolean;
     className: string;
@@ -73,12 +77,15 @@ export function Knob({
 
     const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
         // Right presses belong to the contextmenu (reset/revert) gesture.
-        if (e.button !== 0) {
+        if (e.button !== 0 || remoteLock) {
             return;
         }
         e.preventDefault();
         e.currentTarget.setPointerCapture(e.pointerId);
         const codeOnly = isJumpGesture(e);
+        if (!codeOnly) {
+            mixer.edits.setControlLock(trackKey, id, true);
+        }
         // A code-only drag continues from the code-side value.
         const startValue = codeOnly ? (ghost ?? value) : value;
         dragRef.current = {
@@ -92,7 +99,7 @@ export function Knob({
 
     const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
         const drag = dragRef.current;
-        if (!drag) {
+        if (!drag || remoteLock) {
             return;
         }
         const raw =
@@ -113,23 +120,38 @@ export function Knob({
     const handlePointerUp = () => {
         const drag = dragRef.current;
         dragRef.current = null;
-        if (drag?.moved) {
+        if (drag?.moved && !remoteLock) {
             commit(drag.lastValue, drag.codeOnly);
+        }
+        if (drag && !drag.codeOnly) {
+            mixer.edits.setControlLock(trackKey, id, false);
         }
     };
 
+    const interactionBlocked = locked || Boolean(remoteLock);
     const top = detent ? -5 : 0;
     return (
         <div
-            className={`vu-knob ${className}${locked ? ' vu-knob--locked' : ''}`}
+            className={`vu-knob ${className}${locked ? ' vu-knob--locked' : ''}${
+                remoteLock ? ' vu-knob--peer-locked' : ''
+            }`}
+            style={
+                remoteLock
+                    ? ({
+                          '--lock-color': remoteLock.color,
+                      } as React.CSSProperties)
+                    : undefined
+            }
             title={title}
-            onPointerDown={locked ? undefined : handlePointerDown}
-            onPointerMove={locked ? undefined : handlePointerMove}
-            onPointerUp={locked ? undefined : handlePointerUp}
-            onPointerCancel={locked ? undefined : handlePointerUp}
-            onLostPointerCapture={locked ? undefined : handlePointerUp}
+            onPointerDown={interactionBlocked ? undefined : handlePointerDown}
+            onPointerMove={interactionBlocked ? undefined : handlePointerMove}
+            onPointerUp={interactionBlocked ? undefined : handlePointerUp}
+            onPointerCancel={interactionBlocked ? undefined : handlePointerUp}
+            onLostPointerCapture={
+                interactionBlocked ? undefined : handlePointerUp
+            }
             onContextMenu={
-                locked
+                interactionBlocked
                     ? undefined
                     : (e) => {
                           e.preventDefault();

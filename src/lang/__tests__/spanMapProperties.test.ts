@@ -4,6 +4,7 @@ import {
     lowerShoreline,
     parseShoreline,
     type LowerMode,
+    type PatchDialect,
 } from '../index';
 import { GUIDE_EXAMPLES, MODULE_EXAMPLES, OTHER_EXAMPLES } from './docExamples';
 import { randomPatch, seededRandom } from './randomPatch';
@@ -23,8 +24,8 @@ const DOCS_EXAMPLES = [
 ].filter((code) => !code.includes('{ ... }'));
 
 /** Checks the map of `source` in both modes, and counts the names in it. */
-function checkMap(source: string): number {
-    const parsed = parseShoreline(source, { cache: false });
+function checkMap(source: string, dialect: PatchDialect = 'sl'): number {
+    const parsed = parseShoreline(source, { cache: false, dialect });
     let names = 0;
     for (const mode of MODES) {
         const lowered = lowerShoreline(parsed, mode);

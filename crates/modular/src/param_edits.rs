@@ -320,8 +320,7 @@ pub(crate) mod tests {
         PatchGraph {
             modules,
             module_id_remaps: Some(remaps),
-            scopes: Vec::new(),
-            vu_meters: Vec::new(),
+            ..Default::default()
         }
     }
 

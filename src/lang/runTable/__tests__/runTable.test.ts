@@ -130,6 +130,7 @@ describe('the table', () => {
 
     test('leaves out a statement that does not parse', () => {
         expect(runTable("$slider('a', x, 0,\n$sine(")).toEqual({
+            bindings: [],
             calls: [],
             controlErrors: [],
             controls: [],

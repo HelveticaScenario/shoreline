@@ -152,7 +152,7 @@ export class LspSupervisor {
      * restarts. It is unavailable at once when the server has failed.
      */
     compileForRuntime(
-        req: Pick<CompileForRuntimeRequest, 'source' | 'uri'>,
+        req: Pick<CompileForRuntimeRequest, 'preLowered' | 'source' | 'uri'>,
         signal?: AbortSignal,
     ): Promise<CompileResult> {
         if (this.server === 'starting') {

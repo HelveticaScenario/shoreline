@@ -19,9 +19,7 @@ extracts('Parameters are the names it cannot see', [
                 ')',
             ],
             function: [
-                'function extractedFn(v: number) {',
-                '  return v + 1',
-                '}',
+                'const extractedFn = (v: number) => v + 1',
                 'kick: $saw([0, 7].map((v) => extractedFn(v)))',
             ],
         },
@@ -37,9 +35,7 @@ extracts('Parameters are the names it cannot see', [
             ],
             function: [
                 'const freq = 220',
-                'function extractedFn() {',
-                '  return freq * 2',
-                '}',
+                'const extractedFn = () => freq * 2',
                 'kick: $saw(extractedFn())',
             ],
         },
@@ -55,9 +51,7 @@ extracts('Parameters are the names it cannot see', [
                 '}',
             ],
             function: [
-                'function extractedFn($x: number) {',
-                '  return $x * 2',
-                '}',
+                'const extractedFn = ($x: number) => $x * 2',
                 'const f = ($x: number) => extractedFn($x)',
             ],
         },
@@ -74,9 +68,7 @@ extracts('Parameters are the names it cannot see', [
                 'kick: $saw(1)',
             ],
             function: [
-                'function extractedFn(kick: Collection) {',
-                '  return kick.amp(2)',
-                '}',
+                'const extractedFn = (kick: Collection) => kick.amp(2)',
                 'const g = (kick: Collection) => extractedFn(kick)',
                 'kick: $saw(1)',
             ],
@@ -93,9 +85,8 @@ extracts('Parameters are the names it cannot see', [
                 '}',
             ],
             function: [
-                'function extractedFn(n: number) {',
-                '  return [1].map((n) => n).concat(n)',
-                '}',
+                'const extractedFn = (n: number) =>',
+                '  [1].map((n) => n).concat(n)',
                 'const f = (n: number) => extractedFn(n)',
             ],
         },
@@ -111,9 +102,7 @@ extracts('Parameters are the names it cannot see', [
                 '}',
             ],
             function: [
-                'function extractedFn(a: number) {',
-                '  return a + 1',
-                '}',
+                'const extractedFn = (a: number) => a + 1',
                 'const q = ({ a }: { a: number }) => extractedFn(a)',
             ],
         },
@@ -129,9 +118,7 @@ extracts('Parameters are the names it cannot see', [
                 '}',
             ],
             function: [
-                'function extractedFn(x) {',
-                '  return x * 2',
-                '}',
+                'const extractedFn = (x) => x * 2',
                 'const f = (x) => extractedFn(x)',
             ],
         },
@@ -141,9 +128,7 @@ extracts('Parameters are the names it cannot see', [
         'const f = (a: number, b = «a * 2») => b',
         {
             function: [
-                'function extractedFn(a: number) {',
-                '  return a * 2',
-                '}',
+                'const extractedFn = (a: number) => a * 2',
                 'const f = (a: number, b = extractedFn(a)) => b',
             ],
         },
@@ -210,14 +195,12 @@ extracts('Parameters are the names it cannot see', [
         },
     ],
     [
-        'not a name bound on its line',
+        'a name bound on its track line',
         ['kick: $saw(a := 2).lpf(«$saw(a)»)'],
         {
             function: [
-                'function extractedFn() {',
-                '  return $saw(a)',
-                '}',
-                'kick: $saw(a := 2).lpf(extractedFn())',
+                'const extractedFn = (a: 2) => $saw(a)',
+                'kick: $saw(a := 2).lpf(extractedFn(a))',
             ],
         },
     ],
@@ -235,8 +218,7 @@ test('right after an edit, its parameters are the names the edit made', async ()
         const [action] = await extractActions(uri, range, 'function');
         const { text } = await applyCodeAction(client, uri, action);
         expect(text).toBe(
-            `function extractedFn(v${version}) {\n` +
-                `  return v${version} * 2\n}\n` +
+            `const extractedFn = (v${version}) => v${version} * 2\n` +
                 `const f = (v${version}) => extractedFn(v${version})`,
         );
     }

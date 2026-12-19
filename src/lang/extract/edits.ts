@@ -84,11 +84,7 @@ export function constantEdits(
 ): SourceEdit[] {
     const { source } = parsed;
     const statement = path.at(-1)!.node;
-    const statementOwner = path.at(-2)?.node;
-    const isBlockResult =
-        statementOwner?.type === 'BlockExpression' &&
-        statementOwner.body.at(-1) === statement;
-    const isWhole = statement.type === 'ExpressionStatement' && !isBlockResult;
+    const isWhole = statement.type === 'ExpressionStatement';
     const use = replacement(source, value, name);
     // What is written after a whole statement's value stays after it.
     const rest = isWhole

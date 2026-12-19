@@ -1,6 +1,6 @@
 import { UNITY_OUT_GAIN, type VuMeterDef } from '../../shared/dsl/vuMeterTypes';
 import { trackGates } from '../../shared/dsl/trackGates';
-import { setValue } from '../../shared/paramOps';
+import { setSmoothValue, setValue } from '../../shared/paramOps';
 import type { MixerControlAction } from '../../shared/sessionTypes';
 import type { ModelAnchors } from '../app/modelAnchors';
 import { MixerGain } from './mixerGain';
@@ -65,11 +65,12 @@ export class MixerController {
     }
 
     /** Apply a live mixer change received from a remote multiplayer peer. */
-    applyRemote(key: string, action: MixerControlAction): void {
+    applyRemote(key: string, action: MixerControlAction, live = false): void {
         const output = this.store.output(key);
         if (!output) {
             return;
         }
+        const rampSeconds = live ? 0.08 : 0.03;
         if (action.type === 'gain') {
             if (!output.gain.moduleId) {
                 return;
@@ -79,7 +80,7 @@ export class MixerController {
             void this.engine.setModuleParam(
                 output.gain.moduleId,
                 '_smoothControl',
-                setValue(gain),
+                setSmoothValue(gain, rampSeconds),
             );
             this.store.updateOutput(key, (o) => ({
                 ...o,
@@ -97,7 +98,7 @@ export class MixerController {
             void this.engine.setModuleParam(
                 output.pan.moduleId,
                 '_smoothControl',
-                setValue(pan),
+                setSmoothValue(pan, rampSeconds),
             );
             this.store.updateOutput(key, (o) => ({
                 ...o,
@@ -118,7 +119,7 @@ export class MixerController {
             void this.engine.setModuleParam(
                 send.moduleId,
                 '_smoothControl',
-                setValue(value),
+                setSmoothValue(value, rampSeconds),
             );
             this.store.updateOutput(key, (o) => ({
                 ...o,

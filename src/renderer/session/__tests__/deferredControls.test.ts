@@ -70,11 +70,12 @@ describe('sessionBridge path normalization', () => {
             modelUriToSessionBufferPath({ fsPath: slUriPath, path: slUriPath }),
         ).toBe('sub/main.sl');
 
-        // Untitled buffers never map to a session workspace path, while a real
-        // workspace file named `untitled-1.sl` DOES map cleanly.
-        expect(toSessionBufferPath('untitled-1')).toBeNull();
-        expect(toSessionBufferPath('/untitled-2')).toBeNull();
-        expect(toSessionBufferPath('untitled:1')).toBeNull();
+        // Untitled buffers map to canonical `untitled:<n>` session paths,
+        // distinct from real workspace files named `untitled-1.sl`.
+        expect(toSessionBufferPath('untitled-1')).toBe('untitled:1');
+        expect(toSessionBufferPath('/untitled-2')).toBe('untitled:2');
+        expect(toSessionBufferPath('untitled:1')).toBe('untitled:1');
+        expect(fromSessionBufferPath('untitled:1')).toBe('untitled-1');
         expect(toSessionBufferPath('/tmp/session-ws/untitled-1.sl')).toBe(
             'untitled-1.sl',
         );
@@ -83,7 +84,7 @@ describe('sessionBridge path normalization', () => {
                 fsPath: '/untitled-1.mts',
                 path: '/untitled-1.mts',
             }),
-        ).toBeNull();
+        ).toBe('untitled:1');
 
         // Out-of-workspace files return null.
         expect(toSessionBufferPath('/other/keybindings.json')).toBeNull();

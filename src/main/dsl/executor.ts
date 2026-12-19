@@ -1,5 +1,5 @@
 import vm from 'node:vm';
-import type { ModuleSchema, PatchGraph } from '@modular/core';
+import type { ControlGroupSpec, ModuleSchema, PatchGraph } from '@modular/core';
 import {
     PatchPositions,
     resolveTrackGroupPath,
@@ -75,7 +75,7 @@ import { VIDEO_DOCS } from '../../shared/dsl/videoDocs';
 import { enoscScalePresets } from '../../shared/dsl/enoscScales';
 import { assetPath } from './assetPath';
 import { selectVoice, splitVoice, type SyxVoice } from '../../shared/dx7Voice';
-import { installTracks } from './trackLabelRuntime';
+import { installTracks, type SlotRunnerHook } from './trackLabelRuntime';
 
 // Augment Array.prototype with pipe() for TypeScript
 declare global {
@@ -207,6 +207,12 @@ export interface DSLExecutionOptions {
     ) => { path: string; mtime: number; aspect?: number };
     /** The DX7 voices of a `.syx` file named by a workspace or builtin path. */
     loadSyx?: (path: string) => SyxVoice[];
+    /** Optional per-slot runner hook for `.sl2` sub-program execution (`__sl_slot`). */
+    slotRunner?: SlotRunnerHook;
+    /** Additional track names (e.g. retained stale tracks) to expose as `TrackTap` getters during a partial probe. */
+    extraTrackNames?: readonly string[];
+    /** If this returns true right after script execution, skip `toPatch()` finalization (used by partial slot probes). */
+    skipFinalize?: () => boolean;
 }
 
 // Install pipe() on Array.prototype so arrays in the DSL can use it.
@@ -233,6 +239,36 @@ const DSL_LINE_TEXT = /\bat line \d+|\(line \d+\)/;
  * locations. Every position the result and its errors report is in the patch's
  * own text.
  */
+function buildControlGroupSpecs(
+    sliders: readonly SliderDefinition[],
+    buttons: readonly ButtonDefinition[],
+    groups: readonly { group: string[]; label: string }[],
+): ControlGroupSpec[] {
+    const byKey = new Map<string, ControlGroupSpec>();
+    const ensureGroup = (path: readonly string[]): ControlGroupSpec | null => {
+        if (path.length === 0) {
+            return null;
+        }
+        const key = JSON.stringify(path);
+        let spec = byKey.get(key);
+        if (!spec) {
+            spec = { controlModuleIds: [], path: [...path] };
+            byKey.set(key, spec);
+        }
+        return spec;
+    };
+    for (const g of groups) {
+        ensureGroup([...g.group, g.label]);
+    }
+    for (const control of [...sliders, ...buttons]) {
+        const spec = ensureGroup(control.group);
+        if (spec) {
+            spec.controlModuleIds.push(control.moduleId);
+        }
+    }
+    return [...byKey.values()];
+}
+
 export function executePatchScript(
     compiled: CompiledPatch,
     schemas: ModuleSchema[],
@@ -320,8 +356,17 @@ export function executePatchScript(
         return stereoInput;
     };
 
+    const assertTopLevelSetting = (callee: string): void => {
+        if (builder.currentBinding !== callee) {
+            throw new Error(
+                `${callee} must be called at the top level of a patch, not inside a track or const`,
+            );
+        }
+    };
+
     // Create functions to set global tempo and output gain
     const $setTempo = (tempo: number) => {
+        assertTopLevelSetting('$setTempo');
         if (
             typeof tempo !== 'number' ||
             !Number.isFinite(tempo) ||
@@ -334,10 +379,12 @@ export function executePatchScript(
         builder.setTempo(tempo);
     };
     const $setMainGain = (gain: PolySignal) => {
+        assertTopLevelSetting('$setMainGain');
         builder.setMainGain(gain);
     };
 
     const $setTimeSignature = (numerator: number, denominator: number) => {
+        assertTopLevelSetting('$setTimeSignature');
         if (!Number.isInteger(numerator) || numerator < 1) {
             throw new Error(
                 `$setTimeSignature: numerator must be a positive integer, got ${numerator}`,
@@ -353,6 +400,7 @@ export function executePatchScript(
 
     // Shape is checked here; step ordering and ranges are validated in Rust.
     const $setGroove = (template: GrooveTemplate) => {
+        assertTopLevelSetting('$setGroove');
         if (
             typeof template !== 'object' ||
             template === null ||
@@ -425,6 +473,7 @@ export function executePatchScript(
     const $setEndOfChainCb = (
         cb: (mixed: Collection) => Collection | CollectionWithRange,
     ) => {
+        assertTopLevelSetting('$setEndOfChainCb');
         builder.setEndOfChainCb(cb);
     };
 
@@ -445,9 +494,9 @@ export function executePatchScript(
             );
         }
 
-        if (dialect === 'sl2' && config?.id !== undefined) {
+        if (config?.id !== undefined) {
             throw new Error(
-                '$buffer: explicit `id` is not allowed in .sl2; module IDs are derived from their binding',
+                '$buffer: explicit `id` is not allowed; module IDs are derived from their binding',
             );
         }
 
@@ -740,11 +789,9 @@ export function executePatchScript(
     // Control factories; their collectors fill as the patch calls them.
     const controlFactories = { $signal: signal, _smoothControl };
     const trackParentByName = new Map<string, string | null>();
-    if (dialect === 'sl2') {
-        for (const { label } of trackCallSpans) {
-            if (!trackParentByName.has(label.name)) {
-                trackParentByName.set(label.name, label.group);
-            }
+    for (const { label } of trackCallSpans) {
+        if (!trackParentByName.has(label.name)) {
+            trackParentByName.set(label.name, label.group);
         }
     }
     const defaultBindingGroup = (location?: PatchLocation): string[] => {
@@ -765,7 +812,7 @@ export function executePatchScript(
         return resolveTrackGroupPath(binding, (t) => trackParentByName.get(t));
     };
     const controls = createControls({
-        ...(dialect === 'sl2' ? { defaultGroup: defaultBindingGroup } : {}),
+        defaultGroup: defaultBindingGroup,
         rangedSignal: (moduleType, value, id, range) =>
             builder.withInternalId(
                 () =>
@@ -1037,18 +1084,9 @@ export function executePatchScript(
         });
     }
 
-    const exposedNamespaceTree =
-        dialect === 'sl2'
-            ? Object.fromEntries(
-                  Object.entries(userNamespaceTree).filter(
-                      ([name]) => name !== '$cycle',
-                  ),
-              )
-            : userNamespaceTree;
-
     const dslGlobals = {
-        // Prefixed namespace tree (modules and namespaces, minus _clock and in .sl2 minus $cycle)
-        ...exposedNamespaceTree,
+        // Prefixed namespace tree (modules and namespaces, minus _clock)
+        ...userNamespaceTree,
         // Helper functions with $ prefix
         $hzToV,
         $note: note,
@@ -1117,8 +1155,6 @@ ${jsCode}
     setRunningPatch({ positions, wrapperLines });
     setActiveCycleFactory($cycle, {
         currentBinding: () => builder.currentBinding,
-        dialect,
-        withBinding: (name, fn) => builder.withBinding(name, fn),
     });
 
     // Cap on synchronous script execution. A non-terminating patch script
@@ -1142,7 +1178,14 @@ ${jsCode}
             enumerable: true,
             get: readStereoInput,
         });
-        installTracks(sandbox, builder, trackCallSpans, positions);
+        installTracks(
+            sandbox,
+            builder,
+            trackCallSpans,
+            positions,
+            options.slotRunner,
+            options.extraTrackNames,
+        );
         // The sandbox is its own realm: array literals in the patch script use
         // the sandbox's Array.prototype, so pipe() must be installed there too
         // (mirroring the host-side installation above). The explicit filename
@@ -1160,6 +1203,24 @@ ${jsCode}
             { filename: 'dsl-pipe-installer.js' },
         );
         script.runInContext(sandbox, { timeout: executionTimeoutMs });
+
+        if (options.skipFinalize?.()) {
+            return {
+                buttons: [],
+                callEndLines: {},
+                eqPanels: [],
+                interpolationResolutions: {},
+                keyframesPanels: [],
+                moduleChannels: [],
+                outputResolutions: [],
+                patch: { modules: [], scopes: [], vuMeters: [] },
+                pianorolls: [],
+                sliders: [],
+                sourceLocationMap: new Map(),
+                video: null,
+                videoPreviews: [],
+            };
+        }
 
         const pianorolls = resolvePianorolls(
             builder,
@@ -1181,6 +1242,14 @@ ${jsCode}
             ...controls.buttons,
             ...controls.groups,
         ]);
+        const controlGroups = buildControlGroupSpecs(
+            controls.sliders,
+            controls.buttons,
+            controls.groups,
+        );
+        if (controlGroups.length > 0) {
+            patch.controlGroups = controlGroups;
+        }
         const sourceLocationMap = resultBuilder.getSourceLocationMap();
 
         return {

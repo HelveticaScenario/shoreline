@@ -79,10 +79,42 @@ export declare class Synthesizer {
    */
   updatePatch(patch: PatchGraph, trigger: QueuedTrigger | undefined | null, resetClock: boolean | undefined | null, stamp: number, atBar?: number | undefined | null): PatchUpdateResult
   /**
+   * Phase 1 of 2-phase session patch commit (synchronous): validate,
+   * construct all modules, settle connections/bounds, and run
+   * `prepare_resources` WITHOUT mutating the running audio engine.
+   */
+  preparePatch(patch: PatchGraph, stamp: number): PatchUpdateResult
+  /**
+   * Phase 1 of 2-phase session patch commit (off-thread): validates,
+   * constructs modules, and runs `prepare_resources` (FFT mipmaps,
+   * convolution IRs) on a background worker thread so the Electron main
+   * process event loop and network keepalives stay responsive.
+   */
+  preparePatchAsync(patch: PatchGraph, stamp: number): Promise<PatchUpdateResult>
+  /**
+   * Phase 2 of 2-phase session patch commit: install the previously staged
+   * patch matching `update_id` onto the audio thread. Returns `true` if the
+   * staged patch was committed, or `false` if no matching staged patch is
+   * available (e.g. superseded, discarded, or sample rate changed), in which
+   * case the caller should fall back to `update_patch`.
+   */
+  commitPreparedPatch(updateId: number, trigger?: QueuedTrigger | undefined | null, resetClock?: boolean | undefined | null, atBar?: number | undefined | null): boolean
+  /**
+   * Drop any staged patch prepared by `prepare_patch` or
+   * `prepare_patch_async` (optionally scoped to `update_id`) without
+   * touching the running audio engine.
+   */
+  discardPreparedPatch(updateId?: number | undefined | null): void
+  /**
    * Load a WAV file into the cache, returning metadata about the loaded
    * sample. `path` starts with `/`, the workspace root.
    */
   loadWav(path: string): WavLoadInfo
+  /**
+   * Decode a WAV file into the cache on a background worker thread so large
+   * files never block the Electron main process event loop or VM timeout.
+   */
+  preloadWav(path: string): Promise<WavLoadInfo>
   /**
    * Decode the audio track of a workspace media file into the cache. `None`
    * means the file has no audio track. The returned `path` is the key a `Wav`
@@ -90,12 +122,19 @@ export declare class Synthesizer {
    */
   loadMediaAudio(path: string): WavLoadInfo | null
   /**
+   * Decode a workspace media file's audio track into the cache on a
+   * background worker thread.
+   */
+  preloadMediaAudio(path: string): Promise<WavLoadInfo | null>
+  /**
    * Traces the SVG drawing at `path`, a workspace (`/...`) or bundled
    * (`builtin/...`) path, into the cache unless it is there unchanged.
    * Pairwise morph tables are only built when `blend` is `true` (defaulting
    * to `true` when omitted). The returned reference names it in a patch.
    */
   loadDrawing(path: string, blend?: boolean | undefined | null): DrawingLoadInfo
+  /** Trace an SVG drawing into the cache on a background worker thread. */
+  preloadDrawing(path: string, blend?: boolean | undefined | null): Promise<DrawingLoadInfo>
   /**
    * The DX7 voices of a `.syx` file, in file order. `path` is a workspace
    * (`/...`) or bundled (`builtin/...`) path.
@@ -122,6 +161,21 @@ export declare class Synthesizer {
    * made since. Ids the patch has no module for are left out.
    */
   getModuleParams(moduleIds: Array<string>): Record<string, any>
+  /** Snapshot of the live patch's first-class slots, mixer, and control groups. */
+  getPatchStructure(): PatchStructureSnapshot | null
+  /**
+   * Try to apply an isolated per-slot update on the audio thread with its
+   * own quantization trigger (`Immediate`, `NextBeat`, `NextBar`, or `atBar`).
+   * Returns `true` if applied via the isolated audio-thread slot path, or
+   * `false` when the slot's topology/boundary changed and the caller should
+   * fall back to `update_patch`.
+   */
+  updateSlot(slotId: string, modules: Array<ModuleSpec>, trigger?: QueuedTrigger | undefined | null, atBar?: number | undefined | null): boolean
+  /**
+   * Update a mixer strip's mute/solo flags in the live patch structure and
+   * push the resulting `$signal` gate updates to the audio thread.
+   */
+  setMixerMuteSolo(key: string, mute?: boolean | undefined | null, solo?: boolean | undefined | null): Record<string, boolean>
   startRecording(path?: string | undefined | null): string
   stopRecording(): RecordingResult | null
   isRecording(): boolean
@@ -608,6 +662,10 @@ export interface ScopeControlUpdate {
  * `origin_ms` is the local wall-clock timestamp (ms since Unix epoch, already
  * shifted by the peer's estimated clock offset to the host) at which the
  * session timeline stood at `origin_bar`.
+ *
+ * Optional `next_*` fields schedule a deferred tempo / time-signature change
+ * that takes effect seamlessly at `next_origin_bar` (e.g. the `at_bar` of a
+ * queued `NextBar` patch update) so tempo never jumps prematurely.
  */
 export interface SessionClockConfig {
   originMs: number
@@ -615,6 +673,15 @@ export interface SessionClockConfig {
   tempo: number
   numerator: number
   denominator: number
+  nextOriginBar?: number
+  nextTempo?: number
+  nextNumerator?: number
+  nextDenominator?: number
+  /**
+   * When `Some(true)`, switching onto the deferred segment at `next_origin_bar`
+   * restarts external bar phase and bar index at 0 (used on quantized buffer switches).
+   */
+  nextResetBar?: boolean
 }
 
 /** What replacing the streams did to the engine. */
@@ -853,6 +920,16 @@ export type BoundsKind = /** Never bounded. */
  */
 'input';
 
+/** First-class control group hierarchy and control membership inside a [`PatchGraph`]. */
+export interface ControlGroupSpec {
+  /** Hierarchy path segments, outermost first (e.g. `["drums", "kick"]`). */
+  path: Array<string>
+  /** Owning top-level slot ID (`"track:kick"`, `"const:lfo"`), when bound to a slot. */
+  slotId?: string
+  /** Backing module IDs (`__slider_*`, `__button_*`) belonging to this group. */
+  controlModuleIds: Array<string>
+}
+
 export interface DocExampleSchema {
   title: string
   code: string
@@ -868,6 +945,32 @@ export interface DocSectionSchema {
 export interface DocTableSchema {
   columns: Array<string>
   rows: Array<Array<string>>
+}
+
+/** One outgoing bus send on a [`MixerStripSpec`]. */
+export interface MixerSendSpec {
+  busKey: string
+  levelModuleId?: string
+  level: number
+}
+
+/** One track, group, or bus channel strip in [`PatchMixerSpec`]. */
+export interface MixerStripSpec {
+  key: string
+  /** `"track" | "group" | "bus"` */
+  kind: string
+  baseChannel: number
+  /** 1 (mono) or 2 (stereo). */
+  channels: number
+  group?: string
+  mute: boolean
+  solo: boolean
+  tapModuleId: string
+  gateModuleId?: string
+  muteModuleId?: string
+  gainModuleId?: string
+  panModuleId?: string
+  sends: Array<MixerSendSpec>
 }
 
 export interface ModuleDocsSchema {
@@ -1010,6 +1113,39 @@ export interface PatchGraph {
   moduleIdRemaps?: Array<ModuleIdRemap>
   scopes: Array<Scope>
   vuMeters: Array<VuMeterSpec>
+  slots?: Array<PatchSlotSpec>
+  mixer?: PatchMixerSpec
+  controlGroups?: Array<ControlGroupSpec>
+}
+
+/** First-class patch mixer, group, bus, and final-mix routing specification. */
+export interface PatchMixerSpec {
+  strips: Array<MixerStripSpec>
+  mainGainModuleId?: string
+  outputModuleId: string
+}
+
+/** Top-level `.sl2` slot ownership record inside a [`PatchGraph`]. */
+export interface PatchSlotSpec {
+  /** Canonical slot ID (`"const:lfo"`, `"track:bass"`, `"setting:$setTempo"`). */
+  id: string
+  /** `"const" | "statement" | "track" | "group" | "bus" | "globalSetting" | "globalCall"` */
+  kind: string
+  /** Top-level binding name, when this slot declares one. */
+  name?: string
+  /** Module IDs owned exclusively by this slot. */
+  moduleIds: Array<string>
+  /** Hard upstream `const` slot IDs this slot depends on. */
+  hardDeps: Array<string>
+  /** Symbolic mixer slot IDs (`TrackTap` / `$group` / `$bus`) referenced. */
+  symbolicDeps: Array<string>
+}
+
+/** Live structural snapshot returned by `Synthesizer::get_patch_structure`. */
+export interface PatchStructureSnapshot {
+  slots: Array<PatchSlotSpec>
+  mixer?: PatchMixerSpec
+  controlGroups: Array<ControlGroupSpec>
 }
 
 export interface PositionalArg {

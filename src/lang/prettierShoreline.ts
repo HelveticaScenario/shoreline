@@ -1,6 +1,5 @@
 import {
     outerRange,
-    type BlockExpression,
     type InlineBindingExpression,
     type InvalidPatternQuote,
     type TrackStatement,
@@ -14,9 +13,6 @@ export const RAW_PATTERN_QUOTE = 'rawShorelinePatternQuote';
 
 /** Marks the label of a track, apart from a label on any other statement. */
 export const TRACK = 'shorelineTrack';
-
-/** Marks a `.sl2` `BlockExpression` while Prettier prints it as a `BlockStatement`. */
-export const BLOCK_EXPRESSION = 'shorelineBlockExpression';
 
 /** `(a: T := 1)` or `(a: T)`, which without its brackets is a label. */
 export function keepBrackets(node: OpenNode): OpenNode {
@@ -42,14 +38,6 @@ export function trackStatement(node: TrackStatement): OpenNode {
         label: make('Identifier', node.label, {
             name: canonicalizeTrackLabel(node.label.raw),
         }),
-    });
-}
-
-export function blockExpression(node: BlockExpression): OpenNode {
-    return make('BlockExpression', node, {
-        [BLOCK_EXPRESSION]: true,
-        body: node.body,
-        directives: [],
     });
 }
 

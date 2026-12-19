@@ -112,8 +112,10 @@ export const keyframesWriter = new PanelWriter<KeyframesPanel, KeyframeWrite>({
         [...panel.pendingCode].flatMap(([index, code]) =>
             keyframeWrites(index, code),
         ),
-    toSessionCommit(panel, writes, anchor) {
-        panel.curved.clear();
+    toSessionCommit(panel, writes, anchor, isPreview) {
+        if (!isPreview) {
+            panel.curved.clear();
+        }
         if (writes.length === 0) {
             return null;
         }

@@ -7,8 +7,20 @@ import { normalizeLf } from '../../shared/sessionPaths';
 
 const CONTENT_KEY = 'content';
 const LOCAL_RENDERER_ORIGIN = 'local-renderer';
-const HOST_CONTROL_ORIGIN = 'host-control';
 const INIT_ORIGIN = 'init-disk';
+
+interface HostControlOrigin {
+    kind: 'host-control';
+    peerId?: string;
+}
+
+function isHostControlOrigin(origin: unknown): origin is HostControlOrigin {
+    return (
+        typeof origin === 'object' &&
+        origin !== null &&
+        (origin as HostControlOrigin).kind === 'host-control'
+    );
+}
 
 interface RemotePeerOrigin {
     kind: 'remote-peer';
@@ -23,6 +35,30 @@ function isRemotePeerOrigin(origin: unknown): origin is RemotePeerOrigin {
     );
 }
 
+export interface DocEditedRange {
+    startOffset: number;
+    endOffset: number;
+    startRel: Uint8Array;
+    endRel: Uint8Array;
+    isDelete: boolean;
+}
+
+export interface DocTextMutation {
+    filePath: string;
+    beforeText: string;
+    afterText: string;
+    /** Origin class of the transaction that mutated the document. */
+    authorKind: 'local-renderer' | 'remote-peer' | 'host-control';
+    /** Authoring peer ID when known (`undefined` for local renderer -> Host selfId, or disk sync). */
+    authorPeerId?: string;
+    /** Contiguous ranges touched in `afterText`, anchored via Yjs RelativePosition. */
+    editedRanges: readonly DocEditedRange[];
+    /** Resolves an earlier encoded `Y.RelativePosition` against this doc's current text. */
+    resolveRelPos: (relPos: Uint8Array) => number | null;
+    /** Encodes a `Y.RelativePosition` at `offset` against this doc's current text. */
+    createRelPos: (offset: number, assoc?: number) => Uint8Array;
+}
+
 export interface WorkspaceDocCallbacks {
     /**
      * Emitted when an update should broadcast over `shoreline/yjs`.
@@ -35,6 +71,8 @@ export interface WorkspaceDocCallbacks {
     ) => void;
     /** Emitted when remote peer updates or Host control/disk edits should reach the local renderer. */
     onRendererUpdate: (filePath: string, update: Uint8Array) => void;
+    /** Emitted synchronously after any non-initial text mutation on a tracked doc. */
+    onTextMutated?: (mutation: DocTextMutation) => void;
 }
 
 interface TrackedDoc {
@@ -42,6 +80,7 @@ interface TrackedDoc {
     path: string;
     doc: Y.Doc;
     text: Y.Text;
+    lastText: string;
     savedContent: string | null;
 }
 
@@ -75,8 +114,12 @@ export class WorkspaceDocStore {
         }
     }
 
-    /** Ensure a `Y.Doc` exists for `filePath`, optionally seeding initial LF-normalized text. */
-    ensureDoc(filePath: string, initialContent?: string): TrackedDoc {
+    /** Ensure a `Y.Doc` exists for `filePath`, optionally seeding initial LF-normalized text or an existing Yjs state update. */
+    ensureDoc(
+        filePath: string,
+        initialContent?: string,
+        initialYjsState?: Uint8Array,
+    ): TrackedDoc {
         const existing = this.docs.get(filePath);
         if (existing) {
             return existing;
@@ -89,20 +132,207 @@ export class WorkspaceDocStore {
                 : undefined;
         const entry: TrackedDoc = {
             doc,
+            lastText: '',
             path: filePath,
             savedContent: normalizedInit ?? null,
             text,
         };
-        if (normalizedInit !== undefined && normalizedInit.length > 0) {
+        let seededFromYjs = false;
+        if (initialYjsState && initialYjsState.byteLength > 0) {
+            try {
+                const bytes =
+                    initialYjsState instanceof Uint8Array
+                        ? initialYjsState
+                        : new Uint8Array(initialYjsState);
+                Y.applyUpdate(doc, bytes, INIT_ORIGIN);
+                seededFromYjs = true;
+                if (entry.savedContent === null) {
+                    entry.savedContent = text.toJSON();
+                }
+            } catch {
+                // Corrupt or incompatible initial Yjs bytes: fall back to text seeding.
+            }
+        }
+        if (
+            !seededFromYjs &&
+            normalizedInit !== undefined &&
+            normalizedInit.length > 0
+        ) {
             doc.transact(() => {
                 text.insert(0, normalizedInit);
             }, INIT_ORIGIN);
         }
+        entry.lastText = text.toJSON();
+
+        text.observe((yEvent, tx) => {
+            const beforeText = entry.lastText;
+            const afterText = text.toJSON();
+            entry.lastText = afterText;
+            if (tx.origin === INIT_ORIGIN || beforeText === afterText) {
+                return;
+            }
+            if (!this.callbacks.onTextMutated) {
+                return;
+            }
+            let authorKind: DocTextMutation['authorKind'];
+            let authorPeerId: string | undefined;
+            if (tx.origin === LOCAL_RENDERER_ORIGIN) {
+                authorKind = 'local-renderer';
+            } else if (isRemotePeerOrigin(tx.origin)) {
+                authorKind = 'remote-peer';
+                authorPeerId = tx.origin.peerId;
+            } else if (isHostControlOrigin(tx.origin)) {
+                authorKind = 'host-control';
+                authorPeerId = tx.origin.peerId;
+            } else {
+                return;
+            }
+            let afterCursor = 0;
+            let beforeCursor = 0;
+            const editedRanges: DocEditedRange[] = [];
+            const createRelPos = (offset: number, assoc = 0): Uint8Array => {
+                const clamped = Math.max(0, Math.min(offset, text.length));
+                return Y.encodeRelativePosition(
+                    Y.createRelativePositionFromTypeIndex(text, clamped, assoc),
+                );
+            };
+            const pushInsertRange = (
+                startOffset: number,
+                endOffset: number,
+            ) => {
+                if (endOffset <= startOffset) {
+                    return;
+                }
+                const clampedStart = Math.max(
+                    0,
+                    Math.min(startOffset, text.length),
+                );
+                const clampedEnd = Math.max(
+                    clampedStart,
+                    Math.min(endOffset, text.length),
+                );
+                const startRel = createRelPos(clampedStart, 0);
+                const endRel = createRelPos(
+                    clampedEnd,
+                    clampedEnd > clampedStart ? -1 : 0,
+                );
+                editedRanges.push({
+                    endOffset: clampedEnd,
+                    endRel,
+                    isDelete: false,
+                    startOffset: clampedStart,
+                    startRel,
+                });
+            };
+            const pushDeleteRange = (atAfter: number, deleted: string) => {
+                if (deleted.length === 0) {
+                    return;
+                }
+                const clamped = Math.max(0, Math.min(atAfter, text.length));
+                // Anchor deletions to the preceding character (`assoc = -1`) when
+                // possible so EOF deletions never become a floating EOF sentinel
+                // that drifts past subsequent appends.
+                const rel = createRelPos(clamped, clamped > 0 ? -1 : 0);
+                editedRanges.push({
+                    endOffset: clamped,
+                    endRel: rel,
+                    isDelete: true,
+                    startOffset: clamped,
+                    startRel: rel,
+                });
+            };
+
+            const ops = yEvent.delta;
+            for (let i = 0; i < ops.length; i++) {
+                const op = ops[i];
+                if (typeof op.retain === 'number') {
+                    afterCursor += op.retain;
+                    beforeCursor += op.retain;
+                    continue;
+                }
+                // Coalesce adjacent delete+insert (or insert+delete) replacement
+                // pairs and strip their exact common prefix/suffix.
+                const next = ops[i + 1];
+                const isDelIns =
+                    typeof op.delete === 'number' &&
+                    typeof next?.insert === 'string';
+                const isInsDel =
+                    typeof op.insert === 'string' &&
+                    typeof next?.delete === 'number';
+                if (isDelIns || isInsDel) {
+                    const delLen = isDelIns
+                        ? (op.delete as number)
+                        : (next.delete as number);
+                    const insStr = isInsDel
+                        ? (op.insert as string)
+                        : (next.insert as string);
+                    const deleted = beforeText.slice(
+                        beforeCursor,
+                        beforeCursor + delLen,
+                    );
+                    let prefix = 0;
+                    const minLen = Math.min(deleted.length, insStr.length);
+                    while (
+                        prefix < minLen &&
+                        deleted.charCodeAt(prefix) === insStr.charCodeAt(prefix)
+                    ) {
+                        prefix += 1;
+                    }
+                    let suffix = 0;
+                    while (
+                        suffix < minLen - prefix &&
+                        deleted.charCodeAt(deleted.length - 1 - suffix) ===
+                            insStr.charCodeAt(insStr.length - 1 - suffix)
+                    ) {
+                        suffix += 1;
+                    }
+                    const diffStart = afterCursor + prefix;
+                    const diffEnd = afterCursor + insStr.length - suffix;
+                    const diffDeleted = deleted.slice(
+                        prefix,
+                        deleted.length - suffix,
+                    );
+                    if (diffEnd > diffStart) {
+                        pushInsertRange(diffStart, diffEnd);
+                    } else if (diffDeleted.length > 0) {
+                        pushDeleteRange(diffStart, diffDeleted);
+                    }
+                    beforeCursor += delLen;
+                    afterCursor += insStr.length;
+                    i += 1;
+                    continue;
+                }
+                if (typeof op.insert === 'string') {
+                    const startOffset = afterCursor;
+                    const endOffset = afterCursor + op.insert.length;
+                    afterCursor = endOffset;
+                    pushInsertRange(startOffset, endOffset);
+                } else if (typeof op.delete === 'number') {
+                    const deleted = beforeText.slice(
+                        beforeCursor,
+                        beforeCursor + op.delete,
+                    );
+                    beforeCursor += op.delete;
+                    pushDeleteRange(afterCursor, deleted);
+                }
+            }
+            this.callbacks.onTextMutated({
+                afterText,
+                authorKind,
+                authorPeerId,
+                beforeText,
+                createRelPos,
+                editedRanges,
+                filePath: entry.path,
+                resolveRelPos: (relBytes: Uint8Array) =>
+                    this.resolveRelativePosition(entry.path, relBytes),
+            });
+        });
 
         doc.on('update', (update: Uint8Array, origin: unknown) => {
             if (origin === LOCAL_RENDERER_ORIGIN) {
                 this.callbacks.onNetworkUpdate(entry.path, update);
-            } else if (origin === HOST_CONTROL_ORIGIN) {
+            } else if (isHostControlOrigin(origin)) {
                 this.callbacks.onNetworkUpdate(entry.path, update);
                 this.callbacks.onRendererUpdate(entry.path, update);
             } else if (isRemotePeerOrigin(origin)) {
@@ -197,14 +427,18 @@ export class WorkspaceDocStore {
      */
     resolveRelativePosition(
         filePath: string,
-        relPosBytes: readonly number[],
+        relPosBytes: Uint8Array | readonly number[],
     ): number | null {
         const entry = this.docs.get(filePath);
         if (!entry || relPosBytes.length === 0) {
             return null;
         }
         try {
-            const rel = Y.decodeRelativePosition(new Uint8Array(relPosBytes));
+            const bytes =
+                relPosBytes instanceof Uint8Array
+                    ? relPosBytes
+                    : new Uint8Array(relPosBytes);
+            const rel = Y.decodeRelativePosition(bytes);
             const abs = Y.createAbsolutePositionFromRelativePosition(
                 rel,
                 entry.doc,
@@ -231,11 +465,19 @@ export class WorkspaceDocStore {
      * Apply one or more sequential minimal edits computed by the Host's
      * semantic control commit queue inside a single atomic Yjs transaction.
      */
-    applyHostAtomicEdits(filePath: string, edits: readonly SourceEdit[]): void {
+    applyHostAtomicEdits(
+        filePath: string,
+        edits: readonly SourceEdit[],
+        authorPeerId?: string,
+    ): void {
         const entry = this.docs.get(filePath);
         if (!entry || edits.length === 0) {
             return;
         }
+        const origin: HostControlOrigin = {
+            kind: 'host-control',
+            peerId: authorPeerId,
+        };
         entry.doc.transact(() => {
             for (const edit of edits) {
                 const deleteCount = Math.max(0, edit.end - edit.start);
@@ -247,7 +489,7 @@ export class WorkspaceDocStore {
                     entry.text.insert(edit.start, replacement);
                 }
             }
-        }, HOST_CONTROL_ORIGIN);
+        }, origin);
     }
 
     /** Apply a raw remote Yjs update directly (used by tests and helper callers). */

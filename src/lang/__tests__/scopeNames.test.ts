@@ -23,8 +23,8 @@ describe('what a name refers to', () => {
         ['a muted track', '_x: f(1)\nlead: f(x)', '0 0'],
         ['track read before its label', 'lead: f(x)\nx: f(1)', '1 1'],
         ['track shadowed', 'x: f(1)\n{ const x = 1; f(x) } f(x)', '0 1 1 0'],
-        ['inline', 'lead: f(x := 1, x)\nbass: f(x)', '0 0 0'],
-        ['inline in a const', 'const a = f(x := 1); f(x)', '0 0'],
+        ['inline', 'lead: f(x := 1, x)\nbass: f(x)', '0 0 -'],
+        ['inline in a const', 'const a = f(x := 1, x); f(x)', '0 0 -'],
         ['inline in a block', '{ f(x := 1); f(x) } f(x)', '0 0 -'],
         [
             'inline in a function body',
@@ -38,7 +38,7 @@ describe('what a name refers to', () => {
         ],
         ['inline as an arrow value', 'const g = () => (x := x); f(x)', '0 0 -'],
         ['inline in a ?: branch', 'c ? f(x := 1, x) : f(x); f(x)', '0 0 - -'],
-        ['inline in a ?: test', 'f(x := 1) ? f(x) : f(x); f(x)', '0 0 0 0'],
+        ['inline in a ?: test', '{ f(x := 1) ? f(x) : f(x); f(x) }', '0 0 0 0'],
         ['inline after &&', 'c && f(x := 1, x); f(x)', '0 0 -'],
         ['inline in an optional call', 'g?.(x := 1); f(x)', '0 -'],
         ['inline in a braceless if', 'if (c) f(x := 1, x); else f(x)', '0 0 -'],
@@ -49,7 +49,7 @@ describe('what a name refers to', () => {
         ],
         [
             'inline in a loop head',
-            'for (const a of (x := b)) f(x); f(x)',
+            '{ for (const a of (x := b)) f(x); f(x) }',
             '0 0 0',
         ],
         [
@@ -85,7 +85,7 @@ describe('what a name refers to', () => {
         ['a const wins over a track', 'x: f(1)\nconst x = 1\nf(x)', '- 1 1'],
         [
             'a const wins over an inline name',
-            'f(x := 1); const x = 2; f(x)',
+            '{ f(x := 1); const x = 2; f(x) }',
             '0 1 1',
         ],
 

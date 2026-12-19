@@ -9,42 +9,66 @@ import { buildDeclarations } from '../typescriptLibGen';
 import { libErrors } from './libErrors';
 import { setUpDiagnostics } from '../../../lsp/__tests__/diagnosticsHarness';
 
-const { libSource, libSourceV2 } = buildDeclarations(schemas);
+const { libSource } = buildDeclarations(schemas);
 
 const { errorsIn } = setUpDiagnostics();
 
 describe('generated DSL lib', () => {
     test('names only types it declares', () => {
         expect(libErrors(libSource)).toEqual([]);
-        expect(libErrors(libSourceV2)).toEqual([]);
         expect(libErrors('declare const a: Missing;')).toEqual([
             expect.stringContaining("Cannot find name 'Missing'"),
         ]);
     });
 
-    test('v2 lib omits $cycle, .cycle(), explicit id, DropFirst, KitOutputs, and KitPattern.lanes', () => {
+    test('lib includes $cycle and .cycle() while omitting explicit id and KitPattern.lanes', () => {
         expect(libSource).toContain('export function $cycle');
-        expect(libSource).toMatch(/\bid\?:\s*string/);
-        expect(libSourceV2).not.toContain('export function $cycle');
-        expect(libSourceV2).not.toMatch(/^\s*cycle\s*\(/m);
-        expect(libSourceV2).not.toContain('type DropFirst');
-        expect(libSourceV2).not.toContain('type KitOutputs');
-        expect(libSourceV2).not.toMatch(/\bid\?:\s*string/);
-        const kitStart = libSourceV2.indexOf('interface KitPattern');
+        expect(libSource).toMatch(/^\s*cycle\s*\(/m);
+        expect(libSource).toContain('export type CycleConfig');
+        expect(libSource).toContain('export type KitCycleConfig');
+        expect(libSource).not.toContain('type DropFirst');
+        expect(libSource).toContain('type KitOutputs');
+        expect(libSource).not.toMatch(/\bid\?:\s*string/);
+        const kitStart = libSource.indexOf('interface KitPattern');
         expect(kitStart).toBeGreaterThan(-1);
-        const kitEnd = libSourceV2.indexOf('\n}', kitStart);
-        expect(libSourceV2.slice(kitStart, kitEnd)).not.toMatch(/\blanes\s*\(/);
+        const kitEnd = libSource.indexOf('\n}', kitStart);
+        expect(libSource.slice(kitStart, kitEnd)).not.toMatch(/\blanes\s*\(/);
+        expect(libSource.slice(kitStart, kitEnd)).toMatch(/\bcycle\s*\(/);
+    });
+
+    test('kit patterns support $cycle(kit).k and kit.cycle().k while rejecting lanes', async () => {
+        expect(
+            await errorsIn(`
+                const drums = $\`bd sd\`.kit();
+                kick: $tr808.kick($cycle(drums, { groove: 0 }).k.bd);
+                snare: $tr808.snare(drums.cycle({ ribbon: [0, 2] }).k.sd);
+                const custom = $\`hat\`.kit(['hat']);
+                hihat: $tr808.hiHat(custom.cycle().k.hat);
+            `),
+        ).toEqual([]);
+        expect(
+            await errorsIn(`
+                const drums = $\`bd sd\`.kit();
+                const bad = $cycle(drums, { lanes: 3 });
+            `),
+        ).toHaveLength(1);
+        expect(
+            await errorsIn(`
+                const drums = $\`bd sd\`.kit();
+                const bad = drums.cycle({ lanes: 3 });
+            `),
+        ).toHaveLength(1);
     });
 
     test('collections index and iterate as one-lane collections', async () => {
         const patchErrors = await errorsIn(`
-                const [a, b] = $saw(['c3', 'e3']);
-                out: a.amp(2);
-                out2: b[0][0].add(1);
+                const pair = $saw(['c3', 'e3']);
+                out: pair[0].amp(2);
+                out2: pair[1][0].add(1);
                 for (const voice of $sine(['c3', 'g3'])) voice.scope();
-                out3: $saw([a, b[0]]);
-                $r($sine('1hz'), $sine('2hz')[0]).range(0, 1);
                 $deferred(2)[1].set($sine('c3'));
+                out3: $saw([pair[0], pair[1][0]]);
+                const ranged = $r($sine('1hz'), $sine('2hz')[0]).range(0, 1);
                 out4: $sine($clock._tempo.div(60));
                 const tap = $trackTap('bass');
                 tap[0].level.range(0, 1);
@@ -69,15 +93,15 @@ describe('generated DSL lib', () => {
     test('concat joins collections of one type and keeps that type', async () => {
         const patchErrors = await errorsIn(`
                 out: $sine('c3').concat($saw('e3'));
-                $sine('1hz').range(0, 1).concat($sine('2hz')).range(0, 5);
+                const r = $sine('1hz').range(0, 1).concat($sine('2hz')).range(0, 5);
                 const oscs = $enosc('c3').concat($enosc('g3'));
                 out2: oscs._all;
                 out3: $saw(oscs);
                 const seq = $('c4 e4').concat($('g3 b3'));
                 out4: $perc(seq._trig);
-                seq.concat($('c5'))._gate.scope();
+                const s = seq.concat($('c5'))._gate.scope();
                 const tap = $trackTap('bass').concat($trackTap('lead'));
-                tap.level.range(0, 1);
+                const lvl = tap.level.range(0, 1);
             `);
         expect(patchErrors).toEqual([]);
     });
@@ -85,7 +109,7 @@ describe('generated DSL lib', () => {
     test('a module with several outputs takes any signal in concat', async () => {
         expect(
             await errorsIn(`
-                $enosc('c3').concat($sine('c3'))._root.scope();
+                const r = $enosc('c3').concat($sine('c3'))._root.scope();
                 out: $saw('c3').lpf('c5').concat($enosc('c3'))._24db;
                 verb: $bus((mix) => mix.lpf('c5').concat($sine('c3')));
             `),
@@ -93,11 +117,15 @@ describe('generated DSL lib', () => {
     });
 
     test('a pattern rejects a collection of another type in concat', async () => {
-        expect(await errorsIn(`$('c4').concat($enosc('c3'));`)).toHaveLength(1);
+        expect(
+            await errorsIn(`const bad = $('c4').concat($enosc('c3'));`),
+        ).toHaveLength(1);
     });
 
     test('a module with several outputs takes no plain value in concat', async () => {
-        expect(await errorsIn(`$enosc('c3').concat('g3');`)).toHaveLength(1);
+        expect(
+            await errorsIn(`const bad = $enosc('c3').concat('g3');`),
+        ).toHaveLength(1);
     });
 
     test('$v.video exposes _playhead as an unbounded Collection, preserved by out/preview and dropped by chains', async () => {
@@ -115,14 +143,18 @@ describe('generated DSL lib', () => {
         ).toEqual([]);
         expect(
             await errorsIn(
-                `$v.video('/clips/loop.mp4')._playhead.range(0, 1);`,
+                `const bad = $v.video('/clips/loop.mp4')._playhead.range(0, 1);`,
             ),
         ).toHaveLength(1);
         expect(
-            await errorsIn(`$v.video('/clips/loop.mp4').invert()._playhead;`),
+            await errorsIn(
+                `const bad = $v.video('/clips/loop.mp4').invert()._playhead;`,
+            ),
         ).toHaveLength(1);
         expect(
-            await errorsIn(`$v.image('/pictures/a.png')._playhead;`),
+            await errorsIn(
+                `const bad = $v.image('/pictures/a.png')._playhead;`,
+            ),
         ).toHaveLength(1);
     });
 
@@ -137,8 +169,8 @@ describe('generated DSL lib', () => {
                 const seqs = [];
                 for (let i = 0; i < 3; i++) seqs.push($('c e g'));
                 out: $sine(seqs).amp($perc(seqs));
-                seqs[0].notAMethod();
-                function voice(s) { return $saw(s); }
+                const bad = seqs[0].notAMethod();
+                const voice = (s) => $saw(s);
                 let later;
                 later = voice('c3');
             `),
@@ -331,9 +363,9 @@ lead: $saw('c3').track({ sends: kick })
     test('a name bound to an untyped value is a signal', async () => {
         expect(
             await labelErrors(`
-function chain(s) { return s.lpf(1) }
+const chain = (s) => s.lpf(1)
 lead: chain($saw('c3'))
-lead.lpf(2)
+lead2: lead.lpf(2)
 `),
         ).toEqual([]);
     });
@@ -352,8 +384,8 @@ verb: $bus((mix) => mix.plate())
             await labelErrors(`
 kick: $sine('c1').amp(bass.active)
 bass: $saw('c2').amp(kick.active)
-kick.nothing
-bass.nothing
+const a = kick.nothing
+const b = bass.nothing
 `),
         ).toHaveLength(2);
     });
@@ -420,7 +452,7 @@ fx: $sine('c5')
     test('a group the editor cannot type is left to the run', async () => {
         expect(
             await labelErrors(`
-function fx(g) { return g }
+const fx = (g) => g
 kick$drums: $sine('c1')
 drums: fx($group())
 hat$perc: $noise().amp(perc.active)

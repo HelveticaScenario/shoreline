@@ -84,7 +84,7 @@ function renderFactoryFunction(
     moduleSchema: Schema,
     indent: string,
     allowId = true,
-): LibText {
+): LibText[] {
     const functionName = moduleSchema.name.split('.').pop()!;
     const { args, docLines } = buildSignature(moduleSchema, {
         allowId,
@@ -97,10 +97,12 @@ function renderFactoryFunction(
         overloadArgs: string[],
         type: string,
         typeParams = '',
+        overloadDoc = doc,
     ) => [
-        ...doc,
+        ...overloadDoc,
         `${indent}export function ${functionName}${typeParams}(${overloadArgs.join(', ')}): ${type};`,
     ];
+    const extra: LibText[] = [];
     const lines: string[] = [];
     const tagged = rangedParams(moduleSchema);
     if (tagged) {
@@ -116,23 +118,60 @@ function renderFactoryFunction(
     if (declaring) {
         lines.push(...overload(declaring, 'CollectionWithRange'));
     }
-    // A kit's `$cycle` reads each symbol's lane by name.
+    // A kit's `$cycle` reads each symbol's lane by name and fixes its lane count from its symbols.
     if (moduleSchema.name === '$cycle') {
-        lines.push(
-            ...overload(
-                ['pattern: KitPattern<K>', ...args.slice(1)],
-                'KitOutputs<K>',
-                '<K extends string>',
-            ),
-        );
+        const configMatch = args[1]?.match(/^config(\??):\s*(.+)$/);
+        if (configMatch) {
+            const [, optional, configBody] = configMatch;
+            extra.push(
+                documented(
+                    'CycleConfig',
+                    page('module', '$cycle'),
+                    `${indent}/** Configuration options for \`$cycle\`. */`,
+                    `${indent}export type CycleConfig = ${configBody};`,
+                ),
+                '',
+                documented(
+                    'KitCycleConfig',
+                    page('module', '$cycle'),
+                    `${indent}/** Configuration options for \`$cycle\` on a kit pattern (without \`lanes\`). */`,
+                    `${indent}export type KitCycleConfig = Omit<CycleConfig, 'lanes'>;`,
+                ),
+                '',
+            );
+            args[1] = `config${optional}: CycleConfig`;
+            lines.push(
+                ...overload(
+                    [
+                        'pattern: KitPattern<K>',
+                        `config${optional}: KitCycleConfig`,
+                        ...args.slice(2),
+                    ],
+                    'KitOutputs<K>',
+                    '<K extends string>',
+                    doc.filter((line) => !line.includes('- lanes -')),
+                ),
+            );
+        } else {
+            lines.push(
+                ...overload(
+                    ['pattern: KitPattern<K>', ...args.slice(1)],
+                    'KitOutputs<K>',
+                    '<K extends string>',
+                ),
+            );
+        }
     }
     lines.push(...overload(args, returnType));
 
-    return documented(
-        moduleSchema.name,
-        page('module', moduleSchema.name),
-        ...lines,
-    );
+    return [
+        ...extra,
+        documented(
+            moduleSchema.name,
+            page('module', moduleSchema.name),
+            ...lines,
+        ),
+    ];
 }
 
 function renderInterface(
@@ -153,7 +192,7 @@ function renderInterface(
     }
 
     // Render the factory function
-    lines.push(renderFactoryFunction(classSpec, indent, allowId));
+    lines.push(...renderFactoryFunction(classSpec, indent, allowId));
     return lines;
 }
 

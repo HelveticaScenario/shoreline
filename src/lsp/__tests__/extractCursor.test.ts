@@ -10,9 +10,7 @@ extracts('The expression a cursor is on', [
         {
             constant: ['const extracted = $`c e g`', 'kick: $saw(extracted)'],
             function: [
-                'function extractedFn() {',
-                '  return $`c e g`',
-                '}',
+                'const extractedFn = () => $`c e g`',
                 'kick: $saw(extractedFn())',
             ],
         },
@@ -23,9 +21,7 @@ extracts('The expression a cursor is on', [
         {
             constant: ['const extracted = $saw(1).lpf(800)', 'kick: extracted'],
             function: [
-                'function extractedFn() {',
-                '  return $saw(1).lpf(800)',
-                '}',
+                'const extractedFn = () => $saw(1).lpf(800)',
                 'kick: extractedFn()',
             ],
         },
@@ -36,9 +32,7 @@ extracts('The expression a cursor is on', [
         {
             constant: ['const extracted = $saw($sine(2))', 'kick: extracted'],
             function: [
-                'function extractedFn() {',
-                '  return $saw($sine(2))',
-                '}',
+                'const extractedFn = () => $saw($sine(2))',
                 'kick: extractedFn()',
             ],
         },
@@ -49,9 +43,7 @@ extracts('The expression a cursor is on', [
         {
             constant: ['const extracted = `a${1}b`', 'const s = extracted'],
             function: [
-                'function extractedFn() {',
-                '  return `a${1}b`',
-                '}',
+                'const extractedFn = () => `a${1}b`',
                 'const s = extractedFn()',
             ],
         },
@@ -62,96 +54,134 @@ extracts('The expression a cursor is on', [
         {
             constant: ['const extracted = 1 + 2 * 3', 'const a = extracted'],
             function: [
-                'function extractedFn() {',
-                '  return 1 + 2 * 3',
-                '}',
+                'const extractedFn = () => 1 + 2 * 3',
                 'const a = extractedFn()',
             ],
         },
     ],
     [
         'right after a value',
-        "const a = $btn('go'¦)",
+        ["const g = $cGroup('G')", "const a = $btn('go', g¦)"],
         {
-            constant: ["const extracted = $btn('go')", 'const a = extracted'],
+            constant: [
+                "const g = $cGroup('G')",
+                "const extracted = $btn('go', g)",
+                'const a = extracted',
+            ],
             function: [
-                'function extractedFn() {',
-                "  return $btn('go')",
-                '}',
+                "const g = $cGroup('G')",
+                "const extractedFn = () => $btn('go', g)",
                 'const a = extractedFn()',
             ],
         },
     ],
     [
         'on a property that is written, the assignment',
-        ['const o = { a: 1 }', 'o.¦a = 3'],
+        ['const f = () => {', '  const o = { a: 1 }', '  o.¦a = 3', '}'],
         {
-            constant: ['const o = { a: 1 }', 'const extracted = (o.a = 3)'],
-            function: [
-                'const o = { a: 1 }',
-                'function extractedFn() {',
-                '  return (o.a = 3)',
+            constant: [
+                'const f = () => {',
+                '  const o = { a: 1 }',
+                '  const extracted = (o.a = 3)',
                 '}',
-                'extractedFn()',
+            ],
+            function: [
+                'const f = () => {',
+                '  const o = { a: 1 }',
+                '  function extractedFn() {',
+                '    return (o.a = 3)',
+                '  }',
+                '  extractedFn()',
+                '}',
             ],
         },
     ],
     [
         'on an object that is written, the assignment',
-        ['const o = { a: 1 }', '¦o.a = 3'],
+        ['const f = () => {', '  const o = { a: 1 }', '  ¦o.a = 3', '}'],
         {
-            constant: ['const o = { a: 1 }', 'const extracted = (o.a = 3)'],
-            function: [
-                'const o = { a: 1 }',
-                'function extractedFn() {',
-                '  return (o.a = 3)',
+            constant: [
+                'const f = () => {',
+                '  const o = { a: 1 }',
+                '  const extracted = (o.a = 3)',
                 '}',
-                'extractedFn()',
+            ],
+            function: [
+                'const f = () => {',
+                '  const o = { a: 1 }',
+                '  function extractedFn() {',
+                '    return (o.a = 3)',
+                '  }',
+                '  extractedFn()',
+                '}',
             ],
         },
     ],
     [
         'on a list that is written, the assignment',
-        ['const xs = [1]', 'x¦s[0] = 2'],
+        ['const f = () => {', '  const xs = [1]', '  x¦s[0] = 2', '}'],
         {
-            constant: ['const xs = [1]', 'const extracted = (xs[0] = 2)'],
-            function: [
-                'const xs = [1]',
-                'function extractedFn() {',
-                '  return (xs[0] = 2)',
+            constant: [
+                'const f = () => {',
+                '  const xs = [1]',
+                '  const extracted = (xs[0] = 2)',
                 '}',
-                'extractedFn()',
+            ],
+            function: [
+                'const f = () => {',
+                '  const xs = [1]',
+                '  function extractedFn() {',
+                '    return (xs[0] = 2)',
+                '  }',
+                '  extractedFn()',
+                '}',
             ],
         },
     ],
     [
         'on a property that is counted up, the update',
-        ['const o = { n: 1 }', 'o.¦n++'],
+        ['const f = () => {', '  const o = { n: 1 }', '  o.¦n++', '}'],
         {
-            constant: ['const o = { n: 1 }', 'const extracted = o.n++'],
-            function: [
-                'const o = { n: 1 }',
-                'function extractedFn() {',
-                '  return o.n++',
+            constant: [
+                'const f = () => {',
+                '  const o = { n: 1 }',
+                '  const extracted = o.n++',
                 '}',
-                'extractedFn()',
+            ],
+            function: [
+                'const f = () => {',
+                '  const o = { n: 1 }',
+                '  function extractedFn() {',
+                '    return o.n++',
+                '  }',
+                '  extractedFn()',
+                '}',
             ],
         },
     ],
     [
         'on a property that is deleted, the deletion',
-        ['const o: any = { a: 1 }', 'delete o.¦a'],
+        [
+            'const f = () => {',
+            '  const o: any = { a: 1 }',
+            '  delete o.¦a',
+            '}',
+        ],
         {
             constant: [
-                'const o: any = { a: 1 }',
-                'const extracted = delete o.a',
+                'const f = () => {',
+                '  const o: any = { a: 1 }',
+                '  const extracted = delete o.a',
+                '}',
             ],
             function: [
-                'const o: any = { a: 1 }',
-                'function extractedFn() {',
-                '  return delete o.a',
+                'const f = () => {',
+                '  const o: any = { a: 1 }',
+                '  function extractedFn() {',
+                '    return delete o.a',
+                '  }',
+                '  extractedFn()',
                 '}',
-                'extractedFn()',
             ],
         },
     ],
@@ -166,9 +196,7 @@ extracts('The expression a cursor is on', [
             ],
             function: [
                 'const o = { a: 1 }',
-                'function extractedFn() {',
-                '  return ([o.a] = [2])',
-                '}',
+                'const extractedFn = () => ([o.a] = [2])',
                 'const z = extractedFn()',
             ],
         },
@@ -184,9 +212,7 @@ extracts('The expression a cursor is on', [
             ],
             function: [
                 'const tag = (...parts: any[]) => parts',
-                'function extractedFn() {',
-                '  return tag`a${1}b`',
-                '}',
+                'const extractedFn = () => tag`a${1}b`',
                 'const t = extractedFn()',
             ],
         },

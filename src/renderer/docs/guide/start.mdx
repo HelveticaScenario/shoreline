@@ -32,9 +32,8 @@ waits for the start of the next bar, so it lands in time with the music. For a
 quicker change, <Key command="shoreline.updatePatchNextBeat" /> waits only for
 the next beat.
 
-When you don't want to wait at all, press the shortcut twice: a second update
-while one is waiting goes through right away. The **Update Patch** button at
-the top of the window always updates right away.
+When you don't want to wait at all, press the shortcut (or click **Update
+Patch**) twice: a second update while one is waiting goes through right away.
 
 Changed your mind while an update is waiting? Press
 <Key command="shoreline.cancelQueuedUpdate" /> to cancel it, and the patch
@@ -42,7 +41,10 @@ that's playing carries on as it was. <Key command="shoreline.stop" /> stops
 everything.
 
 Edit and update as often as you like. Any module you kept carries on from
-where it was, so phases, envelopes and sequences don't restart under you.
+where it was, so phases, envelopes and sequences don't restart under you. If
+one track has a syntax or runtime error while you edit, Shoreline holds its
+previous audio in place and still applies your updates to the rest of the
+patch, highlighting updated tracks briefly and marking held tracks until fixed.
 
 ## Where things are
 

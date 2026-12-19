@@ -24,7 +24,6 @@ import { executePatchScript, type DSLExecutionOptions } from '../executor';
 import { patchRefusal } from '../patchRefusal';
 import { PATCH_EXAMPLES } from './patchExamples';
 import { loadWav } from './runPatch';
-import { rewriteSlToSl2 } from './sl2ExampleRewriter';
 
 const stubLoadMediaAudio: NonNullable<DSLExecutionOptions['loadMediaAudio']> = (
     path,
@@ -46,14 +45,8 @@ const EXECUTION_OPTIONS: DSLExecutionOptions = {
     workspaceRoot: '/workspace',
 };
 
-const SL2_EXAMPLES = PATCH_EXAMPLES.map(({ code, title }) => ({
-    original: code,
-    sl2: rewriteSlToSl2(code, title),
-    title,
-}));
-
-function runSl2(source: string) {
-    const result = compilePatch(source, 'sl2');
+function runSl(source: string) {
+    const result = compilePatch(source);
     if (result.status !== 'ok') {
         if (result.status === 'refused') {
             throw patchRefusal(source, result.diagnostics);
@@ -63,16 +56,14 @@ function runSl2(source: string) {
     return executePatchScript(result.compiled, schemas, EXECUTION_OPTIONS);
 }
 
-describe('all docs and guide examples rewritten to .sl2', () => {
-    test('examples are collected and rewritten', () => {
-        expect(SL2_EXAMPLES.length).toBeGreaterThan(500);
+describe('all docs and guide examples as raw .sl2', () => {
+    test('examples are collected', () => {
+        expect(PATCH_EXAMPLES.length).toBeGreaterThan(500);
     });
 
-    test.each(SL2_EXAMPLES)('$title', async ({ sl2 }) => {
-        // 1. Strict .sl2 parse and AST validation
+    test.each(PATCH_EXAMPLES)('$title', async ({ code: sl2 }) => {
         const parsed = parseShoreline(sl2, {
             cache: false,
-            dialect: 'sl2',
             recover: false,
         });
         expect(parsed.recovered).toBe(false);
@@ -80,24 +71,21 @@ describe('all docs and guide examples rewritten to .sl2', () => {
         const validation = validateShorelineAst(parsed);
         expect(validation.diagnostics).toEqual([]);
 
-        // 2. Prettier formatting round-trip in .sl2
         const formatted = await formatShorelineText(
             sl2,
             resolvePrettierOptions(DEFAULT_PRETTIER_OPTIONS),
-            'sl2',
         );
         const reparsed = parseShoreline(formatted, {
             cache: false,
-            dialect: 'sl2',
             recover: false,
         });
         expect(reparsed.diagnostics).toEqual([]);
         expect(sameProgram(parsed, reparsed)).toBe(true);
 
         // 3. Compile, execute, and validate with Rust engine
-        let result: ReturnType<typeof runSl2>;
+        let result: ReturnType<typeof runSl>;
         try {
-            result = runSl2(sl2);
+            result = runSl(sl2);
         } catch (error) {
             throw new Error(
                 `Example failed to execute in .sl2:\n\n${sl2}\n\n→ ${

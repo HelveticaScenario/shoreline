@@ -9,7 +9,7 @@ describe('$v modules', () => {
         it('combines whole signals through one helper per operation', () => {
             const wgsl = wgslOf(`
                 const c = $v.hsv($v.ramp());
-                $v.out($v.add($v.mult(c, $v.ramp('vertical')), $v.mult($v.ramp(), 0.5)));
+                const v = $v.out($v.add($v.mult(c, $v.ramp('vertical')), $v.mult($v.ramp(), 0.5)));
             `);
             expect(wgsl.match(/fn video_mult\(/g)).toHaveLength(1);
             expect(wgsl).toMatch(/let v\d: vec4f = video_mult\(v\d, v\d\);/);
@@ -20,16 +20,18 @@ describe('$v modules', () => {
 
         it('blends with an unclipped amount, half way by default', () => {
             expect(
-                wgslOf(`$v.out($v.blend($v.ramp(), $v.solid(1, 0, 0), 1.5));`),
+                wgslOf(
+                    `const v = $v.out($v.blend($v.ramp(), $v.solid(1, 0, 0), 1.5));`,
+                ),
             ).toMatch(/let v\d: vec4f = mix\(v\d, v\d, 1\.5\);/);
-            expect(wgslOf(`$v.ramp().blend($v.solid(1, 0, 0)).out();`)).toMatch(
-                /let v\d: vec4f = mix\(v\d, v\d, 0\.5\);/,
-            );
+            expect(
+                wgslOf(`const v = $v.ramp().blend($v.solid(1, 0, 0)).out();`),
+            ).toMatch(/let v\d: vec4f = mix\(v\d, v\d, 0\.5\);/);
         });
 
         it('gives a number to a signal operand as an opaque gray', () => {
             const wgsl = wgslOf(`
-                $v.out($v.add($v.solid(1, 0, 0), 0.25));
+                const v = $v.out($v.add($v.solid(1, 0, 0), 0.25));
             `);
             expect(wgsl).toContain('vec4f(vec3f(0.25), 1.0)');
         });
@@ -38,7 +40,7 @@ describe('$v modules', () => {
             const wgsl = wgslOf(`
                 const a = $v.shape(0.2);
                 const b = $v.shape(0.1, 0, { shape: 'box' });
-                $v.out($v.key($v.hsv(a), $v.procAmp($v.hsv(b)), $v.comparator(a)));
+                const v = $v.out($v.key($v.hsv(a), $v.procAmp($v.hsv(b)), $v.comparator(a)));
             `);
             expect(wgsl.match(/fn shape_edge/g)).toHaveLength(1);
             expect(wgsl.match(/fn hsv_to_rgb/g)).toHaveLength(1);
@@ -47,12 +49,12 @@ describe('$v modules', () => {
 
         it('reads the brightness of a signal given where a number is wanted', () => {
             const wgsl = wgslOf(
-                `$v.out($v.mix($v.ramp(), $v.ramp('vertical'), $v.hsv(0.3)));`,
+                `const v = $v.out($v.mix($v.ramp(), $v.ramp('vertical'), $v.hsv(0.3)));`,
             );
             expect(wgsl).toMatch(
                 /mix\(v\d, v\d, clamp\(video_luma\(v\d\), 0\.0, 1\.0\)\)/,
             );
-            expect(() => exec(`$v.comparator('x');`)).toThrow(
+            expect(() => exec(`const v = $v.comparator('x');`)).toThrow(
                 /\$v\.comparator: input must be a number, a video signal or an audio signal/,
             );
         });
@@ -60,7 +62,7 @@ describe('$v modules', () => {
         it('rejects an invalid shape option', () => {
             expect(() =>
                 exec(
-                    `$v.out($v.hsv($v.shape(0.2, 0, { shape: 'star', mapX: 0.5, mapY: 0.5 })));`,
+                    `const v = $v.out($v.hsv($v.shape(0.2, 0, { shape: 'star', mapX: 0.5, mapY: 0.5 })));`,
                 ),
             ).toThrow(/param "shape" must be one of circle, box, diamond/);
         });
@@ -70,13 +72,13 @@ describe('$v modules', () => {
         const wgslOf = (source: string) => exec(source).video!.wgsl;
 
         it('compiles an untransformed ramp to the bare frame coordinate', () => {
-            const wgsl = wgslOf(`$v.out($v.solid($v.ramp(), 0, 0));`);
+            const wgsl = wgslOf(`const v = $v.out($v.solid($v.ramp(), 0, 0));`);
             expect(wgsl).toContain('let v0: vec4f = vec4f(vec3f(uv.x), 1.0);');
         });
 
         it('routes a transformed ramp through video_transform', () => {
             const wgsl = wgslOf(
-                `$v.out($v.solid($v.ramp('vertical', { rotate: 0.1, zoom: 2 }), 0, 0));`,
+                `const v = $v.out($v.solid($v.ramp('vertical', { rotate: 0.1, zoom: 2 }), 0, 0));`,
             );
             expect(wgsl).toContain(
                 'video_transform(uv, 2.0, 0.1, vec2f(0.0, 0.0)).y',
@@ -85,7 +87,7 @@ describe('$v modules', () => {
 
         it('offers radial and angular ramps', () => {
             const wgsl = wgslOf(
-                `$v.out($v.solid($v.ramp('radial'), $v.ramp('angular'), 0));`,
+                `const v = $v.out($v.solid($v.ramp('radial'), $v.ramp('angular'), 0));`,
             );
             expect(wgsl).toContain('ramp_radius(uv)');
             expect(wgsl).toContain('ramp_angle(uv)');
@@ -94,7 +96,7 @@ describe('$v modules', () => {
         it('declares the shared transform once when ramps and feedback both use it', () => {
             const wgsl = wgslOf(`
                 const r = $v.ramp('horizontal', { rotate: 0.1 });
-                $v.out($v.feedback((prev) => $v.mix($v.hsv(r), prev, 0.9), { rotate: 0.01 }));
+                const v = $v.out($v.feedback((prev) => $v.mix($v.hsv(r), prev, 0.9), { rotate: 0.01 }));
             `);
             expect(wgsl.match(/fn video_transform/g)).toHaveLength(1);
         });
@@ -102,14 +104,14 @@ describe('$v modules', () => {
         it('lets a slider drive a ramp transform', () => {
             const { video } = exec(`
                 const spin = $slider('Spin', 0, -0.5, 0.5);
-                $v.out($v.hsv($v.ramp('angular', { rotate: spin })));
+                const v = $v.out($v.hsv($v.ramp('angular', { rotate: spin })));
             `);
             expect(video!.uniforms).toHaveLength(1);
         });
 
         it('puts red and blue an offset in cycles either side of green, as Hydra osc does', () => {
             const wgsl = wgslOf(
-                `$v.osc(4, 0.1, 0.25, { shape: 'saw' }).out();`,
+                `const v = $v.osc(4, 0.1, 0.25, { shape: 'saw' }).out();`,
             );
             expect(wgsl).toMatch(
                 /osc_saw_split\(video_luma\(v\d\) \* 4\.0 \+ 0\.1, 0\.25\)/,
@@ -130,7 +132,7 @@ describe('$v modules', () => {
         });
 
         it('draws one gray wave for a constant offset of 0', () => {
-            const wgsl = wgslOf(`$v.osc(4).out();`);
+            const wgsl = wgslOf(`const v = $v.osc(4).out();`);
             expect(wgsl).toMatch(
                 /vec4f\(vec3f\(osc_sine\(fract\(video_luma\(v\d\) \* 4\.0 \+ 0\.0\)\)\), 1\.0\)/,
             );
@@ -144,7 +146,7 @@ describe('$v modules', () => {
             const wgsl = wgslOf(`
                 const x = $v.ramp();
                 const y = $v.ramp('vertical');
-                $v.out($v.solid(
+                const v = $v.out($v.solid(
                     $v.max($v.wrap(x, 3), $v.fold(y, 4)),
                     $v.min(x, y),
                     0,
@@ -157,7 +159,7 @@ describe('$v modules', () => {
 
         it('shapes each channel of a color and keeps its alpha', () => {
             const wgsl = wgslOf(
-                `$v.hsv($v.ramp()).posterize(3).comparator(0.4).out();`,
+                `const v = $v.hsv($v.ramp()).posterize(3).comparator(0.4).out();`,
             );
             expect(wgsl).toMatch(/video_posterize\(v\d, 3\.0, 0\.6\)/);
             expect(wgsl).toMatch(/video_comparator\(v\d, 0\.4, 0\.0\)/);
@@ -165,7 +167,7 @@ describe('$v modules', () => {
         });
 
         it('posterizes to finite levels at bins or gamma 0', () => {
-            const wgsl = wgslOf(`$v.ramp().posterize().out();`);
+            const wgsl = wgslOf(`const v = $v.ramp().posterize().out();`);
             for (const [bins, gamma] of [
                 [0, 0.6],
                 [3, 0],
@@ -185,7 +187,7 @@ describe('$v modules', () => {
         });
 
         it("posterizes along a gamma curve, as Hydra's posterize does", () => {
-            const wgsl = wgslOf(`$v.ramp().posterize().out();`);
+            const wgsl = wgslOf(`const v = $v.ramp().posterize().out();`);
             const level = (x: number, bins: number, gamma: number) =>
                 (
                     callWgsl(
@@ -226,7 +228,7 @@ describe('$v modules', () => {
         });
 
         it('folds to match the input times the gain below 1 / gain', () => {
-            const wgsl = wgslOf(`$v.ramp().fold(4).out();`);
+            const wgsl = wgslOf(`const v = $v.ramp().fold(4).out();`);
             const fold = (x: number) =>
                 (callWgsl(wgsl, 'video_fold', [x, x, x, 1], 4) as number[])[0];
             expect(fold(0.1)).toBeCloseTo(0.4);
@@ -235,9 +237,9 @@ describe('$v modules', () => {
         });
 
         it('swaps the sides of comparator with invert', () => {
-            const above = wgslOf(`$v.ramp().comparator(0.3).out();`);
+            const above = wgslOf(`const v = $v.ramp().comparator(0.3).out();`);
             const below = wgslOf(
-                `$v.ramp().comparator(0.3, 0, { invert: true }).out();`,
+                `const v = $v.ramp().comparator(0.3, 0, { invert: true }).out();`,
             );
             expect(above).toContain('clamp((x - vec3f(threshold))');
             expect(below).toContain('clamp((vec3f(threshold) - x)');
@@ -245,7 +247,9 @@ describe('$v modules', () => {
         });
 
         it('rejects an unknown ramp axis', () => {
-            expect(() => exec(`$v.out($v.solid($v.ramp('q'), 0, 0));`)).toThrow(
+            expect(() =>
+                exec(`const v = $v.out($v.solid($v.ramp('q'), 0, 0));`),
+            ).toThrow(
                 /param "axis" must be one of horizontal, vertical, radial, angular/,
             );
         });
@@ -253,7 +257,7 @@ describe('$v modules', () => {
 
     describe('noise', () => {
         it('compiles to simplex noise of the pixel position by default', () => {
-            const { video } = exec(`$v.out($v.noise(4, $v.time));`);
+            const { video } = exec(`const v = $v.out($v.noise(4, $v.time));`);
             expect(video!.wgsl).toContain('fn noise_simplex(');
             expect(video!.wgsl).not.toContain('fn noise_value(');
             expect(video!.wgsl).toMatch(
@@ -262,20 +266,20 @@ describe('$v modules', () => {
         });
 
         it('keeps the default position in proportion, measured from the center in frame heights', () => {
-            const { wgsl } = exec(`$v.out($v.noise());`).video!;
+            const { wgsl } = exec(`const v = $v.out($v.noise());`).video!;
             expect(wgsl).toContain(
                 'return (p - vec2f(0.5)) * vec2f(u.resolution.x / u.resolution.y, 1.0);',
             );
             expect(wgsl).toContain('video_frame_point(vec2f(');
             expect(
-                exec(`$v.out($v.noise(5, 0, { mapX: $v.ramp() }));`).video!
-                    .wgsl,
+                exec(`const v = $v.out($v.noise(5, 0, { mapX: $v.ramp() }));`)
+                    .video!.wgsl,
             ).not.toContain('video_frame_point');
         });
 
         it('reads given coordinates times the scale, with z 0 by default', () => {
             const { video } = exec(
-                `$v.out($v.hsv($v.noise(2, 0, { mapX: 0.5, mapY: 0.25 })));`,
+                `const v = $v.out($v.hsv($v.noise(2, 0, { mapX: 0.5, mapY: 0.25 })));`,
             );
             expect(video!.wgsl).toContain(
                 'noise_simplex(vec3f(vec2f(0.5, 0.25) * 2.0, 0.0))',
@@ -285,7 +289,7 @@ describe('$v modules', () => {
         it('compiles each type to its own algorithm and only the helpers it needs', () => {
             const wgslOf = (type: string) =>
                 exec(
-                    `$v.out($v.noise(1, 0, { type: '${type}', mapX: 0.5, mapY: 0.5 }));`,
+                    `const v = $v.out($v.noise(1, 0, { type: '${type}', mapX: 0.5, mapY: 0.5 }));`,
                 ).video!.wgsl;
             expect(wgslOf('value')).toContain('noise_value(vec3f(');
             expect(wgslOf('value')).not.toContain('fn noise_grad(');
@@ -298,7 +302,7 @@ describe('$v modules', () => {
         it('rejects an unknown type', () => {
             expect(() =>
                 exec(
-                    `$v.out($v.noise(1, 0, { type: 'pink', mapX: 0, mapY: 0 }));`,
+                    `const v = $v.out($v.noise(1, 0, { type: 'pink', mapX: 0, mapY: 0 }));`,
                 ),
             ).toThrow(
                 /param "type" must be one of simplex, perlin, value, fbm, ridged/,
@@ -306,7 +310,9 @@ describe('$v modules', () => {
         });
 
         it('rejects a coordinate that is not a signal or a number', () => {
-            expect(() => exec(`$v.noise(1, 0, { mapX: 'left' });`)).toThrow(
+            expect(() =>
+                exec(`const v = $v.noise(1, 0, { mapX: 'left' });`),
+            ).toThrow(
                 /\$v\.noise: mapX must be a number, a video signal or an audio signal/,
             );
         });
@@ -317,7 +323,7 @@ describe('$v modules', () => {
 
         it('shares the point hash between noise and voronoi', () => {
             const wgsl = wgslOf(`
-                $v.out($v.hsv($v.add($v.noise(1), $v.voronoi(3, $v.time))));
+                const v = $v.out($v.hsv($v.add($v.noise(1), $v.voronoi(3, $v.time))));
             `);
             expect(wgsl.match(/fn noise_hash\(/g)).toHaveLength(1);
             expect(wgsl).toContain('fn voronoi_distance(');
@@ -327,13 +333,13 @@ describe('$v modules', () => {
         });
 
         it('shapes the edge by the falloff curve, linear by default', () => {
-            const linear = wgslOf(`$v.out($v.shape(0.3, 0.2));`);
+            const linear = wgslOf(`const v = $v.out($v.shape(0.3, 0.2));`);
             expect(linear).toMatch(
                 /let v\d: vec4f = vec4f\(vec3f\(shape_edge\(/,
             );
             expect(linear).not.toContain('shape_falloff_');
             const smooth = wgslOf(
-                `$v.out($v.polygon(5, 0.3, 0.2, { falloff: 'smooth' }));`,
+                `const v = $v.out($v.polygon(5, 0.3, 0.2, { falloff: 'smooth' }));`,
             );
             expect(smooth).toContain(
                 'fn shape_falloff_smooth(t: f32) -> f32 {\n    return t * t * (3.0 - 2.0 * t);',
@@ -342,7 +348,9 @@ describe('$v modules', () => {
                 'shape_falloff_smooth(shape_edge(polygon_distance(',
             );
             expect(() =>
-                exec(`$v.shape(0.3, 0.2, { falloff: 'cubic' }).out();`),
+                exec(
+                    `const v = $v.shape(0.3, 0.2, { falloff: 'cubic' }).out();`,
+                ),
             ).toThrow(
                 /param "falloff" must be one of linear, smooth, smoother, in, out/,
             );
@@ -352,7 +360,7 @@ describe('$v modules', () => {
             const wgsl = wgslOf(`
                 const a = $v.shape(0.2);
                 const b = $v.polygon(5, 0.2);
-                $v.out($v.hsv($v.max(a, b)));
+                const v = $v.out($v.hsv($v.max(a, b)));
             `);
             expect(wgsl.match(/fn shape_edge\(/g)).toHaveLength(1);
             expect(wgsl).toContain('polygon_distance(');
@@ -360,7 +368,7 @@ describe('$v modules', () => {
 
         it('turns hue with the shared hsv helper', () => {
             const wgsl = wgslOf(`
-                $v.hsv($v.ramp()).hue(0.25).contrast(2).out();
+                const v = $v.hsv($v.ramp()).hue(0.25).contrast(2).out();
             `);
             expect(wgsl.match(/fn hsv_to_rgb\(/g)).toHaveLength(1);
             expect(wgsl).toContain('fn rgb_to_hsv(');
@@ -369,11 +377,13 @@ describe('$v modules', () => {
         });
 
         it('adjusts a gray signal or a number like any color', () => {
-            expect(() => exec(`$v.out($v.hue($v.ramp(), 0.3));`)).not.toThrow();
-            expect(wgslOf(`$v.out($v.contrast(0.4, 2));`)).toContain(
+            expect(() =>
+                exec(`const v = $v.out($v.hue($v.ramp(), 0.3));`),
+            ).not.toThrow();
+            expect(wgslOf(`const v = $v.out($v.contrast(0.4, 2));`)).toContain(
                 'video_contrast(vec4f(vec3f(0.4), 1.0), 2.0)',
             );
-            expect(() => exec(`$v.contrast('x');`)).toThrow(
+            expect(() => exec(`const v = $v.contrast('x');`)).toThrow(
                 /\$v\.contrast: input must be a number, a video signal or an audio signal/,
             );
         });
@@ -384,7 +394,7 @@ describe('$v modules', () => {
 
         it('blur reads its whole input at sixteen nearby coordinates', () => {
             const wgsl = wgslOf(`
-                $v.out($v.hsv($v.blur($v.noise(1), 0.02)));
+                const v = $v.out($v.hsv($v.blur($v.noise(1), 0.02)));
             `);
             expect(wgsl).toMatch(/let v\d+: vec4f = \(node\d+\(uv/);
             expect(wgsl.match(/node\d+\(uv \+ blur_offset\(/g)).toHaveLength(
@@ -395,7 +405,7 @@ describe('$v modules', () => {
 
         it('edges reads the brightness of its input and gives a gray', () => {
             const wgsl = wgslOf(`
-                $v.out($v.hsv($v.edges($v.hsv($v.ramp()), 3)));
+                const v = $v.out($v.hsv($v.edges($v.hsv($v.ramp()), 3)));
             `);
             expect(wgsl).toContain('video_luma(node');
             expect(wgsl).toMatch(
@@ -404,22 +414,22 @@ describe('$v modules', () => {
         });
 
         it('edges reads the eight neighbors one pixel away', () => {
-            const wgsl = wgslOf(`$v.edges($v.ramp()).hsv().out();`);
+            const wgsl = wgslOf(`const v = $v.edges($v.ramp()).hsv().out();`);
             expect(wgsl.match(/\/ u\.resolution\)/g)).toHaveLength(8);
         });
 
         it('chains', () => {
             const wgsl = wgslOf(`
-                $v.noise(1).blur(0.01).edges(2).hsv().out();
+                const v = $v.noise(1).blur(0.01).edges(2).hsv().out();
             `);
             expect(wgsl).toContain('sobel_magnitude(');
         });
 
         it('rejects a number or a missing signal', () => {
-            expect(() => exec(`$v.blur(0.5);`)).toThrow(
+            expect(() => exec(`const v = $v.blur(0.5);`)).toThrow(
                 /\$v\.blur: input must be a video signal/,
             );
-            expect(() => exec(`$v.edges(0.5);`)).toThrow(
+            expect(() => exec(`const v = $v.edges(0.5);`)).toThrow(
                 /\$v\.edges: input must be a video signal/,
             );
         });
@@ -437,7 +447,7 @@ describe('$v modules', () => {
 
         it('scanlines dims by the frame row', () => {
             const wgsl = wgslOf(
-                `$v.out($v.scanlines($v.solid(0.8, 0.8, 0.8, 0.5), 100, 0.5));`,
+                `const v = $v.out($v.scanlines($v.solid(0.8, 0.8, 0.8, 0.5), 100, 0.5));`,
             );
             near(shade(wgsl, [0.3, 0]), [0.4, 0.4, 0.4, 0.5]);
             near(shade(wgsl, [0.3, 0.005]), [0.8, 0.8, 0.8, 0.5]);
@@ -446,7 +456,7 @@ describe('$v modules', () => {
 
         it('vignette darkens by distance from the center and keeps the alpha', () => {
             const wgsl = wgslOf(
-                `$v.out($v.vignette($v.solid(0.5, 0.5, 0.5, 0.5), 0.8, 0.2));`,
+                `const v = $v.out($v.vignette($v.solid(0.5, 0.5, 0.5, 0.5), 0.8, 0.2));`,
             );
             near(shade(wgsl, [0.5, 0.5]), [0.5, 0.5, 0.5, 0.5]);
             near(shade(wgsl, [0.5, 0.65]), [0.5, 0.5, 0.5, 0.5]);
@@ -460,7 +470,7 @@ describe('$v modules', () => {
 
         it('grain moves each pixel by up to its amount either way', () => {
             const wgsl = wgslOf(
-                `$v.out($v.grain($v.solid(0.5, 0.5, 0.5, 0.5), 0.2));`,
+                `const v = $v.out($v.grain($v.solid(0.5, 0.5, 0.5, 0.5), 0.2));`,
             );
             near(
                 shade(hashedAs(wgsl, '0.0'), [0.5, 0.5]),
@@ -480,12 +490,14 @@ describe('$v modules', () => {
 
         it('grain is redrawn sixty times a second and shares the point hash', () => {
             const wgsl = wgslOf(`
-                $v.out($v.grain($v.hsv($v.noise(1)), 0.2));
+                const v = $v.out($v.grain($v.hsv($v.noise(1)), 0.2));
             `);
             expect(wgsl.match(/fn noise_hash\(/g)).toHaveLength(1);
 
             const solid = hashedAs(
-                wgslOf(`$v.out($v.grain($v.solid(0.5, 0.5, 0.5), 0.2));`),
+                wgslOf(
+                    `const v = $v.out($v.grain($v.solid(0.5, 0.5, 0.5), 0.2));`,
+                ),
                 'f32(cell.z) / 8.0',
             );
             const red = (time: number) =>
@@ -497,8 +509,8 @@ describe('$v modules', () => {
 
         it('chains in any order and keeps the color', () => {
             for (const source of [
-                `$v.solid(0.5, 0.25, 1).scanlines(180, 0.35).vignette(0.7).grain(0.08).out();`,
-                `$v.solid(0.5, 0.25, 1).grain(0.08).vignette(0.7).scanlines(180, 0.35).out();`,
+                `const v = $v.solid(0.5, 0.25, 1).scanlines(180, 0.35).vignette(0.7).grain(0.08).out();`,
+                `const v = $v.solid(0.5, 0.25, 1).grain(0.08).vignette(0.7).scanlines(180, 0.35).out();`,
             ]) {
                 near(
                     shade(hashedAs(wgslOf(source), '0.5'), [0.5, 0.5]),
@@ -513,24 +525,24 @@ describe('$v modules', () => {
 
         it('adds a blurred copy back on top of the input', () => {
             const bloomed = wgslOf(`
-                $v.out($v.bloom($v.hsv(0.1, 1, $v.shape(0.2)), 0.05, 2));
+                const v = $v.out($v.bloom($v.hsv(0.1, 1, $v.shape(0.2)), 0.05, 2));
             `);
             const long = wgslOf(`
                 const c = $v.hsv(0.1, 1, $v.shape(0.2));
-                $v.out($v.add(c, $v.mult($v.blur(c, 0.05), 2)));
+                const v = $v.out($v.add(c, $v.mult($v.blur(c, 0.05), 2)));
             `);
             expect(bloomed).toBe(long);
         });
 
         it('adds the glow with the add helper', () => {
             const wgsl = wgslOf(`
-                $v.ramp().bloom(0.02).hsv().out();
+                const v = $v.ramp().bloom(0.02).hsv().out();
             `);
             expect(wgsl).toMatch(/let v\d+: vec4f = video_add\(v\d+, v\d+\);/);
         });
 
         it('rejects a number', () => {
-            expect(() => exec(`$v.bloom(0.5);`)).toThrow(
+            expect(() => exec(`const v = $v.bloom(0.5);`)).toThrow(
                 /\$v\.bloom: input must be a video signal/,
             );
         });
@@ -546,7 +558,7 @@ describe('Hydra color adjustments', () => {
     };
 
     it('brightness adds to every color channel without clipping', () => {
-        const wgsl = wgslOf(`$v.osc(4).brightness().out()`);
+        const wgsl = wgslOf(`const v = $v.osc(4).brightness().out()`);
         expect(wgsl).toMatch(/video_brightness\(v\d, 0\.4\)/);
         near(
             callWgsl(wgsl, 'video_brightness', [0.2, 0.5, 0.9, 0.7], 0.4),
@@ -555,7 +567,7 @@ describe('Hydra color adjustments', () => {
     });
 
     it("saturate mixes away from the gray with Hydra's weights", () => {
-        const wgsl = wgslOf(`$v.osc(4).saturate().out()`);
+        const wgsl = wgslOf(`const v = $v.osc(4).saturate().out()`);
         expect(wgsl).toMatch(/video_saturate\(v\d, 2\.0\)/);
         const gray = 0.2125 * 0.8 + 0.7154 * 0.4 + 0.0721 * 0.2;
         near(callWgsl(wgsl, 'video_saturate', [0.8, 0.4, 0.2, 1], 0), [
@@ -573,7 +585,7 @@ describe('Hydra color adjustments', () => {
     });
 
     it('colorama shifts hue, saturation and value and wraps each channel', () => {
-        const wgsl = wgslOf(`$v.osc(4).hsv().colorama().out()`);
+        const wgsl = wgslOf(`const v = $v.osc(4).hsv().colorama().out()`);
         expect(wgsl).toMatch(/video_colorama\(v\d, 0\.005\)/);
         // Pure red is hue 0, saturation 1, value 1; adding 0.5 gives hue 0.5
         // (cyan), saturation 1.5 and value 1.5: (-0.75, 1.5, 1.5) before
@@ -588,7 +600,7 @@ describe('Hydra color adjustments', () => {
     it('chains, and fades with wet', () => {
         expect(() =>
             exec(
-                `$v.osc(4).brightness(0.1).saturate(1.5).colorama(0.1).wet(0.5).out()`,
+                `const v = $v.osc(4).brightness(0.1).saturate(1.5).colorama(0.1).wet(0.5).out()`,
             ),
         ).not.toThrow();
     });
@@ -603,7 +615,7 @@ describe('Hydra color functions', () => {
     };
 
     it('add sums every channel, alpha included, past 1', () => {
-        const wgsl = wgslOf(`$v.add($v.osc(4), $v.osc(2)).out()`);
+        const wgsl = wgslOf(`const v = $v.add($v.osc(4), $v.osc(2)).out()`);
         near(
             callWgsl(wgsl, 'video_add', [0.8, 0.6, 0.4, 1], [0.5, 0, 0.2, 1]),
             [1.3, 0.6, 0.6, 2],
@@ -611,7 +623,7 @@ describe('Hydra color functions', () => {
     });
 
     it('contrast scales the distance from mid-gray past 0 and 1', () => {
-        const wgsl = wgslOf(`$v.osc(4).contrast(3).out()`);
+        const wgsl = wgslOf(`const v = $v.osc(4).contrast(3).out()`);
         near(
             callWgsl(wgsl, 'video_contrast', [0.9, 0.1, 0.5, 0.7], 3),
             [1.7, -0.7, 0.5, 0.7],
@@ -619,7 +631,7 @@ describe('Hydra color functions', () => {
     });
 
     it('color multiplies each channel, and a negative amount inverts it', () => {
-        const wgsl = wgslOf(`$v.osc(4).color(1, 0.5, 0).out()`);
+        const wgsl = wgslOf(`const v = $v.osc(4).color(1, 0.5, 0).out()`);
         expect(wgsl).toMatch(
             /video_color\(v\d, vec4f\(1\.0, 0\.5, 0\.0, 1\.0\)\)/,
         );
@@ -634,7 +646,7 @@ describe('Hydra color functions', () => {
     });
 
     it('shift adds the fractional part of each amount without wrapping', () => {
-        const wgsl = wgslOf(`$v.osc(4).shift().out()`);
+        const wgsl = wgslOf(`const v = $v.osc(4).shift().out()`);
         expect(wgsl).toMatch(
             /video_shift\(v\d, vec4f\(0\.5, 0\.0, 0\.0, 0\.0\)\)/,
         );
@@ -650,7 +662,7 @@ describe('Hydra color functions', () => {
     });
 
     it('thresh steps the brightness into a gray and keeps the alpha', () => {
-        const wgsl = wgslOf(`$v.osc(4).thresh().out()`);
+        const wgsl = wgslOf(`const v = $v.osc(4).thresh().out()`);
         expect(wgsl).toMatch(/video_thresh\(v\d, 0\.5, 0\.04\)/);
         near(
             callWgsl(wgsl, 'video_thresh', [0.6, 0.6, 0.6, 0.5], 0.5, 0.04),
@@ -667,7 +679,7 @@ describe('Hydra color functions', () => {
     });
 
     it('invert crossfades toward the complement by amount, unclipped', () => {
-        const wgsl = wgslOf(`$v.osc(4).invert(0.25).out()`);
+        const wgsl = wgslOf(`const v = $v.osc(4).invert(0.25).out()`);
         expect(wgsl).toMatch(/video_invert\(v\d, 0\.25\)/);
         near(
             callWgsl(wgsl, 'video_invert', [0.8, 0.2, 1.5, 0.6], 1),
@@ -680,10 +692,10 @@ describe('Hydra color functions', () => {
     });
 
     it("takes Hydra's defaults for hue and solid", () => {
-        expect(wgslOf(`$v.osc(4).hsv().hue().out()`)).toMatch(
+        expect(wgslOf(`const v = $v.osc(4).hsv().hue().out()`)).toMatch(
             /video_hue\(v\d, 0\.4\)/,
         );
-        expect(wgslOf(`$v.solid().out()`)).toContain(
+        expect(wgslOf(`const v = $v.solid().out()`)).toContain(
             'vec4f(0.0, 0.0, 0.0, 1.0)',
         );
     });

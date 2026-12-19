@@ -109,7 +109,7 @@ export class RemoteCursorOverlay {
     constructor(
         private readonly editorInstance: editor.IStandaloneCodeEditor,
         private readonly monaco: Monaco,
-        private readonly binding: YjsModelBinding,
+        private readonly binding: Pick<YjsModelBinding, 'resolveRelPos'>,
     ) {
         RemoteCursorOverlay.activeInstances += 1;
         this.decorations = editorInstance.createDecorationsCollection([]);

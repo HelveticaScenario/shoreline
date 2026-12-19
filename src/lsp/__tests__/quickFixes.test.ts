@@ -30,17 +30,47 @@ function errorsOf(diagnostics: readonly Diagnostic[]): Diagnostic[] {
 }
 
 const OBJECT = 'const o = { foo: 1 }\n';
-const TAKES_FOO = 'function f(o: { foo?: number }) {}\n';
+const TAKES_FOO = 'const f = (o: { foo?: number }) => o\n';
 
 describe('spelling fixes', () => {
     test.each([
-        ['a property', 2551, `${OBJECT}o.fooo`, `${OBJECT}o.foo`],
-        ['after ?.', 2551, `${OBJECT}o?.fooo`, `${OBJECT}o?.foo`],
-        ['single quotes', 2551, `${OBJECT}o['fooo']`, `${OBJECT}o['foo']`],
-        ['double quotes', 2551, `${OBJECT}o["fooo"]`, `${OBJECT}o["foo"]`],
-        ['backticks', 2551, `${OBJECT}o[\`fooo\`]`, `${OBJECT}o[\`foo\`]`],
-        ['a chain', 2551, `$saw('c3').lpff(2)`, `$saw('c3').lpf(2)`],
-        ['a module of a namespace', 2551, `$tr909.kik(1)`, `$tr909.kick(1)`],
+        [
+            'a property',
+            2551,
+            `${OBJECT}const v = o.fooo`,
+            `${OBJECT}const v = o.foo`,
+        ],
+        [
+            'after ?.',
+            2551,
+            `${OBJECT}const v = o?.fooo`,
+            `${OBJECT}const v = o?.foo`,
+        ],
+        [
+            'single quotes',
+            2551,
+            `${OBJECT}const v = o['fooo']`,
+            `${OBJECT}const v = o['foo']`,
+        ],
+        [
+            'double quotes',
+            2551,
+            `${OBJECT}const v = o["fooo"]`,
+            `${OBJECT}const v = o["foo"]`,
+        ],
+        [
+            'backticks',
+            2551,
+            `${OBJECT}const v = o[\`fooo\`]`,
+            `${OBJECT}const v = o[\`foo\`]`,
+        ],
+        ['a chain', 2551, `a: $saw('c3').lpff(2)`, `a: $saw('c3').lpf(2)`],
+        [
+            'a module of a namespace',
+            2551,
+            `a: $tr909.kik(1)`,
+            `a: $tr909.kick(1)`,
+        ],
         ['a name', 2552, `kick: $saww(220)`, `kick: $saw(220)`],
         [
             'a shorthand value',
@@ -48,18 +78,18 @@ describe('spelling fixes', () => {
             'const shap = 1\nconst o = { shape }',
             'const shap = 1\nconst o = { shape: shap }',
         ],
-        ['a type', 2552, 'let a: numbr = 1', 'let a: number = 1'],
+        ['a type', 2552, 'const a: numbr = 1', 'const a: number = 1'],
         [
             'a key',
             2561,
-            `${TAKES_FOO}f({ fooo: 1 })`,
-            `${TAKES_FOO}f({ foo: 1 })`,
+            `${TAKES_FOO}const v = f({ fooo: 1 })`,
+            `${TAKES_FOO}const v = f({ foo: 1 })`,
         ],
         [
             'a shorthand key',
             2561,
-            `${TAKES_FOO}const fooo = 1\nf({ fooo })`,
-            `${TAKES_FOO}const fooo = 1\nf({ foo: fooo })`,
+            `${TAKES_FOO}const fooo = 1\nconst v = f({ fooo })`,
+            `${TAKES_FOO}const fooo = 1\nconst v = f({ foo: fooo })`,
         ],
     ])('%s', async (_name, code, text, expected) => {
         const { fixes, uri } = await fixesFor(text, code);
@@ -70,7 +100,7 @@ describe('spelling fixes', () => {
     });
 
     test('quotes in a name are escaped', async () => {
-        const text = `const o = { "it's a": 1 }\no['its a']`;
+        const text = `const o = { "it's a": 1 }\nconst v = o['its a']`;
         const uri = open(text);
         const lines = new LineIndex(text);
         const start = text.indexOf("'its");
@@ -92,22 +122,24 @@ describe('spelling fixes', () => {
             ],
         );
         const after = await applyCodeAction(client, uri, fix);
-        expect(after.text).toBe(`const o = { "it's a": 1 }\no['it\\'s a']`);
+        expect(after.text).toBe(
+            `const o = { "it's a": 1 }\nconst v = o['it\\'s a']`,
+        );
         expect(errorsOf(after.diagnostics)).toEqual([]);
     });
 
     test.each([
         [
             'a name',
-            'const frequency = 1\n$sine(frqncy)',
+            'const frequency = 1\na: $sine(frqncy)',
             'frequency',
-            'const frequency = 1\n$sine(frequency)',
+            'const frequency = 1\na: $sine(frequency)',
         ],
         [
             'a type',
-            'const frequency = 1\ntype Frequency = 1\nlet a: Frqncy = 1',
+            'const frequency = 1\ntype Frequency = 1\nconst a: Frqncy = 1',
             'Frequency',
-            'const frequency = 1\ntype Frequency = 1\nlet a: Frequency = 1',
+            'const frequency = 1\ntype Frequency = 1\nconst a: Frequency = 1',
         ],
     ])('%s in scope no error suggests', async (_name, text, name, expected) => {
         const { fixes, uri } = await fixesFor(text, 2304);
@@ -120,8 +152,8 @@ describe('spelling fixes', () => {
     });
 
     test.each([
-        [`$saw('c3').lfp(2)`, `$saw('c3').lpf(2)`],
-        ['console.lgo(1)', 'console.log(1)'],
+        [`a: $saw('c3').lfp(2)`, `a: $saw('c3').lpf(2)`],
+        ['const v = console.lgo(1)', 'const v = console.log(1)'],
         ['const { fooo } = { foo: 1 }', 'const { foo: fooo } = { foo: 1 }'],
         ['const { fooo: x } = { foo: 1 }', 'const { foo: x } = { foo: 1 }'],
         [`const { 'fooo': x } = { foo: 1 }`, `const { 'foo': x } = { foo: 1 }`],
@@ -150,15 +182,15 @@ describe('spelling fixes', () => {
     });
 
     test.each([
-        [2304, 'qqq'],
-        [2339, `${OBJECT}o.xyz`],
+        [2304, 'const v = qqq'],
+        [2339, `${OBJECT}const v = o.xyz`],
         // A property is not one of the names in scope.
-        [2339, `${OBJECT}const speed = 1\no.sped`],
+        [2339, `${OBJECT}const speed = 1\nconst v = o.sped`],
         [2339, 'const { xyz } = { foo: 1 }'],
         // A name with a dash cannot follow a dot.
-        [2339, `const o = { 'a-bc': 1 }\no.a_bc`],
+        [2339, `const o = { 'a-bc': 1 }\nconst v = o.a_bc`],
         // A name in scope is not a property.
-        [2304, 'class A { frequency = 1; f() { return frequenc } }'],
+        [2304, 'const A = class { frequency = 1; f() { return frequenc } }'],
     ])('nothing for %i in %s', async (code, text) => {
         const { fixes } = await fixesFor(text, code);
         expect(fixes).toEqual([]);

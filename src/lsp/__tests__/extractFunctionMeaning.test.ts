@@ -72,11 +72,13 @@ extracts('What a function would change is not offered as one', [
     ],
     [
         'a name read outside that it binds',
-        'kick: $saw(«$sine(b := 3)», { fm: b })',
+        ['kick: {', '  $saw(«$sine(b := 3)», { fm: b })', '}'],
         {
             constant: [
-                'const extracted = $sine(b := 3)',
-                'kick: $saw(extracted, { fm: b })',
+                'kick: {',
+                '  const extracted = $sine(b := 3)',
+                '  $saw(extracted, { fm: b })',
+                '}',
             ],
         },
     ],
@@ -207,9 +209,7 @@ extracts('Changes to names it can see', [
             ],
             function: [
                 'let n = 2',
-                'function extractedFn() {',
-                '  return [n++].concat(1)',
-                '}',
+                'const extractedFn = () => [n++].concat(1)',
                 'const o = extractedFn()',
             ],
         },

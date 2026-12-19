@@ -76,7 +76,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             "const osc = $saw('c3')\nsound: osc.lpf('c5').amp(2.5)   // chain modules",
             "const osc = $saw('c3')\nsound: $lpf(osc, 'c4', 2)   // or use it as an input",
             "const chord = $c($saw('c3'), $saw('eb3'), $saw('g3'))\nmix: chord.amp(2.5)   // all three voices",
-            "const chord = $saw('c3:m7')\nfor (const voice of chord) voice.scope()   // one voice at a time",
+            "const chord = $saw('c3:m7')\nfor (const voice of chord) voice.scope() // one voice at a time",
             "const chord = $saw('c3:m7')\nmix: $c(...chord, $noise()).track({ gain: 4.5 })   // spread its voices",
             "const chord = $saw('c3:m7')\nbass: chord[0].lpf('c4')   // the first voice alone",
         ],
@@ -189,9 +189,9 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             'A chord string: a note, a colon and a chord symbol, one lane per note, lowest first. ' +
             "The symbol is the one patterns use; see $cycle's Chords section.",
         examples: [
-            '"c3:M7"        // C3, E3, G3, B3',
-            '"eb:m7^1"      // Eb minor 7, first inversion',
-            '"g2:7b9b13sus" // an altered sus dominant',
+            "const major = 'c3:M7' // C3, E3, G3, B3",
+            "const minor = 'eb:m7^1' // Eb minor 7, first inversion",
+            "const dom = 'g2:7b9b13sus' // an altered sus dominant",
         ],
         name: 'Chord',
         seeAlso: ['Signal', 'Note'],
@@ -203,9 +203,9 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             'A scale string: a note with a scale in parentheses, one lane per note, lowest first. ' +
             'The parentheses hold a scale name, semitones above the root, a tuning (`just`, `pythag`), or a tuning then semitones, as in a pattern.',
         examples: [
-            '"d3(dorian)"    // D dorian from D3',
-            '"c(0 2 4 7 9)"  // your own scale, in semitones',
-            '"a(just)"       // all 12 steps in just intonation',
+            "const dorian = 'd3(dorian)' // D dorian from D3",
+            "const pent = 'c(0 2 4 7 9)' // your own scale, in semitones",
+            "const just = 'a(just)' // all 12 steps in just intonation",
         ],
         name: 'Scale',
         seeAlso: ['Signal', 'Chord', 'Note'],
@@ -217,9 +217,9 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             'A frequency string specifying a value in Hertz. ' +
             'Case-insensitive suffix "hz". Converted to 1V/oct voltage internally.',
         examples: [
-            '"440hz"   // A4 concert pitch',
-            '"261.63Hz" // Middle C',
-            '"1000hz"  // 1 kHz',
+            "const a4 = '440hz' // A4 concert pitch",
+            "const c4 = '261.63Hz' // Middle C",
+            "const khz = '1000hz' // 1 kHz",
         ],
         name: 'HZ',
         seeAlso: ['Signal', 'Note'],
@@ -245,9 +245,8 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
 
     Pattern: {
         description:
-            'A mini-notation pattern, made by `$` or `$arrange`. A pattern is the sequencer that plays it: use it wherever a module goes, read its outputs (`_cv`, `_gate`, `_trig`, `_velocity`) and chain any Collection method or module. ' +
-            'Every such use of one pattern shares one sequencer. ' +
-            'The pattern methods each give a new pattern; `.trans` transposes by scale degrees on a `.scale(...)` pattern, or by integer semitones in V/Oct otherwise. To play a pattern with other sequencer settings, pass it to `$cycle` or call `.cycle(...)`, which makes a sequencer of its own.',
+            'A mini-notation pattern, made by `$` or `$arrange`. A pattern is a pure blueprint until a track or `const` reads its outputs (`_cv`, `_gate`, `_trig`, `_velocity`) or chains a module onto it. ' +
+            'The pattern methods each give a new pattern; `.trans` transposes by scale degrees on a `.scale(...)` pattern, or by integer semitones in V/Oct otherwise. Use `.groove(...)`, `.velocity(...)`, `.lanes(...)`, `.ribbon(...)` and `.playhead(...)` — or `$cycle(pattern, ...)` / `.cycle(...)` — to customize timing and playback.',
         examples: [
             'const seq = $`c e g a`\nmelody: $saw(seq).amp($perc(seq))   // one sequencer: pitch for the saw, triggers for the envelope',
             "melody: $`c3 ~ g3 ~`.fast(2).saw().lpf('800hz')   // pattern methods, then chain modules",
@@ -257,34 +256,34 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
         methods: [
             {
                 description: 'Speed the pattern up by a factor',
-                example: '$`c e g`.fast(2)',
+                example: 'const seq = $`c e g`.fast(2)',
                 name: 'fast',
                 signature: 'fast(factor: number | string): Pattern',
             },
             {
                 description: 'Slow the pattern down by a factor',
-                example: '$`c e g`.slow(2)',
+                example: 'const seq = $`c e g`.slow(2)',
                 name: 'slow',
                 signature: 'slow(factor: number | string): Pattern',
             },
             {
                 description:
                     'Take the rhythm from a boolean pattern, sampling this pattern at each onset',
-                example: "$`c e`.struct('x ~ x x')",
+                example: "const seq = $`c e`.struct('x ~ x x')",
                 name: 'struct',
                 signature: 'struct(boolPattern: string): Pattern',
             },
             {
                 description:
                     'Play this pattern at chosen beats of a divided cycle',
-                example: "$`c2`.beat('0,7,10', 16)",
+                example: "const seq = $`c2`.beat('0,7,10', 16)",
                 name: 'beat',
                 signature:
                     'beat(t: number | string, div: number | string): Pattern',
             },
             {
                 description: 'Glide into each note over a length in cycles',
-                example: '$`c e g`.glide(0.1)',
+                example: 'const seq = $`c e g`.glide(0.1)',
                 name: 'glide',
                 signature:
                     'glide(g: number | string, curve?: GlideCurve, mode?: GlideMode): Pattern',
@@ -292,44 +291,68 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             {
                 description:
                     "Read this pattern's atoms as degrees of a scale, or change a scale pattern's scale",
-                example: "$`0 2 4`.scale('c(major)')",
+                example: "const seq = $`0 2 4`.scale('c(major)')",
                 name: 'scale',
                 signature: 'scale(scale: string): Pattern',
             },
             {
                 description:
                     'Transpose a pattern by scale degrees (with `.scale`) or by integer semitones in V/Oct (bare `.trans` aligns as `.trans.in`; `.out`, `.mix`, `.squeeze`, `.squeezeout`, `.reset` and `.restart` also apply)',
-                example: "$`c4 e4 g4`.trans('0 7')",
+                example: "const seq = $`c4 e4 g4`.trans('0 7')",
                 name: 'trans',
                 signature: 'trans(rhs: string): Pattern',
             },
             {
                 description:
                     'Play the pattern from a playhead position in cycles, in place of the global clock',
-                example: '$`c e g b`.playhead($clock._playhead.mul(0.5))',
+                example:
+                    'const seq = $`c e g b`.playhead($clock._playhead.mul(0.5))',
                 name: 'playhead',
                 signature: 'playhead(playhead: LaneSum<Signal>): Pattern',
             },
             {
                 description:
                     'Loop the stretch of the pattern `length` cycles long from cycle `offset`',
-                example: '$`<c e g b>`.ribbon(1, 2)',
+                example: 'const seq = $`<c e g b>`.ribbon(1, 2)',
                 name: 'ribbon',
                 signature: 'ribbon(offset: number, length: number): Pattern',
             },
             {
                 description:
-                    "Play this pattern's words as the hits of a drum kit, each read by name on `.k` (`.k.bd`, `.k.sd`, etc.). With no symbols the kit is `bd sd ch oh cp rs lt ht`; name your own by passing an array. A kit has no `.glide`, `.scale` or `.trans`",
-                example: "$`kick ~ snare ~`.kit(['kick', 'snare']).k.kick",
-                name: 'kit',
-                signature: 'kit(symbols?: string[]): KitPattern',
+                    'Override the groove timing signal for this pattern (pass `0` for straight timing)',
+                example: 'const bass = $`c2*4`.groove(0)',
+                name: 'groove',
+                signature: 'groove(groove: LaneSum<Signal>): Pattern',
+            },
+            {
+                description:
+                    'Override the groove velocity signal for this pattern',
+                example:
+                    'const g = $groove({ timing: [0, 0.3], velocity: [1, 0.6], grid: 8 })\nconst seq = $`c4 e4 g4 c5`.groove(g).velocity(g._velocity)',
+                name: 'velocity',
+                signature: 'velocity(velocity: LaneSum<Signal>): Pattern',
+            },
+            {
+                description:
+                    'Set the number of polyphonic voices for this pattern (1–64)',
+                example: 'const seq = $`[c4,e4,g4]`.lanes(4)',
+                name: 'lanes',
+                signature: 'lanes(lanes: number): Pattern',
             },
             {
                 description:
                     'Play this pattern through a `$cycle` of its own, with `$cycle` settings',
-                example: '$`c e g`.cycle({ ribbon: [0, 2] })',
+                example: 'const seq = $`c e g`.cycle({ ribbon: [0, 2] })',
                 name: 'cycle',
-                signature: 'cycle(config?): CycleOutputs',
+                signature: 'cycle(config?: CycleConfig): CycleOutputs',
+            },
+            {
+                description:
+                    "Play this pattern's words as the hits of a drum kit, each read by name on `.k` (`.k.bd`, `.k.sd`, etc.). With no symbols the kit is `bd sd ch oh cp rs lt ht`; name your own by passing an array. A kit has no `.glide`, `.scale` or `.trans`",
+                example:
+                    "const kick = $`kick ~ snare ~`.kit(['kick', 'snare']).k.kick",
+                name: 'kit',
+                signature: 'kit(symbols?: string[]): KitPattern',
             },
         ],
         name: 'Pattern',
@@ -357,11 +380,11 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             'Consists of a note name (A-G or a-g), optional accidental (#/b), and optional octave number. ' +
             'If octave is omitted, defaults to octave 4.',
         examples: [
-            '"C4"   // Middle C',
-            '"A#3"  // A sharp in octave 3',
-            '"Bb5"  // B flat in octave 5',
-            '"G"    // G4 (octave 4 is default)',
-            '"c#"    // C#4 (octave 4 is default)',
+            "const c4 = 'C4' // Middle C",
+            "const aSharp = 'A#3' // A sharp in octave 3",
+            "const bFlat = 'Bb5' // B flat in octave 5",
+            "const g4 = 'G' // G4 (octave 4 is default)",
+            "const cSharp = 'c#' // C#4 (octave 4 is default)",
         ],
         name: 'Note',
         seeAlso: ['Signal', 'HZ'],
@@ -373,9 +396,9 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             'A potentially multi-lane signal. Can be an array of Signals for polyphonic patches; ' +
             'every lane of every Collection in it becomes a voice. When used as input to a module, arrays are expanded to create multiple voices.',
         examples: [
-            '$saw(["C3", "E3", "G3"])                // 3-voice chord',
-            '$saw([...$sine("1hz"), ...$sine("2hz")]) // Spread lanes into voices',
-            "mix: $mix([$saw('c3'), $sine('g3')])    // Several signals",
+            "chord: $saw(['C3', 'E3', 'G3']) // 3-voice chord",
+            "chord: $saw([...$sine('1hz'), ...$sine('2hz')]) // Spread lanes into voices",
+            "mix: $mix([$saw('c3'), $sine('g3')]) // Several signals",
         ],
         name: 'Poly<Signal>',
         seeAlso: ['Signal', 'LaneSum<Signal>', 'Collection'],
@@ -388,12 +411,12 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             'An audio signal value. This is the fundamental type for all audio connections in the modular system. ' +
             'Signals follow the 1V/octave convention where 0V corresponds to C4 (~261.63 Hz).',
         examples: [
-            '$sine("C4")           // Note string - converted to 1V/oct',
-            '$sine(440)            // Number - constant voltage',
-            '$sine("440hz")        // Hz string - converted to voltage',
-            '$saw("c3:M7")         // Chord string - one lane per note',
-            '$saw("d3(dorian)")    // Scale string - one lane per note',
-            "$sine($sine('1hz'))   // Collection from another module",
+            "tone: $sine('C4') // Note string - converted to 1V/oct",
+            'tone: $sine(2) // Number - constant voltage',
+            "tone: $sine('440hz') // Hz string - converted to voltage",
+            "chord: $saw('c3:M7') // Chord string - one lane per note",
+            "scale: $saw('d3(dorian)') // Scale string - one lane per note",
+            "fm: $sine($sine('1hz')) // Collection from another module",
         ],
         name: 'Signal',
         seeAlso: [
@@ -478,7 +501,6 @@ export const DOCS_ALIASES: Readonly<Record<string, DocsAlias>> = {
     CaseVariants: type('Scale'),
     ControlGroupParams: { name: '$cGroup', symbolType: 'global' },
     DefaultKit: type('Pattern'),
-    DropFirst: type('Pattern'),
     ElementsOf: { name: '$cartesian', symbolType: 'global' },
     GlideMode: type('GlideCurve'),
     KitLanes: type('Pattern'),

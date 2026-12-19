@@ -5,6 +5,11 @@
  * Shared between main and renderer processes.
  */
 
+import type {
+    PatchUpdateDiff,
+    Sl2SlotError,
+    SlotStatusEntry,
+} from './dsl/slotTypes';
 import type { ParamOp } from './paramOps';
 import type { PatchLocation, ResolvedInterpolation } from '@shoreline/lang';
 import type { AssetKind } from './assetFiles';
@@ -16,6 +21,7 @@ import type {
     ControlCommitResult,
     HostSessionOptions,
     JoinSessionOptions,
+    PlaybackRunScope,
     RemoteCursorState,
     SemanticControlIntent,
     SessionControlApplyEvent,
@@ -25,6 +31,7 @@ import type {
     SessionPlaybackCommand,
     SessionSnapshot,
     SessionYjsUpdateEvent,
+    SlotClaimResult,
 } from './sessionTypes';
 import type {
     ApplyPatchError,
@@ -232,6 +239,14 @@ export interface DslExecuteRequest {
     uri?: string;
     /** The editor model's version. */
     version?: number;
+    /**
+     * Live editor buffer text when executing a Host-assembled multiplayer
+     * committed source that differs from the local model; used to remap UI/LSP
+     * locations back onto exact editor offsets.
+     */
+    editorSource?: string;
+    /** When set, restricts sub-program commits to the given slot IDs (e.g. claimed tracks). */
+    targetSlotIds?: string[];
 }
 
 /** Scope entry produced by the DSL with editor metadata attached. */
@@ -285,6 +300,14 @@ export interface DSLExecuteResult {
     keyframesPanels?: KeyframesPanelDef[];
     /** One entry per `$v.preview` call, in the order the shader draws them */
     videoPreviews?: VideoPreviewSite[];
+    /** True when a sub-program update held stale/hole slots while updating valid slots. */
+    partial?: boolean;
+    /** Structured slot-level diff produced by a sub-program update. */
+    slotDiff?: PatchUpdateDiff;
+    /** Per-slot runtime status (`synced`, `stale_running`, `hole`) for patch slots. */
+    slotStatuses?: readonly SlotStatusEntry[];
+    /** Non-fatal per-slot errors from a partial sub-program update. */
+    slotErrors?: readonly Sl2SlotError[];
 }
 
 /**
@@ -527,14 +550,22 @@ export const IPC_CHANNELS = {
     SESSION_GET_STATE: 'modular:session:get-state',
     SESSION_OPEN_FILE: 'modular:session:open-file',
     SESSION_CLOSE_FILE: 'modular:session:close-file',
+    SESSION_OPEN_SHARED_EDITOR: 'modular:session:open-shared-editor',
+    SESSION_CREATE_UNTITLED: 'modular:session:create-untitled',
+    SESSION_CLOSE_SHARED_EDITOR: 'modular:session:close-shared-editor',
+    SESSION_PROMOTE_UNTITLED: 'modular:session:promote-untitled',
     SESSION_GET_DOC_STATE: 'modular:session:get-doc-state',
     SESSION_APPLY_YJS_UPDATE: 'modular:session:apply-yjs-update',
     SESSION_UPDATE_CURSOR: 'modular:session:update-cursor',
     SESSION_UPDATE_NAME: 'modular:session:update-name',
     SESSION_COMMIT_CONTROL: 'modular:session:commit-control',
     SESSION_SEND_LIVE_CONTROL: 'modular:session:send-live-control',
+    SESSION_SET_CONTROL_LOCK: 'modular:session:set-control-lock',
     SESSION_PLAYBACK_RUN: 'modular:session:playback-run',
     SESSION_PLAYBACK_STOP: 'modular:session:playback-stop',
+    SESSION_CANCEL_ASSET_SYNC: 'modular:session:cancel-asset-sync',
+    SESSION_CLAIM_SLOT: 'modular:session:claim-slot',
+    SESSION_RELEASE_SLOT: 'modular:session:release-slot',
     SESSION_ON_STATE: 'modular:session:on-state',
     SESSION_ON_YJS_UPDATE: 'modular:session:on-yjs-update',
     SESSION_ON_CURSOR: 'modular:session:on-cursor',
@@ -795,6 +826,20 @@ export interface IPCHandlers {
         relativePath: string,
     ) => Promise<{ content: string; savedContent: string; state: Uint8Array }>;
     [IPC_CHANNELS.SESSION_CLOSE_FILE]: (relativePath: string) => void;
+    [IPC_CHANNELS.SESSION_OPEN_SHARED_EDITOR]: (
+        relativePath: string,
+    ) => Promise<void>;
+    [IPC_CHANNELS.SESSION_CREATE_UNTITLED]: (
+        content: string,
+    ) => Promise<{ path: string }>;
+    [IPC_CHANNELS.SESSION_CLOSE_SHARED_EDITOR]: (
+        relativePath: string,
+    ) => Promise<void>;
+    [IPC_CHANNELS.SESSION_PROMOTE_UNTITLED]: (
+        untitledPath: string,
+        filePath: string,
+        content: string,
+    ) => Promise<{ path: string; savedContent: string }>;
     [IPC_CHANNELS.SESSION_GET_DOC_STATE]: (
         relativePath: string,
     ) => Uint8Array | null;
@@ -812,12 +857,29 @@ export interface IPCHandlers {
     [IPC_CHANNELS.SESSION_SEND_LIVE_CONTROL]: (
         event: SessionControlApplyEvent,
     ) => void;
+    [IPC_CHANNELS.SESSION_SET_CONTROL_LOCK]: (
+        bufferPath: string,
+        controlId: string,
+        locked: boolean,
+    ) => void;
     [IPC_CHANNELS.SESSION_PLAYBACK_RUN]: (
         bufferPath: string,
         trigger: QueuedTrigger,
         tempoMeta?: { tempo: number; numerator: number; denominator: number },
+        scope?: PlaybackRunScope,
     ) => Promise<SessionPlaybackCommand>;
     [IPC_CHANNELS.SESSION_PLAYBACK_STOP]: () => Promise<SessionPlaybackCommand>;
+    [IPC_CHANNELS.SESSION_CANCEL_ASSET_SYNC]: () => Promise<boolean>;
+    [IPC_CHANNELS.SESSION_CLAIM_SLOT]: (
+        bufferPath: string,
+        slotId: string,
+        mode?: 'auto' | 'explicit',
+        takeover?: boolean,
+    ) => Promise<SlotClaimResult>;
+    [IPC_CHANNELS.SESSION_RELEASE_SLOT]: (
+        bufferPath: string,
+        slotId: string,
+    ) => Promise<boolean>;
     // Multiplayer session (push from main to renderer)
     [IPC_CHANNELS.SESSION_ON_STATE]: (snapshot: SessionSnapshot) => void;
     [IPC_CHANNELS.SESSION_ON_YJS_UPDATE]: (

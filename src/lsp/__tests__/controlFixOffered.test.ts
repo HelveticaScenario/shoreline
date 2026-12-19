@@ -96,7 +96,7 @@ describe('names of the patch', () => {
         `const $slider = (x: number) => x\n$pulse('a3', { width: |2 })`,
         `function $slider() {}\n$pulse('a3', { width: |2 })`,
         `const f = ($slider: number) => $pulse('a3', { width: |2 })`,
-        `$sine($slider := 1)\n$pulse('a3', { width: |2 })`,
+        `out: $pulse($sine($slider := 1), { width: |2 })`,
     ])('no fix calls it: %s', async (marked) => {
         const { fixes } = await fixesAt(marked);
         expect(fixes.map(({ title }) => title)).toEqual([

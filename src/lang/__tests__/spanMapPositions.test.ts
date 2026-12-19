@@ -51,7 +51,12 @@ describe('where a position in a patch leads', () => {
 
     test.each([
         ['a track’s value', 'bass: |$saw(1)', '0, |$s'],
-        ['a statement with a `:=` name', '|$sine(a := 1)', 'a; |$s'],
+        [
+            'a statement with a `:=` name',
+            'const f = () => { |$sine(a := 1) }',
+            'a; |$s',
+        ],
+        ['a top-level call with a `:=` name', '|$sine(a := 1)', 'rn |$s'],
         ['a spread value', 'f(...|x)', '...|x)'],
         ['a name inside parentheses', '$sine(|a := 1)', 'e((|a '],
     ])('the start of %s is its start', (_, source, expected) => {

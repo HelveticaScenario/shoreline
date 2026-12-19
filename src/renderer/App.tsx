@@ -26,6 +26,7 @@ import { useRecording } from './app/hooks/useRecording';
 import { useTestApi } from './app/hooks/useTestApi';
 import { useWorkspace } from './app/hooks/useWorkspace';
 import { ScopeCanvases } from './app/scopeCanvases';
+import { syncCommittedControlEvent } from './app/slotRunState';
 import { updateTransport } from './app/transportStore';
 import { PerformancePreview } from './app/video/PerformancePreview';
 import { VideoBackdrop } from './app/video/VideoBackdrop';
@@ -46,14 +47,17 @@ import { ModuleProfile } from './components/ModuleProfile';
 import { MonacoPatchEditor as PatchEditor } from './components/MonacoPatchEditor';
 import { PerformancePanel } from './components/PerformancePanel';
 import { SaveConflicts } from './components/SaveConflicts';
+import { SessionAssetSyncBanner } from './components/SessionAssetSyncBanner';
 import { SessionControls } from './components/SessionControls';
 import { Sidebar } from './components/Sidebar';
 import { TransportDisplay } from './components/TransportDisplay';
 import { useKeyboardMidi } from './keyboardMidi/useKeyboardMidi';
 import { VuMeterPanel } from './components/VuMeterPanel';
 import { GATE_HIGH_VOLTAGE } from '../shared/dsl/buttonTypes';
+import { computeSemanticControlCommit } from '../shared/controlCommit';
+import { controlApplyEventToIntent } from '../shared/liveControlSlotSync';
 import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
-import { setValue } from '../shared/paramOps';
+import { setSmoothValue, setValue } from '../shared/paramOps';
 import electronAPI from './electronAPI';
 import { EqPanelController } from './eq/eqPanelController';
 import { KeyframesPanelController } from './keyframes/keyframesPanelController';
@@ -66,9 +70,15 @@ import { MixerController } from './mixer/MixerController';
 import { fetchModuleStates } from './app/moduleStates';
 import { useMixerJump } from './mixer/useMixerJump';
 import {
+    fromUntitledSessionPath,
+    isSessionUntitledPath,
+} from '../shared/sessionPaths';
+import {
+    applySessionCodePreview,
     fromSessionBufferPath,
-    isGuestSession,
+    getSessionModelText,
     isInMultiplayerSession,
+    resolveSessionRelPos,
     toSessionBufferPath,
 } from './session/sessionBridge';
 import { useSession } from './session/useSession';
@@ -176,21 +186,75 @@ function App() {
         },
     );
     const session = useSession({
+        activeBufferId,
         buffers,
         onError: errors.show,
         onGuestSessionEnter: () => {
             playbackGenRef.current += 1;
-            files.closeAllFiles();
+            files.enterGuestSession();
         },
         onGuestSessionLeave: () => {
             playbackGenRef.current += 1;
-            files.closeAllFiles();
+            files.leaveGuestSession();
             void patch.stopLocal();
+        },
+        onRemoteBufferClosed: (bufferId) => {
+            files.closeRemoteBuffer(bufferId);
+        },
+        onRemoteFileOpened: (absPath, content, savedContent, activate) => {
+            files.openRemoteFile(absPath, content, savedContent, activate);
+        },
+        onRemoteUntitledOpened: (id, content, activate) => {
+            files.openRemoteUntitled(id, content, activate);
         },
         onRemoteControlApply: (event) => {
             if (toSessionBufferPath(patch.shownBufferId) !== event.bufferPath) {
                 return;
             }
+            const applyRemoteCodePreview = () => {
+                const isLive =
+                    (event.kind === 'slider' ||
+                        event.kind === 'mixer' ||
+                        event.kind === 'inlinePanel') &&
+                    event.live === true;
+                if (isLive) {
+                    const intent = controlApplyEventToIntent(event);
+                    const source = intent
+                        ? getSessionModelText(event.bufferPath)
+                        : null;
+                    if (intent && source !== null) {
+                        const resolvedAnchor =
+                            (intent.kind === 'eq' ||
+                                intent.kind === 'keyframes') &&
+                            intent.anchorRelPos
+                                ? (resolveSessionRelPos(
+                                      event.bufferPath,
+                                      intent.anchorRelPos,
+                                  ) ?? intent.anchorOffset)
+                                : undefined;
+                        const computed = computeSemanticControlCommit(
+                            source,
+                            intent,
+                            { resolvedAnchor, style: codeStyle },
+                        );
+                        if (
+                            computed.result.applied &&
+                            computed.edits &&
+                            computed.edits.length > 0
+                        ) {
+                            applySessionCodePreview(
+                                event.bufferPath,
+                                computed.edits,
+                            );
+                        }
+                    }
+                }
+                syncCommittedControlEvent(
+                    patch.shownBufferId,
+                    event,
+                    codeStyle,
+                );
+            };
             if (event.kind === 'slider') {
                 const targetKey = controlKey({
                     group: event.group,
@@ -206,12 +270,23 @@ function App() {
                     def.max,
                     Math.max(def.min, event.value),
                 );
+                // Continuous volts ('number') and 'hz' sliders ramp over 80 ms
+                // during live remote streaming (exceeding the ~33 ms send
+                // interval + network jitter) so audio glides smoothly without
+                // stair-stepping, while discrete 'note' sliders stay crisp.
+                const rampSeconds =
+                    def.unit === 'number' || def.unit === 'hz'
+                        ? event.live
+                            ? 0.08
+                            : 0.03
+                        : undefined;
                 void electronAPI.synthesizer.setModuleParam(
                     def.moduleId,
                     '_smoothControl',
-                    setValue(clamped),
+                    setSmoothValue(clamped, rampSeconds),
                 );
                 patch.setSliderValue(def.moduleId, clamped);
+                applyRemoteCodePreview();
                 return;
             }
             if (event.kind === 'button') {
@@ -231,10 +306,16 @@ function App() {
                     setValue(event.pressed ? GATE_HIGH_VOLTAGE : 0),
                 );
                 patch.setButtonValue(def.moduleId, event.pressed);
+                applyRemoteCodePreview();
                 return;
             }
             if (event.kind === 'mixer') {
-                mixer.applyRemote(event.trackKey, event.action);
+                mixer.applyRemote(
+                    event.trackKey,
+                    event.action,
+                    event.live === true,
+                );
+                applyRemoteCodePreview();
                 return;
             }
             if (event.kind === 'inlinePanel') {
@@ -249,6 +330,7 @@ function App() {
                         event.params,
                     );
                 }
+                applyRemoteCodePreview();
             }
         },
         onRemoteFileSaved: (absPath, content) => {
@@ -258,6 +340,7 @@ function App() {
             files.applyRemotePathDeleted(absPath);
         },
         onRemotePathRenamed: (oldAbsPath, newAbsPath) => {
+            patch.renameRunningBuffer(oldAbsPath, newAbsPath);
             files.applyRemotePathRenamed(oldAbsPath, newAbsPath);
         },
         onRemotePlayback: (command) => {
@@ -266,14 +349,32 @@ function App() {
                 const absPath = fromSessionBufferPath(command.bufferPath);
                 const needsOpen =
                     !activeBufferId ||
-                    (isGuestSession() &&
-                        toSessionBufferPath(activeBufferId) === null);
+                    toSessionBufferPath(activeBufferId) === null;
                 if (needsOpen) {
-                    const openPromise = absPath
-                        ? files
-                              .openAbsoluteFile(absPath)
-                              .catch(() => fileActions.open(command.bufferPath))
-                        : fileActions.open(command.bufferPath);
+                    const openPromise = electronAPI.session
+                        .openFile(command.bufferPath)
+                        .then((loaded) => {
+                            if (isSessionUntitledPath(command.bufferPath)) {
+                                const id = fromUntitledSessionPath(
+                                    command.bufferPath,
+                                );
+                                if (id) {
+                                    files.openRemoteUntitled(
+                                        id,
+                                        loaded.content,
+                                        true,
+                                    );
+                                }
+                            } else if (absPath) {
+                                files.openRemoteFile(
+                                    absPath,
+                                    loaded.content,
+                                    loaded.savedContent,
+                                    true,
+                                );
+                            }
+                        })
+                        .catch(() => {});
                     void openPromise.finally(() => {
                         if (
                             playbackGenRef.current === gen &&
@@ -296,10 +397,9 @@ function App() {
         return session.join(options);
     };
     const inSession = session.snapshot.status !== 'disconnected';
+    // `FS_SELECT_WORKSPACE` leaves any active session only after the user
+    // actually chooses a new folder, so cancelling Cmd+O keeps the session alive.
     const switchWorkspace = async () => {
-        if (inSession) {
-            await session.leave();
-        }
         await fileActions.switchWorkspace();
     };
     useEffect(() => {
@@ -457,14 +557,18 @@ function App() {
                 />
                 <AudioControls
                     isRunning={isClockRunning}
+                    isSyncingAssets={Boolean(session.snapshot.assetSync)}
                     isRecording={recording.isRecording}
                     onStop={patch.stop}
                     onStartRecording={recording.start}
                     onStopRecording={recording.stop}
-                    onUpdatePatch={() => patch.submit()}
+                    onUpdatePatch={() => patch.submit('NextBar')}
                 />
             </header>
 
+            <SessionAssetSyncBanner
+                onCancel={() => void electronAPI.session.cancelAssetSync()}
+            />
             <ErrorDisplay
                 error={errors.error}
                 errors={errors.validationErrors}
@@ -555,6 +659,8 @@ function App() {
                             snapshot={session.snapshot}
                             diverged={session.diverged}
                             hasWorkspace={workspace.root !== null}
+                            activeBufferId={activeBufferId}
+                            activeCode={patchCode}
                             onHost={session.host}
                             onJoin={joinSession}
                             onLeave={session.leave}
@@ -594,9 +700,13 @@ function App() {
                             sliders={controls.views.sliders}
                             buttons={controls.views.buttons}
                             groups={controls.groups}
+                            sessionBufferPath={toSessionBufferPath(
+                                activeBufferId,
+                            )}
                             onGroupToggle={controlActions.toggleGroup}
                             onHistory={controlActions.runHistory}
                             onSliderChange={controlActions.changeSlider}
+                            onSliderLockChange={controlActions.setSliderLock}
                             onButtonChange={controlActions.changeButton}
                             onJump={controlActions.jumpTo}
                         />

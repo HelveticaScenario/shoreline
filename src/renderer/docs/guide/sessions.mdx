@@ -25,13 +25,14 @@ You can rename yourself at any time while connected without leaving the room.
 
 The host's workspace folder is the source of truth for the session:
 
-| Action                                      | What happens                                                            |
-| ------------------------------------------- | ----------------------------------------------------------------------- |
-| Typing in a file                            | Syncs live across open editors with colored carets and selections       |
-| Undo and redo                               | Tracks your own edits independently, so undo never deletes a peer's code |
-| Saving (<Key command="shoreline.save" />)   | Writes the merged document to the host's disk                           |
-| Renaming, moving, or deleting files         | Updates the host's workspace and mirrors the change to every guest      |
-| Samples and media (`$sampler`, `$v.image`)  | Stream on demand from the host and cache locally by content hash        |
+| Action                                      | What happens                                                                 |
+| ------------------------------------------- | ---------------------------------------------------------------------------- |
+| Opening tabs (including untitled buffers)   | Shared across everyone in the room so peers always see the same open editors |
+| Typing in a file                            | Syncs live across open editors with colored carets and selections            |
+| Undo and redo                               | Tracks your own edits independently, so undo never deletes a peer's code     |
+| Saving (<Key command="shoreline.save" />)   | Writes the merged document to the host's disk                                |
+| Renaming, moving, or deleting files         | Updates the host's workspace and mirrors the change to every guest           |
+| Samples and media (`$sampler`, `$v.image`)  | Stream on demand from the host and cache locally by content hash             |
 
 ## Synced playback and clock
 
@@ -50,7 +51,8 @@ Sliders, buttons, mixer faders, inline EQs and keyframes stay responsive without
 pulling sound out from under anyone mid-drag:
 
 - **While dragging** a slider, fader, knob, EQ band or keyframe, the change
-  updates your own local audio right away so you can audition moves privately.
+  updates your own local audio and editor preview right away without pushing
+  mid-drag changes into other performers' editors.
 - **On mouse up** (and when clicking a `$toggleBtn` or mixer mute/solo),
   Shoreline commits the updated code value through the host in order so
   simultaneous tweaks never break syntax, and applies the change live on every
@@ -64,3 +66,20 @@ pulling sound out from under anyone mid-drag:
 - While a drag is still in progress (or if a structural edit still needs a full
   patch run), the Session tab shows **Local controls ahead — Sync all** to
   re-sync everyone with <Key command="shoreline.updatePatch" />.
+
+## Collaborative edits and claims
+
+Once admitted, the host and every guest have the same editing and playback
+permissions. Multiple performers can edit different tracks—or even different
+parameters on the same track—without blocking each other's updates:
+
+- **Facet-level ownership and dirty outlines** — Editing a parameter, pattern,
+  module, or track claims that edit for you (last editor wins), and reverting it
+  back to the running value clears the claim. Uncommitted edits are outlined in
+  the editor in two colors so you can tell your pending changes apart from other
+  performers' edits at a glance.
+- **Selective updates** — When you update a patch, Shoreline commits only your
+  own edits into the running audio while leaving other performers' uncommitted
+  or broken work untouched. You can also manage track-level ownership manually
+  from the **Tracks** list in the Session panel or via **Claim Track at
+  Cursor**, **Release Track at Cursor**, and **Release All My Tracks**.

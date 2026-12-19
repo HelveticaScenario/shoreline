@@ -179,9 +179,7 @@ fn signal_patch(value: f64) -> PatchGraph {
             skip_state_transfer: None,
             params: serde_json::json!({ "min": 0, "max": 5, "value": value }),
         }],
-        module_id_remaps: None,
-        scopes: vec![],
-        vu_meters: vec![],
+        ..Default::default()
     }
 }
 

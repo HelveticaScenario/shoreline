@@ -8,17 +8,19 @@ import {
     stringLiteral,
     walkAst,
 } from '@shoreline/lang';
+import { assetKind } from '../../shared/assetFiles';
+import { BUILTIN_PREFIX } from '../../shared/builtinAssets';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type { AssetManifestEntry } from '../../shared/sessionTypes';
 
-/** Size of each binary chunk streamed over Hyperswarm (64 KiB). */
-export const ASSET_CHUNK_SIZE = 64 * 1024;
+/** Size of each binary chunk streamed over Hyperswarm (256 KiB). */
+export const ASSET_CHUNK_SIZE = 256 * 1024;
 
-/** Maximum single asset download size (256 MiB). */
-export const MAX_ASSET_BYTES = 256 * 1024 * 1024;
+/** Maximum single asset download size (2 GiB). */
+export const MAX_ASSET_BYTES = 2 * 1024 * 1024 * 1024;
 
-/** Maximum total size of cached content-addressed blobs before LRU eviction (2 GiB). */
-export const MAX_BLOB_CACHE_BYTES = 2 * 1024 * 1024 * 1024;
+/** Maximum total size of cached content-addressed blobs before LRU eviction (8 GiB). */
+export const MAX_BLOB_CACHE_BYTES = 8 * 1024 * 1024 * 1024;
 
 /** Max concurrent hashing / on-demand asset downloads. */
 export const MAX_CONCURRENT_IO = 4;
@@ -97,6 +99,130 @@ export function extractStringLiterals(
         // Fallback handled by caller when literals list is empty.
     }
     return literals;
+}
+
+export interface PreloadAssetTarget {
+    kind: 'wav' | 'drawing' | 'mediaAudio';
+    /** `/...` or `builtin/...` for wav/drawing; workspace-relative POSIX path for mediaAudio. */
+    path: string;
+}
+
+/**
+ * Extract candidate audio/drawing/video asset paths referenced by string
+ * literals in `source` so they can be decoded off the main thread before
+ * `node:vm` runs (avoiding the 5s VM timeout and main-thread network stalls).
+ */
+export function extractPreloadAssetTargets(
+    source: string,
+    filePath?: string,
+): PreloadAssetTarget[] {
+    const literals = extractStringLiterals(source, filePath);
+    const seen = new Set<string>();
+    const out: PreloadAssetTarget[] = [];
+    const add = (kind: PreloadAssetTarget['kind'], targetPath: string) => {
+        const key = `${kind}:${targetPath}`;
+        if (seen.has(key)) {
+            return;
+        }
+        seen.add(key);
+        out.push({ kind, path: targetPath });
+    };
+
+    for (const raw of literals) {
+        if (raw.includes('\\')) {
+            continue;
+        }
+        if (raw.startsWith(BUILTIN_PREFIX)) {
+            const kind = assetKind(raw);
+            if (kind === 'wav' || kind === 'drawing') {
+                add(kind, raw);
+            }
+            continue;
+        }
+        if (!raw.startsWith('/')) {
+            continue;
+        }
+        const rel = raw.slice(1);
+        const segments = rel.split('/');
+        if (segments.some((s) => s === '' || s === '.' || s === '..')) {
+            continue;
+        }
+        const kind = assetKind(raw);
+        if (kind === 'wav' || kind === 'drawing') {
+            add(kind, raw);
+        } else if (kind === 'video') {
+            add('mediaAudio', rel);
+        }
+    }
+    return out;
+}
+
+/**
+ * Find every manifest asset entry referenced by a string/template literal in
+ * `source` (falling back to substring match if parsing fails).
+ */
+export function findReferencedManifestEntries(
+    source: string,
+    manifestByPath: ReadonlyMap<string, AssetManifestEntry>,
+    manifestByLowerPath: ReadonlyMap<string, AssetManifestEntry>,
+    filePath?: string,
+): AssetManifestEntry[] {
+    if (manifestByPath.size === 0) {
+        return [];
+    }
+    const literals = extractStringLiterals(source, filePath);
+    const neededMap = new Map<string, AssetManifestEntry>();
+    if (literals.length > 0) {
+        for (const lit of literals) {
+            const cleaned = lit
+                .replace(/\\/g, '/')
+                .replace(/^\.\//, '')
+                .replace(/^\/+/, '');
+            const exact =
+                manifestByPath.get(cleaned) ??
+                manifestByLowerPath.get(cleaned.toLowerCase());
+            if (exact) {
+                neededMap.set(exact.path, exact);
+                continue;
+            }
+            const lowerLit = cleaned.toLowerCase();
+            for (const entry of manifestByPath.values()) {
+                const lowerEntry = entry.path.toLowerCase();
+                if (
+                    lowerLit.endsWith(`/${lowerEntry}`) ||
+                    lowerEntry.endsWith(`/${lowerLit}`)
+                ) {
+                    neededMap.set(entry.path, entry);
+                }
+            }
+        }
+    } else {
+        const lowerSource = source.toLowerCase();
+        for (const entry of manifestByPath.values()) {
+            if (lowerSource.includes(entry.path.toLowerCase())) {
+                neededMap.set(entry.path, entry);
+            }
+        }
+    }
+    return [...neededMap.values()];
+}
+
+/** Convenience wrapper over an array manifest (e.g. on the Host). */
+export function findReferencedManifestEntriesFromList(
+    source: string,
+    manifest: readonly AssetManifestEntry[],
+    filePath?: string,
+): AssetManifestEntry[] {
+    if (manifest.length === 0) {
+        return [];
+    }
+    const byPath = new Map<string, AssetManifestEntry>();
+    const byLower = new Map<string, AssetManifestEntry>();
+    for (const entry of manifest) {
+        byPath.set(entry.path, entry);
+        byLower.set(entry.path.toLowerCase(), entry);
+    }
+    return findReferencedManifestEntries(source, byPath, byLower, filePath);
 }
 
 /** Asynchronously sweep orphaned `<cacheRoot>/sessions/*` directories left by prior crashes. */

@@ -128,7 +128,7 @@ rhythm: $group().track({ gain: 4 })
             /a bus cannot play into a group/,
         ],
         [
-            `let g = $group()\ndrums: g`,
+            `const box = { g: $group() }\ndrums: box.g`,
             "This track's value can be a group, but the patch can't tell from how it is written. Give the track $group(…) itself, or a const or function that always gives one.",
         ],
         [`drums: $group(1)`, /\$group takes a function that processes its mix/],

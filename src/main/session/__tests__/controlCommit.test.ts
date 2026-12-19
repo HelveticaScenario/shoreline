@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { parseShoreline } from '@shoreline/lang';
 import * as Y from 'yjs';
 import type { SemanticControlIntent } from '../../../shared/sessionTypes';
-import { computeSemanticControlCommit } from '../controlCommit';
+import { computeSemanticControlCommit } from '../../../shared/controlCommit';
+import {
+    applyLiveControlEventToSlotSources,
+    applyLiveControlIntentToSlotSources,
+} from '../../../shared/liveControlSlotSync';
 import { WorkspaceDocStore } from '../workspaceDoc';
 
 function assertWellFormed(source: string): void {
@@ -74,7 +78,7 @@ describe('computeSemanticControlCommit', () => {
 
         const clamped = computeSemanticControlCommit(initial, {
             bufferPath: 'main.sl',
-            group: [],
+            group: ['cutoff'],
             kind: 'slider',
             label: 'Cutoff',
             value: 99,
@@ -84,7 +88,7 @@ describe('computeSemanticControlCommit', () => {
 
         const invalid = computeSemanticControlCommit(initial, {
             bufferPath: 'main.sl',
-            group: [],
+            group: ['cutoff'],
             kind: 'slider',
             label: 'Cutoff',
             value: Number.NaN,
@@ -513,7 +517,7 @@ describe('computeSemanticControlCommit', () => {
         // Host commits a slider change via surgical edits while peer's edit is in flight.
         const commit = computeSemanticControlCommit(initial, {
             bufferPath: 'main.sl',
-            group: [],
+            group: ['cutoff'],
             kind: 'slider',
             label: 'Cutoff',
             value: 3.5,
@@ -636,5 +640,132 @@ describe('computeSemanticControlCommit', () => {
         expect(res.result.applied).toBe(true);
         expect(res.nextSource).toContain('freq: 12345');
         expect(res.nextSource).toContain('gain: -6.25');
+    });
+
+    it('syncs live-applied UI controls into committed slot sources without clearing unrelated edits or code-only controls', () => {
+        const committed = new Map<string, string>([
+            ['const:g', "const g = $cGroup('Filter')"],
+            ['track:reverb', 'reverb: $bus($reverb($in))'],
+            [
+                'track:bass',
+                "bass: $saw('c2').lpf($slider('cut', 100, 0, 1000, g)).eq({ sections: [{ type: 'bell', freq: 500, gain: 0, q: 1 }] })",
+            ],
+            ['track:lead', "lead: $sine('e4').gain($toggleBtn('on', false))"],
+            ['const:env', 'const env = $keyframes([0, [1, 0.5], 0])'],
+            ['setting:$setMainGain', '$setMainGain(5)'],
+        ]);
+
+        // 1. Live mute updates track:bass committed source cleanly.
+        const muted = applyLiveControlIntentToSlotSources(committed, {
+            action: { prop: 'mute', type: 'state', value: true },
+            bufferPath: 'main.sl',
+            kind: 'mixer',
+            trackKey: 'bass',
+        });
+        expect(muted?.slotId).toBe('track:bass');
+        expect(muted?.nextSourceText).toMatch(/^_bass: /);
+        // Unrelated note `'c2'` in committed baseline is untouched, so a manual
+        // edit to `'d2'` stays dirty while the mute prefix is clean.
+        expect(muted?.nextSourceText).toContain("$saw('c2')");
+
+        // 1b. Cross-slot bus send resolves `reverb: $bus(...)` cleanly!
+        const sendSync = applyLiveControlIntentToSlotSources(committed, {
+            action: { target: 'reverb', type: 'send', value: 2.5 },
+            bufferPath: 'main.sl',
+            kind: 'mixer',
+            trackKey: 'lead',
+        });
+        expect(sendSync?.slotId).toBe('track:lead');
+        expect(sendSync?.nextSourceText).toContain('sends: [reverb, 2.5]');
+
+        // 2. Code-only mixer or slider edits MUST NOT touch committedSources.
+        expect(
+            applyLiveControlIntentToSlotSources(committed, {
+                action: { prop: 'mute', type: 'state', value: true },
+                bufferPath: 'main.sl',
+                codeOnly: true,
+                kind: 'mixer',
+                trackKey: 'bass',
+            }),
+        ).toBeNull();
+        expect(
+            applyLiveControlIntentToSlotSources(committed, {
+                bufferPath: 'main.sl',
+                codeOnly: true,
+                group: ['Filter'],
+                kind: 'slider',
+                label: 'cut',
+                value: 800,
+            }),
+        ).toBeNull();
+
+        // 3. Live cross-slot $cGroup $slider, auto-grouped $toggleBtn, main gain,
+        //    EQ, and keyframes all sync cleanly.
+        const sliderSync = applyLiveControlEventToSlotSources(committed, {
+            bufferPath: 'main.sl',
+            group: ['Filter'],
+            kind: 'slider',
+            label: 'cut',
+            live: false,
+            value: 650,
+        });
+        expect(sliderSync?.slotId).toBe('track:bass');
+        expect(sliderSync?.nextSourceText).toContain("$slider('cut', 650,");
+
+        const btnSync = applyLiveControlEventToSlotSources(committed, {
+            bufferPath: 'main.sl',
+            group: ['lead'],
+            kind: 'button',
+            label: 'on',
+            mode: 'toggle',
+            pressed: true,
+        });
+        expect(btnSync?.slotId).toBe('track:lead');
+        expect(btnSync?.nextSourceText).toContain("$toggleBtn('on', true)");
+
+        const mainGainSync = applyLiveControlEventToSlotSources(committed, {
+            action: { type: 'gain', value: 4.5 },
+            bufferPath: 'main.sl',
+            kind: 'mixer',
+            live: false,
+            main: true,
+            trackKey: 'main',
+        });
+        expect(mainGainSync?.slotId).toBe('setting:$setMainGain');
+        expect(mainGainSync?.nextSourceText).toBe('$setMainGain(4.5)');
+
+        const eqSync = applyLiveControlIntentToSlotSources(committed, {
+            anchorOffset: 0,
+            bufferPath: 'main.sl',
+            kind: 'eq',
+            ops: [
+                {
+                    field: 'freq',
+                    index: 0,
+                    kind: 'set',
+                    value: { text: '1200' },
+                },
+            ],
+            target: { count: 1, list: null, listCount: 0 },
+        });
+        expect(eqSync?.slotId).toBe('track:bass');
+        expect(eqSync?.nextSourceText).toContain('freq: 1200');
+
+        const kfSync = applyLiveControlIntentToSlotSources(committed, {
+            anchorOffset: 0,
+            bufferPath: 'main.sl',
+            expectedCount: 3,
+            kind: 'keyframes',
+            ops: [
+                {
+                    field: 'value',
+                    index: 1,
+                    kind: 'setLiteral',
+                    text: '2.5',
+                },
+            ],
+        });
+        expect(kfSync?.slotId).toBe('const:env');
+        expect(kfSync?.nextSourceText).toContain('[2.5, 0.5]');
     });
 });

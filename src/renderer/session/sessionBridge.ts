@@ -54,7 +54,8 @@ export function getSessionBridgeState(): BridgeState {
 }
 
 export function setSessionSnapshot(snapshot: SessionSnapshot): void {
-    const diverged = snapshot.status === 'connected' ? state.diverged : false;
+    const connected = snapshot.status === 'connected';
+    const diverged = connected ? state.diverged : false;
     state = { diverged, snapshot };
     if (snapshot.status !== 'connected') {
         clearSessionCursors();
@@ -87,6 +88,8 @@ export function isGuestSession(): boolean {
     );
 }
 
+let activeControlDrags = 0;
+
 export function markLocalControlsDiverged(): void {
     if (!isInMultiplayerSession() || state.diverged) {
         return;
@@ -95,12 +98,38 @@ export function markLocalControlsDiverged(): void {
     notify();
 }
 
-export function clearLocalControlsDiverged(): void {
-    if (!state.diverged) {
+export function setControlDragActive(active: boolean): void {
+    activeControlDrags = active
+        ? activeControlDrags + 1
+        : Math.max(0, activeControlDrags - 1);
+}
+
+export function clearLocalControlsDiverged(force = false): void {
+    if (!state.diverged || (!force && activeControlDrags > 0)) {
         return;
     }
     state = { ...state, diverged: false };
     notify();
+}
+
+const pendingAutoClaims = new Set<Promise<unknown>>();
+
+export function trackPendingAutoClaim(promise: Promise<unknown>): void {
+    pendingAutoClaims.add(promise);
+    void promise.finally(() => {
+        pendingAutoClaims.delete(promise);
+    });
+}
+
+export async function flushPendingAutoClaims(timeoutMs = 500): Promise<void> {
+    if (pendingAutoClaims.size === 0) {
+        return;
+    }
+    const snapshot = [...pendingAutoClaims];
+    await Promise.race([
+        Promise.allSettled(snapshot),
+        new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+    ]);
 }
 
 // ---------------------------------------------------------------------------
@@ -158,6 +187,23 @@ export function toSessionBufferPath(
     return toSessionRelativePath(state.snapshot.workspaceRoot, filePath);
 }
 
+export function modelUriToBufferId(
+    uri: { fsPath?: string; path?: string } | null | undefined,
+): string | null {
+    const raw = uri?.fsPath ?? uri?.path;
+    if (!raw) {
+        return null;
+    }
+    const unformatted = unformatPath(raw);
+    if (
+        unformatted.startsWith('/untitled-') ||
+        unformatted.startsWith('/untitled:')
+    ) {
+        return unformatted.slice(1);
+    }
+    return unformatted;
+}
+
 export function modelUriToSessionBufferPath(
     uri: { fsPath?: string; path?: string } | null | undefined,
 ): string | null {
@@ -205,7 +251,121 @@ export function setSessionUndoRedoHandler(
 
 /** Route Undo/Redo through `Y.UndoManager` when editing a session file. Returns true if handled. */
 export function runSessionUndoRedo(command: 'undo' | 'redo'): boolean {
-    return undoRedoHandler ? undoRedoHandler(command) : false;
+    if (!undoRedoHandler) {
+        return false;
+    }
+    return undoRedoHandler(command);
+}
+
+type SessionResyncModelHandler = (bufferPath: string) => void;
+let resyncModelHandler: SessionResyncModelHandler | null = null;
+
+export function setSessionResyncModelHandler(
+    handler: SessionResyncModelHandler | null,
+): void {
+    resyncModelHandler = handler;
+}
+
+/** Reconcile a local Monaco model back to its authoritative `Y.Doc` text. */
+export function resyncSessionModel(bufferPath: string): void {
+    resyncModelHandler?.(bufferPath);
+}
+
+type SessionSyncPreviewHandler = (bufferPath: string) => boolean;
+let syncPreviewHandler: SessionSyncPreviewHandler | null = null;
+
+export function setSessionSyncPreviewHandler(
+    handler: SessionSyncPreviewHandler | null,
+): void {
+    syncPreviewHandler = handler;
+}
+
+/**
+ * Synchronously commit a local Monaco preview diff (from an active continuous
+ * control drag) into the buffer's `Y.Doc` under `LOCAL_ORIGIN`, eliminating
+ * any async desync window between Monaco and Yjs on pointer release and
+ * creating one single atomic undo step on mouse-up.
+ */
+export function syncLocalPreviewToYjs(bufferPath: string): boolean {
+    return syncPreviewHandler ? syncPreviewHandler(bufferPath) : false;
+}
+
+export interface SessionCodePreviewEdit {
+    start: number;
+    end: number;
+    text: string;
+}
+
+type SessionCodePreviewHandler = (
+    pathOrBufferId: string,
+    edits: readonly SessionCodePreviewEdit[],
+) => boolean;
+let codePreviewHandler: SessionCodePreviewHandler | null = null;
+
+export function setSessionCodePreviewHandler(
+    handler: SessionCodePreviewHandler | null,
+): void {
+    codePreviewHandler = handler;
+}
+
+/**
+ * Apply live preview edits directly to a buffer's Monaco model without
+ * mutating `Y.Doc` or `Y.UndoManager` (used during continuous control drags on
+ * both the dragging peer and remote peers).
+ */
+export function applySessionCodePreview(
+    pathOrBufferId: string,
+    edits: readonly SessionCodePreviewEdit[],
+): boolean {
+    return codePreviewHandler
+        ? codePreviewHandler(pathOrBufferId, edits)
+        : false;
+}
+
+type SessionModelTextGetter = (pathOrBufferId: string) => string | null;
+let modelTextGetter: SessionModelTextGetter | null = null;
+
+export function setSessionModelTextGetter(
+    getter: SessionModelTextGetter | null,
+): void {
+    modelTextGetter = getter;
+}
+
+/** Read a buffer's current Monaco model text (including any active live preview). */
+export function getSessionModelText(pathOrBufferId: string): string | null {
+    return modelTextGetter ? modelTextGetter(pathOrBufferId) : null;
+}
+
+type ActiveSliderFlushHandler = () => void;
+let activeSliderFlushHandler: ActiveSliderFlushHandler | null = null;
+
+export function setActiveSliderFlushHandler(
+    handler: ActiveSliderFlushHandler | null,
+): void {
+    activeSliderFlushHandler = handler;
+}
+
+/** Flush any in-progress local slider drag preview before running a patch. */
+export function flushActiveSliderDrag(): void {
+    activeSliderFlushHandler?.();
+}
+
+type RemoteUpdateListener = (bufferId: string) => void;
+const remoteUpdateListeners = new Set<RemoteUpdateListener>();
+
+export function subscribeRemoteBufferUpdate(
+    listener: RemoteUpdateListener,
+): () => void {
+    remoteUpdateListeners.add(listener);
+    return () => {
+        remoteUpdateListeners.delete(listener);
+    };
+}
+
+export function notifyRemoteBufferUpdate(bufferId: string): void {
+    for (const listener of remoteUpdateListeners) {
+        listener(bufferId);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -228,6 +388,83 @@ export function encodeSessionRelPos(
     offset: number,
 ): number[] | undefined {
     return relPosEncoder ? relPosEncoder(bufferPath, offset) : undefined;
+}
+
+type RelPosResolver = (
+    bufferPath: string,
+    bytes: readonly number[] | undefined,
+) => number | null;
+let relPosResolver: RelPosResolver | null = null;
+
+export function setSessionRelPosResolver(
+    resolver: RelPosResolver | null,
+): void {
+    relPosResolver = resolver;
+}
+
+export function resolveSessionRelPos(
+    bufferPath: string,
+    bytes: readonly number[] | undefined,
+): number | null {
+    return relPosResolver ? relPosResolver(bufferPath, bytes) : null;
+}
+
+// ---------------------------------------------------------------------------
+// Always-on buffer CRDT hooks (state export for Host seeding + EditGesture undo)
+// ---------------------------------------------------------------------------
+
+type BufferStateEncoder = (
+    bufferId: string,
+    expectedContent?: string,
+) => Uint8Array | null;
+let bufferStateEncoder: BufferStateEncoder | null = null;
+
+export function setBufferStateEncoder(
+    encoder: BufferStateEncoder | null,
+): void {
+    bufferStateEncoder = encoder;
+}
+
+export function encodeBufferYjsState(
+    bufferId: string,
+    expectedContent?: string,
+): Uint8Array | undefined {
+    return bufferStateEncoder?.(bufferId, expectedContent) ?? undefined;
+}
+
+interface BufferGestureHook {
+    runInGesture(
+        uri: { fsPath?: string; path?: string; toString?: () => string } | null,
+        isContinuation: boolean,
+        fn: () => void,
+    ): void;
+    stopUndoCapturing(
+        uri: { fsPath?: string; path?: string; toString?: () => string } | null,
+    ): void;
+}
+
+let bufferGestureHook: BufferGestureHook | null = null;
+
+export function setBufferGestureHook(hook: BufferGestureHook | null): void {
+    bufferGestureHook = hook;
+}
+
+export function runBufferGestureEdit(
+    uri: { fsPath?: string; path?: string; toString?: () => string } | null,
+    isContinuation: boolean,
+    fn: () => void,
+): void {
+    if (bufferGestureHook) {
+        bufferGestureHook.runInGesture(uri, isContinuation, fn);
+    } else {
+        fn();
+    }
+}
+
+export function stopBufferUndoCapturing(
+    uri: { fsPath?: string; path?: string; toString?: () => string } | null,
+): void {
+    bufferGestureHook?.stopUndoCapturing(uri);
 }
 
 // ---------------------------------------------------------------------------
@@ -263,10 +500,86 @@ export function commitSessionControl(
     }));
 }
 
+type LiveControlHandler = (event: SessionControlApplyEvent) => void;
+let liveControlHandlerOverride: LiveControlHandler | null = null;
+
+/** Test hook to intercept `sendSessionLiveControl` without a browser `window`. */
+export function setLiveControlHandler(
+    handler: LiveControlHandler | null,
+): void {
+    liveControlHandlerOverride = handler;
+}
+
 export function sendSessionLiveControl(event: SessionControlApplyEvent): void {
+    if (liveControlHandlerOverride) {
+        liveControlHandlerOverride(event);
+        return;
+    }
     const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
     if (!api?.session) {
         return;
     }
     void api.session.sendLiveControl(event).catch(() => {});
+}
+
+type ControlLockHandler = (
+    bufferPath: string,
+    controlId: string,
+    locked: boolean,
+) => void;
+let controlLockHandlerOverride: ControlLockHandler | null = null;
+
+/** Test hook to intercept `setSessionControlLock` without a browser `window`. */
+export function setControlLockHandler(
+    handler: ControlLockHandler | null,
+): void {
+    controlLockHandlerOverride = handler;
+}
+
+export function setSessionControlLock(
+    bufferPath: string,
+    controlId: string,
+    locked: boolean,
+): void {
+    if (controlLockHandlerOverride) {
+        controlLockHandlerOverride(bufferPath, controlId, locked);
+        return;
+    }
+    const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
+    if (!api?.session) {
+        return;
+    }
+    void api.session
+        .setControlLock(bufferPath, controlId, locked)
+        .catch(() => {});
+}
+
+export interface RemoteControlLockInfo {
+    peerId: string;
+    name: string;
+    color: string;
+}
+
+/**
+ * Returns the remote peer currently holding a lock on `(bufferPath, controlId)`,
+ * or null if unlocked or held by the local user.
+ */
+export function getRemoteControlLock(
+    snapshot: SessionSnapshot,
+    bufferPath: string | null | undefined,
+    controlId: string,
+): RemoteControlLockInfo | null {
+    if (snapshot.status !== 'connected' || !bufferPath) {
+        return null;
+    }
+    const lock = snapshot.controlLocks?.[bufferPath]?.[controlId];
+    if (!lock || lock.peerId === snapshot.selfId) {
+        return null;
+    }
+    const peer = snapshot.peers.find((p) => p.id === lock.peerId);
+    return {
+        color: peer?.color ?? '#f29d5e',
+        name: peer?.name ?? 'Peer',
+        peerId: lock.peerId,
+    };
 }

@@ -72,7 +72,7 @@ describe('utilities', () => {
     test('$remap takes its output range, then its input range', () => {
         const patch = execPatch('out: $remap($sine("C4"), 0, 1, -5, 5)');
         expect(params(patch, '$remap')).toEqual({
-            input: [cable('$sine-1')],
+            input: [cable('out/$sine-1')],
             outMin: 0,
             outMax: 1,
             inMin: -5,
@@ -83,7 +83,7 @@ describe('utilities', () => {
     test('$curve takes its exponent', () => {
         const patch = execPatch('out: $curve($sine("C4"), 2)');
         expect(params(patch, '$curve')).toEqual({
-            input: [cable('$sine-1')],
+            input: [cable('out/$sine-1')],
             exp: 2,
         });
     });
@@ -93,7 +93,7 @@ describe('utilities', () => {
             'out: $sah($noise("white"), $clock._beatTrigger)',
         );
         expect(params(patch, '$sah')).toEqual({
-            input: [cable('$noise-1')],
+            input: [cable('out/$noise-1')],
             trigger: [cable('ROOT_CLOCK', 'beatTrigger')],
         });
     });
@@ -112,7 +112,7 @@ describe('utilities', () => {
     test('$quantizer turns a scale name into the V/Oct of its notes', () => {
         const patch = execPatch('out: $quantizer($sine("C4"), "C(major)")');
         expect(params(patch, '$quantizer')).toEqual({
-            input: [cable('$sine-1')],
+            input: [cable('out/$sine-1')],
             scale: [0, 2, 4, 5, 7, 9, 11].map((semitone) => semitone / 12),
         });
     });
@@ -182,7 +182,7 @@ describe('utilities', () => {
         );
         expect(params(patch, '$math')).toEqual({
             expression: 'sin(x * 3.14159)',
-            x: [cable('$sine-1')],
+            x: [cable('out/$sine-1')],
         });
     });
 
@@ -193,7 +193,7 @@ describe('utilities', () => {
         expect(params(patch, '$bufRead')).toEqual({
             buffer: {
                 type: 'buffer_ref',
-                module: '$buffer-1',
+                module: 'buf/$buffer-1',
                 port: 'buffer',
                 lanes: 1,
                 // A quarter of a second at 48 kHz.
@@ -209,15 +209,17 @@ describe('$buffer()', () => {
         expect(() =>
             runPatch(`
                 const buf = $buffer($sine("C4"), 0.5);
-                if (buf.type !== 'buffer_ref') {
-                    throw new Error('expected type "buffer_ref", got ' + buf.type);
-                }
-                if (buf.frameCount !== 24000) {
-                    throw new Error('expected frameCount 24000, got ' + String(buf.frameCount));
-                }
-                if (buf.port !== 'buffer') {
-                    throw new Error('expected port "buffer", got ' + buf.port);
-                }
+                const _ = (() => {
+                    if (buf.type !== 'buffer_ref') {
+                        throw new Error('expected type "buffer_ref", got ' + buf.type);
+                    }
+                    if (buf.frameCount !== 24000) {
+                        throw new Error('expected frameCount 24000, got ' + String(buf.frameCount));
+                    }
+                    if (buf.port !== 'buffer') {
+                        throw new Error('expected port "buffer", got ' + buf.port);
+                    }
+                })();
             `),
         ).not.toThrow();
     });
@@ -235,13 +237,18 @@ describe('$buffer()', () => {
         );
     });
 
-    test('passes config.id to the $buffer module', () => {
+    test('derives the $buffer module id from its binding and rejects explicit id', () => {
         const patch = execPatch(
-            'const buf = $buffer($sine("C4"), 0.5, { id: "myBuf" })\nout: $bufRead(buf, 0)',
+            'const myBuf = $buffer($sine("C4"), 0.5)\nout: $bufRead(myBuf, 0)',
         );
         const buffers = findModules(patch, '$buffer');
         expect(buffers.length).toBe(1);
-        expect(buffers[0].id).toBe('myBuf');
+        expect(buffers[0].id).toBe('myBuf/$buffer-1');
+        expect(() =>
+            execPatch(
+                'const buf = $buffer($sine("C4"), 0.5, { id: "myBuf" })\nout: $bufRead(buf, 0)',
+            ),
+        ).toThrow(/explicit `id` is not allowed/);
     });
 
     test('handles polyphonic input', () => {

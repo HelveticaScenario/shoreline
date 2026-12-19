@@ -1,9 +1,16 @@
-import { useRef } from 'react';
+import { useRef, useSyncExternalStore } from 'react';
 import type { StaticGroup } from '@shoreline/lang';
+import { sliderControlLockId } from '../../shared/controlLockIds';
+import type { SessionSnapshot } from '../../shared/sessionTypes';
 import type { ButtonView, SliderView } from '../app/controlBinding';
 import type { HistoryCommand } from '../app/hooks/useControls';
 import type { ChangePhase } from '../inlinePanel/gestures';
 import { useSurfaceCommands } from '../keybindings/surfaceCommands';
+import {
+    getRemoteControlLock,
+    getSessionBridgeState,
+    subscribeSessionBridge,
+} from '../session/sessionBridge';
 import { ButtonControl } from './controlPanel/ButtonControl';
 import {
     controlTooltip,
@@ -19,11 +26,14 @@ interface ControlPanelProps {
     sliders: SliderView[];
     buttons: ButtonView[];
     groups: StaticGroup[];
+    /** Session-relative buffer path for active control lock lookup, when in a session. */
+    sessionBufferPath?: string | null;
     onSliderChange: (
         callStart: number,
         newValue: number,
         phase: ChangePhase,
     ) => void;
+    onSliderLockChange?: (callStart: number, locked: boolean) => void;
     onButtonChange: (callStart: number, pressed: boolean) => void;
     onGroupToggle: (group: StaticGroup, collapsed: boolean) => void;
     /** Undo or redo in the code the controls write to */
@@ -34,7 +44,11 @@ interface ControlPanelProps {
 
 type ListHandlers = Pick<
     ControlPanelProps,
-    'onSliderChange' | 'onButtonChange' | 'onGroupToggle' | 'onJump'
+    | 'onSliderChange'
+    | 'onSliderLockChange'
+    | 'onButtonChange'
+    | 'onGroupToggle'
+    | 'onJump'
 >;
 
 function inGroup(item: { group: string[] }, path: string[]): boolean {
@@ -48,11 +62,16 @@ export function ControlPanel({
     sliders,
     buttons,
     groups,
+    sessionBufferPath,
     onHistory,
     ...handlers
 }: ControlPanelProps) {
     const jump = useJumpModifier();
     const panelRef = useRef<HTMLDivElement>(null);
+    const { snapshot: sessionSnapshot } = useSyncExternalStore(
+        subscribeSessionBridge,
+        getSessionBridgeState,
+    );
 
     // A control keeps the focus once used, so the editor's own keys would not
     // reach the code the controls write to.
@@ -95,6 +114,8 @@ export function ControlPanel({
                 sliders={sliders}
                 buttons={buttons}
                 groups={groups}
+                sessionBufferPath={sessionBufferPath}
+                sessionSnapshot={sessionSnapshot}
                 handlers={handlers}
             />
         </div>
@@ -107,6 +128,8 @@ interface ControlListProps {
     sliders: SliderView[];
     buttons: ButtonView[];
     groups: StaticGroup[];
+    sessionBufferPath?: string | null;
+    sessionSnapshot: SessionSnapshot;
     handlers: ListHandlers;
 }
 
@@ -116,6 +139,8 @@ function ControlList({
     sliders,
     buttons,
     groups,
+    sessionBufferPath,
+    sessionSnapshot,
     handlers,
 }: ControlListProps) {
     const controls = [
@@ -136,7 +161,16 @@ function ControlList({
                             <SliderControl
                                 key={`slider:${c.slider.label}`}
                                 slider={c.slider}
+                                lockedBy={getRemoteControlLock(
+                                    sessionSnapshot,
+                                    sessionBufferPath,
+                                    sliderControlLockId(
+                                        c.slider.group,
+                                        c.slider.label,
+                                    ),
+                                )}
                                 onChange={handlers.onSliderChange}
+                                onLockChange={handlers.onSliderLockChange}
                                 onJump={handlers.onJump}
                             />
                         ) : (
@@ -157,6 +191,8 @@ function ControlList({
                     sliders={sliders}
                     buttons={buttons}
                     groups={groups}
+                    sessionBufferPath={sessionBufferPath}
+                    sessionSnapshot={sessionSnapshot}
                     handlers={handlers}
                 />
             ))}
@@ -169,6 +205,8 @@ interface GroupControlProps {
     sliders: SliderView[];
     buttons: ButtonView[];
     groups: StaticGroup[];
+    sessionBufferPath?: string | null;
+    sessionSnapshot: SessionSnapshot;
     handlers: ListHandlers;
 }
 
@@ -182,6 +220,8 @@ function GroupControl({
     sliders,
     buttons,
     groups,
+    sessionBufferPath,
+    sessionSnapshot,
     handlers,
 }: GroupControlProps) {
     const toggleable = group.collapsible;
@@ -217,6 +257,8 @@ function GroupControl({
                         sliders={sliders}
                         buttons={buttons}
                         groups={groups}
+                        sessionBufferPath={sessionBufferPath}
+                        sessionSnapshot={sessionSnapshot}
                         handlers={handlers}
                     />
                 </div>

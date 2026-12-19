@@ -236,9 +236,9 @@ describe('the kind of file a call takes', () => {
     });
 
     test.each([
-        "$wavMeta('/wavs/kick.wav')",
-        "$v.image('/pictures/photo.png')",
-        "$v.video('/clips/loop.mp4')",
+        "a: $wavMeta('/wavs/kick.wav')",
+        "a: $v.image('/pictures/photo.png')",
+        "a: $v.video('/clips/loop.mp4')",
     ])('%s takes the path it is offered', async (patch) => {
         const uri = 'file:///asset-call.sl';
         client.open(uri, patch);

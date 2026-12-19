@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { editor } from 'monaco-editor';
 import type { ButtonDefinition } from '../../../shared/dsl/buttonTypes';
+import { firstChangedSlotOffset } from '../../../shared/dsl/displaySnapshot';
 import { formatPath } from '../../components/monaco/monacoHelpers';
 import { usePerformanceCode } from '../../performance/usePerformanceCode';
 import { useSettings } from '../../settings/SettingsContext';
@@ -9,6 +10,7 @@ import { performanceOutput } from '../../video/PerformanceOutput';
 import { getBufferId } from '../buffers';
 import type { bindControls } from '../controlBinding';
 import { performanceControls } from '../performanceControls';
+import { getSlotRunState, subscribeSlotRunState } from '../slotRunState';
 
 type ControlViews = ReturnType<typeof bindControls>;
 
@@ -92,6 +94,34 @@ export function usePerformanceWindow({
         performanceView,
         performanceControls(views.sliders, views.buttons, buttonDefs),
     );
+
+    const slotRun = useSyncExternalStore(
+        subscribeSlotRunState,
+        getSlotRunState,
+    );
+    const lastRevealedSeqRef = useRef(0);
+    useEffect(() => {
+        if (slotRun.runSeq <= lastRevealedSeqRef.current) {
+            return;
+        }
+        lastRevealedSeqRef.current = slotRun.runSeq;
+        if (
+            !performanceOutput.isOpen ||
+            !slotRun.snapshot ||
+            !slotRun.bufferId
+        ) {
+            return;
+        }
+        const displayedPath =
+            bufferPath ?? (activeBufferId ? formatPath(activeBufferId) : null);
+        if (!displayedPath || formatPath(slotRun.bufferId) !== displayedPath) {
+            return;
+        }
+        const offset = firstChangedSlotOffset(slotRun.snapshot);
+        if (offset !== null) {
+            reveal(offset);
+        }
+    }, [slotRun, bufferPath, activeBufferId, reveal]);
 
     return (offset: number) => {
         if (performanceOutput.isOpen && showsVisible) {

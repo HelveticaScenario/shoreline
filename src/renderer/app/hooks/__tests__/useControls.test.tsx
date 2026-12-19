@@ -19,6 +19,13 @@ import {
 import { NO_PATCH_UI, type RunningPatchUi } from '../../patchUi';
 import { useControlActions, useControlViews } from '../useControls';
 import { CODE_STYLE } from '../../../../lang/edits/__tests__/codeStyle';
+import type { SessionControlApplyEvent } from '../../../../shared/sessionTypes';
+import {
+    setControlLockHandler,
+    setLiveControlHandler,
+    setSessionSnapshot,
+    setSessionSyncPreviewHandler,
+} from '../../../session/sessionBridge';
 
 const SOURCE = `$slider('cutoff', 0.5, 0, 1)
 $slider('pitch', "440hz", "100hz", "2000hz")
@@ -325,10 +332,7 @@ test('reads and writes .sl2 controls when bufferId is a non-path source id', () 
         `    $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5, g) })`,
         `}`,
     ].join('\n');
-    const { model, text } = realTextModel(
-        sl2,
-        'file:///workspace/song.sl2.mts',
-    );
+    const { model, text } = realTextModel(sl2, 'file:///workspace/song.sl.mts');
     const shown = {} as ReturnType<typeof useControlViews> &
         ReturnType<typeof useControlActions>;
     function Sl2Panel() {
@@ -336,7 +340,7 @@ test('reads and writes .sl2 controls when bufferId is a non-path source id', () 
             'uuid-source-1',
             sl2,
             NO_PATCH_UI,
-            'sl2',
+            'sl',
         );
         const actions = useControlActions({
             codeStyle: CODE_STYLE,
@@ -365,7 +369,7 @@ test('toggles and undoes .sl2 automatic binding cGroup collapse via // @collapse
     ].join('\n');
     const { model, text, undo } = realTextModel(
         sl2,
-        'file:///workspace/song.sl2.mts',
+        'file:///workspace/song.sl.mts',
     );
     const shown = {} as ReturnType<typeof useControlViews> &
         ReturnType<typeof useControlActions>;
@@ -374,7 +378,7 @@ test('toggles and undoes .sl2 automatic binding cGroup collapse via // @collapse
             'uuid-source-2',
             code,
             NO_PATCH_UI,
-            'sl2',
+            'sl',
         );
         const actions = useControlActions({
             codeStyle: CODE_STYLE,
@@ -416,4 +420,130 @@ test('toggles and undoes .sl2 automatic binding cGroup collapse via // @collapse
     expect(text()).toContain('// @collapsed\nkick$drums:');
     undo();
     expect(text()).toBe(sl2);
+});
+
+test('streams throttled live slider moves, acquires/releases lock, and commits once on mouse-up', () => {
+    const liveEvents: SessionControlApplyEvent[] = [];
+    const lockEvents: Array<{
+        bufferPath: string;
+        controlId: string;
+        locked: boolean;
+    }> = [];
+    const syncedPaths: string[] = [];
+
+    setLiveControlHandler((ev) => liveEvents.push(ev));
+    setControlLockHandler((bufferPath, controlId, locked) =>
+        lockEvents.push({ bufferPath, controlId, locked }),
+    );
+    setSessionSyncPreviewHandler((p) => {
+        syncedPaths.push(p);
+        return true;
+    });
+    act(() => {
+        setSessionSnapshot({
+            clockOffsetMs: 0,
+            fileTree: [],
+            hostName: 'Host',
+            peers: [
+                { color: '#5ec2f2', id: 'peer-1', name: 'Host', role: 'host' },
+            ],
+            role: 'host',
+            roomCode: 'LIVE',
+            selfId: 'peer-1',
+            selfName: 'Host',
+            status: 'connected',
+            workspaceRoot: '/workspace',
+        });
+    });
+
+    try {
+        const src = `$slider('cutoff', 0.5, 0, 1)\n`;
+        const { model } = realTextModel(src, 'file:///workspace/song.sl');
+        const shown = {} as ReturnType<typeof useControlViews> &
+            ReturnType<typeof useControlActions>;
+        function SessionPanel() {
+            const controls = useControlViews('a', src, RUNNING, 'sl');
+            const actions = useControlActions({
+                codeStyle: CODE_STYLE,
+                editorInstance: {
+                    getModel: () => model,
+                } as Partial<editor.IStandaloneCodeEditor> as editor.IStandaloneCodeEditor,
+                onUse: () => {},
+                setButtonValue: () => {},
+                setSliderValue: () => {},
+                views: controls.views,
+            });
+            Object.assign(shown, controls, actions);
+            return null;
+        }
+        mount(createElement(SessionPanel));
+        const cutoff = shown.views.sliders[0];
+
+        // First move acquires lock and immediately streams leading-edge live event
+        shown.changeSlider(cutoff.callStart, 0.6, 'move');
+        expect(lockEvents).toEqual([
+            { bufferPath: 'song.sl', controlId: 'slider:cutoff', locked: true },
+        ]);
+        expect(liveEvents).toEqual([
+            {
+                bufferPath: 'song.sl',
+                group: [],
+                kind: 'slider',
+                label: 'cutoff',
+                live: true,
+                value: 0.6,
+            },
+        ]);
+        expect(syncedPaths).toEqual([]);
+
+        // Rapid intermediary moves are throttled and still do not sync to Yjs
+        shown.changeSlider(cutoff.callStart, 0.7, 'move');
+        shown.changeSlider(cutoff.callStart, 0.8, 'move');
+        expect(liveEvents).toHaveLength(1);
+        expect(syncedPaths).toEqual([]);
+
+        // Trailing edge fires after throttle interval
+        rest(40);
+        expect(liveEvents).toHaveLength(2);
+        expect(liveEvents[1]).toMatchObject({
+            kind: 'slider',
+            live: true,
+            value: 0.8,
+        });
+
+        // Commit syncs to Yjs ONCE, sends reliable final live:false event, and releases lock
+        shown.changeSlider(cutoff.callStart, 0.85, 'commit');
+        expect(syncedPaths).toEqual(['song.sl']);
+        expect(liveEvents[liveEvents.length - 1]).toEqual({
+            bufferPath: 'song.sl',
+            group: [],
+            kind: 'slider',
+            label: 'cutoff',
+            live: false,
+            value: 0.85,
+        });
+        expect(lockEvents[lockEvents.length - 1]).toEqual({
+            bufferPath: 'song.sl',
+            controlId: 'slider:cutoff',
+            locked: false,
+        });
+    } finally {
+        setLiveControlHandler(null);
+        setControlLockHandler(null);
+        setSessionSyncPreviewHandler(null);
+        act(() => {
+            setSessionSnapshot({
+                clockOffsetMs: 0,
+                fileTree: [],
+                hostName: null,
+                peers: [],
+                role: null,
+                roomCode: null,
+                selfId: null,
+                selfName: '',
+                status: 'disconnected',
+                workspaceRoot: null,
+            });
+        });
+    }
 });

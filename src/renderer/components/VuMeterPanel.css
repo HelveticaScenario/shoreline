@@ -358,6 +358,18 @@
     opacity: 0.35;
 }
 
+.vu-knob--peer-locked {
+    cursor: not-allowed;
+    color: var(--lock-color, var(--accent-primary));
+    opacity: 0.85;
+}
+
+.vu-meter-canvas--peer-locked {
+    cursor: not-allowed;
+    outline: 1px solid var(--lock-color, var(--accent-primary));
+    outline-offset: -1px;
+}
+
 /* Signal-driven: locked, tinted, live-tracking. */
 .vu-knob--locked {
     color: var(--accent-primary);

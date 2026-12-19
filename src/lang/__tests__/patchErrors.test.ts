@@ -43,7 +43,11 @@ describe('what a patch cannot hold at its top level', () => {
             imports,
         ],
         ["kick: $saw((() => import('y'))())", "import('y')", imports],
-        ["let x: import('y').X<number>", "import('y').X<number>", imports],
+        [
+            "const x: import('y').X<number> = 1",
+            "import('y').X<number>",
+            imports,
+        ],
         ["type X = typeof import('y')", "import('y')", imports],
         [
             'const f = () => import.meta.url',
@@ -91,7 +95,7 @@ describe('what a patch cannot hold at its top level', () => {
         'const o = { get x() { return 1 } }',
         'namespace N { export const q = 1 }',
         'namespace N { export namespace M { export enum E { A } } }',
-        'import z = N.q',
+        'namespace N { import z = M.q }',
         'namespace N { export import z = M.q }',
         'const f = function () { return new.target }',
         'enum E { A }\nconst enum F { B }',
@@ -145,8 +149,8 @@ describe('a name that lowered code keeps for itself', () => {
 describe('a name written before an argument', () => {
     test.each([
         ['$sine(v: 5)', 'v: 5', '5'],
-        ['$sine(freq: 220).amp(1)', 'freq: 220', '220'],
-        ['$sine(220).amp(level: x)', 'level: x', 'x'],
+        ['out: $sine(freq: 220).amp(1)', 'freq: 220', '220'],
+        ['out: $sine(220).amp(level: x)', 'level: x', 'x'],
         ['$sine((v: 5))', 'v: 5', '5'],
         ['const f = () => $sine(v: 5)', 'v: 5', '5'],
     ])('%s', (source, text, value) => {
@@ -176,18 +180,18 @@ describe('a name bound with :=', () => {
         `\`${name}\` is used before \`${name} :=\` gives it a value.`;
 
     test.each([
-        ['$saw(seq := 1)\nseq = 5', ['seq']],
-        ['seq = 5\n$saw(seq := 1)', ['seq']],
-        ['$saw(n := 1)\nn += 1', ['n']],
-        ['$saw(n := 1)\nn++', ['n']],
-        ['$saw(n := 1)\n--n', ['n']],
-        ['$saw(n := 1);\n[n] = [2]', ['n']],
-        ['$saw(n := 1);\n({ a: n = 3, ...n } = o)', ['n', 'n']],
-        ['$saw(n := 1)\nfor (n of [2]) {}', ['n']],
-        ['$saw(n := 1)\nfor (n in {}) {}', ['n']],
-        ['$saw(n := 1)\nconst f = () => { n = 2 }', ['n']],
+        ['{ $saw(seq := 1)\nseq = 5 }', ['seq']],
+        ['{ seq = 5\n$saw(seq := 1) }', ['seq']],
+        ['{ $saw(n := 1)\nn += 1 }', ['n']],
+        ['{ $saw(n := 1)\nn++ }', ['n']],
+        ['{ $saw(n := 1)\n--n }', ['n']],
+        ['{ $saw(n := 1);\n[n] = [2] }', ['n']],
+        ['{ $saw(n := 1);\n({ a: n = 3, ...n } = o) }', ['n', 'n']],
+        ['{ $saw(n := 1)\nfor (n of [2]) {} }', ['n']],
+        ['{ $saw(n := 1)\nfor (n in {}) {} }', ['n']],
+        ['{ $saw(n := 1)\nconst f = () => { n = 2 } }', ['n']],
         ['const f = (x) => [n := x, n = 2]', ['n']],
-        ['c ? [n := 1, n++] : 0', ['n']],
+        ['const _ = c ? [n := 1, n++] : 0', ['n']],
     ])('gets no new value: %s', (source, names) => {
         expect(errorsIn(source)).toEqual(
             names.map((name) => [
@@ -199,23 +203,23 @@ describe('a name bound with :=', () => {
     });
 
     test.each([
-        '$saw(n := 1)\nconst f = (n) => { n = 2 }',
-        '$saw(n := 1)\n{ let n = 2; n = 3 }',
+        '{ $saw(n := 1)\nconst f = (n) => { n = 2 } }',
+        '{ $saw(n := 1)\n{ let n = 2; n = 3 } }',
         'const f = (x) => $saw(n := x)\nlet n = 1\nn = 2',
-        '$saw(n := 1)\no.n = 2',
-        '$saw(n := 1)\nconst o = { n: 2 }',
-        '$saw(n := 1)\nn.value = 2',
+        '{ $saw(n := 1)\no.n = 2 }',
+        '{ $saw(n := 1)\nconst o = { n: 2 } }',
+        '{ $saw(n := 1)\nn.value = 2 }',
     ])('shares no value with another n: %s', (source) => {
         expect(errorsIn(source)).toEqual([]);
     });
 
     test.each([
         'const x = [n := 1, n := 2]',
-        '$saw(n := 1)\n$saw(n := 2)',
+        '{ $saw(n := 1)\n$saw(n := 2) }',
         '$saw(n := n := 1)',
-        'const n = 1\n$saw(n := 2)',
-        '$saw(n := 1)\nconst n = 2',
-        '$saw(n := 1)\nfunction n() {}',
+        '{ const n = 1\n$saw(n := 2) }',
+        '{ $saw(n := 1)\nconst n = 2 }',
+        '{ $saw(n := 1)\nfunction n() {} }',
         'const f = (n) => $saw(n := 1)',
         'const f = (n) => { $saw(n := 1) }',
         'function f(n) { $saw(n := 1) }',
@@ -231,12 +235,13 @@ describe('a name bound with :=', () => {
     });
 
     test.each([
-        '$saw(n := 1)\nif (c) { $saw(n := 2) }',
-        '$saw(n := 1)\nif (c) $saw(n := 2)',
+        '{ $saw(n := 1)\nif (c) { $saw(n := 2) } }',
+        '{ $saw(n := 1)\nif (c) $saw(n := 2) }',
         'const x = c ? (n := 1) : (n := 2)',
         '$saw(n := 1, () => (n := 2))',
         'const f = (n) => c ? (n := 1) : 0',
-        'function f() { $saw(n := 1) }\nconst n = 2',
+        'const f = () => { $saw(n := 1) }\nconst n = 2',
+        'const a = $saw(n := 1)\nconst b = $saw(n := 2)',
     ])('is a new n in a block of its own: %s', (source) => {
         expect(errorsIn(source)).toEqual([]);
     });
@@ -259,12 +264,12 @@ describe('a name bound with :=', () => {
         'out: $sine(a := [1, ...a])',
         'const x = [a, a := 1]',
         'const f = (n) => $sine(a).amp(a := n)',
-        'c ? $sine(a).amp(a := 1) : 0',
+        'const _ = c ? $sine(a).amp(a := 1) : 0',
         'o[a] = (a := 1)',
         'out: $sine(`${a} c`).amp(a := 1)',
         'if (c) $sine(a).amp(a := 1)',
         'out: $sine(x ? a : 1).amp(a := 1)',
-        'class C { static x = a; [(a := 1)] = 2 }',
+        '{ class C { static x = a; [(a := 1)] = 2 } }',
     ])('is not read before it has a value: %s', (source) => {
         expect(errorsIn(source)).toEqual([
             ['a', DIAGNOSTIC_CODES.INLINE_BINDING, early('a')],
@@ -276,15 +281,15 @@ describe('a name bound with :=', () => {
         'out: $sine(() => a).amp(a := 1)',
         'out: $sine(function () { return a }).amp(a := 1)',
         'out: $sine(a := () => a)',
-        'class C { x = a; [(a := 1)] = 2 }',
-        'const { x = a } = { y: (a := 1) }',
+        '{ class C { x = a; [(a := 1)] = 2 } }',
+        '{ const { x = a } = { y: (a := 1) } }',
         '({ x = a } = { y: (a := 1) })',
-        'for (const { x = a } of (a := [])) {}',
-        'const x: typeof a = (a := 1)',
+        '{ for (const { x = a } of (a := [])) {} }',
+        '{ const x: typeof a = (a := 1) }',
         'out: $sine(x as typeof a).amp(a := 1)',
         'out: $sine((a) => a).amp(a := 1)',
-        'for (const x of (a := [1])) { $sine(a) }',
-        'if (c) $sine(1)\nelse if (a := 1) $sine(a)',
+        '{ for (const x of (a := [1])) { $sine(a) } }',
+        '{ if (c) $sine(1)\nelse if (a := 1) $sine(a) }',
         'out: $sine(o.a).amp(a := 1)',
         'out: $sine({ a: 1 }).amp(a := 1)',
     ])('can be read: %s', (source) => {
@@ -348,7 +353,7 @@ describe('where := cannot go', () => {
         ]);
     });
 
-    test.each(['f(a?: number := 1)', '(a?: number := 1)'])(
+    test.each(['f(a?: number := 1)', 'const _ = (a?: number := 1)'])(
         'a name that may be left out: %s',
         (source) => {
             expect(errorsIn(source)).toEqual([
@@ -403,7 +408,7 @@ describe('a := names a value inside a larger expression', () => {
             '`:=` names a value inside a larger expression, not a whole statement. Write `const x = 1`.',
         ],
         [
-            'function f() {\n  x: number := 1\n}',
+            'const f = () => {\n  x: number := 1\n}',
             'x: number :=',
             '`:=` names a value inside a larger expression, not a whole statement. Write `const x: number = 1`.',
         ],
@@ -471,6 +476,6 @@ test('text that does not parse has only its syntax error', () => {
 
 test('errors are in the order of their places', () => {
     expect(
-        errorsIn("a$b: $group()\n$'c'\nreturn").map(([text]) => text),
+        errorsIn("a$b: $group()\nconst p = $'c'\nreturn").map(([text]) => text),
     ).toEqual(['b', "$'c'", 'return']);
 });

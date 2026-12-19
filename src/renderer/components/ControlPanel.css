@@ -261,6 +261,42 @@
     cursor: default;
 }
 
+/* Actively controlled by another peer in a multiplayer session */
+.slider-control.locked {
+    border-color: var(--lock-color, var(--accent-primary));
+    box-shadow: inset 0 0 0 1px
+        color-mix(
+            in srgb,
+            var(--lock-color, var(--accent-primary)) 30%,
+            transparent
+        );
+}
+
+.slider-control.locked .slider-input {
+    cursor: not-allowed;
+    opacity: 0.75;
+}
+
+.slider-control.locked .slider-input::-webkit-slider-thumb {
+    background: var(--lock-color, var(--accent-primary));
+    cursor: not-allowed;
+}
+
+.slider-lock-badge {
+    font-family: var(--font-mono);
+    font-size: calc(var(--font-size) - 2px);
+    line-height: 1.2;
+    padding: 0 4px;
+    border-radius: 3px;
+    color: var(--bg-primary);
+    background: var(--lock-color, var(--accent-primary));
+    flex-shrink: 0;
+    max-width: 90px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .slider-header {
     display: flex;
     justify-content: space-between;

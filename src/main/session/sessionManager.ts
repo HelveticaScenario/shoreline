@@ -4,12 +4,14 @@ import type {
     ControlCommitResult,
     HostSessionOptions,
     JoinSessionOptions,
+    PlaybackRunScope,
     RemoteCursorState,
     SemanticControlIntent,
     SessionControlApplyEvent,
     SessionPlaybackCommand,
     SessionRole,
     SessionSnapshot,
+    SlotClaimResult,
 } from '../../shared/sessionTypes';
 import { GuestSession } from './guestSession';
 import { HostSession } from './hostSession';
@@ -287,6 +289,38 @@ export class SessionManager {
         this.active?.closeFile(relativePath);
     }
 
+    openSharedEditor(relativePath: string): Promise<void> {
+        return Promise.resolve().then(() =>
+            this.requireActive().openSharedEditor(relativePath),
+        );
+    }
+
+    createUntitledBuffer(content: string): Promise<{ path: string }> {
+        return Promise.resolve().then(() =>
+            this.requireActive().createUntitledBuffer(content),
+        );
+    }
+
+    closeSharedEditor(relativePath: string): Promise<void> {
+        return Promise.resolve().then(() =>
+            this.requireActive().closeSharedEditor(relativePath),
+        );
+    }
+
+    promoteUntitled(
+        untitledPath: string,
+        filePath: string,
+        content: string,
+    ): Promise<{ path: string; savedContent: string }> {
+        return Promise.resolve().then(() =>
+            this.requireActive().promoteUntitled(
+                untitledPath,
+                filePath,
+                content,
+            ),
+        );
+    }
+
     applyLocalYjsUpdate(relativePath: string, update: Uint8Array): void {
         this.active?.applyLocalYjsUpdate(relativePath, update);
     }
@@ -353,23 +387,70 @@ export class SessionManager {
         this.active?.sendLiveControl(event);
     }
 
+    setControlLock(
+        bufferPath: string,
+        controlId: string,
+        locked: boolean,
+    ): void {
+        this.active?.setControlLock(bufferPath, controlId, locked);
+    }
+
+    claimSlot(
+        bufferPath: string,
+        slotId: string,
+        mode: 'auto' | 'explicit' = 'explicit',
+        takeover = true,
+    ): Promise<SlotClaimResult> {
+        return Promise.resolve().then(() => {
+            const active = this.requireActive();
+            if (active instanceof HostSession) {
+                return active.claimSlot(bufferPath, slotId, mode, takeover);
+            }
+            return active.claimSlot(bufferPath, slotId, mode, takeover);
+        });
+    }
+
+    releaseSlot(bufferPath: string, slotId: string): Promise<boolean> {
+        return Promise.resolve().then(() =>
+            this.requireActive().releaseSlot(bufferPath, slotId),
+        );
+    }
+
     requestPlaybackRun(
         bufferPath: string,
         trigger: QueuedTrigger,
         tempoMeta?: { tempo: number; numerator: number; denominator: number },
+        scope?: PlaybackRunScope,
     ): Promise<SessionPlaybackCommand> {
-        return Promise.resolve().then(() =>
-            this.requireActive().requestPlaybackRun(
+        return Promise.resolve().then(() => {
+            const active = this.requireActive();
+            if (active instanceof HostSession) {
+                return active.requestPlaybackRun(
+                    bufferPath,
+                    trigger,
+                    tempoMeta,
+                    undefined,
+                    scope,
+                );
+            }
+            return active.requestPlaybackRun(
                 bufferPath,
                 trigger,
                 tempoMeta,
-            ),
-        );
+                scope,
+            );
+        });
     }
 
     requestPlaybackStop(): Promise<SessionPlaybackCommand> {
         return Promise.resolve().then(() =>
             this.requireActive().requestPlaybackStop(),
+        );
+    }
+
+    cancelAssetSync(): Promise<boolean> {
+        return Promise.resolve().then(() =>
+            this.active ? this.active.cancelAssetSync() : false,
         );
     }
 

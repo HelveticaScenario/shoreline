@@ -21,6 +21,7 @@ import {
     type SourceSpan,
     type TrackStatement,
 } from '@shoreline/lang';
+import { PATTERN_TYPES } from '../../shared/dsl/libTypeNames';
 import {
     argumentSlot,
     chooseOutput,
@@ -45,8 +46,12 @@ const STEREO_TRACK_FOLDING = ['pan', 'spread'];
 /** Pattern builder methods whose first argument is a mono-folded `$cycle` signal. */
 const PATTERN_SIGNAL_METHODS = new Set(['groove', 'playhead', 'velocity']);
 
-/** Type symbol names for mini-notation patterns. */
-const PATTERN_TYPES = new Set(['KitPattern', 'Pattern']);
+function isPatternType(type: TypeFacts): boolean {
+    return (
+        type.unknown ||
+        (type.name !== undefined && PATTERN_TYPES.includes(type.name))
+    );
+}
 
 /**
  * `undefined`: not a root. `null`: may be one, unknown until run. Otherwise
@@ -232,13 +237,24 @@ class SiteCollector {
             this.visitMethod(call, method, optionClasses);
             return;
         }
+        if (method.name === 'cycle') {
+            const cycle = own(this.tables.modules, '$cycle');
+            if (cycle && isPatternType(this.typeOf(method.object))) {
+                this.emitModuleArgs(
+                    call,
+                    {
+                        first: 1,
+                        info: cycle,
+                        name: '$cycle',
+                        receiver: method.object,
+                    },
+                    anchorOf(call),
+                );
+            }
+            return;
+        }
         if (PATTERN_SIGNAL_METHODS.has(method.name)) {
-            const receiverType = this.typeOf(method.object);
-            if (
-                receiverType.unknown ||
-                (receiverType.symbol !== undefined &&
-                    PATTERN_TYPES.has(receiverType.symbol))
-            ) {
+            if (isPatternType(this.typeOf(method.object))) {
                 const arg = callArguments(call)[0];
                 if (arg && !isSpread(arg)) {
                     this.emitValue(arg, {

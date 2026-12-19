@@ -5,9 +5,12 @@ import type {
     DSLExecuteResult,
     TransportSnapshot,
 } from '../../../shared/ipcTypes';
+import type { SlotStatusEntry } from '../../../shared/dsl/slotTypes';
 import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
 import {
     clearLocalControlsDiverged,
+    flushActiveSliderDrag,
+    flushPendingAutoClaims,
     fromSessionBufferPath,
     isInMultiplayerSession,
     toSessionBufferPath,
@@ -30,6 +33,12 @@ import {
     disposePatchUi,
     releaseRunningPatchUi,
 } from '../patchUi';
+import {
+    type SlotRunPayload,
+    clearSlotRunState,
+    recordSlotRun,
+    renameSlotRunBuffer,
+} from '../slotRunState';
 import type { PatchErrors } from './usePatchErrors';
 
 /** The buffer the running patch came from: its path identity
@@ -126,6 +135,7 @@ export function usePatchRunner({
         ui: PatchUi;
         clickMark: number;
         previousRunning: RunningBuffer;
+        slotRun: SlotRunPayload;
     } | null>(null);
     const lastResultRef = useRef<DSLExecuteResult | null>(null);
     /** Bumped by each show and stop, so a `getModuleParams` reply for an
@@ -133,6 +143,16 @@ export function usePatchRunner({
     const syncGenRef = useRef(0);
     const runningRef = useRef(running);
     useEffect(() => {
+        const prev = runningRef.current;
+        if (
+            prev.sourceId !== null &&
+            prev.sourceId === running.sourceId &&
+            prev.bufferId !== null &&
+            running.bufferId !== null &&
+            prev.bufferId !== running.bufferId
+        ) {
+            renameSlotRunBuffer(prev.bufferId, running.bufferId);
+        }
         runningRef.current = running;
         if (running.bufferId !== null) {
             mixer.edits.setBufferPath(running.bufferId);
@@ -219,12 +239,26 @@ export function usePatchRunner({
         bufferId: string;
         sourceId: string | null;
         code: string;
+        editorSource?: string;
         trigger?: QueuedTrigger;
         atBar?: number;
         fromSession?: boolean;
+        sessionStaleSlots?: readonly string[];
+        sessionHoleSlots?: readonly string[];
+        sessionSlotStatuses?: readonly SlotStatusEntry[];
     }) => {
-        const { atBar, bufferId, code, fromSession, sourceId, trigger } =
-            params;
+        const {
+            atBar,
+            bufferId,
+            code,
+            editorSource,
+            fromSession,
+            sessionHoleSlots,
+            sessionSlotStatuses,
+            sessionStaleSlots,
+            sourceId,
+            trigger,
+        } = params;
         // Flush any deferred mixer or panel code writes so the compiled source
         // includes edits that already reached the engine before this stamp.
         // Incoming synced session runs discard interrupted local panel drags
@@ -249,6 +283,7 @@ export function usePatchRunner({
         }
         const result = await electronAPI.executeDSL({
             atBar,
+            ...(editorSource !== undefined ? { editorSource } : {}),
             source: code,
             sourceId: sourceId ?? undefined,
             trigger,
@@ -273,7 +308,100 @@ export function usePatchRunner({
             pendingRef.current?.previousRunning ?? runningRef.current;
         setIsClockRunning(true);
         setRunning({ bufferId, sourceId });
-        errors.clear();
+        const sessionBrokenStatuses = (sessionSlotStatuses ?? []).filter(
+            (s) =>
+                (s.status === 'stale_running' || s.status === 'hole') &&
+                s.reason !== 'unclaimed',
+        );
+        if (
+            result.partial &&
+            result.slotErrors &&
+            result.slotErrors.length > 0
+        ) {
+            const summary = result.slotErrors
+                .map((e) => `${e.name ?? e.slotId}: ${e.message}`)
+                .join('\n');
+            errors.fail(
+                `Partial update applied — holding previous audio for errored slots:\n${summary}`,
+            );
+        } else if (sessionBrokenStatuses.length > 0) {
+            const summary = sessionBrokenStatuses
+                .map(
+                    (s) =>
+                        `${s.name ?? (s.id.includes(':') ? s.id.slice(s.id.indexOf(':') + 1) : s.id)}: ${s.message ?? s.reason ?? 'error'}`,
+                )
+                .join('\n');
+            errors.fail(
+                `Partial session update applied — skipped errored slots:\n${summary}`,
+            );
+        } else if (
+            (sessionStaleSlots && sessionStaleSlots.length > 0) ||
+            (sessionHoleSlots && sessionHoleSlots.length > 0)
+        ) {
+            const held = Array.from(
+                new Set([
+                    ...(sessionStaleSlots ?? []),
+                    ...(sessionHoleSlots ?? []),
+                ]),
+            )
+                .map((id) =>
+                    id.includes(':') ? id.slice(id.indexOf(':') + 1) : id,
+                )
+                .join(', ');
+            errors.fail(
+                `Partial session update applied — skipped errored slots: ${held}`,
+            );
+        } else {
+            errors.clear();
+        }
+
+        const hasSessionIssues =
+            (sessionStaleSlots && sessionStaleSlots.length > 0) ||
+            (sessionHoleSlots && sessionHoleSlots.length > 0);
+        const mergedDiff = hasSessionIssues
+            ? {
+                  addedSlots: result.slotDiff?.addedSlots ?? [],
+                  holeSlots: Array.from(
+                      new Set([
+                          ...(result.slotDiff?.holeSlots ?? []),
+                          ...(sessionHoleSlots ?? []),
+                      ]),
+                  ),
+                  pinnedDeletedSlots: result.slotDiff?.pinnedDeletedSlots ?? [],
+                  removedSlots: result.slotDiff?.removedSlots ?? [],
+                  staleSlots: Array.from(
+                      new Set([
+                          ...(result.slotDiff?.staleSlots ?? []),
+                          ...(sessionStaleSlots ?? []),
+                      ]),
+                  ),
+                  unchangedSlots: result.slotDiff?.unchangedSlots ?? [],
+                  updatedSlots: result.slotDiff?.updatedSlots ?? [],
+              }
+            : result.slotDiff;
+
+        const mergedStatuses =
+            sessionBrokenStatuses.length > 0
+                ? (() => {
+                      const byId = new Map<string, SlotStatusEntry>();
+                      for (const s of result.slotStatuses ?? []) {
+                          byId.set(s.id, s);
+                      }
+                      for (const s of sessionBrokenStatuses) {
+                          byId.set(s.id, s);
+                      }
+                      return [...byId.values()];
+                  })()
+                : result.slotStatuses;
+
+        const slotRun: SlotRunPayload = {
+            bufferId,
+            committedSource: code,
+            diff: mergedDiff,
+            patch: result.appliedPatch,
+            source: editorSource ?? code,
+            statuses: mergedStatuses,
+        };
 
         // Read at call time, so a run started as the editor mounts still
         // decorates it, while never attaching decorations to a different tab.
@@ -302,11 +430,13 @@ export function usePatchRunner({
             pendingRef.current = {
                 clickMark,
                 previousRunning,
+                slotRun,
                 ui,
                 updateId: result.updateId,
             };
         } else {
             pendingRef.current = null;
+            recordSlotRun(slotRun);
             show(ui, clickMark);
         }
     };
@@ -319,6 +449,8 @@ export function usePatchRunner({
         if (isInMultiplayerSession()) {
             const relPath = toSessionBufferPath(effectiveBufferId);
             if (relPath) {
+                flushActiveSliderDrag();
+                await flushPendingAutoClaims();
                 await electronAPI.session.playbackRun(
                     relPath,
                     trigger ?? 'Immediate',
@@ -343,12 +475,16 @@ export function usePatchRunner({
 
     const submit = (trigger?: QueuedTrigger, targetBufferId?: string) =>
         run(trigger, targetBufferId).catch((err) => {
-            errors.fail(getErrorMessage(err, 'Unknown error'));
+            const msg = getErrorMessage(err, 'Unknown error');
+            if (/Playback start cancelled/i.test(msg)) {
+                return;
+            }
+            errors.fail(msg);
         });
 
     /** Apply a synced Play / Update / Stop command broadcast by the session Host. */
     const applySessionPlayback = (command: SessionPlaybackCommand) => {
-        clearLocalControlsDiverged();
+        clearLocalControlsDiverged(true);
         if (command.kind === 'stop') {
             void stopLocal();
             return;
@@ -357,11 +493,20 @@ export function usePatchRunner({
             fromSessionBufferPath(command.bufferPath) ?? command.bufferPath;
         const matching = buffers.find((b) => getBufferId(b) === absPath);
         const sourceId = matching?.id ?? absPath;
+        const liveEditorSource =
+            absPath === activeBufferId ? getCode() : matching?.content;
         void executeLocal({
             atBar: command.atBar,
             bufferId: absPath,
             code: command.source,
+            ...(liveEditorSource !== undefined &&
+            liveEditorSource !== command.source
+                ? { editorSource: liveEditorSource }
+                : {}),
             fromSession: true,
+            sessionHoleSlots: command.holeSlots,
+            sessionSlotStatuses: command.slotStatuses,
+            sessionStaleSlots: command.staleSlots,
             sourceId,
             trigger: command.trigger,
         }).catch((err) => {
@@ -378,6 +523,7 @@ export function usePatchRunner({
         }
         if (transport.lastAppliedUpdateId >= pending.updateId) {
             pendingRef.current = null;
+            recordSlotRun(pending.slotRun);
             show(pending.ui, pending.clickMark);
         } else if (transport.lastCancelledUpdateId === pending.updateId) {
             pendingRef.current = null;
@@ -388,6 +534,7 @@ export function usePatchRunner({
 
     const stopLocal = async () => {
         syncGenRef.current++;
+        clearSlotRunState();
         if (pendingRef.current) {
             disposePatchUi(pendingRef.current.ui);
             pendingRef.current = null;
@@ -420,11 +567,34 @@ export function usePatchRunner({
             buttonDefs: withValue(prev.buttonDefs, moduleId, value),
         }));
 
+    /** Follow a playing untitled buffer when it promotes over an existing open file. */
+    const renameRunningBuffer = (oldBufferId: string, newBufferId: string) => {
+        if (oldBufferId === newBufferId) {
+            return;
+        }
+        renameSlotRunBuffer(oldBufferId, newBufferId);
+        const cur = runningRef.current;
+        if (cur.bufferId === oldBufferId || cur.sourceId === oldBufferId) {
+            const target = buffers.find((b) => getBufferId(b) === newBufferId);
+            const nextSourceId = target?.id ?? newBufferId;
+            const prevSourceId = cur.sourceId;
+            setRunning({ bufferId: newBufferId, sourceId: nextSourceId });
+            if (prevSourceId !== null && prevSourceId !== nextSourceId) {
+                setPatchUi((prev) =>
+                    prev.sourceId === prevSourceId
+                        ? { ...prev, sourceId: nextSourceId }
+                        : prev,
+                );
+            }
+        }
+    };
+
     return {
         applySessionPlayback,
         getLastResult: () => lastResultRef.current,
         isClockRunning,
         patchUi,
+        renameRunningBuffer,
         runningBufferId: running.bufferId,
         setButtonValue,
         setSliderValue,

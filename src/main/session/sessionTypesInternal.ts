@@ -1,7 +1,9 @@
-import type { SessionClockConfig } from '@modular/core';
+import type { ModuleSchema, SessionClockConfig } from '@modular/core';
 import type { CodeStyle } from '@shoreline/lang';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
+import type { SlotRegistry } from '../dsl/slotRegistry';
 import type {
+    AssetManifestEntry,
     SessionControlApplyEvent,
     SessionCursorEvent,
     SessionPathDeletedEvent,
@@ -11,11 +13,51 @@ import type {
     SessionYjsUpdateEvent,
 } from '../../shared/sessionTypes';
 
+export type PlaybackValidationResult =
+    | ReadonlyMap<string, string>
+    | {
+          runtimeErrors: ReadonlyMap<string, string>;
+          accessedAssets?: readonly string[];
+      };
+
 export interface SessionHostBridge {
     cacheRoot: string;
     getHostWorkspaceRoot: () => string | null;
     listWorkspaceTree: (root: string) => Promise<FileTreeEntry[]>;
     getCodeStyle: () => CodeStyle;
+    /** Optional Rust module schemas for resolving positional parameter names in semantic facets. */
+    getSchemas?: () => readonly ModuleSchema[];
+    /**
+     * Optional authoritative runtime + Rust graph validation of a candidate
+     * playback merge before Host commits and broadcasts it. Returns a map of
+     * `slotId -> errorMessage` (or `{ runtimeErrors, accessedAssets }`) for any
+     * slots that failed runtime or graph validation, or throws if the whole
+     * candidate is unrunnable.
+     */
+    validatePlaybackCandidate?: (
+        bufferPath: string,
+        source: string,
+        committedRegistry: SlotRegistry,
+        targetSlotIds?: ReadonlySet<string>,
+    ) => Promise<PlaybackValidationResult>;
+    /**
+     * Optional guest-side asset pre-warm hook (e.g. decoding mirrored WAVs or
+     * SVG drawings into the native cache before signaling barrier ready).
+     */
+    prewarmAsset?: (entry: AssetManifestEntry) => Promise<void> | void;
+    /**
+     * Phase 1 of 2-phase session playback commit: compile, execute, decode
+     * referenced assets, construct Rust DSP modules and prepare resources
+     * (`synth.preparePatch`) ahead of the shared start/update bar so Phase 2
+     * commits in sub-millisecond time across all peers.
+     */
+    prepareSessionPatch?: (
+        bufferPath: string,
+        source: string,
+        signal: AbortSignal,
+    ) => Promise<void>;
+    /** Drop any staged patch prepared by `prepareSessionPatch` without affecting live audio. */
+    discardPreparedSessionPatch?: () => void;
     /** Read a workspace file for editor/Yjs display (stripping any version stamp). */
     readFileForEditor?: (absPath: string) => Promise<string>;
     /** Write a workspace file from editor/Yjs content (adding any version stamp). */
