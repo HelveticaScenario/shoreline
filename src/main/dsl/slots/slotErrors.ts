@@ -1,5 +1,5 @@
 import {
-    loweredToPatch,
+    loweredSpanToPatch,
     type LoweredSlotsResult,
     type ShorelineDiagnostic,
 } from '@shoreline/lang';
@@ -50,11 +50,8 @@ export function toPatchDiagnostic(
     diag: ShorelineDiagnostic,
     lowered: LoweredSlotsResult,
 ): ShorelineDiagnostic {
-    const offset = (at: number) =>
-        loweredToPatch(lowered.spanMap, lowered.trackCallSpans, at) ??
-        lowered.segments.find((s) => s.virtualStart >= at)?.originalStart ??
-        lowered.tree.source.length;
-    const start = offset(diag.start);
-    const last = offset(Math.max(diag.start, diag.end - 1));
-    return { ...diag, end: Math.max(start, last + 1), start };
+    return {
+        ...diag,
+        ...loweredSpanToPatch(lowered, diag, lowered.tree.source.length),
+    };
 }

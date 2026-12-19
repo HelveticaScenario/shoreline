@@ -486,22 +486,26 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
         expect(tempoOf(fromTrack)).toBe(180);
     });
 
-    it('never transfers module state across different tracks during similarity reconciliation', async () => {
-        const registryA = new SlotRegistry();
-        const registryB = new SlotRegistry();
+    it('never transfers module state between tracks both patches have, and keeps it across a rename', async () => {
+        const run = async (source: string) => {
+            const res = await runSubprograms(source, new SlotRegistry());
+            if (res.status !== 'ok') throw new Error(res.status);
+            return res.execution.patch;
+        };
+        const playing = await run('bass: $saw("c2")\nlead: $saw("e2")');
 
-        const first = await runSubprograms('bass: $saw("c2")', registryA);
-        const second = await runSubprograms('lead: $saw("c2")', registryB);
-        expect(first.status).toBe('ok');
-        expect(second.status).toBe('ok');
-        if (first.status !== 'ok' || second.status !== 'ok') return;
-
-        const { moduleIdRemap } = reconcilePatchBySimilarity(
-            second.execution.patch,
-            first.execution.patch,
+        const swapped = reconcilePatchBySimilarity(
+            await run('bass: $saw("e2")\nlead: $saw("c2")'),
+            playing,
         );
-        // `bass/$saw-1` must NEVER remap to `lead/$saw-1` across track boundaries!
-        expect(moduleIdRemap['bass/$saw-1']).toBeUndefined();
+        expect(swapped.moduleIdRemap['bass/$saw-1']).toBeUndefined();
+        expect(swapped.moduleIdRemap['lead/$saw-1']).toBeUndefined();
+
+        const renamed = reconcilePatchBySimilarity(
+            await run('bass: $saw("c2")\npad: $saw("e2")'),
+            playing,
+        );
+        expect(renamed.moduleIdRemap['lead/$saw-1']).toBe('pad/$saw-1');
     });
 
     it('clears all tracks cleanly when the buffer becomes empty instead of refusing', async () => {

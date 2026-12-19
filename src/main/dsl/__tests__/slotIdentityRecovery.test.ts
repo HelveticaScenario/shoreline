@@ -71,4 +71,30 @@ describe('slots whose text stops parsing mid-edit', () => {
             tree.slots.find((slot) => slot.sourceText === text)?.id;
         expect(idOf(after, 'n += 1')).toBe(idOf(before, 'n += 1'));
     });
+
+    it('hold each of two broken tracks in a row at its last good text', () => {
+        const registry = committed(
+            [
+                "kick: $saw('c1')",
+                "hat: $noise('white')",
+                "bass: $saw('c2')",
+            ].join('\n'),
+        );
+        const plan = registry.planMerge(
+            treeOf(
+                ["kick: $saw('c1').", 'hat: $noise(', "bass: $saw('c3')"].join(
+                    '\n',
+                ),
+            ),
+        );
+        expect(plan.diff.removedSlots).toEqual([]);
+        expect(plan.diff.staleSlots).toEqual(['track:kick', 'track:hat']);
+        expect(plan.diff.updatedSlots).toEqual(['track:bass']);
+        expect(plan.nextCommitted.get('track:kick')?.sourceText).toBe(
+            "kick: $saw('c1')",
+        );
+        expect(plan.nextCommitted.get('track:hat')?.sourceText).toBe(
+            "hat: $noise('white')",
+        );
+    });
 });

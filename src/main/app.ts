@@ -11,12 +11,7 @@ import {
     screen,
     shell,
 } from 'electron';
-import type {
-    AudioConfigOptions,
-    CurrentAudioState,
-    PatchGraph,
-    QueuedTrigger,
-} from '@modular/core';
+import type { AudioConfigOptions, CurrentAudioState } from '@modular/core';
 import { KEYBOARD_MIDI_DEVICE, Synthesizer, traceFrame } from '@modular/core';
 import schemas from '@modular/core/schemas.json';
 import { parse as parseJsonc, type ParseError } from 'jsonc-parser';
@@ -25,8 +20,6 @@ import type {
     ContextMenuOptions,
     EditorContextMenuOptions,
     AudioDeviceNotice,
-    DslExecuteRequest,
-    DSLExecuteResult,
     KeybindingOverride,
     MainLogLevel,
     FileTreeEntry,
@@ -49,9 +42,9 @@ import {
     PATCH_EXTENSION,
     PATCH_FILE_FILTER,
 } from '../shared/patchFiles';
-import { reconcilePatchBySimilarity } from './patchSimilarityRemap';
 import { codeStyleFromPrettier } from '@shoreline/lang';
 import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
+import { createPlayingPatchReader } from './playingPatch';
 import { SessionManager } from './session/sessionManager';
 import { registerSessionEditingHandlers } from './sessionEditingIpcHandlers';
 import {
@@ -60,9 +53,7 @@ import {
     toSessionRelativePath,
 } from '../shared/sessionPaths';
 import { VideoTapSlots } from './videoTapSlots';
-import type { CompiledVideoShader } from '../shared/video/videoGraph';
 import { AppliedPatchState } from './appliedPatchState';
-import { isBufferSwitch } from './bufferSwitch';
 import { createConfigStore, type AppConfig } from './appConfig';
 import { createFallbackWarningChannel } from './fallbackWarning';
 import {
@@ -92,7 +83,6 @@ import {
     setVideoControl,
     setVideoTapSource,
     setVideoTarget,
-    updateVideoShader,
 } from './videoBridge';
 import { PERFORMANCE_WINDOW_NAME } from '../shared/video/performanceWindowName';
 import { serializeForIPC } from './serializeForIPC';
@@ -106,6 +96,7 @@ import {
     openTraceSession,
     renderTrace,
 } from './traceTool';
+import { setRunActivityTarget } from './runActivity';
 import { SyphonBridge, type SyphonStatus } from './syphon/SyphonBridge';
 import { syphonAction, type SyphonTarget } from './syphon/syphonTarget';
 import { requestCameraAccess, screenSource } from './liveSources';
@@ -116,11 +107,10 @@ import {
     togglePerformanceWindow,
     trackPerformanceWindow,
 } from './performanceWindow';
-import type { DSLExecutionResult } from './dsl/executor';
-import { clearSlotRegistries, slotRegistryFor } from './committedSlots';
+import { CommittedSlots } from './committedSlots';
 import { createSlotRuns } from './slotRuns';
 import { PatchRuns } from './dsl/patchRuns';
-import { isQueued, prepareRetry, waitsForBar } from './patchUpdateRetry';
+import { isQueued } from './patchUpdateRetry';
 import { editedValue, setValue } from '../shared/paramOps';
 import { buildDeclarations } from './dsl/typescriptLibGen';
 import { LspSupervisor } from './languageService/supervisor';
@@ -985,6 +975,12 @@ function sendLanguageStatus(status: LanguageStatus) {
     }
 }
 
+setRunActivityTarget((activity) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(IPC_CHANNELS.RUN_ACTIVITY, activity);
+    }
+});
+
 const lspSupervisor = new LspSupervisor({
     getDeclarations: () => ({ ...buildDeclarations(schemas), schemas }),
     onStatus: sendLanguageStatus,
@@ -1018,141 +1014,8 @@ const MAX_BASELINE_RETRIES = 2;
 /** Keeps each signal read into video on one tap slot across patch updates. */
 const videoTapSlots = new VideoTapSlots();
 
-/**
- * Reconcile `patch` against the patch the engine is playing and submit it. An
- * update the engine applies while this one is prepared or in flight changes
- * what is playing, so the reconciliation is redone against it.
- */
-function submitPatchUpdate(
-    patch: PatchGraph,
-    sourceId: string | undefined,
-    trigger: QueuedTrigger | undefined,
-    stamp: number,
-    video: CompiledVideoShader | null = null,
-    atBar?: number,
-) {
-    // The DSL's tap slots, which every attempt places afresh.
-    const dslSlots = patch.modules
-        .filter((m) => m.moduleType === '_videoTap')
-        .map((m) => [m, (m.params as { slot: number }).slot] as const);
-    for (let attempt = 0; ; attempt++) {
-        const transport = synth.getTransportState();
-        appliedPatch.resolve(transport.lastCancelledUpdateId);
-        const baseline = appliedPatch.baseline(transport.lastAppliedUpdateId);
-        const lastAppliedSourceId = baseline.sourceId;
-
-        // Requirement: assume a full change when a different file/buffer is evaluated.
-        const shouldReconcile =
-            Boolean(sourceId) && lastAppliedSourceId === sourceId;
-
-        // Switching playback to a different buffer (song) restarts the
-        // transport from the top, applied atomically with the patch swap.
-        const resetClock = isBufferSwitch(lastAppliedSourceId, sourceId);
-
-        if (DEBUG_LOG) {
-            if (!sourceId) {
-                console.log(
-                    '[patch-remap] no sourceId; reconciliation disabled',
-                );
-            } else if (!shouldReconcile) {
-                console.log(
-                    `[patch-remap] source changed (${lastAppliedSourceId ?? 'none'} -> ${sourceId}); reconciliation disabled`,
-                );
-            } else {
-                console.log(
-                    `[patch-remap] reconciling for sourceId=${sourceId}`,
-                );
-            }
-        }
-
-        const { moduleIdRemap } = reconcilePatchBySimilarity(
-            patch,
-            shouldReconcile ? baseline.patchGraph : null,
-            {
-                ambiguityMargin: PATCH_REMAP_MARGIN,
-                debugLog: DEBUG_LOG
-                    ? (message) => console.log(message)
-                    : undefined,
-                matchThreshold: PATCH_REMAP_THRESHOLD,
-            },
-        );
-
-        if (DEBUG_LOG) {
-            const remapCount = Object.keys(moduleIdRemap).length;
-            const thresholdInfo =
-                PATCH_REMAP_THRESHOLD !== undefined
-                    ? PATCH_REMAP_THRESHOLD.toFixed(4)
-                    : 'default';
-            const marginInfo =
-                PATCH_REMAP_MARGIN !== undefined
-                    ? PATCH_REMAP_MARGIN.toFixed(4)
-                    : 'default';
-            console.log(
-                `[patch-remap] summary shouldReconcile=${shouldReconcile} remaps=${remapCount} threshold=${thresholdInfo} margin=${marginInfo}`,
-            );
-        }
-
-        // Send remap hints along with the desired patch; Rust will use them
-        // to preserve module instances while keeping the desired ids.
-        patch.moduleIdRemaps = Object.entries(moduleIdRemap).map(
-            ([from, to]) => ({ from, to }),
-        );
-
-        const staleBeforeSend =
-            synth.getTransportState().lastAppliedUpdateId !==
-            transport.lastAppliedUpdateId;
-        if (staleBeforeSend && attempt < MAX_BASELINE_RETRIES) {
-            continue;
-        }
-
-        for (const [tap, slot] of dslSlots) {
-            tap.params = { ...(tap.params as object), slot };
-        }
-        const placedVideo = videoTapSlots.assign(
-            patch,
-            video,
-            shouldReconcile ? baseline.patchGraph : null,
-            moduleIdRemap,
-        );
-        const { errors, updateId } = synth.updatePatch(
-            patch,
-            trigger,
-            resetClock,
-            stamp,
-            atBar,
-        );
-        if (errors.length > 0) {
-            return {
-                errors,
-                moduleIdRemap,
-                queued: false,
-                updateId,
-                video: placedVideo,
-            };
-        }
-        appliedPatch.record(patch, sourceId ?? null, updateId);
-
-        // Another update applied while this one was sent: it, not the
-        // baseline used above, is what this update replaces. This update's
-        // own application does not count.
-        const after = synth.getTransportState();
-        const applied = after.lastAppliedUpdateId;
-        const waiting = waitsForBar(trigger, resetClock, after.linkEnabled);
-        const staleAfterSend =
-            applied !== transport.lastAppliedUpdateId && applied !== updateId;
-        if (staleAfterSend && attempt < MAX_BASELINE_RETRIES) {
-            stamp = prepareRetry(synth, patch, waiting, stamp);
-            continue;
-        }
-        return {
-            errors,
-            moduleIdRemap,
-            queued: waiting,
-            updateId,
-            video: placedVideo,
-        };
-    }
-}
+/** The slot snapshots of each patch update submitted to the engine. */
+const committedSlots = new CommittedSlots();
 
 function activeWorkspaceRoot(): string | null {
     if (sessionManager.isConnected()) {
@@ -1251,50 +1114,6 @@ function buildExecutionOptions() {
     };
 }
 
-function submitExecution(
-    { atBar, sourceId, trigger, uri, version }: DslExecuteRequest,
-    stamp: number,
-    run: DSLExecutionResult,
-): DSLExecuteResult {
-    const { patch } = run;
-    patch.moduleIdRemaps = [];
-    const {
-        errors,
-        moduleIdRemap,
-        queued,
-        updateId,
-        video: placedVideo,
-    } = submitPatchUpdate(patch, sourceId, trigger, stamp, run.video, atBar);
-    if (errors.length === 0) {
-        updateVideoShader(placedVideo, updateId);
-        if (uri !== undefined && version !== undefined) {
-            lspSupervisor.updateRunRecords({
-                mono: run.moduleChannels,
-                outputs: run.outputResolutions,
-                uri,
-                version,
-            });
-        }
-    }
-    return {
-        appliedPatch: patch,
-        buttons: run.buttons,
-        callEndLines: run.callEndLines,
-        eqPanels: run.eqPanels,
-        errors,
-        interpolationResolutions: run.interpolationResolutions,
-        keyframesPanels: run.keyframesPanels,
-        moduleIdRemap,
-        pianorolls: run.pianorolls,
-        queued,
-        sliders: run.sliders,
-        sourceLocationMap: Object.fromEntries(run.sourceLocationMap),
-        success: errors.length === 0,
-        updateId,
-        videoPreviews: run.videoPreviews,
-    };
-}
-
 const {
     commitPreparedSlotSubprogram,
     discardPreparedSessionPatch,
@@ -1308,6 +1127,7 @@ const {
     activeWorkspaceRoot,
     appliedPatch,
     buildExecutionOptions,
+    committedSlots,
     lspSupervisor,
     maxBaselineRetries: MAX_BASELINE_RETRIES,
     remapOptions: {
@@ -1315,18 +1135,16 @@ const {
         debugLog: DEBUG_LOG ? (message) => console.log(message) : undefined,
         matchThreshold: PATCH_REMAP_THRESHOLD,
     },
-    submitExecution,
     synth,
     videoTapSlots,
 });
 
 registerIPCHandler('DSL_EXECUTE', async (request) => {
     const { source, sourceId, trigger, uri } = request;
-    const registry = slotRegistryFor(sourceId);
     // Fast path for Phase 2 of a 2-phase session commit: the exact source was
     // already compiled, decoded, and prepared in Rust during Phase 1, so commit
     // in sub-millisecond time without re-compiling or blocking the start bar.
-    const stagedCommit = tryCommitStagedSessionPatch(request, registry);
+    const stagedCommit = tryCommitStagedSessionPatch(request);
     if (stagedCommit) {
         patchRuns.cancel();
         return withMixerGates(stagedCommit);
@@ -1348,15 +1166,18 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
                         throw new Error('Cancelled');
                     }
                 }
-                return prepareSlotRun(request, registry, stamp, signal);
+                return prepareSlotRun(
+                    request,
+                    committedSlots.registryFor(
+                        sourceId,
+                        synth.getTransportState().lastCancelledUpdateId,
+                    ),
+                    stamp,
+                    signal,
+                );
             },
             (prepared) =>
-                commitPreparedSlotSubprogram(
-                    request,
-                    stamp,
-                    registry,
-                    prepared,
-                ),
+                commitPreparedSlotSubprogram(request, stamp, prepared),
         );
         return result
             ? withMixerGates(result)
@@ -1498,7 +1319,7 @@ registerIPCHandler('SYNTH_STOP', () => {
     discardPreparedSessionPatch();
     synth.stop();
     appliedPatch.clear();
-    clearSlotRegistries();
+    committedSlots.clear();
 });
 
 registerIPCHandler('SYNTH_CANCEL_QUEUED_UPDATE', () => {
@@ -1522,6 +1343,22 @@ registerIPCHandler('SYNTH_SET_MODULE_PARAM', (moduleId, moduleType, ops) => {
 registerIPCHandler('SYNTH_SET_MIXER_MUTE_SOLO', (key, mute, solo) =>
     synth.setMixerMuteSolo(key, mute, solo),
 );
+
+registerIPCHandler('SYNTH_COMMIT_LIVE_CONTROL', (intent, liveAnchor) => {
+    const { lastAppliedUpdateId, lastCancelledUpdateId } =
+        synth.getTransportState();
+    committedSlots.applyLiveControl(
+        intent,
+        {
+            liveAnchor,
+            style: codeStyleFromPrettier(
+                resolvePrettierOptions(configStore.load().prettier),
+            ),
+        },
+        lastAppliedUpdateId,
+        lastCancelledUpdateId,
+    );
+});
 
 registerIPCHandler('SYNTH_GET_TRANSPORT_STATE', () =>
     synth.getTransportState(),
@@ -1589,7 +1426,7 @@ registerIPCHandler(
         // the patch plays on with everything already sent to it.
         if (change.engineReset) {
             appliedPatch.clear();
-            clearSlotRegistries();
+            committedSlots.clear();
             cvSent.values.clear();
         }
         const state = synth.getCurrentAudioState();
@@ -3033,6 +2870,7 @@ const sessionManager = new SessionManager({
             resolvePrettierOptions(configStore.load().prettier),
         ),
     getHostWorkspaceRoot: () => currentWorkspaceRoot,
+    getPlayingPatch: createPlayingPatchReader(synth, committedSlots),
     getSchemas: () => schemas,
     listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
     onClockConfig: (config) => {

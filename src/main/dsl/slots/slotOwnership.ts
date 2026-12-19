@@ -188,19 +188,25 @@ export function attachPatchSlots(
     }
 }
 
+/** The patch-wide setting slots that shape `ROOT_CLOCK`. */
+const CLOCK_SETTINGS = ['$setGroove', '$setTempo', '$setTimeSignature'].map(
+    (callee) => `setting:${callee}`,
+);
+
+/**
+ * The slot owning `moduleId`. `ROOT_CLOCK` belongs to whichever clock setting
+ * of `tree` is among `preferred` (the slots this run changed), or else to the
+ * first one present.
+ */
 function slotIdForModuleId(
     moduleId: string,
     tree: PatchDocumentTree,
     mixerBindings: ReadonlyMap<string, string>,
+    preferred: ReadonlySet<string>,
 ): string | null {
     if (moduleId === 'ROOT_CLOCK') {
-        for (const callee of ['$setGroove', '$setTempo', '$setTimeSignature']) {
-            const setting = tree.byId.get(`setting:${callee}`);
-            if (setting) {
-                return setting.id;
-            }
-        }
-        return null;
+        const present = CLOCK_SETTINGS.filter((id) => tree.byId.has(id));
+        return present.find((id) => preferred.has(id)) ?? present[0] ?? null;
     }
     const binding = moduleBindingOf(moduleId, mixerBindings);
     return binding === null
@@ -213,9 +219,17 @@ function slotIdForModuleId(
 }
 
 interface AttributedValidation {
-    /** Errors of added or updated slots (and their hard dependents), by slot ID. */
+    /**
+     * Errors of added or updated slots (and their hard dependents), by slot
+     * ID. An error of an unchanged slot falls to the changed mixer slots it
+     * references (the bus it sends to, the group it sits in, the track it
+     * taps), so the edit that broke it holds instead.
+     */
     readonly changed: Map<string, string>;
-    /** Held or pinned slots whose committed snapshot fails validation. */
+    /**
+     * Held, pinned or unclaimed slots whose committed snapshot fails
+     * validation.
+     */
     readonly held: Set<string>;
 }
 
@@ -239,6 +253,9 @@ export function attributeValidationErrors(
     const held = new Set<string>([
         ...plan.diff.staleSlots,
         ...plan.diff.pinnedDeletedSlots,
+        ...plan.slotStatuses
+            .filter((s) => s.reason === 'unclaimed')
+            .map((s) => s.id),
     ]);
     const slotByModuleId = new Map<string, string>();
     for (const spec of patch.slots ?? []) {
@@ -248,6 +265,11 @@ export function attributeValidationErrors(
     }
     const mixerBindings = mixerBindingsOf(patch);
     const out: AttributedValidation = { changed: new Map(), held: new Set() };
+    const blame = (slotId: string, message: string) => {
+        if (!out.changed.has(slotId)) {
+            out.changed.set(slotId, message);
+        }
+    };
     for (const err of errors) {
         const moduleId = err.moduleId;
         if (!moduleId) {
@@ -255,16 +277,21 @@ export function attributeValidationErrors(
         }
         const slotId =
             slotByModuleId.get(moduleId) ??
-            slotIdForModuleId(moduleId, tree, mixerBindings);
+            slotIdForModuleId(moduleId, tree, mixerBindings, changed);
         if (!slotId) {
             continue;
         }
         if (changed.has(slotId)) {
-            if (!out.changed.has(slotId)) {
-                out.changed.set(slotId, validationMessage(err));
-            }
+            blame(slotId, validationMessage(err));
         } else if (held.has(slotId)) {
             out.held.add(slotId);
+        } else {
+            for (const dep of plan.nextCommitted.get(slotId)?.symbolicDeps ??
+                []) {
+                if (changed.has(dep)) {
+                    blame(dep, validationMessage(err));
+                }
+            }
         }
     }
     return out;

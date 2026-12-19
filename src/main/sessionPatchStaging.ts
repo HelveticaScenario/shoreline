@@ -8,29 +8,41 @@ import {
     isSessionUntitledPath,
     toSessionRelativePath,
 } from '../shared/sessionPaths';
-import type { CompiledVideoShader } from '../shared/video/videoGraph';
 import { isBufferSwitch } from './bufferSwitch';
-import { commitSlotRegistry, slotRegistryFor } from './committedSlots';
 import {
     executeSlotSubprograms,
     type SlotSubprogramResult,
 } from './dsl/slotExecutor';
-import type { SlotRegistry } from './dsl/slotRegistry';
-import { reconcilePatchBySimilarity } from './patchSimilarityRemap';
+import {
+    enginePlacer,
+    isSameSource,
+    type EnginePlacement,
+} from './enginePlacement';
+import { executeResultOf } from './executeResult';
+import type { PatchSubmission } from './patchSubmission';
 import { waitsForBar } from './patchUpdateRetry';
+import { reportRunActivity } from './runActivity';
 import { slotsRunError, type SlotRunExecution } from './slotRunExecution';
 import type { SlotRunHost } from './slotRunHost';
-import { updateVideoShader } from './videoBridge';
 
 interface StagedSessionPatch {
-    baselineUpdateId: number;
-    bufferPath: string;
-    moduleIdRemap: Record<string, string>;
-    placedVideo: CompiledVideoShader | null;
-    shouldReconcile: boolean;
+    placement: EnginePlacement;
     source: string;
     sub: Extract<SlotSubprogramResult, { status: 'ok' }>;
     updateId: number;
+}
+
+/**
+ * The language server URI of session buffer `bufferPath`, or undefined for an
+ * untitled buffer, which has no file.
+ */
+export function sessionBufferUri(
+    root: string | null,
+    bufferPath: string,
+): string | undefined {
+    return root && !isSessionUntitledPath(bufferPath)
+        ? pathToFileURL(path.join(root, bufferPath)).href
+        : undefined;
 }
 
 /**
@@ -41,30 +53,38 @@ interface StagedSessionPatch {
  */
 export function createSessionPatchStaging(
     host: SlotRunHost,
-    { executeSlotsWithAssetPreload, lspSubprogramTranspiler }: SlotRunExecution,
+    {
+        executeSlotsWithAssetPreload,
+        executionOptions,
+        lspSubprogramTranspiler,
+    }: SlotRunExecution,
+    { noteRun }: PatchSubmission,
 ) {
-    const {
-        activeWorkspaceRoot,
-        appliedPatch,
-        buildExecutionOptions,
-        lspSupervisor,
-        remapOptions,
-        synth,
-        videoTapSlots,
-    } = host;
+    const { activeWorkspaceRoot, appliedPatch, committedSlots, synth } = host;
 
     let stagedSessionPatch: StagedSessionPatch | null = null;
     let stagedSessionPrepareGen = 0;
 
-    function discardPreparedSessionPatch(): void {
-        stagedSessionPrepareGen += 1;
+    /**
+     * Drops the staged patch. The engine stages one prepared patch, which a
+     * local run may hold instead, so only this staging's own update goes.
+     */
+    function discardStaged(): void {
         const prev = stagedSessionPatch;
         stagedSessionPatch = null;
+        if (prev === null) {
+            return;
+        }
         try {
-            synth.discardPreparedPatch(prev?.updateId);
+            synth.discardPreparedPatch(prev.updateId);
         } catch {
             // Ignore if engine was shut down.
         }
+    }
+
+    function discardPreparedSessionPatch(): void {
+        stagedSessionPrepareGen += 1;
+        discardStaged();
     }
 
     async function prepareSessionPatch(
@@ -73,25 +93,18 @@ export function createSessionPatchStaging(
         signal: AbortSignal,
     ): Promise<void> {
         const gen = ++stagedSessionPrepareGen;
-        const prev = stagedSessionPatch;
-        stagedSessionPatch = null;
-        try {
-            synth.discardPreparedPatch(prev?.updateId);
-        } catch {
-            // Ignore if engine was shut down.
-        }
+        discardStaged();
         if (signal.aborted) {
             return;
         }
 
         const stamp = synth.beginPatchUpdate();
         const root = activeWorkspaceRoot();
-        const uri =
-            root && !isSessionUntitledPath(bufferPath)
-                ? pathToFileURL(path.join(root, bufferPath)).href
-                : undefined;
-        const sessionSourceKey = fromSessionRelativePath(root, bufferPath);
-        const registry = slotRegistryFor(sessionSourceKey ?? undefined);
+        const uri = sessionBufferUri(root, bufferPath);
+        const registry = committedSlots.registryFor(
+            fromSessionRelativePath(root, bufferPath) ?? undefined,
+            synth.getTransportState().lastCancelledUpdateId,
+        );
         const sub = await executeSlotsWithAssetPreload(
             source,
             uri,
@@ -103,7 +116,7 @@ export function createSessionPatchStaging(
                     registry,
                     lspSubprogramTranspiler(uri, signal),
                     {
-                        ...buildExecutionOptions(),
+                        ...executionOptions(),
                         autoCommit: false,
                         validatePatch: validatePatchGraph,
                     },
@@ -116,40 +129,21 @@ export function createSessionPatchStaging(
             throw slotsRunError(source, sub);
         }
 
-        const transport = synth.getTransportState();
-        appliedPatch.resolve(transport.lastCancelledUpdateId);
-        const baseline = appliedPatch.baseline(transport.lastAppliedUpdateId);
-        const lastRel = toSessionRelativePath(
-            activeWorkspaceRoot(),
-            baseline.sourceId,
-        );
-        const shouldReconcile =
-            lastRel !== null &&
-            lastRel === bufferPath &&
-            baseline.patchGraph !== null;
-
-        const { patch } = sub.execution;
-        patch.moduleIdRemaps = [];
-        const { moduleIdRemap } = reconcilePatchBySimilarity(
-            patch,
-            shouldReconcile ? baseline.patchGraph : null,
-            remapOptions,
-        );
-        patch.moduleIdRemaps = Object.entries(moduleIdRemap).map(
-            ([from, to]) => ({ from, to }),
-        );
-        const placedVideo = videoTapSlots.assign(
-            patch,
+        // The run that commits names the buffer by its editor id, which this
+        // phase does not know, so the playing patch counts as this buffer's
+        // when its id resolves to the same session path.
+        const placement = enginePlacer(
+            host,
+            sub.execution.patch,
             sub.execution.video,
-            shouldReconcile ? baseline.patchGraph : null,
-            moduleIdRemap,
-        );
-        if (signal.aborted || gen !== stagedSessionPrepareGen) {
-            return;
-        }
-
+            (playing) =>
+                playing !== null &&
+                toSessionRelativePath(activeWorkspaceRoot(), playing) ===
+                    bufferPath,
+        )();
+        reportRunActivity({ kind: 'preparing' });
         const { errors, updateId } = await synth.preparePatchAsync(
-            patch,
+            sub.execution.patch,
             stamp,
         );
         if (errors.length > 0) {
@@ -162,50 +156,36 @@ export function createSessionPatchStaging(
             synth.discardPreparedPatch(updateId);
             return;
         }
-
-        stagedSessionPatch = {
-            baselineUpdateId: transport.lastAppliedUpdateId,
-            bufferPath,
-            moduleIdRemap,
-            placedVideo,
-            shouldReconcile,
-            source,
-            sub,
-            updateId,
-        };
+        stagedSessionPatch = { placement, source, sub, updateId };
     }
 
+    /**
+     * Commits the staged patch for `request`, or returns null when it is not
+     * `request`'s patch or the engine moved on since it was placed, for the
+     * run to go the slow way.
+     */
     function tryCommitStagedSessionPatch(
         request: DslExecuteRequest,
-        registry: SlotRegistry,
     ): DSLExecuteResult | null {
         const staged = stagedSessionPatch;
         if (!staged) {
             return null;
         }
         stagedSessionPatch = null;
-        if (staged.source !== request.source) {
-            synth.discardPreparedPatch(staged.updateId);
-            return null;
-        }
         const transport = synth.getTransportState();
         appliedPatch.resolve(transport.lastCancelledUpdateId);
         const baseline = appliedPatch.baseline(transport.lastAppliedUpdateId);
-        const lastAppliedSourceId = baseline.sourceId;
-        const shouldReconcile =
-            Boolean(request.sourceId) &&
-            lastAppliedSourceId === request.sourceId;
-        const resetClock = isBufferSwitch(
-            lastAppliedSourceId,
-            request.sourceId,
-        );
+        const { placement } = staged;
         if (
-            transport.lastAppliedUpdateId !== staged.baselineUpdateId ||
-            shouldReconcile !== staged.shouldReconcile
+            staged.source !== request.source ||
+            transport.lastAppliedUpdateId !== placement.baselineUpdateId ||
+            isSameSource(request.sourceId)(baseline.sourceId) !==
+                placement.reconciled
         ) {
             synth.discardPreparedPatch(staged.updateId);
             return null;
         }
+        const resetClock = isBufferSwitch(baseline.sourceId, request.sourceId);
         const committed = synth.commitPreparedPatch(
             staged.updateId,
             request.trigger,
@@ -217,51 +197,39 @@ export function createSessionPatchStaging(
         }
 
         const { execution } = staged.sub;
-        const { patch } = execution;
-        appliedPatch.record(patch, request.sourceId ?? null, staged.updateId);
-        updateVideoShader(staged.placedVideo, staged.updateId);
-        if (request.uri !== undefined && request.version !== undefined) {
-            lspSupervisor.updateRunRecords({
-                mono: execution.moduleChannels,
-                outputs: execution.outputResolutions,
-                uri: request.uri,
-                version: request.version,
-            });
-        }
-        commitSlotRegistry(request.sourceId, registry, staged.sub.plan);
+        appliedPatch.record(
+            execution.patch,
+            request.sourceId ?? null,
+            staged.updateId,
+        );
+        noteRun(request, execution, staged.updateId, placement.placedVideo);
+        committedSlots.record(
+            request.sourceId,
+            request.source,
+            staged.sub.plan,
+            staged.updateId,
+        );
         if (
             request.editorSource !== undefined &&
             request.editorSource !== request.source
         ) {
             staged.sub.remapForEditor(request.editorSource);
         }
-        const after = synth.getTransportState();
         const queued = waitsForBar(
             request.trigger,
             resetClock,
-            after.linkEnabled,
+            synth.getTransportState().linkEnabled,
         );
-        return {
-            appliedPatch: patch,
-            buttons: execution.buttons,
-            callEndLines: execution.callEndLines,
-            eqPanels: execution.eqPanels,
-            errors: [],
-            interpolationResolutions: execution.interpolationResolutions,
-            keyframesPanels: execution.keyframesPanels,
-            moduleIdRemap: staged.moduleIdRemap,
-            partial: staged.sub.partial,
-            pianorolls: execution.pianorolls,
-            queued,
-            sliders: execution.sliders,
-            slotDiff: staged.sub.diff,
-            slotErrors: staged.sub.slotErrors,
-            slotStatuses: staged.sub.slotStatuses,
-            sourceLocationMap: Object.fromEntries(execution.sourceLocationMap),
-            success: true,
-            updateId: staged.updateId,
-            videoPreviews: execution.videoPreviews,
-        };
+        return executeResultOf(
+            execution,
+            {
+                errors: [],
+                moduleIdRemap: placement.moduleIdRemap,
+                queued,
+                updateId: staged.updateId,
+            },
+            staged.sub,
+        );
     }
 
     return {

@@ -1,10 +1,9 @@
-import { pathToFileURL } from 'node:url';
-import * as path from 'path';
 import { validatePatchGraph } from '@modular/core';
 import schemas from '@modular/core/schemas.json';
 import { executeSlotSubprograms } from './dsl/slotExecutor';
 import type { SlotRegistry } from './dsl/slotRegistry';
 import type { PlaybackValidationResult } from './session/sessionTypesInternal';
+import { sessionBufferUri } from './sessionPatchStaging';
 import { slotsRunError, type SlotRunExecution } from './slotRunExecution';
 import type { SlotRunHost } from './slotRunHost';
 
@@ -14,8 +13,12 @@ import type { SlotRunHost } from './slotRunHost';
  * run reads.
  */
 export function createPlaybackCandidateValidator(
-    { activeWorkspaceRoot, buildExecutionOptions }: SlotRunHost,
-    { executeSlotsWithAssetPreload, lspSubprogramTranspiler }: SlotRunExecution,
+    { activeWorkspaceRoot }: SlotRunHost,
+    {
+        executeSlotsWithAssetPreload,
+        executionOptions,
+        lspSubprogramTranspiler,
+    }: SlotRunExecution,
 ) {
     return async function validatePlaybackCandidate(
         bufferPath: string,
@@ -23,12 +26,9 @@ export function createPlaybackCandidateValidator(
         committedRegistry: SlotRegistry,
         targetSlotIds?: ReadonlySet<string>,
     ): Promise<PlaybackValidationResult> {
-        const root = activeWorkspaceRoot();
-        const uri = root
-            ? pathToFileURL(path.join(root, bufferPath)).href
-            : undefined;
+        const uri = sessionBufferUri(activeWorkspaceRoot(), bufferPath);
         const signal = new AbortController().signal;
-        const baseOptions = buildExecutionOptions();
+        const baseOptions = executionOptions();
         const accessedAssets = new Set<string>();
         const trackAsset = (assetPath: string) => {
             const clean = assetPath.replace(/\\/g, '/').replace(/^\/+/, '');

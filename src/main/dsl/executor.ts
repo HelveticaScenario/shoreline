@@ -215,6 +215,8 @@ export interface DSLExecutionOptions {
     extraTrackNames?: readonly string[];
     /** If this returns true right after script execution, skip `toPatch()` finalization (used by partial slot probes). */
     skipFinalize?: () => boolean;
+    /** The longest the patch script may run, 5000 ms unless given. */
+    executionTimeoutMs?: number;
 }
 
 // Install pipe() on Array.prototype so arrays in the DSL can use it.
@@ -1118,7 +1120,7 @@ ${jsCode}
     // Cap on synchronous script execution. A non-terminating patch script
     // (e.g. an accidental infinite loop) raises a catchable error instead of
     // blocking the Electron main process forever.
-    const executionTimeoutMs = 5000;
+    const executionTimeoutMs = options.executionTimeoutMs ?? 5000;
 
     try {
         // Execute the script in a vm context so the timeout applies. The DSL

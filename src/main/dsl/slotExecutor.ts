@@ -37,7 +37,11 @@ import type {
     SlotSubprogramTranspiler,
 } from './slots/slotSubprogramTypes';
 import { refusedResult, succeededResult } from './slots/slotResults';
-import { compiledSlotPatch, isolatingSlotRunner } from './slots/slotRunning';
+import {
+    compiledSlotPatch,
+    isolatingSlotRunner,
+    isScriptTimeout,
+} from './slots/slotRunning';
 import type { SlotError } from '../../shared/dsl/slotTypes';
 
 export type {
@@ -159,6 +163,10 @@ export async function executeSlotSubprograms(
             );
 
             const failedAtRuntime = new Set<string>();
+            const probeRunner = isolatingSlotRunner(
+                failedAtRuntime,
+                (slotId, message) => runtimeErrors.set(slotId, message),
+            );
 
             try {
                 const execution = executePatchScript(compiledProbe, schemas, {
@@ -166,10 +174,7 @@ export async function executeSlotSubprograms(
                     extraTrackNames,
                     skipFinalize: () =>
                         hasStaticErrors || failedAtRuntime.size > 0,
-                    slotRunner: isolatingSlotRunner(
-                        failedAtRuntime,
-                        (slotId, message) => runtimeErrors.set(slotId, message),
-                    ),
+                    slotRunner: probeRunner.hook,
                 });
 
                 if (!hasStaticErrors && failedAtRuntime.size === 0) {
@@ -209,9 +214,16 @@ export async function executeSlotSubprograms(
                     }
                 }
             } catch (err) {
-                // Top-level exception outside `__sl_slot` (e.g. timeout, track global
-                // name collision, or post-script assembly error on the fast path).
-                return refuse(planMerge(), [patchError(formatSlotError(err))]);
+                // A timeout holds the slot it interrupted and Step 2 runs the
+                // rest. Any other exception outside `__sl_slot` (a track global
+                // name collision, a post-script assembly error) refuses.
+                const interrupted = probeRunner.running();
+                if (interrupted === null || !isScriptTimeout(err)) {
+                    return refuse(planMerge(), [
+                        patchError(formatSlotError(err)),
+                    ]);
+                }
+                runtimeErrors.set(interrupted, formatSlotError(err));
             }
         }
     }
@@ -306,23 +318,30 @@ export async function executeSlotSubprograms(
 
         const step2Failed = new Set<string>();
         const step2Errors = new Map<string, string>();
+        const originalId = (slotId: string) =>
+            committedToOriginalId.get(slotId) ?? slotId;
+        const runner = isolatingSlotRunner(step2Failed, (slotId, message) =>
+            step2Errors.set(originalId(slotId), message),
+        );
         let execution: DSLExecutionResult;
         try {
             execution = executePatchScript(compiledCommitted, schemas, {
                 ...options,
                 skipFinalize: () => step2Failed.size > 0,
-                slotRunner: isolatingSlotRunner(
-                    step2Failed,
-                    (slotId, message) =>
-                        step2Errors.set(
-                            committedToOriginalId.get(slotId) ?? slotId,
-                            message,
-                        ),
-                ),
+                slotRunner: runner.hook,
             });
         } catch (err) {
-            // If a newly added/updated slot caused a post-script assembly error
-            // (e.g. bus feedback or unresolved track tap), refuse safely.
+            // A timeout fails the slot it interrupted. A post-script assembly
+            // error of a newly added or updated slot (bus feedback, an
+            // unresolved track tap) refuses safely.
+            const interrupted = runner.running();
+            if (
+                interrupted !== null &&
+                isScriptTimeout(err) &&
+                markFailed(originalId(interrupted), formatSlotError(err))
+            ) {
+                continue;
+            }
             return refuse(plan, [patchError(formatSlotError(err))]);
         }
 

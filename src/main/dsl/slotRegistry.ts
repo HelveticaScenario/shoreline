@@ -9,6 +9,7 @@ import {
 import { blockSlots } from './slots/slotBlocking';
 import { reindexAbsentSlots, topoOrderCommitted } from './slots/slotOrder';
 import { pinDeletedDependencies } from './slots/snapshotPinning';
+import { swallowedSlots } from './slots/swallowedSlots';
 
 export type {
     LiveSlotStatus,
@@ -175,7 +176,32 @@ export class SlotRegistry {
             }
         }
 
-        // 5b. Scoped runs never delete previously committed slots outside `targetSlotIds`
+        // 5b. A committed slot missing from the document where broken text now
+        // is may sit inside that text, so it holds until the text parses.
+        for (const [id, brokenId] of swallowedSlots(
+            runtimeSlots,
+            this.committed,
+            orderById,
+        )) {
+            const prev = committedOf(id);
+            if (!prev || nextCommitted.has(id)) {
+                continue;
+            }
+            nextCommitted.set(id, prev);
+            retainedIds.add(id);
+            staleSlots.push(id);
+            slotStatuses.push({
+                blockers: [brokenId],
+                id,
+                kind: prev.kind,
+                message: 'Held until the text around it parses',
+                name: prev.name,
+                reason: 'syntax_error',
+                status: 'stale_running',
+            });
+        }
+
+        // 5c. Scoped runs never delete previously committed slots outside `targetSlotIds`
         // (e.g. another peer mid-edit renaming or temporarily deleting their track).
         if (targetSlotIds !== undefined) {
             for (const [prevId, prevSnap] of this.committed) {
