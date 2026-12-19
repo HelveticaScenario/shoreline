@@ -78,7 +78,7 @@ describe('HostControlLockStore', () => {
 
         // Disconnect peer-a releases only peer-a's locks
         expect(store.releaseAllForPeer('peer-a')).toBe(true);
-        expect(store.getSnapshot(t0)['songs/a.sl']).toEqual({
+        expect(store.getSnapshot()['songs/a.sl']).toEqual({
             'mixer:bass:gain': {
                 bufferPath: 'songs/a.sl',
                 controlId: 'mixer:bass:gain',
@@ -89,26 +89,30 @@ describe('HostControlLockStore', () => {
 
         // Rename remaps buffer paths
         expect(store.remapPath('songs/a.sl', 'songs/b.sl')).toBe(true);
-        expect(store.getSnapshot(t0)['songs/a.sl']).toBeUndefined();
+        expect(store.getSnapshot()['songs/a.sl']).toBeUndefined();
         expect(
-            store.getSnapshot(t0)['songs/b.sl']?.['mixer:bass:gain']
-                ?.bufferPath,
+            store.getSnapshot()['songs/b.sl']?.['mixer:bass:gain']?.bufferPath,
         ).toBe('songs/b.sl');
 
-        // Stale TTL expires cleanly
+        // An expired lock stops blocking at once, but stays in the snapshot
+        // until `pruneExpired` removes it and reports the change to broadcast.
+        const expiredAt = t0 + CONTROL_LOCK_TTL_MS + 1;
         expect(
             store.isBlockedForPeer(
                 'songs/b.sl',
                 'mixer:bass:gain',
                 'peer-c',
-                t0 + CONTROL_LOCK_TTL_MS + 1,
+                expiredAt,
             ),
         ).toBe(false);
-        expect(store.getSnapshot(t0 + CONTROL_LOCK_TTL_MS + 1)).toEqual({});
+        expect(store.hasLocks()).toBe(true);
+        expect(store.pruneExpired(expiredAt)).toBe(true);
+        expect(store.hasLocks()).toBe(false);
+        expect(store.getSnapshot()).toEqual({});
 
         // Delete removes all locks under a directory/file
         store.acquire('dir/sub.sl', 'slider:Res', 'peer-c', t0);
         expect(store.deletePath('dir')).toBe(true);
-        expect(store.getSnapshot(t0)).toEqual({});
+        expect(store.getSnapshot()).toEqual({});
     });
 });

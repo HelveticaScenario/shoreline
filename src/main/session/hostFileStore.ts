@@ -42,38 +42,44 @@ export class HostFileStore {
         Promise<{ content: string; savedContent: string; state: Uint8Array }>
     >();
     private fsMutationGen = 0;
-    private refreshInFlight = false;
+    private refreshInFlight: Promise<void> | null = null;
     private refreshDirty = false;
 
     constructor(private readonly hooks: HostFileStoreHooks) {}
 
-    async refreshWorkspace(): Promise<void> {
+    /**
+     * Relist the tree and rebuild the manifest. A call made while a refresh
+     * runs joins it, and resolves after a further pass that starts after the call.
+     */
+    refreshWorkspace(): Promise<void> {
         if (this.hooks.isDisposed()) {
-            return;
+            return Promise.resolve();
         }
         if (this.refreshInFlight) {
             this.refreshDirty = true;
-            return;
+            return this.refreshInFlight;
         }
-        this.refreshInFlight = true;
-        try {
-            do {
-                this.refreshDirty = false;
-                if (this.hooks.isDisposed()) {
-                    break;
-                }
-                const tree = await this.hooks.bridge.listWorkspaceTree(
-                    this.hooks.workspaceRoot,
-                );
-                const manifest = await this.hooks.rebuildAssetManifest(tree);
-                if (this.hooks.isDisposed()) {
-                    break;
-                }
-                this.hooks.onWorkspaceRefreshed(tree, manifest);
-            } while (this.refreshDirty);
-        } finally {
-            this.refreshInFlight = false;
-        }
+        this.refreshInFlight = this.runRefresh().finally(() => {
+            this.refreshInFlight = null;
+        });
+        return this.refreshInFlight;
+    }
+
+    private async runRefresh(): Promise<void> {
+        do {
+            this.refreshDirty = false;
+            if (this.hooks.isDisposed()) {
+                break;
+            }
+            const tree = await this.hooks.bridge.listWorkspaceTree(
+                this.hooks.workspaceRoot,
+            );
+            const manifest = await this.hooks.rebuildAssetManifest(tree);
+            if (this.hooks.isDisposed()) {
+                break;
+            }
+            this.hooks.onWorkspaceRefreshed(tree, manifest);
+        } while (this.refreshDirty);
     }
 
     clearPendingOpens(): void {

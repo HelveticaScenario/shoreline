@@ -12,7 +12,7 @@ import type {
 import { sanitizeDisplayName } from './clockSync';
 import type { HostAssetStore } from './hostAssetStore';
 import { flushAndDestroySockets, HostJoinGate } from './hostJoinGate';
-import { matchesOrUnder, remapPath } from './hostPlayback';
+import { matchesOrUnder, remapPath } from './sessionPathMaps';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import {
     attachSessionChannels,

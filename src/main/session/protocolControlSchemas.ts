@@ -4,6 +4,7 @@ import type {
     SemanticControlIntent,
     SessionControlApplyEvent,
 } from '../../shared/sessionTypes';
+import { normalizeRelativePath } from './hostWorkspaceFs';
 
 /** Maximum UTF-8 byte size for a single JSON control message (4 MiB). */
 export const MAX_CONTROL_MESSAGE_BYTES = 4 * 1024 * 1024;
@@ -384,3 +385,19 @@ export const RpcControlCommitSchema: z.ZodType<SemanticControlIntent> =
             patch: ScopeConfigPatchSchema,
         }),
     ]);
+
+/** `event` with its buffer path normalized, or null when it fails validation. */
+export function sanitizeControlApplyEvent(
+    event: SessionControlApplyEvent,
+): SessionControlApplyEvent | null {
+    try {
+        const bufferPath = normalizeRelativePath(event.bufferPath);
+        const parsed = SessionControlApplySchema.safeParse({
+            ...event,
+            bufferPath,
+        });
+        return parsed.success ? parsed.data : null;
+    } catch {
+        return null;
+    }
+}

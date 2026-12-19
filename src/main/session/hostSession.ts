@@ -1,54 +1,40 @@
 import type { Duplex } from 'node:stream';
-import {
-    belongsToSlot,
-    buildPatchDocumentTree,
-    parseShoreline,
-} from '@shoreline/lang';
 import type { QueuedTrigger } from '@modular/core';
 import type Hyperswarm from 'hyperswarm';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
-import {
-    controlLockIdForApplyEvent,
-    controlLockIdForCommitIntent,
-} from '../../shared/controlLockIds';
-import { controlApplyEventToIntent } from '../../shared/liveControlSlotSync';
-import { isSessionUntitledPath, normalizeLf } from '../../shared/sessionPaths';
+import { isSessionUntitledPath } from '../../shared/sessionPaths';
 import type {
-    AssetManifestEntry,
     ControlCommitResult,
     HostSessionOptions,
-    PlaybackRunScope,
     RemoteCursorState,
     SemanticControlIntent,
     SessionControlApplyEvent,
     SessionPlaybackCommand,
+    SessionPlaybackRunResult,
     SessionSnapshot,
     SessionStatus,
     SlotClaimResult,
 } from '../../shared/sessionTypes';
-import { findReferencedManifestEntriesFromList } from './assetHelpers';
 import { sanitizeCursor } from './clockSync';
 import { HostAssetBarrier } from './hostAssetBarrier';
 import { HostAssetStore } from './hostAssetStore';
-import { HostClaimStore } from './hostClaims';
-import { HostControlLockStore } from './hostControlLocks';
 import { HostControlCommitQueue } from './hostControlQueue';
-import { HostFacetTracker } from './hostFacetTracker';
 import { HostFileStore } from './hostFileStore';
+import { applyHostControlEvent, liveAnchorFor } from './hostLiveControl';
+import { HostOpenEditors } from './hostOpenEditors';
 import { HostPeerRegistry } from './hostPeers';
-import {
-    HostPlaybackController,
-    matchesOrUnder,
-    remapPath,
-} from './hostPlayback';
+import { HostPlaybackController } from './hostPlayback';
+import { HostPlaybackRunner } from './hostPlaybackRunner';
+import { HostSlotClaims } from './hostSlotClaims';
+import { matchesOrUnder } from './sessionPathMaps';
 import {
     handleGuestControlMessage,
     handleGuestYjsSync,
     registerHostRpcResponders,
-    sanitizeControlApplyEvent,
     type HostRpcTarget,
 } from './hostRpc';
 import { normalizeRelativePath } from './hostWorkspaceFs';
+import { sanitizeControlApplyEvent } from './protocolControlSchemas';
 import {
     generateRoomCode,
     normalizeRoomCode,
@@ -71,11 +57,7 @@ export class HostSession implements HostRpcTarget {
 
     private swarm: Hyperswarm | null = null;
     private fileTree: FileTreeEntry[] = [];
-    private openEditors: string[] = [];
-    private openEditorsRev = 0;
-    private hostActiveEditor: string | null = null;
-    private playbackRequestGen = 0;
-    private activeHostPrepareAc: AbortController | null = null;
+    private readonly editors: HostOpenEditors;
 
     private readonly assetStore: HostAssetStore;
     private readonly assetBarrier: HostAssetBarrier;
@@ -83,10 +65,8 @@ export class HostSession implements HostRpcTarget {
     private readonly files: HostFileStore;
     readonly peerRegistry: HostPeerRegistry;
     private readonly playback: HostPlaybackController;
-    private readonly claims = new HostClaimStore();
-    private readonly controlLocks = new HostControlLockStore();
-    private controlLockPruneTimer: ReturnType<typeof setInterval> | null = null;
-    private readonly facetTracker: HostFacetTracker;
+    private readonly slotClaims: HostSlotClaims;
+    private readonly runner: HostPlaybackRunner;
     private readonly controlQueue: HostControlCommitQueue;
 
     private disposed = false;
@@ -99,9 +79,6 @@ export class HostSession implements HostRpcTarget {
         options: HostSessionOptions,
     ) {
         this.workspaceRoot = workspaceRoot;
-        this.facetTracker = new HostFacetTracker(() =>
-            this.bridge.getSchemas?.(),
-        );
         this.roomCode = options.roomCode
             ? normalizeRoomCode(options.roomCode)
             : generateRoomCode();
@@ -124,32 +101,33 @@ export class HostSession implements HostRpcTarget {
             },
             onTextMutated: (mutation) => {
                 if (
-                    this.disposed ||
-                    !this.playback.isPlayingBuffer(mutation.filePath)
+                    !this.disposed &&
+                    this.playback.isPlayingBuffer(mutation.filePath)
                 ) {
-                    return;
-                }
-                const authorPeerId =
-                    mutation.authorKind === 'local-renderer'
-                        ? this.peerRegistry.selfId
-                        : (mutation.authorPeerId ?? null);
-                const committed = this.playback.getCommittedSlotSources(
-                    mutation.filePath,
-                );
-                if (
-                    this.facetTracker.handleMutation(
+                    this.slotClaims.handleTextMutation(
                         mutation,
-                        authorPeerId,
-                        committed,
-                        this.claims,
-                    )
-                ) {
-                    this.broadcastClaims();
+                        this.peerRegistry.selfId,
+                    );
                 }
             },
         });
         this.playback = new HostPlaybackController(bridge, (command) => {
             this.peerRegistry.broadcastControl({ command, type: 'playback' });
+        });
+        this.slotClaims = new HostSlotClaims({
+            broadcastControl: (msg) => this.peerRegistry.broadcastControl(msg),
+            docs: this.docs,
+            emitState: () => this.emitState(),
+            getSchemas: () => this.bridge.getSchemas?.(),
+            isDisposed: () => this.disposed,
+            playback: this.playback,
+        });
+        this.editors = new HostOpenEditors(options, (state) => {
+            this.peerRegistry.broadcastControl({
+                ...state,
+                type: 'openEditors',
+            });
+            this.emitState();
         });
         this.files = new HostFileStore({
             bridge,
@@ -169,32 +147,10 @@ export class HostSession implements HostRpcTarget {
                             this.playback.getActiveBufferPath()!,
                             normalized,
                         ));
-                this.peerRegistry.deletePaths(normalized);
-                if (wasPlayingDeleted) {
-                    this.requestPlaybackStop(this.peerRegistry.selfId);
-                } else {
-                    this.playback.deletePath(normalized);
-                    this.facetTracker.deletePath(normalized);
-                }
-                this.controlQueue.deletePaths(normalized);
-                const prevEditorsLen = this.openEditors.length;
-                this.openEditors = this.openEditors.filter(
-                    (p) => !matchesOrUnder(p, normalized),
-                );
-                if (
-                    this.hostActiveEditor &&
-                    matchesOrUnder(this.hostActiveEditor, normalized)
-                ) {
-                    this.hostActiveEditor = this.openEditors[0] ?? null;
-                }
-                if (this.claims.deletePath(normalized)) {
-                    this.broadcastClaims();
-                }
-                if (this.controlLocks.deletePath(normalized)) {
-                    this.broadcastControlLocks();
-                }
-                if (this.openEditors.length !== prevEditorsLen) {
-                    this.broadcastOpenEditors();
+                const editorsChanged = this.editors.deletePath(normalized);
+                this.forgetPath(normalized, wasPlayingDeleted);
+                if (editorsChanged) {
+                    this.editors.publish();
                 }
                 this.peerRegistry.broadcastControl({
                     path: normalized,
@@ -204,37 +160,12 @@ export class HostSession implements HostRpcTarget {
             onPathRenamed: (oldNorm, newNorm) => {
                 this.peerRegistry.remapPaths(oldNorm, newNorm);
                 this.playback.remapPath(oldNorm, newNorm);
-                this.facetTracker.remapPath(oldNorm, newNorm);
+                this.slotClaims.remapFacets(oldNorm, newNorm);
                 this.controlQueue.remapPaths(oldNorm, newNorm);
-                let editorsChanged = false;
-                const nextEditors: string[] = [];
-                for (const p of this.openEditors) {
-                    const remapped = remapPath(p, oldNorm, newNorm);
-                    if (remapped !== p) {
-                        editorsChanged = true;
-                    }
-                    if (!nextEditors.includes(remapped)) {
-                        nextEditors.push(remapped);
-                    }
-                }
+                const editorsChanged = this.editors.remapPath(oldNorm, newNorm);
+                this.slotClaims.remapClaimsAndLocks(oldNorm, newNorm);
                 if (editorsChanged) {
-                    this.openEditors = nextEditors;
-                }
-                if (this.hostActiveEditor) {
-                    this.hostActiveEditor = remapPath(
-                        this.hostActiveEditor,
-                        oldNorm,
-                        newNorm,
-                    );
-                }
-                if (this.claims.remapPath(oldNorm, newNorm)) {
-                    this.broadcastClaims();
-                }
-                if (this.controlLocks.remapPath(oldNorm, newNorm)) {
-                    this.broadcastControlLocks();
-                }
-                if (editorsChanged) {
-                    this.broadcastOpenEditors();
+                    this.editors.publish();
                 }
                 this.peerRegistry.broadcastControl({
                     newPath: newNorm,
@@ -267,7 +198,11 @@ export class HostSession implements HostRpcTarget {
                 this.playback.applyLiveControlToCommitted(
                     intent.bufferPath,
                     intent,
-                    { fromTrackOverride, style },
+                    {
+                        fromTrackOverride,
+                        liveAnchor: liveAnchorFor(this.docs, intent),
+                        style,
+                    },
                 );
             },
         });
@@ -277,14 +212,13 @@ export class HostSession implements HostRpcTarget {
             {
                 emitState: () => this.emitState(),
                 getWelcomeState: () => ({
-                    activeEditor: this.hostActiveEditor,
-                    claims: this.claims.getSnapshot(),
+                    activeEditor: this.editors.getActiveEditor(),
+                    claims: this.slotClaims.getClaimsSnapshot(),
                     clock: this.playback.getClock(),
-                    controlLocks: this.controlLocks.getSnapshot(),
+                    controlLocks: this.slotClaims.getControlLocksSnapshot(),
                     fileTree: this.fileTree,
                     lastPlayback: this.playback.getLastPlayback(),
-                    openEditors: [...this.openEditors],
-                    openEditorsRev: this.openEditorsRev,
+                    ...this.editors.getState(),
                 }),
                 isDisposed: () => this.disposed,
                 onGuestAdmitted: (peerId, guest) =>
@@ -297,55 +231,35 @@ export class HostSession implements HostRpcTarget {
                 onPeerDisconnected: (peerId) => {
                     this.bridge.onCursor?.({ cursor: null, peerId });
                     this.assetBarrier.handlePeerDisconnected(peerId);
-                    this.facetTracker.onPeerDisconnected(peerId);
-                    if (this.claims.releaseAllForPeer(peerId)) {
-                        this.broadcastClaims();
-                    }
-                    if (this.controlLocks.releaseAllForPeer(peerId)) {
-                        this.broadcastControlLocks();
-                    }
+                    this.slotClaims.onPeerDisconnected(peerId);
                 },
             },
         );
+        this.runner = new HostPlaybackRunner({
+            assetBarrier: this.assetBarrier,
+            assetStore: this.assetStore,
+            bridge,
+            controlQueue: this.controlQueue,
+            docs: this.docs,
+            files: this.files,
+            isDisposed: () => this.disposed,
+            peerRegistry: this.peerRegistry,
+            playback: this.playback,
+            slotClaims: this.slotClaims,
+        });
         this.files.seedInitialBuffers(options.initialBuffers);
-        const seedPaths =
-            options.initialOpenEditors ??
-            options.initialBuffers?.map((b) => b.path) ??
-            [];
-        for (const rawPath of seedPaths) {
-            try {
-                const norm = normalizeRelativePath(rawPath);
-                if (!this.openEditors.includes(norm)) {
-                    this.openEditors.push(norm);
-                }
-            } catch {
-                // Skip invalid or external paths.
-            }
-        }
-        if (options.initialActiveEditor) {
-            try {
-                this.hostActiveEditor = normalizeRelativePath(
-                    options.initialActiveEditor,
-                );
-            } catch {
-                this.hostActiveEditor = this.openEditors[0] ?? null;
-            }
-        } else {
-            this.hostActiveEditor = this.openEditors[0] ?? null;
-        }
     }
 
     getSnapshot(): SessionSnapshot {
         return {
             assetSync: this.assetBarrier.getState(),
-            claims: this.claims.getSnapshot(),
+            claims: this.slotClaims.getClaimsSnapshot(),
             clockOffsetMs: 0,
-            controlLocks: this.controlLocks.getSnapshot(),
+            controlLocks: this.slotClaims.getControlLocksSnapshot(),
             fileTree: this.fileTree,
-            hostActiveEditor: this.hostActiveEditor,
+            hostActiveEditor: this.editors.getActiveEditor(),
             hostName: this.peerRegistry.selfName,
-            openEditors: [...this.openEditors],
-            openEditorsRev: this.openEditorsRev,
+            ...this.editors.getState(),
             peers: this.peerRegistry.getPeersSnapshot(),
             pendingJoinRequests: this.peerRegistry.getPendingJoinRequests(),
             role: 'host',
@@ -435,15 +349,8 @@ export class HostSession implements HostRpcTarget {
     }
 
     private async runDispose(): Promise<void> {
-        if (this.controlLockPruneTimer) {
-            clearInterval(this.controlLockPruneTimer);
-            this.controlLockPruneTimer = null;
-        }
-        this.controlLocks.clear();
-        this.facetTracker.clearAll();
-        this.activeHostPrepareAc?.abort();
-        this.activeHostPrepareAc = null;
-        this.bridge.discardPreparedSessionPatch?.();
+        this.slotClaims.dispose();
+        this.runner.abortHostPrepare();
         this.assetBarrier.cancel();
         await this.peerRegistry.disposeAll();
         this.files.clearPendingOpens();
@@ -509,7 +416,7 @@ export class HostSession implements HostRpcTarget {
         }
         const normalized = sanitizeCursor(cursor);
         if (normalized?.filePath) {
-            this.hostActiveEditor = normalized.filePath;
+            this.editors.setActiveEditor(normalized.filePath);
         }
         this.peerRegistry.updatePeerActiveFile(
             this.peerRegistry.selfId,
@@ -552,13 +459,7 @@ export class HostSession implements HostRpcTarget {
         } catch {
             return;
         }
-        const changed = locked
-            ? this.controlLocks.acquire(normalized, controlId, senderId).changed
-            : this.controlLocks.release(normalized, controlId, senderId);
-        if (changed) {
-            this.broadcastControlLocks();
-        }
-        this.syncControlLockPruneTimer();
+        this.slotClaims.setControlLock(normalized, controlId, locked, senderId);
     }
 
     saveFile(relativePath: string): Promise<{ savedContent: string }> {
@@ -573,79 +474,45 @@ export class HostSession implements HostRpcTarget {
     }
 
     getOpenEditorsState(): { openEditors: string[]; openEditorsRev: number } {
-        return {
-            openEditors: [...this.openEditors],
-            openEditorsRev: this.openEditorsRev,
-        };
-    }
-
-    private broadcastOpenEditors(): void {
-        this.openEditorsRev += 1;
-        const openEditors = [...this.openEditors];
-        this.peerRegistry.broadcastControl({
-            openEditors,
-            openEditorsRev: this.openEditorsRev,
-            type: 'openEditors',
-        });
-        this.emitState();
+        return this.editors.getState();
     }
 
     async openSharedEditor(relativePath: string): Promise<void> {
         const normalized = normalizeRelativePath(relativePath);
         await this.files.loadFile(normalized);
-        if (!this.openEditors.includes(normalized)) {
-            this.openEditors = [...this.openEditors, normalized];
-            this.broadcastOpenEditors();
-        }
+        this.editors.open(normalized);
     }
 
     createUntitledBuffer(content: string): { path: string } {
-        const used = new Set<number>();
-        for (const p of this.openEditors) {
-            const match = /^untitled:(\d+)$/i.exec(p);
-            if (match) {
-                used.add(Number(match[1]));
-            }
-        }
-        let n = 1;
-        while (used.has(n) || this.docs.has(`untitled:${n}`)) {
-            n += 1;
-        }
-        const path = `untitled:${n}`;
-        this.docs.ensureDoc(path, normalizeLf(content));
-        this.openEditors = [...this.openEditors, path];
-        this.broadcastOpenEditors();
-        return { path };
+        return { path: this.editors.createUntitled(this.docs, content) };
     }
 
     closeSharedEditor(relativePath: string): void {
         const normalized = normalizeRelativePath(relativePath);
-        if (!this.openEditors.includes(normalized)) {
-            return;
-        }
-        this.openEditors = this.openEditors.filter((p) => p !== normalized);
-        if (this.hostActiveEditor === normalized) {
-            this.hostActiveEditor = this.openEditors[0] ?? null;
-        }
-        if (isSessionUntitledPath(normalized)) {
+        this.editors.close(normalized, () => {
+            if (!isSessionUntitledPath(normalized)) {
+                return;
+            }
             const wasPlaying = this.playback.isPlayingBuffer(normalized);
             this.docs.delete(normalized);
-            this.peerRegistry.deletePaths(normalized);
-            if (wasPlaying) {
-                this.requestPlaybackStop(this.peerRegistry.selfId);
-            } else {
-                this.playback.deletePath(normalized);
-                this.facetTracker.deletePath(normalized);
-            }
-            this.controlQueue.deletePaths(normalized);
-            if (this.claims.deletePath(normalized)) {
-                this.broadcastClaims();
-            }
-            if (this.controlLocks.deletePath(normalized)) {
-                this.broadcastControlLocks();
-            }
+            this.forgetPath(normalized, wasPlaying);
+        });
+    }
+
+    /**
+     * Drops all per-path state at or under a removed path; removing the
+     * playing buffer stops playback.
+     */
+    private forgetPath(normalized: string, wasPlaying: boolean): void {
+        this.peerRegistry.deletePaths(normalized);
+        if (wasPlaying) {
+            this.requestPlaybackStop(this.peerRegistry.selfId);
+        } else {
+            this.playback.deletePath(normalized);
+            this.slotClaims.deleteFacets(normalized);
         }
-        this.broadcastOpenEditors();
+        this.controlQueue.deletePaths(normalized);
+        this.slotClaims.deleteClaimsAndLocks(normalized);
     }
 
     promoteUntitled(
@@ -679,21 +546,8 @@ export class HostSession implements HostRpcTarget {
         intent: SemanticControlIntent,
         senderId = this.peerRegistry.selfId,
     ): Promise<ControlCommitResult> {
-        const lockId = controlLockIdForCommitIntent(intent);
-        if (lockId) {
-            try {
-                const norm = normalizeRelativePath(intent.bufferPath);
-                if (
-                    this.controlLocks.isBlockedForPeer(norm, lockId, senderId)
-                ) {
-                    return Promise.resolve({
-                        applied: false,
-                        reason: 'locked',
-                    });
-                }
-            } catch {
-                // Let queue normalize/reject invalid path.
-            }
+        if (this.slotClaims.isCommitLocked(intent, senderId)) {
+            return Promise.resolve({ applied: false, reason: 'locked' });
         }
         return this.controlQueue.enqueue(intent, senderId);
     }
@@ -705,27 +559,13 @@ export class HostSession implements HostRpcTarget {
         takeover = true,
         senderId = this.peerRegistry.selfId,
     ): SlotClaimResult {
-        const normalized = normalizeRelativePath(bufferPath);
-        const result = this.claims.claim(
-            normalized,
+        return this.slotClaims.claimSlot(
+            normalizeRelativePath(bufferPath),
             slotId,
-            senderId,
             mode,
             takeover,
+            senderId,
         );
-        if (result.ok && mode === 'explicit') {
-            this.facetTracker.onClaimOverridden(
-                normalized,
-                slotId,
-                this.docs.getContent(normalized),
-                this.playback.getCommittedSlotSources(normalized),
-                (rel) => this.docs.resolveRelativePosition(normalized, rel),
-            );
-        }
-        if (result.changed) {
-            this.broadcastClaims();
-        }
-        return { ok: result.ok, ownerPeerId: result.ownerPeerId };
     }
 
     releaseSlot(
@@ -733,390 +573,32 @@ export class HostSession implements HostRpcTarget {
         slotId: string,
         senderId = this.peerRegistry.selfId,
     ): boolean {
-        const normalized = normalizeRelativePath(bufferPath);
-        const changed = this.claims.release(normalized, slotId, senderId);
-        if (changed) {
-            this.facetTracker.onClaimOverridden(
-                normalized,
-                slotId,
-                this.docs.getContent(normalized),
-                this.playback.getCommittedSlotSources(normalized),
-                (rel) => this.docs.resolveRelativePosition(normalized, rel),
-            );
-            this.broadcastClaims();
-        }
-        return changed;
+        return this.slotClaims.releaseSlot(
+            normalizeRelativePath(bufferPath),
+            slotId,
+            senderId,
+        );
     }
 
-    private broadcastClaims(): void {
-        const claims = this.claims.getSnapshot();
-        this.peerRegistry.broadcastControl({ claims, type: 'claims' });
-        this.emitState();
-    }
-
-    private broadcastControlLocks(): void {
-        const controlLocks = this.controlLocks.getSnapshot();
-        this.peerRegistry.broadcastControl({
-            controlLocks,
-            type: 'controlLocks',
-        });
-        this.emitState();
-        this.syncControlLockPruneTimer();
-    }
-
-    private syncControlLockPruneTimer(): void {
-        const hasLocks =
-            Object.keys(this.controlLocks.getSnapshot()).length > 0;
-        if (hasLocks && !this.controlLockPruneTimer && !this.disposed) {
-            this.controlLockPruneTimer = setInterval(() => {
-                if (this.controlLocks.pruneExpired()) {
-                    this.broadcastControlLocks();
-                } else {
-                    this.syncControlLockPruneTimer();
-                }
-            }, 3000);
-        } else if (!hasLocks && this.controlLockPruneTimer) {
-            clearInterval(this.controlLockPruneTimer);
-            this.controlLockPruneTimer = null;
-        }
-    }
-
-    private matchManifestEntries(
-        source: string,
-        accessedAssets: readonly string[],
-        manifest: readonly AssetManifestEntry[],
-        filePath: string,
-    ): { entries: AssetManifestEntry[]; hasUnindexedAccess: boolean } {
-        const byPath = new Map<string, AssetManifestEntry>();
-        const byLower = new Map<string, AssetManifestEntry>();
-        for (const entry of manifest) {
-            byPath.set(entry.path, entry);
-            byLower.set(entry.path.toLowerCase(), entry);
-        }
-        const matched = new Map<string, AssetManifestEntry>();
-        let hasUnindexedAccess = false;
-        for (const raw of accessedAssets) {
-            const cleaned = raw
-                .replace(/\\/g, '/')
-                .replace(/^\.\//, '')
-                .replace(/^\/+/, '');
-            if (!cleaned || cleaned.startsWith('builtin/')) {
-                continue;
-            }
-            const exact =
-                byPath.get(cleaned) ?? byLower.get(cleaned.toLowerCase());
-            if (exact) {
-                matched.set(exact.path, exact);
-            } else {
-                hasUnindexedAccess = true;
-            }
-        }
-        for (const entry of findReferencedManifestEntriesFromList(
-            source,
-            manifest,
-            filePath,
-        )) {
-            matched.set(entry.path, entry);
-        }
-        return { entries: [...matched.values()], hasUnindexedAccess };
-    }
-
-    async requestPlaybackRun(
+    requestPlaybackRun(
         bufferPath: string,
         trigger: QueuedTrigger,
         tempoMeta?: { tempo: number; numerator: number; denominator: number },
         senderId = this.peerRegistry.selfId,
-        scope?: PlaybackRunScope,
-    ): Promise<SessionPlaybackCommand> {
-        const gen = ++this.playbackRequestGen;
-        const isCurrent = () =>
-            !this.disposed && gen === this.playbackRequestGen;
-        const assertCurrent = () => {
-            if (!isCurrent()) {
-                throw new Error('Playback start cancelled');
-            }
-        };
-        await this.controlQueue.drain();
-        assertCurrent();
-        const normalized = normalizeRelativePath(bufferPath);
-        const existingSource = this.docs.getContent(normalized);
-        let source: string;
-        if (existingSource === null) {
-            const loaded = await this.files.loadFile(normalized);
-            assertCurrent();
-            source = this.docs.getContent(normalized) ?? loaded.content;
-        } else {
-            source = existingSource;
-        }
-
-        const syncedShas = new Set<string>();
-        const maxPasses = 3;
-
-        for (let pass = 0; pass < maxPasses; pass++) {
-            const liveTree = buildPatchDocumentTree(
-                parseShoreline(source, {
-                    cache: false,
-                    recover: true,
-                }),
-            );
-            const playingThisBuffer = this.playback.isPlayingBuffer(normalized);
-            const committedSources = playingThisBuffer
-                ? this.playback.getCommittedSlotSources(normalized)
-                : null;
-            const keepSlotIds = new Set<string>([
-                ...liveTree.slots.map((s) => s.id),
-                ...(committedSources ? committedSources.keys() : []),
-            ]);
-            const hasBrokenSlots = liveTree.slots.some(
-                (s) =>
-                    s.kind === 'broken' ||
-                    Boolean(s.broken) ||
-                    s.validity === 'syntax_error',
-            );
-            if (
-                !hasBrokenSlots &&
-                this.claims.pruneBufferSlots(normalized, keepSlotIds)
-            ) {
-                this.broadcastClaims();
-            }
-            if (
-                playingThisBuffer &&
-                this.facetTracker.onPlaybackCommitted(
-                    normalized,
-                    source,
-                    committedSources,
-                    this.claims,
-                    (rel) => this.docs.resolveRelativePosition(normalized, rel),
-                )
-            ) {
-                this.broadcastClaims();
-            }
-            const claimedByOthers = this.claims.slotsClaimedByOthers(
-                normalized,
-                senderId,
-            );
-            const unclaimedSettings = liveTree.slots
-                .filter(
-                    (s) =>
-                        (s.kind === 'globalSetting' ||
-                            s.kind === 'globalCall') &&
-                        ![...claimedByOthers].some((cid) =>
-                            belongsToSlot(cid, s.id),
-                        ),
-                )
-                .map((s) => s.id);
-
-            let targetSlotIds: string[] | undefined;
-            let excludedClaimIds: ReadonlySet<string> | undefined;
-            if (scope?.mode === 'claimed') {
-                const mine = this.claims.claimedSlotsForPeer(
-                    normalized,
-                    senderId,
-                );
-                if (mine.length > 0) {
-                    targetSlotIds = [
-                        ...new Set([...mine, ...unclaimedSettings]),
-                    ];
-                } else {
-                    targetSlotIds = [];
-                }
-            } else if (scope?.mode === 'slots') {
-                targetSlotIds = [...scope.slotIds];
-            } else if (scope?.mode === 'all') {
-                if (playingThisBuffer && claimedByOthers.size > 0) {
-                    excludedClaimIds = claimedByOthers;
-                }
-            } else if (playingThisBuffer) {
-                // Host-authoritative default: if the sender holds claims in this
-                // playing buffer, apply only their claimed edits; otherwise run
-                // unscoped while protecting other peers' active claims.
-                const mine = this.claims.claimedSlotsForPeer(
-                    normalized,
-                    senderId,
-                );
-                if (mine.length > 0) {
-                    targetSlotIds = [
-                        ...new Set([...mine, ...unclaimedSettings]),
-                    ];
-                } else if (claimedByOthers.size > 0) {
-                    excludedClaimIds = claimedByOthers;
-                }
-            }
-
-            const prepared = this.playback.prepareRun(
-                normalized,
-                source,
-                targetSlotIds,
-                excludedClaimIds,
-            );
-            const { accessedAssets, runtimeErrors } =
-                await this.playback.validatePrepared(
-                    normalized,
-                    prepared,
-                    isCurrent,
-                );
-            assertCurrent();
-
-            const { effectiveSource } = this.playback.resolveMerge(
-                prepared,
-                runtimeErrors,
-            );
-
-            // Phase 1 (Prepare barrier): sync any uncached assets AND have both
-            // Host and every Guest compile, decode, build Rust DSP modules and
-            // run `prepare_resources` on the exact `effectiveSource` BEFORE the
-            // Host stamps `originHostMs` / `atBar` and broadcasts Phase 2 commit.
-            if (this.peerRegistry.guests.size > 0) {
-                let manifest = await this.assetStore.waitReady();
-                assertCurrent();
-                let matched = this.matchManifestEntries(
-                    effectiveSource,
-                    accessedAssets,
-                    manifest,
-                    normalized,
-                );
-                if (matched.hasUnindexedAccess) {
-                    await this.files.refreshWorkspace();
-                    assertCurrent();
-                    manifest = await this.assetStore.waitReady();
-                    assertCurrent();
-                    matched = this.matchManifestEntries(
-                        effectiveSource,
-                        accessedAssets,
-                        manifest,
-                        normalized,
-                    );
-                }
-                const needed = matched.entries.filter(
-                    (e) => !syncedShas.has(e.sha256.toLowerCase()),
-                );
-                if (this.peerRegistry.guests.size > 0) {
-                    const hostPrepareAc = new AbortController();
-                    this.activeHostPrepareAc?.abort();
-                    this.activeHostPrepareAc = hostPrepareAc;
-                    const barrierPromise = this.assetBarrier.prepare(
-                        normalized,
-                        needed,
-                        this.peerRegistry.guests,
-                        effectiveSource,
-                    );
-                    const hostPreparePromise = this.bridge.prepareSessionPatch
-                        ? this.bridge.prepareSessionPatch(
-                              normalized,
-                              effectiveSource,
-                              hostPrepareAc.signal,
-                          )
-                        : Promise.resolve();
-                    let syncResult: { ready: boolean; error?: string };
-                    try {
-                        const [res] = await Promise.all([
-                            barrierPromise,
-                            hostPreparePromise.catch((err) => {
-                                this.assetBarrier.cancel();
-                                throw err;
-                            }),
-                        ]);
-                        syncResult = res;
-                    } catch (err) {
-                        hostPrepareAc.abort();
-                        this.bridge.discardPreparedSessionPatch?.();
-                        throw err;
-                    } finally {
-                        if (this.activeHostPrepareAc === hostPrepareAc) {
-                            this.activeHostPrepareAc = null;
-                        }
-                    }
-                    if (!syncResult.ready) {
-                        this.bridge.discardPreparedSessionPatch?.();
-                        throw new Error(
-                            syncResult.error ?? 'Playback start cancelled',
-                        );
-                    }
-                    assertCurrent();
-                    for (const entry of needed) {
-                        syncedShas.add(entry.sha256.toLowerCase());
-                    }
-                    if (needed.length > 0) {
-                        const latestSource =
-                            this.docs.getContent(normalized) ?? source;
-                        if (latestSource !== source && pass + 1 < maxPasses) {
-                            this.bridge.discardPreparedSessionPatch?.();
-                            source = latestSource;
-                            continue;
-                        }
-                    }
-                } else if (this.assetBarrier.isActive()) {
-                    this.assetBarrier.cancel();
-                }
-            } else if (this.assetBarrier.isActive()) {
-                this.assetBarrier.cancel();
-            }
-
-            const command = this.playback.finalizeRun(
-                normalized,
-                trigger,
-                senderId,
-                tempoMeta,
-                targetSlotIds,
-                prepared,
-                runtimeErrors,
-            );
-            this.controlQueue.clearBuffer(normalized);
-            // Switching to a different playing buffer clears stale facet stamps &
-            // auto claims left on prior buffers.
-            let claimsChanged = false;
-            if (!playingThisBuffer) {
-                this.facetTracker.clearExcept(normalized);
-                if (this.claims.clearAutoClaimsExcept(normalized)) {
-                    claimsChanged = true;
-                }
-            }
-            // Auto-release the sender's claims on slots that committed cleanly and
-            // sync the facet tracker's baseline against the newly committed sources.
-            const released = this.claims.releaseSlotsForPeer(
-                normalized,
-                senderId,
-                this.playback.getLastCommittedSlotIds(),
-            );
-            const prunedAfterCommit = this.facetTracker.onPlaybackCommitted(
-                normalized,
-                this.docs.getContent(normalized),
-                this.playback.getCommittedSlotSources(normalized),
-                this.claims,
-                (rel) => this.docs.resolveRelativePosition(normalized, rel),
-            );
-            if (claimsChanged || released || prunedAfterCommit) {
-                this.broadcastClaims();
-            }
-            return command;
-        }
-
-        throw new Error('Playback start cancelled');
+    ): Promise<SessionPlaybackRunResult> {
+        return this.runner.run(bufferPath, trigger, tempoMeta, senderId);
     }
 
     cancelAssetSync(): boolean {
-        if (!this.assetBarrier.isActive() && !this.activeHostPrepareAc) {
-            return false;
-        }
-        this.playbackRequestGen += 1;
-        this.activeHostPrepareAc?.abort();
-        this.activeHostPrepareAc = null;
-        this.bridge.discardPreparedSessionPatch?.();
-        return this.assetBarrier.cancel();
+        return this.runner.cancelAssetSync();
     }
 
     requestPlaybackStop(
         senderId = this.peerRegistry.selfId,
     ): SessionPlaybackCommand {
-        this.playbackRequestGen += 1;
-        this.activeHostPrepareAc?.abort();
-        this.activeHostPrepareAc = null;
-        this.bridge.discardPreparedSessionPatch?.();
+        this.runner.cancelPending();
         this.assetBarrier.cancel();
-        this.facetTracker.clearAll();
-        if (this.claims.clearAutoClaims()) {
-            this.broadcastClaims();
-        }
+        this.slotClaims.clearForStop();
         return this.playback.stop(senderId);
     }
 
@@ -1146,68 +628,17 @@ export class HostSession implements HostRpcTarget {
     }
 
     onControlApply(event: SessionControlApplyEvent, senderId: string): void {
-        const isLive =
-            (event.kind === 'slider' ||
-                event.kind === 'mixer' ||
-                event.kind === 'inlinePanel') &&
-            event.live === true;
-        const lockId = controlLockIdForApplyEvent(event);
-        if (lockId) {
-            if (
-                this.controlLocks.isBlockedForPeer(
-                    event.bufferPath,
-                    lockId,
-                    senderId,
-                )
-            ) {
-                return;
-            }
-            if (isLive) {
-                this.controlLocks.refresh(event.bufferPath, lockId, senderId);
-            }
-        }
-        if (!isLive && this.playback.isPlayingBuffer(event.bufferPath)) {
-            const intent = controlApplyEventToIntent(event);
-            if (
-                intent &&
-                this.playback.applyLiveControlToCommitted(
-                    event.bufferPath,
-                    intent,
-                    { style: this.bridge.getCodeStyle() },
-                )
-            ) {
-                const pruned = this.facetTracker.onPlaybackCommitted(
-                    event.bufferPath,
-                    this.docs.getContent(event.bufferPath),
-                    this.playback.getCommittedSlotSources(event.bufferPath),
-                    this.claims,
-                    (rel) =>
-                        this.docs.resolveRelativePosition(
-                            event.bufferPath,
-                            rel,
-                        ),
-                );
-                if (pruned) {
-                    this.broadcastClaims();
-                }
-            }
-        }
-        const isHostSender = senderId === this.peerRegistry.selfId;
-        if (!isHostSender) {
-            this.bridge.onControlApply?.(event);
-        }
-        const excludePeerId = isHostSender ? undefined : senderId;
-        if (isLive) {
-            this.peerRegistry.broadcastControlBestEffort(
-                { event, type: 'controlApply' },
-                excludePeerId,
-            );
-        } else {
-            this.peerRegistry.broadcastControl(
-                { event, type: 'controlApply' },
-                excludePeerId,
-            );
-        }
+        applyHostControlEvent(
+            {
+                bridge: this.bridge,
+                docs: this.docs,
+                peerRegistry: this.peerRegistry,
+                playback: this.playback,
+                slotClaims: this.slotClaims,
+            },
+            event,
+            senderId,
+        );
     }
 
     onCursor(peerId: string, cursor: RemoteCursorState | null): void {
@@ -1215,6 +646,7 @@ export class HostSession implements HostRpcTarget {
     }
 
     refreshWorkspace(): Promise<void> {
+        this.runner.clearUnindexed();
         return this.files.refreshWorkspace();
     }
 }

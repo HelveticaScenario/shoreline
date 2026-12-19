@@ -2,11 +2,11 @@ import type { QueuedTrigger } from '@modular/core';
 import type {
     AssetManifestEntry,
     ControlCommitResult,
-    PlaybackRunScope,
     RemoteCursorState,
     SemanticControlIntent,
     SessionControlApplyEvent,
     SessionPlaybackCommand,
+    SessionPlaybackRunResult,
     SlotClaimResult,
 } from '../../shared/sessionTypes';
 import { sanitizeCursor } from './clockSync';
@@ -15,7 +15,7 @@ import { normalizeRelativePath } from './hostWorkspaceFs';
 import type { YjsWireMessage } from './protocol';
 import {
     RpcControlCommitSchema,
-    SessionControlApplySchema,
+    sanitizeControlApplyEvent,
 } from './protocolControlSchemas';
 import {
     RpcClaimSlotParamSchema,
@@ -45,21 +45,6 @@ export function handleGuestYjsSync(
             filePath: msg.filePath,
             payload: result.reply,
         });
-    }
-}
-
-export function sanitizeControlApplyEvent(
-    event: SessionControlApplyEvent,
-): SessionControlApplyEvent | null {
-    try {
-        const bufferPath = normalizeRelativePath(event.bufferPath);
-        const parsed = SessionControlApplySchema.safeParse({
-            ...event,
-            bufferPath,
-        });
-        return parsed.success ? parsed.data : null;
-    } catch {
-        return null;
     }
 }
 
@@ -103,8 +88,7 @@ export interface HostRpcTarget {
             | { tempo: number; numerator: number; denominator: number }
             | undefined,
         senderId: string,
-        scope?: PlaybackRunScope,
-    ) => Promise<SessionPlaybackCommand>;
+    ) => Promise<SessionPlaybackRunResult>;
     requestPlaybackStop: (senderId: string) => SessionPlaybackCommand;
     cancelAssetSync: () => boolean;
     claimSlot: (
@@ -254,14 +238,13 @@ export function registerHostRpcResponders(
     });
 
     rpc.respond('playbackRun', (params) => {
-        const { bufferPath, scope, trigger, tempoMeta } =
+        const { bufferPath, trigger, tempoMeta } =
             RpcPlaybackRunParamSchema.parse(params);
         return target.requestPlaybackRun(
             bufferPath,
             trigger as QueuedTrigger,
             tempoMeta,
             peerId,
-            scope,
         );
     });
 

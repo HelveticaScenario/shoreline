@@ -4,23 +4,18 @@ import * as encoding from 'lib0/encoding';
 import * as syncProtocol from 'y-protocols/sync';
 import * as Y from 'yjs';
 import { normalizeLf } from '../../shared/sessionPaths';
+import { seedDocFromYjsState } from './docInitialState';
+import {
+    isHostControlOrigin,
+    mutationAuthor,
+    observeTextMutations,
+    type DocTextMutation,
+    type HostControlOrigin,
+} from './docTextMutation';
 
 const CONTENT_KEY = 'content';
 const LOCAL_RENDERER_ORIGIN = 'local-renderer';
 const INIT_ORIGIN = 'init-disk';
-
-interface HostControlOrigin {
-    kind: 'host-control';
-    peerId?: string;
-}
-
-function isHostControlOrigin(origin: unknown): origin is HostControlOrigin {
-    return (
-        typeof origin === 'object' &&
-        origin !== null &&
-        (origin as HostControlOrigin).kind === 'host-control'
-    );
-}
 
 interface RemotePeerOrigin {
     kind: 'remote-peer';
@@ -33,30 +28,6 @@ function isRemotePeerOrigin(origin: unknown): origin is RemotePeerOrigin {
         origin !== null &&
         (origin as RemotePeerOrigin).kind === 'remote-peer'
     );
-}
-
-export interface DocEditedRange {
-    startOffset: number;
-    endOffset: number;
-    startRel: Uint8Array;
-    endRel: Uint8Array;
-    isDelete: boolean;
-}
-
-export interface DocTextMutation {
-    filePath: string;
-    beforeText: string;
-    afterText: string;
-    /** Origin class of the transaction that mutated the document. */
-    authorKind: 'local-renderer' | 'remote-peer' | 'host-control';
-    /** Authoring peer ID when known (`undefined` for local renderer -> Host selfId, or disk sync). */
-    authorPeerId?: string;
-    /** Contiguous ranges touched in `afterText`, anchored via Yjs RelativePosition. */
-    editedRanges: readonly DocEditedRange[];
-    /** Resolves an earlier encoded `Y.RelativePosition` against this doc's current text. */
-    resolveRelPos: (relPos: Uint8Array) => number | null;
-    /** Encodes a `Y.RelativePosition` at `offset` against this doc's current text. */
-    createRelPos: (offset: number, assoc?: number) => Uint8Array;
 }
 
 export interface WorkspaceDocCallbacks {
@@ -137,21 +108,13 @@ export class WorkspaceDocStore {
             savedContent: normalizedInit ?? null,
             text,
         };
-        let seededFromYjs = false;
-        if (initialYjsState && initialYjsState.byteLength > 0) {
-            try {
-                const bytes =
-                    initialYjsState instanceof Uint8Array
-                        ? initialYjsState
-                        : new Uint8Array(initialYjsState);
-                Y.applyUpdate(doc, bytes, INIT_ORIGIN);
-                seededFromYjs = true;
-                if (entry.savedContent === null) {
-                    entry.savedContent = text.toJSON();
-                }
-            } catch {
-                // Corrupt or incompatible initial Yjs bytes: fall back to text seeding.
-            }
+        const seededFromYjs = seedDocFromYjsState(
+            doc,
+            initialYjsState,
+            INIT_ORIGIN,
+        );
+        if (seededFromYjs && entry.savedContent === null) {
+            entry.savedContent = text.toJSON();
         }
         if (
             !seededFromYjs &&
@@ -164,169 +127,19 @@ export class WorkspaceDocStore {
         }
         entry.lastText = text.toJSON();
 
-        text.observe((yEvent, tx) => {
-            const beforeText = entry.lastText;
-            const afterText = text.toJSON();
-            entry.lastText = afterText;
-            if (tx.origin === INIT_ORIGIN || beforeText === afterText) {
-                return;
-            }
-            if (!this.callbacks.onTextMutated) {
-                return;
-            }
-            let authorKind: DocTextMutation['authorKind'];
-            let authorPeerId: string | undefined;
-            if (tx.origin === LOCAL_RENDERER_ORIGIN) {
-                authorKind = 'local-renderer';
-            } else if (isRemotePeerOrigin(tx.origin)) {
-                authorKind = 'remote-peer';
-                authorPeerId = tx.origin.peerId;
-            } else if (isHostControlOrigin(tx.origin)) {
-                authorKind = 'host-control';
-                authorPeerId = tx.origin.peerId;
-            } else {
-                return;
-            }
-            let afterCursor = 0;
-            let beforeCursor = 0;
-            const editedRanges: DocEditedRange[] = [];
-            const createRelPos = (offset: number, assoc = 0): Uint8Array => {
-                const clamped = Math.max(0, Math.min(offset, text.length));
-                return Y.encodeRelativePosition(
-                    Y.createRelativePositionFromTypeIndex(text, clamped, assoc),
-                );
-            };
-            const pushInsertRange = (
-                startOffset: number,
-                endOffset: number,
-            ) => {
-                if (endOffset <= startOffset) {
-                    return;
-                }
-                const clampedStart = Math.max(
-                    0,
-                    Math.min(startOffset, text.length),
-                );
-                const clampedEnd = Math.max(
-                    clampedStart,
-                    Math.min(endOffset, text.length),
-                );
-                const startRel = createRelPos(clampedStart, 0);
-                const endRel = createRelPos(
-                    clampedEnd,
-                    clampedEnd > clampedStart ? -1 : 0,
-                );
-                editedRanges.push({
-                    endOffset: clampedEnd,
-                    endRel,
-                    isDelete: false,
-                    startOffset: clampedStart,
-                    startRel,
-                });
-            };
-            const pushDeleteRange = (atAfter: number, deleted: string) => {
-                if (deleted.length === 0) {
-                    return;
-                }
-                const clamped = Math.max(0, Math.min(atAfter, text.length));
-                // Anchor deletions to the preceding character (`assoc = -1`) when
-                // possible so EOF deletions never become a floating EOF sentinel
-                // that drifts past subsequent appends.
-                const rel = createRelPos(clamped, clamped > 0 ? -1 : 0);
-                editedRanges.push({
-                    endOffset: clamped,
-                    endRel: rel,
-                    isDelete: true,
-                    startOffset: clamped,
-                    startRel: rel,
-                });
-            };
-
-            const ops = yEvent.delta;
-            for (let i = 0; i < ops.length; i++) {
-                const op = ops[i];
-                if (typeof op.retain === 'number') {
-                    afterCursor += op.retain;
-                    beforeCursor += op.retain;
-                    continue;
-                }
-                // Coalesce adjacent delete+insert (or insert+delete) replacement
-                // pairs and strip their exact common prefix/suffix.
-                const next = ops[i + 1];
-                const isDelIns =
-                    typeof op.delete === 'number' &&
-                    typeof next?.insert === 'string';
-                const isInsDel =
-                    typeof op.insert === 'string' &&
-                    typeof next?.delete === 'number';
-                if (isDelIns || isInsDel) {
-                    const delLen = isDelIns
-                        ? (op.delete as number)
-                        : (next.delete as number);
-                    const insStr = isInsDel
-                        ? (op.insert as string)
-                        : (next.insert as string);
-                    const deleted = beforeText.slice(
-                        beforeCursor,
-                        beforeCursor + delLen,
-                    );
-                    let prefix = 0;
-                    const minLen = Math.min(deleted.length, insStr.length);
-                    while (
-                        prefix < minLen &&
-                        deleted.charCodeAt(prefix) === insStr.charCodeAt(prefix)
-                    ) {
-                        prefix += 1;
-                    }
-                    let suffix = 0;
-                    while (
-                        suffix < minLen - prefix &&
-                        deleted.charCodeAt(deleted.length - 1 - suffix) ===
-                            insStr.charCodeAt(insStr.length - 1 - suffix)
-                    ) {
-                        suffix += 1;
-                    }
-                    const diffStart = afterCursor + prefix;
-                    const diffEnd = afterCursor + insStr.length - suffix;
-                    const diffDeleted = deleted.slice(
-                        prefix,
-                        deleted.length - suffix,
-                    );
-                    if (diffEnd > diffStart) {
-                        pushInsertRange(diffStart, diffEnd);
-                    } else if (diffDeleted.length > 0) {
-                        pushDeleteRange(diffStart, diffDeleted);
-                    }
-                    beforeCursor += delLen;
-                    afterCursor += insStr.length;
-                    i += 1;
-                    continue;
-                }
-                if (typeof op.insert === 'string') {
-                    const startOffset = afterCursor;
-                    const endOffset = afterCursor + op.insert.length;
-                    afterCursor = endOffset;
-                    pushInsertRange(startOffset, endOffset);
-                } else if (typeof op.delete === 'number') {
-                    const deleted = beforeText.slice(
-                        beforeCursor,
-                        beforeCursor + op.delete,
-                    );
-                    beforeCursor += op.delete;
-                    pushDeleteRange(afterCursor, deleted);
-                }
-            }
-            this.callbacks.onTextMutated({
-                afterText,
-                authorKind,
-                authorPeerId,
-                beforeText,
-                createRelPos,
-                editedRanges,
-                filePath: entry.path,
-                resolveRelPos: (relBytes: Uint8Array) =>
-                    this.resolveRelativePosition(entry.path, relBytes),
-            });
+        observeTextMutations(text, entry, {
+            classify: (origin) =>
+                mutationAuthor(
+                    origin,
+                    LOCAL_RENDERER_ORIGIN,
+                    isRemotePeerOrigin,
+                ),
+            getListener: () =>
+                this.callbacks.onTextMutated &&
+                ((m) => this.callbacks.onTextMutated?.(m)),
+            initOrigin: INIT_ORIGIN,
+            resolveRelPos: (path, relBytes) =>
+                this.resolveRelativePosition(path, relBytes),
         });
 
         doc.on('update', (update: Uint8Array, origin: unknown) => {

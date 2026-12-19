@@ -1,11 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
-import * as Y from 'yjs';
+import { describe, expect, it } from 'vitest';
 import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
 import { HostClaimStore } from '../hostClaims';
 import { HostFacetTracker } from '../hostFacetTracker';
 import { HostPlaybackController } from '../hostPlayback';
-import type { SessionHostBridge } from '../sessionTypesInternal';
-import { WorkspaceDocStore } from '../workspaceDoc';
+import { runPlayback as runPlaybackPhases } from './playbackRun';
+import { createPeerDocs, makeBridge } from './sessionPeerDocs';
 
 const USER_REPRO_PATCH = [
     "keys: $enosc('c', $enosc.scale.fifthsMinor, {",
@@ -13,27 +12,6 @@ const USER_REPRO_PATCH = [
     '  fold:8',
     '}).reverb(2)',
 ].join('\n');
-
-function makeBridge(): SessionHostBridge {
-    return {
-        cacheRoot: '/tmp/test-cache',
-        getCodeStyle: () => ({
-            bracketSpacing: true,
-            printWidth: 80,
-            quote: "'",
-            tabWidth: 2,
-            trailingComma: true,
-            useTabs: false,
-        }),
-        getHostWorkspaceRoot: () => '/tmp/ws',
-        listWorkspaceTree: async () => [],
-        onClockConfig: vi.fn(),
-        onFileSaved: vi.fn(),
-        onPlaybackCommand: vi.fn(),
-        onStateChange: vi.fn(),
-        onYjsUpdate: vi.fn(),
-    };
-}
 
 /**
  * Harness connecting a Host `WorkspaceDocStore` + `HostClaimStore` +
@@ -49,26 +27,11 @@ function createHarness(initialSource: string, filePath = 'song.sl') {
     );
     const hostPeerId = 'peer-host';
 
-    const peers = new Map<
-        string,
-        { doc: Y.Doc; text: Y.Text; undo: Y.UndoManager }
-    >();
-
-    const docs = new WorkspaceDocStore({
-        onNetworkUpdate: (_path, update, excludePeerId) => {
-            for (const [peerId, peer] of peers) {
-                if (peerId === hostPeerId || peerId === excludePeerId) {
-                    continue;
-                }
-                Y.applyUpdate(peer.doc, update, 'remote');
-            }
-        },
-        onRendererUpdate: (_path, update) => {
-            const hostPeer = peers.get(hostPeerId);
-            if (hostPeer) {
-                Y.applyUpdate(hostPeer.doc, update, 'remote');
-            }
-        },
+    const peerDocs = createPeerDocs({
+        filePath,
+        guestPeerIds: ['peer-guest', 'peer-guest-2'],
+        hostPeerId,
+        initialSource,
         onTextMutated: (mutation) => {
             if (!playback.isPlaying()) {
                 return;
@@ -83,58 +46,10 @@ function createHarness(initialSource: string, filePath = 'song.sl') {
             tracker.handleMutation(mutation, authorPeerId, committed, claims);
         },
     });
-
-    docs.ensureDoc(filePath, initialSource);
-    const initialState = docs.encodeState(filePath)!;
-
-    const addPeer = (peerId: string) => {
-        const doc = new Y.Doc();
-        Y.applyUpdate(doc, initialState, 'hydrate');
-        const text = doc.getText('content');
-        const undo = new Y.UndoManager(text, {
-            captureTimeout: 0,
-            trackedOrigins: new Set(['local']),
-        });
-        doc.on('update', (update: Uint8Array, origin: unknown) => {
-            if (origin !== 'local' && origin !== undo) {
-                return;
-            }
-            if (peerId === hostPeerId) {
-                docs.applyLocalRendererUpdate(filePath, update);
-            } else {
-                docs.applyRemoteUpdate(filePath, update, false, peerId);
-            }
-        });
-        peers.set(peerId, { doc, text, undo });
-        return peers.get(peerId)!;
-    };
-
-    const host = addPeer(hostPeerId);
-    const guest = addPeer('peer-guest');
-    const guest2 = addPeer('peer-guest-2');
-
-    const editReplace = (
-        peerId: string,
-        search: string,
-        replacement: string,
-    ) => {
-        const peer = peers.get(peerId)!;
-        const current = peer.text.toJSON();
-        const idx = current.indexOf(search);
-        if (idx === -1) {
-            throw new Error(
-                `Could not find "${search}" in peer ${peerId} doc:\n${current}`,
-            );
-        }
-        peer.doc.transact(() => {
-            if (search.length > 0) {
-                peer.text.delete(idx, search.length);
-            }
-            if (replacement.length > 0) {
-                peer.text.insert(idx, replacement);
-            }
-        }, 'local');
-    };
+    const { docs, editReplace } = peerDocs;
+    const host = peerDocs.peer(hostPeerId);
+    const guest = peerDocs.peer('peer-guest');
+    const guest2 = peerDocs.peer('peer-guest-2');
 
     const runPlayback = (senderId: string, scope?: 'claimed') => {
         const source = docs.getContent(filePath)!;
@@ -146,7 +61,8 @@ function createHarness(initialSource: string, filePath = 'song.sl') {
             scope === undefined && playback.isPlaying()
                 ? claims.slotsClaimedByOthers(filePath, senderId)
                 : undefined;
-        const cmd = playback.run(
+        const cmd = runPlaybackPhases(
+            playback,
             filePath,
             source,
             'Immediate',
@@ -181,13 +97,7 @@ function createHarness(initialSource: string, filePath = 'song.sl') {
         return out;
     };
 
-    const dispose = () => {
-        for (const p of peers.values()) {
-            p.undo.destroy();
-            p.doc.destroy();
-        }
-        docs.dispose();
-    };
+    const { dispose } = peerDocs;
 
     return {
         broadcasts,
@@ -597,6 +507,7 @@ describe('HostFacetTracker', () => {
             h.tracker.onClaimOverridden(
                 h.filePath,
                 'track:keys',
+                h.hostPeerId,
                 h.docs.getContent(h.filePath),
                 h.playback.getCommittedSlotSources(h.filePath),
                 (rel) => h.docs.resolveRelativePosition(h.filePath, rel),
@@ -619,6 +530,7 @@ describe('HostFacetTracker', () => {
             h.tracker.onClaimOverridden(
                 h.filePath,
                 'track:bass::sine.0',
+                null,
                 h.docs.getContent(h.filePath),
                 h.playback.getCommittedSlotSources(h.filePath),
                 (rel) => h.docs.resolveRelativePosition(h.filePath, rel),

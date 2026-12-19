@@ -5,7 +5,7 @@ import type {
 } from '../../shared/sessionTypes';
 import { computeSemanticControlCommit } from '../../shared/controlCommit';
 import { isLiveAppliedControlIntent } from '../../shared/liveControlSlotSync';
-import { matchesOrUnder, remapPath } from './hostPlayback';
+import { matchesOrUnder, remapPath } from './sessionPathMaps';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import type { WorkspaceDocStore } from './workspaceDoc';
 

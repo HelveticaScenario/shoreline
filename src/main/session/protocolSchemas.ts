@@ -4,7 +4,6 @@ import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type { SlotStatusEntry } from '../../shared/dsl/slotTypes';
 import type {
     AssetManifestEntry,
-    PlaybackRunScope,
     SessionAssetSyncState,
     SessionClockState,
     SessionControlLock,
@@ -109,16 +108,6 @@ const SessionControlLocksSchema: z.ZodType<SessionControlLocks> = z.record(
     z.string(),
     z.record(z.string(), SessionControlLockSchema),
 );
-
-const PlaybackRunScopeSchema: z.ZodType<PlaybackRunScope> =
-    z.discriminatedUnion('mode', [
-        z.object({ mode: z.literal('all') }),
-        z.object({ mode: z.literal('claimed') }),
-        z.object({
-            mode: z.literal('slots'),
-            slotIds: z.array(SlotIdSchema).max(256),
-        }),
-    ]);
 
 const SlotStatusEntrySchema: z.ZodType<SlotStatusEntry> = z.object({
     blockers: z.array(z.string().max(512)).max(128).optional(),
@@ -354,7 +343,6 @@ export const RpcRenamePathParamSchema = z.object({
 
 export const RpcPlaybackRunParamSchema = z.object({
     bufferPath: z.string().min(1).max(1024),
-    scope: PlaybackRunScopeSchema.optional(),
     tempoMeta: z
         .object({
             denominator: z.number().int().min(1).max(64),

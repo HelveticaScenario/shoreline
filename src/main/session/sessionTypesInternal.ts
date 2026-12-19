@@ -1,7 +1,7 @@
 import type { ModuleSchema, SessionClockConfig } from '@modular/core';
 import type { CodeStyle } from '@shoreline/lang';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
-import type { SlotRegistry } from '../dsl/slotRegistry';
+import type { SlotMergePlan, SlotRegistry } from '../dsl/slotRegistry';
 import type {
     AssetManifestEntry,
     SessionControlApplyEvent,
@@ -18,6 +18,8 @@ export type PlaybackValidationResult =
     | {
           runtimeErrors: ReadonlyMap<string, string>;
           accessedAssets?: readonly string[];
+          /** The merge the validation ran; the Host commits it as validated. */
+          plan?: SlotMergePlan;
       };
 
 export interface SessionHostBridge {

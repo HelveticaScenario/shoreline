@@ -4,11 +4,11 @@ import type {
     ControlCommitResult,
     HostSessionOptions,
     JoinSessionOptions,
-    PlaybackRunScope,
     RemoteCursorState,
     SemanticControlIntent,
     SessionControlApplyEvent,
     SessionPlaybackCommand,
+    SessionPlaybackRunResult,
     SessionRole,
     SessionSnapshot,
     SlotClaimResult,
@@ -401,13 +401,9 @@ export class SessionManager {
         mode: 'auto' | 'explicit' = 'explicit',
         takeover = true,
     ): Promise<SlotClaimResult> {
-        return Promise.resolve().then(() => {
-            const active = this.requireActive();
-            if (active instanceof HostSession) {
-                return active.claimSlot(bufferPath, slotId, mode, takeover);
-            }
-            return active.claimSlot(bufferPath, slotId, mode, takeover);
-        });
+        return Promise.resolve().then(() =>
+            this.requireActive().claimSlot(bufferPath, slotId, mode, takeover),
+        );
     }
 
     releaseSlot(bufferPath: string, slotId: string): Promise<boolean> {
@@ -420,26 +416,14 @@ export class SessionManager {
         bufferPath: string,
         trigger: QueuedTrigger,
         tempoMeta?: { tempo: number; numerator: number; denominator: number },
-        scope?: PlaybackRunScope,
-    ): Promise<SessionPlaybackCommand> {
-        return Promise.resolve().then(() => {
-            const active = this.requireActive();
-            if (active instanceof HostSession) {
-                return active.requestPlaybackRun(
-                    bufferPath,
-                    trigger,
-                    tempoMeta,
-                    undefined,
-                    scope,
-                );
-            }
-            return active.requestPlaybackRun(
+    ): Promise<SessionPlaybackRunResult> {
+        return Promise.resolve().then(() =>
+            this.requireActive().requestPlaybackRun(
                 bufferPath,
                 trigger,
                 tempoMeta,
-                scope,
-            );
-        });
+            ),
+        );
     }
 
     requestPlaybackStop(): Promise<SessionPlaybackCommand> {

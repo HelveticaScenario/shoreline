@@ -2,12 +2,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
-import {
-    dialectForPath,
-    parseShoreline,
-    stringLiteral,
-    walkAst,
-} from '@shoreline/lang';
+import { parseShoreline, stringLiteral, walkAst } from '@shoreline/lang';
 import { assetKind } from '../../shared/assetFiles';
 import { BUILTIN_PREFIX } from '../../shared/builtinAssets';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
@@ -69,19 +64,11 @@ export function collectAssetFiles(
     }
 }
 
-/**
- * Extract string literal candidates from Shoreline source using `@shoreline/lang`.
- * Falls back to raw substring matching only if parsing fails catastrophically.
- */
-export function extractStringLiterals(
-    source: string,
-    filePath?: string,
-): string[] {
+/** String literal candidates in Shoreline source, or null when it fails to parse. */
+function extractStringLiterals(source: string): string[] | null {
     const literals: string[] = [];
     try {
-        const parsed = parseShoreline(source, {
-            dialect: dialectForPath(filePath),
-        });
+        const parsed = parseShoreline(source);
         walkAst(parsed.program, (node) => {
             const str = stringLiteral(node);
             if (str !== null && str.length > 0) {
@@ -96,7 +83,7 @@ export function extractStringLiterals(
             }
         });
     } catch {
-        // Fallback handled by caller when literals list is empty.
+        return null;
     }
     return literals;
 }
@@ -114,9 +101,8 @@ export interface PreloadAssetTarget {
  */
 export function extractPreloadAssetTargets(
     source: string,
-    filePath?: string,
 ): PreloadAssetTarget[] {
-    const literals = extractStringLiterals(source, filePath);
+    const literals = extractStringLiterals(source);
     const seen = new Set<string>();
     const out: PreloadAssetTarget[] = [];
     const add = (kind: PreloadAssetTarget['kind'], targetPath: string) => {
@@ -128,7 +114,7 @@ export function extractPreloadAssetTargets(
         out.push({ kind, path: targetPath });
     };
 
-    for (const raw of literals) {
+    for (const raw of literals ?? []) {
         if (raw.includes('\\')) {
             continue;
         }
@@ -157,72 +143,96 @@ export function extractPreloadAssetTargets(
     return out;
 }
 
+/** An asset path literal as a workspace-relative manifest key. */
+export function cleanAssetLiteral(raw: string): string {
+    return raw.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
+}
+
+/** Manifest entries by exact path and by lower-cased path. */
+export interface ManifestIndex {
+    readonly byPath: ReadonlyMap<string, AssetManifestEntry>;
+    readonly byLowerPath: ReadonlyMap<string, AssetManifestEntry>;
+}
+
+export function indexManifest(
+    manifest: readonly AssetManifestEntry[],
+): ManifestIndex {
+    const byPath = new Map<string, AssetManifestEntry>();
+    const byLowerPath = new Map<string, AssetManifestEntry>();
+    for (const entry of manifest) {
+        byPath.set(entry.path, entry);
+        byLowerPath.set(entry.path.toLowerCase(), entry);
+    }
+    return { byLowerPath, byPath };
+}
+
+/** The manifest entry an asset path literal names exactly (case-insensitively as a fallback). */
+export function lookupManifestEntry(
+    index: ManifestIndex,
+    raw: string,
+): AssetManifestEntry | undefined {
+    const cleaned = cleanAssetLiteral(raw);
+    return (
+        index.byPath.get(cleaned) ??
+        index.byLowerPath.get(cleaned.toLowerCase())
+    );
+}
+
+const FILE_EXTENSION_RE = /\.[a-z0-9]+$/i;
+
 /**
  * Find every manifest asset entry referenced by a string/template literal in
- * `source` (falling back to substring match if parsing fails).
+ * `source`. A file-name literal with no exact entry matches by path suffix
+ * only when a single entry ends with it. Source that fails to parse falls
+ * back to substring matching.
  */
 export function findReferencedManifestEntries(
     source: string,
-    manifestByPath: ReadonlyMap<string, AssetManifestEntry>,
-    manifestByLowerPath: ReadonlyMap<string, AssetManifestEntry>,
-    filePath?: string,
+    index: ManifestIndex,
 ): AssetManifestEntry[] {
-    if (manifestByPath.size === 0) {
+    if (index.byPath.size === 0) {
         return [];
     }
-    const literals = extractStringLiterals(source, filePath);
+    const literals = extractStringLiterals(source);
     const neededMap = new Map<string, AssetManifestEntry>();
-    if (literals.length > 0) {
-        for (const lit of literals) {
-            const cleaned = lit
-                .replace(/\\/g, '/')
-                .replace(/^\.\//, '')
-                .replace(/^\/+/, '');
-            const exact =
-                manifestByPath.get(cleaned) ??
-                manifestByLowerPath.get(cleaned.toLowerCase());
-            if (exact) {
-                neededMap.set(exact.path, exact);
-                continue;
-            }
-            const lowerLit = cleaned.toLowerCase();
-            for (const entry of manifestByPath.values()) {
-                const lowerEntry = entry.path.toLowerCase();
-                if (
-                    lowerLit.endsWith(`/${lowerEntry}`) ||
-                    lowerEntry.endsWith(`/${lowerLit}`)
-                ) {
-                    neededMap.set(entry.path, entry);
-                }
-            }
-        }
-    } else {
+    if (literals === null) {
         const lowerSource = source.toLowerCase();
-        for (const entry of manifestByPath.values()) {
+        for (const entry of index.byPath.values()) {
             if (lowerSource.includes(entry.path.toLowerCase())) {
                 neededMap.set(entry.path, entry);
             }
         }
+        return [...neededMap.values()];
+    }
+    for (const lit of literals) {
+        const exact = lookupManifestEntry(index, lit);
+        if (exact) {
+            neededMap.set(exact.path, exact);
+            continue;
+        }
+        const lowerLit = cleanAssetLiteral(lit).toLowerCase();
+        if (!FILE_EXTENSION_RE.test(lowerLit)) {
+            continue;
+        }
+        let suffixMatch: AssetManifestEntry | null = null;
+        let ambiguous = false;
+        for (const [lowerEntry, entry] of index.byLowerPath) {
+            if (
+                lowerLit.endsWith(`/${lowerEntry}`) ||
+                lowerEntry.endsWith(`/${lowerLit}`)
+            ) {
+                ambiguous = suffixMatch !== null;
+                suffixMatch = entry;
+                if (ambiguous) {
+                    break;
+                }
+            }
+        }
+        if (suffixMatch && !ambiguous) {
+            neededMap.set(suffixMatch.path, suffixMatch);
+        }
     }
     return [...neededMap.values()];
-}
-
-/** Convenience wrapper over an array manifest (e.g. on the Host). */
-export function findReferencedManifestEntriesFromList(
-    source: string,
-    manifest: readonly AssetManifestEntry[],
-    filePath?: string,
-): AssetManifestEntry[] {
-    if (manifest.length === 0) {
-        return [];
-    }
-    const byPath = new Map<string, AssetManifestEntry>();
-    const byLower = new Map<string, AssetManifestEntry>();
-    for (const entry of manifest) {
-        byPath.set(entry.path, entry);
-        byLower.set(entry.path.toLowerCase(), entry);
-    }
-    return findReferencedManifestEntries(source, byPath, byLower, filePath);
 }
 
 /** Asynchronously sweep orphaned `<cacheRoot>/sessions/*` directories left by prior crashes. */

@@ -37,7 +37,6 @@ import type {
     ControlCommitResult,
     HostSessionOptions,
     JoinSessionOptions,
-    PlaybackRunScope,
     RemoteCursorState,
     SemanticControlIntent,
     SessionControlApplyEvent,
@@ -45,10 +44,11 @@ import type {
     SessionPathDeletedEvent,
     SessionPathRenamedEvent,
     SessionPlaybackCommand,
+    SessionPlaybackRunResult,
     SessionSnapshot,
     SessionYjsUpdateEvent,
-    SlotClaimResult,
 } from '../shared/sessionTypes';
+import { sessionEditingApi, type SessionEditingAPI } from './sessionEditingApi';
 
 /**
  * Type-safe wrapper for IPC invoke calls
@@ -139,6 +139,9 @@ export interface ElectronAPI {
         isStopped: Promisify<IPCHandlers[typeof IPC_CHANNELS.SYNTH_IS_STOPPED]>;
         setModuleParam: Promisify<
             IPCHandlers[typeof IPC_CHANNELS.SYNTH_SET_MODULE_PARAM]
+        >;
+        setMixerMuteSolo: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.SYNTH_SET_MIXER_MUTE_SOLO]
         >;
         getTransportState: Promisify<
             IPCHandlers[typeof IPC_CHANNELS.SYNTH_GET_TRANSPORT_STATE]
@@ -337,7 +340,7 @@ export interface ElectronAPI {
         onMenuShow: (callback: () => void) => () => void;
     };
 
-    session: {
+    session: SessionEditingAPI & {
         host: (options: HostSessionOptions) => Promise<SessionSnapshot>;
         join: (options: JoinSessionOptions) => Promise<SessionSnapshot>;
         leave: () => Promise<void>;
@@ -350,14 +353,6 @@ export interface ElectronAPI {
             state: Uint8Array;
         }>;
         closeFile: (relativePath: string) => Promise<void>;
-        openSharedEditor: (relativePath: string) => Promise<void>;
-        createUntitled: (content: string) => Promise<{ path: string }>;
-        closeSharedEditor: (relativePath: string) => Promise<void>;
-        promoteUntitled: (
-            untitledPath: string,
-            filePath: string,
-            content: string,
-        ) => Promise<{ path: string; savedContent: string }>;
         getDocState: (relativePath: string) => Promise<Uint8Array | null>;
         applyYjsUpdate: (
             relativePath: string,
@@ -369,11 +364,6 @@ export interface ElectronAPI {
             intent: SemanticControlIntent,
         ) => Promise<ControlCommitResult>;
         sendLiveControl: (event: SessionControlApplyEvent) => Promise<void>;
-        setControlLock: (
-            bufferPath: string,
-            controlId: string,
-            locked: boolean,
-        ) => Promise<void>;
         playbackRun: (
             bufferPath: string,
             trigger: QueuedTrigger,
@@ -382,17 +372,8 @@ export interface ElectronAPI {
                 numerator: number;
                 denominator: number;
             },
-            scope?: PlaybackRunScope,
-        ) => Promise<SessionPlaybackCommand>;
+        ) => Promise<SessionPlaybackRunResult>;
         playbackStop: () => Promise<SessionPlaybackCommand>;
-        cancelAssetSync: () => Promise<boolean>;
-        claimSlot: (
-            bufferPath: string,
-            slotId: string,
-            mode?: 'auto' | 'explicit',
-            takeover?: boolean,
-        ) => Promise<SlotClaimResult>;
-        releaseSlot: (bufferPath: string, slotId: string) => Promise<boolean>;
         onState: (callback: (snapshot: SessionSnapshot) => void) => () => void;
         onYjsUpdate: (
             callback: (event: SessionYjsUpdateEvent) => void,
@@ -495,6 +476,9 @@ const electronAPI: ElectronAPI = {
 
         setModuleParam: (...args) =>
             invokeIPC('SYNTH_SET_MODULE_PARAM', ...args),
+
+        setMixerMuteSolo: (...args) =>
+            invokeIPC('SYNTH_SET_MIXER_MUTE_SOLO', ...args),
 
         startRecording: (...args) =>
             invokeIPC('SYNTH_START_RECORDING', ...args),
@@ -691,6 +675,7 @@ const electronAPI: ElectronAPI = {
     },
 
     session: {
+        ...sessionEditingApi(invokeIPC),
         host: (options) => invokeIPC('SESSION_HOST', options),
         join: (options) => invokeIPC('SESSION_JOIN', options),
         leave: () => invokeIPC('SESSION_LEAVE'),
@@ -702,19 +687,6 @@ const electronAPI: ElectronAPI = {
             invokeIPC('SESSION_OPEN_FILE', relativePath),
         closeFile: (relativePath) =>
             invokeIPC('SESSION_CLOSE_FILE', relativePath),
-        openSharedEditor: (relativePath) =>
-            invokeIPC('SESSION_OPEN_SHARED_EDITOR', relativePath),
-        createUntitled: (content) =>
-            invokeIPC('SESSION_CREATE_UNTITLED', content),
-        closeSharedEditor: (relativePath) =>
-            invokeIPC('SESSION_CLOSE_SHARED_EDITOR', relativePath),
-        promoteUntitled: (untitledPath, filePath, content) =>
-            invokeIPC(
-                'SESSION_PROMOTE_UNTITLED',
-                untitledPath,
-                filePath,
-                content,
-            ),
         getDocState: (relativePath) =>
             invokeIPC('SESSION_GET_DOC_STATE', relativePath),
         applyYjsUpdate: (relativePath, update) =>
@@ -724,27 +696,9 @@ const electronAPI: ElectronAPI = {
         commitControl: (intent) => invokeIPC('SESSION_COMMIT_CONTROL', intent),
         sendLiveControl: (event) =>
             invokeIPC('SESSION_SEND_LIVE_CONTROL', event),
-        setControlLock: (bufferPath, controlId, locked) =>
-            invokeIPC(
-                'SESSION_SET_CONTROL_LOCK',
-                bufferPath,
-                controlId,
-                locked,
-            ),
-        playbackRun: (bufferPath, trigger, tempoMeta, scope) =>
-            invokeIPC(
-                'SESSION_PLAYBACK_RUN',
-                bufferPath,
-                trigger,
-                tempoMeta,
-                scope,
-            ),
+        playbackRun: (bufferPath, trigger, tempoMeta) =>
+            invokeIPC('SESSION_PLAYBACK_RUN', bufferPath, trigger, tempoMeta),
         playbackStop: () => invokeIPC('SESSION_PLAYBACK_STOP'),
-        cancelAssetSync: () => invokeIPC('SESSION_CANCEL_ASSET_SYNC'),
-        claimSlot: (bufferPath, slotId, mode, takeover) =>
-            invokeIPC('SESSION_CLAIM_SLOT', bufferPath, slotId, mode, takeover),
-        releaseSlot: (bufferPath, slotId) =>
-            invokeIPC('SESSION_RELEASE_SLOT', bufferPath, slotId),
         onState: menuEventHandler<[SessionSnapshot]>(
             IPC_CHANNELS.SESSION_ON_STATE,
         ),

@@ -1,0 +1,183 @@
+import { describe, expect, test, vi } from 'vitest';
+import type { AssetBarrierResult } from '../hostAssetBarrier';
+import {
+    HostPlaybackRunner,
+    type HostPlaybackRunnerDeps,
+} from '../hostPlaybackRunner';
+
+const COMMAND = { kind: 'run', seq: 1 };
+const CANCELLED = { kind: 'cancelled' };
+
+/** Resolves once `release` is called, so a test can act mid-run. */
+function gate<T>() {
+    let release!: (value: T) => void;
+    const promise = new Promise<T>((resolve) => {
+        release = resolve;
+    });
+    return { promise, release };
+}
+
+/**
+ * A runner over stub collaborators, with one guest when `withGuest` is set so
+ * runs hold the prepare barrier. `validate` and `barrier` stand in for the
+ * candidate check and the guests' asset barrier.
+ */
+function makeRunner({
+    barrier = () => Promise.resolve({ ready: true }),
+    hostPrepare = () => Promise.resolve(),
+    validate = () => Promise.resolve(),
+    withGuest = false,
+}: {
+    barrier?: () => Promise<AssetBarrierResult>;
+    hostPrepare?: () => Promise<void>;
+    validate?: () => Promise<void>;
+    withGuest?: boolean;
+} = {}) {
+    let disposed = false;
+    const finalizeRun = vi.fn(() => COMMAND);
+    const deps = {
+        assetBarrier: {
+            cancel: vi.fn(() => true),
+            isActive: () => false,
+            prepare: barrier,
+        },
+        assetStore: { waitReady: () => Promise.resolve([]) },
+        bridge: {
+            discardPreparedSessionPatch: vi.fn(),
+            prepareSessionPatch: hostPrepare,
+        },
+        controlQueue: { clearBuffer: vi.fn(), drain: () => Promise.resolve() },
+        docs: { getContent: () => "kick: $saw('c2')\n" },
+        files: { refreshWorkspace: () => Promise.resolve() },
+        isDisposed: () => disposed,
+        peerRegistry: {
+            guests: new Map(withGuest ? [['guest', {}]] : []),
+        },
+        playback: {
+            finalizeRun,
+            getLastCommittedSlotIds: () => [],
+            isPlayingBuffer: () => false,
+            prepareRun: () => ({}),
+            resolveMerge: () => ({ effectiveSource: "kick: $saw('c2')\n" }),
+            validatePrepared: async () => {
+                await validate();
+                return { accessedAssets: [], runtimeErrors: undefined };
+            },
+        },
+        slotClaims: {
+            scopeRun: () => ({ excludedClaimIds: [], targetSlotIds: [] }),
+            settleCommittedRun: vi.fn(),
+        },
+    } as unknown as HostPlaybackRunnerDeps;
+    const runner = new HostPlaybackRunner(deps);
+    const run = () => runner.run('song.sl', 'NextBar', undefined, 'host');
+    return {
+        dispose: () => {
+            disposed = true;
+        },
+        finalizeRun,
+        run,
+        runner,
+    };
+}
+
+describe('a session run', () => {
+    test('settles to the command it committed', async () => {
+        const { run } = makeRunner();
+        await expect(run()).resolves.toBe(COMMAND);
+    });
+
+    test('superseded by a newer run settles as cancelled, and only the newer one commits', async () => {
+        const firstValidation = gate<void>();
+        let validations = 0;
+        const { finalizeRun, run } = makeRunner({
+            validate: () =>
+                ++validations === 1
+                    ? firstValidation.promise
+                    : Promise.resolve(),
+        });
+        const first = run();
+        await vi.waitFor(() => expect(validations).toBe(1));
+        const second = run();
+        firstValidation.release();
+        await expect(first).resolves.toEqual(CANCELLED);
+        await expect(second).resolves.toBe(COMMAND);
+        expect(finalizeRun).toHaveBeenCalledOnce();
+    });
+
+    test('stopped while guests prepare settles as cancelled', async () => {
+        const barrier = gate<AssetBarrierResult>();
+        const held = vi.fn(() => barrier.promise);
+        const { finalizeRun, run, runner } = makeRunner({
+            barrier: held,
+            withGuest: true,
+        });
+        const pending = run();
+        await vi.waitFor(() => expect(held).toHaveBeenCalled());
+        runner.cancelPending();
+        barrier.release({ ready: false });
+        await expect(pending).resolves.toEqual(CANCELLED);
+        expect(finalizeRun).not.toHaveBeenCalled();
+    });
+
+    test('whose asset barrier is cancelled without a failure settles as cancelled', async () => {
+        const { run } = makeRunner({
+            barrier: () => Promise.resolve({ ready: false }),
+            withGuest: true,
+        });
+        await expect(run()).resolves.toEqual(CANCELLED);
+    });
+
+    test('whose asset sync fails rejects with the failure', async () => {
+        const { run } = makeRunner({
+            barrier: () =>
+                Promise.resolve({
+                    error: 'Asset sync failed for Guest: disk full',
+                    ready: false,
+                }),
+            withGuest: true,
+        });
+        await expect(run()).rejects.toThrow(
+            'Asset sync failed for Guest: disk full',
+        );
+    });
+
+    test('whose host prepare fails rejects with the failure', async () => {
+        const { run } = makeRunner({
+            hostPrepare: () => Promise.reject(new Error('decode failed')),
+            withGuest: true,
+        });
+        await expect(run()).rejects.toThrow('decode failed');
+    });
+
+    test('whose prepare fails after a newer run superseded it settles as cancelled', async () => {
+        const hostPrepare = gate<void>();
+        let prepares = 0;
+        const { run } = makeRunner({
+            hostPrepare: () =>
+                ++prepares === 1
+                    ? hostPrepare.promise.then(() => {
+                          throw new Error('aborted');
+                      })
+                    : Promise.resolve(),
+            withGuest: true,
+        });
+        const first = run();
+        await vi.waitFor(() => expect(prepares).toBe(1));
+        const second = run();
+        hostPrepare.release();
+        await expect(first).resolves.toEqual(CANCELLED);
+        await expect(second).resolves.toBe(COMMAND);
+    });
+
+    test('outlived by its session settles as cancelled', async () => {
+        const validation = gate<void>();
+        const { dispose, run } = makeRunner({
+            validate: () => validation.promise,
+        });
+        const pending = run();
+        dispose();
+        validation.release();
+        await expect(pending).resolves.toEqual(CANCELLED);
+    });
+});

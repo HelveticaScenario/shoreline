@@ -5,12 +5,25 @@ import type {
     SessionPeerAssetProgress,
 } from '../../shared/sessionTypes';
 import type { ConnectedGuest } from './hostPeers';
+import {
+    createProgressThrottle,
+    PROGRESS_INTERVAL_MS,
+    type ProgressThrottle,
+} from './progressThrottle';
 
-const PROGRESS_BROADCAST_INTERVAL_MS = 100;
+/**
+ * How long a guest may go without reporting before the barrier stops waiting
+ * for it. A guest reports throughout a transfer but compiles silently, and its
+ * compile can wait 30 s for a language server and then retry once.
+ */
+export const PEER_STALL_MS = 75_000;
+const STALL_CHECK_INTERVAL_MS = 1_000;
 
 export interface AssetBarrierResult {
     ready: boolean;
     error?: string;
+    /** Names of guests dropped from the barrier for going silent. */
+    stalledPeers?: string[];
 }
 
 interface ActiveBarrier {
@@ -22,8 +35,10 @@ interface ActiveBarrier {
     peers: Map<string, SessionPeerAssetProgress>;
     guests: Map<string, ConnectedGuest>;
     resolve: (result: AssetBarrierResult) => void;
-    lastEmitMs: number;
-    throttleTimer: ReturnType<typeof setTimeout> | null;
+    emitThrottle: ProgressThrottle<void>;
+    lastHeardMs: Map<string, number>;
+    stalledPeers: string[];
+    stallTimer: ReturnType<typeof setInterval> | null;
 }
 
 /**
@@ -33,6 +48,10 @@ interface ActiveBarrier {
  * actually lacks a cached copy (avoiding any flicker when assets are cached
  * everywhere), resolving once all participating guests have cached & pre-warmed
  * the patch's assets (or disconnects/cancels cleanly without deadlocking).
+ * A guest silent for `PEER_STALL_MS` is dropped from the barrier and told to
+ * cancel, and the run goes ahead without it, so one unresponsive guest never
+ * holds Play/Update for the whole session; that guest compiles the patch when
+ * the run arrives, and the result names it.
  */
 export class HostAssetBarrier {
     private active: ActiveBarrier | null = null;
@@ -74,7 +93,10 @@ export class HostAssetBarrier {
         const syncId = randomUUID();
         const peers = new Map<string, SessionPeerAssetProgress>();
         const participatingGuests = new Map<string, ConnectedGuest>();
+        const lastHeardMs = new Map<string, number>();
+        const startMs = Date.now();
         for (const [peerId, guest] of guests) {
+            lastHeardMs.set(peerId, startMs);
             participatingGuests.set(peerId, guest);
             peers.set(peerId, {
                 bytesDone: 0,
@@ -88,17 +110,27 @@ export class HostAssetBarrier {
         return new Promise<AssetBarrierResult>((resolve) => {
             const barrier: ActiveBarrier = {
                 assetCount: assets.length,
+                emitThrottle: createProgressThrottle(() => {
+                    if (this.active === barrier) {
+                        this.broadcastState(this.buildSnapshot(barrier));
+                    }
+                }, PROGRESS_INTERVAL_MS),
                 bufferPath,
                 guests: participatingGuests,
-                lastEmitMs: 0,
+                lastHeardMs,
                 peers,
                 resolve,
                 revealed: false,
+                stallTimer: null,
+                stalledPeers: [],
                 syncId,
-                throttleTimer: null,
                 transferAssetCount: 0,
             };
             this.active = barrier;
+            barrier.stallTimer = setInterval(
+                () => this.dropStalledPeers(barrier),
+                STALL_CHECK_INTERVAL_MS,
+            );
 
             const assetList = [...assets];
             for (const guest of participatingGuests.values()) {
@@ -133,6 +165,7 @@ export class HostAssetBarrier {
         if (!peer) {
             return;
         }
+        barrier.lastHeardMs.set(peerId, Date.now());
         const total = Math.max(peer.bytesTotal, update.bytesTotal);
         peer.bytesTotal = total;
         peer.bytesDone =
@@ -157,20 +190,7 @@ export class HostAssetBarrier {
             barrier.revealed = true;
         }
 
-        if (this.allDone(barrier)) {
-            const failed = this.firstError(barrier);
-            if (failed) {
-                this.finishActive(
-                    {
-                        error: `Asset sync failed for ${failed.name}: ${failed.error}`,
-                        ready: false,
-                    },
-                    barrier.revealed,
-                    false,
-                );
-                return;
-            }
-            this.finishActive({ ready: true }, barrier.revealed, false);
+        if (this.finishIfAllDone(barrier)) {
             return;
         }
         if (barrier.revealed) {
@@ -180,27 +200,74 @@ export class HostAssetBarrier {
 
     handlePeerDisconnected(peerId: string): void {
         const barrier = this.active;
-        if (!barrier || !barrier.peers.delete(peerId)) {
+        if (!barrier || !this.removePeer(barrier, peerId)) {
             return;
         }
-        barrier.guests.delete(peerId);
-        if (this.allDone(barrier)) {
-            const failed = this.firstError(barrier);
-            this.finishActive(
-                failed
-                    ? {
-                          error: `Asset sync failed for ${failed.name}: ${failed.error}`,
-                          ready: false,
-                      }
-                    : { ready: true },
-                barrier.revealed,
-                false,
-            );
+        if (this.finishIfAllDone(barrier)) {
             return;
         }
         if (barrier.revealed) {
             this.scheduleEmit(barrier, true);
         }
+    }
+
+    private dropStalledPeers(barrier: ActiveBarrier): void {
+        if (this.active !== barrier) {
+            return;
+        }
+        const now = Date.now();
+        let dropped = false;
+        for (const [peerId, peer] of [...barrier.peers]) {
+            const heard = barrier.lastHeardMs.get(peerId) ?? now;
+            if (peer.done || now - heard < PEER_STALL_MS) {
+                continue;
+            }
+            barrier.guests.get(peerId)?.channels.sendControl({
+                syncId: barrier.syncId,
+                type: 'cancelPrepareAssets',
+            });
+            barrier.stalledPeers.push(peer.name);
+            this.removePeer(barrier, peerId);
+            dropped = true;
+        }
+        if (!dropped || this.finishIfAllDone(barrier)) {
+            return;
+        }
+        if (barrier.revealed) {
+            this.scheduleEmit(barrier, true);
+        }
+    }
+
+    private removePeer(barrier: ActiveBarrier, peerId: string): boolean {
+        if (!barrier.peers.delete(peerId)) {
+            return false;
+        }
+        barrier.guests.delete(peerId);
+        barrier.lastHeardMs.delete(peerId);
+        return true;
+    }
+
+    private finishIfAllDone(barrier: ActiveBarrier): boolean {
+        if (!this.allDone(barrier)) {
+            return false;
+        }
+        const failed = this.firstError(barrier);
+        const stalled =
+            barrier.stalledPeers.length > 0
+                ? { stalledPeers: [...barrier.stalledPeers] }
+                : {};
+        this.finishActive(
+            failed
+                ? {
+                      error: `Asset sync failed for ${failed.name}: ${failed.error}`,
+                      ready: false,
+                      ...stalled,
+                  }
+                : { ready: true, ...stalled },
+            barrier.revealed,
+            false,
+        );
+        return true;
     }
 
     cancel(): boolean {
@@ -241,10 +308,11 @@ export class HostAssetBarrier {
             return;
         }
         this.active = null;
-        if (barrier.throttleTimer) {
-            clearTimeout(barrier.throttleTimer);
-            barrier.throttleTimer = null;
+        if (barrier.stallTimer) {
+            clearInterval(barrier.stallTimer);
+            barrier.stallTimer = null;
         }
+        barrier.emitThrottle.cancel();
         if (notifyGuestsCancel) {
             for (const guest of barrier.guests.values()) {
                 guest.channels.sendControl({
@@ -260,34 +328,11 @@ export class HostAssetBarrier {
     }
 
     private scheduleEmit(barrier: ActiveBarrier, immediate: boolean): void {
-        const now = Date.now();
-        if (
-            immediate ||
-            now - barrier.lastEmitMs >= PROGRESS_BROADCAST_INTERVAL_MS
-        ) {
-            if (barrier.throttleTimer) {
-                clearTimeout(barrier.throttleTimer);
-                barrier.throttleTimer = null;
-            }
-            barrier.lastEmitMs = now;
-            this.broadcastState(this.buildSnapshot(barrier));
-            return;
+        if (immediate) {
+            barrier.emitThrottle.flush();
+        } else {
+            barrier.emitThrottle.push();
         }
-        if (barrier.throttleTimer) {
-            return;
-        }
-        const delay = Math.max(
-            10,
-            PROGRESS_BROADCAST_INTERVAL_MS - (now - barrier.lastEmitMs),
-        );
-        barrier.throttleTimer = setTimeout(() => {
-            barrier.throttleTimer = null;
-            if (this.active !== barrier) {
-                return;
-            }
-            barrier.lastEmitMs = Date.now();
-            this.broadcastState(this.buildSnapshot(barrier));
-        }, delay);
     }
 
     private buildSnapshot(barrier: ActiveBarrier): SessionAssetSyncState {

@@ -11,21 +11,24 @@ import {
     type StreamBlobToWriter,
 } from './assetBlobWriter';
 import {
+    addManifestEntries,
+    createInFlightBlob,
+    ensureEntriesWithProgress,
+    followInFlightBlob,
+    pinManifestEntries,
+    progressReportingWriter,
+    type InFlightBlob,
+} from './guestAssetProgress';
+import {
     MAX_ASSET_BYTES,
     MAX_BLOB_CACHE_BYTES,
     MAX_CONCURRENT_IO,
     cleanupStaleSessionMirrors,
     findReferencedManifestEntries,
+    lookupManifestEntry,
+    type ManifestIndex,
     mapConcurrent,
 } from './assetHelpers';
-
-const MAX_CONCURRENT_PREPARE_DOWNLOADS = 2;
-
-interface InFlightBlob {
-    promise: Promise<string>;
-    receivedBytes: number;
-    listeners: Set<(delta: number) => void>;
-}
 
 /**
  * Guest-side SHA-256 content-addressed blob cache and virtual workspace mirror.
@@ -85,15 +88,7 @@ export class GuestAssetCache {
     updateManifest(entries: readonly AssetManifestEntry[]): void {
         const next = new Map<string, AssetManifestEntry>();
         const nextLower = new Map<string, AssetManifestEntry>();
-        for (const entry of entries) {
-            try {
-                const clean = normalizeSessionRelPath(entry.path);
-                next.set(clean, { ...entry, path: clean });
-                nextLower.set(clean.toLowerCase(), { ...entry, path: clean });
-            } catch {
-                // Skip unsafe paths.
-            }
-        }
+        addManifestEntries(next, nextLower, entries);
         for (const [clean, pinned] of this.pinnedPrepareEntries) {
             if (!next.has(clean)) {
                 next.set(clean, pinned);
@@ -119,20 +114,6 @@ export class GuestAssetCache {
         this.manifestByLowerPath = nextLower;
     }
 
-    /** Ensure specific manifest entries are registered (e.g. from `prepareAssets`). */
-    mergeManifestEntries(entries: readonly AssetManifestEntry[]): void {
-        for (const entry of entries) {
-            try {
-                const clean = normalizeSessionRelPath(entry.path);
-                const normalized = { ...entry, path: clean };
-                this.manifestByPath.set(clean, normalized);
-                this.manifestByLowerPath.set(clean.toLowerCase(), normalized);
-            } catch {
-                // Skip unsafe paths.
-            }
-        }
-    }
-
     private mirrorPathsByRel(): Array<[string, string]> {
         const out: Array<[string, string]> = [];
         for (const mirrorPath of this.mirrorShaByPath.keys()) {
@@ -145,14 +126,7 @@ export class GuestAssetCache {
     }
 
     getEntry(relativePath: string): AssetManifestEntry | undefined {
-        const cleaned = relativePath
-            .replace(/\\/g, '/')
-            .replace(/^\.\//, '')
-            .replace(/^\/+/, '');
-        return (
-            this.manifestByPath.get(cleaned) ??
-            this.manifestByLowerPath.get(cleaned.toLowerCase())
-        );
+        return lookupManifestEntry(this.manifestIndex(), relativePath);
     }
 
     blobPath(sha256: string): string {
@@ -211,17 +185,9 @@ export class GuestAssetCache {
         const mirrorKey = `${mirrorPath}\0${targetSha}`;
         const existingMirror = this.inFlightMirrors.get(mirrorKey);
         if (existingMirror) {
-            if (onChunkBytes) {
-                const inflight = this.inFlightBlobs.get(targetSha);
-                if (inflight) {
-                    if (inflight.receivedBytes > 0) {
-                        onChunkBytes(inflight.receivedBytes);
-                    }
-                    inflight.listeners.add(onChunkBytes);
-                    void existingMirror.finally(() => {
-                        inflight.listeners.delete(onChunkBytes);
-                    });
-                }
+            const inflight = this.inFlightBlobs.get(targetSha);
+            if (onChunkBytes && inflight) {
+                followInFlightBlob(inflight, onChunkBytes, existingMirror);
             }
             return existingMirror;
         }
@@ -262,35 +228,11 @@ export class GuestAssetCache {
         let inflight = this.inFlightBlobs.get(targetSha);
         if (!inflight) {
             const maxBytes = Math.min(MAX_ASSET_BYTES, Math.max(entry.size, 0));
-            const listeners = new Set<(delta: number) => void>();
-            const record: InFlightBlob = {
-                listeners,
-                promise: Promise.resolve(''),
-                receivedBytes: 0,
-            };
+            const record = createInFlightBlob();
             record.promise = (async () => {
                 const writer = await this.createBlobWriter(targetSha, maxBytes);
-                const origWriteChunk = writer.writeChunk;
-                const wrappedWriter: AssetBlobWriter = {
-                    abort: () => writer.abort(),
-                    expectedSha256: writer.expectedSha256,
-                    finish: () => writer.finish(),
-                    maxBytes: writer.maxBytes,
-                    get receivedBytes() {
-                        return writer.receivedBytes;
-                    },
-                    writeChunk: async (offset, data) => {
-                        await origWriteChunk(offset, data);
-                        if (data.byteLength > 0) {
-                            record.receivedBytes += data.byteLength;
-                            for (const cb of record.listeners) {
-                                cb(data.byteLength);
-                            }
-                        }
-                    },
-                };
                 try {
-                    await streamBlob(wrappedWriter);
+                    await streamBlob(progressReportingWriter(writer, record));
                     const dest = await writer.finish();
                     void this.evictBlobsIfNeeded();
                     return dest;
@@ -305,15 +247,7 @@ export class GuestAssetCache {
             inflight = record;
         }
         if (onChunkBytes) {
-            if (inflight.receivedBytes > 0) {
-                onChunkBytes(inflight.receivedBytes);
-            }
-            inflight.listeners.add(onChunkBytes);
-            try {
-                return await inflight.promise;
-            } finally {
-                inflight.listeners.delete(onChunkBytes);
-            }
+            followInFlightBlob(inflight, onChunkBytes, inflight.promise);
         }
         return inflight.promise;
     }
@@ -370,16 +304,15 @@ export class GuestAssetCache {
     }
 
     /** Return manifest assets referenced by string/template literals in `source`. */
-    findReferencedEntries(
-        source: string,
-        filePath?: string,
-    ): AssetManifestEntry[] {
-        return findReferencedManifestEntries(
-            source,
-            this.manifestByPath,
-            this.manifestByLowerPath,
-            filePath,
-        );
+    findReferencedEntries(source: string): AssetManifestEntry[] {
+        return findReferencedManifestEntries(source, this.manifestIndex());
+    }
+
+    private manifestIndex(): ManifestIndex {
+        return {
+            byLowerPath: this.manifestByLowerPath,
+            byPath: this.manifestByPath,
+        };
     }
 
     /**
@@ -389,9 +322,8 @@ export class GuestAssetCache {
     async ensureAssetsReferencedInSource(
         source: string,
         streamBlob: StreamBlobToWriter,
-        filePath?: string,
     ): Promise<void> {
-        const needed = this.findReferencedEntries(source, filePath);
+        const needed = this.findReferencedEntries(source);
         if (needed.length === 0) {
             return;
         }
@@ -414,91 +346,27 @@ export class GuestAssetCache {
         onProgress?: (bytesDone: number, bytesTotal: number) => void,
         signal?: AbortSignal,
     ): Promise<{ bytesDone: number; bytesTotal: number; error?: string }> {
-        this.mergeManifestEntries(entries);
-        const pinnedKeys: string[] = [];
-        for (const entry of entries) {
-            try {
-                const clean = normalizeSessionRelPath(entry.path);
-                this.pinnedPrepareEntries.set(clean, {
-                    ...entry,
-                    path: clean,
-                });
-                pinnedKeys.push(clean);
-            } catch {
-                // Ignore unsafe paths.
-            }
-        }
-        const bytesTotal = entries.reduce(
-            (sum, entry) => sum + Math.max(0, entry.size),
-            0,
+        addManifestEntries(
+            this.manifestByPath,
+            this.manifestByLowerPath,
+            entries,
         );
-        let bytesDone = 0;
-        let firstError: string | undefined;
-
-        const report = () => {
-            onProgress?.(Math.min(bytesDone, bytesTotal), bytesTotal);
-        };
-        report();
-
+        const unpin = pinManifestEntries(this.pinnedPrepareEntries, entries);
         try {
-            await mapConcurrent(
+            return await ensureEntriesWithProgress(
                 entries,
-                MAX_CONCURRENT_PREPARE_DOWNLOADS,
-                async (entry) => {
-                    if (signal?.aborted) {
-                        return;
-                    }
-                    const targetSha = entry.sha256.toLowerCase();
-                    const entrySize = Math.max(0, entry.size);
-                    let credited = 0;
-                    const onDelta = (delta: number) => {
-                        const nextCredited = Math.min(
-                            entrySize,
-                            credited + delta,
-                        );
-                        bytesDone += nextCredited - credited;
-                        credited = nextCredited;
-                        report();
-                    };
-                    try {
-                        await this.ensureAsset(
-                            entry,
-                            (writer) => streamBlob(writer, () => {}, signal),
-                            onDelta,
-                        );
-                        if (credited < entrySize) {
-                            bytesDone += entrySize - credited;
-                            credited = entrySize;
-                            report();
-                        }
-                    } catch (err) {
-                        if (signal?.aborted) {
-                            return;
-                        }
-                        if (!firstError) {
-                            firstError =
-                                err instanceof Error
-                                    ? err.message
-                                    : String(err);
-                        }
-                        console.warn(
-                            `[session] failed to pre-sync asset "${entry.path}" (${targetSha}):`,
-                            err,
-                        );
-                    }
-                },
+                (entry, onDelta) =>
+                    this.ensureAsset(
+                        entry,
+                        (writer) => streamBlob(writer, () => {}, signal),
+                        onDelta,
+                    ),
+                onProgress,
+                signal,
             );
         } finally {
-            for (const key of pinnedKeys) {
-                this.pinnedPrepareEntries.delete(key);
-            }
+            unpin();
         }
-
-        return {
-            bytesDone: Math.min(bytesDone, bytesTotal),
-            bytesTotal,
-            ...(firstError ? { error: firstError } : {}),
-        };
     }
 
     /** Best-effort serialized LRU eviction (and stale `.tmp` sweep) when cached blobs exceed `maxBlobCacheBytes`. */

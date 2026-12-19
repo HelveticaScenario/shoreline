@@ -2,28 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
 import { HostClaimStore } from '../hostClaims';
 import { HostPlaybackController } from '../hostPlayback';
-import type { SessionHostBridge } from '../sessionTypesInternal';
-
-function makeBridge(): SessionHostBridge {
-    return {
-        cacheRoot: '/tmp/test-cache',
-        getCodeStyle: () => ({
-            bracketSpacing: true,
-            printWidth: 80,
-            quote: "'",
-            tabWidth: 4,
-            trailingComma: true,
-            useTabs: false,
-        }),
-        getHostWorkspaceRoot: () => '/tmp/ws',
-        listWorkspaceTree: async () => [],
-        onClockConfig: vi.fn(),
-        onFileSaved: vi.fn(),
-        onPlaybackCommand: vi.fn(),
-        onStateChange: vi.fn(),
-        onYjsUpdate: vi.fn(),
-    };
-}
+import { runPlayback, runPlaybackValidated } from './playbackRun';
+import { makeBridge } from './sessionPeerDocs';
 
 describe('HostClaimStore', () => {
     it('supports last-editor-wins auto-claim, explicit takeover, non-takeover guard, release, and disconnect cleanup', () => {
@@ -122,13 +102,14 @@ describe('HostClaimStore', () => {
         );
         const base =
             'kick: $tr808.kick($`x ~ x ~`, { tone: 0.5, decay: 0.4 }).track({ gain: 4 })';
-        playback.run('song.sl', base, 'Immediate', 'host');
+        runPlayback(playback, 'song.sl', base, 'Immediate', 'host');
 
         const bothEdited =
             '_kick: $tr808.kick($`x ~ x x`, { tone: 0.85, decay: 0.4 }).track({ gain: 4 })';
 
         // Peer A applies ONLY their pattern facet -> mute & tone stay at committed values!
-        const runA = playback.run(
+        const runA = runPlayback(
+            playback,
             'song.sl',
             bothEdited,
             'Immediate',
@@ -155,7 +136,8 @@ describe('HostClaimStore', () => {
         ]);
 
         // Peer B now applies mute & tone on top of Peer A's already-committed pattern!
-        const runB = playback.run(
+        const runB = runPlayback(
+            playback,
             'song.sl',
             bothEdited,
             'Immediate',
@@ -206,7 +188,13 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
             'bass: $saw("c2")',
             'lead: $sine("e4")',
         ].join('\n');
-        const cmd1 = playback.run('song.sl', v1, 'Immediate', 'peer-a');
+        const cmd1 = runPlayback(
+            playback,
+            'song.sl',
+            v1,
+            'Immediate',
+            'peer-a',
+        );
         expect(cmd1.kind).toBe('run');
         if (cmd1.kind !== 'run') return;
         // Full valid run preserves exact source text (comments & formatting intact)
@@ -214,7 +202,7 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
 
         // Peer A breaks `bass:` mid-edit while Peer B updates `lead:` to `"g4"`
         const v2 = ['bass: $saw(', 'lead: $sine("g4")'].join('\n');
-        const cmd2 = playback.run('song.sl', v2, 'NextBar', 'peer-b');
+        const cmd2 = runPlayback(playback, 'song.sl', v2, 'NextBar', 'peer-b');
         expect(cmd2.kind).toBe('run');
         if (cmd2.kind !== 'run') return;
         expect(cmd2.source).toContain('bass: $saw("c2")');
@@ -231,7 +219,7 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
             'bass: $saw(root)',
             'lead: $sine(root)',
         ].join('\n');
-        playback.run('song.sl', v1, 'Immediate', 'host');
+        runPlayback(playback, 'song.sl', v1, 'Immediate', 'host');
 
         // Peer B edits `lead:` and Peer A edits `bass:`, Peer B runs scoped to `track:lead` only
         const v2 = [
@@ -239,7 +227,8 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
             'bass: $saw("d2")',
             'lead: $sine("a4")',
         ].join('\n');
-        const scoped = playback.run(
+        const scoped = runPlayback(
+            playback,
             'song.sl',
             v2,
             'Immediate',
@@ -259,7 +248,13 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
             'bass: $saw(',
             'lead: $sine(root)',
         ].join('\n');
-        const blocked = playback.run('song.sl', v3, 'Immediate', 'host');
+        const blocked = runPlayback(
+            playback,
+            'song.sl',
+            v3,
+            'Immediate',
+            'host',
+        );
         expect(blocked.kind).toBe('run');
         if (blocked.kind !== 'run') return;
         expect(blocked.source).toContain('const root = "c2"');
@@ -272,12 +267,19 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
 
         // Cold run with only broken syntax throws cleanly instead of starting the clock
         expect(() =>
-            playback.run('broken.sl', 'bass: $saw(', 'Immediate', 'host'),
+            runPlayback(
+                playback,
+                'broken.sl',
+                'bass: $saw(',
+                'Immediate',
+                'host',
+            ),
         ).toThrow(/no valid slots/);
         expect(playback.getClock().playing).toBe(false);
 
         // Warm patch with bass + lead
-        playback.run(
+        runPlayback(
+            playback,
             'song.sl',
             'bass: $saw("c2")\nlead: $sine("e4")',
             'Immediate',
@@ -285,7 +287,8 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
         );
 
         // Peer B is mid-edit renaming `lead:` -> `pad:` while Peer A runs scoped to `track:bass`
-        const scoped = playback.run(
+        const scoped = runPlayback(
+            playback,
             'song.sl',
             'bass: $saw("g2")\npad: $sine("e4")',
             'Immediate',
@@ -300,7 +303,7 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
         expect(scoped.source).not.toContain('pad:');
     });
 
-    it('isolates runtime/validation errors via runValidated without committing broken slots or releasing claims, and clears prior buffer registry on switch', async () => {
+    it('isolates runtime/validation errors without committing broken slots or releasing claims, and clears prior buffer registry on switch', async () => {
         const bridge = makeBridge();
         bridge.validatePlaybackCandidate = async (_path, source) => {
             const errs = new Map<string, string>();
@@ -310,7 +313,8 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
             return errs;
         };
         const playback = new HostPlaybackController(bridge, vi.fn());
-        await playback.runValidated(
+        await runPlaybackValidated(
+            playback,
             'song.sl',
             'bass: $saw("c2")\nlead: $sine("e4")',
             'Immediate',
@@ -318,7 +322,8 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
         );
         expect(playback.isPlayingBuffer('song.sl')).toBe(true);
 
-        const partial = await playback.runValidated(
+        const partial = await runPlaybackValidated(
+            playback,
             'song.sl',
             'bass: $saw(typo)\nlead: $sine("g4")',
             'Immediate',
@@ -335,7 +340,8 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
         expect(playback.getLastCommittedSlotIds()).toContain('track:lead');
 
         // Switching to a different buffer clears `song.sl`'s committed registry
-        await playback.runValidated(
+        await runPlaybackValidated(
+            playback,
             'other.sl',
             'pad: $tri("c3")',
             'Immediate',
@@ -344,6 +350,36 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
         expect(playback.isPlayingBuffer('other.sl')).toBe(true);
         expect(playback.isPlayingBuffer('song.sl')).toBe(false);
         expect(playback.getCommittedSlotSources('song.sl')).toBeNull();
+    });
+
+    it('keeps the playing buffer baseline until a run on another buffer commits', () => {
+        const playback = new HostPlaybackController(makeBridge(), vi.fn());
+        runPlayback(
+            playback,
+            'song.sl',
+            'bass: $saw("c2")',
+            'Immediate',
+            'host',
+        );
+
+        const prepared = playback.prepareRun('other.sl', 'pad: $tri("c3")');
+        expect(
+            playback.getCommittedSlotSources('song.sl')?.has('track:bass'),
+        ).toBe(true);
+        expect(playback.getCommittedSlotSources('other.sl')).toBeNull();
+
+        playback.finalizeRun(
+            'other.sl',
+            'Immediate',
+            'host',
+            undefined,
+            undefined,
+            prepared,
+        );
+        expect(playback.getCommittedSlotSources('song.sl')).toBeNull();
+        expect(
+            playback.getCommittedSlotSources('other.sl')?.has('track:pad'),
+        ).toBe(true);
     });
 
     it('clears auto claims on stop while keeping explicit claims intact', () => {

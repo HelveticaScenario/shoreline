@@ -768,4 +768,41 @@ describe('computeSemanticControlCommit', () => {
         expect(kfSync?.slotId).toBe('const:env');
         expect(kfSync?.nextSourceText).toContain('[2.5, 0.5]');
     });
+
+    it('syncs an EQ edit into the slot whose call the peer edited, never another slot with an EQ', () => {
+        const a =
+            "a: $saw('c').eq({ sections: [{ type: 'bell', freq: 500, gain: 0, q: 1 }] })";
+        const b =
+            "b: $saw('e').eq({ sections: [{ type: 'bell', freq: 700, gain: 0, q: 1 }] })";
+        const committed = new Map<string, string>([
+            ['track:a', a],
+            ['track:b', b],
+        ]);
+        const live = `${a}\n${b}`;
+        const intent = {
+            anchorOffset: live.lastIndexOf('eq('),
+            bufferPath: 'main.sl',
+            kind: 'eq' as const,
+            ops: [
+                {
+                    field: 'freq' as const,
+                    index: 0,
+                    kind: 'set' as const,
+                    value: { text: '1200' },
+                },
+            ],
+            target: { count: 1, list: null, listCount: 0 },
+        };
+
+        const synced = applyLiveControlIntentToSlotSources(committed, intent, {
+            liveAnchor: { offset: intent.anchorOffset, source: live },
+        });
+        expect(synced?.slotId).toBe('track:b');
+        expect(synced?.nextSourceText).toContain('freq: 1200');
+
+        // Without the live anchor several calls accept the ops, so none is chosen.
+        expect(
+            applyLiveControlIntentToSlotSources(committed, intent),
+        ).toBeNull();
+    });
 });

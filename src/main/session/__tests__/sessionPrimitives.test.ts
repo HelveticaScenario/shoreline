@@ -9,6 +9,8 @@ import type { StreamBlobToWriter } from '../assetBlobWriter';
 import {
     cleanupStaleSessionMirrors,
     extractPreloadAssetTargets,
+    findReferencedManifestEntries,
+    indexManifest,
 } from '../assetHelpers';
 import {
     barAtHostMs,
@@ -389,6 +391,38 @@ describe('protomux protocol & zod schemas', () => {
     });
 });
 
+describe('findReferencedManifestEntries', () => {
+    const entry = (p: string) => ({
+        kind: 'wav' as const,
+        path: p,
+        sha256: 'a'.repeat(64),
+        size: 1,
+    });
+
+    it('matches a bare file name by suffix only when one entry ends with it', () => {
+        const index = indexManifest([
+            entry('drums/kick.wav'),
+            entry('old/kick.wav'),
+            entry('pads/air.wav'),
+        ]);
+        const found = findReferencedManifestEntries(
+            "a: $sampler('kick.wav')\nb: $sampler('air.wav')\nc: $cycle('kick snare')",
+            index,
+        );
+        expect(found.map((e) => e.path)).toEqual(['pads/air.wav']);
+    });
+
+    it('finds nothing in a patch with no literals, ignoring paths in comments', () => {
+        const index = indexManifest([entry('drums/kick.wav')]);
+        expect(
+            findReferencedManifestEntries(
+                '// drums/kick.wav\na: $sine(440)',
+                index,
+            ),
+        ).toEqual([]);
+    });
+});
+
 describe('clockSync', () => {
     it('filters high-RTT outliers, rejects backward wall steps and drift, and ignores congestion stalls', () => {
         const filter = new ClockSyncFilter();
@@ -703,12 +737,12 @@ describe('HostAssetStore & GuestAssetCache', () => {
     });
 
     it('extracts and fetches assets across top-level declarations and tracks', async () => {
-        const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'sl-sl2-asset-'));
+        const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'sl-asset-'));
         cleanups.push(tmp);
         const ws = path.join(tmp, 'host-ws');
         const cache = path.join(tmp, 'guest-cache');
         await fsp.mkdir(path.join(ws, 'wavs'), { recursive: true });
-        const wavBytes = Buffer.from('sl2-kick-wav-bytes');
+        const wavBytes = Buffer.from('kick-wav-bytes');
         await fsp.writeFile(path.join(ws, 'wavs/kick.wav'), wavBytes);
 
         const hostStore = new HostAssetStore(ws);
@@ -727,7 +761,7 @@ describe('HostAssetStore & GuestAssetCache', () => {
                 type: 'directory',
             },
         ]);
-        const guestCache = new GuestAssetCache(cache, 'sess-sl2');
+        const guestCache = new GuestAssetCache(cache, 'sess-assets');
         guestCache.updateManifest(manifest);
 
         let fetches = 0;
@@ -740,15 +774,14 @@ describe('HostAssetStore & GuestAssetCache', () => {
             }
         };
 
-        const sl2Source = [
+        const patchSource = [
             "lead: $saw('c2')",
             "const s = $sampler('wavs/kick.wav')",
             'kick: s.track({ gain: 4 })',
         ].join('\n');
         await guestCache.ensureAssetsReferencedInSource(
-            sl2Source,
+            patchSource,
             streamBlob,
-            'song.sl',
         );
         expect(fetches).toBe(1);
         const mirrored = path.join(
@@ -768,7 +801,7 @@ describe('HostAssetStore & GuestAssetCache', () => {
             "const bad = '/../escape.wav'",
             "const note = 'c4'",
         ].join('\n');
-        expect(extractPreloadAssetTargets(src, 'song.sl')).toEqual([
+        expect(extractPreloadAssetTargets(src)).toEqual([
             { kind: 'wav', path: '/wavs/long.wav' },
             { kind: 'wav', path: 'builtin/breaks/amen.wav' },
             { kind: 'drawing', path: '/drawings/logo.svg' },

@@ -6,11 +6,9 @@ import type {
     SlotClaimRecord,
     SlotClaimResult,
 } from '../../shared/sessionTypes';
-import { matchesOrUnder, remapPath } from './hostPlayback';
+import { deleteMapKeysUnder, remapMapKeys } from './sessionPathMaps';
 
 const MAX_CLAIMS_PER_BUFFER = 2048;
-
-export { isValidClaimSlotId };
 
 /**
  * Authoritative Host store for per-buffer slot & semantic-facet ownership claims.
@@ -257,33 +255,11 @@ export class HostClaimStore {
     }
 
     remapPath(oldNorm: string, newNorm: string): boolean {
-        let changed = false;
-        const next = new Map<string, Map<string, SlotClaimRecord>>();
-        for (const [path, bySlot] of this.claims) {
-            const remapped = remapPath(path, oldNorm, newNorm);
-            if (remapped !== path) {
-                changed = true;
-            }
-            next.set(remapped, bySlot);
-        }
-        if (changed) {
-            this.claims.clear();
-            for (const [path, bySlot] of next) {
-                this.claims.set(path, bySlot);
-            }
-        }
-        return changed;
+        return remapMapKeys(this.claims, oldNorm, newNorm);
     }
 
     deletePath(normalized: string): boolean {
-        let changed = false;
-        for (const path of [...this.claims.keys()]) {
-            if (matchesOrUnder(path, normalized)) {
-                this.claims.delete(path);
-                changed = true;
-            }
-        }
-        return changed;
+        return deleteMapKeysUnder(this.claims, normalized);
     }
 
     claimedSlotsForPeer(normalizedPath: string, peerId: string): string[] {
@@ -298,6 +274,13 @@ export class HostClaimStore {
             }
         }
         return ids;
+    }
+
+    /** Live view of one buffer's claims, keyed by claim id. */
+    getBufferClaims(
+        normalizedPath: string,
+    ): ReadonlyMap<string, SlotClaimRecord> | undefined {
+        return this.claims.get(normalizedPath);
     }
 
     getSnapshot(): SessionSlotClaims {

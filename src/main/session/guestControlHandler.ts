@@ -13,7 +13,7 @@ import type { GuestAssetCache } from './guestAssetCache';
 import type { GuestClockSync } from './guestClockSync';
 import type { GuestTransport } from './guestTransport';
 import { normalizeRelativePath } from './hostWorkspaceFs';
-import { SessionControlApplySchema } from './protocolControlSchemas';
+import { sanitizeControlApplyEvent } from './protocolControlSchemas';
 import type { ControlMessage } from './protocolSchemas';
 import type { SessionHostBridge } from './sessionTypesInternal';
 import type { WorkspaceDocStore } from './workspaceDoc';
@@ -189,17 +189,11 @@ export function handleGuestHostMessage(
             ctx.bridge.onPlaybackCommand(msg.command);
             break;
         case 'controlApply':
-            try {
-                const bufferPath = normalizeRelativePath(msg.event.bufferPath);
-                const parsed = SessionControlApplySchema.safeParse({
-                    ...msg.event,
-                    bufferPath,
-                });
-                if (parsed.success) {
-                    ctx.bridge.onControlApply?.(parsed.data);
+            {
+                const sanitized = sanitizeControlApplyEvent(msg.event);
+                if (sanitized) {
+                    ctx.bridge.onControlApply?.(sanitized);
                 }
-            } catch {
-                // Ignore invalid path from peer.
             }
             break;
         case 'cursor':

@@ -41,6 +41,22 @@ async function waitFor(
     }
 }
 
+/**
+ * Counts the state emits from `from` on that change anything besides
+ * `clockOffsetMs`, which a clock-sync pong may refresh at any moment.
+ */
+function countNonClockStates(states: SessionSnapshot[], from: number): number {
+    let count = 0;
+    for (let i = Math.max(from, 1); i < states.length; i++) {
+        const { clockOffsetMs: _prev, ...prev } = states[i - 1];
+        const { clockOffsetMs: _next, ...next } = states[i];
+        if (JSON.stringify(prev) !== JSON.stringify(next) || _prev === _next) {
+            count++;
+        }
+    }
+    return count;
+}
+
 describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
     const cleanups: Array<() => Promise<void>> = [];
 
@@ -489,7 +505,9 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
                 (c) => c.cursor?.lineNumber === 3 && c.cursor.column === 9,
             ),
         );
-        expect(guestBEvents.states.length).toBe(statesAfterFirst);
+        expect(countNonClockStates(guestBEvents.states, statesAfterFirst)).toBe(
+            0,
+        );
         expect(statesAfterFirst).toBeGreaterThanOrEqual(statesBefore);
 
         // 10. Guest writeFileContent (Save Untitled) creates the file on Host and hydrates Guest's doc.
@@ -812,10 +830,8 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         prewarmGate = new Promise<void>((resolve) => {
             releasePrewarm = resolve;
         });
-        const cancelRun = host.requestPlaybackRun('main.sl', 'NextBar').then(
-            () => null,
-            (err: unknown) => err,
-        );
+        // The Guest's own run reaches it over RPC as a typed outcome.
+        const cancelRun = guest.requestPlaybackRun('main.sl', 'NextBar');
         await waitFor(() => prewarmedPaths.includes('wavs/bigC.wav'));
         await waitFor(() => host.getSnapshot().assetSync !== null);
 
@@ -824,11 +840,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         expect(cancelled).toBe(true);
         releasePrewarm!();
         prewarmGate = null;
-        const cancelErr = await cancelRun;
-        expect(cancelErr).toBeInstanceOf(Error);
-        expect((cancelErr as Error).message).toMatch(
-            /Playback start cancelled/i,
-        );
+        expect(await cancelRun).toEqual({ kind: 'cancelled' });
         expect(hostPlaybacks).toHaveLength(4);
         expect(guestPlaybacks).toHaveLength(4);
         expect(host.getSnapshot().assetSync).toBeNull();
@@ -1025,21 +1037,52 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
             releaseGuestPrepare = resolve;
         });
         const discardsBefore = { guest: guestDiscards, host: hostDiscards };
-        const abortedRun = host.requestPlaybackRun('song.sl', 'NextBar').then(
-            () => null,
-            (err: unknown) => err,
-        );
+        const abortedRun = host.requestPlaybackRun('song.sl', 'NextBar');
         await waitFor(() => events.some((e) => e.includes("$saw('d2')")));
         expect(await host.cancelAssetSync()).toBe(true);
         releaseGuestPrepare!();
         guestPrepareGate = null;
-        expect(await abortedRun).toBeInstanceOf(Error);
+        expect(await abortedRun).toEqual({ kind: 'cancelled' });
         await waitFor(
             () =>
                 hostDiscards > discardsBefore.host &&
                 guestDiscards > discardsBefore.guest,
         );
         expect(hostPlaybacks).toHaveLength(3);
+
+        // 5. A run superseded mid-prepare leaves the newer run's staged patch
+        //    and barrier alone, and the newer run commits.
+        await host.writeFileContent(
+            'song.sl',
+            "$setTempo(140)\nbass: $saw('e2')\n",
+        );
+        guestPrepareGate = new Promise<void>((resolve) => {
+            releaseGuestPrepare = resolve;
+        });
+        const hostDiscardsBefore = hostDiscards;
+        const supersededRun = host.requestPlaybackRun('song.sl', 'NextBar');
+        await waitFor(() => events.some((e) => e.includes("$saw('e2')")));
+        await host.writeFileContent(
+            'song.sl',
+            "$setTempo(140)\nbass: $saw('f2')\n",
+        );
+        const newerRun = host.requestPlaybackRun('song.sl', 'NextBar');
+        expect(await supersededRun).toEqual({ kind: 'cancelled' });
+        expect(hostDiscards).toBe(hostDiscardsBefore);
+        await waitFor(() =>
+            events.some((e) =>
+                e.startsWith(
+                    "guest:prepare:start:$setTempo(140)\nbass: $saw('f2')",
+                ),
+            ),
+        );
+        releaseGuestPrepare!();
+        guestPrepareGate = null;
+        const newerCmd = await newerRun;
+        expect(newerCmd.kind === 'run' && newerCmd.source).toContain(
+            "$saw('f2')",
+        );
+        expect(hostDiscards).toBe(hostDiscardsBefore);
     }, 30_000);
 
     it('streams live slider updates, enforces symmetric control locks, and resets transport on patch switch', async () => {

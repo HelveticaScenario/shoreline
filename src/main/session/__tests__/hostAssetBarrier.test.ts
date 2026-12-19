@@ -1,9 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
     AssetManifestEntry,
     SessionAssetSyncState,
 } from '../../../shared/sessionTypes';
-import { HostAssetBarrier } from '../hostAssetBarrier';
+import { HostAssetBarrier, PEER_STALL_MS } from '../hostAssetBarrier';
 import type { ConnectedGuest } from '../hostPeers';
 import type { ControlMessage } from '../protocolSchemas';
 
@@ -203,6 +203,55 @@ describe('HostAssetBarrier', () => {
         expect(await wait3).toEqual({
             error: 'Asset sync failed for Kai: Timed out downloading asset',
             ready: false,
+        });
+    });
+
+    describe('stalled guests', () => {
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        it('starts without a guest that stays silent, cancels its prepare and names it', async () => {
+            vi.useFakeTimers();
+            const barrier = new HostAssetBarrier(() => {});
+            const a = makeGuest('peer-a', 'Alex');
+            const b = makeGuest('peer-b', 'Sam');
+            const guests = new Map<string, ConnectedGuest>([
+                ['peer-a', a.guest],
+                ['peer-b', b.guest],
+            ]);
+            const wait = barrier.prepare('song.sl', ASSETS, guests);
+            const prepMsg = a.sent[0];
+            if (prepMsg.type !== 'prepareAssets') {
+                throw new Error('expected prepareAssets');
+            }
+
+            // A guest that keeps reporting is never dropped, however long it takes.
+            for (let t = 0; t < PEER_STALL_MS * 2; t += 10_000) {
+                barrier.handlePeerProgress('peer-a', {
+                    bytesDone: t,
+                    bytesTotal: PEER_STALL_MS * 2,
+                    done: false,
+                    needsTransfer: true,
+                    syncId: prepMsg.syncId,
+                });
+                vi.advanceTimersByTime(10_000);
+            }
+            expect(barrier.isActive()).toBe(true);
+            expect(b.sent.some((m) => m.type === 'cancelPrepareAssets')).toBe(
+                true,
+            );
+            expect(a.sent.some((m) => m.type === 'cancelPrepareAssets')).toBe(
+                false,
+            );
+
+            barrier.handlePeerProgress('peer-a', {
+                bytesDone: 0,
+                bytesTotal: 0,
+                done: true,
+                syncId: prepMsg.syncId,
+            });
+            expect(await wait).toEqual({ ready: true, stalledPeers: ['Sam'] });
         });
     });
 });

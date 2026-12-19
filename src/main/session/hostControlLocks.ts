@@ -3,7 +3,7 @@ import type {
     SessionControlLock,
     SessionControlLocks,
 } from '../../shared/sessionTypes';
-import { matchesOrUnder, remapPath } from './hostPlayback';
+import { deleteMapKeysUnder, remapMapKeys } from './sessionPathMaps';
 
 /**
  * Safety TTL for an active control lock when no refresh/live update arrives.
@@ -16,6 +16,8 @@ export const CONTROL_LOCK_TTL_MS = 12_000;
  * Authoritative Host store for ephemeral active control locks (sliders, mixer
  * faders/knobs). Treated symmetrically for Host and Guests: whichever peer
  * acquires a lock first owns it until release, disconnect, or TTL expiry.
+ * Only `pruneExpired` removes an expired lock, so its caller can broadcast
+ * every removal; until then reads treat the lock as gone.
  */
 export class HostControlLockStore {
     private readonly byBuffer = new Map<
@@ -23,8 +25,11 @@ export class HostControlLockStore {
         Map<string, SessionControlLock>
     >();
 
-    getSnapshot(now = Date.now()): SessionControlLocks {
-        this.pruneExpired(now);
+    hasLocks(): boolean {
+        return this.byBuffer.size > 0;
+    }
+
+    getSnapshot(): SessionControlLocks {
         const out: SessionControlLocks = {};
         for (const [bufferPath, locks] of this.byBuffer) {
             if (locks.size === 0) {
@@ -124,16 +129,8 @@ export class HostControlLockStore {
         peerId: string,
         now = Date.now(),
     ): boolean {
-        const buf = this.byBuffer.get(bufferPath);
-        const existing = buf?.get(controlId);
-        if (!existing) {
-            return false;
-        }
-        if (now - existing.since > CONTROL_LOCK_TTL_MS) {
-            buf!.delete(controlId);
-            if (buf!.size === 0) {
-                this.byBuffer.delete(bufferPath);
-            }
+        const existing = this.byBuffer.get(bufferPath)?.get(controlId);
+        if (!existing || now - existing.since > CONTROL_LOCK_TTL_MS) {
             return false;
         }
         return existing.peerId !== peerId;
@@ -157,39 +154,17 @@ export class HostControlLockStore {
     }
 
     deletePath(normalized: string): boolean {
-        let changed = false;
-        for (const path of [...this.byBuffer.keys()]) {
-            if (matchesOrUnder(path, normalized)) {
-                this.byBuffer.delete(path);
-                changed = true;
-            }
-        }
-        return changed;
+        return deleteMapKeysUnder(this.byBuffer, normalized);
     }
 
     remapPath(oldNorm: string, newNorm: string): boolean {
-        let changed = false;
-        const next = new Map<string, Map<string, SessionControlLock>>();
-        for (const [path, buf] of this.byBuffer) {
-            const mapped = remapPath(path, oldNorm, newNorm);
-            if (mapped !== path) {
-                changed = true;
-                const remappedBuf = new Map<string, SessionControlLock>();
-                for (const [cid, lock] of buf) {
-                    remappedBuf.set(cid, { ...lock, bufferPath: mapped });
-                }
-                next.set(mapped, remappedBuf);
-            } else {
-                next.set(path, buf);
+        return remapMapKeys(this.byBuffer, oldNorm, newNorm, (buf, mapped) => {
+            const remapped = new Map<string, SessionControlLock>();
+            for (const [cid, lock] of buf) {
+                remapped.set(cid, { ...lock, bufferPath: mapped });
             }
-        }
-        if (changed) {
-            this.byBuffer.clear();
-            for (const [k, v] of next) {
-                this.byBuffer.set(k, v);
-            }
-        }
-        return changed;
+            return remapped;
+        });
     }
 
     clear(): void {
