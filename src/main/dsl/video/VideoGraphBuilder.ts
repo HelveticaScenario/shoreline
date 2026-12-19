@@ -94,7 +94,7 @@ export class VideoGraphBuilder implements VideoCore {
     /**
      * What each tap carries, published once `build` knows which taps are
      * live: an audio signal, or one side of a lane, whose `$left` or
-     * `$right` module is made only then, under the `.sl2` binding captured when
+     * `$right` module is made only then, under the top-level binding captured when
      * the tap was added.
      */
     private tapSignals: {

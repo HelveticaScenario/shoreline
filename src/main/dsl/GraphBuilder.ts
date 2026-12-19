@@ -1,17 +1,14 @@
 import type {
     BoundsKind,
-    MixerStripSpec,
     ModuleSchema,
     OutputSchema,
     ModuleSpec,
     PatchGraph,
-    PatchMixerSpec,
     Scope,
     ScopeLane,
     ScopeMode,
     ScopeSplit,
 } from '@modular/core';
-import type { PatchDialect } from '@shoreline/lang';
 import {
     type ControlRange,
     GATE_RANGE,
@@ -71,20 +68,13 @@ import {
     type OutputSet,
     outputSetOf,
 } from './outputResolution';
-import { isPatternPayload, patternSignal } from './patterns';
-
-/**
- * Materialize any pattern handles inside `value` (including arrays) under the
- * active binding so later `toPatch()` wiring reuses the binding's `$cycle`.
- */
-function materializePatterns<T>(value: T): T {
-    if (Array.isArray(value)) {
-        return value.map((item) => materializePatterns(item)) as unknown as T;
-    }
-    return patternSignal(value) as T;
-}
+import {
+    isPatternPayload,
+    materializePatterns,
+    patternSignal,
+} from './patterns';
+import { MixerSpecBuilder } from './mixerSpec';
 import { isPlainObject } from './plainObject';
-import { trackGates } from '../../shared/dsl/trackGates';
 import {
     type PatchLocation,
     type TrackLabel,
@@ -1126,12 +1116,10 @@ export class GraphBuilder implements ChainHost {
     ) => Collection | CollectionWithRange = (e) => e;
     private endOfChainBinding: string | null = null;
     private processingEndOfChain: boolean = false;
-    readonly dialect: PatchDialect;
     private activeBinding: string | null = null;
     private internalIdDepth = 0;
 
-    constructor(schemas: ModuleSchema[], dialect: PatchDialect = 'sl') {
-        this.dialect = dialect;
+    constructor(schemas: ModuleSchema[]) {
         this.schemas = processSchemas(schemas);
         this.schemaByName = new Map(this.schemas.map((s) => [s.name, s]));
         chains.addModules(this.schemas);
@@ -1714,9 +1702,7 @@ export class GraphBuilder implements ChainHost {
         // VU meter entries, one per out group, collected in compile order and
         // sorted into source order before emission.
         const vuMeters: (VuMeterDef & { ordinal: number })[] = [];
-        const mixerStrips: (MixerStripSpec & { ordinal: number })[] = [];
-        const mixerStripByKey = new Map<string, MixerStripSpec>();
-        let mainGainModuleId: string | undefined;
+        const mixer = new MixerSpecBuilder();
 
         /**
          * A track's mixer stage: its mixdown, pan and gain, then its mute/solo
@@ -1838,16 +1824,6 @@ export class GraphBuilder implements ChainHost {
                 .flat()
                 .sort((a, b) => a.ordinal - b.ordinal);
 
-            const gates = trackGates(
-                allGroups.map((g) => ({
-                    group: g.group,
-                    isBus: g.isBus,
-                    key: g.label,
-                    mute: g.mute,
-                    solo: g.solo,
-                })),
-            );
-
             // Module-id suffix per group, assigned in source order. Keys are
             // track names, unique and never '__main__' (a name is an
             // identifier); suffixes seed the hidden __vu* module ids, so they
@@ -1925,15 +1901,15 @@ export class GraphBuilder implements ChainHost {
                     });
 
                     // Mute/solo gate stage. The gate $signal holds 5 (open) or
-                    // 0 (muted), and the VU panel flips it live via the
-                    // single-module update path; the _trackGate switches at a
-                    // zero crossing of the track's audio. The $signal starts
-                    // fresh on a swap: carried over, it would glide to its
-                    // new state, and the gate would switch late.
-                    const gate = gates.get(group.label) ? 5 : 0;
+                    // 0 (muted). The engine sets it from every strip's mute
+                    // and solo before the patch plays, and again on each
+                    // mixer click; the _trackGate switches at a zero crossing
+                    // of the track's audio. The $signal starts fresh on a
+                    // swap: carried over, it would glide to its new state,
+                    // and the gate would switch late.
                     const muteSig = this.withInternalId(
                         () =>
-                            signalFactory(gate, {
+                            signalFactory(GATE_RANGE.max, {
                                 ...GATE_RANGE,
                                 id: `__vuMute_${sk}`,
                             }) as Collection,
@@ -1987,32 +1963,7 @@ export class GraphBuilder implements ChainHost {
                         sourceLocation: group.sourceLocation,
                     };
                     vuMeters.push(meter);
-                    const strip: MixerStripSpec & { ordinal: number } = {
-                        baseChannel,
-                        channels: group.type === 'stereo' ? 2 : 1,
-                        ...(gain.control.moduleId
-                            ? { gainModuleId: gain.control.moduleId }
-                            : {}),
-                        gateModuleId: `__vuGate_${sk}`,
-                        ...(group.group !== null ? { group: group.group } : {}),
-                        key,
-                        kind: group.isBus
-                            ? 'bus'
-                            : group.isGroup
-                              ? 'group'
-                              : 'track',
-                        mute: group.mute,
-                        muteModuleId: `__vuMute_${sk}`,
-                        ordinal: group.ordinal,
-                        ...(pan?.control.moduleId
-                            ? { panModuleId: pan.control.moduleId }
-                            : {}),
-                        sends: [],
-                        solo: group.solo,
-                        tapModuleId: tapId,
-                    };
-                    mixerStrips.push(strip);
-                    mixerStripByKey.set(key, strip);
+                    mixer.addStrip(meter, `__vuGate_${sk}`);
                     if (!group.isBus) {
                         sending.push({
                             label: group.label,
@@ -2118,14 +2069,7 @@ export class GraphBuilder implements ChainHost {
                     // The same object, which its live tap is keyed by.
                     return Object.assign(control, { bus: busName });
                 });
-                const strip = mixerStripByKey.get(label);
-                if (strip) {
-                    strip.sends = meter.sends.map((s) => ({
-                        busKey: s.bus,
-                        level: s.value ?? 0,
-                        ...(s.moduleId ? { levelModuleId: s.moduleId } : {}),
-                    }));
-                }
+                mixer.setSends(label, meter.sends);
             }
             for (const bus of this.busses) {
                 bus.finalize();
@@ -2146,7 +2090,7 @@ export class GraphBuilder implements ChainHost {
                 OUT_GAIN_RANGE,
                 '__vuGain_main',
             );
-            mainGainModuleId = mainGain.control.moduleId ?? undefined;
+            mixer.setMainGain(mainGain.control.moduleId);
             const gainedMix = gainFactory(
                 this.withBinding(this.endOfChainBinding, () =>
                     this.endOfChainCb(finalMix),
@@ -2264,12 +2208,6 @@ export class GraphBuilder implements ChainHost {
 
         // The VU panel lists meters in source order, not channel order.
         vuMeters.sort((a, b) => a.ordinal - b.ordinal);
-        mixerStrips.sort((a, b) => a.ordinal - b.ordinal);
-        const mixer: PatchMixerSpec = {
-            ...(mainGainModuleId ? { mainGainModuleId } : {}),
-            outputModuleId: 'ROOT_OUTPUT',
-            strips: mixerStrips.map(({ ordinal: _ordinal, ...strip }) => strip),
-        };
 
         // Update ROOT_CLOCK tempo with the current tempo setting
         const rootClock = this.modules.get('ROOT_CLOCK');
@@ -2300,7 +2238,7 @@ export class GraphBuilder implements ChainHost {
         }
 
         const ret: PatchGraph = {
-            mixer,
+            mixer: mixer.build(),
             modules: Array.from(this.modules.values()).map((m) => {
                 // First replace signals (ModuleOutput -> cable objects)
                 const replacedParams = replaceDeferred(

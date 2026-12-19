@@ -66,7 +66,7 @@ export interface VideoGraphHost {
     mediaAudio(path: string, playback: VideoAudioPlayback): Collection;
     /** Where the patch script is calling from, as V8 reports it. */
     sourceLocation(): PatchLocation | undefined;
-    /** Captures the active `.sl2` binding so lazy getters run under it. */
+    /** Captures the active top-level binding so lazy getters run under it. */
     captureBinding?(): <T>(fn: () => T) => T;
     /**
      * Whether a file exists in the workspace folder, for a friendly error when
@@ -238,7 +238,7 @@ export interface VideoCore {
     mediaExists(path: string): boolean;
     /** The audio of a workspace video, as an audio signal. */
     mediaAudio(path: string, playback: VideoAudioPlayback): Collection;
-    /** Captures the active `.sl2` binding for lazy video properties. */
+    /** Captures the active top-level binding for lazy video properties. */
     captureBinding(): <T>(fn: () => T) => T;
     /** The playback position of video source `source` in seconds, as an audio signal. */
     videoPlayhead(source: number, initialValue: number): Collection;

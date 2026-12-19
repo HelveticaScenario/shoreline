@@ -118,9 +118,9 @@ describe('buildDisplayPatchSnapshot', () => {
         expect(recorded.runSeq).toBe(beforeSeq + 1);
         expect(recorded.snapshot?.changedSlotIds).toEqual(['track:bass']);
 
-        renameSlotRunBuffer('untitled-1', '/tmp/saved.sl2');
+        renameSlotRunBuffer('untitled-1', '/tmp/saved.sl');
         const renamed = getSlotRunState();
-        expect(renamed.bufferId).toBe('/tmp/saved.sl2');
+        expect(renamed.bufferId).toBe('/tmp/saved.sl');
         expect(renamed.runSeq).toBe(recorded.runSeq);
 
         clearSlotRunState();

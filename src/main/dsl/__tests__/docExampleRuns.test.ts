@@ -1,8 +1,8 @@
 /**
- * Rewrites every documented code example (modules, globals, types, video, and
- * guide chapters) into `.sl2` and verifies:
- *  1. strict `.sl2` parse + AST validation with zero diagnostics;
- *  2. Prettier `.sl2` formatting preserves the AST (`sameProgram`);
+ * Runs every documented code example (modules, globals, types, video, and
+ * guide chapters) and verifies:
+ *  1. strict parse + AST validation with zero diagnostics;
+ *  2. Prettier formatting preserves the AST (`sameProgram`);
  *  3. compilation, runtime execution, and Rust `validatePatchGraph` succeed;
  *  4. every user-created module ID carries its top-level binding prefix.
  */
@@ -56,13 +56,13 @@ function runSl(source: string) {
     return executePatchScript(result.compiled, schemas, EXECUTION_OPTIONS);
 }
 
-describe('all docs and guide examples as raw .sl2', () => {
+describe('all docs and guide examples', () => {
     test('examples are collected', () => {
         expect(PATCH_EXAMPLES.length).toBeGreaterThan(500);
     });
 
-    test.each(PATCH_EXAMPLES)('$title', async ({ code: sl2 }) => {
-        const parsed = parseShoreline(sl2, {
+    test.each(PATCH_EXAMPLES)('$title', async ({ code }) => {
+        const parsed = parseShoreline(code, {
             cache: false,
             recover: false,
         });
@@ -72,7 +72,7 @@ describe('all docs and guide examples as raw .sl2', () => {
         expect(validation.diagnostics).toEqual([]);
 
         const formatted = await formatShorelineText(
-            sl2,
+            code,
             resolvePrettierOptions(DEFAULT_PRETTIER_OPTIONS),
         );
         const reparsed = parseShoreline(formatted, {
@@ -85,10 +85,10 @@ describe('all docs and guide examples as raw .sl2', () => {
         // 3. Compile, execute, and validate with Rust engine
         let result: ReturnType<typeof runSl>;
         try {
-            result = runSl(sl2);
+            result = runSl(code);
         } catch (error) {
             throw new Error(
-                `Example failed to execute in .sl2:\n\n${sl2}\n\n→ ${
+                `Example failed to execute:\n\n${code}\n\n→ ${
                     error instanceof Error ? error.message : String(error)
                 }`,
                 { cause: error },
@@ -101,7 +101,7 @@ describe('all docs and guide examples as raw .sl2', () => {
                 .map((e) => `  • ${e.field}: ${e.message}`)
                 .join('\n');
             throw new Error(
-                `Example built an invalid patch in .sl2:\n\n${sl2}\n\n${detail}`,
+                `Example built an invalid patch:\n\n${code}\n\n${detail}`,
             );
         }
 

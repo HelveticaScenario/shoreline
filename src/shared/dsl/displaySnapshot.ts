@@ -5,10 +5,11 @@ import type {
     PatchSlotSpec,
 } from '@modular/core';
 import { LineIndex, type PatchDocumentTree } from '@shoreline/lang';
-import type {
-    PatchUpdateDiff,
-    SlotBlockReason,
-    SlotStatusEntry,
+import {
+    symbolicDepsOf,
+    type PatchUpdateDiff,
+    type SlotBlockReason,
+    type SlotStatusEntry,
 } from './slotTypes';
 
 export type SlotChangeKind =
@@ -16,8 +17,8 @@ export type SlotChangeKind =
 
 /**
  * Serializable, display-oriented view of one top-level patch slot, combining
- * AST structure, live change diff, and Rust patch ownership. Designed to drive
- * editor change visualizations and a future display-only Performance Window dialect.
+ * AST structure, live change diff, and Rust patch ownership, for the change
+ * visualizations of the editor and Performance Window.
  */
 export interface DisplaySlotSummary {
     id: string;
@@ -118,11 +119,7 @@ export function buildDisplayPatchSnapshot(
             ...(status?.reason ? { reason: status.reason } : {}),
             startLine,
             startOffset: slot.span.start,
-            symbolicDeps: patchSlot?.symbolicDeps ?? [
-                ...slot.deps.trackTaps,
-                ...(slot.deps.groupParent ? [slot.deps.groupParent] : []),
-                ...slot.deps.busSends,
-            ],
+            symbolicDeps: patchSlot?.symbolicDeps ?? symbolicDepsOf(slot),
         });
     }
 

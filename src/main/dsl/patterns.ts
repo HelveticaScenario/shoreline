@@ -153,3 +153,14 @@ export function patternSignal(value: unknown): unknown {
         ? cycleOf(value)
         : value;
 }
+
+/**
+ * Materialize any pattern handles inside `value` (including arrays) under the
+ * active binding so later `toPatch()` wiring reuses the binding's `$cycle`.
+ */
+export function materializePatterns<T>(value: T): T {
+    if (Array.isArray(value)) {
+        return value.map((item) => materializePatterns(item)) as unknown as T;
+    }
+    return patternSignal(value) as T;
+}

@@ -10,7 +10,6 @@ import {
     type EqField,
     type FieldLiteral,
     type KeyframeLiteral,
-    type PatchDialect,
     type SourceEdit,
 } from '@shoreline/lang';
 import type { SemanticControlIntent } from './sessionTypes';
@@ -31,7 +30,6 @@ export function commitEq(
     intent: Extract<SemanticControlIntent, { kind: 'eq' }>,
     anchor: number | undefined,
     style: CodeStyle,
-    dialect: PatchDialect,
 ): ComputedControlCommit {
     if (anchor === undefined || !Number.isInteger(anchor) || anchor < 0) {
         return failCommit('missing');
@@ -43,7 +41,6 @@ export function commitEq(
             intent.laneOp.listCount,
             intent.laneOp.op,
             style,
-            dialect,
         );
         if (!res.ok) {
             return failCommit('stale');
@@ -51,12 +48,7 @@ export function commitEq(
         if (!res.edit) {
             return failCommit('no-change');
         }
-        return finalizeEdits(
-            source,
-            applyEdit(source, res.edit),
-            [res.edit],
-            dialect,
-        );
+        return finalizeEdits(source, applyEdit(source, res.edit), [res.edit]);
     }
 
     let current = source;
@@ -71,19 +63,14 @@ export function commitEq(
             ) {
                 return failCommit('invalid');
             }
-            const spans = eqLiteralSpans(
-                current,
-                anchor,
-                [
-                    {
-                        field: op.field,
-                        index: op.index,
-                        key: `${op.index}:${op.field}`,
-                        target: intent.target,
-                    },
-                ],
-                dialect,
-            );
+            const spans = eqLiteralSpans(current, anchor, [
+                {
+                    field: op.field,
+                    index: op.index,
+                    key: `${op.index}:${op.field}`,
+                    target: intent.target,
+                },
+            ]);
             const span = spans.get(`${op.index}:${op.field}`);
             if (span) {
                 const quote = current[span.start] === '"' ? '"' : "'";
@@ -108,7 +95,6 @@ export function commitEq(
                     text: toFieldLiteral(op.value),
                 },
                 style,
-                dialect,
             );
             if (!res.ok) {
                 if (res.reason === 'skipped') {
@@ -139,7 +125,6 @@ export function commitEq(
                 intent.target,
                 { fields, kind: 'add' },
                 style,
-                dialect,
             );
             if (!res.ok) {
                 return failCommit('stale');
@@ -158,7 +143,6 @@ export function commitEq(
                 intent.target,
                 { index: op.index, kind: 'remove' },
                 style,
-                dialect,
             );
             if (!res.ok) {
                 return failCommit('stale');
@@ -171,7 +155,7 @@ export function commitEq(
             return failCommit('invalid');
         }
     }
-    return finalizeEdits(source, current, edits, dialect);
+    return finalizeEdits(source, current, edits);
 }
 
 export function commitKeyframes(
@@ -179,7 +163,6 @@ export function commitKeyframes(
     intent: Extract<SemanticControlIntent, { kind: 'keyframes' }>,
     anchor: number | undefined,
     style: CodeStyle,
-    dialect: PatchDialect,
 ): ComputedControlCommit {
     if (anchor === undefined || !Number.isInteger(anchor) || anchor < 0) {
         return failCommit('missing');
@@ -221,7 +204,6 @@ export function commitKeyframes(
                 anchor,
                 intent.expectedCount,
                 [litReq],
-                dialect,
             );
             const span = spans.get(litReq.key);
             if (span) {
@@ -245,7 +227,6 @@ export function commitKeyframes(
                         position: op.text,
                     },
                     style,
-                    dialect,
                 );
                 if (!res.ok) {
                     if (res.reason === 'skipped') {
@@ -264,7 +245,6 @@ export function commitKeyframes(
                     intent.expectedCount,
                     { index: op.index, kind: 'curve', numbers: null },
                     style,
-                    dialect,
                 );
                 if (!probe.ok && probe.reason !== 'skipped') {
                     return failCommit('stale');
@@ -280,7 +260,6 @@ export function commitKeyframes(
                 intent.expectedCount,
                 op.op,
                 style,
-                dialect,
             );
             if (!res.ok) {
                 if (res.reason === 'skipped') {
@@ -294,7 +273,7 @@ export function commitKeyframes(
             }
         }
     }
-    return finalizeEdits(source, current, edits, dialect);
+    return finalizeEdits(source, current, edits);
 }
 
 export function commitScope(
@@ -302,7 +281,6 @@ export function commitScope(
     intent: Extract<SemanticControlIntent, { kind: 'scope' }>,
     anchor: number | undefined,
     style: CodeStyle,
-    dialect: PatchDialect,
 ): ComputedControlCommit {
     if (anchor === undefined || !Number.isInteger(anchor) || anchor < 0) {
         return failCommit('missing');
@@ -310,9 +288,9 @@ export function commitScope(
     if (!isValidScopePatch(intent.patch)) {
         return failCommit('invalid');
     }
-    const edit = editScopeConfig(source, anchor, intent.patch, style, dialect);
+    const edit = editScopeConfig(source, anchor, intent.patch, style);
     if (!edit) {
         return failCommit('no-change');
     }
-    return finalizeEdits(source, applyEdit(source, edit), [edit], dialect);
+    return finalizeEdits(source, applyEdit(source, edit), [edit]);
 }

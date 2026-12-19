@@ -1,4 +1,4 @@
-import type { PatchSlotKind } from '@shoreline/lang';
+import type { PatchSlotKind, PatchSlotNode } from '@shoreline/lang';
 
 export type LiveSlotStatus = 'synced' | 'stale_running' | 'hole';
 
@@ -30,8 +30,26 @@ export interface PatchUpdateDiff {
     readonly pinnedDeletedSlots: readonly string[];
 }
 
-export interface Sl2SlotError {
+export interface SlotError {
     readonly slotId: string;
     readonly name: string | null;
     readonly message: string;
+}
+
+/**
+ * The mixer slot IDs `slot` references symbolically (group parent, bus sends,
+ * track taps), each once.
+ */
+export function symbolicDepsOf(slot: PatchSlotNode): string[] {
+    const out = new Set<string>();
+    if (slot.deps.groupParent) {
+        out.add(slot.deps.groupParent);
+    }
+    for (const id of slot.deps.busSends) {
+        out.add(id);
+    }
+    for (const id of slot.deps.trackTaps) {
+        out.add(id);
+    }
+    return [...out];
 }

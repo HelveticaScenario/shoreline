@@ -12,7 +12,6 @@ import {
     type CodeStyle,
     type EqField,
     type FieldLiteral,
-    type PatchDialect,
     type ScopeConfigPatch,
     type ShorelineDiagnostic,
     type SourceEdit,
@@ -297,13 +296,9 @@ export function toFieldLiteral(val: SerializedFieldValue): FieldLiteral {
  * nor new Shoreline diagnostics compared to `before`. Computes the changed span
  * strictly in `before` coordinates so multi-op sequential edits never misalign.
  */
-function passesSyntaxGuard(
-    before: string,
-    after: string,
-    dialect: PatchDialect,
-): boolean {
-    const beforeParsed = parseShoreline(before, { dialect });
-    const afterParsed = parseShoreline(after, { dialect });
+function passesSyntaxGuard(before: string, after: string): boolean {
+    const beforeParsed = parseShoreline(before);
+    const afterParsed = parseShoreline(after);
     if (afterParsed.broken.length > beforeParsed.broken.length) {
         return false;
     }
@@ -348,7 +343,6 @@ export function finalizeEdits(
     source: string,
     nextSource: string,
     edits: SourceEdit[],
-    dialect: PatchDialect,
     extra?: { dropsTrack?: boolean },
 ): ComputedControlCommit {
     const nonEmpty = edits.filter(
@@ -357,7 +351,7 @@ export function finalizeEdits(
     if (source === nextSource || nonEmpty.length === 0) {
         return { result: { applied: false, reason: 'no-change' } };
     }
-    if (!passesSyntaxGuard(source, nextSource, dialect)) {
+    if (!passesSyntaxGuard(source, nextSource)) {
         return { result: { applied: false, reason: 'syntax-guard' } };
     }
     return {

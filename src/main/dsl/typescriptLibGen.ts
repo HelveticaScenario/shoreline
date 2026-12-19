@@ -78,7 +78,6 @@ export function buildDeclarations(schemas: Schemas): {
 
 /** The declarations of the modules and their chain methods, as lines. */
 function generateDSL(schemas: Schemas): LibText[] {
-    const allowId = false;
     // Modules named with a leading `_` are internal, and `$buffer` has a custom
     // declaration below.
     const userFacingSchemas = schemas.filter(
@@ -87,7 +86,6 @@ function generateDSL(schemas: Schemas): LibText[] {
     const lines: LibText[] = renderTree(
         moduleTree(userFacingSchemas.map((s) => [s.name, s])),
         [],
-        allowId,
     );
 
     // `$clock` is a ready-made `_clock`, whose outputs `userFacingSchemas`
@@ -141,7 +139,7 @@ function generateDSL(schemas: Schemas): LibText[] {
         ),
         '',
         ...renderFunctions(builtModules, 'module'),
-        ...chainDeclarations(userFacingSchemas, builtModules, allowId),
+        ...chainDeclarations(userFacingSchemas, builtModules),
     );
     return lines;
 }

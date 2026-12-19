@@ -675,9 +675,9 @@ export function reconcilePatchBySimilarity(
     const desiredCtx = buildGraphContext(desiredGraph);
     const currentCtx = buildGraphContext(currentGraph);
 
-    // 2) Per-type (and per-.sl2 slot prefix) optimal assignment for remaining modules.
+    // 2) Per-type (and per-slot prefix) optimal assignment for remaining modules.
     // Scoping by `<slot>/` prefix guarantees state transfer never crosses track
-    // or top-level binding boundaries in `.sl2`.
+    // or top-level binding boundaries.
     const bucketKey = (module: ModuleSpec): string => {
         const slash = module.id.indexOf('/');
         return slash > 0

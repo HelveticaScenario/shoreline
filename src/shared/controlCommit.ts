@@ -16,7 +16,6 @@ import {
     computeTrackSendEdit,
     computeTrackStateEdit,
     controlKey,
-    dialectForPath,
     extractControls,
     groupCollapseEdit,
     isTrackStatement,
@@ -24,7 +23,6 @@ import {
     splitTrackPrefix,
     trackMixerOf,
     type CodeStyle,
-    type PatchDialect,
     type SourceEdit,
     type TrackStatement,
 } from '@shoreline/lang';
@@ -40,12 +38,8 @@ import {
 } from './controlCommitValidation';
 
 /** Collect every bus track/variable using `@shoreline/lang`'s `trackMixerOf`. */
-function collectBusNames(
-    source: string,
-    dialect: PatchDialect,
-    knownBus?: string,
-): Set<string> {
-    const parsed = parseShoreline(source, { dialect });
+function collectBusNames(source: string, knownBus?: string): Set<string> {
+    const parsed = parseShoreline(source);
     const scopes = buildScopes(parsed.program);
     const buses = new Set<string>();
     if (knownBus) {
@@ -65,9 +59,8 @@ function collectBusNames(
 function findTrackByName(
     source: string,
     trackName: string,
-    dialect: PatchDialect,
 ): TrackStatement | undefined {
-    const parsed = parseShoreline(source, { dialect });
+    const parsed = parseShoreline(source);
     return parsed.program.body.find(
         (stmt): stmt is TrackStatement =>
             isTrackStatement(stmt) && stmt.name.value === trackName,
@@ -77,13 +70,12 @@ function findTrackByName(
 function commitSlider(
     source: string,
     intent: Extract<SemanticControlIntent, { kind: 'slider' }>,
-    dialect: PatchDialect,
 ): ComputedControlCommit {
     if (!Number.isFinite(intent.value)) {
         return failCommit('invalid');
     }
     const targetKey = controlKey({ group: intent.group, label: intent.label });
-    const extracted = extractControls(source, dialect);
+    const extracted = extractControls(source);
     const slider = extracted.sliders.find((s) => controlKey(s) === targetKey);
     if (!slider || 'incomplete' in slider) {
         return failCommit('missing');
@@ -96,16 +88,15 @@ function commitSlider(
         start: slider.valueRange.start,
         text: replacement,
     };
-    return finalizeEdits(source, applyEdit(source, edit), [edit], dialect);
+    return finalizeEdits(source, applyEdit(source, edit), [edit]);
 }
 
 function commitButton(
     source: string,
     intent: Extract<SemanticControlIntent, { kind: 'button' }>,
-    dialect: PatchDialect,
 ): ComputedControlCommit {
     const targetKey = controlKey({ group: intent.group, label: intent.label });
-    const extracted = extractControls(source, dialect);
+    const extracted = extractControls(source);
     const button = extracted.buttons.find((b) => controlKey(b) === targetKey);
     if (
         !button ||
@@ -120,17 +111,16 @@ function commitButton(
         start: button.stateRange.start,
         text: intent.pressed ? 'true' : 'false',
     };
-    return finalizeEdits(source, applyEdit(source, edit), [edit], dialect);
+    return finalizeEdits(source, applyEdit(source, edit), [edit]);
 }
 
 function commitGroupCollapse(
     source: string,
     intent: Extract<SemanticControlIntent, { kind: 'groupCollapse' }>,
     style: CodeStyle,
-    dialect: PatchDialect,
 ): ComputedControlCommit {
     const targetKey = controlKey({ group: intent.group, label: intent.label });
-    const extracted = extractControls(source, dialect);
+    const extracted = extractControls(source);
     const group = extracted.groups.find((g) => controlKey(g) === targetKey);
     if (!group) {
         return failCommit('missing');
@@ -140,19 +130,17 @@ function commitGroupCollapse(
         group.callStart,
         intent.collapsed,
         style,
-        dialect,
     );
     if (!edit) {
         return failCommit('no-change');
     }
-    return finalizeEdits(source, applyEdit(source, edit), [edit], dialect);
+    return finalizeEdits(source, applyEdit(source, edit), [edit]);
 }
 
 function commitMixer(
     source: string,
     intent: Extract<SemanticControlIntent, { kind: 'mixer' }>,
     style: CodeStyle,
-    dialect: PatchDialect,
     fromTrackOverride?: boolean,
 ): ComputedControlCommit {
     if (intent.main) {
@@ -163,14 +151,14 @@ function commitMixer(
         if (val === null || !Number.isFinite(val)) {
             return failCommit('invalid');
         }
-        const edit = computeSetMainGainEdit(source, val, dialect);
+        const edit = computeSetMainGainEdit(source, val);
         if (!edit) {
             return failCommit('no-change');
         }
-        return finalizeEdits(source, applyEdit(source, edit), [edit], dialect);
+        return finalizeEdits(source, applyEdit(source, edit), [edit]);
     }
 
-    const track = findTrackByName(source, intent.trackKey, dialect);
+    const track = findTrackByName(source, intent.trackKey);
     if (!track) {
         return failCommit('missing');
     }
@@ -193,12 +181,11 @@ function commitMixer(
             anchor,
             intent.trackKey,
             nextState,
-            dialect,
         );
         if (!edit) {
             return failCommit('no-change');
         }
-        return finalizeEdits(source, applyEdit(source, edit), [edit], dialect);
+        return finalizeEdits(source, applyEdit(source, edit), [edit]);
     }
 
     const fromTrack =
@@ -219,12 +206,11 @@ function commitMixer(
             val,
             fromTrack,
             style,
-            dialect,
         );
         if (!edit) {
             return failCommit('no-change');
         }
-        return finalizeEdits(source, applyEdit(source, edit), [edit], dialect, {
+        return finalizeEdits(source, applyEdit(source, edit), [edit], {
             dropsTrack: edit.dropsTrack,
         });
     }
@@ -242,7 +228,6 @@ function commitMixer(
     }
     const buses = collectBusNames(
         source,
-        dialect,
         intent.action.type === 'removeSend' ? target : undefined,
     );
     if (intent.action.type === 'send' && !buses.has(target)) {
@@ -257,12 +242,11 @@ function commitMixer(
         fromTrack,
         buses,
         style,
-        dialect,
     );
     if (!edit) {
         return failCommit('no-change');
     }
-    return finalizeEdits(source, applyEdit(source, edit), [edit], dialect, {
+    return finalizeEdits(source, applyEdit(source, edit), [edit], {
         dropsTrack: edit.dropsTrack,
     });
 }
@@ -287,30 +271,22 @@ export function computeSemanticControlCommit(
     const opts: ControlCommitOptions =
         'quote' in styleOrOptions ? { style: styleOrOptions } : styleOrOptions;
     const style = opts.style ?? DEFAULT_STYLE;
-    const dialect = dialectForPath(intent.bufferPath);
 
     switch (intent.kind) {
         case 'slider':
-            return commitSlider(source, intent, dialect);
+            return commitSlider(source, intent);
         case 'button':
-            return commitButton(source, intent, dialect);
+            return commitButton(source, intent);
         case 'groupCollapse':
-            return commitGroupCollapse(source, intent, style, dialect);
+            return commitGroupCollapse(source, intent, style);
         case 'mixer':
-            return commitMixer(
-                source,
-                intent,
-                style,
-                dialect,
-                opts.fromTrackOverride,
-            );
+            return commitMixer(source, intent, style, opts.fromTrackOverride);
         case 'eq':
             return commitEq(
                 source,
                 intent,
                 opts.resolvedAnchor ?? intent.anchorOffset,
                 style,
-                dialect,
             );
         case 'keyframes':
             return commitKeyframes(
@@ -318,7 +294,6 @@ export function computeSemanticControlCommit(
                 intent,
                 opts.resolvedAnchor ?? intent.anchorOffset,
                 style,
-                dialect,
             );
         case 'scope':
             return commitScope(
@@ -326,7 +301,6 @@ export function computeSemanticControlCommit(
                 intent,
                 opts.resolvedAnchor ?? intent.anchorOffset,
                 style,
-                dialect,
             );
     }
 }

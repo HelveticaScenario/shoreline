@@ -1,9 +1,5 @@
 import schemas from '@modular/core/schemas.json';
-import type {
-    CompiledPatch,
-    CompileResult,
-    PatchDialect,
-} from '@shoreline/lang';
+import type { CompiledPatch, CompileResult } from '@shoreline/lang';
 import { compilePatch } from '../../../lsp/__tests__/tscCompiler';
 import {
     type DSLExecutionOptions,
@@ -56,16 +52,15 @@ export function compiledPatch(
 /** Compiles and runs a patch as the app does. */
 export function runPatch(
     source: string,
-    options: DSLExecutionOptions & { dialect?: PatchDialect } = {},
+    options: DSLExecutionOptions = {},
 ): DSLExecutionResult {
-    const { dialect, ...execOptions } = options;
     return executePatchScript(
-        compiledPatch(source, compilePatch(source, dialect)),
+        compiledPatch(source, compilePatch(source)),
         schemas,
         {
             sampleRate: 48_000,
             workspaceRoot: '/workspace',
-            ...execOptions,
+            ...options,
         },
     );
 }

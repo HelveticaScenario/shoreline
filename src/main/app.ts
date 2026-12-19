@@ -1,4 +1,3 @@
-import { pathToFileURL } from 'node:url';
 import {
     BrowserWindow,
     Menu,
@@ -13,18 +12,12 @@ import {
     shell,
 } from 'electron';
 import type {
-    ApplyPatchError,
     AudioConfigOptions,
     CurrentAudioState,
     PatchGraph,
     QueuedTrigger,
 } from '@modular/core';
-import {
-    KEYBOARD_MIDI_DEVICE,
-    Synthesizer,
-    traceFrame,
-    validatePatchGraph,
-} from '@modular/core';
+import { KEYBOARD_MIDI_DEVICE, Synthesizer, traceFrame } from '@modular/core';
 import schemas from '@modular/core/schemas.json';
 import { parse as parseJsonc, type ParseError } from 'jsonc-parser';
 import type {
@@ -60,8 +53,8 @@ import { reconcilePatchBySimilarity } from './patchSimilarityRemap';
 import { codeStyleFromPrettier } from '@shoreline/lang';
 import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
 import { SessionManager } from './session/sessionManager';
+import { registerSessionEditingHandlers } from './sessionEditingIpcHandlers';
 import {
-    fromSessionRelativePath,
     isSessionUntitledPath,
     normalizeSessionRelPath,
     toSessionRelativePath,
@@ -105,6 +98,7 @@ import { PERFORMANCE_WINDOW_NAME } from '../shared/video/performanceWindowName';
 import { serializeForIPC } from './serializeForIPC';
 import { resolveWorkspacePath } from './workspacePaths';
 import { isIgnoredName, readWorkspaceTree } from './workspaceTree';
+import { confirmHostOverwrite } from './hostOverwriteConfirm';
 import { builtinAssetsDir } from './builtinAssetsDir';
 import {
     closeAllTraceSessions,
@@ -123,17 +117,8 @@ import {
     trackPerformanceWindow,
 } from './performanceWindow';
 import type { DSLExecutionResult } from './dsl/executor';
-import {
-    executeSl2Subprograms,
-    type Sl2SubprogramResult,
-    type Sl2SubprogramTranspiler,
-} from './dsl/slotExecutor';
-import { SlotRegistry } from './dsl/slotRegistry';
-import {
-    extractPreloadAssetTargets,
-    mapConcurrent,
-} from './session/assetHelpers';
-import { patchRefusal } from './dsl/patchRefusal';
+import { clearSlotRegistries, slotRegistryFor } from './committedSlots';
+import { createSlotRuns } from './slotRuns';
 import { PatchRuns } from './dsl/patchRuns';
 import { isQueued, prepareRetry, waitsForBar } from './patchUpdateRetry';
 import { editedValue, setValue } from '../shared/paramOps';
@@ -1196,22 +1181,6 @@ function isAppManagedFile(filePath: string): boolean {
     );
 }
 
-function fileTreeHasPath(
-    entries: readonly FileTreeEntry[],
-    targetRel: string,
-): boolean {
-    const normalized = targetRel.replace(/\\/g, '/').replace(/^\/+/, '');
-    for (const entry of entries) {
-        if (entry.path === normalized) {
-            return true;
-        }
-        if (entry.children && fileTreeHasPath(entry.children, normalized)) {
-            return true;
-        }
-    }
-    return false;
-}
-
 /** Route a mutating filesystem IPC handler through the active session when applicable. */
 async function runInSessionFs(
     paths: string[],
@@ -1262,28 +1231,6 @@ const syxVoiceNames = createSyxVoiceNames((workspacePath) => {
 }, loadSyx);
 
 const patchRuns = new PatchRuns(() => activeWorkspaceRoot());
-
-const slotRegistries = new Map<string, SlotRegistry>();
-let activeSlotSourceKey: string | null = null;
-
-function slotRegistryFor(sourceId: string | undefined): SlotRegistry {
-    const key = sourceId ?? '__default__';
-    if (activeSlotSourceKey !== null && activeSlotSourceKey !== key) {
-        slotRegistries.clear();
-    }
-    activeSlotSourceKey = key;
-    let reg = slotRegistries.get(key);
-    if (!reg) {
-        reg = new SlotRegistry();
-        slotRegistries.set(key, reg);
-    }
-    return reg;
-}
-
-function clearSlotRegistries(): void {
-    slotRegistries.clear();
-    activeSlotSourceKey = null;
-}
 
 function buildExecutionOptions() {
     const workspaceRoot = activeWorkspaceRoot();
@@ -1348,555 +1295,33 @@ function submitExecution(
     };
 }
 
-interface OffThreadPreparedPatch {
-    baselineUpdateId: number;
-    errors: ApplyPatchError[];
-    moduleIdRemap: Record<string, string>;
-    placedVideo: CompiledVideoShader | null;
-    resetClock: boolean;
-    sub: Extract<Sl2SubprogramResult, { status: 'ok' }>;
-    updateId: number;
-}
-
-/**
- * Reconcile `patch` and prepare all Rust modules and `prepare_resources`
- * (FFT mipmaps, convolution spectra, resampled buffers) off the Electron main
- * thread via `synth.preparePatchAsync` so scope polling and network keepalives
- * never freeze while queuing a patch update.
- */
-async function preparePatchOffThread(
-    sub: Extract<Sl2SubprogramResult, { status: 'ok' }>,
-    sourceId: string | undefined,
-    stamp: number,
-    signal: AbortSignal,
-): Promise<OffThreadPreparedPatch> {
-    const { patch, video } = sub.execution;
-    const dslSlots = patch.modules
-        .filter((m) => m.moduleType === '_videoTap')
-        .map((m) => [m, (m.params as { slot: number }).slot] as const);
-
-    for (let attempt = 0; ; attempt++) {
-        if (signal.aborted) {
-            throw new Error('Cancelled');
-        }
-        const transport = synth.getTransportState();
-        appliedPatch.resolve(transport.lastCancelledUpdateId);
-        const baseline = appliedPatch.baseline(transport.lastAppliedUpdateId);
-        const lastAppliedSourceId = baseline.sourceId;
-        const shouldReconcile =
-            Boolean(sourceId) && lastAppliedSourceId === sourceId;
-        const resetClock = isBufferSwitch(lastAppliedSourceId, sourceId);
-
-        patch.moduleIdRemaps = [];
-        const { moduleIdRemap } = reconcilePatchBySimilarity(
-            patch,
-            shouldReconcile ? baseline.patchGraph : null,
-            {
-                ambiguityMargin: PATCH_REMAP_MARGIN,
-                debugLog: DEBUG_LOG
-                    ? (message) => console.log(message)
-                    : undefined,
-                matchThreshold: PATCH_REMAP_THRESHOLD,
-            },
-        );
-        patch.moduleIdRemaps = Object.entries(moduleIdRemap).map(
-            ([from, to]) => ({ from, to }),
-        );
-        for (const [tap, slot] of dslSlots) {
-            tap.params = { ...(tap.params as object), slot };
-        }
-        const placedVideo = videoTapSlots.assign(
-            patch,
-            video,
-            shouldReconcile ? baseline.patchGraph : null,
-            moduleIdRemap,
-        );
-
-        const { errors, updateId } = await synth.preparePatchAsync(
-            patch,
-            stamp,
-        );
-        if (signal.aborted) {
-            synth.discardPreparedPatch(updateId);
-            throw new Error('Cancelled');
-        }
-        if (errors.length > 0) {
-            return {
-                baselineUpdateId: transport.lastAppliedUpdateId,
-                errors,
-                moduleIdRemap,
-                placedVideo,
-                resetClock,
-                sub,
-                updateId,
-            };
-        }
-        const staleAfterPrepare =
-            synth.getTransportState().lastAppliedUpdateId !==
-            transport.lastAppliedUpdateId;
-        if (staleAfterPrepare && attempt < MAX_BASELINE_RETRIES) {
-            synth.discardPreparedPatch(updateId);
-            continue;
-        }
-        return {
-            baselineUpdateId: transport.lastAppliedUpdateId,
-            errors: [],
-            moduleIdRemap,
-            placedVideo,
-            resetClock,
-            sub,
-            updateId,
-        };
-    }
-}
-
-function commitPreparedSl2Subprogram(
-    request: DslExecuteRequest,
-    stamp: number,
-    registry: SlotRegistry,
-    prepared:
-        | { kind: 'prepared'; data: OffThreadPreparedPatch }
-        | { kind: 'non-ok'; sub: Sl2SubprogramResult },
-): DSLExecuteResult {
-    if (prepared.kind === 'non-ok') {
-        return commitSl2Subprogram(request, stamp, registry, prepared.sub);
-    }
-    const { data } = prepared;
-    const { sub } = data;
-    const { execution } = sub;
-    const { patch } = execution;
-    if (data.errors.length > 0) {
-        return {
-            appliedPatch: patch,
-            buttons: execution.buttons,
-            callEndLines: execution.callEndLines,
-            eqPanels: execution.eqPanels,
-            errors: data.errors,
-            interpolationResolutions: execution.interpolationResolutions,
-            keyframesPanels: execution.keyframesPanels,
-            moduleIdRemap: data.moduleIdRemap,
-            partial: sub.partial,
-            pianorolls: execution.pianorolls,
-            queued: false,
-            sliders: execution.sliders,
-            slotDiff: sub.diff,
-            slotErrors: sub.slotErrors,
-            slotStatuses: sub.slotStatuses,
-            sourceLocationMap: Object.fromEntries(execution.sourceLocationMap),
-            success: false,
-            updateId: data.updateId,
-            videoPreviews: execution.videoPreviews,
-        };
-    }
-    const committed = synth.commitPreparedPatch(
-        data.updateId,
-        request.trigger,
-        data.resetClock,
-        request.atBar,
-    );
-    if (!committed) {
-        return commitSl2Subprogram(request, stamp, registry, sub);
-    }
-    appliedPatch.record(patch, request.sourceId ?? null, data.updateId);
-    updateVideoShader(data.placedVideo, data.updateId);
-    if (request.uri !== undefined && request.version !== undefined) {
-        lspSupervisor.updateRunRecords({
-            mono: execution.moduleChannels,
-            outputs: execution.outputResolutions,
-            uri: request.uri,
-            version: request.version,
-        });
-    }
-    registry.commit(sub.nextCommitted);
-    const after = synth.getTransportState();
-    const queued = waitsForBar(
-        request.trigger,
-        data.resetClock,
-        after.linkEnabled,
-    );
-    return {
-        appliedPatch: patch,
-        buttons: execution.buttons,
-        callEndLines: execution.callEndLines,
-        eqPanels: execution.eqPanels,
-        errors: [],
-        interpolationResolutions: execution.interpolationResolutions,
-        keyframesPanels: execution.keyframesPanels,
-        moduleIdRemap: data.moduleIdRemap,
-        partial: sub.partial,
-        pianorolls: execution.pianorolls,
-        queued,
-        sliders: execution.sliders,
-        slotDiff: sub.diff,
-        slotErrors: sub.slotErrors,
-        slotStatuses: sub.slotStatuses,
-        sourceLocationMap: Object.fromEntries(execution.sourceLocationMap),
-        success: true,
-        updateId: data.updateId,
-        videoPreviews: execution.videoPreviews,
-    };
-}
-
-function commitSl2Subprogram(
-    request: DslExecuteRequest,
-    stamp: number,
-    registry: SlotRegistry,
-    sub: Sl2SubprogramResult,
-): DSLExecuteResult {
-    if (sub.status === 'unavailable') {
-        throw new Error(`Could not compile this patch. ${sub.reason}`);
-    }
-    if (sub.status === 'refused') {
-        if (sub.diagnostics.length > 0) {
-            throw patchRefusal(request.source, [...sub.diagnostics]);
-        }
-        const message =
-            sub.slotErrors.map((e) => e.message).join('\n') ||
-            'Patch could not run';
-        throw new Error(message);
-    }
-    const result = submitExecution(request, stamp, sub.execution);
-    if (result.success) {
-        registry.commit(sub.nextCommitted);
-    }
-    return {
-        ...result,
-        partial: sub.partial,
-        slotDiff: sub.diff,
-        slotErrors: sub.slotErrors,
-        slotStatuses: sub.slotStatuses,
-    };
-}
-
-function lspSubprogramTranspiler(
-    uri: string | undefined,
-    signal: AbortSignal,
-): Sl2SubprogramTranspiler {
-    return {
-        async transpile(loweredCode: string) {
-            const res = await lspSupervisor.compileForRuntime(
-                { preLowered: true, source: loweredCode, uri },
-                signal,
-            );
-            if (res.status !== 'ok') {
-                return res;
-            }
-            return {
-                jsCode: res.compiled.jsCode,
-                sourceMapText: res.compiled.sourceMapText,
-                status: 'ok' as const,
-            };
-        },
-    };
-}
-
-interface StagedSessionPatch {
-    baselineUpdateId: number;
-    bufferPath: string;
-    moduleIdRemap: Record<string, string>;
-    placedVideo: CompiledVideoShader | null;
-    shouldReconcile: boolean;
-    source: string;
-    sub: Extract<Sl2SubprogramResult, { status: 'ok' }>;
-    updateId: number;
-}
-
-let stagedSessionPatch: StagedSessionPatch | null = null;
-let stagedSessionPrepareGen = 0;
-
-function discardPreparedSessionPatch(): void {
-    stagedSessionPrepareGen += 1;
-    const prev = stagedSessionPatch;
-    stagedSessionPatch = null;
-    try {
-        synth.discardPreparedPatch(prev?.updateId);
-    } catch {
-        // Ignore if engine was shut down.
-    }
-}
-
-const ASSET_LOAD_TIMEOUT_RE =
-    /timed out after \d+(?:\.\d+)?s, .*loading (?:WAV|SVG)/;
-const MAX_DYNAMIC_ASSET_RETRIES = 8;
-
-/**
- * Pre-decode static WAV, media-audio, and SVG asset references off the main
- * thread via libuv's worker pool before `node:vm` runs. Prevents both the 5s
- * VM timeout and main-thread event-loop stalls (which can drop Hyperswarm
- * session connections during slow cold-disk decodes).
- */
-async function preloadAssetsForSource(
-    source: string,
-    filePath?: string,
-    signal?: AbortSignal,
-): Promise<void> {
-    const targets = extractPreloadAssetTargets(source, filePath);
-    if (targets.length === 0 || signal?.aborted) {
-        return;
-    }
-    const root = activeWorkspaceRoot();
-    if (root) {
-        synth.setWavWorkspace(root);
-    }
-    await mapConcurrent(targets, 2, async (target) => {
-        if (signal?.aborted) {
-            return;
-        }
-        try {
-            if (target.kind === 'wav') {
-                await synth.preloadWav(target.path);
-            } else if (target.kind === 'drawing') {
-                await synth.preloadDrawing(target.path, true);
-            } else if (target.kind === 'mediaAudio' && root) {
-                await synth.preloadMediaAudio(target.path);
-            }
-        } catch {
-            // Best-effort preload; missing/corrupt files surface with full
-            // source locations during DSL execution.
-        }
-    });
-}
-
-function isAssetLoadTimeoutResult(sub: Sl2SubprogramResult): boolean {
-    if (sub.status === 'unavailable') {
-        return false;
-    }
-    return sub.slotErrors.some((e) => ASSET_LOAD_TIMEOUT_RE.test(e.message));
-}
-
-async function executeSl2WithAssetPreload(
-    source: string,
-    uri: string | undefined,
-    signal: AbortSignal,
-    runOnce: () => Promise<Sl2SubprogramResult>,
-): Promise<Sl2SubprogramResult> {
-    await preloadAssetsForSource(source, uri, signal);
-    if (signal.aborted) {
-        throw new Error('Cancelled');
-    }
-    for (let attempt = 0; ; attempt++) {
-        const wavCountBefore = synth.getWavCacheSnapshot().length;
-        const sub = await runOnce();
-        if (
-            attempt < MAX_DYNAMIC_ASSET_RETRIES &&
-            !signal.aborted &&
-            isAssetLoadTimeoutResult(sub) &&
-            synth.getWavCacheSnapshot().length > wavCountBefore
-        ) {
-            // Dynamic asset path finished decoding and is now cached; yield to
-            // the event loop so network keepalives drain, then continue.
-            await new Promise<void>((resolve) => setImmediate(resolve));
-            continue;
-        }
-        return sub;
-    }
-}
-
-async function prepareSessionPatch(
-    bufferPath: string,
-    source: string,
-    signal: AbortSignal,
-): Promise<void> {
-    const gen = ++stagedSessionPrepareGen;
-    const prev = stagedSessionPatch;
-    stagedSessionPatch = null;
-    try {
-        synth.discardPreparedPatch(prev?.updateId);
-    } catch {
-        // Ignore if engine was shut down.
-    }
-    if (signal.aborted) {
-        return;
-    }
-
-    const stamp = synth.beginPatchUpdate();
-    const root = activeWorkspaceRoot();
-    const uri =
-        root && !isSessionUntitledPath(bufferPath)
-            ? pathToFileURL(path.join(root, bufferPath)).href
-            : undefined;
-    const sessionSourceKey = fromSessionRelativePath(root, bufferPath);
-    const existingReg = sessionSourceKey
-        ? slotRegistries.get(sessionSourceKey)
-        : undefined;
-    const sub = await executeSl2WithAssetPreload(source, uri, signal, () => {
-        const cloneReg = new SlotRegistry();
-        if (existingReg) {
-            cloneReg.commit(new Map(existingReg.snapshots));
-        }
-        return executeSl2Subprograms(
-            source,
-            schemas,
-            cloneReg,
-            lspSubprogramTranspiler(uri, signal),
-            {
-                ...buildExecutionOptions(),
-                autoCommit: false,
-                validatePatch: validatePatchGraph,
-            },
-        );
-    });
-    if (signal.aborted || gen !== stagedSessionPrepareGen) {
-        return;
-    }
-    if (sub.status === 'unavailable') {
-        throw new Error(`Could not compile this patch. ${sub.reason}`);
-    }
-    if (sub.status === 'refused') {
-        if (sub.diagnostics.length > 0) {
-            throw patchRefusal(source, [...sub.diagnostics]);
-        }
-        throw new Error(
-            sub.slotErrors.map((e) => e.message).join('\n') ||
-                'Patch could not run',
-        );
-    }
-
-    const transport = synth.getTransportState();
-    appliedPatch.resolve(transport.lastCancelledUpdateId);
-    const baseline = appliedPatch.baseline(transport.lastAppliedUpdateId);
-    const lastRel = toSessionRelativePath(
-        activeWorkspaceRoot(),
-        baseline.sourceId,
-    );
-    const shouldReconcile =
-        lastRel !== null &&
-        lastRel === bufferPath &&
-        baseline.patchGraph !== null;
-
-    const { patch } = sub.execution;
-    patch.moduleIdRemaps = [];
-    const { moduleIdRemap } = reconcilePatchBySimilarity(
-        patch,
-        shouldReconcile ? baseline.patchGraph : null,
-        {
-            ambiguityMargin: PATCH_REMAP_MARGIN,
-            debugLog: DEBUG_LOG ? (msg) => console.log(msg) : undefined,
-            matchThreshold: PATCH_REMAP_THRESHOLD,
-        },
-    );
-    patch.moduleIdRemaps = Object.entries(moduleIdRemap).map(([from, to]) => ({
-        from,
-        to,
-    }));
-    const placedVideo = videoTapSlots.assign(
-        patch,
-        sub.execution.video,
-        shouldReconcile ? baseline.patchGraph : null,
-        moduleIdRemap,
-    );
-    if (signal.aborted || gen !== stagedSessionPrepareGen) {
-        return;
-    }
-
-    const { errors, updateId } = await synth.preparePatchAsync(patch, stamp);
-    if (errors.length > 0) {
-        throw new Error(
-            errors.map((e) => e.message).join('\n') ||
-                'Patch preparation failed',
-        );
-    }
-    if (signal.aborted || gen !== stagedSessionPrepareGen) {
-        synth.discardPreparedPatch(updateId);
-        return;
-    }
-
-    stagedSessionPatch = {
-        baselineUpdateId: transport.lastAppliedUpdateId,
-        bufferPath,
-        moduleIdRemap,
-        placedVideo,
-        shouldReconcile,
-        source,
-        sub,
-        updateId,
-    };
-}
-
-function tryCommitStagedSessionPatch(
-    request: DslExecuteRequest,
-    registry: SlotRegistry,
-): DSLExecuteResult | null {
-    const staged = stagedSessionPatch;
-    if (!staged) {
-        return null;
-    }
-    stagedSessionPatch = null;
-    if (staged.source !== request.source) {
-        synth.discardPreparedPatch(staged.updateId);
-        return null;
-    }
-    const transport = synth.getTransportState();
-    appliedPatch.resolve(transport.lastCancelledUpdateId);
-    const baseline = appliedPatch.baseline(transport.lastAppliedUpdateId);
-    const lastAppliedSourceId = baseline.sourceId;
-    const shouldReconcile =
-        Boolean(request.sourceId) && lastAppliedSourceId === request.sourceId;
-    const resetClock = isBufferSwitch(lastAppliedSourceId, request.sourceId);
-    if (
-        transport.lastAppliedUpdateId !== staged.baselineUpdateId ||
-        shouldReconcile !== staged.shouldReconcile
-    ) {
-        synth.discardPreparedPatch(staged.updateId);
-        return null;
-    }
-    const committed = synth.commitPreparedPatch(
-        staged.updateId,
-        request.trigger,
-        resetClock,
-        request.atBar,
-    );
-    if (!committed) {
-        return null;
-    }
-
-    const { execution } = staged.sub;
-    const { patch } = execution;
-    appliedPatch.record(patch, request.sourceId ?? null, staged.updateId);
-    updateVideoShader(staged.placedVideo, staged.updateId);
-    if (request.uri !== undefined && request.version !== undefined) {
-        lspSupervisor.updateRunRecords({
-            mono: execution.moduleChannels,
-            outputs: execution.outputResolutions,
-            uri: request.uri,
-            version: request.version,
-        });
-    }
-    registry.commit(staged.sub.nextCommitted);
-    if (
-        request.editorSource !== undefined &&
-        request.editorSource !== request.source
-    ) {
-        staged.sub.remapForEditor(request.editorSource);
-    }
-    const after = synth.getTransportState();
-    const queued = waitsForBar(request.trigger, resetClock, after.linkEnabled);
-    return {
-        appliedPatch: patch,
-        buttons: execution.buttons,
-        callEndLines: execution.callEndLines,
-        eqPanels: execution.eqPanels,
-        errors: [],
-        interpolationResolutions: execution.interpolationResolutions,
-        keyframesPanels: execution.keyframesPanels,
-        moduleIdRemap: staged.moduleIdRemap,
-        partial: staged.sub.partial,
-        pianorolls: execution.pianorolls,
-        queued,
-        sliders: execution.sliders,
-        slotDiff: staged.sub.diff,
-        slotErrors: staged.sub.slotErrors,
-        slotStatuses: staged.sub.slotStatuses,
-        sourceLocationMap: Object.fromEntries(execution.sourceLocationMap),
-        success: true,
-        updateId: staged.updateId,
-        videoPreviews: execution.videoPreviews,
-    };
-}
+const {
+    commitPreparedSlotSubprogram,
+    discardPreparedSessionPatch,
+    prepareSessionPatch,
+    prepareSlotRun,
+    prewarmAsset,
+    tryCommitStagedSessionPatch,
+    validatePlaybackCandidate,
+    withMixerGates,
+} = createSlotRuns({
+    activeWorkspaceRoot,
+    appliedPatch,
+    buildExecutionOptions,
+    lspSupervisor,
+    maxBaselineRetries: MAX_BASELINE_RETRIES,
+    remapOptions: {
+        ambiguityMargin: PATCH_REMAP_MARGIN,
+        debugLog: DEBUG_LOG ? (message) => console.log(message) : undefined,
+        matchThreshold: PATCH_REMAP_THRESHOLD,
+    },
+    submitExecution,
+    synth,
+    videoTapSlots,
+});
 
 registerIPCHandler('DSL_EXECUTE', async (request) => {
-    const { editorSource, source, sourceId, targetSlotIds, trigger, uri } =
-        request;
+    const { source, sourceId, trigger, uri } = request;
     const registry = slotRegistryFor(sourceId);
     // Fast path for Phase 2 of a 2-phase session commit: the exact source was
     // already compiled, decoded, and prepared in Rust during Phase 1, so commit
@@ -1904,7 +1329,7 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
     const stagedCommit = tryCommitStagedSessionPatch(request, registry);
     if (stagedCommit) {
         patchRuns.cancel();
-        return stagedCommit;
+        return withMixerGates(stagedCommit);
     }
     // Taken before compiling: the engine applies every control edit made after
     // this point over the compiled patch, so a control moved while the patch
@@ -1923,42 +1348,19 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
                         throw new Error('Cancelled');
                     }
                 }
-                const sub = await executeSl2WithAssetPreload(
-                    source,
-                    uri,
-                    signal,
-                    () =>
-                        executeSl2Subprograms(
-                            source,
-                            schemas,
-                            registry,
-                            lspSubprogramTranspiler(uri, signal),
-                            {
-                                ...buildExecutionOptions(),
-                                autoCommit: false,
-                                editorSource,
-                                targetSlotIds: targetSlotIds
-                                    ? new Set(targetSlotIds)
-                                    : undefined,
-                                validatePatch: validatePatchGraph,
-                            },
-                        ),
-                );
-                if (sub.status !== 'ok') {
-                    return { kind: 'non-ok' as const, sub };
-                }
-                const data = await preparePatchOffThread(
-                    sub,
-                    sourceId,
-                    stamp,
-                    signal,
-                );
-                return { data, kind: 'prepared' as const };
+                return prepareSlotRun(request, registry, stamp, signal);
             },
             (prepared) =>
-                commitPreparedSl2Subprogram(request, stamp, registry, prepared),
+                commitPreparedSlotSubprogram(
+                    request,
+                    stamp,
+                    registry,
+                    prepared,
+                ),
         );
-        return result ?? { cancelled: true, success: false };
+        return result
+            ? withMixerGates(result)
+            : { cancelled: true, success: false };
     } catch (error) {
         return {
             errorMessage:
@@ -2116,6 +1518,10 @@ registerIPCHandler('SYNTH_SET_MODULE_PARAM', (moduleId, moduleType, ops) => {
         patchRuns.change(() => setVideoControl(moduleId, value));
     }
 });
+
+registerIPCHandler('SYNTH_SET_MIXER_MUTE_SOLO', (key, mute, solo) =>
+    synth.setMixerMuteSolo(key, mute, solo),
+);
 
 registerIPCHandler('SYNTH_GET_TRANSPORT_STATE', () =>
     synth.getTransportState(),
@@ -2852,19 +2258,12 @@ registerIPCHandler('FS_SHOW_SAVE_DIALOG', async (defaultPath?: string) => {
             const rel = path.relative(saveRoot, contained);
             if (
                 isGuestSession &&
-                fileTreeHasPath(sessionManager.getSnapshot().fileTree, rel)
+                !(await confirmHostOverwrite(
+                    sessionManager.getSnapshot().fileTree,
+                    rel,
+                ))
             ) {
-                const confirm = await dialog.showMessageBox({
-                    buttons: ['Replace', 'Cancel'],
-                    cancelId: 1,
-                    defaultId: 1,
-                    detail: `${rel} already exists in the host workspace.`,
-                    message: 'Replace existing file on host?',
-                    type: 'warning',
-                });
-                if (confirm.response !== 0) {
-                    continue;
-                }
+                continue;
             }
             return rel;
         }
@@ -3684,112 +3083,12 @@ const sessionManager = new SessionManager({
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_YJS_UPDATE, event);
     },
     prepareSessionPatch,
-    prewarmAsset: async (entry) => {
-        const rel = entry.path.replace(/^\/+/, '');
-        const rooted = `/${rel}`;
-        const root = activeWorkspaceRoot();
-        if (root) {
-            synth.setWavWorkspace(root);
-        }
-        try {
-            if (entry.kind === 'wav') {
-                await synth.preloadWav(rooted);
-            } else if (entry.kind === 'drawing') {
-                await synth.preloadDrawing(rooted, true);
-            } else if (entry.kind === 'video' && root) {
-                await synth.preloadMediaAudio(rel);
-            }
-        } catch {
-            // Best-effort pre-warm; actual DSL execution surfaces decode errors.
-        }
-    },
+    prewarmAsset,
     readFileForEditor: async (absPath) => readEditorContent(absPath),
     trashPath: async (absPath) => {
         await shell.trashItem(absPath);
     },
-    validatePlaybackCandidate: async (
-        bufferPath,
-        source,
-        committedRegistry,
-        targetSlotIds,
-    ) => {
-        const root = activeWorkspaceRoot();
-        const uri = root
-            ? pathToFileURL(path.join(root, bufferPath)).href
-            : undefined;
-        const signal = new AbortController().signal;
-        const baseOptions = buildExecutionOptions();
-        const accessedAssets = new Set<string>();
-        const trackAsset = (assetPath: string) => {
-            const clean = assetPath.replace(/\\/g, '/').replace(/^\/+/, '');
-            if (clean && !clean.startsWith('builtin/')) {
-                accessedAssets.add(clean);
-            }
-        };
-        const sub = await executeSl2WithAssetPreload(
-            source,
-            uri,
-            signal,
-            () => {
-                const cloneReg = new SlotRegistry();
-                cloneReg.commit(new Map(committedRegistry.snapshots));
-                return executeSl2Subprograms(
-                    source,
-                    schemas,
-                    cloneReg,
-                    lspSubprogramTranspiler(uri, signal),
-                    {
-                        ...baseOptions,
-                        autoCommit: false,
-                        loadDrawing: (drawingPath, blend) => {
-                            trackAsset(drawingPath);
-                            return baseOptions.loadDrawing(drawingPath, blend);
-                        },
-                        loadMediaAudio: (mediaPath) => {
-                            trackAsset(mediaPath);
-                            return baseOptions.loadMediaAudio(mediaPath);
-                        },
-                        loadSyx: (syxPath) => {
-                            trackAsset(syxPath);
-                            return baseOptions.loadSyx(syxPath);
-                        },
-                        loadWav: (wavPath) => {
-                            trackAsset(wavPath);
-                            return baseOptions.loadWav(wavPath);
-                        },
-                        mediaExists: (relative) => {
-                            trackAsset(relative);
-                            return baseOptions.mediaExists(relative);
-                        },
-                        targetSlotIds,
-                        validatePatch: validatePatchGraph,
-                    },
-                );
-            },
-        );
-        if (sub.status === 'unavailable') {
-            throw new Error(`Could not compile this patch. ${sub.reason}`);
-        }
-        if (sub.status === 'refused') {
-            if (sub.diagnostics.length > 0) {
-                throw patchRefusal(source, [...sub.diagnostics]);
-            }
-            throw new Error(
-                sub.slotErrors.map((e) => e.message).join('\n') ||
-                    'Patch could not run',
-            );
-        }
-        const runtimeErrors = new Map<string, string>();
-        for (const err of sub.slotErrors) {
-            if (!runtimeErrors.has(err.slotId)) {
-                runtimeErrors.set(err.slotId, err.message);
-            }
-        }
-        return {
-            accessedAssets: [...accessedAssets],
-            runtimeErrors,
-        };
-    },
+    validatePlaybackCandidate,
     writeFileFromEditor: async (absPath, content) => {
         const toWrite = isPatchPath(absPath)
             ? stampPatchVersionSource(content, app.getVersion())
@@ -3829,20 +3128,6 @@ registerIPCHandler('SESSION_OPEN_FILE', (relativePath) =>
 registerIPCHandler('SESSION_CLOSE_FILE', (relativePath) => {
     sessionManager.closeFile(relativePath);
 });
-registerIPCHandler('SESSION_OPEN_SHARED_EDITOR', (relativePath) =>
-    sessionManager.openSharedEditor(relativePath),
-);
-registerIPCHandler('SESSION_CREATE_UNTITLED', (content) =>
-    sessionManager.createUntitledBuffer(content),
-);
-registerIPCHandler('SESSION_CLOSE_SHARED_EDITOR', (relativePath) =>
-    sessionManager.closeSharedEditor(relativePath),
-);
-registerIPCHandler(
-    'SESSION_PROMOTE_UNTITLED',
-    (untitledPath, filePath, content) =>
-        sessionManager.promoteUntitled(untitledPath, filePath, content),
-);
 registerIPCHandler('SESSION_GET_DOC_STATE', (relativePath) =>
     sessionManager.getDocState(relativePath),
 );
@@ -3864,34 +3149,13 @@ registerIPCHandler('SESSION_COMMIT_CONTROL', (intent) =>
 registerIPCHandler('SESSION_SEND_LIVE_CONTROL', (event) => {
     sessionManager.sendLiveControl(event);
 });
-registerIPCHandler(
-    'SESSION_SET_CONTROL_LOCK',
-    (bufferPath, controlId, locked) => {
-        sessionManager.setControlLock(bufferPath, controlId, locked);
-    },
-);
-registerIPCHandler(
-    'SESSION_PLAYBACK_RUN',
-    (bufferPath, trigger, tempoMeta, scope) =>
-        sessionManager.requestPlaybackRun(
-            bufferPath,
-            trigger,
-            tempoMeta,
-            scope,
-        ),
+registerIPCHandler('SESSION_PLAYBACK_RUN', (bufferPath, trigger, tempoMeta) =>
+    sessionManager.requestPlaybackRun(bufferPath, trigger, tempoMeta),
 );
 registerIPCHandler('SESSION_PLAYBACK_STOP', () =>
     sessionManager.requestPlaybackStop(),
 );
-registerIPCHandler('SESSION_CANCEL_ASSET_SYNC', () =>
-    sessionManager.cancelAssetSync(),
-);
-registerIPCHandler('SESSION_CLAIM_SLOT', (bufferPath, slotId, mode, takeover) =>
-    sessionManager.claimSlot(bufferPath, slotId, mode, takeover),
-);
-registerIPCHandler('SESSION_RELEASE_SLOT', (bufferPath, slotId) =>
-    sessionManager.releaseSlot(bufferPath, slotId),
-);
+registerSessionEditingHandlers(registerIPCHandler, sessionManager);
 
 app.on('ready', () => {
     handleMediaProtocol(

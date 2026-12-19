@@ -5,7 +5,7 @@ import { executePatchScript } from '../executor';
 import { patchRefusal } from '../patchRefusal';
 import { loadWav } from './runPatch';
 
-function runSl2(source: string) {
+function runSlots(source: string) {
     const result = compilePatch(source);
     if (result.status !== 'ok') {
         if (result.status === 'refused') {
@@ -23,9 +23,9 @@ function runSl2(source: string) {
     });
 }
 
-describe('.sl2 runtime module IDs and void global calls', () => {
+describe('runtime module IDs and void global calls', () => {
     it('prefixes module IDs with their top-level const, track, or void global callee name', () => {
-        const res = runSl2(
+        const res = runSlots(
             [
                 '$setTempo(128)',
                 '$setEndOfChainCb((s) => s.reverb(1))',
@@ -44,21 +44,21 @@ describe('.sl2 runtime module IDs and void global calls', () => {
     });
 
     it('allows bare top-level `$` calls and standard JS statements', () => {
-        const bare = runSl2('$saw("c2").scope()');
+        const bare = runSlots('$saw("c2").scope()');
         expect(bare.patch.modules.some((m) => m.moduleType === '$saw')).toBe(
             true,
         );
         expect(bare.patch.scopes.length).toBe(1);
         expect(() =>
-            runSl2(
+            runSlots(
                 'const cfg = { cutoff: 800 }\nObject.assign(cfg, { cutoff: 1200 })\nbass: $saw("c2").lpf(cfg.cutoff)',
             ),
         ).not.toThrow();
     });
 
     it('keeps sibling binding module IDs stable when editing another binding', () => {
-        const before = runSl2('bass: $saw("c2")\nlead: $saw("c4")');
-        const after = runSl2(
+        const before = runSlots('bass: $saw("c2")\nlead: $saw("c4")');
+        const after = runSlots(
             'bass: $saw("c2").add($saw("c3"))\nlead: $saw("c4")',
         );
         const leadBefore = before.patch.modules
@@ -72,7 +72,7 @@ describe('.sl2 runtime module IDs and void global calls', () => {
     });
 
     it('inherits active top-level binding across nested functions and helper calls', () => {
-        const res = runSl2(
+        const res = runSlots(
             [
                 'const makeVoice = (pitch: string) => {',
                 '  const osc = $saw(pitch)',
@@ -93,15 +93,15 @@ describe('.sl2 runtime module IDs and void global calls', () => {
         expect(ids).toContain('lead/$lpf-1');
     });
 
-    it('rejects explicit module id on modules and $buffer in .sl2 while allowing internal controls', () => {
-        expect(() => runSl2('bass: $saw("c2", { id: "mySaw" })')).toThrow(
+    it('rejects explicit module id on modules and $buffer while allowing internal controls', () => {
+        expect(() => runSlots('bass: $saw("c2", { id: "mySaw" })')).toThrow(
             /explicit `id` is not allowed/,
         );
         expect(() =>
-            runSl2('const buf = $buffer($saw("c2"), 1, { id: "myBuf" })'),
+            runSlots('const buf = $buffer($saw("c2"), 1, { id: "myBuf" })'),
         ).toThrow(/explicit `id` is not allowed/);
 
-        const ok = runSl2(
+        const ok = runSlots(
             [
                 '$setTempo(130)',
                 'const cut = $slider("Cutoff", 800, 100, 4000)',
@@ -113,9 +113,9 @@ describe('.sl2 runtime module IDs and void global calls', () => {
     });
 });
 
-describe('.sl2 patterns and cycle replacement', () => {
+describe('patterns and cycle replacement', () => {
     it('materializes pure-blueprint patterns per consuming slot and memoizes within a slot', () => {
-        const res = runSl2(
+        const res = runSlots(
             [
                 'const melody = $`c4 e4 g4`',
                 'lead: $saw(melody).amp($perc(melody))',
@@ -136,7 +136,7 @@ describe('.sl2 patterns and cycle replacement', () => {
     });
 
     it('materializes transformed const patterns inside their consuming slot', () => {
-        const res = runSl2(
+        const res = runSlots(
             [
                 'const base = $`c3 e3 g3`',
                 'const up = base.trans("12")',
@@ -158,7 +158,7 @@ describe('.sl2 patterns and cycle replacement', () => {
     });
 
     it('supports $cycle global and .cycle() method alongside .groove/.velocity/.lanes on patterns', () => {
-        const res = runSl2(
+        const res = runSlots(
             [
                 'const g = $groove({ timing: [0, 0.3], velocity: [1, 0.6], grid: 8 })',
                 'const seq = $`c4 e4 g4 c5 g4 e4 c4 g3`.groove(g).velocity(g._velocity).lanes(3).ribbon(0, 2)',
@@ -199,7 +199,7 @@ describe('.sl2 patterns and cycle replacement', () => {
     });
 
     it('lets .cycle() / $cycle config override pattern settings and rejects explicit id', () => {
-        const res = runSl2(
+        const res = runSlots(
             [
                 'const g = $groove({ timing: [0, 0.3], grid: 8 })',
                 'rib: $saw($`c4 e4 g4`.ribbon(0, 1).cycle({ ribbon: [1, 2] }))',
@@ -215,35 +215,35 @@ describe('.sl2 patterns and cycle replacement', () => {
         expect(byId.get('grv/$cycle-1')!.params.groove).toBe(0);
 
         expect(() =>
-            runSl2('lead: $saw($cycle($`c4`, { id: "myCycle" }))'),
+            runSlots('lead: $saw($cycle($`c4`, { id: "myCycle" }))'),
         ).toThrow(/explicit `id` is not allowed/);
         expect(() =>
-            runSl2('lead: $saw($`c4`.cycle({ id: "myCycle" }))'),
+            runSlots('lead: $saw($`c4`.cycle({ id: "myCycle" }))'),
         ).toThrow(/explicit `id` is not allowed/);
     });
 
     it('does not leak := inline bindings outside their label, const, or void global call', () => {
         expect(() =>
-            runSl2(
+            runSlots(
                 'bass: $saw(seq := $`c2 e2`).amp($perc(seq))\nlead: $sine(seq)',
             ),
         ).toThrow();
         expect(() =>
-            runSl2('const a = $saw(f := "c2")\nlead: $sine(f)'),
+            runSlots('const a = $saw(f := "c2")\nlead: $sine(f)'),
         ).toThrow();
         expect(() =>
-            runSl2('$setTempo(bpm := 120)\nlead: $sine(bpm)'),
+            runSlots('$setTempo(bpm := 120)\nlead: $sine(bpm)'),
         ).toThrow();
 
-        const res = runSl2('bass: $saw(seq := $`c2 e2`).amp($perc(seq))');
+        const res = runSlots('bass: $saw(seq := $`c2 e2`).amp($perc(seq))');
         const cycle = res.patch.modules.find((m) => m.moduleType === '$cycle');
         expect(cycle?.id).toBe('bass/$cycle-1');
     });
 });
 
-describe('.sl2 automatic binding cGroups', () => {
+describe('automatic binding cGroups', () => {
     it('places controls in their declaring const/track cGroup and allows duplicate labels across bindings', () => {
-        const res = runSl2(
+        const res = runSlots(
             [
                 'const map = $drumMap({ chaos: $slider("chaos", 2, 0, 5) })',
                 'kick: $tr808.kick(map._bd, { decay: $slider("decay", 3, 0, 5) })',
@@ -282,7 +282,7 @@ describe('.sl2 automatic binding cGroups', () => {
     });
 
     it('nests a track binding cGroup under its parent $group track regardless of declaration order', () => {
-        const res = runSl2(
+        const res = runSlots(
             [
                 'kick$drums: $tr808.kick($`x`, { decay: $slider("decay", 3, 0, 5) })',
                 'conga$perc: $tr808.highConga($`x`, { decay: $slider("decay", 1, 0, 5) })',
@@ -299,7 +299,7 @@ describe('.sl2 automatic binding cGroups', () => {
     });
 
     it('lets an explicit $cGroup argument override the binding automatic cGroup', () => {
-        const res = runSl2(
+        const res = runSlots(
             [
                 'const fx = $cGroup("fx")',
                 'drums: $group()',
@@ -313,7 +313,7 @@ describe('.sl2 automatic binding cGroups', () => {
     });
 
     it('places controls inside top-level void global calls at root []', () => {
-        const res = runSl2(
+        const res = runSlots(
             [
                 '$setMainGain($slider("main", 5, 0, 5))',
                 '$setEndOfChainCb((s) => s.reverb($slider("verb", 1, 0, 5)))',
@@ -332,7 +332,7 @@ describe('.sl2 automatic binding cGroups', () => {
     });
 
     it('uses lexical binding for controls created inside helper functions, $bus, $group, and $setEndOfChainCb', () => {
-        const res = runSl2(
+        const res = runSlots(
             [
                 'const makeVoice = (p: string) => $saw(p).lpf($slider("cut", 800, 100, 4000))',
                 'const fx = (s: Collection) => s.reverb($slider("verb", 1, 0, 5))',
@@ -353,7 +353,7 @@ describe('.sl2 automatic binding cGroups', () => {
 
     it('validates control placement inside $setEndOfChainCb callbacks at runtime', () => {
         expect(() =>
-            runSl2(
+            runSlots(
                 [
                     '$setEndOfChainCb((s) => { const mk = $slider; return s.amp(mk("dyn", 4, 0, 5)) })',
                     'bass: $saw("c2")',
@@ -364,18 +364,18 @@ describe('.sl2 automatic binding cGroups', () => {
 
     it('rejects .lanes() on or before .kit(), rejects explicit id on chains, and prefixes scalar/video/pianoroll IDs', () => {
         expect(() =>
-            runSl2('kick: $tr808.kick($`bd`.kit().lanes(2).k.bd)'),
+            runSlots('kick: $tr808.kick($`bd`.kit().lanes(2).k.bd)'),
         ).toThrow(/lane count is fixed/);
         expect(() =>
-            runSl2(
+            runSlots(
                 'kick: $tr808.kick($`bd sd`.lanes(2).kit(["bd", "sd"]).k.bd)',
             ),
         ).toThrow(/lane count is fixed/);
         expect(() =>
-            runSl2('bass: $saw("c2").reverb(1, { id: "myRev" })'),
+            runSlots('bass: $saw("c2").reverb(1, { id: "myRev" })'),
         ).toThrow(/explicit `id` is not allowed/);
 
-        const scalarRes = runSl2('dc: 1\nlead: $saw("c3").pianoroll()');
+        const scalarRes = runSlots('dc: 1\nlead: $saw("c3").pianoroll()');
         expect(
             scalarRes.patch.modules.some(
                 (m) => m.moduleType === '$signal' && m.id.startsWith('dc/'),
@@ -388,7 +388,7 @@ describe('.sl2 automatic binding cGroups', () => {
             ),
         ).toBe(true);
 
-        const vidRes = runSl2(
+        const vidRes = runSlots(
             [
                 'const clip = $v.video("/clips/loop.mp4")',
                 'audio: clip.audio',
@@ -400,7 +400,7 @@ describe('.sl2 automatic binding cGroups', () => {
     });
 
     it('allows non-void top-level global calls alongside settings', () => {
-        const res = runSl2('$setTempo(120)\n$saw("c2")');
+        const res = runSlots('$setTempo(120)\n$saw("c2")');
         expect(res.patch.modules.map((m) => m.id)).toContain('$saw/$saw-1');
     });
 });

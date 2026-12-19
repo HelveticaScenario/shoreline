@@ -7,12 +7,7 @@ import {
     CollectionWithRange,
 } from './GraphBuilder';
 import type { Channels } from '../../shared/dsl/channels';
-import type {
-    PatchDialect,
-    PatchLocation,
-    RunTableCall,
-    SourceSpan,
-} from '@shoreline/lang';
+import type { PatchLocation, RunTableCall, SourceSpan } from '@shoreline/lang';
 import {
     chooseOutput,
     elementSlot,
@@ -255,8 +250,8 @@ export class DSLContext {
         throw new Error(`${module}: .syx loading is not available`);
     };
 
-    constructor(schemas: ModuleSchema[], dialect: PatchDialect = 'sl') {
-        this.builder = new GraphBuilder(schemas, dialect);
+    constructor(schemas: ModuleSchema[]) {
+        this.builder = new GraphBuilder(schemas);
 
         const factories = new Map(
             schemas.map((schema) => [schema.name, this.createFactory(schema)]),

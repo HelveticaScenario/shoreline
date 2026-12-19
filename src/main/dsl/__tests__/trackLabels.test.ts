@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, test } from 'vitest';
-import type { ModuleSpec, PatchGraph } from '@modular/core';
+import type { PatchGraph } from '@modular/core';
 import type { VuMeterDef } from '../../../shared/dsl/vuMeterTypes';
 import { busSends } from './busSends';
 import { runPatch } from './runPatch';
@@ -14,14 +14,11 @@ function meters(patch: PatchGraph): VuMeterDef[] {
     return (patch.vuMeters as unknown as VuMeterDef[]).filter((m) => !m.main);
 }
 
-function moduleById(patch: PatchGraph, id: string): ModuleSpec {
-    const module = patch.modules.find((m) => m.id === id);
-    expect(module, `module ${id} should exist`).toBeDefined();
-    return module!;
-}
-
-function gateOf(patch: PatchGraph, key: string): unknown {
-    return moduleById(patch, `__vuMute_${key}`).params.value;
+/** Track `key`'s mixer strip flags, which the engine gates it from. */
+function flagsOf(patch: PatchGraph, key: string) {
+    const strip = patch.mixer?.strips.find((s) => s.key === key);
+    expect(strip, `strip ${key} should exist`).toBeDefined();
+    return { mute: strip!.mute, solo: strip!.solo };
 }
 
 describe('track labels', () => {
@@ -72,10 +69,10 @@ d: $sine('b4')
             { key: 'c', mute: false, solo: true },
             { key: 'd', mute: false, solo: false },
         ]);
-        expect(gateOf(patch, 'a')).toBe(0);
-        expect(gateOf(patch, 'b')).toBe(5);
-        expect(gateOf(patch, 'c')).toBe(5);
-        expect(gateOf(patch, 'd')).toBe(0);
+        expect(flagsOf(patch, 'a')).toEqual({ mute: true, solo: false });
+        expect(flagsOf(patch, 'b')).toEqual({ mute: false, solo: true });
+        expect(flagsOf(patch, 'c')).toEqual({ mute: false, solo: true });
+        expect(flagsOf(patch, 'd')).toEqual({ mute: false, solo: false });
     });
 
     test('a track both muted and soloed plays, as a soloed track does', () => {
@@ -89,9 +86,9 @@ c: $sine('g4')
             { key: 'b', mute: true, solo: true },
             { key: 'c', mute: false, solo: false },
         ]);
-        expect(gateOf(patch, 'a')).toBe(5);
-        expect(gateOf(patch, 'b')).toBe(5);
-        expect(gateOf(patch, 'c')).toBe(0);
+        expect(flagsOf(patch, 'a')).toEqual({ mute: true, solo: true });
+        expect(flagsOf(patch, 'b')).toEqual({ mute: true, solo: true });
+        expect(flagsOf(patch, 'c')).toEqual({ mute: false, solo: false });
     });
 
     test('muting keeps the hidden module ids, which follow the name', () => {

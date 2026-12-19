@@ -397,7 +397,11 @@ describe('gate chain compilation', () => {
         const patch = execPatch(`_lead: $sine('c4').track({ gain: 2 })`);
         // Tap = the gain stage; the gate stage reads from it.
         expect(moduleById(patch, '__vuTap_lead').moduleType).toBe('$gain');
-        expect(moduleById(patch, '__vuMute_lead').params.value).toBe(0);
+        expect(patch.mixer?.strips[0]).toMatchObject({
+            gainModuleId: '__vuGain_lead',
+            mute: true,
+            muteModuleId: '__vuMute_lead',
+        });
     });
 
     test('a fresh execution resets ordinals and labels', () => {
@@ -461,7 +465,6 @@ describe('$trackTap', () => {
             module: '__vuMute_bass',
             port: 'output',
         });
-        expect(moduleById(patch, '__vuMute_bass').params.value).toBe(0);
     });
 
     test('.level and .panning tap the lifted controls', () => {

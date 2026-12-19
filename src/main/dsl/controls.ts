@@ -33,7 +33,7 @@ export interface ControlDeps {
     ): CollectionWithRange;
     /**
      * Default control group path when `$slider`, `$btn`, or `$toggleBtn` omits
-     * its explicit `group` argument (used in `.sl2` for automatic binding cGroups).
+     * its explicit `group` argument (used for automatic binding cGroups).
      */
     defaultGroup?: (location?: PatchLocation) => string[];
 }
