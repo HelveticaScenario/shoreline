@@ -3,7 +3,6 @@ import {
     firstNewError,
     growth,
     parseShoreline,
-    type PatchDialect,
     type ShorelineDiagnostic,
     type SourceEdit,
 } from '@shoreline/lang';
@@ -16,7 +15,6 @@ export function addsSyntaxError(
     text: string,
     known: readonly ShorelineDiagnostic[],
     edit: SourceEdit,
-    dialect?: PatchDialect,
 ): boolean {
     const key = (end: number, { code }: ShorelineDiagnostic) =>
         `${end}:${code}`;
@@ -27,7 +25,7 @@ export function addsSyntaxError(
               ? [key(error.end + growth(edit), error)]
               : [],
     );
-    const { diagnostics } = parseShoreline(applyEdit(text, edit), { dialect });
+    const { diagnostics } = parseShoreline(applyEdit(text, edit));
     return (
         firstNewError(before, diagnostics, (error) => key(error.end, error)) !==
         undefined

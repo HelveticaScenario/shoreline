@@ -12,7 +12,7 @@ function treeOf(source: string) {
 }
 
 describe('buildPatchDocumentTree', () => {
-    it('classifies top-level .sl2 slots and wires hard vs symbolic dependencies', () => {
+    it('classifies top-level slots and wires hard vs symbolic dependencies', () => {
         const src = [
             'type Pitch = string',
             '$setTempo(128)',
@@ -283,5 +283,96 @@ describe('lowerSlotsForRuntime', () => {
         expect(lowered.code).toContain('__sl_in("stmt:leadNote,lfo"');
         expect(lowered.code).toContain('__sl_slot("const:Gain", "const"');
         expect(lowered.code).toContain('__sl_slot("const:N", "const"');
+    });
+});
+
+describe('slot identity and mutation edges', () => {
+    it('keeps the ID a broken setting, call or statement has once it parses', () => {
+        const ids = (...lines: string[]) =>
+            treeOf(lines.join('\n')).slots.map((s) => [s.id, s.validity]);
+        expect(ids('$setTempo(12')).toEqual([
+            ['setting:$setTempo', 'syntax_error'],
+        ]);
+        expect(ids('console.log(')).toEqual([
+            ['call:console.log', 'syntax_error'],
+        ]);
+        expect(
+            ids('const cfg = { a: 1, b: 2 }', 'cfg.a = (', 'cfg.b = 2'),
+        ).toEqual([
+            ['const:cfg', 'valid'],
+            ['stmt:cfg', 'syntax_error'],
+            ['stmt:cfg#1', 'valid'],
+        ]);
+    });
+
+    it('keys a type-only statement without a name by what it is', () => {
+        expect(treeOf(';\n;').slots.map((s) => s.id)).toEqual([
+            'type:EmptyStatement',
+            'type:EmptyStatement#1',
+        ]);
+    });
+
+    it('runs a function named as a value, so its reads count', () => {
+        const tree = treeOf(
+            [
+                'const cfg = { a: 1 }',
+                'function v() { return $saw(cfg.a) }',
+                'cfg.a = 2',
+                'x: $mix([1].map(v))',
+            ].join('\n'),
+        );
+        expect(tree.byId.get('const:v')?.hoisted).toBe(true);
+        expect(tree.byId.get('track:x')?.deps.consts).toEqual(
+            expect.arrayContaining(['const:v', 'stmt:cfg']),
+        );
+    });
+
+    it('writes through a binding declared from another', () => {
+        const tree = treeOf(
+            [
+                'const cfg = { a: 1 }',
+                'const o = cfg',
+                'o.a = 2',
+                'x: $saw(cfg.a)',
+            ].join('\n'),
+        );
+        expect(tree.byId.get('stmt:o')?.mutatedConsts).toEqual(
+            expect.arrayContaining(['const:o', 'const:cfg']),
+        );
+        expect(tree.byId.get('track:x')?.deps.consts).toContain('stmt:o');
+    });
+
+    it('does not count a value handed to a method as written', () => {
+        const tree = treeOf(
+            [
+                'const lfo = $sine(1)',
+                'const d = $deferred()',
+                'd.set(lfo)',
+                'x: $saw(lfo)',
+            ].join('\n'),
+        );
+        expect(tree.byId.get('track:x')?.deps.consts).toEqual(['const:lfo']);
+    });
+
+    it('gives the same tree for the same parse', () => {
+        const parsed = parseShoreline('x: $saw("c2")', { cache: false });
+        expect(buildPatchDocumentTree(parsed)).toBe(
+            buildPatchDocumentTree(parsed),
+        );
+    });
+
+    it('holds a slot calling a function whose upstream failed at run time', () => {
+        const lowered = lowerSlotsForRuntime(
+            treeOf(
+                [
+                    'const cfg = { a: 1 }',
+                    'function v() { return cfg.a }',
+                    'x: $saw(v())',
+                ].join('\n'),
+            ),
+        );
+        expect(lowered.code).toContain(
+            'function v() { return cfg.a }\n__sl_slot("const:v", "const", ["const:cfg"], () => {});',
+        );
     });
 });

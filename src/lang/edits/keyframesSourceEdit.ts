@@ -8,7 +8,6 @@
  */
 import { isIdentifier, outerRange, type ShorelineNode } from '../ast';
 import { callArguments, isRewritableLiteral } from '../astLiterals';
-import type { PatchDialect } from '../dialect';
 import type { ParseResult } from '../parser';
 import { spanOf, type SourceSpan } from '../spans';
 import { applyEdit, diffEdit, type SourceEdit } from '../textEdit';
@@ -144,13 +143,8 @@ type Located =
     | { ok: false; reason: 'stale' | 'unsupported' };
 
 /** Find the call and its list, which must hold `count` keyframes. */
-function locate(
-    source: string,
-    anchor: number,
-    count: number,
-    dialect?: PatchDialect,
-): Located {
-    const found = locateCall(source, anchor, KEYFRAMES_MODULE_TYPE, dialect);
+function locate(source: string, anchor: number, count: number): Located {
+    const found = locateCall(source, anchor, KEYFRAMES_MODULE_TYPE);
     if (!found.ok) {
         return found;
     }
@@ -204,10 +198,9 @@ export function keyframeLiteralSpans(
     anchor: number,
     count: number,
     literals: readonly KeyframeLiteral[],
-    dialect?: PatchDialect,
 ): Map<string, SourceSpan> {
     const spans = new Map<string, SourceSpan>();
-    const found = locate(source, anchor, count, dialect);
+    const found = locate(source, anchor, count);
     const keyframes = found.ok ? elementsOf(found.list) : [];
     for (const literal of literals) {
         const keyframe = keyframes[literal.op.index];
@@ -286,9 +279,8 @@ export function computeKeyframesSourceEdit(
     count: number,
     op: KeyframesSourceOp,
     layout: CodeStyle,
-    dialect?: PatchDialect,
 ): SourceEditResult {
-    const loc = locate(source, anchor, count, dialect);
+    const loc = locate(source, anchor, count);
     if (!loc.ok) {
         return loc;
     }

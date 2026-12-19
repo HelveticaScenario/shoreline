@@ -10,8 +10,8 @@ import {
 import { unwrapAssertions } from './nodeQueries';
 import type { ScopeIndex } from './scope';
 
-/** A valid `.sl2` top-level `const name = expr` binding. */
-export interface Sl2ConstBinding {
+/** A valid top-level `const name = expr` binding. */
+export interface TopLevelConstBinding {
     declaration: VariableDeclaration;
     id: Identifier;
     init: Expression;
@@ -19,10 +19,12 @@ export interface Sl2ConstBinding {
 }
 
 /**
- * Matches a valid `.sl2` top-level `const` binding: a single named identifier
+ * Matches a valid top-level `const` binding: a single named identifier
  * (`const name = expr`), without destructuring or comma lists.
  */
-export function sl2ConstBinding(node: ShorelineNode): Sl2ConstBinding | null {
+export function topLevelConstBinding(
+    node: ShorelineNode,
+): TopLevelConstBinding | null {
     if (
         node.type !== 'VariableDeclaration' ||
         node.kind !== 'const' ||
@@ -43,8 +45,8 @@ export function sl2ConstBinding(node: ShorelineNode): Sl2ConstBinding | null {
     };
 }
 
-/** A `.sl2` top-level call to a global function or global method. */
-export interface Sl2GlobalCall {
+/** A top-level call to a global function or global method. */
+export interface TopLevelGlobalCall {
     statement: ExpressionStatement;
     call: CallExpression;
     calleeName: string;
@@ -52,14 +54,15 @@ export interface Sl2GlobalCall {
 
 /**
  * Matches a top-level call to a global function or global object method
- * (e.g. `$setTempo(120)`, `$setMainGain(5)`, `console.log(...)`, `$saw('c').scope()`).
+ * (e.g. `$setTempo(120)`, `$setMainGain(5)`, `console.log(...)`). A chain
+ * on a call's result (`$saw('c').scope()`) is a general statement.
  * Runtime lowering wraps it in `__sl_in(calleeName, ...)` so any nested modules
  * created inside the call receive deterministic binding-scoped IDs.
  */
-export function sl2GlobalCall(
+export function topLevelGlobalCall(
     node: ShorelineNode,
     scopes: ScopeIndex,
-): Sl2GlobalCall | null {
+): TopLevelGlobalCall | null {
     if (
         node.type !== 'ExpressionStatement' ||
         node.expression.type !== 'CallExpression'

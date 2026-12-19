@@ -22,7 +22,7 @@ function apply(source: string, edit: SourceEdit | null): string | null {
     return edit ? applyEdit(source, edit) : null;
 }
 
-describe('.sl2 source writeback', () => {
+describe('panel source writeback', () => {
     describe('EQ panel edits', () => {
         const source = [
             `const wav = '/wavs/alan.wav'`,
@@ -38,16 +38,11 @@ describe('.sl2 source writeback', () => {
         const target = { count: 1, list: null, listCount: 1 };
 
         test('locates literal spans inside a track referencing const bindings', () => {
-            const spans = eqLiteralSpans(
-                source,
-                anchor,
-                [
-                    { field: 'freq', index: 0, key: 'freq', target },
-                    { field: 'gain', index: 0, key: 'gain', target },
-                    { field: 'q', index: 0, key: 'q', target },
-                ],
-                'sl',
-            );
+            const spans = eqLiteralSpans(source, anchor, [
+                { field: 'freq', index: 0, key: 'freq', target },
+                { field: 'gain', index: 0, key: 'gain', target },
+                { field: 'q', index: 0, key: 'q', target },
+            ]);
             expect(spans.size).toBe(3);
             expect(
                 source.slice(spans.get('freq')!.start, spans.get('freq')!.end),
@@ -71,7 +66,6 @@ describe('.sl2 source writeback', () => {
                     kind: 'add',
                 },
                 CODE_STYLE,
-                'sl',
             );
             expect(added.ok).toBe(true);
             if (!added.ok) {
@@ -81,10 +75,9 @@ describe('.sl2 source writeback', () => {
             expect(afterAdd).toContain(
                 `{ type: 'peak', freq: '200hz', gain: 3 }`,
             );
-            expect(
-                parseShoreline(afterAdd, { cache: false, dialect: 'sl' })
-                    .recovered,
-            ).toBe(false);
+            expect(parseShoreline(afterAdd, { cache: false }).recovered).toBe(
+                false,
+            );
 
             const split = computeEqLaneEdit(
                 source,
@@ -92,17 +85,15 @@ describe('.sl2 source writeback', () => {
                 0,
                 { kind: 'split' },
                 CODE_STYLE,
-                'sl',
             );
             expect(split.ok).toBe(true);
             if (!split.ok) {
                 return;
             }
             const afterSplit = apply(source, split.edit)!;
-            expect(
-                parseShoreline(afterSplit, { cache: false, dialect: 'sl' })
-                    .recovered,
-            ).toBe(false);
+            expect(parseShoreline(afterSplit, { cache: false }).recovered).toBe(
+                false,
+            );
         });
     });
 
@@ -114,26 +105,20 @@ describe('.sl2 source writeback', () => {
         const anchor = source.indexOf('$keyframes');
 
         test('locates literal spans and edits keyframes in a const binding', () => {
-            const spans = keyframeLiteralSpans(
-                source,
-                anchor,
-                3,
-                [
-                    {
-                        key: 'v1',
-                        op: { index: 1, kind: 'value', lane: 0 },
-                        part: 0,
-                        parts: 1,
-                    },
-                    {
-                        key: 'p1',
-                        op: { index: 1, kind: 'position', position: '0.5' },
-                        part: 0,
-                        parts: 1,
-                    },
-                ],
-                'sl',
-            );
+            const spans = keyframeLiteralSpans(source, anchor, 3, [
+                {
+                    key: 'v1',
+                    op: { index: 1, kind: 'value', lane: 0 },
+                    part: 0,
+                    parts: 1,
+                },
+                {
+                    key: 'p1',
+                    op: { index: 1, kind: 'position', position: '0.5' },
+                    part: 0,
+                    parts: 1,
+                },
+            ]);
             expect(
                 source.slice(spans.get('v1')!.start, spans.get('v1')!.end),
             ).toBe('5');
@@ -147,7 +132,6 @@ describe('.sl2 source writeback', () => {
                 3,
                 { index: 2, kind: 'add', position: '0.75', value: '2.5' },
                 CODE_STYLE,
-                'sl',
             );
             expect(added.ok).toBe(true);
             if (!added.ok) {
@@ -167,7 +151,6 @@ describe('.sl2 source writeback', () => {
                 3,
                 { kind: 'wrap', wrap: false },
                 CODE_STYLE,
-                'sl',
             );
             expect(wrapped.ok).toBe(true);
             if (!wrapped.ok) {
@@ -195,21 +178,19 @@ describe('.sl2 source writeback', () => {
                     trigger: true,
                 },
                 CODE_STYLE,
-                'sl',
             );
             const result = apply(source, edit)!;
             expect(result).toContain(`height: 120`);
             expect(result).toContain(`timebase: 'bar'`);
             expect(result).toContain(`range: [-10, 10]`);
             expect(result).toContain(`trigger: true`);
-            expect(
-                parseShoreline(result, { cache: false, dialect: 'sl' })
-                    .recovered,
-            ).toBe(false);
+            expect(parseShoreline(result, { cache: false }).recovered).toBe(
+                false,
+            );
         });
     });
 
-    describe('Mixer edits on .sl2 tracks', () => {
+    describe('Mixer edits on tracks', () => {
         test('chains .track() directly onto a track expression without extra parens', () => {
             const source = [
                 `const drumG = $cGroup('drums')`,
@@ -225,14 +206,12 @@ describe('.sl2 source writeback', () => {
                 4.25,
                 false,
                 CODE_STYLE,
-                'sl',
             );
             const result = apply(source, edit)!;
             expect(result).toBe(`${source}.track({ gain: 4.25 })`);
-            expect(
-                parseShoreline(result, { cache: false, dialect: 'sl' })
-                    .recovered,
-            ).toBe(false);
+            expect(parseShoreline(result, { cache: false }).recovered).toBe(
+                false,
+            );
         });
 
         test('edits and removes options on .track({ ... }), mute/solo, sends, and top-level main gain', () => {
@@ -254,20 +233,16 @@ describe('.sl2 source writeback', () => {
                     3.5,
                     false,
                     CODE_STYLE,
-                    'sl',
                 ),
             )!;
             expect(gainEdited).toContain(`.track({ gain: 3.5 })`);
 
             const muted = apply(
                 source,
-                computeTrackStateEdit(
-                    source,
-                    anchor,
-                    'kick',
-                    { mute: true, solo: false },
-                    'sl',
-                ),
+                computeTrackStateEdit(source, anchor, 'kick', {
+                    mute: true,
+                    solo: false,
+                }),
             )!;
             expect(muted).toContain(`_kick: $tr808`);
 
@@ -282,7 +257,6 @@ describe('.sl2 source writeback', () => {
                     false,
                     new Set(['verb']),
                     CODE_STYLE,
-                    'sl',
                 ),
             )!;
             expect(sent).toContain(
@@ -304,31 +278,30 @@ describe('.sl2 source writeback', () => {
                     false,
                     new Set(['verb']),
                     CODE_STYLE,
-                    'sl',
                 ),
             ).toBeNull();
 
             const withMainGain = apply(
                 source,
-                computeSetMainGainEdit(source, 4.5, 'sl'),
+                computeSetMainGainEdit(source, 4.5),
             )!;
             expect(withMainGain).toContain(`\n$setMainGain(4.5)\n`);
             const editedMainGain = apply(
                 withMainGain,
-                computeSetMainGainEdit(withMainGain, 3.25, 'sl'),
+                computeSetMainGainEdit(withMainGain, 3.25),
             )!;
             expect(editedMainGain).toContain(`\n$setMainGain(3.25)\n`);
         });
     });
 
-    describe('Control extraction and group collapse in .sl2', () => {
+    describe('Control extraction and group collapse', () => {
         test('resolves nested const cGroup + child cGroup and toggles collapse', () => {
             const source = [
                 `const drumG = $cGroup('drums', { collapsed: true })`,
                 `const g = $cGroup('kick', { group: drumG })`,
                 `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5, g) })`,
             ].join('\n');
-            const extracted = extractControls(source, 'sl');
+            const extracted = extractControls(source);
             expect(extracted.groups.map((g) => [...g.group, g.label])).toEqual([
                 ['drums'],
                 ['drums', 'kick'],
@@ -342,7 +315,6 @@ describe('.sl2 source writeback', () => {
                 kickGroup.callStart,
                 true,
                 CODE_STYLE,
-                'sl',
             );
             const result = apply(source, edit)!;
             expect(result).toContain(

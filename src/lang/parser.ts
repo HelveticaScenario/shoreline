@@ -6,7 +6,6 @@ import type {
     SourceSpan,
     TrackStatement,
 } from './ast';
-import type { PatchDialect } from './dialect';
 import type { GrammarError } from './lenientPlugin';
 import { containsSpan } from './spans';
 import {
@@ -20,7 +19,6 @@ export type { BrokenStatement };
 
 export interface ParseResult {
     source: string;
-    dialect: PatchDialect;
     program: Program;
     comments: Comment[];
     diagnostics: ShorelineDiagnostic[];
@@ -97,8 +95,6 @@ export interface ParseShorelineOptions {
     recover?: boolean;
     /** Reuse and remember results by source text (default: true). */
     cache?: boolean;
-    /** Language dialect (default: `'sl'`). */
-    dialect?: PatchDialect;
 }
 
 const PARSE_CACHE_LIMIT = 8;
@@ -119,35 +115,32 @@ export function parseShoreline(
     source: string,
     options?: ParseShorelineOptions,
 ): ParseResult {
-    const dialect: PatchDialect = options?.dialect ?? 'sl';
     const recover = options?.recover ?? true;
     const cache = recover && (options?.cache ?? true);
-    const cacheKey = `${dialect}\0${source}`;
     if (cache) {
-        const cached = parseCache.get(cacheKey);
+        const cached = parseCache.get(source);
         if (cached) {
-            parseCache.delete(cacheKey);
-            parseCache.set(cacheKey, cached);
+            parseCache.delete(source);
+            parseCache.set(source, cached);
             return cached;
         }
     }
 
     const { broken, comments, grammarErrors, program } = recover
-        ? parseRecovering(source, dialect)
-        : parseStrictly(source, dialect);
+        ? parseRecovering(source)
+        : parseStrictly(source);
     promoteTrackStatements(program, source);
     const result: ParseResult = {
         broken,
         comments,
         diagnostics: broken.map(({ diagnostic }) => diagnostic),
-        dialect,
         grammarErrors,
         program,
         recovered: broken.length > 0,
         source,
     };
     if (cache) {
-        cacheResult(cacheKey, result);
+        cacheResult(source, result);
     }
     return result;
 }

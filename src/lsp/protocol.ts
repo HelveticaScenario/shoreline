@@ -29,7 +29,12 @@ export interface CompileForRuntimeRequest {
     requestId: string;
     uri?: string;
     source: string;
-    /** Transpile `source` directly as already-lowered TypeScript (for `.sl2` sub-program runs). */
+    /**
+     * Transpile `source` directly as already-lowered TypeScript (for slot
+     * sub-program runs). Its result carries only the code to run, and the
+     * errors of a refusal are at offsets in `source`, for the caller to map
+     * with its lowering (`loweredSpanToPatch`).
+     */
     preLowered?: boolean;
 }
 

@@ -10,7 +10,6 @@ import {
     controlLiteral,
     stringLiteral,
 } from '../astLiterals';
-import type { PatchDialect } from '../dialect';
 import { parseShoreline } from '../parser';
 import type { ButtonDefinition } from '../../shared/dsl/buttonTypes';
 import { findControlCalls, GROUP_ARG_INDEX } from './controlCalls';
@@ -59,7 +58,7 @@ export interface StaticGroup extends CallSite {
     group: string[];
     collapsed: boolean;
     collapsible: boolean;
-    /** True when created automatically for a `.sl2` top-level binding. */
+    /** True when created automatically for a top-level binding. */
     auto?: boolean;
 }
 
@@ -174,7 +173,7 @@ function toGroupState(
 
 /**
  * The edit that writes a group's collapsed state into the `$cGroup` call or
- * `.sl2` top-level binding at `callStart`, or null when its source has no
+ * top-level binding at `callStart`, or null when its source has no
  * editable form for it.
  */
 export function groupCollapseEdit(
@@ -182,9 +181,8 @@ export function groupCollapseEdit(
     callStart: number,
     collapsed: boolean,
     layout: CodeStyle,
-    dialect?: PatchDialect,
 ): SourceEdit | null {
-    const patch = parseShoreline(source, { dialect });
+    const patch = parseShoreline(source);
     const found = findControlCalls(patch.program).find(
         (c) => c.kind === '$cGroup' && c.name.start === callStart,
     );
@@ -211,11 +209,8 @@ export function groupCollapseEdit(
         : null;
 }
 
-export function extractControls(
-    source: string,
-    dialect?: PatchDialect,
-): StaticControls {
-    const parsed = parseShoreline(source, { dialect });
+export function extractControls(source: string): StaticControls {
+    const parsed = parseShoreline(source);
     const sliders: StaticControls['sliders'] = [];
     const buttons: StaticControls['buttons'] = [];
     const groups: StaticGroup[] = [];

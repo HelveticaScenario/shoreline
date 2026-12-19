@@ -10,10 +10,10 @@ import type {
 } from 'vscode-languageserver-protocol';
 import { SpanMapFeature } from 'typescript-7/ast';
 import {
-    buildPatchDocumentTree,
-    type SourceSpan,
     containsSpan,
+    slotPieces,
     trackOfValueName,
+    type SourceSpan,
 } from '@shoreline/lang';
 import {
     toPatchRange,
@@ -152,9 +152,7 @@ export async function handleFoldingRange(
         );
         return span && foldOf(doc, span, fold.kind);
     });
-    const slotFolds = buildPatchDocumentTree(doc.parsed, {
-        validation: doc.validation,
-    }).slots.map((slot) => foldOf(doc, slot.span));
+    const slotFolds = slotPieces(doc.parsed).map((piece) => foldOf(doc, piece));
     const folds = new Map<string, FoldingRange>();
     for (const fold of inPatch) {
         if (fold) {

@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import {
     applyEdits,
     buildScopes,
-    dialectForPath,
     extractControls,
     inlineTarget,
     isPlayedMono,
@@ -11,8 +10,8 @@ import {
     lowerShoreline,
     parseShoreline,
     renameProblem,
-    sl2ConstBinding,
-    sl2GlobalCall,
+    topLevelConstBinding,
+    topLevelGlobalCall,
     TakenNames,
     validateShorelineAst,
 } from '../index';
@@ -39,17 +38,7 @@ const formatV2 = (source: string) =>
         singleQuote: true,
     } as Parameters<typeof prettier.format>[1]);
 
-describe('dialectForPath', () => {
-    it('routes all patch paths and URIs to .sl', () => {
-        expect(dialectForPath('patch.sl')).toBe('sl');
-        expect(dialectForPath('/workspace/SONG.SL')).toBe('sl');
-        expect(dialectForPath('file:///workspace/song.sl.mts')).toBe('sl');
-        expect(dialectForPath('file:///workspace/song.sl?v=1')).toBe('sl');
-        expect(dialectForPath(undefined)).toBe('sl');
-    });
-});
-
-describe('.sl2 top-level const bindings and void global calls', () => {
+describe('top-level const bindings and void global calls', () => {
     it('allows top-level single-named const bindings, track labels, void global calls, type aliases, and interfaces', () => {
         const src = [
             'type Pitch = string',
@@ -71,14 +60,18 @@ describe('.sl2 top-level const bindings and void global calls', () => {
             'lead',
         ]);
         const scopes = buildScopes(parsed.program);
-        expect(sl2GlobalCall(parsed.program.body[2], scopes)?.calleeName).toBe(
-            '$setTempo',
+        expect(
+            topLevelGlobalCall(parsed.program.body[2], scopes)?.calleeName,
+        ).toBe('$setTempo');
+        expect(
+            topLevelGlobalCall(parsed.program.body[4], scopes)?.calleeName,
+        ).toBe('console.log');
+        expect(topLevelConstBinding(parsed.program.body[5])?.name).toBe(
+            '_hidden',
         );
-        expect(sl2GlobalCall(parsed.program.body[4], scopes)?.calleeName).toBe(
-            'console.log',
+        expect(topLevelConstBinding(parsed.program.body[6])?.name).toBe(
+            'scale',
         );
-        expect(sl2ConstBinding(parsed.program.body[5])?.name).toBe('_hidden');
-        expect(sl2ConstBinding(parsed.program.body[6])?.name).toBe('scale');
     });
 
     it('lowers top-level const bindings and global calls properly in check and runtime modes', () => {
@@ -188,15 +181,7 @@ describe('.sl2 top-level const bindings and void global calls', () => {
     });
 });
 
-describe('.sl2 edge cases', () => {
-    it('routes paths containing # or ? in filenames or folders to .sl', () => {
-        expect(dialectForPath('F#m.sl')).toBe('sl');
-        expect(dialectForPath('/workspace/set #1/lead.sl')).toBe('sl');
-        expect(dialectForPath('file:///workspace/F#m.sl.mts')).toBe('sl');
-        expect(dialectForPath('file:///workspace/F#m.sl?v=2#L10')).toBe('sl');
-        expect(dialectForPath('file:///workspace/F#m.sl#L10')).toBe('sl');
-    });
-
+describe('top-level syntax edge cases', () => {
     it('parses arrow default object destructuring in parens, call args, and ternaries', () => {
         const src = [
             'const f = (({ a = 1 }) => a)',
@@ -220,9 +205,9 @@ describe('.sl2 edge cases', () => {
         ].join('\n');
         const parsed = parseV2(src);
         expect(parsed.recovered).toBe(false);
-        const fnBinding = sl2ConstBinding(parsed.program.body[0]);
+        const fnBinding = topLevelConstBinding(parsed.program.body[0]);
         if (!fnBinding) {
-            throw new Error('Expected Sl2ConstBinding');
+            throw new Error('Expected TopLevelConstBinding');
         }
         const fnBody = (
             fnBinding.init as unknown as {
@@ -240,14 +225,14 @@ describe('.sl2 edge cases', () => {
         const src = ['const osc = $saw("c2")', 'lead$0m: osc'].join('\n');
         const parsed = parseV2(src);
         const scopes = buildScopes(parsed.program);
-        const oscBinding = sl2ConstBinding(parsed.program.body[0]);
+        const oscBinding = topLevelConstBinding(parsed.program.body[0]);
         if (!oscBinding) {
-            throw new Error('Expected Sl2ConstBinding');
+            throw new Error('Expected TopLevelConstBinding');
         }
         expect(isPlayedMono(oscBinding.init, scopes)).toBe(true);
     });
 
-    it('Prettier preserves TrackStatement function/class parens and infers dialect from filepath', async () => {
+    it('Prettier preserves TrackStatement function/class parens and formats with a filepath', async () => {
         const inferred = await prettier.format(
             'const obj = { a: 1 }\nbass: obj',
             {
@@ -289,7 +274,7 @@ describe('.sl2 edge cases', () => {
         }
     });
 
-    it('preserves explicit $cGroup resolution under loose recovery mid-edit in .sl2', () => {
+    it('preserves explicit $cGroup resolution under loose recovery mid-edit', () => {
         const broken = [
             'const g = $cGroup("g")',
             'bass: $saw("c2").lpf($slider("cut", 500, 100, 5000, g),',
@@ -299,7 +284,7 @@ describe('.sl2 edge cases', () => {
         expect(extracted.sliders[0].group).toEqual(['g']);
     });
 
-    it('emits only a single SL1004 diagnostic on top-level TS export/import/await forms in .sl2', () => {
+    it('emits only a single SL1004 diagnostic on top-level TS export/import/await forms', () => {
         for (const bad of [
             'export = 1',
             'export as namespace Foo',
@@ -366,7 +351,7 @@ describe('.sl2 edge cases', () => {
 
         // inlineTarget refuses duplicate declarations
         const dupParsed = parseV2('const a = 1\nconst a = 2\nbass: a');
-        const firstA = sl2ConstBinding(dupParsed.program.body[0])!.id;
+        const firstA = topLevelConstBinding(dupParsed.program.body[0])!.id;
         expect(inlineTarget(dupParsed, firstA)).toBeNull();
     });
 
@@ -398,7 +383,7 @@ describe('.sl2 edge cases', () => {
         ].join('\n');
         const autoParsed = parseV2(autoSrc);
         const autoScopes = buildScopes(autoParsed.program);
-        const cutId = sl2ConstBinding(autoParsed.program.body[0])!.id;
+        const cutId = topLevelConstBinding(autoParsed.program.body[0])!.id;
         const autoTarget = inlineTarget(autoParsed, cutId)!;
         expect(autoTarget).not.toBeNull();
         expect(
@@ -413,7 +398,7 @@ describe('.sl2 edge cases', () => {
         ].join('\n');
         const colParsed = parseV2(colSrc);
         const colScopes = buildScopes(colParsed.program);
-        const freqId = sl2ConstBinding(colParsed.program.body[0])!.id;
+        const freqId = topLevelConstBinding(colParsed.program.body[0])!.id;
         const colTarget = inlineTarget(colParsed, freqId)!;
         expect(colTarget).not.toBeNull();
         expect(inlinedText(colTarget, colParsed, colScopes)).toBeNull();

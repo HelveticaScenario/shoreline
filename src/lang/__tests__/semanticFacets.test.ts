@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import { GLOBALS } from '../../shared/dsl/globalDocs';
+import { BUILTIN_CALL_PARAMS } from '../facets/params';
 import {
     createFacetParamResolver,
     diffSlotFacets,
     facetCovers,
     facetsConflict,
     formatFacetLabel,
+    parseDeclaration,
     parseFacetId,
     parseShoreline,
     spliceSlotFacets,
@@ -989,5 +992,76 @@ describe('semanticFacets', () => {
         expect(spliced.sourceText).toBe(
             "lead: $saw('c3').lpf($slider('Cutoff', 1200, 100, 5000), 1).reverb(2)",
         );
+    });
+});
+
+describe('semanticFacets edge cases', () => {
+    it('reports a live slot that does not parse as one structural facet', () => {
+        const diff = diffSlotFacets(
+            "bass: $saw('c2')",
+            "bass: $saw('c2').",
+            'track:bass',
+        );
+        expect(diff.structural).toBe(true);
+        expect(diff.facets.map((f) => f.facetId)).toEqual(['track:bass']);
+    });
+
+    it('keeps comments and line breaks between kept options', () => {
+        const res = spliceSlotFacets(
+            "x: $saw('c2', {a: 1, // keep\n b: 2})",
+            "x: $saw('c2', {a: 1, // keep\n b: 3, c: 4})",
+            'track:x',
+            new Set(['track:x::saw']),
+        );
+        expect(res.sourceText).toBe(
+            "x: $saw('c2', {a: 1, // keep\n b: 3, c: 4})",
+        );
+        const partial = spliceSlotFacets(
+            "x: $saw('c2', {a: 1, // keep\n b: 2})",
+            "x: $saw('c2', {a: 1, // keep\n b: 3, c: 4})",
+            'track:x',
+            new Set(['track:x::saw.c']),
+        );
+        expect(partial.sourceText).toBe(
+            "x: $saw('c2', {a: 1, // keep\n b: 2, c: 4})",
+        );
+    });
+
+    it("labels a control's value by the control's label", () => {
+        const diff = diffSlotFacets(
+            "x: $saw($toggleBtn('Drone', true))",
+            "x: $saw($toggleBtn('Drone', false))",
+            'track:x',
+        );
+        expect(diff.facets.map((f) => f.label)).toEqual(['Drone']);
+    });
+
+    it('keys the arguments of global settings by their parameter names', () => {
+        const diff = diffSlotFacets(
+            '$setTimeSignature(3, 4)',
+            '$setTimeSignature(5, 4)',
+            'setting:$setTimeSignature',
+        );
+        expect(diff.facets.map((f) => f.facetKey)).toEqual([
+            'setTimeSignature.numerator',
+        ]);
+    });
+});
+
+describe('BUILTIN_CALL_PARAMS', () => {
+    it("names each global's parameters as its declaration does", () => {
+        const declared = new Map<string, string[]>();
+        for (const global of GLOBALS) {
+            const { name, params } = parseDeclaration(global.declarations[0]);
+            if (params.length > 0 && !params.some((p) => p.rest)) {
+                declared.set(
+                    name.replace(/^\$/, '') || '$',
+                    params.map((p) => p.name),
+                );
+            }
+        }
+        for (const [name, params] of declared) {
+            expect(BUILTIN_CALL_PARAMS[name], name).toEqual(params);
+        }
     });
 });

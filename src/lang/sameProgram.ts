@@ -9,7 +9,6 @@ import { walkAst } from './walk';
 /** Where text is, how it is spelled, and what a reader of the tree derives. */
 const IGNORED_KEYS = new Set([
     'comments',
-    'dialect',
     'end',
     'extra',
     'loc',

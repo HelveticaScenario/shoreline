@@ -10,7 +10,6 @@ import {
     parseShoreline,
     unusedName,
     type Binding,
-    type PatchDialect,
     type ShorelineNode,
     type SourceEdit,
     type SourceSpan,
@@ -259,15 +258,13 @@ class Extractor {
         spans: readonly SourceSpan[],
     ): Promise<CodeAction> {
         const { doc } = this;
-        const { dialect } = doc.parsed;
         const formatted = await formatChangedStatements(
             text,
             spans,
             this.ctx.services.getSettings(),
-            dialect,
         );
         const { character, line } = new LineIndex(formatted).positionAt(
-            declaredAt(formatted, name, dialect),
+            declaredAt(formatted, name),
         );
         const what =
             kind === 'refactor.extract.constant' ? 'constant' : 'function';
@@ -285,12 +282,8 @@ class Extractor {
 }
 
 /** Where `text` declares `name`, which it declares once. */
-function declaredAt(
-    text: string,
-    name: string,
-    dialect?: PatchDialect,
-): number {
-    const { program } = parseShoreline(text, { cache: false, dialect });
+function declaredAt(text: string, name: string): number {
+    const { program } = parseShoreline(text, { cache: false });
     const scopes = [...buildScopes(program).all];
     const scope = scopes.find(({ bindings }) => bindings.has(name));
     return scope?.bindings.get(name)?.node.start ?? 0;

@@ -83,3 +83,20 @@ test('errors of the emit refuse a patch, and warnings do not', () => {
         status: 'ok',
     });
 });
+
+test('code lowered by the caller is refused at offsets in that code', async () => {
+    const source = 'let a = 1;\nlet b = (;';
+    const res = await client.server.compileForRuntime({
+        preLowered: true,
+        requestId: 'r2',
+        source,
+        type: 'compileForRuntime',
+    });
+    if (res.status !== 'refused') {
+        throw new Error(JSON.stringify(res));
+    }
+    expect(res.diagnostics[0].start).toBeGreaterThanOrEqual(
+        source.indexOf('('),
+    );
+    expect(res.diagnostics[0].start).toBeLessThanOrEqual(source.length);
+});

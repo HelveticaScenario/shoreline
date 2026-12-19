@@ -5,7 +5,6 @@
 import type { AstPath, Doc, Plugin, Printer, SupportOptions } from 'prettier';
 import * as prettierEstree from 'prettier/plugins/estree';
 import type { QuoteStyle } from '../shared/ipcTypes';
-import type { PatchDialect } from './dialect';
 import type { OpenNode } from './nodeBase';
 import { parseShoreline } from './parser';
 import { nodeEnd, nodeStart } from './prettierLocations';
@@ -107,23 +106,7 @@ function withShorelineSyntax(printer: Printer): Printer {
     };
 }
 
-function resolvePrettierDialect(
-    _options: Record<string, unknown>,
-): PatchDialect {
-    return 'sl';
-}
-
 const shorelinePrettierOptions: SupportOptions = {
-    dialect: {
-        category: 'Shoreline',
-        choices: [
-            { description: 'Shoreline (.sl)', value: 'auto' },
-            { description: 'Shoreline (.sl)', value: 'sl' },
-        ],
-        default: 'auto',
-        description: 'Shoreline language dialect.',
-        type: 'choice',
-    },
     quotes: {
         category: 'Shoreline',
         choices: [
@@ -158,10 +141,8 @@ const shorelinePrettierPlugin: Plugin = {
             locEnd: nodeEnd,
             locStart: nodeStart,
             parse(text: string, options: Record<string, unknown>) {
-                const dialect = resolvePrettierDialect(options);
                 const parsed = parseShoreline(text, {
                     cache: false,
-                    dialect,
                     recover: false,
                 });
                 // The printer keeps TypeScript's rules for quoting names.
@@ -170,11 +151,7 @@ const shorelinePrettierPlugin: Plugin = {
                 return toPrettierTree(parsed);
             },
             preprocess: (text: string, options: Record<string, unknown>) =>
-                requote(
-                    text,
-                    options.quotes as QuoteStyle,
-                    resolvePrettierDialect(options),
-                ),
+                requote(text, options.quotes as QuoteStyle),
         },
     },
     printers: {

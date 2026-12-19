@@ -47,6 +47,28 @@ function targetOf(kind: HoistTarget['kind'], node: ShorelineNode): HoistTarget {
 export type HoistResolution = { target: HoistTarget } | { error: string };
 
 /**
+ * Whether the `ancestors` above index `below` lead from the `id` of a
+ * top-level declarator (`const { a = ... } = ...`) without entering a function.
+ */
+function inTopLevelPattern(
+    ancestors: readonly Readonly<AncestorStep>[],
+    below: number,
+): boolean {
+    for (let j = below - 1; j >= 0; j--) {
+        const { childKey, node } = ancestors[j];
+        if (isFunction(node)) {
+            return false;
+        }
+        if (node.type === 'VariableDeclarator') {
+            return (
+                childKey === 'id' && ancestors[j - 2]?.node.type === 'Program'
+            );
+        }
+    }
+    return false;
+}
+
+/**
  * Determines where code at `binding` hoists a `let` declaration to,
  * or returns a Shoreline diagnostic message if the position is unsupported.
  */
@@ -107,9 +129,10 @@ export function resolveHoistTarget(
         }
 
         // `:=` never hoists into the top-level scope: an inline binding inside
-        // a track body, top-level `const` initializer, or top-level void call
-        // stays scoped to that expression via an IIFE. Extract-constant callers
-        // pass `allowTopLevel = true` so extracted constants can hoist to Program.
+        // a track body, top-level `const` initializer or destructuring
+        // default, or top-level void call stays scoped to that expression via
+        // an IIFE. Extract-constant callers pass `allowTopLevel = true` so
+        // extracted constants can hoist to Program.
         if (!allowTopLevel) {
             if (childKey === 'body' && isTrackStatement(parent)) {
                 return { target: targetOf('branch', child) };
@@ -118,6 +141,13 @@ export function resolveHoistTarget(
                 childKey === 'init' &&
                 parent.type === 'VariableDeclarator' &&
                 ancestors[i - 2]?.node.type === 'Program'
+            ) {
+                return { target: targetOf('branch', child) };
+            }
+            if (
+                childKey === 'right' &&
+                parent.type === 'AssignmentPattern' &&
+                inTopLevelPattern(ancestors, i)
             ) {
                 return { target: targetOf('branch', child) };
             }

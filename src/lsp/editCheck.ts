@@ -110,7 +110,6 @@ export class EditChecker {
     lowered(text: string): string | null {
         const parsed = parseShoreline(text, {
             cache: false,
-            dialect: this.doc.parsed.dialect,
         });
         if (parsed.recovered) {
             return null;

@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileNameToDocumentURI } from 'typescript-7/async';
-import { SHORELINE_PRELUDE_DTS, type PatchDialect } from '@shoreline/lang';
+import { SHORELINE_PRELUDE_DTS } from '@shoreline/lang';
 import { SESSION_DIR_PREFIX } from '../shared/languageTooling';
 
 export interface SessionDirPaths {
@@ -12,14 +12,6 @@ export interface SessionDirPaths {
     libUri: string;
     preludePath: string;
     patchesDir: string;
-}
-
-/** The declaration file path. */
-export function libPathFor(
-    paths: SessionDirPaths,
-    _dialect?: PatchDialect,
-): string {
-    return paths.libPath;
 }
 
 const SHARED_COMPILER_OPTIONS = {
@@ -167,7 +159,7 @@ export class SessionDirectory {
     }
 
     /** The URI of the file tsc has open for a patch. */
-    virtualUri(id: string, _dialect?: PatchDialect): string {
+    virtualUri(id: string): string {
         return tscUri(path.join(this.paths.patchesDir, `${id}.ts`));
     }
 

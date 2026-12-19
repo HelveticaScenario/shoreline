@@ -127,7 +127,7 @@ interface FunctionParts {
     returnType: string;
     /** What stands where its code was. */
     call: string;
-    /** Emit a `.sl2` top-level `const name = (...) => ...` instead of `function`. */
+    /** Emit a top-level `const name = (...) => ...` instead of `function`. */
     constArrow?: boolean;
 }
 

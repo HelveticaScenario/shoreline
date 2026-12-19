@@ -1,4 +1,3 @@
-import type { PatchDialect } from './dialect';
 import type { EstreeNode, Identifier } from './estreeNodes';
 import { isOpenNode, type BaseNode, type SourceLocation } from './nodeBase';
 import type { SourceSpan } from './spans';
@@ -42,7 +41,6 @@ export interface Program extends BaseNode {
     body: Statement[];
     sourceType: 'module' | 'script';
     comments?: Comment[];
-    dialect?: PatchDialect;
 }
 
 export interface Comment {

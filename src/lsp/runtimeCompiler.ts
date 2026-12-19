@@ -2,10 +2,9 @@ import type { ModuleSchema } from '@modular/core';
 import {
     buildRunTable,
     diagnostic,
-    dialectForPath,
     GENERATED_NAMES,
     GENERATED_WORDS,
-    loweredToPatch,
+    loweredSpanToPatch,
     lowerShoreline,
     parseShoreline,
     trackOfValueName,
@@ -13,9 +12,7 @@ import {
     type CompileResult,
     type LoweredResult,
     type ParseResult,
-    type PatchDialect,
     type RunTable,
-    type ShorelineDiagnostic,
     type ValidationResult,
 } from '@shoreline/lang';
 import {
@@ -37,10 +34,18 @@ const STRICT_DIRECTIVE = /^"use strict";/;
 
 type Refusal = Extract<CompileResult, { status: 'refused' }>;
 
+/** Code lowered by its caller carries none of its patch's run facts. */
+const NO_RUN_TABLE: RunTable = {
+    bindings: [],
+    calls: [],
+    controlErrors: [],
+    controls: [],
+    interpolations: [],
+};
+
 /** A patch as TypeScript, with what its text says about the run. */
 export interface LoweredPatch {
     source: string;
-    dialect: PatchDialect;
     lowered: LoweredResult;
     runTable: RunTable;
 }
@@ -51,7 +56,7 @@ export function lowerPatch(
     schemas: readonly ModuleSchema[],
     validation?: ValidationResult,
 ): { status: 'ok'; patch: LoweredPatch } | Refusal {
-    const { dialect, source } = parsed;
+    const { source } = parsed;
     const lowered = lowerShoreline(parsed, 'runtime', validation);
     const runTable = buildRunTable(parsed, schemas);
     const diagnostics = [
@@ -61,34 +66,56 @@ export function lowerPatch(
     ];
     return diagnostics.length > 0
         ? { diagnostics, status: 'refused' }
-        : { patch: { dialect, lowered, runTable, source }, status: 'ok' };
+        : { patch: { lowered, runTable, source }, status: 'ok' };
 }
 
-/** What `transpileModule` made of a lowered patch, or the errors it found. */
-export function emittedPatch(
-    { dialect, lowered, runTable, source }: LoweredPatch,
+/** `transpileModule`'s output as code to run, or the errors it found. */
+function runnableCode(
     output: TranspileOutput,
-): CompileResult {
+): { errors: Diagnostic[] } | { jsCode: string; sourceMapText: string } {
     const errors = (output.diagnostics ?? []).filter(
         ({ category }) => category === ERROR,
     );
     if (errors.length > 0) {
+        return { errors };
+    }
+    return {
+        jsCode: output.outputText
+            .replace(SOURCE_MAP_COMMENT, '\n')
+            .replace(STRICT_DIRECTIVE, ''),
+        sourceMapText: output.sourceMapText ?? '',
+    };
+}
+
+/** What `transpileModule` made of a lowered patch, or the errors it found. */
+export function emittedPatch(
+    { lowered, runTable, source }: LoweredPatch,
+    output: TranspileOutput,
+): CompileResult {
+    const code = runnableCode(output);
+    if ('errors' in code) {
         return {
-            diagnostics: errors.map((e) => emitDiagnostic(source, lowered, e)),
+            diagnostics: code.errors.map(({ end, pos, text }) =>
+                diagnostic(
+                    'SYNTAX',
+                    loweredSpanToPatch(
+                        lowered,
+                        { end, start: pos },
+                        source.length,
+                    ),
+                    cleanDiagnosticText(text, lowered),
+                ),
+            ),
             status: 'refused',
         };
     }
     return {
         compiled: {
-            dialect,
-            jsCode: output.outputText
-                .replace(SOURCE_MAP_COMMENT, '\n')
-                .replace(STRICT_DIRECTIVE, ''),
+            ...code,
             loweredCode: lowered.code,
             runTable,
             segments: lowered.segments,
             source,
-            sourceMapText: output.sourceMapText ?? '',
             trackCallSpans: lowered.trackCallSpans,
         },
         status: 'ok',
@@ -105,23 +132,40 @@ function cleanDiagnosticText(text: string, lowered: LoweredResult): string {
     });
 }
 
-function emitDiagnostic(
-    source: string,
-    lowered: LoweredResult,
-    { end, pos, text }: Pick<Diagnostic, 'end' | 'pos' | 'text'>,
-): ShorelineDiagnostic {
-    // Generated text outside a track stands for the patch text it comes before.
-    const offset = (at: number) =>
-        loweredToPatch(lowered.spanMap, lowered.trackCallSpans, at) ??
-        lowered.segments.find((s) => s.virtualStart >= at)?.originalStart ??
-        source.length;
-    const start = offset(pos);
-    const last = offset(Math.max(pos, end - 1));
-    return diagnostic(
-        'SYNTAX',
-        { end: Math.max(start, last + 1), start },
-        cleanDiagnosticText(text, lowered),
+/**
+ * Transpiles code a caller lowered itself. It has no patch text here, so its
+ * errors are at offsets in `code`, for the caller to map with its lowering.
+ */
+async function transpileLowered(
+    services: ServerServices,
+    code: string,
+): Promise<CompileResult> {
+    const transpiled = runnableCode(
+        await services.bridge.transpileModule(code),
     );
+    if ('errors' in transpiled) {
+        return {
+            diagnostics: transpiled.errors.map(({ end, pos, text }) =>
+                diagnostic(
+                    'SYNTAX',
+                    { end: Math.max(pos + 1, end), start: pos },
+                    text,
+                ),
+            ),
+            status: 'refused',
+        };
+    }
+    return {
+        compiled: {
+            ...transpiled,
+            loweredCode: code,
+            runTable: NO_RUN_TABLE,
+            segments: [],
+            source: code,
+            trackCallSpans: [],
+        },
+        status: 'ok',
+    };
 }
 
 /**
@@ -134,49 +178,12 @@ export async function compilePatchForRuntime(
 ): Promise<CompileResult> {
     try {
         if (preLowered) {
-            const output = await services.bridge.transpileModule(source);
-            const errors = (output.diagnostics ?? []).filter(
-                ({ category }) => category === ERROR,
-            );
-            if (errors.length > 0) {
-                return {
-                    diagnostics: errors.map((e) =>
-                        diagnostic(
-                            'SYNTAX',
-                            { end: Math.max(e.pos + 1, e.end), start: e.pos },
-                            e.text,
-                        ),
-                    ),
-                    status: 'refused',
-                };
-            }
-            return {
-                compiled: {
-                    dialect: dialectForPath(uri),
-                    jsCode: output.outputText
-                        .replace(SOURCE_MAP_COMMENT, '\n')
-                        .replace(STRICT_DIRECTIVE, ''),
-                    loweredCode: source,
-                    runTable: {
-                        bindings: [],
-                        calls: [],
-                        controlErrors: [],
-                        controls: [],
-                        interpolations: [],
-                    },
-                    segments: [],
-                    source,
-                    sourceMapText: output.sourceMapText ?? '',
-                    trackCallSpans: [],
-                },
-                status: 'ok',
-            };
+            return await transpileLowered(services, source);
         }
         const doc = uri ? services.docs.get(uri) : undefined;
         const known = doc?.text === source ? doc : undefined;
-        const dialect = dialectForPath(uri);
         const result = lowerPatch(
-            known?.parsed ?? parseShoreline(source, { dialect, recover: true }),
+            known?.parsed ?? parseShoreline(source, { recover: true }),
             services.getSchemas(),
             known?.validation,
         );

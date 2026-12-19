@@ -9,17 +9,17 @@ import {
     type SourceSpan,
     type TrackStatement,
 } from './ast';
-import { BrokenNames, writeBrokenText } from './brokenText';
+import { readBrokenText, writeBrokenText } from './brokenText';
 import { typeIsReadEarly } from './bindingUses';
 import type { AnalyzedBinding, HoistTarget } from './hoistAnalysis';
 import type { BrokenStatement, ParseResult } from './parser';
 import { buildScopes, type ScopeIndex } from './scope';
 import {
-    sl2ConstBinding,
-    sl2GlobalCall,
-    type Sl2ConstBinding,
-    type Sl2GlobalCall,
-} from './sl2TopLevel';
+    topLevelConstBinding,
+    topLevelGlobalCall,
+    type TopLevelConstBinding,
+    type TopLevelGlobalCall,
+} from './topLevelStatements';
 import {
     LET_DECL_FEATURES,
     PatchSpanMap,
@@ -27,17 +27,17 @@ import {
     SL_EXPECTED_TYPE,
     SL_IN_FN,
     SL_MIXER_FN,
-    SL_SLOT_FN,
     SL_TRACK_FN,
     SpanEmitter,
     trackValueName,
 } from './spanEmitter';
 import {
-    extractTopLevelDeclaredNames,
-    isTrackSlotKind,
-    type PatchDocumentTree,
-    type PatchSlotNode,
-} from './slotTree';
+    lowerSlots,
+    type LoweredSlotsOptions,
+    type LoweredSlotsResult,
+    type SlotLoweringHost,
+} from './slotLowering';
+import type { PatchDocumentTree } from './slotTree';
 import { trackMixerOf, trackTypeOf } from './trackTypes';
 import type { TrackLabel } from './trackLabels';
 import {
@@ -60,23 +60,7 @@ import { walkAst } from './walk';
 
 export type LowerMode = 'check' | 'runtime';
 
-export interface LoweredSlotsOptions {
-    /**
-     * Explicit subset of slot IDs to lower (each must have `validity === 'valid'`).
-     * Defaults to all valid slots in `tree`.
-     */
-    includeSlotIds?: ReadonlySet<string>;
-}
-
-export interface LoweredSlotsResult {
-    code: string;
-    spanMap: PatchSpanMap;
-    segments: readonly SpanMapSegment[];
-    trackCallSpans: TrackCallSpan[];
-    /** Canonical slot IDs emitted into `code`, in execution order. */
-    emittedSlotIds: readonly string[];
-    tree: PatchDocumentTree;
-}
+export type { LoweredSlotsOptions, LoweredSlotsResult } from './slotLowering';
 
 export interface TrackCallSpan {
     label: TrackLabel;
@@ -167,18 +151,17 @@ const HOIST_WRAPPERS: Record<HoistTarget['kind'], [string, string]> = {
 };
 
 /** Writes one patch as TypeScript. */
-class PatchLowerer {
+class PatchLowerer implements SlotLoweringHost {
     readonly emitter: SpanEmitter;
     readonly trackCallSpans: TrackCallSpan[] = [];
     readonly trackDeclarations: SourceSpan[] = [];
     private readonly source: string;
     private readonly scopes: ScopeIndex;
     private readonly trackIndexes: ReadonlyMap<TrackStatement, number>;
-    private readonly topLevelConst: ReadonlyMap<ShorelineNode, Sl2ConstBinding>;
-    private readonly topLevelCalls: ReadonlyMap<ShorelineNode, Sl2GlobalCall>;
+    readonly topLevelConst: ReadonlyMap<ShorelineNode, TopLevelConstBinding>;
+    readonly topLevelCalls: ReadonlyMap<ShorelineNode, TopLevelGlobalCall>;
     private readonly bindings: ReadonlyMap<ShorelineNode, AnalyzedBinding>;
     private readonly hoists: ReadonlyMap<ShorelineNode, AnalyzedBinding[]>;
-    private readonly brokenNames: BrokenNames;
     readonly expectedTypeNames = new Map<string, string>();
     private readonly expectedNames = new Map<InlineBindingExpression, string>();
     private readonly expectedNamesIn = new Map<
@@ -195,19 +178,18 @@ class PatchLowerer {
         this.source = parsed.source;
         this.scopes = buildScopes(parsed.program);
         this.emitter = new SpanEmitter(parsed.source);
-        this.brokenNames = new BrokenNames(this.emitter, this.scopes, true);
         this.trackIndexes = new Map(
             validation.validTracks.map((track, index) => [track, index]),
         );
-        const topLevelConst = new Map<ShorelineNode, Sl2ConstBinding>();
-        const topLevelCalls = new Map<ShorelineNode, Sl2GlobalCall>();
+        const topLevelConst = new Map<ShorelineNode, TopLevelConstBinding>();
+        const topLevelCalls = new Map<ShorelineNode, TopLevelGlobalCall>();
         for (const stmt of parsed.program.body) {
-            const binding = sl2ConstBinding(stmt);
+            const binding = topLevelConstBinding(stmt);
             if (binding) {
                 topLevelConst.set(stmt, binding);
                 continue;
             }
-            const call = sl2GlobalCall(stmt, this.scopes);
+            const call = topLevelGlobalCall(stmt, this.scopes);
             if (call) {
                 topLevelCalls.set(stmt, call);
             }
@@ -251,239 +233,17 @@ class PatchLowerer {
         }
     }
 
-    /**
-     * Emits only the selected valid `.sl2` slots wrapped in `__sl_slot(...)`,
-     * skipping broken/errored slots while preserving exact `SpanMap` segments
-     * back to the original patch text.
-     */
-    emitSelectedSlots(
-        tree: PatchDocumentTree,
-        include: ReadonlySet<string>,
-    ): string[] {
-        const emitted: string[] = [];
-        let trackCursor = 0;
-        for (const slot of tree.slots) {
-            if (
-                !include.has(slot.id) ||
-                slot.validity !== 'valid' ||
-                slot.kind === 'type' ||
-                !slot.node
-            ) {
-                continue;
-            }
-            if (emitted.length > 0) {
-                this.emitter.writeSynthetic('\n');
-            }
-            if (this.emitSlotRuntime(slot, trackCursor)) {
-                emitted.push(slot.id);
-                if (isTrackSlotKind(slot.kind)) {
-                    trackCursor += 1;
-                }
-            }
-        }
-        return emitted;
-    }
-
-    private bindingCaptureCounter = 0;
-    private hoistedRuntimeBindings = new Set<string>();
-
-    private emitHoistedBindings(names: readonly string[]): void {
-        const fresh = names.filter((n) => !this.hoistedRuntimeBindings.has(n));
-        if (fresh.length === 0) {
-            return;
-        }
-        for (const n of fresh) {
-            this.hoistedRuntimeBindings.add(n);
-        }
-        this.emitter.writeSynthetic(`let ${fresh.join(', ')};\n`);
-    }
-
-    private nestedRootVarsIn(span: SourceSpan): string[] {
-        const out: string[] = [];
-        for (const [name, binding] of this.scopes.root.bindings) {
-            if (binding.kind !== 'var') {
-                continue;
-            }
-            const decls = this.scopes.declarationsOf(binding);
-            if (decls.some((d) => d.start >= span.start && d.end <= span.end)) {
-                out.push(name);
-            }
-        }
-        return out;
-    }
-
-    private emitPatternWithoutTypeAnnotation(pattern: ShorelineNode): void {
-        const typed = pattern as ShorelineNode & {
-            typeAnnotation?: SourceSpan | null;
-        };
-        if (typed.typeAnnotation) {
-            this.emitter.writeVerbatim(
-                pattern.start,
-                typed.typeAnnotation.start,
-            );
-            return;
-        }
-        this.emitter.writeVerbatim(pattern.start, pattern.end);
-    }
-
-    private emitSlotRuntime(slot: PatchSlotNode, trackIndex: number): boolean {
-        const { emitter } = this;
-        const depsJson = JSON.stringify(slot.deps.consts);
-        const node = slot.node!;
-        const constBinding = this.topLevelConst.get(node);
-        if (constBinding) {
-            const { init, name } = constBinding;
-            const initRange = outerRange(init);
-            this.emitHoistedBindings([name]);
-            emitter.writeSynthetic(
-                `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, "const", ${depsJson}, () => { ${name} = ${SL_IN_FN}(${JSON.stringify(name)}, () => (`,
-            );
-            this.emitRange(init, initRange);
-            emitter.writeSynthetic(')); });');
-            return true;
-        }
-        if (node.type === 'FunctionDeclaration') {
-            // Preserve JS function hoisting at top-level scope.
-            this.emitRange(node, node);
-            return true;
-        }
-        if (
-            node.type === 'TSEnumDeclaration' ||
-            node.type === 'TSModuleDeclaration'
-        ) {
-            const declaredNames =
-                slot.declaredNames && slot.declaredNames.length > 0
-                    ? slot.declaredNames
-                    : extractTopLevelDeclaredNames(node);
-            if (declaredNames.length === 1) {
-                const name = declaredNames[0];
-                const captureVar = `__sl_b_${this.bindingCaptureCounter++}`;
-                this.emitHoistedBindings([name]);
-                emitter.writeSynthetic(`let ${captureVar};\n`);
-                emitter.writeSynthetic(
-                    `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, "const", ${depsJson}, () => { ${SL_IN_FN}(${JSON.stringify(name)}, () => {\n`,
-                );
-                this.emitRange(node, node);
-                emitter.writeSynthetic(
-                    `\n${captureVar} = ${name};\n}); });\nif (${captureVar} !== undefined) { ${name} = ${name} && typeof ${name} === "object" && typeof ${captureVar} === "object" ? Object.assign(${name}, ${captureVar}) : ${captureVar}; }`,
-                );
-                return true;
-            }
-            this.emitRange(node, node);
-            return true;
-        }
-        if (node.type === 'VariableDeclaration') {
-            const declaredNames =
-                slot.declaredNames && slot.declaredNames.length > 0
-                    ? slot.declaredNames
-                    : extractTopLevelDeclaredNames(node);
-            if (declaredNames.length > 0) {
-                this.emitHoistedBindings(declaredNames);
-                const scopePrefix = slot.name ?? slot.id;
-                emitter.writeSynthetic(
-                    `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, "const", ${depsJson}, () => { ${SL_IN_FN}(${JSON.stringify(scopePrefix)}, () => {\n`,
-                );
-                for (const decl of node.declarations) {
-                    if (!decl.init) {
-                        continue;
-                    }
-                    const initRange = outerRange(decl.init);
-                    emitter.writeSynthetic('(');
-                    this.emitPatternWithoutTypeAnnotation(decl.id);
-                    emitter.writeSynthetic(' = (');
-                    this.emitRange(decl.init, initRange);
-                    emitter.writeSynthetic('));\n');
-                }
-                emitter.writeSynthetic('}); });');
-                return true;
-            }
-        }
-        const declaredNames =
-            slot.kind === 'const'
-                ? slot.declaredNames && slot.declaredNames.length > 0
-                    ? slot.declaredNames
-                    : extractTopLevelDeclaredNames(node)
-                : [];
-        if (declaredNames.length > 0) {
-            const captureVar = `__sl_b_${this.bindingCaptureCounter++}`;
-            const namesList = declaredNames.join(', ');
-            this.emitHoistedBindings(declaredNames);
-            emitter.writeSynthetic(`let ${captureVar};\n`);
-            emitter.writeSynthetic(
-                `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, "const", ${depsJson}, () => {\n`,
-            );
-            this.emitRange(node, node);
-            emitter.writeSynthetic(
-                `\n${captureVar} = [${namesList}];\n});\nif (${captureVar}) { [${namesList}] = ${captureVar}; }`,
-            );
-            return true;
-        }
-        const globalCall = this.topLevelCalls.get(node);
-        if (globalCall) {
-            const { call, calleeName } = globalCall;
-            const callRange = outerRange(call);
-            emitter.writeSynthetic(
-                `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, ${JSON.stringify(slot.kind)}, ${depsJson}, () => { ${SL_IN_FN}(${JSON.stringify(calleeName)}, () => (`,
-            );
-            this.emitRange(call, callRange);
-            emitter.writeSynthetic(')); });');
-            return true;
-        }
-        if (isTrackStatement(node)) {
-            const body = outerRange(node.body);
-            emitter.writeSynthetic(
-                `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, ${JSON.stringify(slot.kind)}, ${depsJson}, () => { `,
-            );
-            this.emitTrackCall(node, trackIndex, () => {
-                emitter.writeSynthetic(
-                    ` ${SL_IN_FN}(${JSON.stringify(node.label.parsed.name)}, () => (`,
-                );
-                this.emitRange(node.body, body);
-                emitter.writeSynthetic(')));');
-            });
-            emitter.writeSynthetic(' });');
-            return true;
-        }
-        if (slot.kind === 'statement') {
-            const nestedVars =
-                slot.declaredNames && slot.declaredNames.length > 0
-                    ? slot.declaredNames
-                    : this.nestedRootVarsIn(node);
-            if (nestedVars.length > 0) {
-                const captureVar = `__sl_b_${this.bindingCaptureCounter++}`;
-                const namesList = nestedVars.join(', ');
-                this.emitHoistedBindings(nestedVars);
-                emitter.writeSynthetic(`let ${captureVar};\n`);
-                emitter.writeSynthetic(
-                    `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, "statement", ${depsJson}, () => { ${SL_IN_FN}(${JSON.stringify(slot.id)}, () => {\n`,
-                );
-                this.emitRange(node, node);
-                emitter.writeSynthetic(
-                    `\n${captureVar} = [${namesList}];\n}); });\nif (${captureVar}) { [${namesList}] = ${captureVar}; }`,
-                );
-                return true;
-            }
-            emitter.writeSynthetic(
-                `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, "statement", ${depsJson}, () => { ${SL_IN_FN}(${JSON.stringify(slot.id)}, () => {\n`,
-            );
-            this.emitRange(node, node);
-            emitter.writeSynthetic('\n}); });');
-            return true;
-        }
-        return false;
-    }
-
     private emitTopLevel(node: ShorelineNode): void {
         const constBinding =
             this.mode === 'runtime' ? this.topLevelConst.get(node) : undefined;
         if (constBinding) {
-            this.emitSl2Const(constBinding);
+            this.emitTopLevelConst(constBinding);
             return;
         }
         const globalCall =
             this.mode === 'runtime' ? this.topLevelCalls.get(node) : undefined;
         if (globalCall) {
-            this.emitSl2GlobalCall(globalCall);
+            this.emitTopLevelGlobalCall(globalCall);
             return;
         }
         this.emitRange(node, node);
@@ -530,7 +290,7 @@ class PatchLowerer {
      * Writes `range`, whose nodes are all in `root`. The declarations that go
      * before or around `hoisted` are written already.
      */
-    private emitRange(
+    emitRange(
         root: ShorelineNode,
         range: SourceSpan,
         hoisted: ShorelineNode | null = null,
@@ -644,7 +404,11 @@ class PatchLowerer {
         }
     }
 
-    private emitSl2Const({ declaration, init, name }: Sl2ConstBinding): void {
+    private emitTopLevelConst({
+        declaration,
+        init,
+        name,
+    }: TopLevelConstBinding): void {
         const { emitter } = this;
         const initRange = outerRange(init);
         const semicolon =
@@ -657,11 +421,11 @@ class PatchLowerer {
         emitter.writeVerbatim(initRange.end, declaration.end);
     }
 
-    private emitSl2GlobalCall({
+    private emitTopLevelGlobalCall({
         call,
         calleeName,
         statement,
-    }: Sl2GlobalCall): void {
+    }: TopLevelGlobalCall): void {
         const { emitter } = this;
         const callRange = outerRange(call);
         const semicolon =
@@ -737,7 +501,7 @@ class PatchLowerer {
     }
 
     /** Writes a track's call. `writeValue` writes its value and the call's end. */
-    private emitTrackCall(
+    emitTrackCall(
         track: TrackStatement,
         index: number,
         writeValue: () => void,
@@ -777,8 +541,8 @@ class PatchLowerer {
 
     /**
      * Writes text that does not parse as it stands, closed off so that the
-     * statements after it are read on their own. Its tracks and `:=` names are
-     * declared for the rest of the patch.
+     * statements after it are read on their own. Its tracks are declared for
+     * the rest of the patch.
      */
     private emitBroken(span: BrokenStatement): void {
         if (span.tooDeep) {
@@ -790,12 +554,18 @@ class PatchLowerer {
         );
         const firstStart = tracks[0]?.start ?? span.end;
         if (firstStart > span.start) {
-            const text = this.brokenNames.declare(span, span.start, firstStart);
+            const text = readBrokenText(this.source, {
+                end: firstStart,
+                start: span.start,
+            });
             writeBrokenText(this.emitter, text, ';');
         }
         tracks.forEach((track, i) => {
             const end = tracks[i + 1]?.start ?? span.end;
-            const text = this.brokenNames.declare(span, track.colonEnd, end);
+            const text = readBrokenText(this.source, {
+                end,
+                start: track.colonEnd,
+            });
             this.emitTrackCall(track, this.trackIndexes.get(track)!, () =>
                 writeBrokenText(this.emitter, text, ');'),
             );
@@ -838,7 +608,7 @@ export function lowerShoreline(
 }
 
 /**
- * Lowers only the valid (and optionally selected) top-level `.sl2` slots of
+ * Lowers only the valid (and optionally selected) top-level slots of
  * `tree` for isolated runtime execution, skipping broken/errored slots cleanly
  * while preserving exact `SpanMap` positions back to `tree.source`.
  */
@@ -846,27 +616,9 @@ export function lowerSlotsForRuntime(
     tree: PatchDocumentTree,
     options: LoweredSlotsOptions = {},
 ): LoweredSlotsResult {
-    const include =
-        options.includeSlotIds ??
-        new Set(
-            tree.slots
-                .filter((slot) => slot.validity === 'valid')
-                .map((slot) => slot.id),
-        );
-    const lowerer = new PatchLowerer(
-        tree.parsed,
-        'runtime',
-        tree.validation,
-        new Map(),
-    );
-    const emittedSlotIds = lowerer.emitSelectedSlots(tree, include);
-    const { emitter, trackCallSpans } = lowerer;
-    return {
-        code: emitter.code,
-        emittedSlotIds,
-        segments: emitter.segments,
-        spanMap: new PatchSpanMap(emitter.segments, tree.source),
-        trackCallSpans,
+    return lowerSlots(
         tree,
-    };
+        options,
+        new PatchLowerer(tree.parsed, 'runtime', tree.validation, new Map()),
+    );
 }

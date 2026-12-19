@@ -1,9 +1,5 @@
 import schemas from '@modular/core/schemas.json';
-import {
-    parseShoreline,
-    type CompileResult,
-    type PatchDialect,
-} from '@shoreline/lang';
+import { parseShoreline, type CompileResult } from '@shoreline/lang';
 import { API, type TranspileOutput } from 'typescript-7/sync';
 import { afterAll } from 'vitest';
 import { emittedPatch, lowerPatch } from '../runtimeCompiler';
@@ -23,12 +19,9 @@ export function transpile(code: string): TranspileOutput {
 }
 
 /** Compiles a patch as the language server does, but without waiting. */
-export function compilePatch(
-    source: string,
-    dialect: PatchDialect = 'sl',
-): CompileResult {
+export function compilePatch(source: string): CompileResult {
     const result = lowerPatch(
-        parseShoreline(source, { dialect, recover: true }),
+        parseShoreline(source, { recover: true }),
         schemas,
     );
     return result.status === 'refused'

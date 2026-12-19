@@ -1,5 +1,4 @@
 export * from './ast';
-export * from './dialect';
 export * from './walk';
 export * from './lineIndex';
 export { bindingNameAt, bindingReadAt } from './bindingNames';
@@ -23,9 +22,10 @@ export {
     trackOfValueName,
     trackValueName,
 } from './spanEmitter';
-export * from './sl2TopLevel';
+export * from './topLevelStatements';
 export * from './slotTree';
 export * from './semanticFacets';
+export { lcsPairs } from './lcs';
 export * from './sourceMap';
 export * from './astLiterals';
 export * from './moduleNames';

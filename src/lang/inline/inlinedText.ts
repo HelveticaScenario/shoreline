@@ -164,10 +164,7 @@ export function inlinedText(
             })),
         );
         return {
-            parsed: parseShoreline(text, {
-                cache: false,
-                dialect: parsed.dialect,
-            }),
+            parsed: parseShoreline(text, { cache: false }),
             spans: spans.filter((_, i) => slots[i] !== declaration),
             text,
         };

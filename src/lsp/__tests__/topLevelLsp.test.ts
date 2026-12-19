@@ -23,7 +23,7 @@ function editsOf(edit: WorkspaceEdit | undefined): TextEdit[] {
     );
 }
 
-describe('.sl2 in shoreline-lsp', () => {
+describe('top-level bindings in shoreline-lsp', () => {
     let client: LspTestClient;
 
     beforeAll(async () => {
@@ -35,7 +35,7 @@ describe('.sl2 in shoreline-lsp', () => {
     });
 
     it('type-checks top-level const bindings, void global calls, types, interfaces, and new pattern methods', async () => {
-        const uri = 'file:///workspace/valid.sl2.mts';
+        const uri = 'file:///workspace/valid.sl.mts';
         const text = [
             'type Cutoff = number',
             'interface VoiceConfig { cutoff: Cutoff }',
@@ -91,8 +91,8 @@ describe('.sl2 in shoreline-lsp', () => {
         expect(messages.some((m) => m.includes("'seq'"))).toBe(true);
     });
 
-    it('supports hover, rename, and inline variable refactor for const bindings in .sl2', async () => {
-        const uri = 'file:///workspace/features.sl2.mts';
+    it('supports hover, rename, and inline variable refactor for const bindings', async () => {
+        const uri = 'file:///workspace/features.sl.mts';
         const text = [
             'const g = $groove({ timing: [0, 0.3], grid: 8 })',
             'const seq = $`c4 e4`.groove(g)',
@@ -134,7 +134,7 @@ describe('.sl2 in shoreline-lsp', () => {
         );
 
         // Inline variable refactor for top-level const
-        const inlineUri = 'file:///workspace/inline.sl2.mts';
+        const inlineUri = 'file:///workspace/inline.sl.mts';
         const inlineText = [
             "const freq = 'c4'",
             'const cut = 800',
@@ -165,8 +165,8 @@ describe('.sl2 in shoreline-lsp', () => {
         expect(afterInline).toContain("$saw('c4').lpf(cut)");
     });
 
-    it('extracts top-level constants as const and top-level functions as const arrow functions in .sl2', async () => {
-        const uri = 'file:///workspace/extract.sl2.mts';
+    it('extracts top-level constants as const and top-level functions as const arrow functions', async () => {
+        const uri = 'file:///workspace/extract.sl.mts';
         const text = "lead: $saw('c4').lpf(800)\n";
         client.open(uri, text);
         const start = text.indexOf("$saw('c4')");
@@ -203,8 +203,8 @@ describe('.sl2 in shoreline-lsp', () => {
         expect(afterFn).toContain('lead: extractedFn().lpf(800)');
     });
 
-    it('formats .sl2 documents via LSP textDocument/formatting', async () => {
-        const uri = 'file:///workspace/format.sl2.mts';
+    it('formats documents via LSP textDocument/formatting', async () => {
+        const uri = 'file:///workspace/format.sl.mts';
         const text = '$setTempo( 128 )\nconst a=1\nconst x=a+2\nbass:$saw(x)';
         client.open(uri, text);
         const edits = await client.request<TextEdit[] | null>(
@@ -222,13 +222,12 @@ describe('.sl2 in shoreline-lsp', () => {
         expect(formatted).toContain('bass: $saw(x)');
     });
 
-    it('compiles patches with dialect metadata via LSP', async () => {
+    it('compiles patches via LSP', async () => {
         const uri = 'file:///workspace/run.sl.mts';
         const text = '$setTempo(120)\nconst mel = $`c4 e4`\nlead: $saw(mel)';
         const result = await client.compile(text, uri);
         expect(result.status).toBe('ok');
         if (result.status === 'ok') {
-            expect(result.compiled.dialect).toBe('sl');
             expect(result.compiled.jsCode).toContain('__sl_in');
         }
     });
@@ -258,7 +257,7 @@ describe('.sl2 in shoreline-lsp', () => {
     });
 
     it('emits accurate inlay hints for const bindings without bogus .mono()', async () => {
-        const uri = 'file:///workspace/hints.sl2.mts';
+        const uri = 'file:///workspace/hints.sl.mts';
         const text = [
             'const seq = $`c4 e4`',
             'const p = 0.5',
@@ -285,8 +284,8 @@ describe('.sl2 in shoreline-lsp', () => {
         expect(labels).not.toContain('.mono()');
     });
 
-    it('supports signature help, documentSymbol, go-to-definition docs, broken dot completion, and experimental badges in .sl2', async () => {
-        const uri = 'file:///workspace/parity.sl2.mts';
+    it('supports signature help, documentSymbol, go-to-definition docs, broken dot completion, and experimental badges', async () => {
+        const uri = 'file:///workspace/parity.sl.mts';
         const text = [
             'const makeVoice = (pitch: string, cutoff: number) => $saw(pitch).lpf(cutoff)',
             'const seq = $`c4 e4`.fast(2)',
@@ -335,8 +334,7 @@ describe('.sl2 in shoreline-lsp', () => {
                 ?.targetUri,
         ).toContain('shoreline-docs-page:');
 
-        // Experimental module completion badge works in .sl2
-        const badgeUri = 'file:///workspace/badge.sl2.mts';
+        const badgeUri = 'file:///workspace/badge.sl.mts';
         client.open(badgeUri, 'lead: $c');
         const comps = await client.request<CompletionList>(
             'textDocument/completion',
@@ -349,7 +347,7 @@ describe('.sl2 in shoreline-lsp', () => {
         expect(compItem?.labelDetails?.description).toBe('experimental');
 
         // Broken dot-completion `seq.` offers pattern methods including `cycle`, `groove`, `velocity`, `lanes`
-        const dotUri = 'file:///workspace/broken-dot.sl2.mts';
+        const dotUri = 'file:///workspace/broken-dot.sl.mts';
         client.open(dotUri, 'const seq = $`c4 e4`\nlead: seq.');
         const dotComps = await client.request<CompletionList>(
             'textDocument/completion',
@@ -373,7 +371,7 @@ describe('.sl2 in shoreline-lsp', () => {
                 : h.label.map((p) => p.value).join('');
 
         // Pattern .groove / .velocity / .playhead emit output resolution and mono-fold hints
-        const patUri = 'file:///workspace/pattern-signal-hints.sl2.mts';
+        const patUri = 'file:///workspace/pattern-signal-hints.sl.mts';
         const patText = [
             'const g = $groove({ timing: [0, 0.3], grid: 8 })',
             'const st = $pan($saw("c4"), 0)',
@@ -413,7 +411,7 @@ describe('.sl2 in shoreline-lsp', () => {
             ),
         ).toBe(true);
 
-        const kitUri = 'file:///workspace/kit-cycle-def.sl2.mts';
+        const kitUri = 'file:///workspace/kit-cycle-def.sl.mts';
         const kitText = [
             'const kit = $`bd sd`.kit()',
             'kick: $tr808.kick(kit.cycle().k.bd)',
