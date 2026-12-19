@@ -2,7 +2,7 @@ import type { editor } from 'monaco-editor';
 import type { SessionSnapshot } from '../../shared/sessionTypes';
 import { createZoneDom } from '../inlinePanel/zoneHost';
 import type { PreviewSlot } from './historyPreviewDecorations';
-import type { PullRefusal } from './pullSlot';
+import type { PullRefusal } from '../../shared/slotSplice';
 
 /** What a Pull zone does and says, for each slot it offers. */
 export interface PullZoneActions {

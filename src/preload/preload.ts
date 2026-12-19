@@ -50,8 +50,10 @@ import type {
     SessionYjsUpdateEvent,
 } from '../shared/sessionTypes';
 import type { RunPlay } from '../shared/auditionTypes';
+import type { SongState } from '../shared/song/songTypes';
 import { auditionApi, type AuditionAPI } from './auditionApi';
 import { historyApi, type HistoryAPI } from './historyApi';
+import { songApi, type SongAPI } from './songApi';
 import { sessionEditingApi, type SessionEditingAPI } from './sessionEditingApi';
 
 /**
@@ -355,6 +357,8 @@ export interface ElectronAPI {
     history: HistoryAPI;
 
     audition: AuditionAPI;
+
+    song: SongAPI;
 
     session: SessionEditingAPI & {
         host: (options: HostSessionOptions) => Promise<SessionSnapshot>;
@@ -704,6 +708,11 @@ const electronAPI: ElectronAPI = {
     ),
 
     audition: auditionApi(invokeIPC),
+
+    song: songApi(
+        invokeIPC,
+        menuEventHandler<[SongState]>(IPC_CHANNELS.SONG_ON_STATE),
+    ),
 
     session: {
         ...sessionEditingApi(invokeIPC),

@@ -100,8 +100,8 @@ pub(crate) struct PatchUpdate {
     /// Restart ROOT_CLOCK's transport when this update applies.
     pub reset_clock: bool,
 
-    /// When set under an active session clock, hold this update until the
-    /// session timeline reaches `at_bar` (bars).
+    /// When set, hold this update until the session timeline, or without
+    /// one ROOT_CLOCK's bar position, reaches `at_bar` (bars).
     pub at_bar: Option<f64>,
 
     /// Pre-allocated TLS profiler records map, one entry per constructed module
@@ -166,7 +166,7 @@ pub(crate) struct SlotUpdate {
     /// slot owns. After apply, this carries the displaced old modules back to
     /// the main thread for drop.
     pub(crate) modules: Vec<(String, Box<dyn Sampleable>, bool)>,
-    /// Optional session-clock target bar when synced in multiplayer.
+    /// The bar it waits for, as [`PatchUpdate::at_bar`].
     pub(crate) at_bar: Option<f64>,
 }
 

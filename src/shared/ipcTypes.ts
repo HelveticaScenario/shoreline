@@ -8,6 +8,8 @@
 import { AUDITION_CHANNELS, type AuditionIPCHandlers } from './auditionIpc';
 import type { AuditionMark, RunPlay } from './auditionTypes';
 import { HISTORY_CHANNELS, type HistoryIPCHandlers } from './historyIpc';
+import { SONG_CHANNELS, type SongIPCHandlers } from './song/songIpc';
+import type { SongMark } from './song/songTypes';
 import {
     SESSION_EDITING_CHANNELS,
     type SessionEditingIPCHandlers,
@@ -241,7 +243,7 @@ export interface DslExecuteRequest extends SlotRunRequest {
     /** The patch file of the buffer run, absolute; none for an untitled buffer. */
     filePath?: string;
     trigger?: QueuedTrigger;
-    /** Target bar on the active multiplayer session clock, when synced. */
+    /** The bar the run swaps in at: on the session clock while one is active, else the transport's `bar + barPhase`; a passed bar waits for the next beat. */
     atBar?: number;
     uri?: string;
     /** The editor model's version. */
@@ -250,6 +252,8 @@ export interface DslExecuteRequest extends SlotRunRequest {
     sessionSeq?: number;
     /** Set when the run auditions a history node, whose text `source` is. */
     audition?: AuditionMark;
+    /** Set when the song plays a cue, or hands its slots back, with `source`. */
+    song?: SongMark;
 }
 
 /** Scope entry produced by the DSL with editor metadata attached. */
@@ -302,7 +306,7 @@ export interface DSLExecuteResult extends SlotRunResult {
     sentSlots?: string[];
     /** The trigger the run waits on, raised to land no earlier than a slot run already waiting. */
     trigger?: QueuedTrigger;
-    /** The session bar the run waits for. */
+    /** The bar the run waits for, on the session clock or the transport. */
     atBar?: number;
     /** Whether each mixer track of the update's patch is heard, by key, as
      *  the engine gates it from every track's mute and solo. */
@@ -574,6 +578,7 @@ export const IPC_CHANNELS = {
     ...SESSION_EDITING_CHANNELS,
     ...HISTORY_CHANNELS,
     ...AUDITION_CHANNELS,
+    ...SONG_CHANNELS,
     SESSION_ON_STATE: 'modular:session:on-state',
     SESSION_ON_YJS_UPDATE: 'modular:session:on-yjs-update',
     SESSION_ON_CURSOR: 'modular:session:on-cursor',
@@ -606,7 +611,11 @@ export const MENU_CHANNELS = {
  * Type-safe request/response pairs for each IPC channel
  */
 export interface IPCHandlers
-    extends SessionEditingIPCHandlers, HistoryIPCHandlers, AuditionIPCHandlers {
+    extends
+        SessionEditingIPCHandlers,
+        HistoryIPCHandlers,
+        AuditionIPCHandlers,
+        SongIPCHandlers {
     // Schema operations
     [IPC_CHANNELS.GET_SCHEMAS]: () => typeof schemas;
 

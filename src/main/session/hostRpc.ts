@@ -11,10 +11,15 @@ import type {
 } from '../../shared/sessionTypes';
 import type { TempoMeta } from '../../shared/sessionAst';
 import type { RunPlay } from '../../shared/auditionTypes';
+import type {
+    SongControl,
+    SongControlResult,
+} from '../../shared/song/songTypes';
 import type { HistoryReader } from '../history/historyAccess';
 import { sanitizeCursor } from './clockSync';
 import type { AssetProgressUpdate } from './hostAssetBarrier';
 import type { ConnectedGuest, HostPeerRegistry } from './hostPeers';
+import { respondSongControl } from './hostSongRpc';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import type { YjsWireMessage } from './protocol';
 import {
@@ -124,6 +129,7 @@ export interface HostRpcTarget {
         senderId: string,
     ) => void;
     onCursor: (peerId: string, cursor: RemoteCursorState | null) => void;
+    songControl: (control: SongControl) => Promise<SongControlResult>;
 }
 
 /**
@@ -290,6 +296,8 @@ export function registerHostRpcResponders(
         const { bufferPath, slotId } = RpcReleaseSlotParamSchema.parse(params);
         return { ok: target.releaseSlot(bufferPath, slotId, peerId) };
     });
+
+    respondSongControl(guest, (control) => target.songControl(control));
 
     rpc.respond('waitManifest', async () => {
         const manifest = await target.waitAssetManifest();

@@ -35,7 +35,8 @@ export function createPatchSubmission(host: SlotRunHost) {
         updateId: number,
         commit: PatchCommit,
     ): void {
-        const { audition, editorSource, filePath, source, sourceId } = request;
+        const { audition, editorSource, filePath, song, source, sourceId } =
+            request;
         history.noteSubmitted(updateId, {
             bufferText: editorSource ?? source,
             filePath,
@@ -44,6 +45,7 @@ export function createPatchSubmission(host: SlotRunHost) {
             ...(audition
                 ? { plays: { id: audition.nodeId, src: source } }
                 : {}),
+            ...(song?.cue === undefined ? {} : { songCue: true }),
         });
         const run = runOfPlan(plan, source, sourceId, patch, updateId, commit);
         returns.noteSubmitted(updateId, request, run);

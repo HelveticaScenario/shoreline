@@ -2,7 +2,7 @@ import type { QueuedTrigger } from '@modular/core';
 import type { HistoryRow, HistoryView } from '../../shared/historyTypes';
 import { auditionNode, backToBuffer } from '../audition/auditionActions';
 import type { AuditionPlay } from '../audition/auditionState';
-import { formatTime } from './historyFormat';
+import { formatTime } from '../../shared/historyFormat';
 
 /**
  * The update `row` plays when auditioned: an update itself, or the update a

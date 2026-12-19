@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { VideoDocs } from './VideoDocs';
+import { SongDocs, songDocsId } from './SongDocs';
 import { BuiltinDocs } from './BuiltinDocs';
 import { GuideDocs } from './GuideDocs';
 import { CodeExample } from './CodeExample';
@@ -21,7 +22,7 @@ import './DocsPanel.css';
 
 /** The pages that browse reference entries. */
 type BrowserPage = 'modules' | 'globals';
-type Page = 'guide' | BrowserPage | 'types' | 'video' | 'builtins';
+type Page = 'guide' | BrowserPage | 'types' | 'video' | 'song' | 'builtins';
 
 const PAGES: { id: Page; label: string }[] = [
     { id: 'guide', label: 'Guide' },
@@ -29,6 +30,7 @@ const PAGES: { id: Page; label: string }[] = [
     { id: 'types', label: 'Types' },
     { id: 'globals', label: 'Globals' },
     { id: 'video', label: 'Video' },
+    { id: 'song', label: 'Song scripts' },
     { id: 'builtins', label: 'Built-ins' },
 ];
 
@@ -207,6 +209,9 @@ export const DocsPanel: React.FC<DocsPanelProps> = ({ target, hidden }) => {
         } else if (target?.symbolType === 'video') {
             setActivePage('video');
             setRevealed({ id: `video-${name}`, page: 'video' });
+        } else if (target?.symbolType === 'song') {
+            setActivePage('song');
+            setRevealed({ id: songDocsId(name), page: 'song' });
         } else if (target) {
             const page = target.symbolType === 'global' ? 'globals' : 'modules';
             setActivePage(page);
@@ -260,6 +265,8 @@ export const DocsPanel: React.FC<DocsPanelProps> = ({ target, hidden }) => {
                 );
             case 'video':
                 return <VideoDocs />;
+            case 'song':
+                return <SongDocs onTypeClick={handleTypeClick} />;
             case 'builtins':
                 return <BuiltinDocs />;
             case 'types':

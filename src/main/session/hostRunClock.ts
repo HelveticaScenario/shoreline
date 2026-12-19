@@ -3,7 +3,8 @@ import { extractPatchTempoMeta, type TempoMeta } from '../../shared/sessionAst';
 import type { SessionClockState } from '../../shared/sessionTypes';
 import { barAtHostMs, barsPerMsOf, hostMsAtBar } from './clockSync';
 
-const PLAY_START_LEAD_MS = 220;
+/** How long before the bar it lands on a quantized run must be committed. */
+export const PLAY_START_LEAD_MS = 220;
 const DEFAULT_PATCH_TEMPO = 120;
 const DEFAULT_PATCH_NUMERATOR = 4;
 const DEFAULT_PATCH_DENOMINATOR = 4;
@@ -96,7 +97,8 @@ function activeSegment(clock: SessionClockState): SessionClockState {
  * rate differs from the latest scheduled one, and then no earlier than
  * `latestUnlandedAtBar`, the bar the last run still waiting lands on, which
  * the engine holds its whole update for; a run that keeps the rate leaves a
- * pending transition where it is and lands no earlier than it.
+ * pending transition where it is and lands no earlier than it. A quantized
+ * run lands no earlier than `atBarFloor` either, the bar a song's cue is for.
  */
 export function scheduleRunClock(
     clock: SessionClockState,
@@ -106,6 +108,7 @@ export function scheduleRunClock(
     tempoMeta: TempoMeta | undefined,
     switchingBuffer: boolean,
     latestUnlandedAtBar?: number,
+    atBarFloor?: number,
 ): { clock: SessionClockState; atBar: number | undefined } {
     const parsedMeta = extractPatchTempoMeta(effectiveSource);
     const next: TempoMeta = {
@@ -138,7 +141,10 @@ export function scheduleRunClock(
     let atBar =
         trigger === 'Immediate'
             ? undefined
-            : quantizedLanding(clock, now, trigger);
+            : Math.max(
+                  quantizedLanding(clock, now, trigger),
+                  atBarFloor ?? -Infinity,
+              );
     if (needsTransportReset) {
         // Quantized buffer switch: hold the active rate and restart the
         // transport at bar 0 atomically at `atBar`.

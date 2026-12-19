@@ -347,6 +347,7 @@ export class HostPlaybackController {
             tempoMeta,
             this.isSwitchingTo(settled, normalizedPath),
             this.timeline.latestUnlandedAtBar(now),
+            prepared.cue?.atBar,
         );
         this.clock = scheduled.clock;
 
@@ -358,6 +359,7 @@ export class HostPlaybackController {
             plan,
             senderId,
             seq: ++this.playbackSeq,
+            song: prepared.cue?.mark,
             source: effectiveSource,
             trigger,
         });

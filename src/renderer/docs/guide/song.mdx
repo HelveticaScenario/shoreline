@@ -1,0 +1,79 @@
+## A song beside the patch
+
+A patch can have a song script: `acid.song.ts` beside `acid.sl`. The script
+plays the patch's History scenes bar by bar, so a jam you shaped into scenes
+plays back as a song, while you keep editing and updating the tracks it
+leaves alone.
+
+Open it with the **Song** button over the editor or at the top of the History
+tab, or **Open Song Script** in the command palette. It opens beside the
+patch, made from a short template the first time. An untitled patch has no
+song until you save it, since the song lives next to the file. Opening a
+`.song.ts` from the file explorer opens its patch with the song beside it, and
+renaming the patch in Shoreline takes its song along.
+
+## Writing a song
+
+A song script is TypeScript. It exports `arrange()`, and each `await cue(...)`
+in it plays a scene for some bars after the one before:
+
+```ts
+export async function arrange() {
+    await cue('intro', { bars: 8 });
+    await cue('verse', { bars: 16 });
+    await cue({ bass: 'drop', drums: 'verse' }, { bars: 8 });
+    queue('outro', { on: 'nextBar' });
+}
+```
+
+- **`cue(scene, { bars })`** plays a scene, or any History node by its id, for
+  that many bars, in whole beats (`0.5` is two beats in 4/4). A map such as `{ bass: 'drop', drums: 'verse' }` plays each
+  of those tracks from its own scene and leaves the rest as they are.
+- **`queue(scene, { on })`** jumps to a scene at the next bar or beat after
+  the cues before it and holds it there until you stop the song.
+- **`loopUntil(until, body)`** repeats `body` until `until()` says stop, and
+  **`bar()`** says which bar of the song the next cue starts on.
+
+The editor checks the script as you type and completes the song's functions;
+the Docs panel's **Song scripts** page lists them all. Inside the quotes of a
+`cue` or `queue` it completes the patch's scenes, each with when it was tagged
+and what it changed, and in a map or `scope(...)` the patch's tracks. A name
+the History has as neither a scene nor a node is underlined before you play.
+
+To write a cue without typing, drag a History row or a scene pad into the
+script: it drops `await cue('verse', { bars: 8 });` on the line you drop it
+on, naming the row's scene, or its node when it has none. A script imports
+nothing and has no timers: it only says what plays when.
+
+## Playing and reloading
+
+**Play** in the song pane, or <Key command="shoreline.runSong" /> with the
+script focused, starts the song at the next bar. Its first cue plays like an
+update of the patch, starting the transport if it is stopped. The pane shows
+the scene that plays and how far into it the song is: `verse · bar 5 / 16`.
+
+While the song plays the button reads **Reload**: edit the script and reload,
+and the song carries on from where it is, without a gap, the next part
+playing from the next bar. A script with a mistake doesn't reload, and the
+pane names the line. Save the script with <Key command="shoreline.saveSong" />
+while it has the focus.
+
+When `arrange()` finishes, the last scene plays on until **Stop**. Stop hands
+every track back to your buffer at the next bar, or at the next beat with
+Shift. Stopping the transport, playing another patch, or hosting or joining a
+session stops the song at once.
+
+## Playing along
+
+The song owns only the tracks its cues change, or those `scope('bass',
+'drums')` at the top of the script names. Each shows a line above it in the
+editor, **♪ Song plays verse**, and its sliders and buttons are dimmed, since
+the code there is not what you hear. Everything else is yours: edit and update
+any other track, and the song carries on around you.
+
+To take a track back, edit it and update: your version plays, and its line
+reads **♪ Detached from the song**. **Re-attach** gives it back to the song,
+whose scene plays in it from the next bar.
+
+A cue whose scene is missing, or whose code no longer runs, never breaks the
+sound: its tracks keep what they played, and the pane names the problem.

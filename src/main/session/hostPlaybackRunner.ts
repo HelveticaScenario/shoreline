@@ -1,6 +1,6 @@
 import type { QueuedTrigger } from '@modular/core';
 import { buildPatchDocumentTree, parseShoreline } from '@shoreline/lang';
-import type { AuditionMark, RunPlay } from '../../shared/auditionTypes';
+import type { AuditionMark } from '../../shared/auditionTypes';
 import type { SessionPlaybackRunResult } from '../../shared/sessionTypes';
 import type { TempoMeta } from '../../shared/sessionAst';
 import { reportRunActivity } from '../runActivity';
@@ -9,7 +9,11 @@ import type { HostPlaybackController } from './hostPlayback';
 import type { HostSlotClaims } from './hostSlotClaims';
 import { HostRunPrepare, type HostRunPrepareDeps } from './hostRunPrepare';
 import { RunQueue } from './hostRunQueue';
-import { auditionRefusal, resolveRunSource } from './hostRunSource';
+import {
+    auditionRefusal,
+    resolveRunSource,
+    type HostRunPlay,
+} from './hostRunSource';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import type { WorkspaceDocStore } from './workspaceDoc';
 
@@ -26,6 +30,15 @@ export interface HostPlaybackRunnerDeps extends HostRunPrepareDeps {
 const MAX_RUN_PASSES = 3;
 
 const CANCELLED: SessionPlaybackRunResult = { kind: 'cancelled' };
+
+/** The slots whose committed text differs between `before` and `after`. */
+function changedSlotIds(
+    before: ReadonlyMap<string, string> | null,
+    after: ReadonlyMap<string, string> | null,
+): string[] {
+    const ids = new Set([...(before?.keys() ?? []), ...(after?.keys() ?? [])]);
+    return [...ids].filter((id) => before?.get(id) !== after?.get(id));
+}
 
 /** Unwinds a run that its sender's newer run, a stop or the session's end superseded. */
 class SupersededRun extends Error {
@@ -101,7 +114,7 @@ export class HostPlaybackRunner {
         trigger: QueuedTrigger,
         tempoMeta: TempoMeta | undefined,
         senderId: string,
-        play?: RunPlay,
+        play?: HostRunPlay,
     ): Promise<SessionPlaybackRunResult> {
         // Back returns to the buffer whose baseline the auditions held,
         // whichever buffer's node sounds.
@@ -161,7 +174,7 @@ export class HostPlaybackRunner {
         trigger: QueuedTrigger,
         tempoMeta: TempoMeta | undefined,
         senderId: string,
-        play: RunPlay | undefined,
+        play: HostRunPlay | undefined,
         isCurrent: () => boolean,
     ): Promise<SessionPlaybackRunResult> {
         const { deps } = this;
@@ -174,7 +187,7 @@ export class HostPlaybackRunner {
         assertCurrent();
         const resolved = await resolveRunSource(deps, normalized, play);
         assertCurrent();
-        const { fixed } = resolved;
+        const { cue, fixed } = resolved;
         let { source } = resolved;
         const audition: AuditionMark | undefined = resolved.audition && {
             ...resolved.audition,
@@ -191,16 +204,19 @@ export class HostPlaybackRunner {
                 }),
             );
             const playingThisBuffer = deps.playback.isPlayingBuffer(normalized);
-            // Claims scope edits to the buffer's text, which a fixed source is not.
-            const { targetSlotIds, excludedClaimIds } = fixed
-                ? {}
-                : deps.slotClaims.scopeRun(
-                      normalized,
-                      source,
-                      liveTree,
-                      playingThisBuffer,
-                      senderId,
-                  );
+            // Claims scope edits to the buffer's text, which a fixed source
+            // is not; a song's run changes only the song's slots.
+            const { targetSlotIds, excludedClaimIds } = cue
+                ? { targetSlotIds: [...cue.slotIds] }
+                : fixed
+                  ? {}
+                  : deps.slotClaims.scopeRun(
+                        normalized,
+                        source,
+                        liveTree,
+                        playingThisBuffer,
+                        senderId,
+                    );
 
             const prepared = deps.playback.prepareRun(
                 normalized,
@@ -210,6 +226,9 @@ export class HostPlaybackRunner {
                 liveTree,
                 audition,
             );
+            if (cue) {
+                prepared.cue = { atBar: cue.atBar, mark: cue.mark };
+            }
             const { accessedAssets, runtimeErrors } =
                 await deps.playback.validatePrepared(normalized, prepared);
             assertCurrent();
@@ -253,6 +272,7 @@ export class HostPlaybackRunner {
             await this.awaitResetSwitch(normalized, trigger, assertCurrent);
             assertCurrent();
 
+            const before = deps.playback.getCommittedSlotSources(normalized);
             const command = deps.playback.finalizeRun(
                 normalized,
                 trigger,
@@ -269,6 +289,10 @@ export class HostPlaybackRunner {
                     playingThisBuffer,
                     senderId,
                     deps.playback.getLastCommittedSlotIds(),
+                    changedSlotIds(
+                        before,
+                        deps.playback.getCommittedSlotSources(normalized),
+                    ),
                 );
             } else if (deps.slotClaims.syncCommitted(normalized)) {
                 // The sender's claims stay: a fixed source holds none of their edits.

@@ -488,6 +488,11 @@ const config: ForgeConfig = {
                     target: 'main',
                 },
                 {
+                    entry: 'src/song/entry.ts',
+                    config: 'vite.song.config.mts',
+                    target: 'main',
+                },
+                {
                     entry: 'src/preload/preload.ts',
                     config: 'vite.preload.config.mts',
                     target: 'preload',

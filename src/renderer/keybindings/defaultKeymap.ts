@@ -43,6 +43,13 @@ export const DEFAULT_KEYMAP: readonly DefaultKeybinding[] = [
     { key: 'Control+Enter', command: 'shoreline.updatePatch' },
     { key: 'Control+Shift+Enter', command: 'shoreline.updatePatchNextBeat' },
     { key: 'Control+.', command: 'shoreline.stop' },
+    // In the song script's editor, the update keys play or reload the song
+    // and the save key saves the script.
+    {
+        key: 'Control+Enter',
+        command: 'shoreline.runSong',
+        when: 'songEditorFocus',
+    },
     // Matched by physical key (`event.code`), so it fires on layouts where
     // typing `\` itself needs extra modifiers.
     { key: 'Control+(Backslash)', command: 'shoreline.cancelQueuedUpdate' },
@@ -52,6 +59,7 @@ export const DEFAULT_KEYMAP: readonly DefaultKeybinding[] = [
     { key: '$mod+n', command: 'workbench.action.files.newUntitledFile' },
     { key: '$mod+o', command: 'workbench.action.files.openFolder' },
     { key: '$mod+s', command: 'workbench.action.files.save' },
+    { key: '$mod+s', command: 'shoreline.saveSong', when: 'songEditorFocus' },
     { key: '$mod+w', command: 'workbench.action.closeActiveEditor' },
     { key: '$mod+,', command: 'workbench.action.openSettings' },
     { key: 'F1', command: 'workbench.action.showCommands' },

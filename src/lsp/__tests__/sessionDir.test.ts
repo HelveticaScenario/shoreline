@@ -64,6 +64,8 @@ test('restore puts back every file, with the last declarations', () => {
         path.join('patches', 'tsconfig.json'),
         'prelude.d.ts',
         'shoreline.d.ts',
+        'song.d.ts',
+        path.join('songs', 'tsconfig.json'),
     ]);
     fs.rmSync(root, { recursive: true });
     session.restore();

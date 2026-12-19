@@ -1,6 +1,7 @@
 import type { QueuedTrigger } from '@modular/core';
 import { belongsToSlot, parseFacetId } from '@shoreline/lang';
 import type { AuditionMark } from '../../shared/auditionTypes';
+import type { SongMark } from '../../shared/song/songTypes';
 import type {
     SessionClockState,
     SessionPlaybackCommand,
@@ -22,6 +23,7 @@ export function buildRunCommand(fields: {
     plan: SlotMergePlan;
     senderId: string;
     seq: number;
+    song?: SongMark;
     source: string;
     trigger: QueuedTrigger;
 }): SessionPlaybackCommand {
@@ -47,6 +49,7 @@ export function buildRunCommand(fields: {
         ...(brokenStatuses.length > 0
             ? { slotStatuses: clampSlotStatuses(brokenStatuses) }
             : {}),
+        ...(fields.song ? { song: fields.song } : {}),
         source: fields.source,
         ...(diff.staleSlots.length > 0
             ? { staleSlots: [...diff.staleSlots] }

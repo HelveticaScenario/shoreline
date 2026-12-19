@@ -8,6 +8,7 @@ import { GLOBAL_ENTRIES } from '../../../../shared/dsl/globalDocs';
 import type { ReferenceEntry } from '../../../../shared/dsl/referenceDocs';
 import type { Schemas } from '../../../../shared/dsl/schemaTypeResolver';
 import { getTypeDoc } from '../../../../shared/dsl/typeDocs';
+import { songDocsText } from '../../../../shared/song/songApi';
 import {
     VIDEO_CHAIN,
     VIDEO_DOCS,
@@ -51,6 +52,8 @@ export function docsPageText(
             return entryPage(name, GLOBAL_ENTRIES);
         case 'video':
             return videoPage(name) ?? name;
+        case 'song':
+            return songDocsText(name) ?? name;
         case 'type': {
             const doc = getTypeDoc(name);
             return page(doc?.definition ?? name, doc?.description);

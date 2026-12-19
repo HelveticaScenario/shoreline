@@ -38,6 +38,8 @@ export class HostSlotClaims {
     private readonly controlLocks = new HostControlLockStore();
     private controlLockPruneTimer: ReturnType<typeof setInterval> | null = null;
     private readonly facetTracker: HostFacetTracker;
+    private runCommitted:
+        ((normalized: string, changed: string[]) => void) | null = null;
 
     constructor(private readonly deps: HostSlotClaimsDeps) {
         this.facetTracker = new HostFacetTracker(deps.getSchemas);
@@ -284,16 +286,28 @@ export class HostSlotClaims {
     }
 
     /**
+     * Hears each run of a buffer's text once it settles, with the slots
+     * whose committed text it changed; the host's song detaches those.
+     */
+    onRunCommitted(
+        listener: (normalized: string, changed: string[]) => void,
+    ): void {
+        this.runCommitted = listener;
+    }
+
+    /**
      * Settles claims after a run commits: switching to a different playing
      * buffer clears stale facet stamps & auto claims left on prior buffers,
      * the sender's claims on slots that committed cleanly are released, and
      * the facet tracker's baseline syncs against the newly committed sources.
+     * `changedSlotIds` are the slots whose committed text the run changed.
      */
     settleCommittedRun(
         normalized: string,
         playingThisBuffer: boolean,
         senderId: string,
         committedSlotIds: Iterable<string>,
+        changedSlotIds: string[],
     ): void {
         let claimsChanged = false;
         if (!playingThisBuffer) {
@@ -311,6 +325,7 @@ export class HostSlotClaims {
         if (claimsChanged || released || prunedAfterCommit) {
             this.broadcastClaims();
         }
+        this.runCommitted?.(normalized, changedSlotIds);
     }
 
     /** Clears every facet stamp and `auto` claim when playback stops. */

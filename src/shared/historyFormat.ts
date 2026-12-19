@@ -1,4 +1,4 @@
-import type { HistoryRow } from '../../shared/historyTypes';
+import type { HistoryRow } from './historyTypes';
 
 const timeFormat = new Intl.DateTimeFormat(undefined, {
     hour: '2-digit',

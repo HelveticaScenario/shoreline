@@ -59,6 +59,7 @@ export function ButtonControl({
     const message = unsyncedMessage(button);
     const tooltip = controlTooltip(message);
     const jump = jumpHandlers(button.argsStart, onJump);
+    const buttonClass = `button-control${button.songOwned ? ' song-owned' : ''}`;
     const title = (
         <span className="control-title">
             <span className="button-label">{button.label}</span>
@@ -68,7 +69,7 @@ export function ButtonControl({
 
     if (button.mode === 'toggle') {
         return (
-            <div className="button-control" {...jump}>
+            <div className={buttonClass} {...jump}>
                 <button
                     type="button"
                     aria-pressed={toggleValue}
@@ -98,7 +99,7 @@ export function ButtonControl({
     // shows their tooltip (disabled buttons receive no mouse events).
     const live = button.moduleId !== null;
     return (
-        <div className="button-control" {...jump}>
+        <div className={buttonClass} {...jump}>
             <button
                 type="button"
                 aria-disabled={!live}

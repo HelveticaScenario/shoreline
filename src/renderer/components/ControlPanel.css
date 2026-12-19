@@ -257,6 +257,12 @@
     opacity: 0.5;
 }
 
+/* In a track the song plays: its code is not what you hear */
+.slider-control.song-owned,
+.button-control.song-owned {
+    opacity: 0.5;
+}
+
 .slider-control.incomplete .slider-input {
     cursor: default;
 }

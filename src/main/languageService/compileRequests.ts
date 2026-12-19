@@ -41,7 +41,7 @@ export class CompileRequests {
 
     /** Settles at once, as unavailable, when `signal` aborts. */
     request(
-        req: Pick<CompileForRuntimeRequest, 'source' | 'uri'>,
+        req: Pick<CompileForRuntimeRequest, 'kind' | 'source' | 'uri'>,
         signal?: AbortSignal,
     ): Promise<TranspileResult> {
         if (this.failure !== null) {

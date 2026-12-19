@@ -66,6 +66,7 @@ function runnerFor(requests: readonly Request[], log: Event[]) {
                 return { kind: 'run', senderId, seq: tempoMeta.tempo };
             },
             forgetPrepared: () => {},
+            getCommittedSlotSources: () => null,
             getLastCommittedSlotIds: () => [],
             isPlayingBuffer: () => true,
             prepareRun: () => ({}),

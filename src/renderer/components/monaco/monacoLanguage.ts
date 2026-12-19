@@ -2,6 +2,7 @@ import type { IDisposable } from 'monaco-editor';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import { startLanguageClient } from './languageServer/languageClient';
 import { PATCH_LANGUAGE } from './patchLanguage';
+import { registerSongLanguage } from '../../song/songLanguage';
 
 /**
  * Bracket and quote pairs matching VS Code's JavaScript language configuration.
@@ -47,12 +48,14 @@ function configurePatchPairs(monaco: Monaco) {
 }
 
 /**
- * Sets up the patch language: its bracket and quote pairs, and the language
- * client, which gives the editor everything the server answers.
+ * Sets up the patch language: its bracket and quote pairs, the song script
+ * language beside it, and the language client, which gives the editor
+ * everything the server answers about both.
  */
 export function setupPatchLanguage(monaco: Monaco): IDisposable {
     const disposables = [
         configurePatchPairs(monaco),
+        registerSongLanguage(monaco),
         startLanguageClient(monaco),
     ];
     return {

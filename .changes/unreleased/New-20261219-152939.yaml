@@ -1,0 +1,3 @@
+kind: New
+body: 'Give a saved patch a song: the **Song** button opens `name.song.ts` beside it, where `await cue(''verse'', { bars: 16 })` plays History scenes bar by bar, `queue` jumps to one and `loopUntil` repeats a part. **Play** starts it at the next bar, and **Reload** picks up your edits without a gap.'
+time: 2026-12-19T15:29:39.510633-05:00

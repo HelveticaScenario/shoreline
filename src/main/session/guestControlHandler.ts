@@ -1,4 +1,5 @@
 import type { FileTreeEntry } from '../../shared/ipcTypes';
+import type { SongState } from '../../shared/song/songTypes';
 import type {
     AssetManifestEntry,
     SessionAssetSyncState,
@@ -37,6 +38,8 @@ export interface GuestMessageContext {
     openEditors: string[];
     openEditorsRev: number;
     hostActiveEditor: string | null;
+    /** The song the host plays. */
+    song: SongState | undefined;
     clock: SessionClockState;
     manifestReady: boolean;
     disposed: boolean;
@@ -110,6 +113,7 @@ export function handleGuestHostMessage(
             ctx.openEditors = msg.openEditors ? [...msg.openEditors] : [];
             ctx.openEditorsRev = msg.openEditorsRev ?? 0;
             ctx.hostActiveEditor = msg.activeEditor ?? null;
+            ctx.song = msg.song;
             ctx.clock = msg.clock;
             ctx.manifestReady = msg.manifestReady ?? true;
             ctx.assetCache.updateManifest(msg.manifest);
@@ -149,6 +153,10 @@ export function handleGuestHostMessage(
         }
         case 'claims':
             ctx.claims = msg.claims;
+            ctx.emitState();
+            break;
+        case 'songState':
+            ctx.song = msg.state;
             ctx.emitState();
             break;
         case 'controlLocks':

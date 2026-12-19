@@ -22,6 +22,9 @@ export interface ControlBinding {
     /** True while the control's call has invalid arguments; the view then
      *  shows the control's last valid state and is neither live nor usable. */
     incomplete: boolean;
+    /** The song plays the track the control is in, so its code is not what
+     *  plays and it is not live. */
+    songOwned?: boolean;
 }
 
 export type SliderView = StaticSlider & ControlBinding;

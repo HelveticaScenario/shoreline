@@ -20,7 +20,7 @@ import {
 } from '../session/sessionBridge';
 import { useSettings } from '../settings/SettingsContext';
 import type { EditorBuffer } from '../types/editor';
-import { formatTime } from './historyFormat';
+import { formatTime } from '../../shared/historyFormat';
 import {
     previewDecorations,
     previewHighlights,

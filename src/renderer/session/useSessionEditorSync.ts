@@ -27,6 +27,7 @@ import {
     trackAllModels,
     uriToBufferId,
 } from './editorYjsBinding';
+import { getActiveEditor } from '../keybindings/dispatch';
 import { useRemoteLockPreviewResync } from './useRemoteLockPreviewResync';
 import { runYjsHistory } from './yjsUndoCommand';
 
@@ -152,11 +153,16 @@ export function useSessionEditorSync({
             () => idByUriRef.current,
         );
         setSessionEditorBinding(binding);
+        // The song script's editor takes undo while it has the focus.
         setSessionUndoRedoHandler((command) => {
-            const bufferId = resolveActiveBufferId();
+            const target = getActiveEditor() ?? editor;
+            const bufferId = uriToBufferId(
+                target.getModel()?.uri,
+                idByUriRef.current,
+            );
             return (
                 bufferId !== null &&
-                runYjsHistory(editor, binding, bufferId, command)
+                runYjsHistory(target, binding, bufferId, command)
             );
         });
 

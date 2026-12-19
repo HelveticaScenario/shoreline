@@ -3,6 +3,7 @@ import type { CodeStyle } from '@shoreline/lang';
 import type { AuditionMark } from '../../shared/auditionTypes';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type { HistoryReader } from '../history/historyAccess';
+import type { SessionSongBridge } from '../song/songWiring';
 import type {
     CommittedSlot,
     SlotMergePlan,
@@ -55,6 +56,8 @@ export interface PlayingPatch {
 
 export interface SessionHostBridge {
     cacheRoot: string;
+    /** What a hosted session's song shares with the app's; none plays no songs. */
+    song?: SessionSongBridge;
     getHostWorkspaceRoot: () => string | null;
     listWorkspaceTree: (root: string) => Promise<FileTreeEntry[]>;
     getCodeStyle: () => CodeStyle;

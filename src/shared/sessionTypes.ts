@@ -7,6 +7,7 @@ import type {
 } from '@shoreline/lang';
 import type { QueuedTrigger } from '@modular/core';
 import type { AuditionMark } from './auditionTypes';
+import type { SongMark, SongState } from './song/songTypes';
 import type { AssetKind } from './assetFiles';
 import type { FileTreeEntry } from './ipcTypes';
 import type { SlotStatusEntry } from './dsl/slotTypes';
@@ -119,6 +120,8 @@ export type SessionPlaybackCommand =
           slotStatuses?: SlotStatusEntry[];
           /** Set when `source` is a history node auditioned in place of the buffer's text. */
           audition?: AuditionMark;
+          /** Set when the song plays a cue or hands its slots back. */
+          song?: SongMark;
       }
     | {
           kind: 'stop';
@@ -368,6 +371,8 @@ export interface SessionSnapshot {
     controlLocks?: SessionControlLocks;
     /** Active pre-start asset sync progress while delaying playback from stopped. */
     assetSync?: SessionAssetSyncState | null;
+    /** The song the host plays, its patch path workspace-relative. */
+    song?: SongState;
     /** Last error surfaced to the user, if any. */
     error?: string;
 }

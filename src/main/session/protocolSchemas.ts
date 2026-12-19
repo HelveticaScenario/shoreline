@@ -1,6 +1,8 @@
 import { z } from 'zod';
+import { queuedTriggerSchema } from '../../shared/queuedTrigger';
 import { auditionMarkSchema, runPlaySchema } from '../../shared/auditionTypes';
 import { historyNodeIdSchema } from '../../shared/historySchemas';
+import { songMarkSchema, songStateSchema } from '../../shared/song/songTypes';
 import { SLOT_ID_RE } from '../../shared/sessionPaths';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type { SlotStatusEntry } from '../../shared/dsl/slotTypes';
@@ -86,8 +88,6 @@ const SessionPeerSchema: z.ZodType<SessionPeer> = z.object({
     role: z.enum(['host', 'guest']),
 });
 
-const QueuedTriggerSchema = z.enum(['Immediate', 'NextBeat', 'NextBar']);
-
 const SlotIdSchema = z.string().regex(SLOT_ID_RE);
 
 const SlotClaimRecordSchema: z.ZodType<SlotClaimRecord> = z.object({
@@ -161,9 +161,10 @@ const SessionPlaybackCommandSchema: z.ZodType<SessionPlaybackCommand> =
                 .array(SlotStatusEntrySchema)
                 .max(SLOT_STATUS_LIMITS.statuses)
                 .optional(),
+            song: songMarkSchema.optional(),
             source: z.string(),
             staleSlots: z.array(z.string()).optional(),
-            trigger: QueuedTriggerSchema,
+            trigger: queuedTriggerSchema,
             updatedSlots: z.array(z.string()).optional(),
         }),
         z.object({
@@ -200,6 +201,7 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
             .array(SessionPlaybackCommandSchema)
             .max(MAX_PENDING_PLAYBACK)
             .optional(),
+        song: songStateSchema.optional(),
         t0: z.number().finite(),
         t1: z.number().finite(),
         type: z.literal('welcome'),
@@ -280,6 +282,10 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
     z.object({
         path: z.string().min(1).max(1024),
         type: z.literal('historyChanged'),
+    }),
+    z.object({
+        state: songStateSchema,
+        type: z.literal('songState'),
     }),
     z.object({
         reqId: z.string().min(1).max(128),
@@ -376,7 +382,7 @@ export const RpcPlaybackRunParamSchema = z.object({
             tempo: z.number().finite().min(1).max(999),
         })
         .optional(),
-    trigger: QueuedTriggerSchema.optional().default('Immediate'),
+    trigger: queuedTriggerSchema.optional().default('Immediate'),
 });
 
 export const RpcClaimSlotParamSchema = z.object({

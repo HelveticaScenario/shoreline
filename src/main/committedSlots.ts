@@ -32,15 +32,28 @@ export function registryFor(
     returns: Pick<AuditionReturns, 'returnPoint'>,
 ): SlotRegistry {
     const registry = new SlotRegistry();
-    const held = returns.returnPoint();
     registry.commit(
-        held === null
-            ? ledger.latestSubmitted(sourceId ?? null)
-            : held.point?.sourceId === (sourceId ?? null)
-              ? held.point.snapshots
-              : new Map(),
+        latestBufferRun(ledger, sourceId, returns)?.snapshots ?? new Map(),
     );
     return registry;
+}
+
+/**
+ * The run of `sourceId`'s buffer `registryFor` plans from, with its source:
+ * the latest submitted, or the return point while auditions hold one. Null
+ * when the latest run is of another buffer, or nothing played before the
+ * auditions.
+ */
+export function latestBufferRun(
+    ledger: Pick<UpdateLedger, 'latestRun'>,
+    sourceId: string | undefined,
+    returns: Pick<AuditionReturns, 'returnPoint'>,
+): SlotsAndSource | null {
+    const held = returns.returnPoint();
+    if (held === null) {
+        return ledger.latestRun(sourceId ?? null);
+    }
+    return held.point?.sourceId === (sourceId ?? null) ? held.point : null;
 }
 
 /**

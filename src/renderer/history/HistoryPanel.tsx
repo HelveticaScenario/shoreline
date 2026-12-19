@@ -5,7 +5,7 @@ import { AuditionChip } from '../audition/AuditionChip';
 import { clickTrigger } from '../audition/auditionActions';
 import { isTextEntry } from '../keybindings/surfaceCommands';
 import { AuditionButton } from './AuditionButton';
-import { formatTime } from './historyFormat';
+import { formatTime } from '../../shared/historyFormat';
 import { HistoryRowMenu } from './HistoryRowMenu';
 import { openHistoryPreview, useHistoryPreview } from './historyPreviewStore';
 import {
@@ -15,6 +15,9 @@ import {
     shownRows,
 } from './historyViews';
 import { RowRails } from './RowRails';
+import { SongButton } from '../song/SongButton';
+import { songTargetOf } from '../song/songCommands';
+import { cueRefOf, setCueDragData } from '../song/songDrop';
 import { RowSummary } from './RowSummary';
 import { ScenePads } from './ScenePads';
 import { launchPad, padDigit, scenePads } from './scenePadList';
@@ -64,7 +67,11 @@ function HistoryRowItem({
             data-id={row.id}
             data-previewing={previewing || undefined}
             tabIndex={0}
-            title="Preview against the buffer"
+            title="Preview against the buffer; drag into a song script to cue it"
+            draggable
+            onDragStart={(event) =>
+                setCueDragData(event.dataTransfer, cueRefOf(row))
+            }
             onClick={(event) => {
                 // The tag menu's clicks are its own.
                 if (!(event.target as Element).closest('.history-row-menu')) {
@@ -271,6 +278,10 @@ export function HistoryPanel({
             </div>
             <div className="history-now">
                 <AuditionChip />
+                <SongButton
+                    target={songTargetOf(target)}
+                    className="song-button history-song"
+                />
             </div>
             {filePath !== null && pads.length > 0 && (
                 <ScenePads filePath={filePath} pads={pads} />

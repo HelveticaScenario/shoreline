@@ -13,6 +13,7 @@ import {
     type SourceEdit,
 } from '@shoreline/lang';
 import type { AuditionMark } from '../../shared/auditionTypes';
+import type { SongMark } from '../../shared/song/songTypes';
 import {
     assembleCommittedSource,
     type SlotMergePlan,
@@ -30,6 +31,8 @@ export interface PreparedRun {
     spliceEdits: SourceEdit[];
     /** Set when the run auditions a history node, which commits no baseline. */
     audition?: AuditionMark;
+    /** Set for a song's run: its mark, and the bar it lands no earlier than. */
+    cue?: { mark: SongMark; atBar?: number };
 }
 
 interface ScopeAccumulator {

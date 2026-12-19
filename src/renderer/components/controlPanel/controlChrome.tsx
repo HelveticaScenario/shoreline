@@ -92,6 +92,9 @@ export function unsyncedMessage(control: ControlBinding): string | undefined {
     if (control.incomplete) {
         return 'Arguments are incomplete — finish editing to use this control';
     }
+    if (control.songOwned) {
+        return 'The song plays this track, so this code is not what you hear';
+    }
     if (control.synced) {
         return undefined;
     }

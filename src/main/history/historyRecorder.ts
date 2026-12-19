@@ -28,10 +28,10 @@ export class HistoryRecorder {
     private store: RecorderStore | null = null;
     /** The patch file of each buffer, by source id; null for an untitled buffer. */
     private readonly files = new Map<string, string | null>();
-    /** Who sent each run still to land, the buffer text it was run from, and the node it auditions. */
+    /** Who sent each run still to land, the buffer text it was run from, the node it auditions, and whether it is a song cue. */
     private readonly runs = new Map<
         number,
-        { author?: string; text?: string; plays?: HeadNode }
+        { author?: string; text?: string; plays?: HeadNode; songCue?: true }
     >();
     private readonly sounding = new SoundingNode((history) =>
         this.store?.changed(history.rootId),
@@ -84,6 +84,7 @@ export class HistoryRecorder {
                 ? {}
                 : { text: origin.bufferText }),
             ...(origin.plays ? { plays: origin.plays } : {}),
+            ...(origin.songCue ? { songCue: true } : {}),
         });
     }
 
@@ -286,6 +287,10 @@ export class HistoryRecorder {
             return;
         }
         this.commitPending();
+        if (run?.songCue && !control) {
+            this.sounding.set(null);
+            return;
+        }
         if (run?.plays && !control) {
             const sound = soundAudition(run.plays, source, heard, run.author);
             this.sounding.set({ history, node: sound.node });

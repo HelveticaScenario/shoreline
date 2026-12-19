@@ -4,11 +4,10 @@ import { DiffEditor } from '@monaco-editor/react';
 import { fontFamilyWithFallback } from '../../shared/fonts';
 import { useOverlayPanel } from '../hooks/useOverlayPanel';
 import { useSettings } from '../settings/SettingsContext';
+import { fileName } from '../utils/fileName';
 import { MONACO_THEME_ID } from './monaco/theme';
 import './SaveConflict.css';
 import { PATCH_LANGUAGE } from './monaco/patchLanguage';
-
-const baseName = (filePath: string) => filePath.split(/[/\\]/).pop() ?? '';
 
 interface NotificationProps {
     filePath: string;
@@ -28,7 +27,7 @@ export function SaveConflictNotification({
         <div className="save-conflict-notification" role="alert">
             <div className="save-conflict-notification__row">
                 <span className="save-conflict-notification__message">
-                    Failed to save &apos;{baseName(filePath)}&apos;: The content
+                    Failed to save &apos;{fileName(filePath)}&apos;: The content
                     of the file is newer. Please compare your version with the
                     file contents or overwrite the content of the file with your
                     changes.
@@ -80,7 +79,7 @@ export function SaveConflictDiff({
     const diffId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
     const isJson = filePath.endsWith('.json');
     const diffExt = isJson ? '.json' : '.sl.mts';
-    const name = baseName(filePath);
+    const name = fileName(filePath);
 
     return (
         <div className="save-conflict-overlay" onClick={onClose}>

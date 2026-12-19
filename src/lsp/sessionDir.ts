@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { fileNameToDocumentURI } from 'typescript-7/async';
 import { SHORELINE_PRELUDE_DTS } from '@shoreline/lang';
 import { SESSION_DIR_PREFIX } from '../shared/languageTooling';
+import { songDeclarations } from '../shared/song/songDeclarations';
 
 export interface SessionDirPaths {
     root: string;
@@ -12,6 +13,11 @@ export interface SessionDirPaths {
     libUri: string;
     preludePath: string;
     patchesDir: string;
+    /** Where song scripts' overlays are, apart from the patches. */
+    songsDir: string;
+    /** The song API, which song scripts alone are checked against. */
+    songLibPath: string;
+    songLibUri: string;
 }
 
 const SHARED_COMPILER_OPTIONS = {
@@ -30,6 +36,9 @@ const SHARED_COMPILER_OPTIONS = {
     target: 'es2020',
     types: [],
 };
+
+/** The text of `song.d.ts`, with where each name is declared in it. */
+export const SONG_DECLARATIONS = songDeclarations();
 
 /** The URI tsc gives `file` in its answers. */
 function tscUri(file: string): string {
@@ -86,9 +95,12 @@ function createSessionRoot(parent: string): string {
  *   `<root>/shoreline.d.ts`
  *   `<root>/prelude.d.ts`
  *   `<root>/patches/tsconfig.json`
+ *   `<root>/song.d.ts`
+ *   `<root>/songs/tsconfig.json`
  *
  * Open patches live strictly in `tsc --lsp`'s in-memory `OverlayFS` under
- * `<root>/patches/<id>.ts`.
+ * `<root>/patches/<id>.ts`, and open song scripts under `<root>/songs/`,
+ * whose project sees the song API and nothing of the patch DSL.
  */
 export class SessionDirectory {
     readonly paths: SessionDirPaths;
@@ -104,6 +116,7 @@ export class SessionDirectory {
 
         const libPath = path.join(root, 'shoreline.d.ts');
         const preludePath = path.join(root, 'prelude.d.ts');
+        const songLibPath = path.join(root, 'song.d.ts');
 
         this.paths = {
             libPath,
@@ -112,6 +125,9 @@ export class SessionDirectory {
             preludePath,
             root,
             rootUri: tscUri(root),
+            songLibPath,
+            songLibUri: tscUri(songLibPath),
+            songsDir: path.join(root, 'songs'),
         };
 
         if (fs.existsSync(libPath)) {
@@ -145,6 +161,18 @@ export class SessionDirectory {
             ),
         );
         atomicWriteFile(paths.preludePath, SHORELINE_PRELUDE_DTS);
+        atomicWriteFile(
+            path.join(paths.songsDir, 'tsconfig.json'),
+            JSON.stringify(
+                {
+                    compilerOptions: SHARED_COMPILER_OPTIONS,
+                    include: ['../song.d.ts', './**/*.ts'],
+                },
+                null,
+                2,
+            ),
+        );
+        atomicWriteFile(paths.songLibPath, SONG_DECLARATIONS.text);
         if (!fs.existsSync(paths.libPath)) {
             atomicWriteFile(paths.libPath, this.libSource);
         }
@@ -161,6 +189,11 @@ export class SessionDirectory {
     /** The URI of the file tsc has open for a patch. */
     virtualUri(id: string): string {
         return tscUri(path.join(this.paths.patchesDir, `${id}.ts`));
+    }
+
+    /** The URI of the file tsc has open for a song script. */
+    songUri(id: string): string {
+        return tscUri(path.join(this.paths.songsDir, `${id}.ts`));
     }
 
     /** Deletes the directory for good: nothing is written to it after. */

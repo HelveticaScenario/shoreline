@@ -9,8 +9,17 @@ import {
 import electronAPI from '../electronAPI';
 import { slotDisplayName } from '../app/slotDisplayName';
 import { toSessionBufferPath } from '../session/sessionBridge';
-import type { SessionSnapshot } from '../../shared/sessionTypes';
+import type { SessionPeer, SessionSnapshot } from '../../shared/sessionTypes';
+import { SONG_PEER_ID } from '../../shared/song/songTypes';
 import { listClaimableSlots } from './monaco/slotFoldingController';
+
+/** The host's song, which holds claims on the slots it plays as a peer would. */
+const SONG_PEER: SessionPeer = {
+    color: 'var(--palette-mauve)',
+    id: SONG_PEER_ID,
+    name: 'Song',
+    role: 'host',
+};
 
 /** The active buffer's tracks and bindings, with who claimed each and the controls to claim, take or release them. */
 export function SessionTrackClaims({
@@ -80,7 +89,10 @@ export function SessionTrackClaims({
     }, [activeRelPath, debouncedCode, bufferClaims]);
 
     const peerById = useMemo(
-        () => new Map(snapshot.peers.map((p) => [p.id, p])),
+        () =>
+            new Map(
+                [...snapshot.peers, SONG_PEER].map((p) => [p.id, p] as const),
+            ),
         [snapshot.peers],
     );
     const ownedTrackIds = useMemo(() => {

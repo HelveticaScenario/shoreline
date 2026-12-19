@@ -3008,33 +3008,45 @@ impl AudioProcessor {
         // Process commands from the main thread
         while let Ok(cmd) = self.command_rx.pop() {
             match cmd {
-                GraphCommand::QueuedPatchUpdate { update, trigger } => {
+                GraphCommand::QueuedPatchUpdate {
+                    mut update,
+                    mut trigger,
+                } => {
                     // The Link tempo push and meter write are applied in
                     // `apply_patch_update`, atomically with the module swap. Pushing the
                     // tempo while the update is only queued would advance the
                     // still-playing patch's phase at the new tempo before its swap.
 
-                    // Discard any previous queued update. Under an active
-                    // session clock with an explicit `at_bar`, or behind a
-                    // queued slot update the main thread raised its trigger
-                    // to, keep the new trigger (cancelling the old update's
-                    // closing gates); otherwise apply the superseding update
-                    // immediately.
-                    if let Some((old_update, _)) = self.queued_update.take() {
-                        let next_trigger = if (update.at_bar.is_some()
-                            && self.external_clock.is_session_active())
-                            || self.has_queued_slot_updates()
-                        {
-                            message_closing_gates(
-                                &self.patch,
-                                &old_update,
-                                |_| true,
-                                &Message::CloseGate(None),
-                            );
-                            trigger
-                        } else {
-                            QueuedTrigger::Immediate
-                        };
+                    // Discard any previous queued update. With an explicit
+                    // `at_bar`, or behind a queued slot update the main
+                    // thread raised its trigger to, keep the new trigger
+                    // (cancelling the old update's closing gates); otherwise
+                    // apply the superseding update immediately. A quantized
+                    // update without a bar of its own that replaces one
+                    // waiting for its bar carries the replaced update's
+                    // content, so it lands on that bar.
+                    let bar_bound = update.at_bar.is_some();
+                    self.settle_passed_bar(&mut trigger, &mut update.at_bar);
+                    if let Some((old_update, old_trigger)) = self.queued_update.take() {
+                        let inherits = !bar_bound
+                            && old_update.at_bar.is_some()
+                            && !matches!(trigger, QueuedTrigger::Immediate);
+                        if inherits {
+                            update.at_bar = old_update.at_bar;
+                            trigger = old_trigger;
+                        }
+                        let next_trigger =
+                            if bar_bound || inherits || self.has_queued_slot_updates() {
+                                message_closing_gates(
+                                    &self.patch,
+                                    &old_update,
+                                    |_| true,
+                                    &Message::CloseGate(None),
+                                );
+                                trigger
+                            } else {
+                                QueuedTrigger::Immediate
+                            };
                         self.try_push_garbage_item(GarbageItem::PatchUpdate(old_update));
                         self.queued_update = Some((update, next_trigger));
                     } else {
@@ -3574,141 +3586,6 @@ impl AudioProcessor {
         for i in from..end {
             self.step_root_clock(root_clock.as_ref(), i, written_at_call + (i - from));
         }
-    }
-
-    /// The first slot in `[from, end)` at which a swap waiting on `trigger`
-    /// fires, or, under an active session clock, on reaching `at_bar`. An
-    /// `Immediate` swap, a target already passed and a patch without
-    /// ROOT_CLOCK fire at `from`. With `fill_clock`, ROOT_CLOCK is stepped
-    /// through each slot the scan passes, and the scan stops filling the
-    /// moment the swap fires; without it the scan reads slots already filled.
-    fn scan_for_swap(
-        &self,
-        trigger: &QueuedTrigger,
-        at_bar: Option<f64>,
-        from: usize,
-        end: usize,
-        written_at_call: usize,
-        fill_clock: bool,
-    ) -> Option<usize> {
-        use modular_core::types::ROOT_CLOCK_ID;
-        let root_clock = self.patch.sampleables.get(&*ROOT_CLOCK_ID);
-        let step = |i: usize| {
-            if fill_clock && let Some(clock) = root_clock {
-                self.step_root_clock(clock.as_ref(), i, written_at_call + (i - from));
-            }
-        };
-        if let Some(target_bar) = at_bar
-            && self.external_clock.is_session_active()
-        {
-            if !target_bar.is_finite() {
-                return Some(from);
-            }
-            for i in from..end {
-                let reached = self
-                    .external_clock
-                    .session_bar_at_frame(written_at_call + (i - from))
-                    .is_none_or(|bar| bar >= target_bar);
-                // Return BEFORE stepping ROOT_CLOCK at the swap slot so the
-                // incoming patch's post-swap eager-fill steps slot `i` once.
-                if reached {
-                    return Some(i);
-                }
-                step(i);
-            }
-            return None;
-        }
-        let port = match trigger {
-            QueuedTrigger::Immediate => return Some(from),
-            QueuedTrigger::NextBar => "barTrigger",
-            QueuedTrigger::NextBeat => "beatTrigger",
-        };
-        let Some(root_clock) = root_clock else {
-            return Some(from);
-        };
-        for i in from..end {
-            step(i);
-            if root_clock.get_value_at(port, 0, i) >= 1.0 {
-                return Some(i);
-            }
-        }
-        None
-    }
-
-    /// Tells the gates the queued update closes how many samples of the
-    /// playing patch remain from slot `from`, so they fade to land shut on
-    /// the swap: exactly when the scan found its slot (`trigger`), else as
-    /// the active session clock or ROOT_CLOCK predicts from `scanned_to - 1`.
-    fn announce_closing_gates(
-        &self,
-        from: usize,
-        trigger: Option<usize>,
-        scanned_to: usize,
-        written_at_call: usize,
-    ) {
-        debug_assert!(scanned_to > from);
-        let Some((update, trigger_kind)) = self.queued_update.as_ref() else {
-            return;
-        };
-        if update.closing_gates.is_empty() || self.is_stopped() {
-            return;
-        }
-        let samples = match trigger {
-            Some(slot) => slot - from,
-            None => {
-                let last = scanned_to - 1;
-                if let Some(target_bar) = update.at_bar
-                    && self.external_clock.is_session_active()
-                {
-                    let cb_frame = written_at_call + (last - from);
-                    let Some(ahead) = self
-                        .external_clock
-                        .slots_until_session_bar(target_bar, cb_frame)
-                    else {
-                        return;
-                    };
-                    (last - from).saturating_add(ahead)
-                } else {
-                    let period = match trigger_kind {
-                        QueuedTrigger::Immediate => return,
-                        QueuedTrigger::NextBar => 1.0,
-                        QueuedTrigger::NextBeat => {
-                            1.0 / self.transport_meter.snapshot().time_sig_numerator.max(1) as f64
-                        }
-                    };
-                    let Some(ahead) = self.slots_to_next_boundary(period, last) else {
-                        return;
-                    };
-                    (last - from).saturating_add(ahead)
-                }
-            }
-        };
-        if samples == 0 || samples as f32 > CLOSING_GATE_NOTICE_SECONDS * self.sample_rate {
-            return;
-        }
-        message_closing_gates(
-            &self.patch,
-            update,
-            |gate| !gate.released,
-            &Message::CloseGate(Some(samples as u32)),
-        );
-    }
-
-    /// Slots after `slot` until ROOT_CLOCK next crosses a multiple of
-    /// `period` bars, from its phase and tempo at `slot`: the slot its bar
-    /// (period 1) or beat trigger fires on, give or take a sample.
-    fn slots_to_next_boundary(&self, period: f64, slot: usize) -> Option<usize> {
-        use modular_core::types::ROOT_CLOCK_ID;
-        let clock = self.patch.sampleables.get(&*ROOT_CLOCK_ID)?;
-        let phase = clock.get_value_at_f64("playhead", 0, slot).fract();
-        let tempo = clock.get_value_at("tempo", 0, slot) as f64;
-        let quarters_per_bar = clock.get_value_at("barLength", 0, slot) as f64;
-        let bars_per_sample = tempo / 60.0 / quarters_per_bar / self.sample_rate as f64;
-        if !(bars_per_sample > 0.0 && bars_per_sample.is_finite()) {
-            return None;
-        }
-        let left = period - phase % period;
-        Some((left / bars_per_sample).ceil().max(1.0) as usize)
     }
 
     fn collect_module_states(&self) {
@@ -4725,6 +4602,9 @@ pub(crate) use prepared_patch::{CommitTiming, PreparedPatch};
 #[path = "render_swaps.rs"]
 mod render_swaps;
 
+#[path = "swap_timing.rs"]
+mod swap_timing;
+
 #[path = "slot_update_queue.rs"]
 mod slot_update_queue;
 use slot_update_queue::{FiredSlotRuns, MAX_QUEUED_SLOT_UPDATES};
@@ -4752,6 +4632,10 @@ pub(crate) use update_ledger::{PendingSlotRun, UpdateLedger};
 #[cfg(test)]
 #[path = "scope_swap_tests.rs"]
 mod scope_swap_tests;
+
+#[cfg(test)]
+#[path = "solo_at_bar_tests.rs"]
+mod solo_at_bar_tests;
 
 #[cfg(test)]
 #[path = "closing_gate_tests.rs"]

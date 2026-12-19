@@ -15,6 +15,11 @@ import type {
 } from '../../shared/sessionTypes';
 import type { TempoMeta } from '../../shared/sessionAst';
 import type { RunPlay } from '../../shared/auditionTypes';
+import {
+    songControlResultSchema,
+    type SongControl,
+    type SongControlResult,
+} from '../../shared/song/songTypes';
 import { GuestSession } from './guestSession';
 import { HostSession } from './hostSession';
 import { normalizeRelativePath } from './hostWorkspaceFs';
@@ -463,6 +468,18 @@ export class SessionManager {
         return this.active instanceof GuestSession
             ? this.active.transport.sendRpc(method, params)
             : Promise.reject(new Error('Not a session guest'));
+    }
+
+    /** Asks the host's song for `control`: the host itself does it, a guest asks the host. */
+    songControl(control: SongControl): Promise<SongControlResult> {
+        return Promise.resolve().then(async () => {
+            const active = this.requireActive();
+            return active instanceof HostSession
+                ? active.songControl(control)
+                : songControlResultSchema.parse(
+                      await active.transport.sendRpc('songControl', control),
+                  );
+        });
     }
 
     /** On a host: tells every guest the history of `relativePath` gained records. */

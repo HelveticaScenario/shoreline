@@ -106,6 +106,9 @@ function runUtilityProcess(parentPort: ElectronParentPort): void {
             case 'runResultsUpdated':
                 server.updateRunRecords(msg.records);
                 return;
+            case 'songContextUpdated':
+                server.updateSongContext(msg.context);
+                return;
             case 'settingsUpdated':
                 server.updateSettings(msg.settings);
                 return;

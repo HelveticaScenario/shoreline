@@ -45,6 +45,7 @@ import {
 import type {
     CompileForRuntimeRequest,
     RunRecords,
+    SongContext,
     WorkspaceAssetEntry,
 } from './protocol';
 import {
@@ -60,6 +61,8 @@ import { compilePatchForRuntime } from './runtimeCompiler';
 import type { RequestContext, ServerServices } from './serverServices';
 import { untilAborted } from './responseError';
 import { SessionDirectory } from './sessionDir';
+import { SongDocuments } from './song/songDocuments';
+import { handleSongRequest } from './song/songHandlers';
 import { TscBridge } from './tscBridge';
 
 export interface ShorelineLspServerOptions {
@@ -135,6 +138,7 @@ export class ShorelineLspServer {
     readonly bridge: TscBridge;
     private readonly docRewriter = new DocRewriter();
     private readonly docs: DocumentStore;
+    private readonly songs: SongDocuments;
     private readonly services: ServerServices;
 
     private session: ClientSession | null = null;
@@ -170,6 +174,7 @@ export class ShorelineLspServer {
             rootUri: this.sessionDir.paths.rootUri,
         });
         this.docs = new DocumentStore(this.sessionDir, this.bridge);
+        this.songs = new SongDocuments(this.sessionDir, this.bridge);
         this.docs.readExpectedTypes = (doc, signal) =>
             this.services.checker.withChecker(
                 doc,
@@ -210,6 +215,7 @@ export class ShorelineLspServer {
     private forgetClient(): void {
         this.hadClient = true;
         this.docs.closeAll();
+        this.songs.closeAll();
         this.runRecords.clear();
     }
 
@@ -240,6 +246,12 @@ export class ShorelineLspServer {
         this.runRecords.set(records.uri, records);
         this.dropLostRunRecords(records.uri);
         this.session?.request('workspace/inlayHint/refresh');
+    }
+
+    /** What the cues of a song script can name; its diagnostics follow. */
+    updateSongContext(context: SongContext): void {
+        this.songs.setContext(context);
+        this.session?.request('workspace/diagnostic/refresh');
     }
 
     /** Replaces every setting. */
@@ -287,6 +299,9 @@ export class ShorelineLspServer {
     }
 
     private handleNotification(method: string, params: unknown): void {
+        if (this.songs.handleNotification(method, params)) {
+            return;
+        }
         switch (method) {
             case 'textDocument/didOpen': {
                 const p = params as DidOpenTextDocumentParams;
@@ -316,6 +331,10 @@ export class ShorelineLspServer {
             // and without it, so no client waits for it here.
             this.bridge.start().catch(() => {});
             return INITIALIZE_RESULT;
+        }
+        const song = handleSongRequest(this.songs, method, params, signal);
+        if (song) {
+            return song;
         }
         const handler = Object.hasOwn(REQUEST_HANDLERS, method)
             ? REQUEST_HANDLERS[method]

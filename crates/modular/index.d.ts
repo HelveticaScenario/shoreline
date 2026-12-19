@@ -114,7 +114,10 @@ export declare class Synthesizer {
   /**
    * `stamp` comes from `begin_patch_update`: every `set_module_param` edit
    * made after it is applied on top of `patch`'s params, except where the
-   * edited params are no longer valid for the patch.
+   * edited params are no longer valid for the patch. `at_bar` holds the
+   * update until that bar: on the session clock while one is active, else
+   * ROOT_CLOCK's bar position (`bar + barPhase`), waiting for the next
+   * beat once passed. A start from stopped plays at once.
    */
   updatePatch(patch: PatchGraph, trigger: QueuedTrigger | undefined | null, resetClock: boolean | undefined | null, stamp: number, atBar?: number | undefined | null): PatchUpdateResult
   /**
@@ -573,7 +576,10 @@ export interface PatchCommit {
    * slot update already waiting.
    */
   trigger: QueuedTrigger
-  /** The session bar the run waits for, raised likewise. */
+  /**
+   * The bar the run waits for, on the session clock or ROOT_CLOCK, raised
+   * likewise.
+   */
   atBar?: number
   /** The run waits for a bar or beat rather than landing at once. */
   queued: boolean

@@ -6,6 +6,7 @@ import type { ModuleChannelsRecord } from '../shared/dsl/channels';
 import type { DocsIndex } from '../shared/dsl/docsIndex';
 import type { OutputResolutionRecord } from '../shared/dsl/outputResolutionRule';
 import type { ResolvedPrettierOptions } from '../shared/dsl/prettierOptions';
+import type { SongProblem } from '../shared/song/songTypes';
 import type { TypeCheckerState } from '../shared/languageTooling';
 
 /** What a run of one version of a patch chose, by the call it chose it for. */
@@ -24,13 +25,37 @@ export interface WorkspaceAssetEntry {
     voices?: string[];
 }
 
+/** A scene tag of a patch's history, as a song script's cues name it. */
+export interface SongScene {
+    name: string;
+    /** The node it points at. */
+    nodeId: string;
+    ts: number;
+    /** What the node changed: its facets, or a word for saves and roots. */
+    summary: string[] | string;
+}
+
+/** What the cues of the song script at `songUri` can name, and what keeps them from playing. */
+export interface SongContext {
+    songUri: string;
+    scenes: SongScene[];
+    /** Every node of the patch's history, which a cue can name by id. */
+    nodeIds: string[];
+    /** The named slots of the patch as it plays, else as saved. */
+    slots: string[];
+    /** The background check's problems while the song plays this patch. */
+    problems: SongProblem[];
+}
+
 /** Transpiles TypeScript that Main lowered from the patch open at `uri`. */
 export interface CompileForRuntimeRequest {
     type: 'compileForRuntime';
     requestId: string;
     uri?: string;
-    /** The lowered code (`lowerSlotsForRuntime`), not the patch. */
+    /** The lowered code (`lowerSlotsForRuntime`), not the patch, or a song script. */
     source: string;
+    /** A song script compiles to CommonJS; a patch, the default, as itself. */
+    kind?: 'patch' | 'song';
 }
 
 export type MainToLspMessage =
@@ -43,6 +68,7 @@ export type MainToLspMessage =
     | { type: 'midiInputsChanged'; inputs: string[] }
     | { type: 'assetsChanged'; assets: readonly WorkspaceAssetEntry[] }
     | { type: 'runResultsUpdated'; records: RunRecords }
+    | { type: 'songContextUpdated'; context: SongContext }
     /** Replaces every setting. */
     | { type: 'settingsUpdated'; settings: ResolvedPrettierOptions }
     | { type: 'portHandoff'; clientId: string }

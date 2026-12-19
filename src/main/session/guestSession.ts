@@ -22,6 +22,7 @@ import type {
 } from '../../shared/sessionTypes';
 import type { TempoMeta } from '../../shared/sessionAst';
 import type { RunPlay } from '../../shared/auditionTypes';
+import type { SongState } from '../../shared/song/songTypes';
 import { isLiveControlApplyEvent } from '../../shared/liveControlSlotSync';
 import { defaultClock, sanitizeCursor, sanitizeDisplayName } from './clockSync';
 import { GuestAssetCache } from './guestAssetCache';
@@ -67,6 +68,7 @@ export class GuestSession implements GuestMessageContext {
     openEditors: string[] = [];
     openEditorsRev = 0;
     hostActiveEditor: string | null = null;
+    song: SongState | undefined = undefined;
     clock: SessionClockState = defaultClock();
     manifestReady = false;
     disposed = false;
@@ -166,6 +168,7 @@ export class GuestSession implements GuestMessageContext {
             roomCode: this.roomCode,
             selfId: this.selfId,
             selfName: this.selfName,
+            song: this.song,
             status: this.status,
             workspaceRoot: this.assetCache.sessionWorkspaceDir,
         };

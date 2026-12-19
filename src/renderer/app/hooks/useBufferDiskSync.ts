@@ -1,20 +1,27 @@
 import { useEffect, type Dispatch } from 'react';
+import { songPathFor } from '../../../shared/song/songPaths';
 import electronAPI from '../../electronAPI';
+import { useOpenSongPanes } from '../../song/songPaneStore';
 import type { EditorBuffer } from '../../types/editor';
 import type { BufferAction } from '../bufferState';
 
 /**
- * Keeps file buffers in step with their files: open files are watched for
- * external changes, and buffers restored from storage are compared against
- * their files as they are on startup.
+ * Keeps file buffers in step with their files: open files, and the song
+ * scripts of open song panes, are watched for external changes, and buffers
+ * restored from storage are compared against their files as they are on
+ * startup.
  */
 export function useBufferDiskSync(
     buffers: EditorBuffer[],
     restoredBuffers: EditorBuffer[],
     dispatch: Dispatch<BufferAction>,
 ) {
+    const songPanes = useOpenSongPanes();
     const watchedPathsKey = JSON.stringify(
-        buffers.flatMap((b) => (b.kind === 'file' ? [b.filePath] : [])).sort(),
+        [
+            ...buffers.flatMap((b) => (b.kind === 'file' ? [b.filePath] : [])),
+            ...[...songPanes].flatMap((patch) => songPathFor(patch) ?? []),
+        ].sort(),
     );
     useEffect(() => {
         electronAPI.filesystem

@@ -17,6 +17,7 @@ import { LANGUAGE_SERVER_PORT_MESSAGE } from '../../../../shared/ipcTypes';
 import electronAPI from '../../../electronAPI';
 import type { Monaco } from '../../../hooks/useCustomMonaco';
 import { PATCH_LANGUAGE } from '../patchLanguage';
+import { SONG_LANGUAGE } from '../../../song/songLanguage';
 import { registerCodeActionCommand } from './codeActionGuard';
 import { toLspPosition, toMonacoPosition } from '../positions';
 import { registerLanguageCommands } from './languageCommands';
@@ -47,7 +48,10 @@ function createClient(
     });
     const client = new PortClient({
         clientOptions: {
-            documentSelector: [{ language: PATCH_LANGUAGE }],
+            documentSelector: [
+                { language: PATCH_LANGUAGE },
+                { language: SONG_LANGUAGE },
+            ],
             errorHandler: {
                 // A start the close cuts short fails first: the client forgets
                 // the start once it has closed, and nobody would hear of it.

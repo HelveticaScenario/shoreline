@@ -297,6 +297,21 @@ export function usePatchRunner({
             fromSessionBufferPath(command.bufferPath) ?? command.bufferPath;
         const matching = buffers.find((b) => getBufferId(b) === absPath);
         const sourceId = matching?.id ?? absPath;
+        if (command.song) {
+            // The song's runs show nothing of their own, as when it plays alone.
+            void electronAPI
+                .executeDSL({
+                    atBar: command.atBar,
+                    filePath: absPath,
+                    sessionSeq: command.seq,
+                    song: command.song,
+                    source: command.source,
+                    sourceId,
+                    trigger: command.trigger,
+                })
+                .catch(() => {});
+            return;
+        }
         const liveEditorSource = command.audition
             ? undefined
             : liveText(absPath);

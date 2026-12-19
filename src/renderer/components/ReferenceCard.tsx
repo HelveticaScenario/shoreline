@@ -19,7 +19,7 @@ const keepUnits = (text: string): string =>
 
 /** Inline markdown: code, emphasis and links, never blocks. Links open in
  *  the browser, through the main window's window-open handler. */
-const InlineDoc: React.FC<{ text: string }> = ({ text }) => (
+export const InlineDoc: React.FC<{ text: string }> = ({ text }) => (
     <Markdown
         allowedElements={['code', 'em', 'strong', 'a']}
         unwrapDisallowed

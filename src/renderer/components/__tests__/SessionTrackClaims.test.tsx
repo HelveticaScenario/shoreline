@@ -10,6 +10,7 @@ vi.mock('../../session/sessionBridge', () => ({
 }));
 
 import type { SessionSnapshot } from '../../../shared/sessionTypes';
+import { SONG_PEER_ID } from '../../../shared/song/songTypes';
 import { SessionTrackClaims } from '../SessionTrackClaims';
 
 const SNAPSHOT = {
@@ -39,4 +40,30 @@ describe('SessionTrackClaims', () => {
             'bass',
         ]);
     });
+});
+
+it("names the host's song as the owner of the tracks it claims", () => {
+    const root = mount(
+        createElement(SessionTrackClaims, {
+            activeBufferId: 'acid.sl',
+            activeCode: "bass: $saw('c2')\nlead: $sine('e4')\n",
+            snapshot: {
+                ...SNAPSHOT,
+                claims: {
+                    'acid.sl': {
+                        'track:bass': {
+                            mode: 'explicit',
+                            peerId: SONG_PEER_ID,
+                            since: 0,
+                            slotId: 'track:bass',
+                        },
+                    },
+                },
+            },
+        }),
+    );
+    const owners = [...root.querySelectorAll('.session-track-owner')].map(
+        (n) => n.textContent,
+    );
+    expect(owners).toEqual(['Song', 'Unclaimed']);
 });

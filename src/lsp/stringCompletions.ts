@@ -8,7 +8,7 @@ import { rangeFromOffsets } from './lspHelpers';
  * change when `value` holds them.
  */
 export function stringItem(
-    doc: OpenDocumentState,
+    doc: Pick<OpenDocumentState, 'lines'>,
     string: StringAtCursor,
     value: string,
     item: Omit<CompletionItem, 'label'>,

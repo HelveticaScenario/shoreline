@@ -1,5 +1,5 @@
 import type { HistoryRow } from '../../shared/historyTypes';
-import { changeSummary, facetTone } from './historyFormat';
+import { changeSummary, facetTone } from '../../shared/historyFormat';
 
 /** What a node changed: its facet chips, or a word for saves and roots. */
 export function RowSummary({ row }: { row: HistoryRow }) {

@@ -12,7 +12,7 @@ import type { SessionManager } from '../session/sessionManager';
 import { cachedFacetParamResolver } from '../session/facetParamResolver';
 import { guestHistoryClient } from '../session/guestHistoryClient';
 import type { UpdateLedger } from '../updateLedger';
-import { localHistory } from './historyAccess';
+import { localHistory, type HistoryReader } from './historyAccess';
 import { controlKeyOf } from './historyControls';
 import { registerHistoryIpc, type RegisterIPCHandler } from './historyIpc';
 import { HistoryRecorder } from './historyRecorder';
@@ -84,6 +84,10 @@ export function createHistoryWiring(deps: HistoryWiringDeps) {
 
     return {
         recorder,
+        /** This app's own histories. */
+        local,
+        /** The histories the window shows: the host's while a session guest. */
+        shown: (): HistoryReader => (paused ? guestReader : local),
         /** The session bridge's history hooks. */
         bridge: {
             history: hooks.history,

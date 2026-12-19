@@ -65,6 +65,11 @@ export const GUIDE_CHAPTERS: readonly GuideChapter[] = [
         title: 'History',
     },
     {
+        id: 'song',
+        lede: 'A script beside a patch that plays its History scenes bar by bar, while you play everything else.',
+        title: 'Song scripts',
+    },
+    {
         id: 'cheatsheet',
         lede: 'Everything on one page.',
         title: 'Cheat sheet',

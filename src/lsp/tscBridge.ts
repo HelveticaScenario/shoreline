@@ -1,5 +1,9 @@
 import { LSPErrorCodes, ResponseError } from 'vscode-languageserver-protocol';
-import type { API, TranspileOutput } from 'typescript-7/async';
+import type {
+    API,
+    TranspileOptions,
+    TranspileOutput,
+} from 'typescript-7/async';
 import type { TypeCheckerState } from '../shared/languageTooling';
 import { RestartLimit } from '../shared/restartLimit';
 import { pendingResult, untilAborted } from './responseError';
@@ -283,7 +287,10 @@ export class TscBridge {
      * Compiles TypeScript to JavaScript. When tsc stops or is stuck meanwhile,
      * compiles once more on the next tsc.
      */
-    async transpileModule(code: string): Promise<TranspileOutput> {
+    async transpileModule(
+        code: string,
+        options: TranspileOptions = TRANSPILE_OPTIONS,
+    ): Promise<TranspileOutput> {
         for (let tries = 1; ; tries++) {
             const { api, tsc } = await this.attachedTsc();
             const limit = setTimeout(
@@ -291,7 +298,7 @@ export class TscBridge {
                 this.compileTimeoutMs,
             );
             try {
-                return await api.transpileModule(code, TRANSPILE_OPTIONS);
+                return await api.transpileModule(code, options);
             } catch (err) {
                 if (this.isCurrentApi(api)) {
                     throw err;

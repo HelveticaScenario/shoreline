@@ -28,7 +28,12 @@ function setup(deps: Partial<HistoryRecorderDeps> = {}) {
     /** Submits a whole run of `texts` from `sourceId`'s buffer; returns its id. */
     const run = (
         texts: Record<string, string>,
-        options: { sourceId?: string; file?: string; senderId?: string } = {},
+        options: {
+            sourceId?: string;
+            file?: string;
+            senderId?: string;
+            songCue?: true;
+        } = {},
     ) => {
         const id = nextId++;
         const sourceId = options.sourceId ?? 'a';
@@ -36,6 +41,7 @@ function setup(deps: Partial<HistoryRecorderDeps> = {}) {
             filePath: 'file' in options ? options.file : FILE,
             senderId: options.senderId,
             sourceId,
+            ...(options.songCue ? { songCue: true } : {}),
         });
         submit(ledger, id, snapshotsOf(texts), 'all', sourceId);
         return id;
@@ -126,5 +132,17 @@ describe('HistoryRecorder', () => {
         land(run({ ...BASE, bass: 'b=2' }));
         const updates = await written();
         expect(updates.map((u) => u.parent)).toEqual(['root', 0]);
+    });
+
+    it("records no update for a song's cue, and the next run against the head it follows", async () => {
+        const { land, run, written } = setup();
+        land(run({ ...BASE, bass: 'b=1' }));
+        land(run({ ...BASE, bass: 'b=9' }, { songCue: true }));
+        land(run({ ...BASE, bass: 'b=2' }));
+        const updates = await written();
+        expect(updates.map((u) => [u.parent, u.src])).toEqual([
+            ['root', assembleSnapshots(snapshotsOf({ ...BASE, bass: 'b=1' }))],
+            [0, assembleSnapshots(snapshotsOf({ ...BASE, bass: 'b=2' }))],
+        ]);
     });
 });

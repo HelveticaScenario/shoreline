@@ -40,7 +40,8 @@ pub(crate) struct CommitTiming {
     pub(crate) trigger: QueuedTrigger,
     /// Restart the transport as the patch swaps in (a buffer switch).
     pub(crate) reset_clock: bool,
-    /// The session bar the patch swaps in at.
+    /// The bar the patch swaps in at: a session bar, or ROOT_CLOCK's bar
+    /// position without a session clock.
     pub(crate) at_bar: Option<f64>,
 }
 
@@ -108,9 +109,10 @@ impl AudioState {
             reset_clock,
             mut at_bar,
         } = timing;
-        // When starting from stopped with an explicit session `at_bar`,
-        // `Start { at_bar }` owns waiting for the target bar while the initial
-        // patch itself installs immediately.
+        // When starting from stopped with an explicit `at_bar`,
+        // `Start { at_bar }` owns waiting for a session target bar (without a
+        // session the transport starts at once) while the initial patch
+        // itself installs immediately.
         let start_from_stopped = if self.is_stopped() {
             let start_at_bar = at_bar.take().filter(|b| b.is_finite());
             if start_at_bar.is_some() {

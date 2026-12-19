@@ -300,3 +300,35 @@ test("a session's audition command plays its mark with no editor text", async ()
         by: 'Ana',
     });
 });
+
+test("a session's song command plays with its mark and shows nothing of its own", async () => {
+    const runner = mountRunner();
+    electronAPI.executeDSL.mockResolvedValue(played(1));
+    const before = auditionStore.getSnapshot();
+    const slotRun = getSlotRunState();
+    const command = {
+        atBar: 7,
+        bufferPath: BUFFER,
+        kind: 'run',
+        senderId: 'shoreline:song',
+        seq: 5,
+        song: { cue: 2, runId: 1 },
+        source: 'bass: $saw(3)',
+        trigger: 'NextBar',
+    } as unknown as SessionPlaybackCommand;
+    await act(async () => {
+        runner.applySessionPlayback(command);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(electronAPI.executeDSL.mock.lastCall?.[0]).toEqual({
+        atBar: 7,
+        filePath: BUFFER,
+        sessionSeq: 5,
+        song: { cue: 2, runId: 1 },
+        source: 'bass: $saw(3)',
+        sourceId: BUFFER,
+        trigger: 'NextBar',
+    });
+    expect(auditionStore.getSnapshot()).toBe(before);
+    expect(getSlotRunState()).toBe(slotRun);
+});

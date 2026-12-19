@@ -71,6 +71,31 @@ describe('state', () => {
         ).toEqual([newer, other]);
     });
 
+    test('a restart replays what song scripts shown can name, and no other', () => {
+        const song = (n: number) => ({
+            nodeIds: [],
+            problems: [],
+            scenes: [],
+            slots: ['bass'],
+            songUri: `file:///ws/${n}.song.ts`,
+        });
+        connect('a');
+        latest().ready();
+        supervisor.updateSongContext(song(1));
+        supervisor.updateSongContext(song(1));
+        supervisor.updateSongContext(song(2));
+        supervisor.forgetSongContext(song(2).songUri);
+        expect(latest().of('songContextUpdated')).toHaveLength(2);
+        latest().crash();
+        vi.advanceTimersByTime(100);
+        latest().ready();
+        expect(
+            latest()
+                .of('songContextUpdated')
+                .map(({ context }) => context),
+        ).toEqual([song(1)]);
+    });
+
     test('records from before a window reloads are not replayed', () => {
         connect('a');
         latest().ready();

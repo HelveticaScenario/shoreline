@@ -15,6 +15,7 @@ const DOCS_SYMBOL_TYPES = [
     'namespace',
     'global',
     'video',
+    'song',
 ] as const;
 
 export type DocsSymbolType = (typeof DOCS_SYMBOL_TYPES)[number];

@@ -351,8 +351,15 @@
 
 /* What is auditioned in place of the buffer, when anything is. */
 .history-now {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
     padding: var(--space-1) var(--space-2);
     border-bottom: 1px solid var(--border-subtle);
+}
+
+.history-now .history-song {
+    margin-left: auto;
 }
 
 .history-now:empty {

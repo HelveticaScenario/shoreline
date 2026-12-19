@@ -36,14 +36,24 @@ const InlineCode: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
     );
 };
 
-/** A block example in the guide; MDX hands it over as `pre > code`. */
+/**
+ * A block example in the guide; MDX hands it over as `pre > code`. A block
+ * fenced as `ts` is a song script, shown as text: it is no patch to play.
+ */
 const BlockCode: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
     const quote = useQuoteExample();
-    const code = React.isValidElement<{ children?: unknown }>(children)
-        ? children.props.children
+    const inner = React.isValidElement<{
+        children?: unknown;
+        className?: string;
+    }>(children)
+        ? children.props
         : null;
+    const code = inner?.children;
     if (typeof code !== 'string') {
         return <pre>{children}</pre>;
+    }
+    if (inner?.className === 'language-ts') {
+        return <ColorizedCode code={code.replace(/\n$/, '')} />;
     }
     return <CodeExample code={quote(code.replace(/\n$/, ''))} />;
 };

@@ -96,7 +96,8 @@ pub struct PatchCommit {
     /// The trigger the run waits on, raised for a whole update to the latest
     /// slot update already waiting.
     pub trigger: QueuedTrigger,
-    /// The session bar the run waits for, raised likewise.
+    /// The bar the run waits for, on the session clock or ROOT_CLOCK, raised
+    /// likewise.
     pub at_bar: Option<f64>,
     /// The run waits for a bar or beat rather than landing at once.
     pub queued: bool,

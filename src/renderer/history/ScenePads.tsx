@@ -1,6 +1,7 @@
 import type { QueuedTrigger } from '@modular/core';
 import { useAudition } from '../audition/auditionState';
 import { clickTrigger } from '../audition/auditionActions';
+import { setCueDragData } from '../song/songDrop';
 import { launchPad, playsNode, type ScenePad } from './scenePadList';
 import './ScenePads.css';
 
@@ -10,6 +11,7 @@ function Pad({
     lit,
     queued,
     playable,
+    cueable,
     onLaunch,
 }: {
     name: string;
@@ -18,6 +20,8 @@ function Pad({
     lit: boolean;
     queued: boolean;
     playable: boolean;
+    /** Dragging it into a song script cues its scene. */
+    cueable: boolean;
     onLaunch: (trigger: QueuedTrigger) => void;
 }) {
     const key = position <= 9 ? String(position) : null;
@@ -32,6 +36,12 @@ function Pad({
             aria-pressed={lit}
             disabled={!playable}
             title={title}
+            draggable={cueable || undefined}
+            onDragStart={
+                cueable
+                    ? (event) => setCueDragData(event.dataTransfer, name)
+                    : undefined
+            }
             onClick={(event) => onLaunch(clickTrigger(event))}
         >
             {key !== null && (
@@ -67,6 +77,7 @@ export function ScenePads({
                 lit={sounding === 'buffer'}
                 queued={queued === 'buffer'}
                 playable
+                cueable={false}
                 onLaunch={launcher(0)}
             />
             {pads.map((pad, index) => (
@@ -77,6 +88,7 @@ export function ScenePads({
                     lit={playsNode(sounding, pad.nodeId)}
                     queued={playsNode(queued, pad.nodeId)}
                     playable={pad.nodeId !== null}
+                    cueable
                     onLaunch={launcher(index + 1)}
                 />
             ))}

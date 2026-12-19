@@ -138,7 +138,7 @@ export function SliderControl({
 
     return (
         <div
-            className={`slider-control${slider.incomplete ? ' incomplete' : ''}${lockedBy ? ' locked' : ''}`}
+            className={`slider-control${slider.incomplete ? ' incomplete' : ''}${slider.songOwned ? ' song-owned' : ''}${lockedBy ? ' locked' : ''}`}
             style={lockStyle}
             title={controlTooltip(message)}
             {...jumpHandlers(slider.argsStart, onJump)}

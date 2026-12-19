@@ -212,9 +212,16 @@ export class UpdateLedger {
      * latest run is of another buffer.
      */
     latestSubmitted(sourceId: string | null): Snapshots {
+        return this.latestRun(sourceId)?.snapshots ?? new Map();
+    }
+
+    /** The slots and source `latestSubmitted` reads, or null when the latest run is of another buffer. */
+    latestRun(
+        sourceId: string | null,
+    ): Pick<View, 'snapshots' | 'source'> | null {
         this.settle();
         const latest = this.view(false);
-        return latest?.sourceId === sourceId ? latest.snapshots : new Map();
+        return latest?.sourceId === sourceId ? latest : null;
     }
 
     /** What the engine plays, or null when it plays no run. */

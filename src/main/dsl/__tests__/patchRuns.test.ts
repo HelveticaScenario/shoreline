@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'vitest';
-import { PatchRuns } from '../patchRuns';
+import { PatchRuns, type RunLane } from '../patchRuns';
 
 let workspace: string | null;
 let runs: PatchRuns;
@@ -13,7 +13,7 @@ beforeEach(() => {
 });
 
 /** Starts a run of `name` that waits until `compiled` is called. */
-function start(name: string, queued = false) {
+function start(name: string, queued = false, lane: RunLane = 'user') {
     const compile = Promise.withResolvers<string>();
     const done = runs.run(
         queued,
@@ -22,6 +22,7 @@ function start(name: string, queued = false) {
             engine.push(patch);
             return `ran ${patch}`;
         },
+        lane,
     );
     return {
         compiled: () => compile.resolve(name),
@@ -173,5 +174,57 @@ describe('a control', () => {
         run.compiled();
         expect(await run.done).toBe('ran a');
         expect(engine).toEqual(['0.7', 'a', '0.7']);
+    });
+});
+
+describe('lanes', () => {
+    test("a run leaves another lane's waiting run alone", async () => {
+        const cue = start('cue', true, 'song');
+        const mine = start('mine');
+        cue.compiled();
+        mine.compiled();
+        expect(await cue.done).toBe('ran cue');
+        expect(await mine.done).toBe('ran mine');
+        expect(engine).toEqual(['cue', 'mine']);
+    });
+
+    test('a newer run ends the waiting run of its own lane', async () => {
+        const first = start('a', true, 'song');
+        const second = start('b', true, 'song');
+        first.compiled();
+        second.compiled();
+        expect(await first.done).toBeNull();
+        expect(await second.done).toBe('ran b');
+    });
+
+    test('a stop ends the waiting runs of every lane', async () => {
+        const cue = start('cue', true, 'song');
+        const mine = start('mine');
+        runs.cancel();
+        cue.compiled();
+        mine.compiled();
+        expect(await cue.done).toBeNull();
+        expect(await mine.done).toBeNull();
+    });
+
+    test('a cancelled queue ends only the queued lanes', async () => {
+        const cue = start('cue', true, 'song');
+        const mine = start('mine');
+        runs.cancelQueued();
+        cue.compiled();
+        mine.compiled();
+        expect(await cue.done).toBeNull();
+        expect(await mine.done).toBe('ran mine');
+    });
+
+    test('a control moved while both wait plays again after each', async () => {
+        const cue = start('cue', true, 'song');
+        const mine = start('mine');
+        move('knob');
+        cue.compiled();
+        await cue.done;
+        mine.compiled();
+        await mine.done;
+        expect(engine).toEqual(['knob', 'cue', 'knob', 'mine', 'knob']);
     });
 });

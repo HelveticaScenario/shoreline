@@ -125,4 +125,9 @@ export const CONTEXT_KEY_INFO: readonly ContextKeyInfo[] = [
         description:
             'Keyboard MIDI mode is on: unmodified note keys play the Computer Keyboard MIDI device.',
     },
+    {
+        key: 'songEditorFocus',
+        type: 'boolean',
+        description: "The song script's editor has text focus.",
+    },
 ];

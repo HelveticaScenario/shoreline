@@ -51,7 +51,12 @@ impl AudioProcessor {
     /// Enqueue a per-slot update in the fixed inline array (zero allocation).
     /// Supersedes any pending update for the same slot, shipping the
     /// displaced husk back to the main thread.
-    pub(super) fn enqueue_slot_update(&mut self, update: Box<SlotUpdate>, trigger: QueuedTrigger) {
+    pub(super) fn enqueue_slot_update(
+        &mut self,
+        mut update: Box<SlotUpdate>,
+        mut trigger: QueuedTrigger,
+    ) {
+        self.settle_passed_bar(&mut trigger, &mut update.at_bar);
         for idx in 0..MAX_QUEUED_SLOT_UPDATES {
             if self.queued_slot_updates[idx]
                 .as_ref()
@@ -169,7 +174,7 @@ impl AudioProcessor {
 
     /// Whether a swap waiting on `trigger` and `at_bar` finds its slot
     /// without reading ROOT_CLOCK: it applies at once or waits for a session
-    /// bar.
+    /// bar (a solo `at_bar` reads ROOT_CLOCK's bar position).
     pub(super) fn fires_without_clock(&self, trigger: &QueuedTrigger, at_bar: Option<f64>) -> bool {
         matches!(trigger, QueuedTrigger::Immediate)
             || (at_bar.is_some() && self.external_clock.is_session_active())

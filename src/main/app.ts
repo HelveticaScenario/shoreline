@@ -130,6 +130,10 @@ import { createHistoryWiring } from './history/historyWiring';
 import { AuditionReturns } from './audition/auditionReturns';
 import { registerAuditionIpc } from './audition/auditionIpc';
 import { auditionMarkSchema, runPlaySchema } from '../shared/auditionTypes';
+import { songMarkSchema } from '../shared/song/songTypes';
+import { moveSongWith } from './song/songFiles';
+import { sessionSongControls } from './song/songSessionControls';
+import { createSongWiring } from './song/songWiring';
 import { z } from 'zod';
 
 // Enable Node's source-map support so production stack traces (panics, errors)
@@ -776,8 +780,10 @@ const returns = new AuditionReturns(ledger);
 const histories = createHistoryWiring({
     ledger,
     returns,
-    notifyWindow: (filePath) =>
-        sendToMainWindow(IPC_CHANNELS.HISTORY_ON_CHANGE, filePath),
+    notifyWindow: (filePath) => {
+        sendToMainWindow(IPC_CHANNELS.HISTORY_ON_CHANGE, filePath);
+        songs.historyChanged(filePath);
+    },
     schemas: () => schemas,
     session: () => sessionManager,
     sessionFilePath: (relPath) =>
@@ -1172,9 +1178,44 @@ const {
     videoTapSlots,
 });
 
+/** The song a patch's song script plays over it. */
+const songs = createSongWiring({
+    compile: (text) =>
+        lspSupervisor.compileForRuntime({ kind: 'song', source: text }),
+    execute: (request) => executeDsl(request),
+    history: histories.local,
+    ledger,
+    lsp: lspSupervisor,
+    publish: (state) => sendToMainWindow(IPC_CHANNELS.SONG_ON_STATE, state),
+    readPatch: (patchPath) => fs.promises.readFile(patchPath, 'utf8'),
+    returns,
+    session: sessionSongControls({
+        filePath: (relPath) =>
+            fromSessionRelativePath(activeWorkspaceRoot(), relPath),
+        relPath: (filePath) => sessionRelPath(filePath),
+        session: {
+            getSnapshot: () => sessionManager.getSnapshot(),
+            isConnected: () => sessionManager.isConnected(),
+            songControl: (control) => sessionManager.songControl(control),
+        },
+    }),
+    shownHistory: () => histories.shown(),
+    synth,
+    validate: (patchPath, source, registry) =>
+        validatePlaybackCandidate(
+            sessionRelPath(patchPath) ?? path.basename(patchPath),
+            source,
+            registry,
+        ),
+});
+songs.registerIpc(registerIPCHandler);
+
 registerIPCHandler('DSL_EXECUTE', (request) => {
     auditionMarkSchema.optional().parse(request.audition);
-    return sessionCommits.commit(request.sessionSeq, () => executeDsl(request));
+    songMarkSchema.optional().parse(request.song);
+    return sessionCommits.commit(request.sessionSeq, () =>
+        songs.execute(request, executeDsl),
+    );
 });
 
 async function executeDsl(
@@ -1215,6 +1256,7 @@ async function executeDsl(
             },
             (prepared) =>
                 commitPreparedSlotSubprogram(request, stamp, prepared),
+            request.song ? 'song' : 'user',
         );
         return result
             ? withMixerGates(result)
@@ -1356,6 +1398,7 @@ registerIPCHandler('SYNTH_SET_MODULE_PROFILING_SAMPLE_RATE', (rate: number) => {
 });
 
 registerIPCHandler('SYNTH_STOP', () => {
+    songs.transportStopped();
     patchRuns.cancel();
     discardPreparedSessionPatch();
     synth.stop();
@@ -1385,12 +1428,14 @@ registerIPCHandler('SYNTH_SET_MIXER_MUTE_SOLO', (key, mute, solo) =>
 );
 
 registerIPCHandler('SYNTH_COMMIT_LIVE_CONTROL', (intent, liveAnchor) => {
-    histories.commitLiveControl(intent, {
+    const options = {
         liveAnchor,
         style: codeStyleFromPrettier(
             resolvePrettierOptions(configStore.load().prettier),
         ),
-    });
+    };
+    histories.commitLiveControl(intent, options);
+    songs.reviseControl(intent, options);
 });
 
 registerIPCHandler('SYNTH_GET_TRANSPORT_STATE', () =>
@@ -1974,7 +2019,9 @@ registerIPCHandler('FS_RENAME_FILE', async (oldPath, newPath) => {
         }
 
         moveEntry(oldAbsolutePath, newAbsolutePath);
+        moveSongWith(oldAbsolutePath, newAbsolutePath, moveEntry);
         histories.recorder.notePathMoved(oldAbsolutePath, newAbsolutePath);
+        songs.pathMoved(oldAbsolutePath, newAbsolutePath);
         return { success: true };
     } catch (error) {
         console.error('Error renaming file:', error);
@@ -2045,7 +2092,9 @@ registerIPCHandler('FS_MOVE_FILE', async (sourcePath, destPath) => {
         }
 
         moveEntry(sourceAbsolutePath, destAbsolutePath);
+        moveSongWith(sourceAbsolutePath, destAbsolutePath, moveEntry);
         histories.recorder.notePathMoved(sourceAbsolutePath, destAbsolutePath);
+        songs.pathMoved(sourceAbsolutePath, destAbsolutePath);
         return { success: true };
     } catch (error) {
         console.error('Error moving file:', error);
@@ -2899,6 +2948,7 @@ function sendToMainWindow(channel: string, ...args: unknown[]): void {
 
 const sessionManager = new SessionManager({
     cacheRoot: path.join(app.getPath('userData'), 'session-cache'),
+    song: songs.sessionBridge,
     discardPreparedSessionPatch,
     getCodeStyle: () =>
         codeStyleFromPrettier(
@@ -2950,6 +3000,7 @@ const sessionManager = new SessionManager({
             sessionCommits.clear();
         }
         histories.sessionChanged(snapshot);
+        songs.sessionChanged(snapshot);
         if (snapshot.status === 'connecting') {
             try {
                 synth.enableLink(false);
@@ -3138,6 +3189,7 @@ app.on('before-quit', (event) => {
 app.on('will-quit', () => {
     sessionManager.cleanupSyncOnQuit();
     lspSupervisor.shutdown();
+    songs.shutdown();
     globalShortcut.unregisterAll();
     openFileWatcher.close();
     closeAllTraceSessions();

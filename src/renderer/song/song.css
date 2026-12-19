@@ -1,0 +1,75 @@
+/* The patch editor and the song pane side by side. */
+.editor-row {
+    flex: 1;
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+}
+
+/* Opens and closes a patch's song pane. */
+.song-button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: 0 var(--space-2);
+    font: inherit;
+    color: var(--text-secondary);
+    background: transparent;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+}
+
+.song-button:hover:not(:disabled) {
+    color: var(--text-primary);
+    background: var(--bg-hover);
+}
+
+.song-button:disabled {
+    color: var(--text-muted);
+    cursor: default;
+}
+
+.song-button[aria-pressed='true'] {
+    color: var(--palette-mauve);
+    background: var(--bg-tertiary);
+}
+
+/* The Song button over the patch editor's top right corner. */
+.song-editor-button {
+    position: absolute;
+    top: var(--space-2);
+    right: var(--space-4);
+    z-index: 5;
+    font-size: var(--text-sm);
+    background: var(--bg-secondary);
+}
+
+/* A slot the song owns, in the patch editor. */
+.song-slot-zone {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    height: 100%;
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    color: var(--palette-mauve);
+}
+
+.song-slot-zone[data-detached='true'] {
+    color: var(--text-secondary);
+}
+
+.song-reattach {
+    padding: 0 var(--space-2);
+    font: inherit;
+    color: var(--palette-mauve);
+    background: transparent;
+    border: 1px solid color-mix(in srgb, var(--palette-mauve) 45%, transparent);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+}
+
+.song-reattach:hover {
+    background: var(--bg-hover);
+}

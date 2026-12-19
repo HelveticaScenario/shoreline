@@ -59,6 +59,7 @@ function makeRunner({
         playback: {
             finalizeRun,
             forgetPrepared: vi.fn(),
+            getCommittedSlotSources: () => null,
             getLastCommittedSlotIds: () => [],
             isPlayingBuffer: () => false,
             prepareRun: () => ({}),

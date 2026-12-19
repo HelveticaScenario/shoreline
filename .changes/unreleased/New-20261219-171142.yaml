@@ -1,0 +1,3 @@
+kind: New
+body: 'While a song plays you keep editing and updating every track it doesn''t play: it plays only the tracks its cues change, or those `scope(...)` names, marked in the editor. Updating one of its tracks takes that track back, and **Re-attach** returns it to the song.'
+time: 2026-12-19T17:11:42.884451-05:00

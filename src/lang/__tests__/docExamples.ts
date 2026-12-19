@@ -17,13 +17,18 @@ import {
     VIDEO_INTRO,
 } from '../../shared/dsl/videoDocs';
 
-/** The code blocks in `markdown`, whatever language each one names. */
+/**
+ * The patches in `markdown`'s code blocks, whatever language each one names
+ * but `ts`, which fences a song script.
+ */
 export function fencedExamples(markdown: string): string[] {
     return [
         ...markdown.matchAll(
-            /^[ \t]*```[^`\r\n]*\r?\n([\s\S]*?)^[ \t]*```[ \t]*\r?$/gm,
+            /^[ \t]*```([^`\r\n]*)\r?\n([\s\S]*?)^[ \t]*```[ \t]*\r?$/gm,
         ),
-    ].map(([, code]) => code.trimEnd());
+    ]
+        .filter(([, info]) => info.trim() !== 'ts')
+        .map(([, , code]) => code.trimEnd());
 }
 
 const titled = (

@@ -18,6 +18,8 @@ export interface SubmittedRunOrigin {
     bufferText?: string;
     /** The history node the run auditions, whose text it plays. */
     plays?: HeadNode;
+    /** Set for a cue of a song, which history records nothing of. */
+    songCue?: true;
 }
 
 /** A live control edit as history credits it. */

@@ -259,3 +259,29 @@ describe('a run that keeps the clock settings', () => {
         );
     });
 });
+
+describe("a song's cue", () => {
+    const landing = (floor: number | undefined, tempo = 120) =>
+        scheduleRunClock(
+            playing,
+            5_000,
+            'NextBar',
+            '',
+            meta(tempo),
+            false,
+            undefined,
+            floor,
+        );
+
+    it('lands on the bar it is for, never before the next bar it can reach', () => {
+        expect(landing(undefined).atBar).toBe(3);
+        expect(landing(6).atBar).toBe(6);
+        expect(landing(1).atBar).toBe(3);
+    });
+
+    it('carries a tempo change to the bar it is for', () => {
+        const { atBar, clock } = landing(6, 140);
+        expect(atBar).toBe(6);
+        expect(clock).toMatchObject({ nextOriginBar: 6, nextTempo: 140 });
+    });
+});

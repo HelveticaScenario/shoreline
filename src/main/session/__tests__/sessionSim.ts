@@ -121,6 +121,8 @@ export function createSessionSim(options: {
     };
 
     return {
+        /** The host's parts, which a test wires more of the host to. */
+        host: { docs, playback, runner, slotClaims: claims },
         /** Every command the host broadcast to its guests, in order. */
         broadcasts,
         claimOwners,

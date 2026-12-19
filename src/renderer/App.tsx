@@ -65,6 +65,7 @@ import {
 } from './session/sessionBridge';
 import { useSession } from './session/useSession';
 import { useSettings } from './settings/SettingsContext';
+import { useSong } from './song/useSong';
 import type { EditorBuffer } from './types/editor';
 
 const createEqController = () =>
@@ -147,6 +148,15 @@ function App() {
         showError: errors.show,
     });
 
+    const song = useSong({
+        activeBufferId,
+        buffers,
+        fileTree: workspace.fileTree,
+        openFile: fileActions.open,
+        patchCode,
+        patchEditor: editorInstance,
+        workspaceRoot: workspace.root,
+    });
     const { getCode, handleEditorChange } = useLatestCode(
         patchCode,
         files.handlePatchChange,
@@ -272,6 +282,7 @@ function App() {
     );
 
     const controls = useControlViews(activeSourceId, patchCode, patchUi);
+    const controlViews = song.ownControls(controls.views);
     const revealInPerformance = usePerformanceWindow({
         activeBufferId,
         bindBuffer: controls.bindBuffer,
@@ -279,7 +290,7 @@ function App() {
         buttonDefs: patchUi.buttonDefs,
         editorInstance,
         runningSourceId: patchUi.sourceId,
-        visibleControls: controls.views,
+        visibleControls: controlViews,
     });
     const controlActions = useControlActions({
         codeStyle,
@@ -287,7 +298,7 @@ function App() {
         onUse: revealInPerformance,
         setButtonValue: patch.setButtonValue,
         setSliderValue: patch.setSliderValue,
-        views: controls.views,
+        views: controlViews,
     });
 
     useEffect(() => {
@@ -445,36 +456,49 @@ function App() {
                             </button>
                         </div>
                     ) : (
-                        <div className="editor-panel">
-                            <VideoBackdrop
-                                codeBackdropOpacity={codeBackdropOpacity}
-                                performanceScale={performanceScale}
-                            />
-                            <PatchEditor
-                                value={patchCode}
-                                runningBufferId={patch.runningBufferId}
-                                currentFile={activeBufferId}
-                                viewStates={files.viewStates}
-                                openFiles={buffers.map(getBufferId)}
-                                onChange={handleEditorChange}
-                                onEditorChange={setEditorInstance}
-                                scopeViews={patchUi.scopeViews}
-                                scopeDecorations={patchUi.scopeDecorations}
-                                videoPreviewDecorations={
-                                    patchUi.videoPreviews.decorations
-                                }
-                                videoPreviewZones={patchUi.videoPreviews.zones}
-                                onRegisterScopeCanvas={scopeCanvases.register}
-                                onUnregisterScopeCanvas={
-                                    scopeCanvases.unregister
-                                }
-                                onRemoteBufferContent={files.applyRemoteContent}
-                            />
-                            <PerformancePreview />
-                            <HistoryPreview
-                                liveEditor={editorInstance}
-                                buffers={buffers}
-                            />
+                        <div className="editor-row">
+                            <div className="editor-panel">
+                                {song.button}
+                                <VideoBackdrop
+                                    codeBackdropOpacity={codeBackdropOpacity}
+                                    performanceScale={performanceScale}
+                                />
+                                <PatchEditor
+                                    value={patchCode}
+                                    runningBufferId={patch.runningBufferId}
+                                    currentFile={activeBufferId}
+                                    viewStates={files.viewStates}
+                                    openFiles={[
+                                        ...buffers.map(getBufferId),
+                                        ...song.openPaths,
+                                    ]}
+                                    onChange={handleEditorChange}
+                                    onEditorChange={setEditorInstance}
+                                    scopeViews={patchUi.scopeViews}
+                                    scopeDecorations={patchUi.scopeDecorations}
+                                    videoPreviewDecorations={
+                                        patchUi.videoPreviews.decorations
+                                    }
+                                    videoPreviewZones={
+                                        patchUi.videoPreviews.zones
+                                    }
+                                    onRegisterScopeCanvas={
+                                        scopeCanvases.register
+                                    }
+                                    onUnregisterScopeCanvas={
+                                        scopeCanvases.unregister
+                                    }
+                                    onRemoteBufferContent={
+                                        files.applyRemoteContent
+                                    }
+                                />
+                                <PerformancePreview />
+                                <HistoryPreview
+                                    liveEditor={editorInstance}
+                                    buffers={buffers}
+                                />
+                            </div>
+                            {song.pane}
                         </div>
                     )}
                     <BottomPanel
@@ -531,7 +555,7 @@ function App() {
                             renamingPath={files.renamingPath}
                             formatLabel={fileName}
                             onSelectBuffer={files.setActiveBufferId}
-                            onOpenFile={fileActions.open}
+                            onOpenFile={song.openFile}
                             onCreateFile={files.createUntitledFile}
                             onCloseBuffer={files.closeBuffer}
                             onRefreshTree={workspace.refreshFileTree}
@@ -544,8 +568,8 @@ function App() {
                     performContent={<PerformancePanel />}
                     controlContent={
                         <ControlPanel
-                            sliders={controls.views.sliders}
-                            buttons={controls.views.buttons}
+                            sliders={controlViews.sliders}
+                            buttons={controlViews.buttons}
                             groups={controls.groups}
                             sessionBufferPath={toSessionBufferPath(
                                 activeBufferId,

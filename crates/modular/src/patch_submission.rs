@@ -58,14 +58,9 @@ impl Synthesizer {
     ) -> CommitTiming {
         let reset_clock = reset_clock.unwrap_or(false);
         let trigger = trigger.unwrap_or(QueuedTrigger::Immediate);
-        // `at_bar` applies only when a multiplayer session clock is active;
-        // stripping it otherwise ensures `SettledPatch::immediate` and Link
-        // `NextBar` quantization never misclassify a stray value.
-        let at_bar = if self.session_clock_config.is_some() {
-            at_bar.filter(|b| b.is_finite())
-        } else {
-            None
-        };
+        // `at_bar` counts session bars under a session clock and ROOT_CLOCK's
+        // bars without one; either way the update waits for it.
+        let at_bar = at_bar.filter(|b| b.is_finite());
         let trigger = if reset_clock && at_bar.is_none() && self.link_enabled {
             QueuedTrigger::NextBar
         } else {

@@ -234,4 +234,34 @@ describe('digit keys in the panel', () => {
         expect(handlers.audition).not.toHaveBeenCalled();
         expect(handlers.back).not.toHaveBeenCalled();
     });
+
+    test('a scene pad or a History row drags its scene, else its node, into a song script', async () => {
+        api.history.get.mockResolvedValue({
+            ...VIEW,
+            rows: [...VIEW.rows, row({ id: 'u9', kind: 'update', ts: 9 })],
+        });
+        const container = await show();
+        const dragged = (target: Element) => {
+            const data = new Map<string, string>();
+            const event = Object.assign(
+                new Event('dragstart', { bubbles: true, cancelable: true }),
+                {
+                    dataTransfer: {
+                        effectAllowed: 'all',
+                        setData: (type: string, value: string) =>
+                            data.set(type, value),
+                    },
+                },
+            );
+            act(() => void target.dispatchEvent(event));
+            return data.get('application/x-shoreline-cue');
+        };
+        expect(pad(container, 'drop').draggable).toBe(true);
+        expect(pad(container, 'Buffer').draggable).toBe(false);
+        expect(dragged(pad(container, 'drop'))).toBe('2 drop');
+        const rowOf = (id: string) =>
+            container.querySelector(`.history-row[data-id="${id}"]`)!;
+        expect(dragged(rowOf('u1'))).toBe('10 outro');
+        expect(dragged(rowOf('u9'))).toBe('u9');
+    });
 });

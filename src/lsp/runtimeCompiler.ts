@@ -1,6 +1,7 @@
 import { diagnostic, type TranspileResult } from '@shoreline/lang';
 import { DiagnosticCategory, type TranspileOutput } from 'typescript-7/async';
 import type { CompileForRuntimeRequest } from './protocol';
+import { SONG_TRANSPILE_OPTIONS, TRANSPILE_OPTIONS } from './transpileOptions';
 import type { ServerServices } from './serverServices';
 
 /** Diagnostics carry their category as a plain number. */
@@ -38,13 +39,17 @@ export function transpiledCode(output: TranspileOutput): TranspileResult {
     };
 }
 
-/** Transpiles the code Main lowered from a patch, for Main to run. */
+/** Transpiles the code Main lowered from a patch, or a song script, for Main to run. */
 export async function compilePatchForRuntime(
     services: ServerServices,
-    { source }: CompileForRuntimeRequest,
+    { kind, source }: CompileForRuntimeRequest,
 ): Promise<TranspileResult> {
+    const options =
+        kind === 'song' ? SONG_TRANSPILE_OPTIONS : TRANSPILE_OPTIONS;
     try {
-        return transpiledCode(await services.bridge.transpileModule(source));
+        return transpiledCode(
+            await services.bridge.transpileModule(source, options),
+        );
     } catch (err) {
         return {
             reason: err instanceof Error ? err.message : String(err),

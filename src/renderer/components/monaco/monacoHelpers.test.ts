@@ -16,4 +16,10 @@ describe('formatPath', () => {
         expect(formatPath('/abs/patch.js')).toBe('file:///abs/patch.js.mts');
         expect(formatPath('/abs/patch.mjs')).toBe('file:///abs/patch.mjs.mts');
     });
+
+    test('keeps a song script’s own TypeScript path', () => {
+        expect(formatPath('/abs/patch.song.ts')).toBe(
+            'file:///abs/patch.song.ts',
+        );
+    });
 });

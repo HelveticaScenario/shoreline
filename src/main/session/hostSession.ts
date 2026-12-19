@@ -17,6 +17,10 @@ import type {
 } from '../../shared/sessionTypes';
 import type { TempoMeta } from '../../shared/sessionAst';
 import type { RunPlay } from '../../shared/auditionTypes';
+import type {
+    SongControl,
+    SongControlResult,
+} from '../../shared/song/songTypes';
 import { peerNameIn } from '../history/sessionHistory';
 import { sanitizeCursor } from './clockSync';
 import { adoptedRun } from './hostAdoptPlaying';
@@ -31,6 +35,8 @@ import { HostPeerRegistry } from './hostPeers';
 import { HostPlaybackController } from './hostPlayback';
 import { HostPlaybackRunner } from './hostPlaybackRunner';
 import { HostSlotClaims } from './hostSlotClaims';
+import { hostSongFor, type HostSong } from './hostSong';
+import { handleSongControl } from './hostSongRpc';
 import { matchesOrUnder } from './sessionPathMaps';
 import {
     handleGuestControlMessage,
@@ -74,6 +80,7 @@ export class HostSession implements HostRpcTarget {
     private readonly runner: HostPlaybackRunner;
     private readonly controlQueue: HostControlCommitQueue;
     private readonly heldGates = new HostHeldGates();
+    private readonly song: HostSong | null;
     private readonly initialPlaying: HostSessionOptions['initialPlaying'];
 
     readonly history: SessionHostBridge['history'];
@@ -167,6 +174,7 @@ export class HostSession implements HostRpcTarget {
                 });
             },
             onPathRenamed: (oldNorm, newNorm) => {
+                this.song?.pathGone(oldNorm);
                 this.runner.cancelRunOn(oldNorm);
                 this.peerRegistry.remapPaths(oldNorm, newNorm);
                 this.playback.remapPath(oldNorm, newNorm);
@@ -205,15 +213,17 @@ export class HostSession implements HostRpcTarget {
             isDisposed: () => this.disposed,
             loadFile: (norm) => this.files.loadFile(norm),
             onBeforeApplyLiveControl: (intent, style, fromTrackOverride) => {
+                const commit = {
+                    fromTrackOverride,
+                    liveAnchor: liveAnchorFor(this.docs, intent),
+                    style,
+                };
                 this.playback.applyLiveControlToCommitted(
                     intent.bufferPath,
                     intent,
-                    {
-                        fromTrackOverride,
-                        liveAnchor: liveAnchorFor(this.docs, intent),
-                        style,
-                    },
+                    commit,
                 );
+                this.song?.reviseControl(intent, commit);
             },
         });
         this.peerRegistry = new HostPeerRegistry(
@@ -228,6 +238,7 @@ export class HostSession implements HostRpcTarget {
                     fileTree: this.fileTree,
                     ...this.playback.getJoinState(),
                     ...this.editors.getState(),
+                    song: this.song?.state(),
                 }),
                 isDisposed: () => this.disposed,
                 onGuestAdmitted: (peerId, guest) =>
@@ -260,6 +271,12 @@ export class HostSession implements HostRpcTarget {
             playback: this.playback,
             slotClaims: this.slotClaims,
         });
+        const { docs, files, playback, runner, slotClaims } = this;
+        const parts = { docs, files, playback, runner, slotClaims };
+        this.song = hostSongFor(bridge, parts, (state) => {
+            this.peerRegistry.broadcastControl({ state, type: 'songState' });
+            this.emitState();
+        });
         this.files.seedInitialBuffers(options.initialBuffers);
         this.initialPlaying = options.initialPlaying;
     }
@@ -280,6 +297,7 @@ export class HostSession implements HostRpcTarget {
             roomCode: this.roomCode,
             selfId: this.peerRegistry.selfId,
             selfName: this.peerRegistry.selfName,
+            ...(this.song ? { song: this.song.state() } : {}),
             status: this.status,
             workspaceRoot: this.workspaceRoot,
         };
@@ -373,6 +391,7 @@ export class HostSession implements HostRpcTarget {
     }
 
     private async runDispose(): Promise<void> {
+        this.song?.dispose();
         this.slotClaims.dispose();
         this.runner.abortHostPrepare();
         this.assetBarrier.cancel();
@@ -503,10 +522,14 @@ export class HostSession implements HostRpcTarget {
 
     /** Tells every guest the history of the file at `relativePath` gained records. */
     historyChanged(relativePath: string): void {
-        this.peerRegistry.broadcastControl({
-            path: normalizeRelativePath(relativePath),
-            type: 'historyChanged',
-        });
+        const path = normalizeRelativePath(relativePath);
+        this.peerRegistry.broadcastControl({ path, type: 'historyChanged' });
+        this.song?.historyChanged(path);
+    }
+
+    /** Does what a peer asks of the song the host plays. */
+    songControl(control: SongControl): Promise<SongControlResult> {
+        return handleSongControl(this.song, control);
     }
 
     getOpenEditorsState(): { openEditors: string[]; openEditorsRev: number } {
@@ -541,6 +564,7 @@ export class HostSession implements HostRpcTarget {
      * cancelled.
      */
     private forgetPath(normalized: string, wasPlaying: boolean): void {
+        this.song?.pathGone(normalized);
         this.runner.cancelRunOn(normalized);
         this.peerRegistry.deletePaths(normalized);
         if (wasPlaying) {
@@ -637,6 +661,7 @@ export class HostSession implements HostRpcTarget {
     requestPlaybackStop(
         senderId = this.peerRegistry.selfId,
     ): SessionPlaybackCommand {
+        this.song?.transportStopped();
         this.runner.cancelPending();
         this.assetBarrier.cancel();
         this.slotClaims.clearForStop();

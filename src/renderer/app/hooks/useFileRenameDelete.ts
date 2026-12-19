@@ -3,6 +3,7 @@ import electronAPI from '../../electronAPI';
 import type { EditorBuffer } from '../../types/editor';
 import { fsError } from '../../utils/errorUtils';
 import { resolveFileTarget } from '../bufferList';
+import { renameSongPane } from '../../song/songPaneStore';
 import type { BufferAction } from '../bufferState';
 import { renamedFilePath } from '../buffers';
 import type { EditorViewStates } from '../editorViewStates';
@@ -58,6 +59,7 @@ export function useFileRenameDelete({
         }
 
         viewStates.move(oldPath, newPath);
+        renameSongPane(oldPath, newPath);
         dispatch({ newPath, oldPath, type: 'renameFile' });
         await refreshFileTree();
     };

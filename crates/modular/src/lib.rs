@@ -914,7 +914,10 @@ impl Synthesizer {
 
     /// `stamp` comes from `begin_patch_update`: every `set_module_param` edit
     /// made after it is applied on top of `patch`'s params, except where the
-    /// edited params are no longer valid for the patch.
+    /// edited params are no longer valid for the patch. `at_bar` holds the
+    /// update until that bar: on the session clock while one is active, else
+    /// ROOT_CLOCK's bar position (`bar + barPhase`), waiting for the next
+    /// beat once passed. A start from stopped plays at once.
     #[napi]
     pub fn update_patch(
         &mut self,

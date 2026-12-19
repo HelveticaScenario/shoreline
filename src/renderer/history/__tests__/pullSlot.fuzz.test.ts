@@ -3,7 +3,8 @@ import { describe, expect, test } from 'vitest';
 import { slotChanges } from '../../../shared/historySlots';
 import { realTextModel } from '../../app/__tests__/textModel';
 import { setBufferGestureHook } from '../../session/sessionBufferHooks';
-import { type PullTextEdit, pullEdit, pullSlot } from '../pullSlot';
+import { type PullTextEdit, pullEdit } from '../../../shared/slotSplice';
+import { pullSlot } from '../pullSlot';
 
 /**
  * The default run is fixed and quick for CI. `SHORELINE_FUZZ_RUNS` raises the

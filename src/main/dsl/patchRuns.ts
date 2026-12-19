@@ -1,13 +1,26 @@
 /**
+ * Who a run is for. Each lane has one run waiting at most: a run ends the
+ * waiting run of its own lane only, so a song's cue and a user's run never
+ * end each other.
+ */
+export type RunLane = 'user' | 'song';
+
+interface WaitingRun {
+    queued: boolean;
+    ended: AbortController;
+    /** The control changes made since it started, in order. */
+    changes: (() => void)[];
+}
+
+/**
  * Orders the runs of patches. A run waits for its patch to compile, and what
- * the user does meanwhile counts: a stop, a newer run or another workspace
- * ends it, and a control moved while it waits keeps its new value after it.
+ * the user does meanwhile counts: a stop, a newer run of its lane or another
+ * workspace ends it, and a control moved while it waits keeps its new value
+ * after it.
  */
 export class PatchRuns {
-    /** The run that waits for its patch to compile. */
-    private waiting: { queued: boolean; ended: AbortController } | null = null;
-    /** The control changes made since, in order. */
-    private changes: (() => void)[] = [];
+    /** The run of each lane that waits for its patch to compile. */
+    private readonly waiting = new Map<RunLane, WaitingRun>();
 
     constructor(private readonly workspace: () => string | null) {}
 
@@ -20,22 +33,26 @@ export class PatchRuns {
         queued: boolean,
         compile: (signal: AbortSignal) => Promise<C>,
         apply: (compiled: C) => R,
+        lane: RunLane = 'user',
     ): Promise<R | null> {
-        this.cancel();
-        const run = { ended: new AbortController(), queued };
-        this.waiting = run;
+        this.end(lane);
+        const run: WaitingRun = {
+            changes: [],
+            ended: new AbortController(),
+            queued,
+        };
+        this.waiting.set(lane, run);
         const root = this.workspace();
         const compiled = await compile(run.ended.signal);
-        if (this.waiting !== run) {
+        if (this.waiting.get(lane) !== run) {
             return null;
         }
-        const { changes } = this;
-        this.cancel();
+        this.waiting.delete(lane);
         if (this.workspace() !== root) {
             return null;
         }
         const result = apply(compiled);
-        for (const change of changes) {
+        for (const change of run.changes) {
             try {
                 change();
             } catch {
@@ -45,25 +62,32 @@ export class PatchRuns {
         return result;
     }
 
-    /** Ends the run that waits. */
+    /** Ends the run that waits in every lane. */
     cancel(): void {
-        this.waiting?.ended.abort();
-        this.waiting = null;
-        this.changes = [];
-    }
-
-    /** Ends the run that waits, if it would start at a bar or a beat. */
-    cancelQueued(): void {
-        if (this.waiting?.queued) {
-            this.cancel();
+        for (const lane of [...this.waiting.keys()]) {
+            this.end(lane);
         }
     }
 
-    /** Makes a control change, and makes it again once a waiting run is in. */
+    /** Ends the runs that wait, if they would start at a bar or a beat. */
+    cancelQueued(): void {
+        for (const [lane, run] of [...this.waiting]) {
+            if (run.queued) {
+                this.end(lane);
+            }
+        }
+    }
+
+    /** Makes a control change, and makes it again once each waiting run is in. */
     change(apply: () => void): void {
         apply();
-        if (this.waiting) {
-            this.changes.push(apply);
+        for (const run of this.waiting.values()) {
+            run.changes.push(apply);
         }
+    }
+
+    private end(lane: RunLane): void {
+        this.waiting.get(lane)?.ended.abort();
+        this.waiting.delete(lane);
     }
 }

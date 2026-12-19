@@ -1,0 +1,3 @@
+kind: New
+body: 'Drag a History row or a scene pad into a song script to drop in `await cue(''verse'', { bars: 8 });` where you let go. Inside a `cue` or `queue` the song pane completes your scenes, showing when each was tagged and what it changed, and underlines a name the History doesn''t have.'
+time: 2026-12-19T16:08:47.809139-05:00
