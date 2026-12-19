@@ -464,4 +464,108 @@ describe('YjsModelBinding', () => {
         expect(binding.syncLocalPreviewToYjs('main.sl')).toBe(true);
         expect(binding.undo('main.sl')).toBe(false);
     });
+
+    it('applyCodePreviewEdits live-updates Monaco with zero Y.Doc/UndoManager writes and safely maps concurrent local typing', async () => {
+        const initial =
+            "bass: $saw('c2').lpf($slider('cut', 100, 0, 1000))\nlead: $sine('e4')";
+        const hostDoc = new Y.Doc();
+        hostDoc.getText('content').insert(0, initial);
+        const initialState = Y.encodeStateAsUpdate(hostDoc);
+
+        const model = new FakeTextModel(initial);
+        const sentUpdates: Uint8Array[] = [];
+        const previewContents: string[] = [];
+        const remoteContents: string[] = [];
+
+        const binding = new YjsModelBinding({
+            closeFile: vi.fn(),
+            eolLf: 0,
+            getDocState: async () => initialState,
+            getModel: (rel) => (rel === 'main.sl' ? model : null),
+            isActiveModel: (m) => m === model,
+            isConnected: () => true,
+            onModelSynced: vi.fn(),
+            onPreviewContent: (_rel, text) => previewContents.push(text),
+            onRemoteContent: (_rel, text) => remoteContents.push(text),
+            openFile: async () => ({
+                content: initial,
+                savedContent: initial,
+                state: initialState,
+            }),
+            sendUpdate: (_rel, u) => {
+                sentUpdates.push(u);
+                Y.applyUpdate(hostDoc, u);
+            },
+        });
+
+        binding.attachModel('main.sl', model);
+        await flushMicrotasks();
+        remoteContents.length = 0;
+
+        // Remote peer streams a growing slider preview (100 -> 1234, length +1).
+        const start100 = model.getValue().indexOf('100');
+        expect(
+            binding.applyCodePreviewEdits('main.sl', [
+                { end: start100 + 3, start: start100, text: '1234' },
+            ]),
+        ).toBe(true);
+        expect(binding.hasPreview('main.sl')).toBe(true);
+        expect(model.getValue()).toContain("('cut', 1234,");
+        expect(binding.getModelText('main.sl')).toContain("('cut', 1234,");
+        expect(sentUpdates).toHaveLength(0);
+        expect(binding.undo('main.sl')).toBe(false);
+        expect(previewContents).toHaveLength(1);
+        expect(remoteContents).toHaveLength(0);
+
+        // Local user types AFTER the previewed span (on the lead line): offset maps back accurately!
+        const endOfModel = model.getValue().length;
+        const tailChange = model.userEdit(endOfModel, 0, '.reverb(2)');
+        binding.applyLocalChanges('main.sl', [tailChange]);
+        expect(sentUpdates).toHaveLength(1);
+        // Host Y.Doc received the local edit at the exact right offset WITHOUT leaking the remote preview!
+        expect(hostDoc.getText('content').toJSON()).toBe(
+            "bass: $saw('c2').lpf($slider('cut', 100, 0, 1000))\nlead: $sine('e4').reverb(2)",
+        );
+
+        // Local user types BEFORE the previewed span: previewSpan shifts cleanly too!
+        const headChange = model.userEdit(0, 0, '// top\n');
+        binding.applyLocalChanges('main.sl', [headChange]);
+        expect(hostDoc.getText('content').toJSON()).toBe(
+            "// top\nbass: $saw('c2').lpf($slider('cut', 100, 0, 1000))\nlead: $sine('e4').reverb(2)",
+        );
+
+        // Cancelling/resyncing reconciles Monaco back to authoritative Y.Doc text (keeping local typing).
+        binding.resyncModel('main.sl');
+        expect(binding.hasPreview('main.sl')).toBe(false);
+        expect(model.getValue()).toBe(hostDoc.getText('content').toJSON());
+
+        // Local drag using applyCodePreviewEdits commits as ONE atomic undo step on mouse-up.
+        for (const val of ['250', '500', '775']) {
+            const cur = binding.getModelText('main.sl')!;
+            const m = cur.match(/\$slider\('cut', (\d+),/);
+            const numStart = m!.index! + "$slider('cut', ".length;
+            expect(
+                binding.applyCodePreviewEdits('main.sl', [
+                    {
+                        end: numStart + m![1].length,
+                        start: numStart,
+                        text: val,
+                    },
+                ]),
+            ).toBe(true);
+        }
+        const updatesBeforeCommit = sentUpdates.length;
+        expect(binding.syncLocalPreviewToYjs('main.sl')).toBe(true);
+        expect(sentUpdates).toHaveLength(updatesBeforeCommit + 1);
+        expect(binding.hasPreview('main.sl')).toBe(false);
+        expect(hostDoc.getText('content').toJSON()).toContain(
+            "$slider('cut', 775,",
+        );
+
+        // Single undo reverts 775 -> 100 (skipping 250 and 500) without touching local typing!
+        expect(binding.undo('main.sl')).toBe(true);
+        expect(model.getValue()).toBe(
+            "// top\nbass: $saw('c2').lpf($slider('cut', 100, 0, 1000))\nlead: $sine('e4').reverb(2)",
+        );
+    });
 });

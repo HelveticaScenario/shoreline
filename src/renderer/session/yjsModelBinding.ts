@@ -39,11 +39,55 @@ export interface YjsModelBindingHost {
     closeFile: (relPath: string) => void;
     sendUpdate: (relPath: string, update: Uint8Array) => void;
     onRemoteContent: (relPath: string, content: string) => void;
+    /** Called when an uncommitted code preview updates the model (falls back to `onRemoteContent`). */
+    onPreviewContent?: (relPath: string, content: string) => void;
     onModelSynced: (content: string) => void;
     /** Called after `entry.doc` mutates (local edit, remote delta, or initial hydration). */
     onDocChanged?: (relPath: string, hydratedNow?: boolean) => void;
     /** Called whenever `applyingRemote` transitions so model listeners can ignore remote edits. */
     onApplyingRemoteChange?: (applying: boolean) => void;
+}
+
+interface PreviewSpan {
+    start: number;
+    docEnd: number;
+    modelEnd: number;
+}
+
+export interface CodePreviewEdit {
+    start: number;
+    end: number;
+    text: string;
+}
+
+function computePreviewSpan(
+    docText: string,
+    modelText: string,
+): PreviewSpan | null {
+    if (docText === modelText) {
+        return null;
+    }
+    const minLen = Math.min(docText.length, modelText.length);
+    let prefix = 0;
+    while (
+        prefix < minLen &&
+        docText.charCodeAt(prefix) === modelText.charCodeAt(prefix)
+    ) {
+        prefix += 1;
+    }
+    let suffix = 0;
+    while (
+        suffix < minLen - prefix &&
+        docText.charCodeAt(docText.length - 1 - suffix) ===
+            modelText.charCodeAt(modelText.length - 1 - suffix)
+    ) {
+        suffix += 1;
+    }
+    return {
+        docEnd: docText.length - suffix,
+        modelEnd: modelText.length - suffix,
+        start: prefix,
+    };
 }
 
 interface RendererDocEntry {
@@ -57,6 +101,7 @@ interface RendererDocEntry {
     lastEditKind: 'typing' | 'gesture' | null;
     failed: boolean;
     preHydrateText: string | null;
+    previewSpan: PreviewSpan | null;
     pendingLocal: Array<readonly LocalContentChange[]>;
     pendingRemote: Uint8Array[];
     disposed: boolean;
@@ -92,6 +137,72 @@ export class YjsModelBinding {
         return entry && !entry.disposed && entry.hydrated
             ? entry.text.toJSON()
             : null;
+    }
+
+    /** Current Monaco model text (including any uncommitted live control preview), or Yjs doc text. */
+    getModelText(relPath: string): string | null {
+        const model = this.host.getModel(relPath);
+        if (model && !model.isDisposed()) {
+            return normalizeLf(model.getValue());
+        }
+        return this.getText(relPath);
+    }
+
+    /** Whether `relPath`'s Monaco model currently displays an uncommitted live control preview. */
+    hasPreview(relPath: string): boolean {
+        const entry = this.docs.get(relPath);
+        return Boolean(entry && !entry.disposed && entry.previewSpan !== null);
+    }
+
+    /**
+     * Apply sequential range edits directly to `relPath`'s Monaco model as an
+     * uncommitted live preview without touching `Y.Doc` or `Y.UndoManager`.
+     * Returns true if applied to a hydrated bound model.
+     */
+    applyCodePreviewEdits(
+        relPath: string,
+        edits: readonly CodePreviewEdit[],
+    ): boolean {
+        const entry = this.docs.get(relPath);
+        if (!entry || entry.disposed || !entry.hydrated) {
+            return false;
+        }
+        const model = this.host.getModel(relPath);
+        if (!model || model.isDisposed()) {
+            return false;
+        }
+        if (edits.length === 0) {
+            return true;
+        }
+        setModelLfQuietly(model, this.host.eolLf, this.withApplyingRemote);
+        this.withApplyingRemote(() => {
+            for (const edit of edits) {
+                const start = model.getPositionAt(edit.start);
+                const end = model.getPositionAt(edit.end);
+                model.applyEdits([
+                    {
+                        forceMoveMarkers: false,
+                        range: {
+                            endColumn: end.column,
+                            endLineNumber: end.lineNumber,
+                            startColumn: start.column,
+                            startLineNumber: start.lineNumber,
+                        },
+                        text: edit.text,
+                    },
+                ]);
+            }
+        });
+        const modelText = normalizeLf(model.getValue());
+        entry.previewSpan = computePreviewSpan(entry.text.toJSON(), modelText);
+        if (this.host.isActiveModel(model)) {
+            this.host.onModelSynced(modelText);
+        }
+        (this.host.onPreviewContent ?? this.host.onRemoteContent)(
+            relPath,
+            modelText,
+        );
+        return true;
     }
 
     /** Ensure a renderer Y.Doc exists for `relPath` and seed/hydrate it. */
@@ -139,6 +250,7 @@ export class YjsModelBinding {
             pendingLocal: [],
             pendingRemote: [],
             preHydrateText,
+            previewSpan: null,
             sessionBound: false,
             text,
             undoManager,
@@ -321,6 +433,7 @@ export class YjsModelBinding {
         }
         const modelText = normalizeLf(model.getValue());
         const docText = entry.text.toJSON();
+        entry.previewSpan = null;
         if (modelText === docText) {
             return true;
         }
@@ -343,7 +456,7 @@ export class YjsModelBinding {
         const delLen = docText.length - prefix - suffix;
         const insertText = modelText.slice(prefix, modelText.length - suffix);
         // Close any prior typing/gesture undo group before committing so the
-        // slider drag is always its own single atomic undo step (never merged
+        // continuous drag is always its own single atomic undo step (never merged
         // with preceding typing, and never recording intermediary drag values).
         entry.undoManager.stopCapturing();
         entry.doc.transact(() => {
@@ -356,6 +469,7 @@ export class YjsModelBinding {
         }, LOCAL_ORIGIN);
         entry.undoManager.stopCapturing();
         entry.lastEditKind = null;
+        this.host.onDocChanged?.(entry.path);
         return true;
     }
 
@@ -365,6 +479,7 @@ export class YjsModelBinding {
         if (!entry || entry.disposed || !entry.hydrated) {
             return;
         }
+        entry.previewSpan = null;
         const model = this.host.getModel(relPath);
         if (!model || model.isDisposed()) {
             return;
@@ -389,6 +504,7 @@ export class YjsModelBinding {
         const entry = this.docs.get(relPath);
         if (entry && !entry.disposed) {
             if (entry.hydrated) {
+                entry.previewSpan = null;
                 const text = entry.text.toJSON();
                 if (normalizeLf(model.getValue()) !== text) {
                     replaceModelText(model, text, this.withApplyingRemote);
@@ -433,7 +549,79 @@ export class YjsModelBinding {
             entry.undoManager.stopCapturing();
         }
         entry.lastEditKind = editKind;
-        applyLocalChangesToYText(entry.doc, entry.text, changes, LOCAL_ORIGIN);
+        const span = entry.previewSpan;
+        if (span !== null) {
+            const delta = span.modelEnd - span.docEnd;
+            const sorted = [...changes].sort(
+                (a, b) => b.rangeOffset - a.rangeOffset,
+            );
+            const overlaps = sorted.some(
+                (c) =>
+                    c.rangeOffset < span.modelEnd &&
+                    c.rangeOffset + c.rangeLength > span.start,
+            );
+            if (!overlaps) {
+                let shiftBefore = 0;
+                const mapped = sorted.map((c) => {
+                    if (c.rangeOffset >= span.modelEnd) {
+                        return {
+                            rangeLength: c.rangeLength,
+                            rangeOffset: c.rangeOffset - delta,
+                            text: c.text,
+                        };
+                    }
+                    shiftBefore += normalizeLf(c.text).length - c.rangeLength;
+                    return c;
+                });
+                applyLocalChangesToYText(
+                    entry.doc,
+                    entry.text,
+                    mapped,
+                    LOCAL_ORIGIN,
+                );
+                entry.previewSpan = {
+                    docEnd: span.docEnd + shiftBefore,
+                    modelEnd: span.modelEnd + shiftBefore,
+                    start: span.start + shiftBefore,
+                };
+            } else {
+                const mapped = sorted.map((c) => {
+                    const start =
+                        c.rangeOffset <= span.start
+                            ? c.rangeOffset
+                            : c.rangeOffset >= span.modelEnd
+                              ? c.rangeOffset - delta
+                              : span.start;
+                    const endOffset = c.rangeOffset + c.rangeLength;
+                    const end =
+                        endOffset <= span.start
+                            ? endOffset
+                            : endOffset >= span.modelEnd
+                              ? endOffset - delta
+                              : span.docEnd;
+                    return {
+                        rangeLength: Math.max(0, end - start),
+                        rangeOffset: start,
+                        text: c.text,
+                    };
+                });
+                applyLocalChangesToYText(
+                    entry.doc,
+                    entry.text,
+                    mapped,
+                    LOCAL_ORIGIN,
+                );
+                entry.previewSpan = null;
+                this.resyncModel(relPath);
+            }
+        } else {
+            applyLocalChangesToYText(
+                entry.doc,
+                entry.text,
+                changes,
+                LOCAL_ORIGIN,
+            );
+        }
         this.host.onDocChanged?.(entry.path);
     }
 
@@ -600,6 +788,7 @@ export class YjsModelBinding {
             }
 
             if (state && state.byteLength > 0) {
+                entry.previewSpan = null;
                 const currentDocText = entry.text.toJSON();
                 const model = this.host.getModel(entry.path);
                 if (model && !model.isDisposed()) {
@@ -648,6 +837,10 @@ export class YjsModelBinding {
         delta: Y.YTextEvent['delta'],
         fullText: string,
     ): void {
+        const entry = this.docs.get(relPath);
+        if (entry) {
+            entry.previewSpan = null;
+        }
         const model = this.host.getModel(relPath);
         if (model && !model.isDisposed()) {
             applyYDeltaToModel(

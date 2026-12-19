@@ -11,12 +11,16 @@ import {
     parseFacetId,
     parseShoreline,
     spliceSlotFacets,
+    type CodeStyle,
     type FacetParamResolver,
     type PatchDocumentTree,
     type SourceEdit,
 } from '@shoreline/lang';
+import { computeSemanticControlCommit } from '../../shared/controlCommit';
+import { applyLiveControlIntentToSlotSources } from '../../shared/liveControlSlotSync';
 import { extractPatchTempoMeta } from '../../shared/sessionAst';
 import type {
+    SemanticControlIntent,
     SessionClockState,
     SessionPlaybackCommand,
 } from '../../shared/sessionTypes';
@@ -30,6 +34,9 @@ import {
 import type { SessionHostBridge } from './sessionTypesInternal';
 
 const PLAY_START_LEAD_MS = 220;
+const DEFAULT_PATCH_TEMPO = 120;
+const DEFAULT_PATCH_NUMERATOR = 4;
+const DEFAULT_PATCH_DENOMINATOR = 4;
 
 /** Convert a wall-clock lead time in ms to bars at the given tempo and time signature. */
 function msToBars(
@@ -176,6 +183,77 @@ export class HostPlaybackController {
             out.set(id, snap.sourceText);
         }
         return out;
+    }
+
+    /**
+     * Reflect a live-applied UI control edit (mute/solo, slider, toggle, gain,
+     * pan, send, EQ, keyframes) in the playing buffer's committed baseline so
+     * it is never marked dirty/claimed and cannot be reverted by another peer's
+     * scoped patch run.
+     */
+    applyLiveControlToCommitted(
+        normalizedPath: string,
+        intent: SemanticControlIntent,
+        options: { style?: CodeStyle; fromTrackOverride?: boolean } = {},
+    ): boolean {
+        if (!this.isPlayingBuffer(normalizedPath)) {
+            return false;
+        }
+        const reg = this.committedRegistries.get(normalizedPath);
+        if (!reg) {
+            return false;
+        }
+        const slotSources = new Map<string, string>();
+        for (const [id, snap] of reg.snapshots) {
+            slotSources.set(id, snap.sourceText);
+        }
+        const updated = applyLiveControlIntentToSlotSources(
+            slotSources,
+            intent,
+            options,
+        );
+        if (!updated) {
+            return false;
+        }
+        const existing = reg.snapshots.get(updated.slotId);
+        const nextCommitted = new Map(reg.snapshots);
+        if (existing) {
+            nextCommitted.set(updated.slotId, {
+                ...existing,
+                sourceText: updated.nextSourceText,
+            });
+        } else if (updated.slotId.startsWith('setting:')) {
+            nextCommitted.set(updated.slotId, {
+                hardDeps: [],
+                id: updated.slotId,
+                kind: 'globalSetting',
+                name: updated.slotId.slice('setting:'.length),
+                order: nextCommitted.size,
+                sourceText: updated.nextSourceText,
+                symbolicDeps: [],
+                version: 1,
+            });
+        } else {
+            return false;
+        }
+        reg.commit(nextCommitted);
+        if (
+            this.lastPlayback?.kind === 'run' &&
+            this.lastPlayback.bufferPath === normalizedPath
+        ) {
+            const patched = computeSemanticControlCommit(
+                this.lastPlayback.source,
+                intent,
+                options,
+            );
+            if (patched.result.applied && patched.nextSource !== undefined) {
+                this.lastPlayback = {
+                    ...this.lastPlayback,
+                    source: patched.nextSource,
+                };
+            }
+        }
+        return true;
     }
 
     prepareRun(
@@ -476,15 +554,15 @@ export class HostPlaybackController {
             normalizedPath,
         );
         const nextTempo =
-            tempoMeta?.tempo ?? parsedMeta.tempo ?? this.clock.tempo;
+            tempoMeta?.tempo ?? parsedMeta.tempo ?? DEFAULT_PATCH_TEMPO;
         const nextNum =
             tempoMeta?.numerator ??
             parsedMeta.numerator ??
-            this.clock.numerator;
+            DEFAULT_PATCH_NUMERATOR;
         const nextDen =
             tempoMeta?.denominator ??
             parsedMeta.denominator ??
-            this.clock.denominator;
+            DEFAULT_PATCH_DENOMINATOR;
 
         const switchingBuffer =
             this.clock.playing &&
@@ -576,13 +654,27 @@ export class HostPlaybackController {
         }
 
         const updatedSlots = [...diff.addedSlots, ...diff.updatedSlots];
+        const brokenStatuses = slotStatuses.filter(
+            (s) =>
+                (s.status === 'stale_running' || s.status === 'hole') &&
+                s.reason !== 'unclaimed',
+        );
+        const brokenHoleSlots = brokenStatuses
+            .filter((s) => s.status === 'hole')
+            .map((s) => s.id);
         const command: SessionPlaybackCommand = {
             atBar,
             bufferPath: normalizedPath,
             clock: { ...this.clock },
+            ...(brokenHoleSlots.length > 0
+                ? { holeSlots: brokenHoleSlots }
+                : {}),
             kind: 'run',
             senderId,
             seq: ++this.playbackSeq,
+            ...(brokenStatuses.length > 0
+                ? { slotStatuses: brokenStatuses }
+                : {}),
             source: effectiveSource,
             ...(diff.staleSlots.length > 0
                 ? { staleSlots: [...diff.staleSlots] }

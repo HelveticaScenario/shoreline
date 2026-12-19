@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { editor } from 'monaco-editor';
 import {
     controlKey,
+    dialectForPath,
     extractControls,
     resolveControls,
     type CodeStyle,
@@ -10,23 +11,29 @@ import {
     type ResolvedControls,
 } from '@shoreline/lang';
 import { sliderControlLockId } from '../../../shared/controlLockIds';
+import { sliderLiteral } from '../../../shared/dsl/sliderLiteral';
 import { setValue } from '../../../shared/paramOps';
 import electronAPI from '../../electronAPI';
 import type { ChangePhase } from '../../inlinePanel/gestures';
 import { applyButtonChange, applyGroupCollapse } from '../buttonChange';
 import { bindControls } from '../controlBinding';
+import { findControlLiteralEdit } from '../controlLiteral';
 import { EditGesture, gestureOn } from '../editGesture';
 import { followControls } from '../followControls';
 import type { RunningPatchUi } from '../patchUi';
 import { applySliderChange } from '../sliderChange';
+import { syncCommittedControlIntent } from '../slotRunState';
 import {
+    applySessionCodePreview,
     clearLocalControlsDiverged,
     commitSessionControl,
     fromSessionBufferPath,
     getRemoteControlLock,
     getSessionBridgeState,
+    getSessionModelText,
     isInMultiplayerSession,
     markLocalControlsDiverged,
+    modelUriToBufferId,
     modelUriToSessionBufferPath,
     resyncSessionModel,
     runSessionUndoRedo,
@@ -194,6 +201,11 @@ export function useControlActions({
     setButtonValue: (moduleId: string, value: boolean) => void;
 }) {
     const drag = useRef<{ key: string; edit: EditGesture } | null>(null);
+    /** Captures an active solo slider drag preview so tab switches / patch runs commit it once. */
+    const soloSliderDrag = useRef<{
+        bufferId: string;
+        callStart: number;
+    } | null>(null);
     /** Captures the originating session slider during a drag so an unmount
      *  commit triggered by switching tabs still targets the right buffer. */
     const sessionSliderDrag = useRef<{
@@ -324,6 +336,15 @@ export function useControlActions({
         resyncSessionModel(active.bufferPath);
     };
 
+    const flushSoloSliderDrag = () => {
+        const active = soloSliderDrag.current;
+        if (!active) {
+            return;
+        }
+        soloSliderDrag.current = null;
+        syncLocalPreviewToYjs(active.bufferId);
+    };
+
     const flushSessionSliderDrag = () => {
         clearLiveSliderThrottle();
         const active = sessionSliderDrag.current;
@@ -333,20 +354,6 @@ export function useControlActions({
         }
         sessionSliderDrag.current = null;
         setControlDragActive(false);
-        const synced = syncLocalPreviewToYjs(active.bufferPath);
-        if (!synced && isInMultiplayerSession()) {
-            void commitSessionControl({
-                bufferPath: active.bufferPath,
-                group: active.group,
-                kind: 'slider',
-                label: active.label,
-                value: active.value,
-            }).then((res) => {
-                if (!res.applied) {
-                    resyncSessionModel(active.bufferPath);
-                }
-            });
-        }
         if (active.live && isInMultiplayerSession()) {
             sendSessionLiveControl({
                 bufferPath: active.bufferPath,
@@ -357,6 +364,21 @@ export function useControlActions({
                 value: active.value,
             });
             clearLocalControlsDiverged();
+        }
+        const synced = syncLocalPreviewToYjs(active.bufferPath);
+        if (!synced && isInMultiplayerSession()) {
+            void commitSessionControl({
+                bufferPath: active.bufferPath,
+                codeOnly: !active.live || undefined,
+                group: active.group,
+                kind: 'slider',
+                label: active.label,
+                value: active.value,
+            }).then((res) => {
+                if (!res.applied) {
+                    resyncSessionModel(active.bufferPath);
+                }
+            });
         }
         releaseSliderLock(active.controlId);
     };
@@ -391,6 +413,7 @@ export function useControlActions({
     };
 
     const onModelChanged = useEffectEvent(() => {
+        flushSoloSliderDrag();
         flushSessionSliderDrag();
         releaseHeldGate();
     });
@@ -411,6 +434,7 @@ export function useControlActions({
     });
 
     const flushDragRef = useEffectEvent(() => {
+        flushSoloSliderDrag();
         flushSessionSliderDrag();
         endDrag();
     });
@@ -543,9 +567,21 @@ export function useControlActions({
         newValue: number,
         phase: ChangePhase,
     ) => {
+        const textModel = model();
+        const bufferId = modelUriToBufferId(textModel?.uri);
         const bufferPath = sessionPath();
         const slider = views.sliders.find((s) => s.callStart === callStart);
         const activeSessionDrag = sessionSliderDrag.current;
+        const activeSoloDrag = soloSliderDrag.current;
+
+        if (
+            activeSoloDrag &&
+            (activeSoloDrag.callStart !== callStart ||
+                activeSoloDrag.bufferId !== bufferId ||
+                bufferPath !== null)
+        ) {
+            flushSoloSliderDrag();
+        }
 
         if (
             activeSessionDrag &&
@@ -575,21 +611,68 @@ export function useControlActions({
                 return;
             }
             onUse(slider.argsStart);
-            const runWrite = () =>
-                applySliderChange(
-                    slider,
-                    views.sliders,
-                    newValue,
-                    slider.moduleId,
-                    dragOf(slider),
-                    electronAPI.synthesizer.setModuleParam,
-                );
-            const written = bufferPath
-                ? withLocalSessionPreview(runWrite)
-                : runWrite();
+            const previewTarget = bufferPath ?? bufferId;
+            const modelText =
+                previewTarget !== null
+                    ? getSessionModelText(previewTarget)
+                    : null;
+            const previewEdit =
+                modelText !== null
+                    ? findControlLiteralEdit(
+                          modelText,
+                          dialectForPath(
+                              textModel?.uri?.toString() ??
+                                  previewTarget ??
+                                  undefined,
+                          ),
+                          'sliders',
+                          slider,
+                          views.sliders,
+                          (quote) =>
+                              sliderLiteral(slider.unit, newValue, quote).text,
+                      )
+                    : null;
+            let written: number;
+            let usedPreview = false;
+            if (
+                previewTarget !== null &&
+                modelText !== null &&
+                (previewEdit === null ||
+                    applySessionCodePreview(previewTarget, [previewEdit]))
+            ) {
+                usedPreview = true;
+                written = sliderLiteral(slider.unit, newValue, "'").volts;
+                if (slider.moduleId !== null) {
+                    void electronAPI.synthesizer.setModuleParam(
+                        slider.moduleId,
+                        '_smoothControl',
+                        setValue(written),
+                    );
+                }
+            } else {
+                const runWrite = () =>
+                    applySliderChange(
+                        slider,
+                        views.sliders,
+                        newValue,
+                        slider.moduleId,
+                        dragOf(slider),
+                        electronAPI.synthesizer.setModuleParam,
+                    );
+                written = bufferPath
+                    ? withLocalSessionPreview(runWrite)
+                    : runWrite();
+            }
             const isLive = slider.moduleId !== null;
             if (slider.moduleId !== null) {
                 setSliderValue(slider.moduleId, written);
+                syncCommittedControlIntent(bufferId, {
+                    bufferPath: previewTarget ?? '',
+                    group: slider.group,
+                    kind: 'slider',
+                    label: slider.label,
+                    value: written,
+                });
                 if (bufferPath && phase === 'move') {
                     markLocalControlsDiverged();
                 }
@@ -623,20 +706,6 @@ export function useControlActions({
                         sessionSliderDrag.current = null;
                         setControlDragActive(false);
                     }
-                    const synced = syncLocalPreviewToYjs(bufferPath);
-                    if (!synced) {
-                        void commitSessionControl({
-                            bufferPath,
-                            group: slider.group,
-                            kind: 'slider',
-                            label: slider.label,
-                            value: written,
-                        }).then((res) => {
-                            if (!res.applied) {
-                                resyncSessionModel(bufferPath);
-                            }
-                        });
-                    }
                     if (isLive) {
                         sendSessionLiveControl({
                             bufferPath,
@@ -648,7 +717,29 @@ export function useControlActions({
                         });
                         clearLocalControlsDiverged();
                     }
+                    const synced = syncLocalPreviewToYjs(bufferPath);
+                    if (!synced) {
+                        void commitSessionControl({
+                            bufferPath,
+                            codeOnly: !isLive || undefined,
+                            group: slider.group,
+                            kind: 'slider',
+                            label: slider.label,
+                            value: written,
+                        }).then((res) => {
+                            if (!res.applied) {
+                                resyncSessionModel(bufferPath);
+                            }
+                        });
+                    }
                     releaseSliderLock(controlId);
+                }
+            } else if (usedPreview && bufferId) {
+                if (phase === 'move') {
+                    soloSliderDrag.current = { bufferId, callStart };
+                } else {
+                    soloSliderDrag.current = null;
+                    syncLocalPreviewToYjs(bufferId);
                 }
             }
         }
@@ -658,6 +749,7 @@ export function useControlActions({
                 sessionSliderDrag.current = null;
                 setControlDragActive(false);
             }
+            soloSliderDrag.current = null;
             releaseSliderLock();
             endDrag();
         }
@@ -688,6 +780,16 @@ export function useControlActions({
         const isLive = button.moduleId !== null;
         if (button.moduleId !== null) {
             setButtonValue(button.moduleId, pressed);
+            if (button.mode === 'toggle') {
+                const bufferId = modelUriToBufferId(model()?.uri);
+                syncCommittedControlIntent(bufferId, {
+                    bufferPath: bufferPath ?? bufferId ?? '',
+                    group: button.group,
+                    kind: 'button',
+                    label: button.label,
+                    pressed,
+                });
+            }
             if (button.mode === 'gate') {
                 sessionGateHold.current = pressed
                     ? {

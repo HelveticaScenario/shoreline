@@ -5,6 +5,7 @@ import type {
     DSLExecuteResult,
     TransportSnapshot,
 } from '../../../shared/ipcTypes';
+import type { SlotStatusEntry } from '../../../shared/dsl/slotTypes';
 import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
 import {
     clearLocalControlsDiverged,
@@ -243,6 +244,8 @@ export function usePatchRunner({
         atBar?: number;
         fromSession?: boolean;
         sessionStaleSlots?: readonly string[];
+        sessionHoleSlots?: readonly string[];
+        sessionSlotStatuses?: readonly SlotStatusEntry[];
     }) => {
         const {
             atBar,
@@ -250,6 +253,8 @@ export function usePatchRunner({
             code,
             editorSource,
             fromSession,
+            sessionHoleSlots,
+            sessionSlotStatuses,
             sessionStaleSlots,
             sourceId,
             trigger,
@@ -303,6 +308,11 @@ export function usePatchRunner({
             pendingRef.current?.previousRunning ?? runningRef.current;
         setIsClockRunning(true);
         setRunning({ bufferId, sourceId });
+        const sessionBrokenStatuses = (sessionSlotStatuses ?? []).filter(
+            (s) =>
+                (s.status === 'stale_running' || s.status === 'hole') &&
+                s.reason !== 'unclaimed',
+        );
         if (
             result.partial &&
             result.slotErrors &&
@@ -314,37 +324,75 @@ export function usePatchRunner({
             errors.fail(
                 `Partial update applied — holding previous audio for errored slots:\n${summary}`,
             );
-        } else if (sessionStaleSlots && sessionStaleSlots.length > 0) {
-            const held = sessionStaleSlots
+        } else if (sessionBrokenStatuses.length > 0) {
+            const summary = sessionBrokenStatuses
+                .map(
+                    (s) =>
+                        `${s.name ?? (s.id.includes(':') ? s.id.slice(s.id.indexOf(':') + 1) : s.id)}: ${s.message ?? s.reason ?? 'error'}`,
+                )
+                .join('\n');
+            errors.fail(
+                `Partial session update applied — skipped errored slots:\n${summary}`,
+            );
+        } else if (
+            (sessionStaleSlots && sessionStaleSlots.length > 0) ||
+            (sessionHoleSlots && sessionHoleSlots.length > 0)
+        ) {
+            const held = Array.from(
+                new Set([
+                    ...(sessionStaleSlots ?? []),
+                    ...(sessionHoleSlots ?? []),
+                ]),
+            )
                 .map((id) =>
                     id.includes(':') ? id.slice(id.indexOf(':') + 1) : id,
                 )
                 .join(', ');
             errors.fail(
-                `Partial session update applied — held previous audio for: ${held}`,
+                `Partial session update applied — skipped errored slots: ${held}`,
             );
         } else {
             errors.clear();
         }
 
-        const mergedDiff =
-            sessionStaleSlots && sessionStaleSlots.length > 0
-                ? {
-                      addedSlots: result.slotDiff?.addedSlots ?? [],
-                      holeSlots: result.slotDiff?.holeSlots ?? [],
-                      pinnedDeletedSlots:
-                          result.slotDiff?.pinnedDeletedSlots ?? [],
-                      removedSlots: result.slotDiff?.removedSlots ?? [],
-                      staleSlots: Array.from(
-                          new Set([
-                              ...(result.slotDiff?.staleSlots ?? []),
-                              ...sessionStaleSlots,
-                          ]),
-                      ),
-                      unchangedSlots: result.slotDiff?.unchangedSlots ?? [],
-                      updatedSlots: result.slotDiff?.updatedSlots ?? [],
-                  }
-                : result.slotDiff;
+        const hasSessionIssues =
+            (sessionStaleSlots && sessionStaleSlots.length > 0) ||
+            (sessionHoleSlots && sessionHoleSlots.length > 0);
+        const mergedDiff = hasSessionIssues
+            ? {
+                  addedSlots: result.slotDiff?.addedSlots ?? [],
+                  holeSlots: Array.from(
+                      new Set([
+                          ...(result.slotDiff?.holeSlots ?? []),
+                          ...(sessionHoleSlots ?? []),
+                      ]),
+                  ),
+                  pinnedDeletedSlots: result.slotDiff?.pinnedDeletedSlots ?? [],
+                  removedSlots: result.slotDiff?.removedSlots ?? [],
+                  staleSlots: Array.from(
+                      new Set([
+                          ...(result.slotDiff?.staleSlots ?? []),
+                          ...(sessionStaleSlots ?? []),
+                      ]),
+                  ),
+                  unchangedSlots: result.slotDiff?.unchangedSlots ?? [],
+                  updatedSlots: result.slotDiff?.updatedSlots ?? [],
+              }
+            : result.slotDiff;
+
+        const mergedStatuses =
+            sessionBrokenStatuses.length > 0
+                ? (() => {
+                      const byId = new Map<string, SlotStatusEntry>();
+                      for (const s of result.slotStatuses ?? []) {
+                          byId.set(s.id, s);
+                      }
+                      for (const s of sessionBrokenStatuses) {
+                          byId.set(s.id, s);
+                      }
+                      return [...byId.values()];
+                  })()
+                : result.slotStatuses;
 
         const slotRun: SlotRunPayload = {
             bufferId,
@@ -352,7 +400,7 @@ export function usePatchRunner({
             diff: mergedDiff,
             patch: result.appliedPatch,
             source: editorSource ?? code,
-            statuses: result.slotStatuses,
+            statuses: mergedStatuses,
         };
 
         // Read at call time, so a run started as the editor mounts still
@@ -456,6 +504,8 @@ export function usePatchRunner({
                 ? { editorSource: liveEditorSource }
                 : {}),
             fromSession: true,
+            sessionHoleSlots: command.holeSlots,
+            sessionSlotStatuses: command.slotStatuses,
             sessionStaleSlots: command.staleSlots,
             sourceId,
             trigger: command.trigger,

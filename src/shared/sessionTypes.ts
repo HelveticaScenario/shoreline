@@ -8,6 +8,7 @@ import type {
 import type { QueuedTrigger } from '@modular/core';
 import type { AssetKind } from './assetFiles';
 import type { FileTreeEntry } from './ipcTypes';
+import type { SlotStatusEntry } from './dsl/slotTypes';
 
 export type SessionRole = 'host' | 'guest';
 
@@ -136,6 +137,10 @@ export type SessionPlaybackCommand =
           updatedSlots?: string[];
           /** Canonical slot IDs held at their last committed snapshot due to errors or scoping. */
           staleSlots?: string[];
+          /** Canonical slot IDs that failed to evaluate with no running baseline (`hole`). */
+          holeSlots?: string[];
+          /** Per-slot error/block details for `stale_running` and `hole` slots so all peers highlight them distinctly. */
+          slotStatuses?: SlotStatusEntry[];
           /** Scoped slot IDs requested by the sender, if any. */
           targetSlotIds?: string[];
       }
@@ -197,6 +202,8 @@ export type SemanticControlIntent =
           group: string[];
           label: string;
           value: number;
+          /** True for code-only edits that do not change live audio. */
+          codeOnly?: boolean;
       }
     | {
           kind: 'button';
@@ -217,6 +224,8 @@ export type SemanticControlIntent =
           bufferPath: string;
           trackKey: string;
           main?: boolean;
+          /** True for code-only (Ctrl/Cmd) edits that do not change live audio. */
+          codeOnly?: boolean;
           action: MixerControlAction;
       }
     | {
@@ -305,6 +314,7 @@ export type SessionControlApplyEvent =
           kind: 'mixer';
           bufferPath: string;
           trackKey: string;
+          main?: boolean;
           action: MixerControlAction;
           /** True for throttled mid-drag streaming updates; false/omitted on final commit. */
           live?: boolean;
@@ -315,6 +325,13 @@ export type SessionControlApplyEvent =
           panelKind: 'eq' | 'keyframes';
           panelIndex: number;
           params: Record<string, unknown>;
+          /** True for throttled mid-drag streaming updates; false/omitted on final commit. */
+          live?: boolean;
+          /** Optional semantic intent used to live-preview code on remote peers without touching undo. */
+          previewIntent?: Extract<
+              SemanticControlIntent,
+              { kind: 'eq' | 'keyframes' }
+          >;
       };
 
 /** Opaque Yjs CRDT update exchanged between Renderer and Main over IPC. */

@@ -3,7 +3,8 @@ import type {
     ControlCommitResult,
     SemanticControlIntent,
 } from '../../shared/sessionTypes';
-import { computeSemanticControlCommit } from './controlCommit';
+import { computeSemanticControlCommit } from '../../shared/controlCommit';
+import { isLiveAppliedControlIntent } from '../../shared/liveControlSlotSync';
 import { matchesOrUnder, remapPath } from './hostPlayback';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import type { WorkspaceDocStore } from './workspaceDoc';
@@ -15,6 +16,12 @@ export interface HostControlQueueDeps {
         normalizedPath: string,
     ) => Promise<{ content: string; savedContent: string; state: Uint8Array }>;
     getCodeStyle: () => CodeStyle;
+    /** Called right before a live-applied control edit mutates Yjs so committed baselines stay in sync. */
+    onBeforeApplyLiveControl?: (
+        intent: SemanticControlIntent,
+        style: CodeStyle,
+        fromTrackOverride?: boolean,
+    ) => void;
 }
 
 /**
@@ -114,13 +121,14 @@ export class HostControlCommitQueue {
                 }
             }
 
+            const style = this.deps.getCodeStyle();
             const computed = computeSemanticControlCommit(
                 currentSource,
                 normalized,
                 {
                     fromTrackOverride,
                     resolvedAnchor,
-                    style: this.deps.getCodeStyle(),
+                    style,
                 },
             );
             if (
@@ -128,6 +136,13 @@ export class HostControlCommitQueue {
                 computed.edits &&
                 computed.edits.length > 0
             ) {
+                if (isLiveAppliedControlIntent(normalized)) {
+                    this.deps.onBeforeApplyLiveControl?.(
+                        normalized,
+                        style,
+                        fromTrackOverride,
+                    );
+                }
                 this.deps.docs.applyHostAtomicEdits(
                     normalized.bufferPath,
                     computed.edits,

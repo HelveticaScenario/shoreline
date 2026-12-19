@@ -26,6 +26,7 @@ import { useRecording } from './app/hooks/useRecording';
 import { useTestApi } from './app/hooks/useTestApi';
 import { useWorkspace } from './app/hooks/useWorkspace';
 import { ScopeCanvases } from './app/scopeCanvases';
+import { syncCommittedControlEvent } from './app/slotRunState';
 import { updateTransport } from './app/transportStore';
 import { PerformancePreview } from './app/video/PerformancePreview';
 import { VideoBackdrop } from './app/video/VideoBackdrop';
@@ -53,6 +54,8 @@ import { TransportDisplay } from './components/TransportDisplay';
 import { useKeyboardMidi } from './keyboardMidi/useKeyboardMidi';
 import { VuMeterPanel } from './components/VuMeterPanel';
 import { GATE_HIGH_VOLTAGE } from '../shared/dsl/buttonTypes';
+import { computeSemanticControlCommit } from '../shared/controlCommit';
+import { controlApplyEventToIntent } from '../shared/liveControlSlotSync';
 import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
 import { setSmoothValue, setValue } from '../shared/paramOps';
 import electronAPI from './electronAPI';
@@ -71,8 +74,11 @@ import {
     isSessionUntitledPath,
 } from '../shared/sessionPaths';
 import {
+    applySessionCodePreview,
     fromSessionBufferPath,
+    getSessionModelText,
     isInMultiplayerSession,
+    resolveSessionRelPos,
     toSessionBufferPath,
 } from './session/sessionBridge';
 import { useSession } from './session/useSession';
@@ -205,6 +211,50 @@ function App() {
             if (toSessionBufferPath(patch.shownBufferId) !== event.bufferPath) {
                 return;
             }
+            const applyRemoteCodePreview = () => {
+                const isLive =
+                    (event.kind === 'slider' ||
+                        event.kind === 'mixer' ||
+                        event.kind === 'inlinePanel') &&
+                    event.live === true;
+                if (isLive) {
+                    const intent = controlApplyEventToIntent(event);
+                    const source = intent
+                        ? getSessionModelText(event.bufferPath)
+                        : null;
+                    if (intent && source !== null) {
+                        const resolvedAnchor =
+                            (intent.kind === 'eq' ||
+                                intent.kind === 'keyframes') &&
+                            intent.anchorRelPos
+                                ? (resolveSessionRelPos(
+                                      event.bufferPath,
+                                      intent.anchorRelPos,
+                                  ) ?? intent.anchorOffset)
+                                : undefined;
+                        const computed = computeSemanticControlCommit(
+                            source,
+                            intent,
+                            { resolvedAnchor, style: codeStyle },
+                        );
+                        if (
+                            computed.result.applied &&
+                            computed.edits &&
+                            computed.edits.length > 0
+                        ) {
+                            applySessionCodePreview(
+                                event.bufferPath,
+                                computed.edits,
+                            );
+                        }
+                    }
+                }
+                syncCommittedControlEvent(
+                    patch.shownBufferId,
+                    event,
+                    codeStyle,
+                );
+            };
             if (event.kind === 'slider') {
                 const targetKey = controlKey({
                     group: event.group,
@@ -236,6 +286,7 @@ function App() {
                     setSmoothValue(clamped, rampSeconds),
                 );
                 patch.setSliderValue(def.moduleId, clamped);
+                applyRemoteCodePreview();
                 return;
             }
             if (event.kind === 'button') {
@@ -255,6 +306,7 @@ function App() {
                     setValue(event.pressed ? GATE_HIGH_VOLTAGE : 0),
                 );
                 patch.setButtonValue(def.moduleId, event.pressed);
+                applyRemoteCodePreview();
                 return;
             }
             if (event.kind === 'mixer') {
@@ -263,6 +315,7 @@ function App() {
                     event.action,
                     event.live === true,
                 );
+                applyRemoteCodePreview();
                 return;
             }
             if (event.kind === 'inlinePanel') {
@@ -277,6 +330,7 @@ function App() {
                         event.params,
                     );
                 }
+                applyRemoteCodePreview();
             }
         },
         onRemoteFileSaved: (absPath, content) => {

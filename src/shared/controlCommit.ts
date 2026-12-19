@@ -28,8 +28,8 @@ import {
     type SourceEdit,
     type TrackStatement,
 } from '@shoreline/lang';
-import { sliderLiteral } from '../../shared/dsl/sliderLiteral';
-import type { SemanticControlIntent } from '../../shared/sessionTypes';
+import { sliderLiteral } from './dsl/sliderLiteral';
+import type { SemanticControlIntent } from './sessionTypes';
 import { commitEq, commitKeyframes, commitScope } from './controlCommitInline';
 import {
     DEFAULT_STYLE,

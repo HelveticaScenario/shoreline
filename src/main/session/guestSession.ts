@@ -54,6 +54,8 @@ export class GuestSession implements GuestMessageContext {
     claims: SessionSlotClaims = {};
     controlLocks: SessionControlLocks = {};
     assetSync: SessionAssetSyncState | null = null;
+    private localAssetSync: SessionAssetSyncState | null = null;
+    private localEnsureAc: AbortController | null = null;
     fileTree: FileTreeEntry[] = [];
     openEditors: string[] = [];
     openEditorsRev = 0;
@@ -128,9 +130,38 @@ export class GuestSession implements GuestMessageContext {
         this.connection.welcomeWaiter = value;
     }
 
+    private getEffectiveAssetSync(): SessionAssetSyncState | null {
+        if (this.assetSync) {
+            if (
+                this.localAssetSync &&
+                this.localAssetSync.syncId === this.assetSync.syncId &&
+                this.assetSync.peers.length === 1 &&
+                this.assetSync.peers[0].peerId === this.selfId &&
+                this.localAssetSync.bytesDone > this.assetSync.bytesDone
+            ) {
+                const bytesDone = Math.min(
+                    this.assetSync.bytesTotal,
+                    this.localAssetSync.bytesDone,
+                );
+                return {
+                    ...this.assetSync,
+                    bytesDone,
+                    peers: [
+                        {
+                            ...this.assetSync.peers[0],
+                            bytesDone,
+                        },
+                    ],
+                };
+            }
+            return this.assetSync;
+        }
+        return this.localAssetSync;
+    }
+
     getSnapshot(): SessionSnapshot {
         return {
-            assetSync: this.assetSync,
+            assetSync: this.getEffectiveAssetSync(),
             awaitingApproval: this.awaitingApproval,
             claims: this.claims,
             clockOffsetMs: this.clockSync.roundedOffsetMs,
@@ -198,6 +229,10 @@ export class GuestSession implements GuestMessageContext {
             this.activePrepare.ac.abort();
             this.activePrepare = null;
         }
+        if (this.localAssetSync?.syncId === syncId) {
+            this.localAssetSync = null;
+            this.emitState();
+        }
         this.bridge.discardPreparedSessionPatch?.();
     };
 
@@ -230,21 +265,67 @@ export class GuestSession implements GuestMessageContext {
         );
 
         let lastSentMs = 0;
-        const sendProgress = (
+        let progressTimer: ReturnType<typeof setTimeout> | null = null;
+        let pendingProgress: {
+            bytesDone: number;
+            bytesTotal: number;
+        } | null = null;
+
+        const clearProgressTimer = () => {
+            if (progressTimer !== null) {
+                clearTimeout(progressTimer);
+                progressTimer = null;
+            }
+            pendingProgress = null;
+        };
+
+        const updateLocalSync = (
             bytesDone: number,
             bytesTotal: number,
             done: boolean,
             error?: string,
-            force = false,
+        ) => {
+            if (!needsTransfer) {
+                return;
+            }
+            if (done) {
+                if (this.localAssetSync?.syncId === syncId) {
+                    this.localAssetSync = null;
+                    this.emitState();
+                }
+                return;
+            }
+            this.localAssetSync = {
+                assetCount: missing.length,
+                bufferPath,
+                bytesDone: Math.min(bytesTotal, Math.max(0, bytesDone)),
+                bytesTotal: Math.max(0, bytesTotal),
+                peers: [
+                    {
+                        bytesDone: Math.min(bytesTotal, Math.max(0, bytesDone)),
+                        bytesTotal: Math.max(0, bytesTotal),
+                        done: false,
+                        ...(error ? { error: error.slice(0, 512) } : {}),
+                        name: this.selfName,
+                        peerId: this.selfId,
+                    },
+                ],
+                syncId,
+            };
+            this.emitState();
+        };
+
+        const flushSendProgress = (
+            bytesDone: number,
+            bytesTotal: number,
+            done: boolean,
+            error?: string,
         ) => {
             if (this.disposed || ac.signal.aborted) {
                 return;
             }
-            const now = Date.now();
-            if (!done && !force && now - lastSentMs < 100) {
-                return;
-            }
-            lastSentMs = now;
+            lastSentMs = Date.now();
+            updateLocalSync(bytesDone, bytesTotal, done, error);
             this.connection.channels?.sendControl({
                 assetCount: missing.length,
                 bytesDone,
@@ -256,6 +337,61 @@ export class GuestSession implements GuestMessageContext {
                 type: 'assetSyncProgress',
             });
         };
+
+        const sendProgress = (
+            bytesDone: number,
+            bytesTotal: number,
+            done: boolean,
+            error?: string,
+            force = false,
+        ) => {
+            if (this.disposed || ac.signal.aborted) {
+                clearProgressTimer();
+                return;
+            }
+            if (done || force) {
+                clearProgressTimer();
+                flushSendProgress(bytesDone, bytesTotal, done, error);
+                return;
+            }
+            const elapsed = Date.now() - lastSentMs;
+            if (elapsed >= 100 && progressTimer === null) {
+                flushSendProgress(bytesDone, bytesTotal, false);
+                return;
+            }
+            pendingProgress = { bytesDone, bytesTotal };
+            if (progressTimer === null) {
+                const wait = Math.max(10, 100 - elapsed);
+                progressTimer = setTimeout(() => {
+                    progressTimer = null;
+                    const latest = pendingProgress;
+                    pendingProgress = null;
+                    if (latest && !this.disposed && !ac.signal.aborted) {
+                        flushSendProgress(
+                            latest.bytesDone,
+                            latest.bytesTotal,
+                            false,
+                        );
+                    }
+                }, wait);
+            }
+        };
+
+        ac.signal.addEventListener(
+            'abort',
+            () => {
+                clearProgressTimer();
+                if (this.localAssetSync?.syncId === syncId) {
+                    this.localAssetSync = null;
+                    this.emitState();
+                }
+            },
+            { once: true },
+        );
+
+        if (needsTransfer) {
+            sendProgress(0, missingBytes, false, undefined, true);
+        }
 
         const streamBlob = (
             writer: import('./assetBlobWriter').AssetBlobWriter,
@@ -330,6 +466,7 @@ export class GuestSession implements GuestMessageContext {
             if (this.activePrepare?.ac === ac) {
                 this.activePrepare = null;
             }
+            clearProgressTimer();
             sendProgress(
                 missingRes.bytesDone,
                 missingRes.bytesTotal,
@@ -340,6 +477,7 @@ export class GuestSession implements GuestMessageContext {
             if (this.activePrepare?.ac === ac) {
                 this.activePrepare = null;
             }
+            clearProgressTimer();
             const msg = err instanceof Error ? err.message : String(err);
             sendProgress(0, missingBytes, true, msg);
         });
@@ -369,6 +507,11 @@ export class GuestSession implements GuestMessageContext {
             this.activePrepare.ac.abort();
             this.activePrepare = null;
         }
+        if (this.localEnsureAc) {
+            this.localEnsureAc.abort();
+            this.localEnsureAc = null;
+        }
+        this.localAssetSync = null;
         this.bridge.discardPreparedSessionPatch?.();
         this.clockSync.dispose();
         this.transport.dispose(this.connection.channels);
@@ -449,7 +592,8 @@ export class GuestSession implements GuestMessageContext {
             }
             const isLive =
                 (parsed.data.kind === 'slider' ||
-                    parsed.data.kind === 'mixer') &&
+                    parsed.data.kind === 'mixer' ||
+                    parsed.data.kind === 'inlinePanel') &&
                 parsed.data.live === true;
             if (isLive) {
                 ch.sendControlBestEffort({
@@ -643,10 +787,155 @@ export class GuestSession implements GuestMessageContext {
     }
 
     async cancelAssetSync(): Promise<boolean> {
+        let localCancelled = false;
+        if (this.localEnsureAc) {
+            this.localEnsureAc.abort();
+            this.localEnsureAc = null;
+            localCancelled = true;
+            if (this.localAssetSync) {
+                this.localAssetSync = null;
+                this.emitState();
+            }
+        }
         const res = (await this.transport.sendRpc('cancelAssetSync', {})) as {
             ok?: boolean;
         } | null;
-        return Boolean(res?.ok);
+        return Boolean(res?.ok) || localCancelled;
+    }
+
+    private async ensureEntriesWithLocalBanner(
+        entries: readonly AssetManifestEntry[],
+        labelPath: string,
+    ): Promise<void> {
+        const missing: AssetManifestEntry[] = [];
+        const cached: AssetManifestEntry[] = [];
+        for (const entry of entries) {
+            if (this.assetCache.hasBlob(entry.sha256)) {
+                cached.push(entry);
+            } else {
+                missing.push(entry);
+            }
+        }
+        const streamBlob = (
+            writer: import('./assetBlobWriter').AssetBlobWriter,
+            onChunkBytes: (bytes: number) => void,
+            signal?: AbortSignal,
+        ) => this.transport.streamAssetFromHost(writer, onChunkBytes, signal);
+
+        if (missing.length === 0) {
+            await this.assetCache.ensureAssetsWithProgress(cached, streamBlob);
+            return;
+        }
+
+        const syncId = `local:${randomUUID()}`;
+        const ac = new AbortController();
+        this.localEnsureAc = ac;
+        let lastEmitMs = 0;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        let pending: { bytesDone: number; bytesTotal: number } | null = null;
+
+        const clearTimer = () => {
+            if (timer !== null) {
+                clearTimeout(timer);
+                timer = null;
+            }
+            pending = null;
+        };
+
+        const emitLocal = (bytesDone: number, bytesTotal: number) => {
+            if (this.disposed || ac.signal.aborted) {
+                return;
+            }
+            lastEmitMs = Date.now();
+            this.localAssetSync = {
+                assetCount: missing.length,
+                bufferPath: labelPath,
+                bytesDone: Math.min(bytesTotal, Math.max(0, bytesDone)),
+                bytesTotal: Math.max(0, bytesTotal),
+                peers: [
+                    {
+                        bytesDone: Math.min(bytesTotal, Math.max(0, bytesDone)),
+                        bytesTotal: Math.max(0, bytesTotal),
+                        done: false,
+                        name: this.selfName,
+                        peerId: this.selfId,
+                    },
+                ],
+                syncId,
+            };
+            this.emitState();
+        };
+
+        const onProgress = (bytesDone: number, bytesTotal: number) => {
+            if (this.disposed || ac.signal.aborted) {
+                clearTimer();
+                return;
+            }
+            const elapsed = Date.now() - lastEmitMs;
+            if (elapsed >= 100 && timer === null) {
+                emitLocal(bytesDone, bytesTotal);
+                return;
+            }
+            pending = { bytesDone, bytesTotal };
+            if (timer === null) {
+                timer = setTimeout(
+                    () => {
+                        timer = null;
+                        const next = pending;
+                        pending = null;
+                        if (next && !this.disposed && !ac.signal.aborted) {
+                            emitLocal(next.bytesDone, next.bytesTotal);
+                        }
+                    },
+                    Math.max(10, 100 - elapsed),
+                );
+            }
+        };
+
+        const missingBytes = missing.reduce(
+            (sum, entry) => sum + Math.max(0, entry.size),
+            0,
+        );
+        emitLocal(0, missingBytes);
+
+        try {
+            const [missingRes, cachedRes] = await Promise.all([
+                this.assetCache.ensureAssetsWithProgress(
+                    missing,
+                    streamBlob,
+                    onProgress,
+                    ac.signal,
+                ),
+                cached.length > 0
+                    ? this.assetCache.ensureAssetsWithProgress(
+                          cached,
+                          streamBlob,
+                          undefined,
+                          ac.signal,
+                      )
+                    : Promise.resolve({
+                          bytesDone: 0,
+                          bytesTotal: 0,
+                          error: undefined as string | undefined,
+                      }),
+            ]);
+            const err = missingRes.error ?? cachedRes.error;
+            if (ac.signal.aborted) {
+                throw new Error('Asset sync cancelled');
+            }
+            if (err) {
+                throw new Error(err);
+            }
+        } finally {
+            clearTimer();
+            if (this.localEnsureAc === ac) {
+                this.localEnsureAc = null;
+            }
+            if (this.localAssetSync?.syncId === syncId) {
+                this.localAssetSync = null;
+                this.emitState();
+            }
+        }
     }
 
     async ensureAssetsForSource(
@@ -656,11 +945,11 @@ export class GuestSession implements GuestMessageContext {
         if (!this.manifestReady) {
             await this.waitForManifestReady();
         }
-        await this.assetCache.ensureAssetsReferencedInSource(
-            source,
-            (writer) => this.transport.streamAssetFromHost(writer),
-            filePath,
-        );
+        const needed = this.assetCache.findReferencedEntries(source, filePath);
+        if (needed.length === 0) {
+            return;
+        }
+        await this.ensureEntriesWithLocalBanner(needed, filePath ?? 'patch');
     }
 
     async ensureAssetPath(relativePath: string): Promise<string | null> {
@@ -671,6 +960,9 @@ export class GuestSession implements GuestMessageContext {
         }
         if (!entry) {
             return null;
+        }
+        if (!this.assetCache.hasBlob(entry.sha256) && !this.assetSync) {
+            await this.ensureEntriesWithLocalBanner([entry], entry.path);
         }
         return this.assetCache.ensureAsset(entry, (writer) =>
             this.transport.streamAssetFromHost(writer),

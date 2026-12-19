@@ -21,7 +21,10 @@ import {
     setBufferGestureHook,
     setBufferStateEncoder,
     setSessionApplyingRemote,
+    setSessionCodePreviewHandler,
+    setSessionModelTextGetter,
     setSessionRelPosEncoder,
+    setSessionRelPosResolver,
     setSessionResyncModelHandler,
     setSessionSyncPreviewHandler,
     setSessionUndoRedoHandler,
@@ -169,6 +172,9 @@ export function useSessionEditorSync({
                 onDocChangedRef.current?.(bufferId, hydratedNow);
             },
             onModelSynced: (content) => handleModelSynced(content),
+            onPreviewContent: (bufferId, content) => {
+                handleRemoteContent(bufferId, content);
+            },
             onRemoteContent: (bufferId, content) => {
                 handleRemoteContent(bufferId, content);
                 notifyRemoteBufferUpdate(bufferId);
@@ -246,6 +252,18 @@ export function useSessionEditorSync({
         setSessionRelPosEncoder((pathOrRel, offset) => {
             const bufferId = fromSessionBufferPath(pathOrRel) ?? pathOrRel;
             return binding.encodeRelPos(bufferId, offset);
+        });
+        setSessionRelPosResolver((pathOrRel, bytes) => {
+            const bufferId = fromSessionBufferPath(pathOrRel) ?? pathOrRel;
+            return binding.resolveRelPos(bufferId, bytes);
+        });
+        setSessionCodePreviewHandler((pathOrRel, edits) => {
+            const bufferId = fromSessionBufferPath(pathOrRel) ?? pathOrRel;
+            return binding.applyCodePreviewEdits(bufferId, edits);
+        });
+        setSessionModelTextGetter((pathOrRel) => {
+            const bufferId = fromSessionBufferPath(pathOrRel) ?? pathOrRel;
+            return binding.getModelText(bufferId);
         });
         setSessionResyncModelHandler((pathOrRel) => {
             const bufferId = fromSessionBufferPath(pathOrRel) ?? pathOrRel;
@@ -338,7 +356,10 @@ export function useSessionEditorSync({
             bindingRef.current = null;
             setBufferStateEncoder(null);
             setBufferGestureHook(null);
+            setSessionCodePreviewHandler(null);
+            setSessionModelTextGetter(null);
             setSessionRelPosEncoder(null);
+            setSessionRelPosResolver(null);
             setSessionUndoRedoHandler(null);
             setSessionResyncModelHandler(null);
             setSessionSyncPreviewHandler(null);
@@ -501,4 +522,44 @@ export function useSessionEditorSync({
         }
         bindingRef.current.syncOpenFiles(new Set(openFiles));
     }, [editor, monaco, connected, openFiles]);
+
+    // If a remote peer releases a control lock (e.g. cancelled drag or abrupt
+    // disconnect) without a Yjs commit landing, reconcile any lingering live
+    // code preview back to authoritative Y.Doc text after a brief grace window.
+    const prevRemoteLockPathsRef = useRef(new Set<string>());
+    useEffect(() => {
+        const currentRemotePaths = new Set<string>();
+        if (connected && snapshot.controlLocks) {
+            for (const [relPath, locks] of Object.entries(
+                snapshot.controlLocks,
+            )) {
+                for (const lock of Object.values(locks)) {
+                    if (lock.peerId !== snapshot.selfId) {
+                        currentRemotePaths.add(relPath);
+                        break;
+                    }
+                }
+            }
+        }
+        const timers: ReturnType<typeof setTimeout>[] = [];
+        for (const prevPath of prevRemoteLockPathsRef.current) {
+            if (!currentRemotePaths.has(prevPath)) {
+                const absPath = fromSessionBufferPath(prevPath) ?? prevPath;
+                timers.push(
+                    setTimeout(() => {
+                        const binding = bindingRef.current;
+                        if (binding?.hasPreview(absPath)) {
+                            binding.resyncModel(absPath);
+                        }
+                    }, 250),
+                );
+            }
+        }
+        prevRemoteLockPathsRef.current = currentRemotePaths;
+        return () => {
+            for (const t of timers) {
+                clearTimeout(t);
+            }
+        };
+    }, [connected, snapshot.controlLocks, snapshot.selfId]);
 }

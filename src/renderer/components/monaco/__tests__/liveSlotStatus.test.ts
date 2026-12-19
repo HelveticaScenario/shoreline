@@ -140,6 +140,80 @@ describe('computeLiveSlotVisuals', () => {
             },
         ]);
     });
+
+    it('renders failed hole slots distinctly as broken rather than as New slot dirty facets', () => {
+        const committed = new Map<string, string>([
+            ['track:good', "good: $saw('c2')"],
+        ]);
+        const live = [
+            "good: $saw('c2')",
+            'bad: $saw(missingVar)',
+            "peerNew: $sine('e4')",
+        ].join('\n');
+
+        const { dirtyFacets, slots } = computeLiveBufferVisuals(live, {
+            claims: {
+                'track:peerNew': {
+                    mode: 'auto',
+                    peerId: 'peer-b',
+                    since: 1,
+                    slotId: 'track:peerNew',
+                },
+            },
+            committedSources: committed,
+            isRunningBuffer: true,
+            peers: [
+                { color: '#38bdf8', id: 'peer-a', name: 'Alex', role: 'host' },
+                { color: '#fb923c', id: 'peer-b', name: 'Sam', role: 'guest' },
+            ],
+            runtimeStatuses: new Map([
+                [
+                    'track:bad',
+                    {
+                        change: 'hole',
+                        errorMessage: 'missingVar is not defined',
+                        reason: 'runtime_error',
+                        recordedSourceText: 'bad: $saw(missingVar)',
+                    },
+                ],
+            ]),
+            selfId: 'peer-a',
+        });
+
+        expect(
+            slots.map((s) => ({
+                kind: s.kind,
+                message: s.message,
+                slotId: s.slotId,
+            })),
+        ).toEqual([
+            {
+                kind: 'broken',
+                message: 'missingVar is not defined',
+                slotId: 'track:bad',
+            },
+        ]);
+
+        // Only the peer's unclaimed new slot appears in dirtyFacets; the failed
+        // slot is rendered with the distinct broken highlight, never "New slot".
+        expect(dirtyFacets.map((f) => [f.slotId, f.kind, f.message])).toEqual([
+            ['track:peerNew', 'added', 'New slot · Sam'],
+        ]);
+    });
+
+    it('highlights unrunnable top-level forms as broken rather than dirty/added', () => {
+        const live = [
+            "bass: $saw('c2')",
+            'const bad = class { accessor x = 1 }',
+        ].join('\n');
+        const visuals = computeLiveSlotVisuals(live, {
+            committedSources: new Map([['track:bass', "bass: $saw('c2')"]]),
+            isRunningBuffer: true,
+            runtimeStatuses: new Map(),
+        });
+        expect(visuals.some((v) => v.kind === 'broken')).toBe(true);
+        expect(visuals.some((v) => v.kind === 'dirty')).toBe(false);
+    });
 });
 
 describe('layoutDirtyHighlights', () => {

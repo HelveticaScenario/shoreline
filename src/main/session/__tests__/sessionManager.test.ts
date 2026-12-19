@@ -1242,4 +1242,255 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
                 undefined,
         );
     }, 30_000);
+
+    it('resets tempo to 120 when unset, propagates broken hole slotStatuses, keeps live immediate controls clean, and shows assetSync for late-joining guests', async () => {
+        const testnet = await createTestnet(3);
+        cleanups.push(() => testnet.destroy());
+        process.env.MODULAR_SESSION_BOOTSTRAP = testnet.bootstrap
+            .map((b) => `${b.host}:${b.port}`)
+            .join(',');
+
+        const tmpRoot = await fsp.mkdtemp(
+            path.join(os.tmpdir(), 'shoreline-session-fixes-'),
+        );
+        cleanups.push(() => fsp.rm(tmpRoot, { force: true, recursive: true }));
+
+        const ws = path.join(tmpRoot, 'host-ws');
+        const hostCache = path.join(tmpRoot, 'host-cache');
+        const guestCache = path.join(tmpRoot, 'guest-cache');
+        const lateGuestCache = path.join(tmpRoot, 'late-guest-cache');
+        await fsp.mkdir(ws, { recursive: true });
+
+        const sampleBytes = Buffer.alloc(64 * 1024, 0x42);
+        await fsp.writeFile(path.join(ws, 'loop.wav'), sampleBytes);
+        await fsp.writeFile(
+            path.join(ws, 'fast.sl'),
+            "$setTempo(140)\nbass: $saw('c2')\n",
+            'utf8',
+        );
+        await fsp.writeFile(
+            path.join(ws, 'defaultTempo.sl'),
+            [
+                "bass: $saw('c2').lpf($slider('cut', 500, 100, 2000))",
+                "lead: $sine('e4').gain($toggleBtn('en', false))",
+                "broken: $saw('c3').invalidMethod()",
+            ].join('\n'),
+            'utf8',
+        );
+        await fsp.writeFile(
+            path.join(ws, 'withAsset.sl'),
+            "s: $sampler('loop.wav', $`x ~ x ~`)\n",
+            'utf8',
+        );
+
+        const hostPlaybacks: SessionPlaybackCommand[] = [];
+        const guestPlaybacks: SessionPlaybackCommand[] = [];
+
+        const host = new SessionManager({
+            cacheRoot: hostCache,
+            getCodeStyle: () => DEFAULT_STYLE,
+            getHostWorkspaceRoot: () => ws,
+            listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
+            onClockConfig: () => {},
+            onControlApply: () => {},
+            onCursor: () => {},
+            onFileSaved: () => {},
+            onPathDeleted: () => {},
+            onPathRenamed: () => {},
+            onPlaybackCommand: (cmd) => hostPlaybacks.push(cmd),
+            onStateChange: () => {},
+            onYjsUpdate: () => {},
+            validatePlaybackCandidate: async (_buf, source) => {
+                if (source.includes('invalidMethod')) {
+                    return new Map([
+                        ['track:broken', 'invalidMethod is not a function'],
+                    ]);
+                }
+                return new Map();
+            },
+        });
+        const guest = new SessionManager({
+            cacheRoot: guestCache,
+            getCodeStyle: () => DEFAULT_STYLE,
+            getHostWorkspaceRoot: () => null,
+            listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
+            onClockConfig: () => {},
+            onControlApply: () => {},
+            onCursor: () => {},
+            onFileSaved: () => {},
+            onPathDeleted: () => {},
+            onPathRenamed: () => {},
+            onPlaybackCommand: (cmd) => guestPlaybacks.push(cmd),
+            onStateChange: () => {},
+            onYjsUpdate: () => {},
+        });
+        cleanups.push(() => guest.leaveSession());
+        cleanups.push(() => host.leaveSession());
+
+        const hostSnap = await host.hostSession({ displayName: 'Host' });
+        const joinPromise = guest.joinSession({
+            displayName: 'Guest',
+            roomCode: hostSnap.roomCode!,
+        });
+        await waitFor(
+            () => (host.getSnapshot().pendingJoinRequests?.length ?? 0) === 1,
+        );
+        host.approveJoinRequest(host.getSnapshot().pendingJoinRequests![0].id);
+        await joinPromise;
+
+        // 1. Start fast.sl at 140 BPM, then switch to defaultTempo.sl (no $setTempo):
+        //    tempo must reset back to 120 BPM (4/4), AND broken slot status must
+        //    be propagated on SessionPlaybackCommand to both Host and Guest!
+        const fastCmd = await host.requestPlaybackRun('fast.sl', 'Immediate');
+        expect(fastCmd.kind).toBe('run');
+        if (fastCmd.kind === 'run') {
+            expect(fastCmd.clock.tempo).toBe(140);
+        }
+        await waitFor(() => guestPlaybacks.length === 1);
+
+        const defaultCmd = await host.requestPlaybackRun(
+            'defaultTempo.sl',
+            'Immediate',
+        );
+        await waitFor(() => guestPlaybacks.length === 2);
+        expect(defaultCmd.kind).toBe('run');
+        if (defaultCmd.kind === 'run') {
+            expect(defaultCmd.clock.tempo).toBe(120);
+            expect(defaultCmd.clock.numerator).toBe(4);
+            expect(defaultCmd.clock.denominator).toBe(4);
+            expect(defaultCmd.holeSlots).toContain('track:broken');
+            expect(defaultCmd.slotStatuses).toEqual([
+                expect.objectContaining({
+                    id: 'track:broken',
+                    message: 'invalidMethod is not a function',
+                    reason: 'runtime_error',
+                    status: 'hole',
+                }),
+            ]);
+        }
+        const guestDefaultCmd = guestPlaybacks[1];
+        expect(guestDefaultCmd.kind).toBe('run');
+        if (guestDefaultCmd.kind === 'run') {
+            expect(guestDefaultCmd.clock.tempo).toBe(120);
+            expect(guestDefaultCmd.holeSlots).toContain('track:broken');
+            expect(guestDefaultCmd.slotStatuses?.[0]?.message).toBe(
+                'invalidMethod is not a function',
+            );
+        }
+
+        // 2. Immediate live controls (mute, toggle button) update the committed
+        //    baseline on Host so they produce ZERO fake dirty facet claims and
+        //    survive another peer's Cmd+Enter without being reverted!
+        const muteRes = await guest.commitControlIntent({
+            action: { prop: 'mute', type: 'state', value: true },
+            bufferPath: 'defaultTempo.sl',
+            kind: 'mixer',
+            trackKey: 'bass',
+        });
+        expect(muteRes.applied).toBe(true);
+        const toggleRes = await guest.commitControlIntent({
+            bufferPath: 'defaultTempo.sl',
+            group: ['lead'],
+            kind: 'button',
+            label: 'en',
+            pressed: true,
+        });
+        expect(toggleRes.applied).toBe(true);
+
+        // Zero dirty claims created for live mute or live toggle button!
+        const claimsAfterLive =
+            host.getSnapshot().claims?.['defaultTempo.sl'] ?? {};
+        expect(Object.keys(claimsAfterLive)).toEqual([]);
+
+        // Code-only mixer edit DOES stay dirty and claimed!
+        const codeOnlyRes = await guest.commitControlIntent({
+            action: { prop: 'solo', type: 'state', value: true },
+            bufferPath: 'defaultTempo.sl',
+            codeOnly: true,
+            kind: 'mixer',
+            trackKey: 'bass',
+        });
+        expect(codeOnlyRes.applied).toBe(true);
+        await waitFor(() => {
+            const claims = host.getSnapshot().claims?.['defaultTempo.sl'] ?? {};
+            return Object.keys(claims).length > 0;
+        });
+
+        // Host running Cmd+Enter preserves Guest's live mute & live toggle while
+        // keeping Guest's unclaimed code-only solo out of the assembled source!
+        const hostRunCmd = await host.requestPlaybackRun(
+            'defaultTempo.sl',
+            'Immediate',
+        );
+        expect(hostRunCmd.kind).toBe('run');
+        if (hostRunCmd.kind === 'run') {
+            expect(hostRunCmd.source).toContain('_bass: ');
+            expect(hostRunCmd.source).not.toContain('s_bass: ');
+            expect(hostRunCmd.source).toContain("$toggleBtn('en', true)");
+        }
+
+        // 3. Late-joining guest downloading an uncached asset for an already-
+        //    playing patch reports local assetSync progress while transferring,
+        //    and shows zero assetSync flicker once cached.
+        await host.requestPlaybackRun('withAsset.sl', 'Immediate');
+        await waitFor(() => guestPlaybacks.length === 4);
+
+        const lateSyncEvents: Array<NonNullable<SessionSnapshot['assetSync']>> =
+            [];
+        const latePlaybacks: SessionPlaybackCommand[] = [];
+        const lateGuest = new SessionManager({
+            cacheRoot: lateGuestCache,
+            getCodeStyle: () => DEFAULT_STYLE,
+            getHostWorkspaceRoot: () => null,
+            listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
+            onClockConfig: () => {},
+            onControlApply: () => {},
+            onCursor: () => {},
+            onFileSaved: () => {},
+            onPathDeleted: () => {},
+            onPathRenamed: () => {},
+            onPlaybackCommand: (cmd) => {
+                latePlaybacks.push(cmd);
+                if (cmd.kind === 'run') {
+                    void lateGuest.ensureAssetsForSource(
+                        cmd.source,
+                        cmd.bufferPath,
+                    );
+                }
+            },
+            onStateChange: (snap) => {
+                if (snap.assetSync) {
+                    lateSyncEvents.push(snap.assetSync);
+                }
+            },
+            onYjsUpdate: () => {},
+        });
+        cleanups.push(() => lateGuest.leaveSession());
+
+        const lateJoin = lateGuest.joinSession({
+            displayName: 'LateGuest',
+            roomCode: hostSnap.roomCode!,
+        });
+        await waitFor(
+            () => (host.getSnapshot().pendingJoinRequests?.length ?? 0) === 1,
+        );
+        host.approveJoinRequest(host.getSnapshot().pendingJoinRequests![0].id);
+        await lateJoin;
+
+        // Wait for lateGuest's local assetSync to download loop.wav and settle
+        await waitFor(
+            () =>
+                latePlaybacks.length >= 1 &&
+                lateSyncEvents.length > 0 &&
+                !lateGuest.getSnapshot().assetSync,
+        );
+        expect(lateSyncEvents[0].bytesTotal).toBe(sampleBytes.byteLength);
+
+        // Once cached on both guests, re-running withAsset.sl produces ZERO flicker!
+        const beforeCount = lateSyncEvents.length;
+        await host.requestPlaybackRun('withAsset.sl', 'Immediate');
+        await waitFor(() => guestPlaybacks.length === 5);
+        await waitFor(() => latePlaybacks.length >= 2);
+        expect(lateSyncEvents.length).toBe(beforeCount);
+    }, 30_000);
 });

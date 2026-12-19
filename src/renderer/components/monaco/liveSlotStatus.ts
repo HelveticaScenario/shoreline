@@ -1,11 +1,13 @@
 import type { ModuleSchema } from '@modular/core';
 import {
     buildPatchDocumentTree,
+    buildRunTable,
     createFacetParamResolver,
     diffSlotFacets,
     facetCovers,
     LineIndex,
     parseShoreline,
+    unrunnableForms,
     type DirtyFacetKind,
 } from '@shoreline/lang';
 import type {
@@ -142,7 +144,13 @@ export function computeLiveBufferVisuals(
         return { dirtyFacets: [], slots: [] };
     }
     const parsed = parseShoreline(source, { cache: false, recover: true });
-    const tree = buildPatchDocumentTree(parsed);
+    const extraDiagnostics = [
+        ...unrunnableForms(parsed),
+        ...(options.schemas && options.schemas.length > 0
+            ? buildRunTable(parsed, options.schemas).controlErrors
+            : []),
+    ];
+    const tree = buildPatchDocumentTree(parsed, { extraDiagnostics });
     const lines = new LineIndex(source);
     const {
         claims,

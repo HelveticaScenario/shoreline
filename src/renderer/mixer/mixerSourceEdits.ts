@@ -8,17 +8,23 @@ import {
 import { EditGesture, gestureOn } from '../app/editGesture';
 import { cancelFrame, scheduleFrame } from '../app/frameTask';
 import type { ModelAnchors } from '../app/modelAnchors';
+import { syncCommittedControlIntent } from '../app/slotRunState';
 import { mixerControlLockId } from '../../shared/controlLockIds';
 import type { MixerControlAction } from '../../shared/sessionTypes';
 import {
     activeSessionBufferPath,
+    applySessionCodePreview,
     clearLocalControlsDiverged,
     commitSessionControl,
+    getSessionModelText,
     isInMultiplayerSession,
     markLocalControlsDiverged,
+    modelUriToBufferId,
     modelUriToSessionBufferPath,
+    resyncSessionModel,
     sendSessionLiveControl,
     setSessionControlLock,
+    syncLocalPreviewToYjs,
 } from '../session/sessionBridge';
 import type { MixerStore } from './mixerStore';
 
@@ -50,6 +56,7 @@ interface ControlDrag {
     frame: number | null;
     gesture: EditGesture | null;
     pending: (() => void) | null;
+    previewTarget: string | null;
 }
 
 /** The literal a control's gesture moves. */
@@ -82,7 +89,9 @@ export class MixerSourceEdits {
         {
             bufferPath: string;
             controlId: string;
+            hadPreview: boolean;
             lastSentAt: number;
+            main: boolean | undefined;
             pendingAction: MixerControlAction | null;
             timer: ReturnType<typeof setTimeout> | null;
             trackKey: string;
@@ -155,13 +164,15 @@ export class MixerSourceEdits {
         liveAudioChanged = true,
     ): boolean {
         const bufferPath = this.sessionBufferPath();
+        const main = this.store.output(key)?.main;
         if (bufferPath) {
             if (semanticAction) {
                 void commitSessionControl({
                     action: semanticAction,
                     bufferPath,
+                    codeOnly: !liveAudioChanged || undefined,
                     kind: 'mixer',
-                    main: this.store.output(key)?.main,
+                    main,
                     trackKey: key,
                 }).then((res) => {
                     if (res.applied && res.dropsTrack) {
@@ -176,8 +187,20 @@ export class MixerSourceEdits {
                         action: semanticAction,
                         bufferPath,
                         kind: 'mixer',
+                        main,
                         trackKey: key,
                     });
+                    syncCommittedControlIntent(
+                        this.targetBufferId(key),
+                        {
+                            action: semanticAction,
+                            bufferPath,
+                            kind: 'mixer',
+                            main,
+                            trackKey: key,
+                        },
+                        this.codeStyle ?? undefined,
+                    );
                 }
                 return true;
             }
@@ -190,6 +213,20 @@ export class MixerSourceEdits {
         const gesture = new EditGesture(model, this.editor);
         const written = this.write(gesture, key, makeEdit);
         gesture.end();
+        if (written && liveAudioChanged && semanticAction) {
+            const bufferId = this.targetBufferId(key);
+            syncCommittedControlIntent(
+                bufferId,
+                {
+                    action: semanticAction,
+                    bufferPath: bufferId ?? '',
+                    kind: 'mixer',
+                    main,
+                    trackKey: key,
+                },
+                this.codeStyle ?? undefined,
+            );
+        }
         return written;
     }
 
@@ -212,7 +249,9 @@ export class MixerSourceEdits {
                 this.sessionDrags.set(id, {
                     bufferPath,
                     controlId,
+                    hadPreview: false,
                     lastSentAt: 0,
+                    main: this.store.output(key)?.main,
                     pendingAction: null,
                     timer: null,
                     trackKey: key,
@@ -243,53 +282,80 @@ export class MixerSourceEdits {
         liveAudioChanged = true,
     ): void {
         const bufferPath = this.sessionBufferPath();
+        const main = this.store.output(key)?.main;
         if (bufferPath) {
+            const previewed = this.previewEditOnModel(
+                key,
+                edit.makeEdit,
+                bufferPath,
+            );
             if (liveAudioChanged) {
                 markLocalControlsDiverged();
+                if (edit.semanticAction) {
+                    syncCommittedControlIntent(
+                        this.targetBufferId(key),
+                        {
+                            action: edit.semanticAction,
+                            bufferPath,
+                            kind: 'mixer',
+                            main,
+                            trackKey: key,
+                        },
+                        this.codeStyle ?? undefined,
+                    );
+                }
             }
-            if (liveAudioChanged && edit.semanticAction) {
+            if (edit.semanticAction) {
                 this.setControlLock(key, control, true);
                 const state = this.sessionDrags.get(dragKey(key, control));
                 if (state) {
-                    const action = edit.semanticAction;
-                    const now = Date.now();
-                    const elapsed = now - state.lastSentAt;
-                    if (
-                        elapsed >= LIVE_MIXER_THROTTLE_MS &&
-                        state.timer === null
-                    ) {
-                        state.lastSentAt = now;
-                        state.pendingAction = null;
-                        sendSessionLiveControl({
-                            action,
-                            bufferPath: state.bufferPath,
-                            kind: 'mixer',
-                            live: true,
-                            trackKey: state.trackKey,
-                        });
-                    } else {
-                        state.pendingAction = action;
-                        if (state.timer === null) {
-                            const wait = Math.max(
-                                1,
-                                LIVE_MIXER_THROTTLE_MS - elapsed,
-                            );
-                            state.timer = setTimeout(() => {
-                                state.timer = null;
-                                const pending = state.pendingAction;
-                                state.pendingAction = null;
-                                if (!pending || !isInMultiplayerSession()) {
-                                    return;
-                                }
-                                state.lastSentAt = Date.now();
-                                sendSessionLiveControl({
-                                    action: pending,
-                                    bufferPath: state.bufferPath,
-                                    kind: 'mixer',
-                                    live: true,
-                                    trackKey: state.trackKey,
-                                });
-                            }, wait);
+                    if (previewed) {
+                        state.hadPreview = true;
+                    }
+                    state.main = main;
+                    if (liveAudioChanged) {
+                        const action = edit.semanticAction;
+                        const now = Date.now();
+                        const elapsed = now - state.lastSentAt;
+                        if (
+                            elapsed >= LIVE_MIXER_THROTTLE_MS &&
+                            state.timer === null
+                        ) {
+                            state.lastSentAt = now;
+                            state.pendingAction = null;
+                            sendSessionLiveControl({
+                                action,
+                                bufferPath: state.bufferPath,
+                                kind: 'mixer',
+                                live: true,
+                                main: state.main,
+                                trackKey: state.trackKey,
+                            });
+                        } else {
+                            state.pendingAction = action;
+                            if (state.timer === null) {
+                                const wait = Math.max(
+                                    1,
+                                    LIVE_MIXER_THROTTLE_MS - elapsed,
+                                );
+                                state.timer = setTimeout(() => {
+                                    state.timer = null;
+                                    const pending = state.pendingAction;
+                                    state.pendingAction = null;
+                                    if (!pending || !isInMultiplayerSession()) {
+                                        return;
+                                    }
+                                    state.lastSentAt = Date.now();
+                                    sendSessionLiveControl({
+                                        action: pending,
+                                        bufferPath: state.bufferPath,
+                                        kind: 'mixer',
+                                        live: true,
+                                        main: state.main,
+                                        trackKey: state.trackKey,
+                                    });
+                                }, wait);
+                            }
                         }
                     }
                 }
@@ -300,7 +366,28 @@ export class MixerSourceEdits {
         cancelFrame(drag, 'frame');
         const write = () => {
             drag.pending = null;
-            this.writeControl(drag, key, edit);
+            const bufferId = this.targetBufferId(key);
+            if (
+                bufferId &&
+                this.previewEditOnModel(key, edit.makeEdit, bufferId)
+            ) {
+                drag.previewTarget = bufferId;
+            } else {
+                this.writeControl(drag, key, edit);
+            }
+            if (liveAudioChanged && edit.semanticAction) {
+                syncCommittedControlIntent(
+                    bufferId,
+                    {
+                        action: edit.semanticAction,
+                        bufferPath: bufferId ?? '',
+                        kind: 'mixer',
+                        main,
+                        trackKey: key,
+                    },
+                    this.codeStyle ?? undefined,
+                );
+            }
         };
         drag.pending = write;
         scheduleFrame(drag, 'frame', write);
@@ -312,10 +399,14 @@ export class MixerSourceEdits {
             for (const drag of this.drags.values()) {
                 cancelFrame(drag, 'frame');
                 drag.pending = null;
+                drag.previewTarget = null;
             }
             for (const [id, state] of [...this.sessionDrags]) {
                 if (state.timer !== null) {
                     clearTimeout(state.timer);
+                }
+                if (state.hadPreview) {
+                    syncLocalPreviewToYjs(state.bufferPath);
                 }
                 this.sessionDrags.delete(id);
                 setSessionControlLock(state.bufferPath, state.controlId, false);
@@ -326,6 +417,10 @@ export class MixerSourceEdits {
             if (drag.pending) {
                 cancelFrame(drag, 'frame');
                 drag.pending();
+            }
+            if (drag.previewTarget) {
+                syncLocalPreviewToYjs(drag.previewTarget);
+                drag.previewTarget = null;
             }
         }
     }
@@ -343,31 +438,60 @@ export class MixerSourceEdits {
         liveAudioChanged = true,
     ): void {
         const bufferPath = this.sessionBufferPath();
+        const main = this.store.output(key)?.main;
         if (bufferPath) {
+            const id = dragKey(key, control);
+            const state = this.sessionDrags.get(id);
+            if (state?.timer !== null && state?.timer !== undefined) {
+                clearTimeout(state.timer);
+                state.timer = null;
+                state.pendingAction = null;
+            }
+            const previewed =
+                this.previewEditOnModel(key, edit.makeEdit, bufferPath) ||
+                Boolean(state?.hadPreview);
             if (edit.semanticAction) {
-                void commitSessionControl({
-                    action: edit.semanticAction,
-                    bufferPath,
-                    kind: 'mixer',
-                    main: this.store.output(key)?.main,
-                    trackKey: key,
-                }).then((res) => {
-                    if (res.applied && res.dropsTrack) {
-                        this.store.updateOutput(key, (o) => ({
-                            ...o,
-                            fromTrack: false,
-                        }));
-                    }
-                });
                 if (liveAudioChanged) {
                     sendSessionLiveControl({
                         action: edit.semanticAction,
                         bufferPath,
                         kind: 'mixer',
                         live: false,
+                        main,
                         trackKey: key,
                     });
+                    syncCommittedControlIntent(
+                        this.targetBufferId(key),
+                        {
+                            action: edit.semanticAction,
+                            bufferPath,
+                            kind: 'mixer',
+                            main,
+                            trackKey: key,
+                        },
+                        this.codeStyle ?? undefined,
+                    );
                     clearLocalControlsDiverged();
+                }
+                const synced = previewed && syncLocalPreviewToYjs(bufferPath);
+                if (!synced) {
+                    void commitSessionControl({
+                        action: edit.semanticAction,
+                        bufferPath,
+                        codeOnly: !liveAudioChanged || undefined,
+                        kind: 'mixer',
+                        main,
+                        trackKey: key,
+                    }).then((res) => {
+                        if (res.applied && res.dropsTrack) {
+                            this.store.updateOutput(key, (o) => ({
+                                ...o,
+                                fromTrack: false,
+                            }));
+                        } else if (!res.applied && previewed) {
+                            resyncSessionModel(bufferPath);
+                        }
+                    });
                 }
             }
             this.setControlLock(key, control, false);
@@ -377,8 +501,31 @@ export class MixerSourceEdits {
         this.drags.delete(dragKey(key, control));
         cancelFrame(drag, 'frame');
         drag.pending = null;
-        this.writeControl(drag, key, edit);
-        drag.gesture?.end();
+        const bufferId = this.targetBufferId(key);
+        const previewed =
+            (bufferId !== null &&
+                this.previewEditOnModel(key, edit.makeEdit, bufferId)) ||
+            drag.previewTarget !== null;
+        if (previewed && (drag.previewTarget ?? bufferId)) {
+            syncLocalPreviewToYjs((drag.previewTarget ?? bufferId)!);
+            drag.previewTarget = null;
+        } else {
+            this.writeControl(drag, key, edit);
+            drag.gesture?.end();
+        }
+        if (liveAudioChanged && edit.semanticAction) {
+            syncCommittedControlIntent(
+                bufferId,
+                {
+                    action: edit.semanticAction,
+                    bufferPath: bufferId ?? '',
+                    kind: 'mixer',
+                    main,
+                    trackKey: key,
+                },
+                this.codeStyle ?? undefined,
+            );
+        }
     }
 
     private sessionBufferPath(): string | null {
@@ -399,10 +546,54 @@ export class MixerSourceEdits {
         const id = dragKey(key, control);
         let drag = this.drags.get(id);
         if (!drag) {
-            drag = { frame: null, gesture: null, pending: null };
+            drag = {
+                frame: null,
+                gesture: null,
+                pending: null,
+                previewTarget: null,
+            };
             this.drags.set(id, drag);
         }
         return drag;
+    }
+
+    private targetBufferId(key: string): string | null {
+        if (this.tracksBufferPath) {
+            return this.tracksBufferPath;
+        }
+        const model = this.modelFor(key);
+        return model ? modelUriToBufferId(model.uri) : null;
+    }
+
+    private previewEditOnModel(
+        key: string,
+        makeEdit: MakeTrackEdit,
+        target: string,
+    ): boolean {
+        const anchor = this.labelOffset(key);
+        if (anchor === null || !this.codeStyle) {
+            return false;
+        }
+        const source = getSessionModelText(target);
+        if (source === null) {
+            return false;
+        }
+        const model = this.modelFor(key);
+        const edit = makeEdit(
+            source,
+            anchor,
+            key,
+            this.codeStyle,
+            dialectForPath(model?.uri.toString() ?? target),
+        );
+        if (!edit) {
+            return false;
+        }
+        const ok = applySessionCodePreview(target, [edit]);
+        if (ok && edit.dropsTrack) {
+            this.store.updateOutput(key, (o) => ({ ...o, fromTrack: false }));
+        }
+        return ok;
     }
 
     /** The model that holds the code of the track named `key`, or null when

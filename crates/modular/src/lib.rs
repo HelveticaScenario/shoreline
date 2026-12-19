@@ -1435,7 +1435,9 @@ impl Synthesizer {
     ) -> AsyncTask<PreparePatchTask> {
         let expected_gen = self.staged_prepare_gen.fetch_add(1, Ordering::AcqRel) + 1;
         *self.staged_patch.lock() = None;
-        self.state.drain_garbage();
+        // `build_prepared_patch` drains deferred audio-thread garbage on the
+        // worker thread so dropping large previous patch resources never stalls
+        // the Electron main thread.
 
         let tempo_set = Self::strip_tempo_set(&mut patch);
         self.state.apply_param_edits(&mut patch, stamp as u64);

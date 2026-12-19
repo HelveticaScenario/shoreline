@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { SLOT_ID_RE } from '../../shared/sessionPaths';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
+import type { SlotStatusEntry } from '../../shared/dsl/slotTypes';
 import type {
     AssetManifestEntry,
     PlaybackRunScope,
@@ -119,15 +120,46 @@ const PlaybackRunScopeSchema: z.ZodType<PlaybackRunScope> =
         }),
     ]);
 
+const SlotStatusEntrySchema: z.ZodType<SlotStatusEntry> = z.object({
+    blockers: z.array(z.string().max(512)).max(128).optional(),
+    id: z.string().min(1).max(512),
+    kind: z.enum([
+        'const',
+        'statement',
+        'track',
+        'group',
+        'bus',
+        'globalSetting',
+        'globalCall',
+        'type',
+        'broken',
+    ]),
+    message: z.string().max(2048).optional(),
+    name: z.string().max(256).nullable(),
+    reason: z
+        .enum([
+            'syntax_error',
+            'validation_error',
+            'upstream_error',
+            'runtime_error',
+            'blocked_by_dependent',
+            'unclaimed',
+        ])
+        .optional(),
+    status: z.enum(['synced', 'stale_running', 'hole']),
+});
+
 const SessionPlaybackCommandSchema: z.ZodType<SessionPlaybackCommand> =
     z.discriminatedUnion('kind', [
         z.object({
             atBar: z.number().finite().optional(),
             bufferPath: z.string(),
             clock: SessionClockStateSchema,
+            holeSlots: z.array(z.string()).optional(),
             kind: z.literal('run'),
             senderId: z.string(),
             seq: z.number().int().nonnegative(),
+            slotStatuses: z.array(SlotStatusEntrySchema).max(512).optional(),
             source: z.string(),
             staleSlots: z.array(z.string()).optional(),
             targetSlotIds: z.array(z.string()).optional(),

@@ -369,6 +369,19 @@ export class GuestAssetCache {
         });
     }
 
+    /** Return manifest assets referenced by string/template literals in `source`. */
+    findReferencedEntries(
+        source: string,
+        filePath?: string,
+    ): AssetManifestEntry[] {
+        return findReferencedManifestEntries(
+            source,
+            this.manifestByPath,
+            this.manifestByLowerPath,
+            filePath,
+        );
+    }
+
     /**
      * Find every manifest asset referenced by a string/template literal in
      * `source` and materialize it into `sessionWorkspaceDir` before execution.
@@ -378,12 +391,7 @@ export class GuestAssetCache {
         streamBlob: StreamBlobToWriter,
         filePath?: string,
     ): Promise<void> {
-        const needed = findReferencedManifestEntries(
-            source,
-            this.manifestByPath,
-            this.manifestByLowerPath,
-            filePath,
-        );
+        const needed = this.findReferencedEntries(source, filePath);
         if (needed.length === 0) {
             return;
         }

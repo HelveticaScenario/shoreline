@@ -1,5 +1,9 @@
 import type { PatchGraph } from '@modular/core';
-import { buildPatchDocumentTree, parseShoreline } from '@shoreline/lang';
+import {
+    buildPatchDocumentTree,
+    parseShoreline,
+    type CodeStyle,
+} from '@shoreline/lang';
 import {
     buildDisplayPatchSnapshot,
     type DisplayPatchSnapshot,
@@ -9,6 +13,14 @@ import type {
     SlotBlockReason,
     SlotStatusEntry,
 } from '../../shared/dsl/slotTypes';
+import {
+    applyLiveControlEventToSlotSources,
+    applyLiveControlIntentToSlotSources,
+} from '../../shared/liveControlSlotSync';
+import type {
+    SemanticControlIntent,
+    SessionControlApplyEvent,
+} from '../../shared/sessionTypes';
 
 export interface RecordedSlotRuntimeStatus {
     change: 'stale' | 'hole';
@@ -111,11 +123,22 @@ export function recordSlotRun(params: SlotRunPayload): void {
         committedTree.slots.map((s) => [s.id, s.sourceText]),
     );
 
+    const holeOrStaleIds = new Set<string>();
+    for (const slot of snapshot.slots) {
+        if (slot.change === 'hole' || slot.change === 'stale') {
+            holeOrStaleIds.add(slot.id);
+        }
+    }
+
     // Seed with every slot actually running in `committedTree` (including slots
     // deleted in the live editor that remain running during a scoped apply) so
-    // restoring them via Undo immediately recognizes them as clean.
+    // restoring them via Undo immediately recognizes them as clean. Exclude
+    // `hole` and `stale` slots so unapplied broken slots are never mistaken for
+    // committed audio when `committedSource === source`.
     for (const [slotId, text] of committedSlotTextById) {
-        nextCommitted.set(slotId, text);
+        if (!holeOrStaleIds.has(slotId)) {
+            nextCommitted.set(slotId, text);
+        }
     }
 
     for (const slot of snapshot.slots) {
@@ -169,6 +192,75 @@ export function renameSlotRunBuffer(oldId: string, newId: string): void {
     currentState = {
         ...currentState,
         bufferId: newId,
+    };
+    notify();
+}
+
+/**
+ * Mirror a live-applied UI control edit into `committedSources` for the
+ * running buffer so already-live edits (mute, solo, `$slider`, `$toggleBtn`,
+ * mixer gain/pan/send, EQ, keyframes) never highlight as unapplied dirty diffs.
+ */
+export function syncCommittedControlIntent(
+    bufferId: string | null | undefined,
+    intent: SemanticControlIntent,
+    style?: CodeStyle,
+): void {
+    if (
+        !bufferId ||
+        currentState.bufferId !== bufferId ||
+        currentState.committedSources.size === 0
+    ) {
+        return;
+    }
+    const updated = applyLiveControlIntentToSlotSources(
+        currentState.committedSources,
+        intent,
+        { style },
+    );
+    if (!updated) {
+        return;
+    }
+    const nextCommitted = new Map(currentState.committedSources);
+    nextCommitted.set(updated.slotId, updated.nextSourceText);
+    currentState = {
+        ...currentState,
+        committedSources: nextCommitted,
+        runSeq: currentState.runSeq + 1,
+    };
+    notify();
+}
+
+/**
+ * Mirror a remote live-applied `SessionControlApplyEvent` into the running
+ * buffer's `committedSources` so peers never highlight live controls as dirty.
+ */
+export function syncCommittedControlEvent(
+    bufferId: string | null | undefined,
+    event: SessionControlApplyEvent,
+    style?: CodeStyle,
+): void {
+    if (
+        !bufferId ||
+        currentState.bufferId !== bufferId ||
+        currentState.committedSources.size === 0
+    ) {
+        return;
+    }
+    const updated = applyLiveControlEventToSlotSources(
+        currentState.committedSources,
+        event,
+        style,
+    );
+    if (!updated) {
+        return;
+    }
+    const nextCommitted = new Map(currentState.committedSources);
+    nextCommitted.set(updated.slotId, updated.nextSourceText);
+    currentState = {
+        ...currentState,
+        committedSources: nextCommitted,
+        runSeq: currentState.runSeq + 1,
     };
     notify();
 }

@@ -187,6 +187,23 @@ export function toSessionBufferPath(
     return toSessionRelativePath(state.snapshot.workspaceRoot, filePath);
 }
 
+export function modelUriToBufferId(
+    uri: { fsPath?: string; path?: string } | null | undefined,
+): string | null {
+    const raw = uri?.fsPath ?? uri?.path;
+    if (!raw) {
+        return null;
+    }
+    const unformatted = unformatPath(raw);
+    if (
+        unformatted.startsWith('/untitled-') ||
+        unformatted.startsWith('/untitled:')
+    ) {
+        return unformatted.slice(1);
+    }
+    return unformatted;
+}
+
 export function modelUriToSessionBufferPath(
     uri: { fsPath?: string; path?: string } | null | undefined,
 ): string | null {
@@ -264,12 +281,59 @@ export function setSessionSyncPreviewHandler(
 }
 
 /**
- * Synchronously commit a local Monaco preview diff (from an active slider drag)
- * into the buffer's `Y.Doc` under `LOCAL_ORIGIN`, eliminating any async desync
- * window between Monaco and Yjs on pointer release.
+ * Synchronously commit a local Monaco preview diff (from an active continuous
+ * control drag) into the buffer's `Y.Doc` under `LOCAL_ORIGIN`, eliminating
+ * any async desync window between Monaco and Yjs on pointer release and
+ * creating one single atomic undo step on mouse-up.
  */
 export function syncLocalPreviewToYjs(bufferPath: string): boolean {
     return syncPreviewHandler ? syncPreviewHandler(bufferPath) : false;
+}
+
+export interface SessionCodePreviewEdit {
+    start: number;
+    end: number;
+    text: string;
+}
+
+type SessionCodePreviewHandler = (
+    pathOrBufferId: string,
+    edits: readonly SessionCodePreviewEdit[],
+) => boolean;
+let codePreviewHandler: SessionCodePreviewHandler | null = null;
+
+export function setSessionCodePreviewHandler(
+    handler: SessionCodePreviewHandler | null,
+): void {
+    codePreviewHandler = handler;
+}
+
+/**
+ * Apply live preview edits directly to a buffer's Monaco model without
+ * mutating `Y.Doc` or `Y.UndoManager` (used during continuous control drags on
+ * both the dragging peer and remote peers).
+ */
+export function applySessionCodePreview(
+    pathOrBufferId: string,
+    edits: readonly SessionCodePreviewEdit[],
+): boolean {
+    return codePreviewHandler
+        ? codePreviewHandler(pathOrBufferId, edits)
+        : false;
+}
+
+type SessionModelTextGetter = (pathOrBufferId: string) => string | null;
+let modelTextGetter: SessionModelTextGetter | null = null;
+
+export function setSessionModelTextGetter(
+    getter: SessionModelTextGetter | null,
+): void {
+    modelTextGetter = getter;
+}
+
+/** Read a buffer's current Monaco model text (including any active live preview). */
+export function getSessionModelText(pathOrBufferId: string): string | null {
+    return modelTextGetter ? modelTextGetter(pathOrBufferId) : null;
 }
 
 type ActiveSliderFlushHandler = () => void;
@@ -324,6 +388,25 @@ export function encodeSessionRelPos(
     offset: number,
 ): number[] | undefined {
     return relPosEncoder ? relPosEncoder(bufferPath, offset) : undefined;
+}
+
+type RelPosResolver = (
+    bufferPath: string,
+    bytes: readonly number[] | undefined,
+) => number | null;
+let relPosResolver: RelPosResolver | null = null;
+
+export function setSessionRelPosResolver(
+    resolver: RelPosResolver | null,
+): void {
+    relPosResolver = resolver;
+}
+
+export function resolveSessionRelPos(
+    bufferPath: string,
+    bytes: readonly number[] | undefined,
+): number | null {
+    return relPosResolver ? relPosResolver(bufferPath, bytes) : null;
 }
 
 // ---------------------------------------------------------------------------

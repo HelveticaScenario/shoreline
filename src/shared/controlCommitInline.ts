@@ -13,7 +13,7 @@ import {
     type PatchDialect,
     type SourceEdit,
 } from '@shoreline/lang';
-import type { SemanticControlIntent } from '../../shared/sessionTypes';
+import type { SemanticControlIntent } from './sessionTypes';
 import {
     EQ_FIELDS,
     failCommit,

@@ -11,6 +11,7 @@ import {
     controlLockIdForApplyEvent,
     controlLockIdForCommitIntent,
 } from '../../shared/controlLockIds';
+import { controlApplyEventToIntent } from '../../shared/liveControlSlotSync';
 import { isSessionUntitledPath, normalizeLf } from '../../shared/sessionPaths';
 import type {
     AssetManifestEntry,
@@ -262,6 +263,13 @@ export class HostSession implements HostRpcTarget {
             getCodeStyle: () => this.bridge.getCodeStyle(),
             isDisposed: () => this.disposed,
             loadFile: (norm) => this.files.loadFile(norm),
+            onBeforeApplyLiveControl: (intent, style, fromTrackOverride) => {
+                this.playback.applyLiveControlToCommitted(
+                    intent.bufferPath,
+                    intent,
+                    { fromTrackOverride, style },
+                );
+            },
         });
         this.peerRegistry = new HostPeerRegistry(
             options.displayName,
@@ -1138,6 +1146,11 @@ export class HostSession implements HostRpcTarget {
     }
 
     onControlApply(event: SessionControlApplyEvent, senderId: string): void {
+        const isLive =
+            (event.kind === 'slider' ||
+                event.kind === 'mixer' ||
+                event.kind === 'inlinePanel') &&
+            event.live === true;
         const lockId = controlLockIdForApplyEvent(event);
         if (lockId) {
             if (
@@ -1149,20 +1162,40 @@ export class HostSession implements HostRpcTarget {
             ) {
                 return;
             }
-            const isLive =
-                (event.kind === 'slider' || event.kind === 'mixer') &&
-                event.live === true;
             if (isLive) {
                 this.controlLocks.refresh(event.bufferPath, lockId, senderId);
+            }
+        }
+        if (!isLive && this.playback.isPlayingBuffer(event.bufferPath)) {
+            const intent = controlApplyEventToIntent(event);
+            if (
+                intent &&
+                this.playback.applyLiveControlToCommitted(
+                    event.bufferPath,
+                    intent,
+                    { style: this.bridge.getCodeStyle() },
+                )
+            ) {
+                const pruned = this.facetTracker.onPlaybackCommitted(
+                    event.bufferPath,
+                    this.docs.getContent(event.bufferPath),
+                    this.playback.getCommittedSlotSources(event.bufferPath),
+                    this.claims,
+                    (rel) =>
+                        this.docs.resolveRelativePosition(
+                            event.bufferPath,
+                            rel,
+                        ),
+                );
+                if (pruned) {
+                    this.broadcastClaims();
+                }
             }
         }
         const isHostSender = senderId === this.peerRegistry.selfId;
         if (!isHostSender) {
             this.bridge.onControlApply?.(event);
         }
-        const isLive =
-            (event.kind === 'slider' || event.kind === 'mixer') &&
-            event.live === true;
         const excludePeerId = isHostSender ? undefined : senderId;
         if (isLive) {
             this.peerRegistry.broadcastControlBestEffort(
