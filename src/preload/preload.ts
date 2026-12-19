@@ -49,6 +49,8 @@ import type {
     SessionSnapshot,
     SessionYjsUpdateEvent,
 } from '../shared/sessionTypes';
+import type { RunPlay } from '../shared/auditionTypes';
+import { auditionApi, type AuditionAPI } from './auditionApi';
 import { historyApi, type HistoryAPI } from './historyApi';
 import { sessionEditingApi, type SessionEditingAPI } from './sessionEditingApi';
 
@@ -352,6 +354,8 @@ export interface ElectronAPI {
 
     history: HistoryAPI;
 
+    audition: AuditionAPI;
+
     session: SessionEditingAPI & {
         host: (options: HostSessionOptions) => Promise<SessionSnapshot>;
         join: (options: JoinSessionOptions) => Promise<SessionSnapshot>;
@@ -384,6 +388,7 @@ export interface ElectronAPI {
                 numerator: number;
                 denominator: number;
             },
+            play?: RunPlay,
         ) => Promise<SessionPlaybackRunResult>;
         playbackStop: () => Promise<SessionPlaybackCommand>;
         onState: (callback: (snapshot: SessionSnapshot) => void) => () => void;
@@ -698,6 +703,8 @@ const electronAPI: ElectronAPI = {
         menuEventHandler<[string]>(IPC_CHANNELS.HISTORY_ON_CHANGE),
     ),
 
+    audition: auditionApi(invokeIPC),
+
     session: {
         ...sessionEditingApi(invokeIPC),
         host: (options) => invokeIPC('SESSION_HOST', options),
@@ -720,8 +727,14 @@ const electronAPI: ElectronAPI = {
         commitControl: (intent) => invokeIPC('SESSION_COMMIT_CONTROL', intent),
         sendLiveControl: (event) =>
             invokeIPC('SESSION_SEND_LIVE_CONTROL', event),
-        playbackRun: (bufferPath, trigger, tempoMeta) =>
-            invokeIPC('SESSION_PLAYBACK_RUN', bufferPath, trigger, tempoMeta),
+        playbackRun: (bufferPath, trigger, tempoMeta, play) =>
+            invokeIPC(
+                'SESSION_PLAYBACK_RUN',
+                bufferPath,
+                trigger,
+                tempoMeta,
+                play,
+            ),
         playbackStop: () => invokeIPC('SESSION_PLAYBACK_STOP'),
         onState: menuEventHandler<[SessionSnapshot]>(
             IPC_CHANNELS.SESSION_ON_STATE,

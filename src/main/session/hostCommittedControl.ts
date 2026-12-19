@@ -1,4 +1,8 @@
-import type { CodeStyle } from '@shoreline/lang';
+import {
+    buildPatchDocumentTree,
+    parseShoreline,
+    type CodeStyle,
+} from '@shoreline/lang';
 import { computeSemanticControlCommit } from '../../shared/controlCommit';
 import {
     applyLiveControlIntentToSlotSources,
@@ -39,6 +43,27 @@ function replaceUniqueSlice(
         return null;
     }
     return source.slice(0, at) + to + source.slice(at + from.length);
+}
+
+/**
+ * `source` with its only slot whose text is `from` replaced, or null when no
+ * slot or several have it. Text outside slots, such as a commented-out copy,
+ * never makes it ambiguous.
+ */
+function replaceUniqueSlot(
+    source: string,
+    from: string,
+    to: string,
+): string | null {
+    const { slots } = buildPatchDocumentTree(
+        parseShoreline(source, { cache: false, recover: true }),
+    );
+    const matches = slots.filter((slot) => slot.sourceText === from);
+    if (matches.length !== 1) {
+        return null;
+    }
+    const { end, start } = matches[0].span;
+    return source.slice(0, start) + to + source.slice(end);
 }
 
 /**
@@ -101,7 +126,9 @@ export function patchRunSource(
     intent: SemanticControlIntent,
     options: LiveControlCommitOptions,
 ): string | null {
-    return committed.previousText !== null
-        ? replaceUniqueSlice(source, committed.previousText, committed.nextText)
+    const { nextText, previousText } = committed;
+    return previousText !== null
+        ? (replaceUniqueSlice(source, previousText, nextText) ??
+              replaceUniqueSlot(source, previousText, nextText))
         : settingCommitSource(source, intent, options);
 }

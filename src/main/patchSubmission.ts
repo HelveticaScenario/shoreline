@@ -19,6 +19,7 @@ export function createPatchSubmission(host: SlotRunHost) {
         ledger,
         lspSupervisor,
         maxBaselineRetries,
+        returns,
         sessionCommits,
         synth,
     } = host;
@@ -28,27 +29,25 @@ export function createPatchSubmission(host: SlotRunHost) {
      * planned by `plan`, as update `updateId`.
      */
     function recordCommit(
-        {
-            editorSource,
-            filePath,
-            sessionSeq,
-            source,
-            sourceId,
-        }: DslExecuteRequest,
+        request: DslExecuteRequest,
         plan: SlotMergePlan,
         patch: PatchGraph,
         updateId: number,
         commit: PatchCommit,
     ): void {
+        const { audition, editorSource, filePath, source, sourceId } = request;
         history.noteSubmitted(updateId, {
             bufferText: editorSource ?? source,
             filePath,
-            senderId: sessionCommits.senderOf(sessionSeq),
+            senderId: sessionCommits.senderOf(request.sessionSeq),
             sourceId: sourceId ?? null,
+            ...(audition
+                ? { plays: { id: audition.nodeId, src: source } }
+                : {}),
         });
-        ledger.record(
-            runOfPlan(plan, source, sourceId, patch, updateId, commit),
-        );
+        const run = runOfPlan(plan, source, sourceId, patch, updateId, commit);
+        returns.noteSubmitted(updateId, request, run);
+        ledger.record(run);
     }
 
     /**

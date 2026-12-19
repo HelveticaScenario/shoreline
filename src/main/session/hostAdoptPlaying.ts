@@ -25,15 +25,18 @@ export interface AdoptedRun {
     clock: SessionClockState;
     command: Omit<Extract<SessionPlaybackCommand, { kind: 'run' }>, 'seq'>;
     registry: SlotRegistry;
+    /** What `registry`'s slots played as. */
+    baselineSource: string;
 }
 
 /**
  * The run a session hosted while the engine plays starts from: the engine's
  * patch, from the buffer the renderer says plays it, on a clock that counts
  * the engine's own bars at its tempo, so the host's transport carries on
- * where it stands. Null when the engine is stopped, its patch came from
- * another buffer than the renderer's playing one, or that buffer lies
- * outside the session.
+ * where it stands. An audition's run keeps the buffer's return point as the
+ * baseline. Null when the engine is stopped, its patch came from another
+ * buffer than the renderer's playing one, or that buffer lies outside the
+ * session.
  */
 export function adoptedRun(
     playing: HostSessionOptions['initialPlaying'],
@@ -61,12 +64,14 @@ export function adoptedRun(
         tempo: patch.tempo,
     };
     const registry = new SlotRegistry();
-    registry.commit(patch.snapshots);
+    registry.commit(patch.baseline?.snapshots ?? patch.snapshots);
     return {
+        baselineSource: patch.baseline?.source ?? patch.source,
         bufferPath,
         clock,
         command: {
             atBar: patch.bar,
+            ...(patch.audition ? { audition: patch.audition } : {}),
             bufferPath,
             clock: { ...clock },
             kind: 'run',

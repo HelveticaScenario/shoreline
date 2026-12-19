@@ -5,6 +5,8 @@
  * Shared between main and renderer processes.
  */
 
+import { AUDITION_CHANNELS, type AuditionIPCHandlers } from './auditionIpc';
+import type { AuditionMark, RunPlay } from './auditionTypes';
 import { HISTORY_CHANNELS, type HistoryIPCHandlers } from './historyIpc';
 import {
     SESSION_EDITING_CHANNELS,
@@ -246,6 +248,8 @@ export interface DslExecuteRequest extends SlotRunRequest {
     version?: number;
     /** The `seq` of the session playback command this run applies. */
     sessionSeq?: number;
+    /** Set when the run auditions a history node, whose text `source` is. */
+    audition?: AuditionMark;
 }
 
 /** Scope entry produced by the DSL with editor metadata attached. */
@@ -569,6 +573,7 @@ export const IPC_CHANNELS = {
     SESSION_PLAYBACK_STOP: 'modular:session:playback-stop',
     ...SESSION_EDITING_CHANNELS,
     ...HISTORY_CHANNELS,
+    ...AUDITION_CHANNELS,
     SESSION_ON_STATE: 'modular:session:on-state',
     SESSION_ON_YJS_UPDATE: 'modular:session:on-yjs-update',
     SESSION_ON_CURSOR: 'modular:session:on-cursor',
@@ -601,7 +606,7 @@ export const MENU_CHANNELS = {
  * Type-safe request/response pairs for each IPC channel
  */
 export interface IPCHandlers
-    extends SessionEditingIPCHandlers, HistoryIPCHandlers {
+    extends SessionEditingIPCHandlers, HistoryIPCHandlers, AuditionIPCHandlers {
     // Schema operations
     [IPC_CHANNELS.GET_SCHEMAS]: () => typeof schemas;
 
@@ -871,6 +876,7 @@ export interface IPCHandlers
         bufferPath: string,
         trigger: QueuedTrigger,
         tempoMeta?: { tempo: number; numerator: number; denominator: number },
+        play?: RunPlay,
     ) => Promise<SessionPlaybackRunResult>;
     [IPC_CHANNELS.SESSION_PLAYBACK_STOP]: () => Promise<SessionPlaybackCommand>;
     // Multiplayer session (push from main to renderer)

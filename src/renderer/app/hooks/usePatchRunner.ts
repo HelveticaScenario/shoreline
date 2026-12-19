@@ -4,7 +4,6 @@ import type {
     DSLExecuteResult,
     TransportSnapshot,
 } from '../../../shared/ipcTypes';
-import type { SlotStatusEntry } from '../../../shared/dsl/slotTypes';
 import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
 import {
     clearLocalControlsDiverged,
@@ -17,6 +16,8 @@ import {
     flushPendingAutoClaims,
 } from '../../session/sessionControlDrag';
 import { setInterpolationResolutions } from '../../components/monaco/moduleStateTracking';
+import { auditionStore, IDLE_AUDITION } from '../../audition/auditionState';
+import { auditionFailure } from '../../audition/auditionUi';
 import electronAPI from '../../electronAPI';
 import { getActiveEditor } from '../../keybindings/dispatch';
 import type { EqPanelController } from '../../eq/eqPanelController';
@@ -25,29 +26,24 @@ import type { MixerController } from '../../mixer/MixerController';
 import type { EditorBuffer } from '../../types/editor';
 import { getErrorMessage } from '../../utils/errorUtils';
 import { getBufferId } from '../buffers';
-import { type PatchUi, buildPatchUi, disposePatchUi } from '../patchUi';
+import { disposePatchUi } from '../patchUi';
 import { NOT_RUNNING, type RunSettlement } from '../pendingRuns';
 import {
-    type SlotRunPayload,
     clearSlotRunState,
     recordFiredSlots,
     recordSlotRun,
 } from '../slotRunState';
 import { runActivity } from '../runActivity';
 import { modelMatchesBuffer, reportClosing } from './runEditorModel';
-import { slotRunOutcome } from './slotRunOutcome';
+import {
+    type QueuedRunUi,
+    type RunPayloadParams,
+    runPayload,
+} from './runPayload';
 import { usePendingRuns } from './usePendingRuns';
 import { useRunningBuffer } from './useRunningBuffer';
 import { useShownPatchUi } from './useShownPatchUi';
 import type { PatchErrors } from './usePatchErrors';
-
-/** What a run waiting on the audio thread shows once it plays. */
-interface QueuedRunUi {
-    ui: PatchUi;
-    clickMark: number;
-    slotRun: SlotRunPayload;
-    failure: string | null;
-}
 
 /**
  * Runs patches and owns what the running one puts on screen. An immediate
@@ -104,32 +100,25 @@ export function usePatchRunner({
         mixer.edits.flush();
     };
 
-    const executeLocal = async (params: {
-        bufferId: string;
-        sourceId: string | null;
-        /** The patch file run, absolute; none for an untitled buffer. */
-        filePath?: string;
-        code: string;
-        editorSource?: string;
-        trigger?: QueuedTrigger;
-        atBar?: number;
-        fromSession?: boolean;
-        sessionSeq?: number;
-        sessionStaleSlots?: readonly string[];
-        sessionHoleSlots?: readonly string[];
-        sessionSlotStatuses?: readonly SlotStatusEntry[];
-    }) => {
+    const executeLocal = async (
+        params: RunPayloadParams & {
+            /** The patch file run, absolute; none for an untitled buffer. */
+            filePath?: string;
+            trigger?: QueuedTrigger;
+            atBar?: number;
+            fromSession?: boolean;
+            sessionSeq?: number;
+        },
+    ) => {
         const {
             atBar,
+            audition,
             bufferId,
             code,
             editorSource,
             filePath,
             fromSession,
-            sessionHoleSlots,
             sessionSeq,
-            sessionSlotStatuses,
-            sessionStaleSlots,
             sourceId,
             trigger,
         } = params;
@@ -145,7 +134,8 @@ export function usePatchRunner({
         // A mute or solo click from here on is missing from the source this
         // run compiles, though the engine applies it on top of the patch.
         const clickMark = mixer.store.trackClickMark;
-        const activeModel = getActiveEditor()?.getModel();
+        // An audition's text is no version of the editor's model.
+        const activeModel = audition ? null : getActiveEditor()?.getModel();
         const model = modelMatchesBuffer(activeModel, bufferId)
             ? activeModel
             : null;
@@ -154,19 +144,28 @@ export function usePatchRunner({
         }
         const result = await electronAPI.executeDSL({
             atBar,
+            ...(audition ? { audition } : {}),
             ...(editorSource !== undefined ? { editorSource } : {}),
             filePath,
             sessionSeq,
             source: code,
             sourceId: sourceId ?? undefined,
             trigger,
-            uri: model?.uri.toString() ?? bufferId ?? undefined,
-            version: model?.getVersionId(),
+            ...(audition
+                ? {}
+                : {
+                      uri: model?.uri.toString() ?? bufferId ?? undefined,
+                      version: model?.getVersionId(),
+                  }),
         });
         if (result.cancelled) {
             return;
         }
         lastResultRef.current = result;
+        if (!result.success && audition) {
+            errors.fail(auditionFailure(audition, result));
+            return;
+        }
         if (!result.success) {
             if (result.interpolationResolutions) {
                 setInterpolationResolutions(result.interpolationResolutions);
@@ -180,36 +179,17 @@ export function usePatchRunner({
         const runBuffer = { bufferId, sourceId };
         setIsClockRunning(true);
         setRunning(runBuffer);
-        const { failure, slotRun } = slotRunOutcome(result, {
-            bufferId,
-            code,
-            editorSource,
-            sessionHoleSlots,
-            sessionSlotStatuses,
-            sessionStaleSlots,
-        });
-
-        // Read at call time, so a run started as the editor mounts still
-        // decorates it, while never attaching decorations to a different tab.
-        const editorNow = getActiveEditor();
-        const matchingEditor = modelMatchesBuffer(
-            editorNow?.getModel(),
-            bufferId,
-        )
-            ? editorNow
-            : null;
-        const ui = buildPatchUi(
+        const queuedUi = runPayload(
             result,
-            matchingEditor,
-            eqController,
-            keyframesController,
-            bufferId,
-            sourceId,
+            params,
+            { eqController, keyframesController },
+            clickMark,
         );
-        const queuedUi = { clickMark, failure, slotRun, ui };
-        const queued =
-            result.queued ?? (trigger === 'NextBar' || trigger === 'NextBeat');
-        if (queued && result.updateId != null) {
+        const waits =
+            (result.queued ??
+                (trigger === 'NextBar' || trigger === 'NextBeat')) &&
+            result.updateId != null;
+        if (waits && result.updateId != null) {
             // The running patch's decorations stay until the update
             // applies, so its view zones keep working meanwhile.
             pending.add({
@@ -219,6 +199,7 @@ export function usePatchRunner({
                     result.route === 'slots' ? (result.sentSlots ?? []) : null,
                 updateId: result.updateId,
             });
+            auditionStore.publish(pending.runs.newestWaiting());
         } else {
             showRun(
                 queuedUi,
@@ -233,21 +214,22 @@ export function usePatchRunner({
 
     /** Show a run that plays, with `heldSlots` still waiting to fire. */
     const showRun = (
-        { clickMark, failure, slotRun, ui }: QueuedRunUi,
+        { clickMark, failure, play, slotRun, ui }: QueuedRunUi,
         heldSlots: ReadonlySet<string>,
     ) => {
-        showRunFailure(failure);
-        recordSlotRun({ ...slotRun, heldSlots });
-        show(ui, clickMark);
-    };
-
-    /** Show the error of a run once what it plays is heard, or clear the last one's. */
-    const showRunFailure = (failure: string | null) => {
+        // Its error shows once what it plays is heard, clearing the last one's.
         if (failure === null) {
             errors.clear();
         } else {
             errors.fail(failure);
         }
+        if (slotRun) {
+            recordSlotRun({ ...slotRun, heldSlots });
+        } else {
+            clearSlotRunState();
+        }
+        show(ui, clickMark);
+        auditionStore.publish(pending.runs.newestWaiting(), play);
     };
 
     const run = async (trigger?: QueuedTrigger, targetBufferId?: string) => {
@@ -275,27 +257,34 @@ export function usePatchRunner({
         const target = buffers.find(
             (b) => getBufferId(b) === effectiveBufferId,
         );
-        const matching = effectiveBufferId === activeBufferId ? null : target;
         await executeLocal({
             bufferId: effectiveBufferId,
-            code: matching ? matching.content : getCode(),
+            code: liveText(effectiveBufferId) ?? getCode(),
             filePath: target?.kind === 'file' ? target.filePath : undefined,
             sourceId:
                 effectiveBufferId === activeBufferId
                     ? (activeSourceId ?? null)
-                    : (matching?.id ?? null),
+                    : (target?.id ?? null),
             trigger,
         });
     };
 
-    const submit = (trigger?: QueuedTrigger, targetBufferId?: string) => {
+    /** The text of buffer `bufferId` as the editor has it, if it is open. */
+    const liveText = (bufferId: string): string | undefined =>
+        bufferId === activeBufferId
+            ? getCode()
+            : buffers.find((b) => getBufferId(b) === bufferId)?.content;
+
+    /** Runs `work` as run activity, showing what it throws as the run's error. */
+    const tracked = async (work: () => Promise<unknown>): Promise<void> => {
         const token = runActivity.begin();
-        return run(trigger, targetBufferId)
-            .catch((err) => {
-                errors.fail(getErrorMessage(err, 'Unknown error'));
-            })
+        await work()
+            .catch((err) => errors.fail(getErrorMessage(err, 'Unknown error')))
             .finally(() => runActivity.end(token));
     };
+
+    const submit = (trigger?: QueuedTrigger, targetBufferId?: string) =>
+        tracked(() => run(trigger, targetBufferId));
 
     /** Apply a synced Play / Update / Stop command broadcast by the session Host. */
     const applySessionPlayback = (command: SessionPlaybackCommand) => {
@@ -308,30 +297,29 @@ export function usePatchRunner({
             fromSessionBufferPath(command.bufferPath) ?? command.bufferPath;
         const matching = buffers.find((b) => getBufferId(b) === absPath);
         const sourceId = matching?.id ?? absPath;
-        const liveEditorSource =
-            absPath === activeBufferId ? getCode() : matching?.content;
-        const token = runActivity.begin();
-        void executeLocal({
-            atBar: command.atBar,
-            bufferId: absPath,
-            code: command.source,
-            filePath: absPath,
-            ...(liveEditorSource !== undefined &&
-            liveEditorSource !== command.source
-                ? { editorSource: liveEditorSource }
-                : {}),
-            fromSession: true,
-            sessionHoleSlots: command.holeSlots,
-            sessionSeq: command.seq,
-            sessionSlotStatuses: command.slotStatuses,
-            sessionStaleSlots: command.staleSlots,
-            sourceId,
-            trigger: command.trigger,
-        })
-            .catch((err) => {
-                errors.fail(getErrorMessage(err, 'Unknown error'));
-            })
-            .finally(() => runActivity.end(token));
+        const liveEditorSource = command.audition
+            ? undefined
+            : liveText(absPath);
+        void tracked(() =>
+            executeLocal({
+                atBar: command.atBar,
+                audition: command.audition,
+                bufferId: absPath,
+                code: command.source,
+                filePath: absPath,
+                ...(liveEditorSource !== undefined &&
+                liveEditorSource !== command.source
+                    ? { editorSource: liveEditorSource }
+                    : {}),
+                fromSession: true,
+                sessionHoleSlots: command.holeSlots,
+                sessionSeq: command.seq,
+                sessionSlotStatuses: command.slotStatuses,
+                sessionStaleSlots: command.staleSlots,
+                sourceId,
+                trigger: command.trigger,
+            }),
+        );
     };
 
     const applySettlement = (settlement: RunSettlement<QueuedRunUi>) => {
@@ -340,15 +328,16 @@ export function usePatchRunner({
             showRun(payload, settlement.heldSlots);
             return;
         }
+        auditionStore.publish(pending.runs.newestWaiting());
         disposePatchUi(payload.ui);
-        if (settlement.kind === 'late') {
+        if (settlement.kind === 'late' && payload.slotRun) {
             const { bufferId, committedSource, source } = payload.slotRun;
             recordFiredSlots(
                 bufferId,
                 committedSource ?? source,
                 settlement.firedSlots,
             );
-        } else if (settlement.running) {
+        } else if (settlement.kind === 'cancel' && settlement.running) {
             setRunning(settlement.running);
         }
     };
@@ -363,6 +352,7 @@ export function usePatchRunner({
         for (const dropped of pending.clear()) {
             disposePatchUi(dropped.payload.ui);
         }
+        auditionStore.set(IDLE_AUDITION);
         await electronAPI.synthesizer.stop();
         setIsClockRunning(false);
         setRunning(NOT_RUNNING);
@@ -379,10 +369,13 @@ export function usePatchRunner({
 
     return {
         applySessionPlayback,
+        executeLocal,
         getLastResult: () => lastResultRef.current,
         isClockRunning,
+        liveText,
         patchUi,
         renameRunningBuffer,
+        run,
         running,
         runningBufferId: running.bufferId,
         setButtonValue,
@@ -392,5 +385,6 @@ export function usePatchRunner({
         stop,
         stopLocal,
         submit,
+        tracked,
     };
 }

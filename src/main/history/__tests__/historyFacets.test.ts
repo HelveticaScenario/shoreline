@@ -77,6 +77,7 @@ describe('summarizeFacets', () => {
         expect(summarizeFacets(before, after)).toEqual([]);
         expect(previewHighlights(before, after)).toEqual({
             added: [],
+            differing: [],
             removedMarkers: [],
             segments: [],
         });

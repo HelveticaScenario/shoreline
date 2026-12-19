@@ -50,7 +50,7 @@ function zoneLine(
     return range && !range.isEmpty() ? range.endLineNumber : null;
 }
 
-function createZoneDom(className: string): HTMLElement {
+export function createZoneDom(className: string): HTMLElement {
     const dom = document.createElement('div');
     dom.className = className;
     // Above Monaco's .view-lines layer, or clicks move the cursor.

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { auditionMarkSchema, runPlaySchema } from '../../shared/auditionTypes';
 import { historyNodeIdSchema } from '../../shared/historySchemas';
 import { SLOT_ID_RE } from '../../shared/sessionPaths';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
@@ -149,6 +150,7 @@ const SessionPlaybackCommandSchema: z.ZodType<SessionPlaybackCommand> =
     z.discriminatedUnion('kind', [
         z.object({
             atBar: z.number().finite().optional(),
+            audition: auditionMarkSchema.optional(),
             bufferPath: z.string(),
             clock: SessionClockStateSchema,
             holeSlots: z.array(z.string()).optional(),
@@ -366,6 +368,7 @@ export const RpcRenamePathParamSchema = z.object({
 
 export const RpcPlaybackRunParamSchema = z.object({
     bufferPath: z.string().min(1).max(1024),
+    play: runPlaySchema.optional(),
     tempoMeta: z
         .object({
             denominator: z.number().int().min(1).max(64),

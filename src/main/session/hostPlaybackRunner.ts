@@ -1,40 +1,26 @@
 import type { QueuedTrigger } from '@modular/core';
 import { buildPatchDocumentTree, parseShoreline } from '@shoreline/lang';
-import type {
-    AssetManifestEntry,
-    SessionPlaybackRunResult,
-} from '../../shared/sessionTypes';
+import type { AuditionMark, RunPlay } from '../../shared/auditionTypes';
+import type { SessionPlaybackRunResult } from '../../shared/sessionTypes';
 import type { TempoMeta } from '../../shared/sessionAst';
-import {
-    cleanAssetLiteral,
-    findReferencedManifestEntries,
-    indexManifest,
-    lookupManifestEntry,
-} from './assetHelpers';
 import { reportRunActivity } from '../runActivity';
-import type { AssetBarrierResult, HostAssetBarrier } from './hostAssetBarrier';
-import type { HostAssetStore } from './hostAssetStore';
 import type { HostControlCommitQueue } from './hostControlQueue';
-import type { HostFileStore } from './hostFileStore';
-import type { HostPeerRegistry } from './hostPeers';
 import type { HostPlaybackController } from './hostPlayback';
 import type { HostSlotClaims } from './hostSlotClaims';
+import { HostRunPrepare, type HostRunPrepareDeps } from './hostRunPrepare';
 import { RunQueue } from './hostRunQueue';
+import { auditionRefusal, resolveRunSource } from './hostRunSource';
 import { normalizeRelativePath } from './hostWorkspaceFs';
-import type { SessionHostBridge } from './sessionTypesInternal';
 import type { WorkspaceDocStore } from './workspaceDoc';
 
-export interface HostPlaybackRunnerDeps {
-    bridge: SessionHostBridge;
+export interface HostPlaybackRunnerDeps extends HostRunPrepareDeps {
     docs: WorkspaceDocStore;
-    files: HostFileStore;
     playback: HostPlaybackController;
-    assetStore: HostAssetStore;
-    assetBarrier: HostAssetBarrier;
-    peerRegistry: HostPeerRegistry;
     controlQueue: HostControlCommitQueue;
     slotClaims: HostSlotClaims;
     isDisposed: () => boolean;
+    /** The name session peer `peerId` goes by, which an audition credits. */
+    peerName: (peerId: string) => string | undefined;
 }
 
 const MAX_RUN_PASSES = 3;
@@ -48,55 +34,27 @@ class SupersededRun extends Error {
     }
 }
 
-function matchManifestEntries(
-    source: string,
-    accessedAssets: readonly string[],
-    manifest: readonly AssetManifestEntry[],
-): { entries: AssetManifestEntry[]; unindexed: string[] } {
-    const index = indexManifest(manifest);
-    const matched = new Map<string, AssetManifestEntry>();
-    const unindexed: string[] = [];
-    for (const raw of accessedAssets) {
-        const cleaned = cleanAssetLiteral(raw);
-        if (!cleaned || cleaned.startsWith('builtin/')) {
-            continue;
-        }
-        const exact = lookupManifestEntry(index, cleaned);
-        if (exact) {
-            matched.set(exact.path, exact);
-        } else {
-            unindexed.push(cleaned);
-        }
-    }
-    for (const entry of findReferencedManifestEntries(source, index)) {
-        matched.set(entry.path, entry);
-    }
-    return { entries: [...matched.values()], unindexed };
-}
-
 /**
  * Runs a buffer for every peer: scopes the run by slot claims, validates it,
  * holds a prepare barrier until every guest has the assets and a staged
- * patch, then commits. Runs go one at a time in request order; a newer run
- * from the same sender, a stop or the session's end supersedes a run.
+ * patch, then commits. A run may play a history node or the buffer's
+ * baseline in place of its text. Runs go one at a time in request order; a
+ * newer run from the same sender, a stop or the session's end supersedes a
+ * run.
  */
 export class HostPlaybackRunner {
     private readonly queue = new RunQueue();
-    /**
-     * Accessed asset paths still missing from the manifest after a refresh,
-     * so a run does not relist the workspace for them again until the
-     * workspace changes.
-     */
-    private readonly unindexedAfterRefresh = new Set<string>();
-    private activeHostPrepareAc: AbortController | null = null;
+    private readonly prepare: HostRunPrepare;
     /** Ends the running run's wait for a reset switch to land, if it waits. */
     private wakeResetWait: (() => void) | null = null;
 
-    constructor(private readonly deps: HostPlaybackRunnerDeps) {}
+    constructor(private readonly deps: HostPlaybackRunnerDeps) {
+        this.prepare = new HostRunPrepare(deps);
+    }
 
     /** Forgets assets known to be unindexed, after the workspace changes. */
     clearUnindexed(): void {
-        this.unindexedAfterRefresh.clear();
+        this.prepare.clearUnindexed();
     }
 
     /** Supersedes every run, waiting or running, and discards the staged patch. */
@@ -112,9 +70,7 @@ export class HostPlaybackRunner {
      */
     abortHostPrepare(): void {
         this.wakeResetWait?.();
-        this.activeHostPrepareAc?.abort();
-        this.activeHostPrepareAc = null;
-        this.deps.bridge.discardPreparedSessionPatch?.();
+        this.prepare.abortHostPrepare();
     }
 
     /**
@@ -128,7 +84,7 @@ export class HostPlaybackRunner {
     }
 
     cancelAssetSync(): boolean {
-        if (!this.deps.assetBarrier.isActive() && !this.activeHostPrepareAc) {
+        if (!this.deps.assetBarrier.isActive() && !this.prepare.isPreparing()) {
             return false;
         }
         this.cancelPending();
@@ -145,8 +101,14 @@ export class HostPlaybackRunner {
         trigger: QueuedTrigger,
         tempoMeta: TempoMeta | undefined,
         senderId: string,
+        play?: RunPlay,
     ): Promise<SessionPlaybackRunResult> {
-        const normalized = normalizeRelativePath(bufferPath);
+        // Back returns to the buffer whose baseline the auditions held,
+        // whichever buffer's node sounds.
+        const normalized =
+            (play?.kind === 'return'
+                ? this.deps.playback.getActiveBufferPath()
+                : null) ?? normalizeRelativePath(bufferPath);
         const { run, supersededRunning } = this.queue.enqueue(
             senderId,
             normalized,
@@ -167,6 +129,7 @@ export class HostPlaybackRunner {
                 trigger,
                 tempoMeta,
                 senderId,
+                play,
                 isCurrent,
             );
         } catch (err) {
@@ -198,6 +161,7 @@ export class HostPlaybackRunner {
         trigger: QueuedTrigger,
         tempoMeta: TempoMeta | undefined,
         senderId: string,
+        play: RunPlay | undefined,
         isCurrent: () => boolean,
     ): Promise<SessionPlaybackRunResult> {
         const { deps } = this;
@@ -208,15 +172,14 @@ export class HostPlaybackRunner {
         };
         await deps.controlQueue.drain();
         assertCurrent();
-        const existingSource = deps.docs.getContent(normalized);
-        let source: string;
-        if (existingSource === null) {
-            const loaded = await deps.files.loadFile(normalized);
-            assertCurrent();
-            source = deps.docs.getContent(normalized) ?? loaded.content;
-        } else {
-            source = existingSource;
-        }
+        const resolved = await resolveRunSource(deps, normalized, play);
+        assertCurrent();
+        const { fixed } = resolved;
+        let { source } = resolved;
+        const audition: AuditionMark | undefined = resolved.audition && {
+            ...resolved.audition,
+            by: deps.peerName(senderId),
+        };
 
         const syncedShas = new Set<string>();
 
@@ -228,14 +191,16 @@ export class HostPlaybackRunner {
                 }),
             );
             const playingThisBuffer = deps.playback.isPlayingBuffer(normalized);
-            const { targetSlotIds, excludedClaimIds } =
-                deps.slotClaims.scopeRun(
-                    normalized,
-                    source,
-                    liveTree,
-                    playingThisBuffer,
-                    senderId,
-                );
+            // Claims scope edits to the buffer's text, which a fixed source is not.
+            const { targetSlotIds, excludedClaimIds } = fixed
+                ? {}
+                : deps.slotClaims.scopeRun(
+                      normalized,
+                      source,
+                      liveTree,
+                      playingThisBuffer,
+                      senderId,
+                  );
 
             const prepared = deps.playback.prepareRun(
                 normalized,
@@ -243,22 +208,26 @@ export class HostPlaybackRunner {
                 targetSlotIds,
                 excludedClaimIds,
                 liveTree,
+                audition,
             );
             const { accessedAssets, runtimeErrors } =
                 await deps.playback.validatePrepared(normalized, prepared);
             assertCurrent();
 
-            const { effectiveSource } = deps.playback.resolveMerge(
+            const { effectiveSource, plan } = deps.playback.resolveMerge(
                 prepared,
                 runtimeErrors,
             );
+            if (audition && !plan.isComplete) {
+                throw new Error(auditionRefusal(plan));
+            }
 
             // Phase 1 (Prepare barrier): sync any uncached assets AND have both
             // Host and every Guest compile, decode, build Rust DSP modules and
             // run `prepare_resources` on the exact `effectiveSource` BEFORE the
             // Host stamps `originHostMs` / `atBar` and broadcasts Phase 2 commit.
             if (deps.peerRegistry.guests.size > 0) {
-                const outcome = await this.prepareGuests(
+                const outcome = await this.prepare.prepareGuests(
                     normalized,
                     effectiveSource,
                     accessedAssets,
@@ -269,7 +238,7 @@ export class HostPlaybackRunner {
                 if (outcome === 'cancelled') {
                     return CANCELLED;
                 }
-                if (outcome === 'synced') {
+                if (outcome === 'synced' && !fixed) {
                     const latestSource =
                         deps.docs.getContent(normalized) ?? source;
                     if (latestSource !== source && pass < MAX_RUN_PASSES) {
@@ -293,13 +262,18 @@ export class HostPlaybackRunner {
                 prepared,
                 runtimeErrors,
             );
-            deps.controlQueue.clearBuffer(normalized);
-            deps.slotClaims.settleCommittedRun(
-                normalized,
-                playingThisBuffer,
-                senderId,
-                deps.playback.getLastCommittedSlotIds(),
-            );
+            if (!fixed) {
+                deps.controlQueue.clearBuffer(normalized);
+                deps.slotClaims.settleCommittedRun(
+                    normalized,
+                    playingThisBuffer,
+                    senderId,
+                    deps.playback.getLastCommittedSlotIds(),
+                );
+            } else if (deps.slotClaims.syncCommitted(normalized)) {
+                // The sender's claims stay: a fixed source holds none of their edits.
+                deps.slotClaims.broadcastClaims();
+            }
             return command;
         }
     }
@@ -339,124 +313,5 @@ export class HostPlaybackRunner {
             });
             assertCurrent();
         }
-    }
-
-    /**
-     * Holds the prepare barrier for one pass: matches the run's assets to the
-     * manifest (relisting the workspace once for unindexed ones), then waits
-     * for every guest's asset sync and staged patch alongside the host's own.
-     * Returns `'synced'` when assets were transferred, so the caller re-reads
-     * the buffer, which may have changed during the transfer, and
-     * `'cancelled'` when the barrier was cancelled without a failure.
-     */
-    private async prepareGuests(
-        normalized: string,
-        effectiveSource: string,
-        accessedAssets: readonly string[],
-        syncedShas: Set<string>,
-        isCurrent: () => boolean,
-        assertCurrent: () => void,
-    ): Promise<'ready' | 'synced' | 'cancelled'> {
-        const { deps } = this;
-        let manifest = await deps.assetStore.waitReady();
-        assertCurrent();
-        let matched = matchManifestEntries(
-            effectiveSource,
-            accessedAssets,
-            manifest,
-        );
-        if (matched.unindexed.some((p) => !this.unindexedAfterRefresh.has(p))) {
-            await deps.files.refreshWorkspace();
-            assertCurrent();
-            manifest = await deps.assetStore.waitReady();
-            assertCurrent();
-            matched = matchManifestEntries(
-                effectiveSource,
-                accessedAssets,
-                manifest,
-            );
-            for (const p of matched.unindexed) {
-                this.unindexedAfterRefresh.add(p);
-            }
-        }
-        const needed = matched.entries.filter(
-            (e) => !syncedShas.has(e.sha256.toLowerCase()),
-        );
-        if (deps.peerRegistry.guests.size === 0) {
-            if (deps.assetBarrier.isActive()) {
-                deps.assetBarrier.cancel();
-            }
-            return 'ready';
-        }
-        const hostPrepareAc = new AbortController();
-        this.activeHostPrepareAc?.abort();
-        this.activeHostPrepareAc = hostPrepareAc;
-        const barrierPromise = deps.assetBarrier.prepare(
-            normalized,
-            needed,
-            deps.peerRegistry.guests,
-            effectiveSource,
-        );
-        const hostPreparePromise = deps.bridge.prepareSessionPatch
-            ? deps.bridge.prepareSessionPatch(
-                  normalized,
-                  effectiveSource,
-                  hostPrepareAc.signal,
-              )
-            : Promise.resolve();
-        // Once the host's own patch is staged, what is left is the guests'.
-        void hostPreparePromise.then(
-            () => {
-                if (isCurrent() && deps.assetBarrier.isActive()) {
-                    reportRunActivity({ kind: 'waitingForPeers' });
-                }
-            },
-            () => {},
-        );
-        let syncResult: AssetBarrierResult;
-        try {
-            const [res] = await Promise.all([
-                barrierPromise,
-                hostPreparePromise.catch((err) => {
-                    if (isCurrent()) {
-                        deps.assetBarrier.cancel();
-                    }
-                    throw err;
-                }),
-            ]);
-            syncResult = res;
-        } catch (err) {
-            hostPrepareAc.abort();
-            deps.bridge.discardPreparedSessionPatch?.();
-            throw err;
-        } finally {
-            if (this.activeHostPrepareAc === hostPrepareAc) {
-                this.activeHostPrepareAc = null;
-            }
-        }
-        if (syncResult.stalledPeers) {
-            console.warn(
-                '[session] starting without unresponsive guests:',
-                syncResult.stalledPeers.join(', '),
-            );
-        }
-        if (syncResult.unpreparedPeers) {
-            console.warn(
-                '[session] starting without guests that could not prepare the patch:',
-                syncResult.unpreparedPeers.join(', '),
-            );
-        }
-        if (!syncResult.ready) {
-            deps.bridge.discardPreparedSessionPatch?.();
-            if (syncResult.error === undefined) {
-                return 'cancelled';
-            }
-            throw new Error(syncResult.error);
-        }
-        assertCurrent();
-        for (const entry of needed) {
-            syncedShas.add(entry.sha256.toLowerCase());
-        }
-        return needed.length > 0 ? 'synced' : 'ready';
     }
 }

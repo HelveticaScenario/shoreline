@@ -23,6 +23,7 @@ function engine(transport: Partial<TransportSnapshot>, stopped = false) {
                 timeSigNumerator: 4,
                 ...transport,
             }) as TransportSnapshot,
+        cancelQueuedUpdate: () => {},
         isStopped: () => stopped,
     };
 }

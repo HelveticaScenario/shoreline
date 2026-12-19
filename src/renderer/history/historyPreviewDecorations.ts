@@ -15,6 +15,15 @@ import {
 } from '../components/monaco/dirtyHighlightLayout';
 import type { LiveDirtyFacetVisual } from '../components/monaco/liveSlotStatus';
 
+/** A slot of the node that the buffer lacks or holds with other text. */
+export interface PreviewSlot {
+    slotId: string;
+    name: string;
+    kind: 'added' | 'changed';
+    /** The 1-based line the slot starts on in the node's text. */
+    line: number;
+}
+
 /** How a node's text differs from the live buffer, placed in the node's text. */
 export interface PreviewHighlights {
     /** Slots only the node has, as 1-based inclusive line ranges. */
@@ -23,6 +32,8 @@ export interface PreviewHighlights {
     segments: DirtyHighlightSegment[];
     /** Slots and facets only the buffer has, named where they would sit. */
     removedMarkers: DirtyRemovedMarker[];
+    /** The added and changed slots, each with the 1-based line it starts on. */
+    differing: PreviewSlot[];
 }
 
 /**
@@ -79,6 +90,12 @@ export function previewHighlights(
     };
 
     const added: PreviewHighlights['added'] = [];
+    const differing = changes.map(({ kind, slot }) => ({
+        kind,
+        line: lineOf(slot.span.start),
+        name: nameOf(slot),
+        slotId: slot.id,
+    }));
     for (const change of changes) {
         const { slot } = change;
         if (change.kind === 'added') {
@@ -141,7 +158,7 @@ export function previewHighlights(
         // In the unclaimed tone: no one owns a difference from history.
         true,
     );
-    return { added, removedMarkers, segments };
+    return { added, differing, removedMarkers, segments };
 }
 
 /** The preview editor's decorations for `highlights`, in the slot diff look. */

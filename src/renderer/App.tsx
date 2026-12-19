@@ -4,6 +4,7 @@ import './App.css';
 import { codeStyleFromPrettier } from '@shoreline/lang';
 import { formatBufferLabel, getBufferId } from './app/buffers';
 import { useAppCommands } from './app/hooks/useAppCommands';
+import { useAuditionActions } from './audition/useAuditionActions';
 import { useControlActions, useControlViews } from './app/hooks/useControls';
 import { useEditorBuffers } from './app/hooks/useEditorBuffers';
 import { type EngineFrame, useEngineFrames } from './app/hooks/useEngineFrames';
@@ -160,6 +161,7 @@ function App() {
         keyframesController,
         mixer,
     });
+    useAuditionActions({ activeBufferId, buffers, runner: patch });
     const { isClockRunning, patchUi } = patch;
     const [remotePlayback] = useState(() => new RemotePlaybackQueue());
     type PlaybackCommand = Parameters<typeof patch.applySessionPlayback>[0];

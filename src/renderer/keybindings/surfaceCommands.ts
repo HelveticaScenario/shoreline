@@ -77,7 +77,7 @@ const UNTYPED_INPUTS: ReadonlySet<string> = new Set([
 ]);
 
 /** Typing in a field keeps its own keys, undo included. */
-function isTextEntry(element: Element): boolean {
+export function isTextEntry(element: Element): boolean {
     if (element instanceof HTMLTextAreaElement) {
         return true;
     }

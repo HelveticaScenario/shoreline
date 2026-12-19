@@ -16,6 +16,8 @@ import type {
     SlotClaimResult,
 } from '../../shared/sessionTypes';
 import type { TempoMeta } from '../../shared/sessionAst';
+import type { RunPlay } from '../../shared/auditionTypes';
+import { peerNameIn } from '../history/sessionHistory';
 import { sanitizeCursor } from './clockSync';
 import { adoptedRun } from './hostAdoptPlaying';
 import { HostAssetBarrier, type AssetProgressUpdate } from './hostAssetBarrier';
@@ -253,6 +255,7 @@ export class HostSession implements HostRpcTarget {
             docs: this.docs,
             files: this.files,
             isDisposed: () => this.disposed,
+            peerName: (peerId) => peerNameIn(this.getSnapshot(), peerId),
             peerRegistry: this.peerRegistry,
             playback: this.playback,
             slotClaims: this.slotClaims,
@@ -621,9 +624,10 @@ export class HostSession implements HostRpcTarget {
         bufferPath: string,
         trigger: QueuedTrigger,
         tempoMeta?: TempoMeta,
+        play?: RunPlay,
         senderId = this.peerRegistry.selfId,
     ): Promise<SessionPlaybackRunResult> {
-        return this.runner.run(bufferPath, trigger, tempoMeta, senderId);
+        return this.runner.run(bufferPath, trigger, tempoMeta, senderId, play);
     }
 
     cancelAssetSync(): boolean {

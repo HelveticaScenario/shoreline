@@ -85,7 +85,7 @@ export interface PlayingBaseline {
 
 /** Revises a run's slot snapshots and source, or returns null to leave them. */
 export type SubmissionRevision = (
-    run: Pick<View, 'snapshots' | 'source'>,
+    run: Pick<View, 'snapshots' | 'source' | 'updateId'>,
 ) => Pick<View, 'snapshots' | 'source'> | null;
 
 type Contribution = 'all' | 'none' | ReadonlySet<string>;
@@ -235,6 +235,11 @@ export class UpdateLedger {
         }
         this.listeners.add(listener);
         return () => this.listeners.delete(listener);
+    }
+
+    /** Whether the engine cancelled run `updateId`, so it never plays. */
+    isCancelled(updateId: number): boolean {
+        return this.synth.updateOutcomes([updateId])[0]?.status === 'cancelled';
     }
 
     /** Whether a run waits on the engine to apply, fire or cancel it, as last settled. */

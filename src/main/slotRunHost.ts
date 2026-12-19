@@ -1,4 +1,5 @@
 import type { Synthesizer } from '@modular/core';
+import type { AuditionReturns } from './audition/auditionReturns';
 import type { DSLExecutionOptions } from './dsl/executor';
 import type { HistoryRecorder } from './history/historyRecorder';
 import type { LspSupervisor } from './languageService/supervisor';
@@ -32,6 +33,7 @@ export interface SlotRunHost {
     /** Rebuilds of a patch update whose baseline went stale while it was prepared. */
     maxBaselineRetries: number;
     remapOptions: ReconcileOptions;
+    returns: Pick<AuditionReturns, 'noteSubmitted' | 'returnPoint'>;
     sessionCommits: SessionCommits;
     synth: Synthesizer;
     videoTapSlots: VideoTapSlots;

@@ -30,6 +30,7 @@ const api = vi.hoisted(() => {
 vi.mock('../../electronAPI', () => ({ default: api.default }));
 vi.mock('../HistoryPanel.css', () => ({}));
 
+import { registerAuditionHandlers } from '../../audition/auditionActions';
 import { HistoryPanel } from '../HistoryPanel';
 import { closeHistoryPreview } from '../historyPreviewStore';
 import type { HistoryTarget } from '../useHistory';
@@ -405,5 +406,50 @@ describe('preview', () => {
         });
         await flush();
         expect(api.default.history.source).toHaveBeenCalledWith(FILE, 'stash');
+    });
+});
+
+describe('play buttons', () => {
+    const handlers = { audition: vi.fn(), back: vi.fn() };
+    const playButton = (container: HTMLElement, id: string) =>
+        rowEl(container, id).querySelector(
+            '.history-audition',
+        ) as HTMLButtonElement | null;
+
+    test('sit on updates and on saves that played, for guests too', async () => {
+        for (const guest of [false, true]) {
+            const container = await show({ guest });
+            chooseView(container, 'Saves');
+            expect(playButton(container, 's2')).not.toBeNull();
+            expect(playButton(container, 's1')).toBeNull();
+            expect(playButton(container, 'stash')).toBeNull();
+            chooseView(container, 'All Updates');
+            expect(playButton(container, 'u2')).not.toBeNull();
+            unmount();
+        }
+    });
+
+    test('play the node under its scene at the next bar, Shift at the next beat, without previewing it', async () => {
+        const unregister = registerAuditionHandlers(handlers);
+        const container = await show();
+        chooseView(container, 'All Updates');
+        act(() => playButton(container, 'u1')!.click());
+        expect(handlers.audition).toHaveBeenLastCalledWith(
+            { filePath: FILE, label: 'intro', nodeId: 'u1' },
+            'NextBar',
+        );
+        chooseView(container, 'Saves');
+        act(() => {
+            playButton(container, 's2')!.dispatchEvent(
+                new MouseEvent('click', { bubbles: true, shiftKey: true }),
+            );
+        });
+        expect(handlers.audition).toHaveBeenLastCalledWith(
+            expect.objectContaining({ filePath: FILE, nodeId: 'u2' }),
+            'NextBeat',
+        );
+        await flush();
+        expect(api.default.history.source).not.toHaveBeenCalled();
+        unregister();
     });
 });

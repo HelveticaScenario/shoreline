@@ -59,7 +59,8 @@ export function createSessionPatchStaging(
     }: SlotRunExecution,
     { finishPreparedCommit }: PatchSubmission,
 ) {
-    const { activeWorkspaceRoot, ledger, sessionCommits, synth } = host;
+    const { activeWorkspaceRoot, ledger, returns, sessionCommits, synth } =
+        host;
 
     let stagedSessionPatch: StagedSessionPatch | null = null;
     let stagedSessionPrepareGen = 0;
@@ -104,6 +105,7 @@ export function createSessionPatchStaging(
         const registry = registryFor(
             ledger,
             fromSessionRelativePath(root, bufferPath) ?? undefined,
+            returns,
         );
         const sub = await executeSlotsWithAssetPreload(
             source,

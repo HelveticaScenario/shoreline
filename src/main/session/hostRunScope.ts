@@ -12,6 +12,7 @@ import {
     type PatchDocumentTree,
     type SourceEdit,
 } from '@shoreline/lang';
+import type { AuditionMark } from '../../shared/auditionTypes';
 import {
     assembleCommittedSource,
     type SlotMergePlan,
@@ -27,6 +28,8 @@ export interface PreparedRun {
     partialAppliedBySlot: Map<string, readonly string[]>;
     noopClaimIds: string[];
     spliceEdits: SourceEdit[];
+    /** Set when the run auditions a history node, which commits no baseline. */
+    audition?: AuditionMark;
 }
 
 interface ScopeAccumulator {

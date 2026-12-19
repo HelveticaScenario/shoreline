@@ -13,6 +13,11 @@ import { patchEditorOptions } from '../components/patchEditor/editorOptions';
 import electronAPI from '../electronAPI';
 import { type Monaco, useCustomMonaco } from '../hooks/useCustomMonaco';
 import { useClosePanel } from '../keybindings/surfaceCommands';
+import {
+    activeSessionBufferPath,
+    getSessionBridgeState,
+    subscribeSessionBridge,
+} from '../session/sessionBridge';
 import { useSettings } from '../settings/SettingsContext';
 import type { EditorBuffer } from '../types/editor';
 import { formatTime } from './historyFormat';
@@ -25,7 +30,10 @@ import {
     type HistoryPreviewState,
     useHistoryPreview,
 } from './historyPreviewStore';
+import { pullSlot } from './pullSlot';
+import { PullZones, pullClaimNote } from './PullZones';
 import { restoreNode } from './restoreNode';
+import { AuditionButton } from './AuditionButton';
 import { RowSummary } from './RowSummary';
 import '../components/patchEditor/slotDiffHighlights.css';
 import './HistoryPanel.css';
@@ -65,7 +73,7 @@ function PreviewOverlay({
     };
     useClosePanel(true, close);
 
-    const { text } = preview;
+    const { filePath, text } = preview;
     useEffect(() => {
         const host = hostRef.current;
         if (!host) {
@@ -87,14 +95,30 @@ function PreviewOverlay({
         const decorations = ed.createDecorationsCollection([]);
         const resolver =
             schemas.length > 0 ? createFacetParamResolver(schemas) : undefined;
-        const diff = () =>
-            decorations.set(
-                previewDecorations(
-                    monaco,
-                    previewHighlights(liveModel.getValue(), text, resolver),
-                ),
+        const zones = new PullZones(ed, {
+            claimNote: (slot) => {
+                const relPath = activeSessionBufferPath(filePath);
+                return relPath === null
+                    ? null
+                    : pullClaimNote(
+                          getSessionBridgeState().snapshot,
+                          relPath,
+                          slot,
+                      );
+            },
+            pull: (slotId) => pullSlot(liveModel, text, slotId),
+        });
+        const diff = () => {
+            const highlights = previewHighlights(
+                liveModel.getValue(),
+                text,
+                resolver,
             );
+            decorations.set(previewDecorations(monaco, highlights));
+            zones.show(highlights.differing);
+        };
         diff();
+        const claims = subscribeSessionBridge(() => zones.refreshTitles());
         let timer: ReturnType<typeof setTimeout> | undefined;
         const liveEdits = liveModel.onDidChangeContent(() => {
             clearTimeout(timer);
@@ -104,11 +128,14 @@ function PreviewOverlay({
         return () => {
             clearTimeout(timer);
             liveEdits.dispose();
+            claims();
+            zones.dispose();
             ed.dispose();
             releaseExampleModel(text);
         };
     }, [
         monaco,
+        filePath,
         text,
         liveModel,
         schemas,
@@ -150,6 +177,11 @@ function PreviewOverlay({
                 </div>
                 <RowSummary row={row} />
                 <div className="history-preview-actions">
+                    <AuditionButton
+                        filePath={preview.filePath}
+                        row={row}
+                        labelled
+                    />
                     {!preview.guest && (
                         <button
                             className="history-preview-restore"

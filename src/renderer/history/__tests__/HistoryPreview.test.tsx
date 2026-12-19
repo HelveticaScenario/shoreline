@@ -4,6 +4,7 @@ import { act } from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { editor } from 'monaco-editor';
 import type { HistoryRow } from '../../../shared/historyTypes';
+import type { SessionSnapshot } from '../../../shared/sessionTypes';
 import { realTextModel } from '../../app/__tests__/textModel';
 import { mount } from '../../__tests__/mount';
 import { formatPath } from '../../components/monaco/monacoHelpers';
@@ -16,6 +17,7 @@ const fakes = vi.hoisted(() => {
     const created: {
         options: Record<string, unknown>;
         decorations: unknown[];
+        zones: Map<string, { afterLineNumber: number; domNode: HTMLElement }>;
         focus: ReturnType<typeof vi.fn>;
         dispose: ReturnType<typeof vi.fn>;
     }[] = [];
@@ -36,9 +38,31 @@ const fakes = vi.hoisted(() => {
                     dispose: vi.fn(),
                     focus: vi.fn(),
                     options,
+                    zones: new Map<
+                        string,
+                        { afterLineNumber: number; domNode: HTMLElement }
+                    >(),
                 };
                 created.push(made);
+                let zoneIds = 0;
                 return {
+                    changeViewZones: (
+                        change: (accessor: {
+                            addZone: (zone: {
+                                afterLineNumber: number;
+                                domNode: HTMLElement;
+                            }) => string;
+                            removeZone: (id: string) => void;
+                        }) => void,
+                    ) =>
+                        change({
+                            addZone: (zone) => {
+                                const id = String(++zoneIds);
+                                made.zones.set(id, zone);
+                                return id;
+                            },
+                            removeZone: (id) => made.zones.delete(id),
+                        }),
                     createDecorationsCollection: () => ({
                         set: (next: unknown[]) => {
                             made.decorations = next;
@@ -91,7 +115,9 @@ vi.mock('../HistoryPanel.css', () => ({}));
 vi.mock('../HistoryPreview.css', () => ({}));
 vi.mock('../../components/patchEditor/slotDiffHighlights.css', () => ({}));
 
+import { registerAuditionHandlers } from '../../audition/auditionActions';
 import { runSurfaceCommand } from '../../keybindings/surfaceCommands';
+import { setSessionSnapshot } from '../../session/sessionBridge';
 import { HistoryPreview } from '../HistoryPreview';
 import {
     closeHistoryPreview,
@@ -137,10 +163,34 @@ function liveEditor() {
     };
 }
 
-async function open(guest = false) {
+async function open(guest = false, row: HistoryRow = ROW) {
     fakes.api.history.source.mockResolvedValue(NODE);
-    await act(() => openHistoryPreview(FILE, ROW, guest));
+    await act(() => openHistoryPreview(FILE, row, guest));
 }
+
+const SOLO: SessionSnapshot = {
+    clockOffsetMs: 0,
+    fileTree: [],
+    hostName: null,
+    peers: [],
+    role: null,
+    roomCode: null,
+    selfId: null,
+    selfName: '',
+    status: 'disconnected',
+    workspaceRoot: null,
+};
+
+/** Each Pull zone of the preview: the line it sits after, its button and its message. */
+const pullZones = () =>
+    [...fakes.created[0].zones.values()].map(
+        ({ afterLineNumber, domNode }) => ({
+            afterLineNumber,
+            button: domNode.querySelector('button')!,
+            message: domNode.querySelector('[role="status"]')!.textContent,
+            style: domNode.style,
+        }),
+    );
 
 const banner = () => document.querySelector('.history-preview-banner');
 const button = (name: string) =>
@@ -255,5 +305,153 @@ describe('HistoryPreview', () => {
         act(() => swapTo(realTextModel('', formatPath('/ws/other.sl')).model));
         expect(banner()).toBeNull();
         expect(fakes.created[0].dispose).toHaveBeenCalled();
+    });
+
+    test('Play auditions the node at the next bar, Shift at the next beat, and stays open; guests too', async () => {
+        const handlers = { audition: vi.fn(), back: vi.fn() };
+        const unregister = registerAuditionHandlers(handlers);
+        const { editor: ed, live } = liveEditor();
+        mount(<HistoryPreview liveEditor={ed} buffers={[]} />);
+        await open(true, { ...ROW, scenes: ['drop'] });
+        act(() => button('Play this version')!.click());
+        expect(handlers.audition).toHaveBeenLastCalledWith(
+            { filePath: FILE, label: 'drop', nodeId: 'n' },
+            'NextBar',
+        );
+        act(() => {
+            button('Play this version')!.dispatchEvent(
+                new MouseEvent('click', { bubbles: true, shiftKey: true }),
+            );
+        });
+        expect(handlers.audition).toHaveBeenLastCalledWith(
+            expect.objectContaining({ nodeId: 'n' }),
+            'NextBeat',
+        );
+        expect(banner()).not.toBeNull();
+        expect(live.text()).toBe(LIVE);
+        unregister();
+    });
+
+    test('a save plays the update it kept, and one that never played has no Play', async () => {
+        const handlers = { audition: vi.fn(), back: vi.fn() };
+        const unregister = registerAuditionHandlers(handlers);
+        const { editor: ed } = liveEditor();
+        mount(<HistoryPreview liveEditor={ed} buffers={[]} />);
+        const save: HistoryRow = { ...ROW, id: 's', kind: 'save' };
+        await open(false, { ...save, update: 'u4' });
+        act(() => button('Play this version')!.click());
+        expect(handlers.audition).toHaveBeenLastCalledWith(
+            expect.objectContaining({ nodeId: 'u4' }),
+            'NextBar',
+        );
+        await open(false, save);
+        expect(button('Play this version')).toBeUndefined();
+        unregister();
+    });
+
+    test('offers a Pull above each slot that differs from the buffer, replacing or adding it as one undo step', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        const { editor: ed, live } = liveEditor();
+        mount(<HistoryPreview liveEditor={ed} buffers={[]} />);
+        await open(true);
+        expect(
+            pullZones().map((z) => [z.afterLineNumber, z.button.textContent]),
+        ).toEqual([
+            [0, 'Pull bass'],
+            [1, 'Pull pad'],
+        ]);
+        expect(pullZones()[0].style).toMatchObject({
+            pointerEvents: 'auto',
+            position: 'relative',
+            zIndex: '10',
+        });
+        expect(pullZones()[1].button.title).toBe('Add pad to the buffer');
+
+        act(() => pullZones()[1].button.click());
+        expect(live.text()).toBe(
+            "bass: $saw('c2').lpf(800)\n\npad: $sine('c4')\nlead: $sine('c5')\n",
+        );
+        act(() => {
+            vi.runAllTimers();
+        });
+        expect(pullZones().map((z) => z.button.textContent)).toEqual([
+            'Pull bass',
+        ]);
+        act(() => pullZones()[0].button.click());
+        expect(live.text()).toContain("bass: $saw('c2').lpf(1200)\n");
+        act(() => {
+            vi.runAllTimers();
+        });
+        expect(pullZones()).toEqual([]);
+        live.undo();
+        expect(live.text()).toContain("bass: $saw('c2').lpf(800)\n");
+        vi.useRealTimers();
+    });
+
+    test('shows a refused Pull in its zone, leaving the buffer as it was', async () => {
+        const { editor: ed, live } = liveEditor();
+        live.type(live.text().length, 'oops: $sine(\n');
+        const broken = live.text();
+        mount(<HistoryPreview liveEditor={ed} buffers={[]} />);
+        await open();
+        const pad = () =>
+            pullZones().find((z) => z.button.textContent === 'Pull pad')!;
+        act(() => pad().button.click());
+        expect(pad().message).toBe(
+            "Line 3 of the buffer doesn't parse: fix it to add pad",
+        );
+        expect(live.text()).toBe(broken);
+        const padButton = pad().button;
+        act(() => setSessionSnapshot(SOLO));
+        expect(pad().button).toBe(padButton);
+        expect(pad().message).toBe(
+            "Line 3 of the buffer doesn't parse: fix it to add pad",
+        );
+    });
+
+    test("in a session, each Pull's title names the claim it takes, kept current in place", async () => {
+        const session: SessionSnapshot = {
+            claims: {
+                'song.sl': {
+                    'track:bass::lpf.0': {
+                        mode: 'auto',
+                        peerId: 'p-ana',
+                        since: 1,
+                        slotId: 'track:bass::lpf.0',
+                    },
+                },
+            },
+            clockOffsetMs: 0,
+            fileTree: [],
+            hostName: 'Ada',
+            peers: [
+                { color: '', id: 'p-ana', name: 'Ana', role: 'guest' },
+                { color: '', id: 'p-me', name: 'Me', role: 'guest' },
+            ],
+            role: 'guest',
+            roomCode: 'room',
+            selfId: 'p-me',
+            selfName: 'Me',
+            status: 'connected',
+            workspaceRoot: '/ws',
+        };
+        setSessionSnapshot(session);
+        try {
+            const { editor: ed } = liveEditor();
+            mount(<HistoryPreview liveEditor={ed} buffers={[]} />);
+            await open(true);
+            expect(pullZones().map((z) => z.button.title)).toEqual([
+                "Replace bass in the buffer with this version. Takes Ana's claim on bass, as typing in it would",
+                'Add pad to the buffer. Claims pad for you, as typing in it would',
+            ]);
+            const buttons = pullZones().map((z) => z.button);
+            act(() => setSessionSnapshot({ ...session, claims: {} }));
+            expect(pullZones().map((z) => z.button)).toEqual(buttons);
+            expect(pullZones()[0].button.title).toBe(
+                'Replace bass in the buffer with this version. Claims bass for you, as typing in it would',
+            );
+        } finally {
+            setSessionSnapshot(SOLO);
+        }
     });
 });

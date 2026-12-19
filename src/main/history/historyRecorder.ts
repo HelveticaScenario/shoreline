@@ -1,4 +1,5 @@
 import type { PlayedSubmission } from '../updateLedger';
+import { soundAudition } from './auditionNode';
 import { withFacetSummary } from './historyFacets';
 import { newId, type UpdateRecord } from './historyRecords';
 import {
@@ -15,6 +16,7 @@ import {
 import { movedFile } from './historyRenames';
 import type { PatchHistory } from './historyStore';
 import { playedText } from './playedText';
+import { SoundingNode } from './soundingNode';
 
 /**
  * Records each patch's history as the engine plays it: an update whenever
@@ -26,12 +28,14 @@ export class HistoryRecorder {
     private store: RecorderStore | null = null;
     /** The patch file of each buffer, by source id; null for an untitled buffer. */
     private readonly files = new Map<string, string | null>();
-    /** Who sent each run still to land, and the buffer text it was run from. */
+    /** Who sent each run still to land, the buffer text it was run from, and the node it auditions. */
     private readonly runs = new Map<
         number,
-        { author?: string; text?: string }
+        { author?: string; text?: string; plays?: HeadNode }
     >();
-    private sounding: { history: PatchHistory; node: HeadNode } | null = null;
+    private readonly sounding = new SoundingNode((history) =>
+        this.store?.changed(history.rootId),
+    );
     private pending: PendingControl | null = null;
     /** The control edit being applied. */
     private control: Heard['control'];
@@ -62,8 +66,8 @@ export class HistoryRecorder {
         this.enqueue(() => {
             this.commitPending();
             void this.store?.flush();
+            this.sounding.set(null);
             this.store = store;
-            this.sounding = null;
         });
     }
 
@@ -79,6 +83,7 @@ export class HistoryRecorder {
             ...(origin.bufferText === undefined
                 ? {}
                 : { text: origin.bufferText }),
+            ...(origin.plays ? { plays: origin.plays } : {}),
         });
     }
 
@@ -113,9 +118,9 @@ export class HistoryRecorder {
             }
             this.commitPending();
             if (promoted && history.updateHead?.src === content) {
-                this.sounding = { history, node: history.updateHead };
+                this.sounding.set({ history, node: history.updateHead });
             }
-            const playing = this.sounding;
+            const playing = this.sounding.get();
             const linked =
                 playing?.history === history && playing.node.src === content
                     ? playing.node.id
@@ -164,7 +169,7 @@ export class HistoryRecorder {
 
     /** The update of `history` the engine plays now, or null when it plays none of it. */
     soundingIn(history: PatchHistory): HeadNode | null {
-        return this.sounding?.history === history ? this.sounding.node : null;
+        return this.sounding.in(history);
     }
 
     /** The history of the patch file at `filePath` as recorded so far, in order with recording. */
@@ -261,7 +266,7 @@ export class HistoryRecorder {
         }
         if (!played || !store || !history) {
             this.commitPending();
-            this.sounding = null;
+            this.sounding.set(null);
             return;
         }
         for (const id of this.runs.keys()) {
@@ -281,6 +286,14 @@ export class HistoryRecorder {
             return;
         }
         this.commitPending();
+        if (run?.plays && !control) {
+            const sound = soundAudition(run.plays, source, heard, run.author);
+            this.sounding.set({ history, node: sound.node });
+            if (sound.record) {
+                this.queue(store, history, sound.record, run.plays);
+            }
+            return;
+        }
         const branch = this.branches.get(history);
         if (branch && !control && played.updateId > branch.after) {
             this.branches.delete(history);
@@ -288,7 +301,7 @@ export class HistoryRecorder {
         }
         const head = history.updateHead;
         if (head?.src === source) {
-            this.sounding = { history, node: head };
+            this.sounding.set({ history, node: head });
             return;
         }
         const author = control ? control.author : run?.author;
@@ -323,7 +336,7 @@ export class HistoryRecorder {
     private advance(history: PatchHistory, node: HeadNode): void {
         const head = { id: node.id, src: node.src };
         history.updateHead = head;
-        this.sounding = { history, node: head };
+        this.sounding.set({ history, node: head });
     }
 
     /** Folds a further edit of the pending control into its update. */
@@ -332,7 +345,10 @@ export class HistoryRecorder {
         if (source === pending.parent?.src) {
             this.pending = null;
             pending.history.updateHead = pending.parent;
-            this.sounding = { history: pending.history, node: pending.parent };
+            this.sounding.set({
+                history: pending.history,
+                node: pending.parent,
+            });
             return;
         }
         const { bar, bpm, control, ts } = heard;

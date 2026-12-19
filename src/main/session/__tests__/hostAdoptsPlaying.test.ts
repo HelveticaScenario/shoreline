@@ -230,7 +230,9 @@ describe('hosting while the engine plays', () => {
         );
         recordWhole(slots, 'buffer-1', ran, 1);
         const live = (intent: SemanticControlIntent) =>
-            applyLiveControl(slots, intent, { style: STYLE });
+            applyLiveControl(slots, { isAudition: () => false }, intent, {
+                style: STYLE,
+            });
         live({
             action: { prop: 'mute', type: 'state', value: true },
             bufferPath: 'main.sl',
@@ -262,6 +264,7 @@ describe('hosting while the engine plays', () => {
                             typeof createPlayingPatchReader
                         >[0]['getTransportState']
                     >,
+                cancelQueuedUpdate: () => {},
                 isStopped: () => false,
             },
             slots,

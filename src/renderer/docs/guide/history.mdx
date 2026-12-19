@@ -62,12 +62,61 @@ Restoring doesn't change the sound by itself: update when you are ready. That
 update, and the next save, carry on from the restored moment, starting a new
 branch beside the old one.
 
+## Auditioning
+
+The **▶** button on an update row, on a save that played, and in the
+preview's banner plays that moment at the next bar, or at the next beat with
+Shift, while your buffer stays exactly as it is. The transport and the top of
+the History tab show what is auditioning, pulsing until it lands, and the
+row's ring moves to it. Audition another moment and it takes over at its bar.
+A moment plays whole or not at all: if one of its tracks no longer runs, say
+because a module it uses changed since, the error names it and what you hear
+stays as it was.
+
+Nothing in the editor describes the audition: its sliders, scopes, slot
+highlights and mixer tracks stay away until your buffer plays again, as they
+describe your code, not the moment you hear. **Back to buffer** in the chip
+returns to what your buffer last played, live control moves included, at the
+next bar (Shift: next beat), even after auditioning a moment of another file. Updating your buffer
+(<Key command="shoreline.updatePatch" />) ends the audition too, and
+<Key command="shoreline.stop" /> stops it.
+
+## Pulling a track
+
+When the preview shows a track or setting that differs from your buffer, a
+**Pull** button sits above it: **Pull bass** puts that moment's `bass` in your
+buffer in place of yours. **Pull** on a track your buffer doesn't have adds
+it where it sat in that moment: after the nearest earlier track your buffer
+has, else before the nearest later one, a blank line apart. A statement with
+no name of its own, such as a second `console.log(…)`, is added rather than
+put over one of yours. Pull changes nothing else in your code, and one undo
+takes it back. Adding a track waits until every line of your
+buffer parses: the button names the line to fix.
+
+## Scene pads
+
+The top of the History tab holds a pad for each scene, ordered by name
+(`1 intro`, `2 drop`, `10 outro`), after a **Buffer** pad. Click a pad to
+play its scene at the next bar, or Shift-click for the next beat; **Buffer**
+returns to your buffer. The pad you hear is lit, and a pad waiting for its
+bar pulses gently until it lands, or holds a steady ring when your system
+reduces motion.
+
+With focus in the History tab, keys `1` to `9` launch the first nine scene
+pads and `0` the Buffer pad, with Shift for the next beat. A scene named on a
+save that never played has a pad you can't press.
+
 ## In a session
 
 In a multiplayer session the host's workspace keeps the history.
 It records everyone's updates, live control moves and saves, each under the
-name of the player who made it. Guests can browse and preview the host's history; starring, labelling
-and Restore are the host's.
+name of the player who made it. Guests can browse and preview the host's
+history; starring, labelling, naming scenes and Restore are the host's.
+
+Anyone can audition a moment or launch a scene pad: everyone hears it at the
+same bar, and the chip names who launched it. A Pull is your edit, so like
+typing it takes the claim on that track from whoever held it; the button's
+tooltip says whose.
 
 ## History and git
 

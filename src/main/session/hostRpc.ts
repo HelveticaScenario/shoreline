@@ -10,6 +10,7 @@ import type {
     SlotClaimResult,
 } from '../../shared/sessionTypes';
 import type { TempoMeta } from '../../shared/sessionAst';
+import type { RunPlay } from '../../shared/auditionTypes';
 import type { HistoryReader } from '../history/historyAccess';
 import { sanitizeCursor } from './clockSync';
 import type { AssetProgressUpdate } from './hostAssetBarrier';
@@ -96,6 +97,7 @@ export interface HostRpcTarget {
         bufferPath: string,
         trigger: QueuedTrigger,
         tempoMeta: TempoMeta | undefined,
+        play: RunPlay | undefined,
         senderId: string,
     ) => Promise<SessionPlaybackRunResult>;
     requestPlaybackStop: (senderId: string) => SessionPlaybackCommand;
@@ -257,12 +259,13 @@ export function registerHostRpcResponders(
     });
 
     rpc.respond('playbackRun', (params) => {
-        const { bufferPath, trigger, tempoMeta } =
+        const { bufferPath, play, trigger, tempoMeta } =
             RpcPlaybackRunParamSchema.parse(params);
         return target.requestPlaybackRun(
             bufferPath,
             trigger as QueuedTrigger,
             tempoMeta,
+            play,
             peerId,
         );
     });

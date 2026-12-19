@@ -1,4 +1,5 @@
 import { useTransport } from '../app/transportStore';
+import { AuditionChip } from '../audition/AuditionChip';
 import { KeyboardMidiButton } from './KeyboardMidiButton';
 
 interface TransportDisplayProps {
@@ -159,6 +160,8 @@ export function TransportDisplay({
                     ⧗
                 </span>
             )}
+
+            <AuditionChip />
 
             {/* Queued update indicator */}
             {hasQueuedUpdate && (

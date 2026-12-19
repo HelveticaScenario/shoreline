@@ -21,6 +21,7 @@ import type {
     SlotClaimResult,
 } from '../../shared/sessionTypes';
 import type { TempoMeta } from '../../shared/sessionAst';
+import type { RunPlay } from '../../shared/auditionTypes';
 import { isLiveControlApplyEvent } from '../../shared/liveControlSlotSync';
 import { defaultClock, sanitizeCursor, sanitizeDisplayName } from './clockSync';
 import { GuestAssetCache } from './guestAssetCache';
@@ -434,11 +435,13 @@ export class GuestSession implements GuestMessageContext {
         bufferPath: string,
         trigger: QueuedTrigger,
         tempoMeta?: TempoMeta,
+        play?: RunPlay,
     ): Promise<SessionPlaybackRunResult> {
         return this.transport.sendRpc(
             'playbackRun',
             {
                 bufferPath: normalizeRelativePath(bufferPath),
+                play,
                 tempoMeta,
                 trigger,
             },

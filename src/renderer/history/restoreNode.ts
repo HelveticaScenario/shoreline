@@ -1,6 +1,6 @@
 import type { editor } from 'monaco-editor';
 import type { HistoryAPI } from '../../preload/historyApi';
-import { stopBufferUndoCapturing } from '../session/sessionBufferHooks';
+import { applyAsOneUndoStep } from './applyAsOneUndoStep';
 
 /**
  * Makes node `id` of `filePath`'s history what the next run and save follow,
@@ -39,18 +39,7 @@ export async function restoreNode({
         return false;
     }
     if (text !== sent) {
-        // The buffer's undo runs through its CRDT, which groups edits by
-        // time: closing its step on both sides keeps typing just before or
-        // after out of the restore's step.
-        stopBufferUndoCapturing(model.uri);
-        model.pushStackElement();
-        model.pushEditOperations(
-            null,
-            [{ range: model.getFullModelRange(), text }],
-            () => null,
-        );
-        model.pushStackElement();
-        stopBufferUndoCapturing(model.uri);
+        applyAsOneUndoStep(model, [{ range: model.getFullModelRange(), text }]);
     }
     return true;
 }

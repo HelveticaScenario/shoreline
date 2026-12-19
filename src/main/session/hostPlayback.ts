@@ -1,12 +1,13 @@
 import type { QueuedTrigger } from '@modular/core';
 import type { FacetParamResolver, PatchDocumentTree } from '@shoreline/lang';
+import type { AuditionMark } from '../../shared/auditionTypes';
 import type {
     SemanticControlIntent,
     SessionClockState,
     SessionPlaybackCommand,
 } from '../../shared/sessionTypes';
 import type { TempoMeta } from '../../shared/sessionAst';
-import { SlotRegistry, type SlotMergePlan } from '../dsl/slotRegistry';
+import type { SlotMergePlan } from '../dsl/slotRegistry';
 import {
     barAtHostMs,
     defaultClock,
@@ -15,11 +16,12 @@ import {
 } from './clockSync';
 import { cachedFacetParamResolver } from './facetParamResolver';
 import type { AdoptedRun } from './hostAdoptPlaying';
+import { HostBaselines } from './hostBaselines';
 import {
-    commitControlToRegistry,
     patchRunSource,
     type LiveControlCommitOptions,
 } from './hostCommittedControl';
+import { PreparedControlEdits } from './hostControlReplay';
 import { resetSwitchToAwait, scheduleRunClock } from './hostRunClock';
 import { RunTimeline } from './hostRunTimeline';
 import { buildRunCommand, committedClaimIds } from './hostRunCommand';
@@ -28,12 +30,7 @@ import {
     prepareScopedRun,
     type PreparedRun,
 } from './hostRunScope';
-import {
-    deleteMapKeysUnder,
-    matchesOrUnder,
-    remapMapKeys,
-    remapPath,
-} from './sessionPathMaps';
+import { matchesOrUnder, remapPath } from './sessionPathMaps';
 import type { SessionHostBridge } from './sessionTypesInternal';
 
 /**
@@ -43,23 +40,18 @@ export class HostPlaybackController {
     private clock: SessionClockState = defaultClock();
     private playbackSeq = 0;
     private readonly timeline = new RunTimeline();
+    /** The buffer whose baseline holds while it plays or an audition does. */
     private activeBufferPath: string | null = null;
-    private readonly committedRegistries = new Map<string, SlotRegistry>();
+    /**
+     * The buffer the engine plays: the active one, or an audition's, which a
+     * run of another buffer switches away from as it would from a buffer.
+     */
+    private soundingPath: string | null = null;
+    private readonly baselines = new HostBaselines();
     /** The merge each prepared run's validation ran and passed. */
     private readonly validatedPlans = new WeakMap<PreparedRun, SlotMergePlan>();
-    /**
-     * Control edits committed into the latest prepared run's buffer since it
-     * was prepared, which its commit replays over its own merge so a run that
-     * waited on validation or the prepare barrier never reverts them.
-     */
-    private controlsSincePrepare: {
-        prepared: PreparedRun;
-        path: string;
-        edits: Array<{
-            intent: SemanticControlIntent;
-            options: LiveControlCommitOptions;
-        }>;
-    } | null = null;
+    private readonly controlsSincePrepare =
+        new PreparedControlEdits<PreparedRun>();
 
     private readonly paramResolver: () => FacetParamResolver | undefined;
 
@@ -131,17 +123,16 @@ export class HostPlaybackController {
     ): boolean {
         return (
             settled.playing &&
-            this.activeBufferPath !== null &&
-            this.activeBufferPath !== normalizedPath
+            this.soundingPath !== null &&
+            this.soundingPath !== normalizedPath
         );
     }
 
     /** Takes `run`, the patch the engine already plays, as the session's first run. */
     adopt(run: AdoptedRun): void {
         this.clock = run.clock;
-        this.activeBufferPath = run.bufferPath;
-        this.committedRegistries.clear();
-        this.committedRegistries.set(run.bufferPath, run.registry);
+        this.activeBufferPath = this.soundingPath = run.bufferPath;
+        this.baselines.commit(run.bufferPath, run.registry, run.baselineSource);
         this.timeline.clear();
         this.timeline.record(
             { ...run.command, seq: ++this.playbackSeq },
@@ -154,13 +145,10 @@ export class HostPlaybackController {
     }
 
     remapPath(oldNorm: string, newNorm: string): void {
-        if (this.activeBufferPath) {
-            this.activeBufferPath = remapPath(
-                this.activeBufferPath,
-                oldNorm,
-                newNorm,
-            );
-        }
+        const remap = (path: string | null) =>
+            path && remapPath(path, oldNorm, newNorm);
+        this.activeBufferPath = remap(this.activeBufferPath);
+        this.soundingPath = remap(this.soundingPath);
         this.timeline.revise((command) =>
             command.kind === 'run'
                 ? {
@@ -173,7 +161,7 @@ export class HostPlaybackController {
                   }
                 : command,
         );
-        remapMapKeys(this.committedRegistries, oldNorm, newNorm);
+        this.baselines.remapPath(oldNorm, newNorm);
     }
 
     deletePath(normalized: string): void {
@@ -183,13 +171,19 @@ export class HostPlaybackController {
         ) {
             this.activeBufferPath = null;
         }
+        if (
+            this.soundingPath &&
+            matchesOrUnder(this.soundingPath, normalized)
+        ) {
+            this.soundingPath = null;
+        }
         this.timeline.revise((command) =>
             command.kind === 'run' &&
             matchesOrUnder(command.bufferPath, normalized)
                 ? null
                 : command,
         );
-        deleteMapKeysUnder(this.committedRegistries, normalized);
+        this.baselines.deletePath(normalized);
     }
 
     private lastCommittedSlotIds: string[] = [];
@@ -201,7 +195,7 @@ export class HostPlaybackController {
     getCommittedSlotSources(
         normalizedPath: string,
     ): ReadonlyMap<string, string> | null {
-        const reg = this.committedRegistries.get(normalizedPath);
+        const reg = this.baselines.registry(normalizedPath);
         if (!reg) {
             return null;
         }
@@ -210,6 +204,11 @@ export class HostPlaybackController {
             out.set(id, snap.sourceText);
         }
         return out;
+    }
+
+    /** The source of `normalizedPath`'s committed baseline, which Back to buffer plays. */
+    returnSource(normalizedPath: string): string | null {
+        return this.baselines.returnSource(normalizedPath);
     }
 
     /**
@@ -223,24 +222,18 @@ export class HostPlaybackController {
         intent: SemanticControlIntent,
         options: LiveControlCommitOptions = {},
     ): boolean {
-        if (!this.isPlayingBuffer(normalizedPath)) {
-            return false;
-        }
-        const reg = this.committedRegistries.get(normalizedPath);
-        if (!reg) {
-            return false;
-        }
-        const committed = commitControlToRegistry(reg, intent, options);
+        const committed =
+            this.isPlayingBuffer(normalizedPath) &&
+            this.baselines.commitControl(normalizedPath, intent, options);
         if (!committed) {
             return false;
         }
-        if (this.controlsSincePrepare?.path === normalizedPath) {
-            this.controlsSincePrepare.edits.push({ intent, options });
-        }
+        this.controlsSincePrepare.note(normalizedPath, intent, options);
         this.timeline.revise((command) => {
             if (
                 command.kind !== 'run' ||
-                command.bufferPath !== normalizedPath
+                command.bufferPath !== normalizedPath ||
+                command.audition
             ) {
                 return command;
             }
@@ -255,38 +248,40 @@ export class HostPlaybackController {
         return true;
     }
 
-    /** `sourceTree`, when given, is `source` already parsed. */
+    /**
+     * `sourceTree`, when given, is `source` already parsed. An `audition`
+     * merges over no slots and never commits a baseline.
+     */
     prepareRun(
         normalizedPath: string,
         source: string,
         targetSlotIds?: readonly string[],
         excludedClaimIds?: ReadonlySet<string>,
         sourceTree?: PatchDocumentTree,
+        audition?: AuditionMark,
     ): PreparedRun {
-        // A buffer without a baseline gets a detached registry that joins
-        // `committedRegistries` only when `finalizeRun` commits it, so a run
-        // that fails or is superseded leaves every baseline untouched.
-        const registry =
-            this.committedRegistries.get(normalizedPath) ?? new SlotRegistry();
-        const prepared = prepareScopedRun(
-            registry,
-            source,
-            targetSlotIds,
-            excludedClaimIds,
-            this.paramResolver,
-            sourceTree,
-        );
-        this.controlsSincePrepare = {
-            edits: [],
-            path: normalizedPath,
-            prepared,
+        const registry = this.baselines.runRegistry(normalizedPath, !!audition);
+        const prepared: PreparedRun = {
+            ...prepareScopedRun(
+                registry,
+                source,
+                targetSlotIds,
+                excludedClaimIds,
+                this.paramResolver,
+                sourceTree,
+            ),
+            audition,
         };
+        this.controlsSincePrepare.track(
+            audition ? null : prepared,
+            normalizedPath,
+        );
         return prepared;
     }
 
     /** Stops recording control edits for a prepared run that will not commit. */
     forgetPrepared(): void {
-        this.controlsSincePrepare = null;
+        this.controlsSincePrepare.forget();
     }
 
     /**
@@ -326,31 +321,21 @@ export class HostPlaybackController {
         const merged = this.resolveMerge(prepared, runtimeErrors);
         const { plan } = merged;
         prepared.registry.commit(plan.nextCommitted);
-        let effectiveSource = merged.effectiveSource;
-        const replayed =
-            this.controlsSincePrepare?.prepared === prepared
-                ? this.controlsSincePrepare.edits
-                : [];
-        this.controlsSincePrepare = null;
-        for (const { intent, options } of replayed) {
-            const committed = commitControlToRegistry(
+        const effectiveSource = this.controlsSincePrepare.replay(
+            prepared,
+            prepared.registry,
+            merged.effectiveSource,
+        );
+        const { audition } = prepared;
+        // An audition leaves the buffer's baseline in place for the run
+        // that ends it.
+        if (!audition) {
+            this.baselines.commit(
+                normalizedPath,
                 prepared.registry,
-                intent,
-                options,
+                effectiveSource,
             );
-            if (committed) {
-                effectiveSource =
-                    patchRunSource(
-                        effectiveSource,
-                        committed,
-                        intent,
-                        options,
-                    ) ?? effectiveSource;
-            }
         }
-        // Only the playing buffer keeps a committed baseline.
-        this.committedRegistries.clear();
-        this.committedRegistries.set(normalizedPath, prepared.registry);
 
         const now = Date.now();
         const settled = settleClockAtHostMs(this.clock, now);
@@ -367,6 +352,7 @@ export class HostPlaybackController {
 
         const command = buildRunCommand({
             atBar: scheduled.atBar,
+            audition,
             bufferPath: normalizedPath,
             clock: this.clock,
             plan,
@@ -375,7 +361,10 @@ export class HostPlaybackController {
             source: effectiveSource,
             trigger,
         });
-        this.activeBufferPath = normalizedPath;
+        this.soundingPath = normalizedPath;
+        if (!audition) {
+            this.activeBufferPath = normalizedPath;
+        }
         this.lastCommittedSlotIds = committedClaimIds(
             plan,
             prepared,
@@ -417,8 +406,8 @@ export class HostPlaybackController {
     }
 
     stop(senderId: string): SessionPlaybackCommand {
-        this.activeBufferPath = null;
-        this.committedRegistries.clear();
+        this.activeBufferPath = this.soundingPath = null;
+        this.baselines.clear();
         this.lastCommittedSlotIds = [];
         const now = Date.now();
         const settled = settleClockAtHostMs(this.clock, now);

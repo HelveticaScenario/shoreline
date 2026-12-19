@@ -75,6 +75,18 @@ export class PendingRuns<T> {
         return held;
     }
 
+    /** The newest run waiting that is newer than the one shown, which
+     *  plays next unless it is cancelled; null when none is. */
+    newestWaiting(): PendingRun<T> | null {
+        let newest: PendingRun<T> | null = null;
+        for (const run of this.runs) {
+            if (run.updateId > (newest?.updateId ?? this.shown.updateId)) {
+                newest = run;
+            }
+        }
+        return newest;
+    }
+
     /** Drops every run, returning them, and forgets what was shown. */
     clear(): PendingRun<T>[] {
         const dropped = this.runs;

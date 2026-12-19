@@ -1,0 +1,54 @@
+.audition-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-width: 0;
+    color: var(--text-primary);
+    font-size: var(--text-sm);
+    white-space: nowrap;
+}
+
+.audition-chip-icon {
+    flex: none;
+    color: var(--palette-teal);
+}
+
+.audition-chip-label {
+    max-width: 16ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.audition-chip-by {
+    color: var(--text-secondary);
+}
+
+.audition-chip-back {
+    padding: 0 var(--space-1);
+    font: inherit;
+    color: var(--text-secondary);
+    background: transparent;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+}
+
+.audition-chip-back:hover {
+    color: var(--text-primary);
+    background: var(--bg-hover);
+}
+
+/* Waiting for its bar or beat: a slow, calm pulse. */
+.audition-chip[data-queued] .audition-chip-icon,
+.audition-chip[data-queued] .audition-chip-label,
+.audition-chip-back[data-queued] {
+    animation: pulse 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .audition-chip[data-queued] .audition-chip-icon,
+    .audition-chip[data-queued] .audition-chip-label,
+    .audition-chip-back[data-queued] {
+        animation: none;
+    }
+}

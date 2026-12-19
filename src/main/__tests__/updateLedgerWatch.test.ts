@@ -76,6 +76,7 @@ describe('UpdateLedger.watchPlayed', () => {
         ledger.played();
         applyLiveControl(
             ledger,
+            { isAudition: () => false },
             {
                 bufferPath: 'song.sl',
                 group: ['cut'],

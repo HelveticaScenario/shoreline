@@ -119,6 +119,21 @@ export function createSlotRunCommit(
         if (sub.status !== 'ok') {
             return { kind: 'non-ok' as const, sub };
         }
+        if (request.audition && sub.partial) {
+            // An audition plays its node whole: a slot that fails refuses it.
+            const { diagnostics, diff, slotErrors, slotStatuses, tree } = sub;
+            return {
+                kind: 'non-ok' as const,
+                sub: {
+                    diagnostics,
+                    diff,
+                    slotErrors,
+                    slotStatuses,
+                    status: 'refused' as const,
+                    tree,
+                },
+            };
+        }
         const data = await preparePatchOffThread(sub, sourceId, stamp, signal);
         return { data, kind: 'prepared' as const };
     }

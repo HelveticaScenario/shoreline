@@ -11,6 +11,17 @@ export type ModelEvent =
           /** The control edited; null for a code-only edit; undefined for none. */
           control: string | null | undefined;
           ts: number;
+          /** The run that landed, for a landing. */
+          updateId?: number;
+          /** The node the landed run auditions: `root` or its index among the written updates. */
+          plays?: NodeRef;
+      }
+    | {
+          /** A restore made `node` what the next run landing after run `after` follows. */
+          kind: 'branch';
+          file: string;
+          node: NodeRef;
+          after: number;
       }
     | {
           kind: 'save';
@@ -20,6 +31,9 @@ export type ModelEvent =
           /** The save made the untitled buffer that plays `text` this file. */
           promoted: boolean;
       };
+
+/** A history's root, or an update by its index among the updates written. */
+export type NodeRef = 'root' | number;
 
 /** An update as compared: its parent is `root` or its index among the updates. */
 export interface UpdateShape {
@@ -71,6 +85,13 @@ export class MemoryStore {
         return null;
     }
 
+    /** The files the recorder said changed, in order. */
+    readonly changes: string[] = [];
+
+    changed(rootId: string): void {
+        this.changes.push(rootId.slice(ROOT.length));
+    }
+
     append(history: PatchHistory, record: PendingRecord): void {
         this.queued.push({ file: history.rootId.slice(ROOT.length), record });
     }
@@ -83,6 +104,17 @@ export class MemoryStore {
             });
         }
         this.queued = [];
+    }
+
+    /** The id and text of every update of `file` written or queued, in order. */
+    updates(file: string): { id: string; src: string }[] {
+        return [...this.log, ...this.queued]
+            .filter((entry) => entry.file === file)
+            .map(({ record }) =>
+                typeof record === 'function' ? record() : record,
+            )
+            .filter((record) => record.t === 'u')
+            .map(({ id, src }) => ({ id, src }));
     }
 
     /** Every record written, in order. */
@@ -139,7 +171,10 @@ interface ModelNode {
  * `windowMs` of each other merged into one, which disappears when they
  * return to its parent's text; a save links the update that sounds when it
  * plays the saved text, and a save of the text an untitled buffer plays
- * sounds the file's head when that plays the same text.
+ * sounds the file's head when that plays the same text. An audition
+ * sounds its node when it plays the node's text, else adds an update
+ * following the node, and never moves the head; a restore's node becomes
+ * the head once a later run lands.
  */
 export function recorderModel(
     events: readonly ModelEvent[],
@@ -162,10 +197,26 @@ export function recorderModel(
         src: string;
         node: ModelNode | 'root';
     } | null = null;
+    const branches = new Map<
+        string,
+        { node: ModelNode | 'root'; after: number }
+    >();
     const srcOf = (node: ModelNode | 'root', file: string) =>
         node === 'root' ? disk.get(file)! : node.src;
+    const nodeOf = (ref: NodeRef, file: string) =>
+        ref === 'root'
+            ? ('root' as const)
+            : nodes.filter((node) => !node.removed && node.file === file)[ref];
 
     for (const event of events) {
+        if (event.kind === 'branch') {
+            group = null;
+            branches.set(event.file, {
+                after: event.after,
+                node: nodeOf(event.node, event.file),
+            });
+            continue;
+        }
         if (event.kind === 'save') {
             group = null;
             const { file, promoted, text } = event;
@@ -196,7 +247,7 @@ export function recorderModel(
             continue;
         }
         const { file, source } = played;
-        const head = heads.get(file) ?? 'root';
+        let head = heads.get(file) ?? 'root';
         heads.set(file, head);
         if (
             group?.node.file === file &&
@@ -216,6 +267,32 @@ export function recorderModel(
             continue;
         }
         group = null;
+        if (event.plays !== undefined) {
+            const plays = nodeOf(event.plays, file);
+            if (srcOf(plays, file) === source) {
+                sounding = { file, node: plays, src: source };
+                continue;
+            }
+            const node: ModelNode = {
+                control: false,
+                file,
+                parent: plays,
+                src: source,
+            };
+            nodes.push(node);
+            sounding = { file, node, src: source };
+            continue;
+        }
+        const branch = branches.get(file);
+        if (
+            branch &&
+            control === undefined &&
+            (event.updateId ?? 0) > branch.after
+        ) {
+            branches.delete(file);
+            head = branch.node;
+            heads.set(file, head);
+        }
         if (srcOf(head, file) === source) {
             sounding = { file, node: head, src: source };
             continue;

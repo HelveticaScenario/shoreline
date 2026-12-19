@@ -1,5 +1,6 @@
 import type { QueuedTrigger } from '@modular/core';
 import { belongsToSlot, parseFacetId } from '@shoreline/lang';
+import type { AuditionMark } from '../../shared/auditionTypes';
 import type {
     SessionClockState,
     SessionPlaybackCommand,
@@ -15,6 +16,7 @@ import { clampSlotStatuses } from './slotStatusWire';
  */
 export function buildRunCommand(fields: {
     atBar: number | undefined;
+    audition?: AuditionMark;
     bufferPath: string;
     clock: SessionClockState;
     plan: SlotMergePlan;
@@ -35,6 +37,7 @@ export function buildRunCommand(fields: {
         .map((s) => s.id);
     return {
         atBar: fields.atBar,
+        ...(fields.audition ? { audition: fields.audition } : {}),
         bufferPath: fields.bufferPath,
         clock: { ...fields.clock },
         ...(brokenHoleSlots.length > 0 ? { holeSlots: brokenHoleSlots } : {}),

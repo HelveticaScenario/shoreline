@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { transpile } from '../../lsp/__tests__/tscCompiler';
 import type { DslExecuteRequest } from '../../shared/ipcTypes';
 import type { SessionPlaybackCommand } from '../../shared/sessionTypes';
-import { registryFor } from '../committedSlots';
+import { AuditionReturns } from '../audition/auditionReturns';
+import { planningRegistry } from '../committedSlots';
 import { SlotRegistry } from '../dsl/slotRegistry';
 import { SessionCommits } from '../sessionCommits';
 import { createSlotRuns } from '../slotRuns';
@@ -93,6 +94,7 @@ class FakeEngine {
 function harness() {
     const engine = new FakeEngine();
     const ledger = new UpdateLedger(engine);
+    const returns = new AuditionReturns(ledger);
     const compiledUris: (string | undefined)[] = [];
     const lspSupervisor = {
         async compileForRuntime({
@@ -124,6 +126,7 @@ function harness() {
         lspSupervisor,
         maxBaselineRetries: 2,
         remapOptions: {},
+        returns,
         sessionCommits,
         synth: engine,
         videoTapSlots: new VideoTapSlots(),
@@ -148,7 +151,7 @@ function harness() {
         }
         const prepared = await runs.prepareSlotRun(
             request,
-            registryFor(ledger, 'song'),
+            planningRegistry(ledger, request, returns),
             0,
             new AbortController().signal,
         );
@@ -156,6 +159,8 @@ function harness() {
     }
     return { compiledUris, engine, history, run, runs, sessionCommits };
 }
+
+const INTRO = { label: 'intro', nodeId: 'n1' };
 
 const sawFreq = (patch: unknown, id: string) =>
     (
@@ -178,6 +183,36 @@ describe('slot runs against the engine', () => {
         expect(sawFreq(v3.appliedPatch, 'bass/$saw-1')).toEqual(
             sawFreq(v1.appliedPatch, 'bass/$saw-1'),
         );
+    });
+
+    it('refuses an audition with a slot that fails, rather than holding it at the buffer', async () => {
+        const { run } = harness();
+        await run(['bass: $saw("c2")', 'lead: $sine("e4")']);
+
+        await expect(
+            run(['bass: $saw(', 'lead: $sine("g4")'], undefined, {
+                audition: INTRO,
+            }),
+        ).rejects.toThrow();
+    });
+
+    it('holds a broken buffer slot at no node’s text after auditions that began with nothing playing', async () => {
+        const { run } = harness();
+        await run(['bass: $saw("c3")', 'lead: $sine("g4")'], undefined, {
+            audition: INTRO,
+        });
+        await run(['bass: $saw("c4")', 'lead: $sine("a4")'], undefined, {
+            audition: { label: 'drop', nodeId: 'n2' },
+        });
+
+        const buffer = await run(['bass: $saw(', 'lead: $sine("e4")']);
+
+        expect(buffer.success).toBe(true);
+        expect(
+            (buffer.appliedPatch as PatchGraph).modules.some((m) =>
+                m.id.startsWith('bass/'),
+            ),
+        ).toBe(false);
     });
 
     it('submits on the main thread when another prepare took the staged patch', async () => {

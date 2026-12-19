@@ -5,9 +5,13 @@ import type {
     SessionControlApplyEvent,
     SessionSnapshot,
 } from '../../shared/sessionTypes';
+import type { AuditionReturns } from '../audition/auditionReturns';
+import { applyLiveControl } from '../committedSlots';
+import type { LiveControlCommitOptions } from '../session/hostCommittedControl';
 import type { SessionManager } from '../session/sessionManager';
 import { cachedFacetParamResolver } from '../session/facetParamResolver';
 import { guestHistoryClient } from '../session/guestHistoryClient';
+import type { UpdateLedger } from '../updateLedger';
 import { localHistory } from './historyAccess';
 import { controlKeyOf } from './historyControls';
 import { registerHistoryIpc, type RegisterIPCHandler } from './historyIpc';
@@ -23,7 +27,8 @@ import { hostHistoryHooks, peerNameIn } from './sessionHistory';
 const REMOTE_CONTROL_MS = 2_000;
 
 export interface HistoryWiringDeps {
-    ledger: HistoryRecorderDeps['ledger'];
+    ledger: UpdateLedger;
+    returns: Pick<AuditionReturns, 'isAudition' | 'reviseControl'>;
     transport: HistoryRecorderDeps['transport'];
     schemas: () => readonly ModuleSchema[] | undefined;
     session: () => Pick<
@@ -126,8 +131,15 @@ export function createHistoryWiring(deps: HistoryWiringDeps) {
             }
         },
 
-        /** Applies a live control edit the window committed, crediting whoever made it. */
-        commitLiveControl<T>(intent: SemanticControlIntent, apply: () => T): T {
+        /**
+         * Commits a live control edit the window made, crediting whoever made
+         * it, into the buffer's runs and its return point. Auditions keep
+         * their nodes' text.
+         */
+        commitLiveControl(
+            intent: SemanticControlIntent,
+            options: LiveControlCommitOptions,
+        ): void {
             const key = controlKeyOf(intent);
             const remote = key === null ? undefined : remoteControls.get(key);
             if (key !== null) {
@@ -140,7 +152,10 @@ export function createHistoryWiring(deps: HistoryWiringDeps) {
                     : self.status === 'disconnected'
                       ? undefined
                       : (self.selfId ?? undefined);
-            return recorder.controlEdit({ key, senderId }, apply);
+            recorder.controlEdit({ key, senderId }, () => {
+                applyLiveControl(deps.ledger, deps.returns, intent, options);
+                deps.returns.reviseControl(intent, options);
+            });
         },
 
         registerIpc(register: RegisterIPCHandler): void {

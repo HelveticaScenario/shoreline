@@ -82,3 +82,36 @@
     flex: 1;
     min-height: 0;
 }
+
+.history-preview-actions .history-audition {
+    gap: var(--space-1);
+    color: var(--palette-teal);
+    border-color: color-mix(in srgb, var(--palette-teal) 45%, transparent);
+}
+
+.history-pull-zone {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    height: 100%;
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+}
+
+.history-pull {
+    padding: 0 var(--space-2);
+    font: inherit;
+    color: var(--palette-teal);
+    background: transparent;
+    border: 1px solid color-mix(in srgb, var(--palette-teal) 45%, transparent);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+}
+
+.history-pull:hover {
+    background: var(--bg-hover);
+}
+
+.history-pull-refusal {
+    color: var(--palette-apricot);
+}

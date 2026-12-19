@@ -1,5 +1,6 @@
 import type { ModuleSchema, SessionClockConfig } from '@modular/core';
 import type { CodeStyle } from '@shoreline/lang';
+import type { AuditionMark } from '../../shared/auditionTypes';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type { HistoryReader } from '../history/historyAccess';
 import type {
@@ -34,6 +35,16 @@ export interface PlayingPatch {
     /** The source that plays, which may differ from the buffer's text. */
     source: string;
     snapshots: ReadonlyMap<string, CommittedSlot>;
+    /**
+     * The buffer's own slots, which a hosted session takes as its baseline,
+     * when they are not `snapshots`: an audition plays or is queued.
+     */
+    baseline?: {
+        snapshots: ReadonlyMap<string, CommittedSlot>;
+        source: string;
+    };
+    /** The history node the patch auditions. */
+    audition?: AuditionMark;
     tempo: number;
     numerator: number;
     denominator: number;

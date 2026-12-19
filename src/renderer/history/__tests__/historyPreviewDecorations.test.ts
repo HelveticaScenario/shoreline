@@ -11,6 +11,7 @@ describe('previewHighlights', () => {
     test('marks nothing when the node is the buffer', () => {
         expect(previewHighlights(LIVE, LIVE)).toEqual({
             added: [],
+            differing: [],
             removedMarkers: [],
             segments: [],
         });
@@ -25,19 +26,23 @@ describe('previewHighlights', () => {
             ')',
             '',
         ].join('\n');
-        const { added, segments, removedMarkers } = previewHighlights(
-            LIVE,
-            node,
-        );
+        const { added, differing, segments, removedMarkers } =
+            previewHighlights(LIVE, node);
         expect(added).toEqual([{ endLine: 5, startLine: 3 }]);
+        expect(differing).toEqual([
+            { kind: 'added', line: 3, name: 'pad', slotId: 'track:pad' },
+        ]);
         expect(segments).toEqual([]);
         expect(removedMarkers).toEqual([]);
     });
 
     test('outlines a changed facet in the unclaimed tone', () => {
         const node = LIVE.replace('800', '1200');
-        const { added, segments } = previewHighlights(LIVE, node);
+        const { added, differing, segments } = previewHighlights(LIVE, node);
         expect(added).toEqual([]);
+        expect(differing).toEqual([
+            { kind: 'changed', line: 1, name: 'bass', slotId: 'track:bass' },
+        ]);
         expect(segments.length).toBeGreaterThan(0);
         expect(segments.every((s) => s.group === 'unclaimed')).toBe(true);
         expect(segments.every((s) => s.line === 1)).toBe(true);

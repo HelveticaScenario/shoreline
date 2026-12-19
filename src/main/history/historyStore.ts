@@ -132,6 +132,16 @@ export class HistoryStore {
         this.writer.append(history.rootId, record);
     }
 
+    /** Tells the listener that the view of the history rooted at `rootId` changed. */
+    changed(rootId: string): void {
+        const rel = this.contents.pathOf(rootId);
+        if (rel !== null) {
+            this.options.onChanged?.(
+                path.join(this.workspaceRoot, ...rel.split('/')),
+            );
+        }
+    }
+
     /** Writes every queued record. */
     flush(): Promise<void> {
         return this.writer.flush();
@@ -371,12 +381,7 @@ export class HistoryStore {
         for (const record of records) {
             this.contents.note(rootId, record);
         }
-        const rel = this.contents.pathOf(rootId);
-        if (rel !== null) {
-            this.options.onChanged?.(
-                path.join(this.workspaceRoot, ...rel.split('/')),
-            );
-        }
+        this.changed(rootId);
         const loaded = this.byRoot.get(rootId);
         if (!loaded) {
             return;

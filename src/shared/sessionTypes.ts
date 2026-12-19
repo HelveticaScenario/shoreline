@@ -6,6 +6,7 @@ import type {
     ScopeConfigPatch,
 } from '@shoreline/lang';
 import type { QueuedTrigger } from '@modular/core';
+import type { AuditionMark } from './auditionTypes';
 import type { AssetKind } from './assetFiles';
 import type { FileTreeEntry } from './ipcTypes';
 import type { SlotStatusEntry } from './dsl/slotTypes';
@@ -116,6 +117,8 @@ export type SessionPlaybackCommand =
           holeSlots?: string[];
           /** Per-slot error/block details for `stale_running` and `hole` slots so all peers highlight them distinctly. */
           slotStatuses?: SlotStatusEntry[];
+          /** Set when `source` is a history node auditioned in place of the buffer's text. */
+          audition?: AuditionMark;
       }
     | {
           kind: 'stop';

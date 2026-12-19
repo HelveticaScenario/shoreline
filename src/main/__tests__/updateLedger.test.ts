@@ -8,6 +8,8 @@ import {
 } from './updateLedgerFixture';
 
 const BASE = { bass: 'b1', drums: 'd1', lead: 'l1' };
+/** No audition holds a return point. */
+const NO_AUDITION = { returnPoint: () => null };
 
 /** A ledger playing whole run 1 of `BASE`. */
 function playing() {
@@ -96,8 +98,10 @@ describe('UpdateLedger', () => {
         const { ledger } = playing();
         submit(ledger, 2, snapshotsOf({ pad: 'p1' }), 'all', 'other');
 
-        expect(registryFor(ledger, 'song').snapshots.size).toBe(0);
-        expect(textsOf(registryFor(ledger, 'other').snapshots)).toEqual({
+        expect(registryFor(ledger, 'song', NO_AUDITION).snapshots.size).toBe(0);
+        expect(
+            textsOf(registryFor(ledger, 'other', NO_AUDITION).snapshots),
+        ).toEqual({
             pad: 'p1',
         });
         expect(ledger.baseline().sourceId).toBe('song');
@@ -131,6 +135,7 @@ describe('UpdateLedger', () => {
 
         applyLiveControl(
             ledger,
+            { isAudition: () => false },
             {
                 bufferPath: 'song.sl',
                 group: ['cut'],

@@ -6,6 +6,10 @@
     font-size: var(--text-base);
 }
 
+.history-panel:focus {
+    outline: none;
+}
+
 .history-view-switcher {
     display: flex;
     gap: var(--space-1);
@@ -321,4 +325,36 @@
 
 .history-row-menu-form input:focus {
     border-color: var(--color-focus-ring);
+}
+
+/* Plays a node without touching the buffer. */
+.history-audition {
+    display: flex;
+    align-items: center;
+    margin-left: auto;
+    padding: 0 var(--space-1);
+    color: var(--text-secondary);
+    background: transparent;
+    border: none;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+}
+
+.history-audition:hover {
+    color: var(--palette-teal);
+    background: var(--bg-surface);
+}
+
+.history-audition + .history-row-menu {
+    margin-left: 0;
+}
+
+/* What is auditioned in place of the buffer, when anything is. */
+.history-now {
+    padding: var(--space-1) var(--space-2);
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.history-now:empty {
+    display: none;
 }

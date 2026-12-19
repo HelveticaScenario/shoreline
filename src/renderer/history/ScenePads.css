@@ -1,0 +1,73 @@
+.scene-pads {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    padding: var(--space-2);
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.scene-pad {
+    display: inline-flex;
+    align-items: baseline;
+    gap: var(--space-1);
+    min-width: 5em;
+    max-width: 12em;
+    padding: var(--space-1) var(--space-2);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    color: var(--text-primary);
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    cursor: pointer;
+}
+
+.scene-pad:hover:not(:disabled) {
+    background: var(--bg-hover);
+}
+
+.scene-pad:focus-visible {
+    outline: 1px solid var(--color-focus-ring);
+    outline-offset: 1px;
+}
+
+.scene-pad-key {
+    color: var(--text-secondary);
+}
+
+.scene-pad-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.scene-pad[data-lit],
+.scene-pad[data-lit]:hover {
+    background: color-mix(in srgb, var(--palette-teal) 28%, var(--bg-surface));
+    border-color: var(--palette-teal);
+}
+
+.scene-pad:disabled {
+    color: var(--text-secondary);
+    cursor: default;
+}
+
+/* A pad waiting for its bar or beat: a teal ring breathing slowly. */
+.scene-pad[data-queued] {
+    box-shadow: 0 0 0 1px
+        color-mix(in srgb, var(--palette-teal) 60%, transparent);
+    animation: scene-pad-queued 1.6s ease-in-out infinite;
+}
+
+@keyframes scene-pad-queued {
+    50% {
+        box-shadow: 0 0 0 2px
+            color-mix(in srgb, var(--palette-teal) 20%, transparent);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .scene-pad[data-queued] {
+        animation: none;
+    }
+}

@@ -110,7 +110,7 @@ import {
     togglePerformanceWindow,
     trackPerformanceWindow,
 } from './performanceWindow';
-import { applyLiveControl, registryFor } from './committedSlots';
+import { planningRegistry } from './committedSlots';
 import { SessionCommits } from './sessionCommits';
 import { createSlotRuns } from './slotRuns';
 import { PatchRuns } from './dsl/patchRuns';
@@ -127,6 +127,9 @@ import { createOpenFileWatcher } from './openFileWatcher';
 import { createSyxVoiceNames } from './syxVoiceNames';
 import { workspaceAssets } from './workspaceAssets';
 import { createHistoryWiring } from './history/historyWiring';
+import { AuditionReturns } from './audition/auditionReturns';
+import { registerAuditionIpc } from './audition/auditionIpc';
+import { auditionMarkSchema, runPlaySchema } from '../shared/auditionTypes';
 import { z } from 'zod';
 
 // Enable Node's source-map support so production stack traces (panics, errors)
@@ -766,10 +769,13 @@ function startConfigWatcher() {
 
 /** What became of each run submitted to the engine. */
 const ledger = new UpdateLedger(synth);
+/** The buffer's return point while history nodes are auditioned. */
+const returns = new AuditionReturns(ledger);
 
 /** Each patch's history of what played and was saved, in the workspace folder. */
 const histories = createHistoryWiring({
     ledger,
+    returns,
     notifyWindow: (filePath) =>
         sendToMainWindow(IPC_CHANNELS.HISTORY_ON_CHANGE, filePath),
     schemas: () => schemas,
@@ -993,6 +999,7 @@ registerIPCHandler('SYPHON_TOGGLE', () => toggleSyphonPublish());
 registerIPCHandler('SYPHON_IS_SUPPORTED', () => SyphonBridge.supported);
 
 histories.registerIpc(registerIPCHandler);
+registerAuditionIpc(registerIPCHandler, returns);
 
 function sendLanguageStatus(status: LanguageStatus) {
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1160,18 +1167,20 @@ const {
         debugLog: DEBUG_LOG ? (message) => console.log(message) : undefined,
         matchThreshold: PATCH_REMAP_THRESHOLD,
     },
+    returns,
     synth,
     videoTapSlots,
 });
 
-registerIPCHandler('DSL_EXECUTE', (request) =>
-    sessionCommits.commit(request.sessionSeq, () => executeDsl(request)),
-);
+registerIPCHandler('DSL_EXECUTE', (request) => {
+    auditionMarkSchema.optional().parse(request.audition);
+    return sessionCommits.commit(request.sessionSeq, () => executeDsl(request));
+});
 
 async function executeDsl(
     request: DslExecuteRequest,
 ): Promise<DSLExecuteResult> {
-    const { source, sourceId, trigger, uri } = request;
+    const { source, trigger, uri } = request;
     // Fast path for Phase 2 of a 2-phase session commit: the exact source was
     // already compiled, decoded, and prepared in Rust during Phase 1, so commit
     // in sub-millisecond time without re-compiling or blocking the start bar.
@@ -1199,7 +1208,7 @@ async function executeDsl(
                 }
                 return prepareSlotRun(
                     request,
-                    registryFor(ledger, sourceId),
+                    planningRegistry(ledger, request, returns),
                     stamp,
                     signal,
                 );
@@ -1376,14 +1385,12 @@ registerIPCHandler('SYNTH_SET_MIXER_MUTE_SOLO', (key, mute, solo) =>
 );
 
 registerIPCHandler('SYNTH_COMMIT_LIVE_CONTROL', (intent, liveAnchor) => {
-    histories.commitLiveControl(intent, () =>
-        applyLiveControl(ledger, intent, {
-            liveAnchor,
-            style: codeStyleFromPrettier(
-                resolvePrettierOptions(configStore.load().prettier),
-            ),
-        }),
-    );
+    histories.commitLiveControl(intent, {
+        liveAnchor,
+        style: codeStyleFromPrettier(
+            resolvePrettierOptions(configStore.load().prettier),
+        ),
+    });
 });
 
 registerIPCHandler('SYNTH_GET_TRANSPORT_STATE', () =>
@@ -2898,7 +2905,7 @@ const sessionManager = new SessionManager({
             resolvePrettierOptions(configStore.load().prettier),
         ),
     getHostWorkspaceRoot: () => currentWorkspaceRoot,
-    getPlayingPatch: createPlayingPatchReader(synth, ledger),
+    getPlayingPatch: createPlayingPatchReader(synth, ledger, returns),
     getSchemas: () => schemas,
     listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
     onClockConfig: (config) => {
@@ -3025,8 +3032,15 @@ registerIPCHandler('SESSION_COMMIT_CONTROL', (intent) =>
 registerIPCHandler('SESSION_SEND_LIVE_CONTROL', (event) => {
     sessionManager.sendLiveControl(event);
 });
-registerIPCHandler('SESSION_PLAYBACK_RUN', (bufferPath, trigger, tempoMeta) =>
-    sessionManager.requestPlaybackRun(bufferPath, trigger, tempoMeta),
+registerIPCHandler(
+    'SESSION_PLAYBACK_RUN',
+    (bufferPath, trigger, tempoMeta, play) =>
+        sessionManager.requestPlaybackRun(
+            bufferPath,
+            trigger,
+            tempoMeta,
+            play === undefined ? undefined : runPlaySchema.parse(play),
+        ),
 );
 registerIPCHandler('SESSION_PLAYBACK_STOP', () =>
     sessionManager.requestPlaybackStop(),

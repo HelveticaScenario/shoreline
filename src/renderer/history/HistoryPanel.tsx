@@ -1,6 +1,10 @@
 import { Star } from 'lucide-react';
-import { useState } from 'react';
+import { type KeyboardEvent, useState } from 'react';
 import type { HistoryRow, TagEdit } from '../../shared/historyTypes';
+import { AuditionChip } from '../audition/AuditionChip';
+import { clickTrigger } from '../audition/auditionActions';
+import { isTextEntry } from '../keybindings/surfaceCommands';
+import { AuditionButton } from './AuditionButton';
 import { formatTime } from './historyFormat';
 import { HistoryRowMenu } from './HistoryRowMenu';
 import { openHistoryPreview, useHistoryPreview } from './historyPreviewStore';
@@ -12,6 +16,8 @@ import {
 } from './historyViews';
 import { RowRails } from './RowRails';
 import { RowSummary } from './RowSummary';
+import { ScenePads } from './ScenePads';
+import { launchPad, padDigit, scenePads } from './scenePadList';
 import {
     type HistoryState,
     type HistoryTarget,
@@ -34,6 +40,7 @@ function readViewKind(): HistoryViewKind {
 }
 
 function HistoryRowItem({
+    filePath,
     shown,
     width,
     guest,
@@ -41,6 +48,7 @@ function HistoryRowItem({
     onTag,
     onOpen,
 }: {
+    filePath: string;
     shown: ShownRow;
     width: number;
     guest: boolean;
@@ -98,6 +106,7 @@ function HistoryRowItem({
                             aria-label="Starred"
                         />
                     )}
+                    <AuditionButton filePath={filePath} row={row} />
                     {!guest && <HistoryRowMenu row={row} onTag={onTag} />}
                 </div>
                 {(row.labels.length > 0 || row.scenes.length > 0) && (
@@ -162,13 +171,12 @@ export function HistoryPanel({
 }) {
     const { state, tag } = useHistory(target, guest);
     const preview = useHistoryPreview();
+    const filePath = target.kind === 'file' ? target.filePath : null;
     const open = (row: HistoryRow) => {
-        if (target.kind === 'file') {
-            openHistoryPreview(target.filePath, row, guest).catch(
-                (error: unknown) => {
-                    console.error('Failed to read the history node:', error);
-                },
-            );
+        if (filePath !== null) {
+            openHistoryPreview(filePath, row, guest).catch((error: unknown) => {
+                console.error('Failed to read the history node:', error);
+            });
         }
     };
     const [kind, setKind] = useState(readViewKind);
@@ -181,12 +189,35 @@ export function HistoryPanel({
         }
     };
 
+    const pads =
+        filePath !== null && state.status === 'ready'
+            ? scenePads(state.view)
+            : [];
+    /** Digits launch pads, Shift at the next beat, outside text fields. */
+    const launchDigit = (event: KeyboardEvent) => {
+        const digit = padDigit(event.code);
+        if (
+            digit === null ||
+            filePath === null ||
+            pads.length === 0 ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.altKey ||
+            isTextEntry(event.target as Element)
+        ) {
+            return;
+        }
+        if (launchPad(filePath, pads, digit, clickTrigger(event))) {
+            event.preventDefault();
+        }
+    };
+
     let body;
     if (state.status === 'loading') {
         body = null;
     } else if (state.status !== 'ready') {
         body = <p className="history-empty">{EMPTY_MESSAGES[state.status]}</p>;
-    } else if (state.view === null) {
+    } else if (state.view === null || filePath === null) {
         body = (
             <p className="history-empty">
                 No history yet. Running or saving this patch starts it.
@@ -202,12 +233,12 @@ export function HistoryPanel({
                     {shown.rows.map((row) => (
                         <HistoryRowItem
                             key={row.row.id}
+                            filePath={filePath}
                             shown={row}
                             width={shown.width}
                             guest={guest}
                             previewing={
-                                target.kind === 'file' &&
-                                preview?.filePath === target.filePath &&
+                                preview?.filePath === filePath &&
                                 preview.row.id === row.row.id
                             }
                             onTag={tag}
@@ -219,7 +250,8 @@ export function HistoryPanel({
     }
 
     return (
-        <div className="history-panel">
+        // Focusable, so a click anywhere in the panel lets its digits launch pads.
+        <div className="history-panel" tabIndex={-1} onKeyDown={launchDigit}>
             <div
                 className="history-view-switcher"
                 role="tablist"
@@ -237,6 +269,12 @@ export function HistoryPanel({
                     </button>
                 ))}
             </div>
+            <div className="history-now">
+                <AuditionChip />
+            </div>
+            {filePath !== null && pads.length > 0 && (
+                <ScenePads filePath={filePath} pads={pads} />
+            )}
             {body}
         </div>
     );

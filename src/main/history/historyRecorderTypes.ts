@@ -16,6 +16,8 @@ export interface SubmittedRunOrigin {
     senderId?: string;
     /** The buffer text the run was submitted from. */
     bufferText?: string;
+    /** The history node the run auditions, whose text it plays. */
+    plays?: HeadNode;
 }
 
 /** A live control edit as history credits it. */
@@ -37,7 +39,7 @@ export interface HistoryRecorderDeps {
 
 export type RecorderStore = Pick<
     HistoryStore,
-    'append' | 'flush' | 'moved' | 'open' | 'read'
+    'append' | 'changed' | 'flush' | 'moved' | 'open' | 'read'
 >;
 
 export interface HeadNode {

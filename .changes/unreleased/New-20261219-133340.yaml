@@ -1,0 +1,3 @@
+kind: New
+body: The History preview has a **Pull** button above each track that differs from your buffer, which copies just that track into your code (or adds it where it sat) as one undoable edit; in a session it takes the claim on that track, as typing would.
+time: 2026-12-19T13:33:40.148419-05:00

@@ -3,7 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionSnapshot } from '../../../shared/sessionTypes';
-import { ledgerWithEngine } from '../../__tests__/updateLedgerFixture';
+import { AuditionReturns } from '../../audition/auditionReturns';
+import {
+    ledgerWithEngine,
+    snapshotsOf,
+    submit,
+} from '../../__tests__/updateLedgerFixture';
 import { createHistoryWiring } from '../historyWiring';
 
 let root: string;
@@ -40,8 +45,11 @@ function setup(snapshot: SessionSnapshot) {
         sendHostRpc: vi.fn(async () => null),
     };
     const notifyWindow = vi.fn();
+    const { engine, ledger } = ledgerWithEngine();
+    const returns = new AuditionReturns(ledger);
     const wiring = createHistoryWiring({
-        ledger: ledgerWithEngine().ledger,
+        ledger,
+        returns,
         notifyWindow,
         schemas: () => undefined,
         session: () => session,
@@ -55,7 +63,7 @@ function setup(snapshot: SessionSnapshot) {
         current = next;
         wiring.sessionChanged(next);
     };
-    return { become, notifyWindow, session, wiring };
+    return { become, engine, ledger, notifyWindow, returns, session, wiring };
 }
 
 describe('history wiring', () => {
@@ -99,14 +107,53 @@ describe('history wiring', () => {
         const { become, wiring } = setup(inSession('host'));
         const edits = vi.spyOn(wiring.recorder, 'controlEdit');
         wiring.bridge.onControlApply(slider, 'gus');
-        wiring.commitLiveControl(slider, () => {});
-        wiring.commitLiveControl(slider, () => {});
+        wiring.commitLiveControl(slider, {});
+        wiring.commitLiveControl(slider, {});
         become(SOLO);
-        wiring.commitLiveControl(slider, () => {});
+        wiring.commitLiveControl(slider, {});
         expect(edits.mock.calls.map(([edit]) => edit.senderId)).toEqual([
             'gus',
             'me',
             undefined,
         ]);
+    });
+
+    it('commits a control into what plays and the return point, never into an audition, queued or playing', () => {
+        const { engine, ledger, returns, wiring } = setup(SOLO);
+        const slider = (value: number) =>
+            `const cut = $slider('cut', ${value}, 100, 2000)`;
+        const cut = (value: number) => ({
+            bufferPath: 'song.sl',
+            group: ['cut'],
+            kind: 'slider' as const,
+            label: 'cut',
+            value,
+        });
+        const buffer = snapshotsOf({ 'const:cut': slider(500), bass: 'b1' });
+        const node = snapshotsOf({ 'const:cut': slider(500), bass: 'n1' });
+        submit(ledger, 1, buffer, 'all');
+        engine.settle(1, 'applied');
+        returns.noteSubmitted(
+            2,
+            { audition: { label: 'intro', nodeId: 'n' } },
+            { snapshots: node, source: 'node', sourceId: 'song' },
+        );
+        submit(ledger, 2, node, 'all');
+
+        wiring.commitLiveControl(cut(700), {});
+        expect(ledger.played()!.source).toContain(slider(700));
+        expect(returns.returnPoint()!.point!.source).toContain(slider(700));
+        expect(
+            ledger.latestSubmitted('song').get('const:cut')!.sourceText,
+        ).toBe(slider(500));
+
+        const nodeCut = () =>
+            ledger.played()!.snapshots.get('const:cut')!.sourceText;
+        engine.settle(2, 'applied');
+        expect(nodeCut()).toBe(slider(500));
+        wiring.commitLiveControl(cut(900), {});
+        expect(ledger.played()!.snapshots.get('bass')!.sourceText).toBe('n1');
+        expect(nodeCut()).toBe(slider(500));
+        expect(returns.returnPoint()!.point!.source).toContain(slider(900));
     });
 });

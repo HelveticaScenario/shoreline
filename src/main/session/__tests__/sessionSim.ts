@@ -1,4 +1,5 @@
 import type { ModuleSchema, QueuedTrigger } from '@modular/core';
+import type { RunPlay } from '../../../shared/auditionTypes';
 import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
 import type { HostAssetBarrier } from '../hostAssetBarrier';
 import type { HostAssetStore } from '../hostAssetStore';
@@ -23,10 +24,24 @@ export function createSessionSim(options: {
     schemas?: readonly ModuleSchema[];
     undoCaptureTimeout?: number;
     filePath?: string;
+    /** The texts of the buffer's history nodes, by node id. */
+    historyNodes?: Readonly<Record<string, string>>;
+    /** Each peer's display name; a peer goes by its id otherwise. */
+    peerNames?: Readonly<Record<string, string>>;
 }) {
     const filePath = options.filePath ?? 'song.sl';
     const { hostPeerId } = options;
-    const bridge = makeBridge({ getSchemas: () => options.schemas ?? [] });
+    const nodes = options.historyNodes ?? {};
+    const bridge = makeBridge({
+        getSchemas: () => options.schemas ?? [],
+        history: {
+            source: async (path, id) =>
+                path === filePath && Object.hasOwn(nodes, id)
+                    ? nodes[id]
+                    : null,
+            view: async () => null,
+        },
+    });
     const broadcasts: SessionPlaybackCommand[] = [];
     const playback = new HostPlaybackController(bridge, (command) =>
         broadcasts.push(command),
@@ -69,6 +84,7 @@ export function createSessionSim(options: {
         docs,
         files: {} as HostFileStore,
         isDisposed: () => false,
+        peerName: (peerId) => options.peerNames?.[peerId] ?? peerId,
         peerRegistry: { guests: new Map() } as unknown as HostPeerRegistry,
         playback,
         slotClaims,
@@ -78,11 +94,16 @@ export function createSessionSim(options: {
     const run = async (
         senderId: string,
         trigger: QueuedTrigger = 'Immediate',
+        play?: RunPlay,
+        bufferPath = filePath,
     ) =>
-        (await runner.run(filePath, trigger, undefined, senderId)) as Extract<
-            SessionPlaybackCommand,
-            { kind: 'run' }
-        >;
+        (await runner.run(
+            bufferPath,
+            trigger,
+            undefined,
+            senderId,
+            play,
+        )) as Extract<SessionPlaybackCommand, { kind: 'run' }>;
 
     /** Claim owners in this buffer, keyed by claim id. */
     const claimOwners = (): Record<string, string> => {
@@ -124,6 +145,8 @@ export function createSessionSim(options: {
         peer: peerDocs.peer,
         release: (peerId: string, claimId: string) =>
             claims.releaseSlot(filePath, claimId, peerId),
+        /** The buffer's committed baseline as one source, which Back plays. */
+        returnSource: () => playback.returnSource(filePath),
         run,
         takeover: (peerId: string, slotId: string) =>
             claims.claimSlot(filePath, slotId, 'explicit', true, peerId),
