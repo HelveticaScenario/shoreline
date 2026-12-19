@@ -14,6 +14,7 @@ import { COMMENT } from './edits/sourceText';
 import { isClass, isFunction, isPattern, writtenType } from './nodeQueries';
 import { openNode } from './nodeBase';
 import type { ParseResult } from './parser';
+import { redeclaredNames } from './redeclarations';
 import { walkAst, type Enter } from './walk';
 
 type Path = Parameters<Enter>[3];
@@ -244,6 +245,11 @@ export function unrunnableForms({
         return !(node.type === 'TSModuleDeclaration' && node.declare);
     });
     found.push(
+        ...redeclaredNames(program).map(({ end, name, start }) => ({
+            end,
+            message: `Identifier '${name}' has already been declared`,
+            start,
+        })),
         ...errors.map(({ message, pos }) => ({
             end: pos + /^(?:[\w.]+|.)/s.exec(source.slice(pos))![0].length,
             message,

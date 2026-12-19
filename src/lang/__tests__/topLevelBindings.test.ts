@@ -7,7 +7,9 @@ import {
     inlineTarget,
     isPlayedMono,
     isTrackStatement,
+    buildPatchDocumentTree,
     lowerShoreline,
+    lowerSlotsForRuntime,
     parseShoreline,
     renameProblem,
     topLevelConstBinding,
@@ -83,24 +85,22 @@ describe('top-level const bindings and void global calls', () => {
                 'bass: $saw(x)',
             ].join('\n'),
         );
-        const check = lowerShoreline(parsed, 'check');
+        const check = lowerShoreline(parsed);
         expect(check.code).toContain('$setTempo(120)');
         expect(check.code).toContain('console.log("ok")');
         expect(check.code).toContain('const x: number = 1 + 2');
         expect(check.code).not.toContain('__sl_in');
 
-        const runtime = lowerShoreline(parsed, 'runtime');
+        const runtime = lowerSlotsForRuntime(buildPatchDocumentTree(parsed));
         expect(runtime.code).toContain(
             '__sl_in("$setTempo", () => ($setTempo(120)));',
         );
         expect(runtime.code).toContain(
             '__sl_in("console.log", () => (console.log("ok")));',
         );
+        expect(runtime.code).toContain('x = __sl_in("x", () => (1 + 2));');
         expect(runtime.code).toContain(
-            'const x: number = __sl_in("x", () => (1 + 2));',
-        );
-        expect(runtime.code).toContain(
-            'const __sl_t0 = __sl_track(0, __sl_in("bass", () => ( $saw(x))));',
+            'const __sl_t0 = __sl_track(0, __sl_in("bass", () => ($saw(x))));',
         );
     });
 
@@ -150,7 +150,7 @@ describe('top-level const bindings and void global calls', () => {
         expect(scopes.root.bindings.has('f')).toBe(false);
         expect(scopes.root.bindings.has('seq')).toBe(false);
 
-        const lowered = lowerShoreline(parsed, 'check');
+        const lowered = lowerShoreline(parsed);
         expect(lowered.code).not.toMatch(/^let (bpm|f|seq);/m);
         expect(lowered.code).toContain(
             '(() => { let bpm; return $setTempo((bpm =',

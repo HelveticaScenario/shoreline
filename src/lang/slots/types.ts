@@ -78,8 +78,6 @@ export interface SlotShape {
     readonly broken: BrokenStatement | null;
     /** Direct outgoing dependencies. */
     readonly deps: SlotDependencies;
-    /** Callee name for `globalSetting` or `globalCall` slots, else null. */
-    readonly calleeName: string | null;
 }
 
 export interface PatchSlotNode extends SlotShape {
@@ -89,8 +87,6 @@ export interface PatchSlotNode extends SlotShape {
     readonly validity: SlotValidity;
     /** Upstream `const` slot IDs causing `upstream_error`; empty otherwise. */
     readonly upstreamBlockers: readonly string[];
-    /** Index into `validation.validTracks` for valid track/group/bus slots, else null. */
-    readonly trackIndex: number | null;
 }
 
 export interface PatchDocumentTree {

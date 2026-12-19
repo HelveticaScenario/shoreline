@@ -89,7 +89,6 @@ function readPatch(
         return {
             lowered: lowerShoreline(
                 parsed,
-                'check',
                 validation,
                 expectedTypesOf(validation, expected),
             ),
@@ -108,7 +107,7 @@ function readPatch(
             ],
             recovered: true,
         };
-        return { lowered: lowerShoreline(parsed, 'check'), parsed };
+        return { lowered: lowerShoreline(parsed), parsed };
     }
 }
 

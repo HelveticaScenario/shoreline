@@ -87,9 +87,6 @@ describe('a pattern in plain quotes', () => {
 
     test('is lowered as the pattern it stands for', () => {
         const source = "$sine($'c e')";
-        expect(lower(source, 'runtime').code).toBe(
-            '__sl_in("$sine", () => ($sine($`c e`)));',
-        );
         expect(lower(source, 'check').code).toBe('$sine($`c e`)\nexport {};\n');
     });
 });

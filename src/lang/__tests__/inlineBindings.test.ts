@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import {
+    buildPatchDocumentTree,
     isIdentifier,
     isInlineBindingExpression,
-    lowerShoreline,
+    lowerSlotsForRuntime,
     parseShoreline,
     walkAst,
 } from '@shoreline/lang';
@@ -152,10 +153,10 @@ describe('`:=` in a top-level destructuring default', () => {
         const parsed = parseShoreline('const { a = $sine(f := 1) } = {}', {
             cache: false,
         });
-        const lowered = lowerShoreline(parsed, 'runtime');
-        expect(lowered.validation.diagnostics).toEqual([]);
-        expect(lowered.code).toBe(
-            'const { a = (() => { let f; return $sine((f = 1)); })() } = {}',
+        const tree = buildPatchDocumentTree(parsed);
+        expect(tree.validation.diagnostics).toEqual([]);
+        expect(lowerSlotsForRuntime(tree).code).toContain(
+            '({ a = (() => { let f; return $sine((f = 1)); })() } = ({}));',
         );
     });
 });

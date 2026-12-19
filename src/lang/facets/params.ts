@@ -45,35 +45,29 @@ export const BUILTIN_CALL_PARAMS: Readonly<Record<string, readonly string[]>> =
         wavMeta: ['path'],
     };
 
-const BUILTIN_METHOD_PARAMS: Readonly<Record<string, readonly string[]>> = {
-    add: ['value'],
+/** Positional parameter names of the chain methods, as their declarations name them. */
+export const BUILTIN_METHOD_PARAMS: Readonly<
+    Record<string, readonly string[]>
+> = {
+    add: ['offset'],
     beat: ['t', 'div'],
-    cycle: ['bars'],
-    degrade: ['amount'],
-    delay: ['time', 'options'],
-    div: ['value'],
-    euclid: ['pulses', 'steps', 'rotation'],
-    every: ['n', 'fn'],
+    cycle: ['config'],
+    delay: ['time', 'opts'],
+    div: ['divisor'],
     fast: ['factor'],
-    glide: ['g'],
-    jux: ['fn'],
-    mask: ['pattern'],
-    mul: ['value'],
-    off: ['offset', 'fn'],
-    often: ['fn'],
-    pianoroll: ['options'],
-    pipe: ['fn'],
-    pipeMix: ['fn'],
-    range: ['min', 'max'],
-    rarely: ['fn'],
-    scope: ['options'],
+    glide: ['g', 'curve', 'mode'],
+    mul: ['factor'],
+    pianoroll: ['config'],
+    pipe: ['pipeFn'],
+    pipeMix: ['pipeFn', 'mix'],
+    range: ['outMin', 'outMax', 'inMin', 'inMax'],
+    scope: ['config'],
     slow: ['factor'],
-    sometimes: ['fn'],
     struct: ['boolPattern'],
-    sub: ['value'],
+    sub: ['offset'],
     track: ['options'],
     trans: ['rhs'],
-    wet: ['amount'],
+    wet: ['mix'],
 };
 
 /** The parameter name the DSL itself gives a call's argument, if it names one. */

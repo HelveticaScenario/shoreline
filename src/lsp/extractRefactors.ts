@@ -201,9 +201,6 @@ class Extractor {
         if (!declared) {
             return null;
         }
-        if (range.list.type === 'Program') {
-            return null;
-        }
         const name = unusedName('extractedFn', this.taken, '', 1);
         const names = declared.map((binding) => binding.name);
         const returned =

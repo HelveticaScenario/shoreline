@@ -18,7 +18,7 @@ import {
     LANGUAGE_SERVER_CONNECT_CHANNEL,
     type PrettierConfig,
 } from '../../shared/ipcTypes';
-import type { CompileResult } from '@shoreline/lang';
+import type { TranspileResult } from '@shoreline/lang';
 import { resolvePrettierOptions } from '../../shared/dsl/prettierOptions';
 import type {
     LanguageStatus,
@@ -152,9 +152,9 @@ export class LspSupervisor {
      * restarts. It is unavailable at once when the server has failed.
      */
     compileForRuntime(
-        req: Pick<CompileForRuntimeRequest, 'preLowered' | 'source' | 'uri'>,
+        req: Pick<CompileForRuntimeRequest, 'source' | 'uri'>,
         signal?: AbortSignal,
-    ): Promise<CompileResult> {
+    ): Promise<TranspileResult> {
         if (this.server === 'starting') {
             this.ensureStarted();
         }

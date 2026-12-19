@@ -1,16 +1,13 @@
 import { describe, expect, test } from 'vitest';
-import {
-    DIAGNOSTIC_CODES,
-    lowerShoreline,
-    parseShoreline,
-    type LowerMode,
-} from '../index';
+import { DIAGNOSTIC_CODES, parseShoreline } from '../index';
 import { GUIDE_EXAMPLES, MODULE_EXAMPLES, OTHER_EXAMPLES } from './docExamples';
 import { randomPatch, seededRandom } from './randomPatch';
 import {
     expectExpressionsRoundTrip,
     expectNamesRoundTrip,
     expectSoundSegments,
+    lowerParsed,
+    type LowerMode,
 } from './spanMapChecks';
 
 const MODES: readonly LowerMode[] = ['check', 'runtime'];
@@ -27,7 +24,7 @@ function checkMap(source: string): number {
     const parsed = parseShoreline(source, { cache: false });
     let names = 0;
     for (const mode of MODES) {
-        const lowered = lowerShoreline(parsed, mode);
+        const lowered = lowerParsed(parsed, mode);
         // A pattern in plain quotes is lowered as the pattern it stands for.
         const error = lowered.validation.diagnostics.find(
             ({ code }) => code !== DIAGNOSTIC_CODES.PATTERN_QUOTE,
@@ -42,8 +39,14 @@ function checkMap(source: string): number {
             expect.unreachable(`${broken.message}\n\n${lowered.code}`);
         }
         expectSoundSegments(lowered, source);
-        names += expectNamesRoundTrip(parsed, lowered);
-        expectExpressionsRoundTrip(parsed, lowered);
+        if (mode === 'check') {
+            names += expectNamesRoundTrip(parsed, lowered);
+            expectExpressionsRoundTrip(parsed, lowered);
+        } else if (lowered.validation.diagnostics.length === 0) {
+            // A run declares its names apart from where the patch does, and
+            // leaves out a slot with an error.
+            expectExpressionsRoundTrip(parsed, lowered);
+        }
     }
     return names;
 }
@@ -73,7 +76,7 @@ describe(
                 const source = example.slice(0, random(example.length));
                 const parsed = parseShoreline(source, { cache: false });
                 for (const mode of MODES) {
-                    expectSoundSegments(lowerShoreline(parsed, mode), source);
+                    expectSoundSegments(lowerParsed(parsed, mode), source);
                 }
             }
         });

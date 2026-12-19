@@ -1,6 +1,6 @@
 import type { ModuleSchema } from '@modular/core';
 import type { Position, TextEdit } from 'vscode-languageserver-protocol';
-import type { CompileResult } from '@shoreline/lang';
+import type { TranspileResult } from '@shoreline/lang';
 import type { AssetKind } from '../shared/assetFiles';
 import type { ModuleChannelsRecord } from '../shared/dsl/channels';
 import type { DocsIndex } from '../shared/dsl/docsIndex';
@@ -24,18 +24,13 @@ export interface WorkspaceAssetEntry {
     voices?: string[];
 }
 
+/** Transpiles TypeScript that Main lowered from the patch open at `uri`. */
 export interface CompileForRuntimeRequest {
     type: 'compileForRuntime';
     requestId: string;
     uri?: string;
+    /** The lowered code (`lowerSlotsForRuntime`), not the patch. */
     source: string;
-    /**
-     * Transpile `source` directly as already-lowered TypeScript (for slot
-     * sub-program runs). Its result carries only the code to run, and the
-     * errors of a refusal are at offsets in `source`, for the caller to map
-     * with its lowering (`loweredSpanToPatch`).
-     */
-    preLowered?: boolean;
 }
 
 export type MainToLspMessage =
@@ -68,7 +63,7 @@ export type LspToMainMessage =
     | {
           type: 'compileForRuntimeResult';
           requestId: string;
-          result: CompileResult;
+          result: TranspileResult;
       };
 
 /** Params of `shoreline/formatStatement`. */

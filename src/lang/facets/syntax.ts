@@ -13,13 +13,20 @@ import { unwrapAssertions } from '../nodeQueries';
 import { canonical } from '../sameProgram';
 import { formatFacetLabel } from './ids';
 
+const fingerprints = new WeakMap<ShorelineNode, string | null>();
+
 /** `node` without whitespace, comments and quote style, as text. */
 export function canonicalFingerprint(node: ShorelineNode): string | null {
-    try {
-        return JSON.stringify(canonical(openNode(node)));
-    } catch {
-        return null;
+    let found = fingerprints.get(node);
+    if (found === undefined) {
+        try {
+            found = JSON.stringify(canonical(openNode(node)));
+        } catch {
+            found = null;
+        }
+        fingerprints.set(node, found);
     }
+    return found;
 }
 
 export function canonicalEqual(a: ShorelineNode, b: ShorelineNode): boolean {

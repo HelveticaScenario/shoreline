@@ -25,7 +25,6 @@ import {
     PatchSpanMap,
     SL_BIND_FN,
     SL_EXPECTED_TYPE,
-    SL_IN_FN,
     SL_MIXER_FN,
     SL_TRACK_FN,
     SpanEmitter,
@@ -33,10 +32,10 @@ import {
 } from './spanEmitter';
 import {
     lowerSlots,
-    type LoweredSlotsOptions,
     type LoweredSlotsResult,
     type SlotLoweringHost,
 } from './slotLowering';
+import { slotPieces } from './slots/shapes';
 import type { PatchDocumentTree } from './slotTree';
 import { trackMixerOf, trackTypeOf } from './trackTypes';
 import type { TrackLabel } from './trackLabels';
@@ -58,9 +57,10 @@ export {
 import { resultsOf } from './nodeQueries';
 import { walkAst } from './walk';
 
-export type LowerMode = 'check' | 'runtime';
+/** For the checker, as a whole module, or to run, one slot at a time. */
+type LowerMode = 'check' | 'runtime';
 
-export type { LoweredSlotsOptions, LoweredSlotsResult } from './slotLowering';
+export type { LoweredSlotsResult } from './slotLowering';
 
 export interface TrackCallSpan {
     label: TrackLabel;
@@ -201,52 +201,20 @@ class PatchLowerer implements SlotLoweringHost {
         this.hoists = Map.groupBy(bindings, ({ hoist }) => hoist.node);
     }
 
-    emitPatch(): void {
-        const { broken, program } = this.parsed;
-        const pieces: (SourceSpan & { emit: () => void })[] = [
-            ...broken.map((span) => ({
-                emit: () => this.emitBroken(span),
-                end: span.end,
-                start: span.start,
-            })),
-            ...program.body
-                .filter(
-                    ({ start }) =>
-                        !broken.some((b) => b.start <= start && start < b.end),
-                )
-                .map((node) => ({
-                    emit: () => this.emitTopLevel(node),
-                    end: node.end,
-                    start: node.start,
-                })),
-        ];
-        pieces.sort((a, b) => a.start - b.start);
+    /** Writes the whole patch for the checker. */
+    emitCheckedPatch(): void {
         let cursor = 0;
-        for (const { emit, end, start } of pieces) {
+        for (const { broken, end, node, start } of slotPieces(this.parsed)) {
             this.emitter.writeVerbatim(cursor, start);
-            emit();
+            if (broken) {
+                this.emitBroken(broken);
+            } else if (node) {
+                this.emitRange(node, node);
+            }
             cursor = end;
         }
         this.emitter.writeVerbatim(cursor, this.source.length);
-        if (this.mode === 'check') {
-            this.emitCheckerText();
-        }
-    }
-
-    private emitTopLevel(node: ShorelineNode): void {
-        const constBinding =
-            this.mode === 'runtime' ? this.topLevelConst.get(node) : undefined;
-        if (constBinding) {
-            this.emitTopLevelConst(constBinding);
-            return;
-        }
-        const globalCall =
-            this.mode === 'runtime' ? this.topLevelCalls.get(node) : undefined;
-        if (globalCall) {
-            this.emitTopLevelGlobalCall(globalCall);
-            return;
-        }
-        this.emitRange(node, node);
+        this.emitCheckerText();
     }
 
     /**
@@ -404,42 +372,6 @@ class PatchLowerer implements SlotLoweringHost {
         }
     }
 
-    private emitTopLevelConst({
-        declaration,
-        init,
-        name,
-    }: TopLevelConstBinding): void {
-        const { emitter } = this;
-        const initRange = outerRange(init);
-        const semicolon =
-            declaration.end > initRange.end &&
-            this.source[declaration.end - 1] === ';';
-        emitter.writeVerbatim(declaration.start, initRange.start);
-        emitter.writeSynthetic(`${SL_IN_FN}(${JSON.stringify(name)}, () => (`);
-        this.emitRange(init, initRange);
-        emitter.writeSynthetic(semicolon ? '))' : '));');
-        emitter.writeVerbatim(initRange.end, declaration.end);
-    }
-
-    private emitTopLevelGlobalCall({
-        call,
-        calleeName,
-        statement,
-    }: TopLevelGlobalCall): void {
-        const { emitter } = this;
-        const callRange = outerRange(call);
-        const semicolon =
-            statement.end > callRange.end &&
-            this.source[statement.end - 1] === ';';
-        emitter.writeVerbatim(statement.start, callRange.start);
-        emitter.writeSynthetic(
-            `${SL_IN_FN}(${JSON.stringify(calleeName)}, () => (`,
-        );
-        this.emitRange(call, callRange);
-        emitter.writeSynthetic(semicolon ? '))' : '));');
-        emitter.writeVerbatim(callRange.end, statement.end);
-    }
-
     private emitBinding(node: InlineBindingExpression): void {
         const binding = this.bindings.get(node);
         const value = outerRange(node.right);
@@ -476,20 +408,10 @@ class PatchLowerer implements SlotLoweringHost {
         const body = outerRange(track.body);
         const semicolon =
             track.end > body.end && this.source[track.end - 1] === ';';
-        const wrapBinding = index !== undefined && this.mode === 'runtime';
         const writeValue = () => {
-            if (wrapBinding) {
-                emitter.writeSynthetic(
-                    ` ${SL_IN_FN}(${JSON.stringify(track.label.parsed.name)}, () => (`,
-                );
-            }
             emitter.writeVerbatim(track.colonEnd, body.start);
             this.emitRange(track.body, body);
-            if (wrapBinding) {
-                emitter.writeSynthetic(semicolon ? ')))' : ')));');
-            } else {
-                emitter.writeSynthetic(semicolon ? ')' : ');');
-            }
+            emitter.writeSynthetic(semicolon ? ')' : ');');
             emitter.writeVerbatim(body.end, track.end);
         };
         if (index === undefined) {
@@ -580,20 +502,24 @@ class PatchLowerer implements SlotLoweringHost {
 export type ExpectedTypes = ReadonlyMap<InlineBindingExpression, string>;
 
 /**
- * Lowers a parsed patch to TypeScript: for the checker, as a module with the
- * tracks' names declared, or to run. Both put each track and `:=` name the same
- * way, and map every position back to the patch. For the checker, the value
- * of each `:=` in `expectedTypes` satisfies that type, and its name keeps the
- * value's own type.
+ * Lowers a parsed patch to TypeScript for the checker, as a module with the
+ * tracks' names declared, mapping every position back to the patch. It puts
+ * each track and `:=` name as the run does (`lowerSlotsForRuntime`). The
+ * value of each `:=` in `expectedTypes` satisfies that type, and its name
+ * keeps the value's own type.
  */
 export function lowerShoreline(
     parsed: ParseResult,
-    mode: LowerMode,
     validation: ValidationResult = validateShorelineAst(parsed),
     expectedTypes: ExpectedTypes = new Map(),
 ): LoweredResult {
-    const lowerer = new PatchLowerer(parsed, mode, validation, expectedTypes);
-    lowerer.emitPatch();
+    const lowerer = new PatchLowerer(
+        parsed,
+        'check',
+        validation,
+        expectedTypes,
+    );
+    lowerer.emitCheckedPatch();
     const { emitter, expectedTypeNames, trackCallSpans, trackDeclarations } =
         lowerer;
     return {
@@ -608,17 +534,15 @@ export function lowerShoreline(
 }
 
 /**
- * Lowers only the valid (and optionally selected) top-level slots of
- * `tree` for isolated runtime execution, skipping broken/errored slots cleanly
- * while preserving exact `SpanMap` positions back to `tree.source`.
+ * Lowers the valid top-level slots of `tree` for isolated runtime execution,
+ * skipping broken and errored slots while preserving exact `SpanMap`
+ * positions back to `tree.source`.
  */
 export function lowerSlotsForRuntime(
     tree: PatchDocumentTree,
-    options: LoweredSlotsOptions = {},
 ): LoweredSlotsResult {
     return lowerSlots(
         tree,
-        options,
         new PatchLowerer(tree.parsed, 'runtime', tree.validation, new Map()),
     );
 }

@@ -1,5 +1,6 @@
 import type { SpanMapSegment } from 'typescript-7/ast';
 import {
+    isIdentifier,
     isTrackStatement,
     outerRange,
     type ShorelineNode,
@@ -23,21 +24,11 @@ import type {
     TopLevelGlobalCall,
 } from './topLevelStatements';
 
-export interface LoweredSlotsOptions {
-    /**
-     * Explicit subset of slot IDs to lower (each must have `validity === 'valid'`).
-     * Defaults to all valid slots in `tree`.
-     */
-    includeSlotIds?: ReadonlySet<string>;
-}
-
 export interface LoweredSlotsResult {
     code: string;
     spanMap: PatchSpanMap;
     segments: readonly SpanMapSegment[];
     trackCallSpans: TrackCallSpan[];
-    /** Canonical slot IDs emitted into `code`, in execution order. */
-    emittedSlotIds: readonly string[];
     tree: PatchDocumentTree;
 }
 
@@ -55,41 +46,36 @@ export interface SlotLoweringHost {
     ): void;
 }
 
-/** Writes each selected slot as its own `__sl_slot(...)` call. */
+/** Writes each valid slot as its own `__sl_slot(...)` call. */
 class SlotLowerer {
     constructor(private readonly host: SlotLoweringHost) {}
 
     /**
-     * Emits only the selected valid slots wrapped in `__sl_slot(...)`,
-     * skipping broken/errored slots while preserving exact `SpanMap` segments
-     * back to the original patch text.
+     * Emits the valid slots wrapped in `__sl_slot(...)`, skipping broken and
+     * errored slots while preserving exact `SpanMap` segments back to the
+     * original patch text.
      */
-    emitSelectedSlots(
-        tree: PatchDocumentTree,
-        include: ReadonlySet<string>,
-    ): string[] {
-        const emitted: string[] = [];
+    emitValidSlots(tree: PatchDocumentTree): void {
+        let emitted = 0;
         let trackCursor = 0;
         for (const slot of tree.slots) {
             if (
-                !include.has(slot.id) ||
                 slot.validity !== 'valid' ||
                 slot.kind === 'type' ||
                 !slot.node
             ) {
                 continue;
             }
-            if (emitted.length > 0) {
+            if (emitted > 0) {
                 this.host.emitter.writeSynthetic('\n');
             }
             if (this.emitSlotRuntime(slot, trackCursor)) {
-                emitted.push(slot.id);
+                emitted += 1;
                 if (isTrackSlotKind(slot.kind)) {
                     trackCursor += 1;
                 }
             }
         }
-        return emitted;
     }
 
     private bindingCaptureCounter = 0;
@@ -106,18 +92,15 @@ class SlotLowerer {
         this.host.emitter.writeSynthetic(`let ${fresh.join(', ')};\n`);
     }
 
+    /** Writes `pattern` as an assignment target, without its type. */
     private emitPatternWithoutTypeAnnotation(pattern: ShorelineNode): void {
-        const typed = pattern as ShorelineNode & {
+        const { typeAnnotation } = pattern as ShorelineNode & {
             typeAnnotation?: SourceSpan | null;
         };
-        if (typed.typeAnnotation) {
-            this.host.emitter.writeVerbatim(
-                pattern.start,
-                typed.typeAnnotation.start,
-            );
-            return;
-        }
-        this.host.emitter.writeVerbatim(pattern.start, pattern.end);
+        this.host.emitRange(pattern, {
+            end: typeAnnotation?.start ?? pattern.end,
+            start: pattern.start,
+        });
     }
 
     private emitSlotRuntime(slot: PatchSlotNode, trackIndex: number): boolean {
@@ -172,22 +155,28 @@ class SlotLowerer {
             const { declaredNames } = slot;
             if (declaredNames.length > 0) {
                 this.emitHoistedBindings(declaredNames);
-                const scopePrefix = slot.name ?? slot.id;
+                const patternScope = slot.name ?? slot.id;
                 emitter.writeSynthetic(
-                    `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, "const", ${depsJson}, () => { ${SL_IN_FN}(${JSON.stringify(scopePrefix)}, () => {\n`,
+                    `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, "const", ${depsJson}, () => {\n`,
                 );
+                // Each name builds its modules in its own scope, so their IDs
+                // do not depend on the names declared beside it.
                 for (const decl of node.declarations) {
                     if (!decl.init) {
                         continue;
                     }
-                    const initRange = outerRange(decl.init);
-                    emitter.writeSynthetic('(');
+                    const scope = isIdentifier(decl.id)
+                        ? decl.id.name
+                        : patternScope;
+                    emitter.writeSynthetic(
+                        `${SL_IN_FN}(${JSON.stringify(scope)}, () => { (`,
+                    );
                     this.emitPatternWithoutTypeAnnotation(decl.id);
                     emitter.writeSynthetic(' = (');
-                    this.host.emitRange(decl.init, initRange);
-                    emitter.writeSynthetic('));\n');
+                    this.host.emitRange(decl.init, outerRange(decl.init));
+                    emitter.writeSynthetic(')); });\n');
                 }
-                emitter.writeSynthetic('}); });');
+                emitter.writeSynthetic('});');
                 return true;
             }
         }
@@ -259,30 +248,15 @@ class SlotLowerer {
     }
 }
 
-/**
- * Lowers the valid slots of `tree` in `options.includeSlotIds` (every valid
- * slot when unset) through `host`, a runtime lowerer of `tree.parsed`.
- */
+/** Lowers the valid slots of `tree` through `host`, a runtime lowerer of `tree.parsed`. */
 export function lowerSlots(
     tree: PatchDocumentTree,
-    options: LoweredSlotsOptions,
     host: SlotLoweringHost,
 ): LoweredSlotsResult {
-    const include =
-        options.includeSlotIds ??
-        new Set(
-            tree.slots
-                .filter((slot) => slot.validity === 'valid')
-                .map((slot) => slot.id),
-        );
-    const emittedSlotIds = new SlotLowerer(host).emitSelectedSlots(
-        tree,
-        include,
-    );
+    new SlotLowerer(host).emitValidSlots(tree);
     const { emitter, trackCallSpans } = host;
     return {
         code: emitter.code,
-        emittedSlotIds,
         segments: emitter.segments,
         spanMap: new PatchSpanMap(emitter.segments, tree.source),
         trackCallSpans,

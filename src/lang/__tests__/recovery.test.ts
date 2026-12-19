@@ -288,7 +288,17 @@ describe('where a broken statement ends', () => {
         [
             'two templates left open each end with their line',
             'kick: $cycle($`c\nhat: $cycle($`d\nbass: $sine(1)',
-            ['kick: $cycle($`c\nhat: $cycle($`d\n'],
+            ['kick: $cycle($`c\n', 'hat: $cycle($`d\n'],
+        ],
+        [
+            'each of two broken tracks in a row is its own',
+            'kick: $saw(\nhat$drums: $noise(.\nbass: $sine(1)',
+            ['kick: $saw(\n', 'hat$drums: $noise(.\n'],
+        ],
+        [
+            'a declaration after a broken track is its own',
+            'kick: $saw(\nconst x = $sine(\nbass: $sine(1)',
+            ['kick: $saw(\n', 'const x = $sine(\n'],
         ],
         [
             'a word the next line would join to is on its own',

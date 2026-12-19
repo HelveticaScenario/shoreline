@@ -1,4 +1,4 @@
-import type { ShorelineDiagnostic, TrackStatement } from './ast';
+import type { ShorelineDiagnostic } from './ast';
 import { oncePer } from './oncePer';
 import type { ParseResult } from './parser';
 import { slotShapes } from './slots/shapes';
@@ -55,9 +55,6 @@ function buildTree(
     extraDiagnostics: readonly ShorelineDiagnostic[],
 ): PatchDocumentTree {
     const shapes = slotShapes(parsed);
-    const trackIndexByNode = new Map<TrackStatement, number>(
-        validation.validTracks.map((track, idx) => [track, idx]),
-    );
     const diagnosticsBySlot = attributeDiagnostics(
         [...validation.diagnostics, ...extraDiagnostics],
         shapes,
@@ -118,11 +115,6 @@ function buildTree(
         return {
             ...shape,
             diagnostics: diagnosticsBySlot[index],
-            trackIndex:
-                shape.node && isTrackSlotKind(shape.kind)
-                    ? (trackIndexByNode.get(shape.node as TrackStatement) ??
-                      null)
-                    : null,
             upstreamBlockers: blockers,
             validity:
                 own !== 'valid'

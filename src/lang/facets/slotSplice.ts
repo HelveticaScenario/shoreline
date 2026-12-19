@@ -7,17 +7,34 @@ import { resolveBuiltinParamName, type FacetParamResolver } from './params';
 import { canonicalEqual, statementRootExpressions } from './syntax';
 import { diffAndSpliceTrack } from './tracks';
 
+/**
+ * Slot texts parsed lately. Each status update diffs the same committed and
+ * live text of every dirty slot again, and the patch's own parse cache is
+ * kept for whole patches.
+ */
+const statementCache = new Map<string, Statement | null>();
+const STATEMENT_CACHE_LIMIT = 64;
+
 /** The one statement `source` holds, or null when it holds another number or does not parse. */
 function parseSingleStatement(source: string): Statement | null {
+    const cached = statementCache.get(source);
+    if (cached !== undefined) {
+        statementCache.delete(source);
+        statementCache.set(source, cached);
+        return cached;
+    }
     const parsed = parseShoreline(source, { cache: false });
-    if (
+    const statement =
         parsed.diagnostics.length > 0 ||
         parsed.broken.length > 0 ||
         parsed.program.body.length !== 1
-    ) {
-        return null;
+            ? null
+            : parsed.program.body[0];
+    statementCache.set(source, statement);
+    if (statementCache.size > STATEMENT_CACHE_LIMIT) {
+        statementCache.delete(statementCache.keys().next().value!);
     }
-    return parsed.program.body[0];
+    return statement;
 }
 
 interface SlotStatementOutcome {

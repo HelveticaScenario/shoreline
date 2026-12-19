@@ -48,7 +48,13 @@ describe('broken statements', () => {
         ["kick: $saw('c').lpf(\n", [['SL1000', '(']]],
         ['a-b: $saw(1)', [['SL1000', ':']]],
         ['if: $saw(1)', [['SL1000', ':']]],
-        ['let const = 1\nkick: $saw(const)', [['SL1000', 'const']]],
+        [
+            'let const = 1\nkick: $saw(const)',
+            [
+                ['SL1000', 'const'],
+                ['SL1000', 'const'],
+            ],
+        ],
         ['const a = 1 +\nkick: $saw(a)', [['SL1000', '+']]],
         [
             'const x = $saw(\nkick: $saw(1)\nlead: $saw(kick).nope()',

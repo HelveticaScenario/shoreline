@@ -42,13 +42,12 @@ ParseResult (Program, comments, broken spans)
   │ validateShorelineAst                    validator.ts
   ▼
 ValidationResult (diagnostics, valid tracks, := bindings)
-  │ lowerShoreline(parsed, 'check' | 'runtime')   lower.ts
-  ▼
-LoweredResult (TypeScript, SpanMap, track call spans)
   │
-  ├─ 'check'   → language server: tsc 7 checks it; answers map back through the SpanMap
-  └─ 'runtime' → language server: transpileModule → CompiledPatch
-                    → main process: executor runs it; PatchPositions maps V8 positions back
+  ├─ lowerShoreline(parsed)                     lower.ts
+  │    → language server: tsc 7 checks it; answers map back through the SpanMap
+  └─ buildPatchDocumentTree → lowerSlotsForRuntime   slotTree.ts, slotLowering.ts
+       → language server: transpileModule
+       → main process: executor runs each valid slot; PatchPositions maps V8 positions back
 ```
 
 Beside that line:
@@ -265,9 +264,9 @@ __SlExpectedN`: it is checked as its place expects while its name keeps the
 - **Broken text** is closed off (`brokenText.ts`) so the rest of the patch
   still checks; its tracks still get their calls and its `:=` names their
   declarations. Text too deep to read is left out.
-- **The run mode** (`'runtime'`) writes the same code without the
-  check-only parts: `__sl_bind`, `void` group uses, `export {}`
-  and the `declare` lines.
+- **The run** (`lowerSlotsForRuntime`) writes each valid slot the same way
+  inside its own `__sl_slot(...)`, without the check-only parts:
+  `__sl_bind`, `void` group uses, `export {}` and the `declare` lines.
 
 ### Track names never wait on inference
 

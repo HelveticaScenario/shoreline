@@ -4,6 +4,7 @@ import {
     loweredToPatch,
     lowerSlotsForRuntime,
     parseShoreline,
+    unrunnableForms,
 } from '../index';
 
 function treeOf(source: string) {
@@ -151,11 +152,11 @@ describe('lowerSlotsForRuntime', () => {
         const tree = treeOf(src);
         const lowered = lowerSlotsForRuntime(tree);
 
-        expect(lowered.emittedSlotIds).toEqual([
-            'setting:$setTempo',
-            'const:root',
-            'track:bass',
-        ]);
+        expect(
+            [...lowered.code.matchAll(/__sl_slot\("([^"]+)"/g)].map(
+                ([, id]) => id,
+            ),
+        ).toEqual(['setting:$setTempo', 'const:root', 'track:bass']);
         expect(lowered.code).not.toContain('broken');
         expect(lowered.code).not.toContain('badLead');
         expect(lowered.code).toContain('__sl_slot("setting:$setTempo"');
@@ -373,6 +374,96 @@ describe('slot identity and mutation edges', () => {
         );
         expect(lowered.code).toContain(
             'function v() { return cfg.a }\n__sl_slot("const:v", "const", ["const:cfg"], () => {});',
+        );
+    });
+});
+
+describe('slots beside broken text', () => {
+    it('keeps each of two broken tracks in a row its own slot', () => {
+        const tree = treeOf(
+            ['kick: $saw(', 'hat: $noise(.', 'bass: $sine(1)'].join('\n'),
+        );
+        expect(tree.slots.map((s) => [s.id, s.validity])).toEqual([
+            ['track:kick', 'syntax_error'],
+            ['track:hat', 'syntax_error'],
+            ['track:bass', 'valid'],
+        ]);
+    });
+
+    it('refuses a statement that breaks a grammar rule wherever else the text is broken', () => {
+        const parsed = parseShoreline(
+            'class A { abstract m(): void }\nk: $sine(1)\nb: $saw(',
+            { cache: false },
+        );
+        const tree = buildPatchDocumentTree(parsed, {
+            extraDiagnostics: unrunnableForms(parsed),
+        });
+        expect(tree.byId.get('const:A')?.validity).toBe('validation_error');
+        expect(tree.byId.get('track:k')?.validity).toBe('valid');
+    });
+});
+
+describe('names declared by more than one slot', () => {
+    it('makes a reader depend on every slot that declares the name', () => {
+        const tree = treeOf(
+            [
+                'enum E { A = 1 }',
+                'enum E { B = 2 }',
+                'k: $sine(E.A + E.B)',
+            ].join('\n'),
+        );
+        expect(tree.byId.get('track:k')?.deps.consts).toEqual([
+            'const:E',
+            'const:E#1',
+        ]);
+    });
+
+    it('refuses only the declarations JavaScript refuses again', () => {
+        const validity = (source: string) => {
+            const parsed = parseShoreline(source, { cache: false });
+            return buildPatchDocumentTree(parsed, {
+                extraDiagnostics: unrunnableForms(parsed),
+            }).slots.map((slot) => [slot.id, slot.validity]);
+        };
+        expect(validity('enum E { A = 1 }\nenum E { B = 2 }')).toEqual([
+            ['const:E', 'valid'],
+            ['const:E#1', 'valid'],
+        ]);
+        expect(validity('var v = 1\nvar v = 2')).toEqual([
+            ['const:v', 'valid'],
+            ['const:v#1', 'valid'],
+        ]);
+        expect(validity('const a = 1\nclass a {}')).toEqual([
+            ['const:a', 'valid'],
+            ['const:a#1', 'validation_error'],
+        ]);
+    });
+
+    it('holds a reader when a later declaration of its name fails', () => {
+        const tree = treeOf(
+            ['const a = 1', 'const a = $sine(', 'k: $sine(a)'].join('\n'),
+        );
+        expect(tree.byId.get('track:k')?.validity).toBe('upstream_error');
+    });
+});
+
+describe('lowering declarations', () => {
+    it('lowers a `:=` in a top-level destructuring default', () => {
+        const tree = treeOf(
+            ['const { a = (f := 3) + f } = {}', 'k: $sine(a)'].join('\n'),
+        );
+        const { code } = lowerSlotsForRuntime(tree);
+        expect(code).not.toContain(':=');
+        expect(code).toContain('let f;');
+    });
+
+    it('builds the modules of each declared name in its own scope', () => {
+        const { code } = lowerSlotsForRuntime(
+            treeOf('const x = 1, y = $saw(2).lpf(400)'),
+        );
+        expect(code).toContain('__sl_in("x", () => { (x = (1)); });');
+        expect(code).toContain(
+            '__sl_in("y", () => { (y = ($saw(2).lpf(400))); });',
         );
     });
 });

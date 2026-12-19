@@ -47,7 +47,7 @@ type MutableShape = {
 };
 
 function slotNames(shapes: readonly SlotShape[]): SlotNames {
-    const consts = new Map<string, string>();
+    const consts = new Map<string, string[]>();
     const tracks = new Map<string, string>();
     const types = new Map<string, string>();
     const claim = (into: Map<string, string>, name: string, id: string) => {
@@ -57,9 +57,13 @@ function slotNames(shapes: readonly SlotShape[]): SlotNames {
     };
     for (const shape of shapes) {
         if (shape.kind === 'const' || shape.kind === 'statement') {
-            shape.declaredNames.forEach((name) =>
-                claim(consts, name, shape.id),
-            );
+            for (const name of shape.declaredNames) {
+                const declarers = consts.get(name) ?? [];
+                if (!declarers.includes(shape.id)) {
+                    declarers.push(shape.id);
+                }
+                consts.set(name, declarers);
+            }
         } else if (shape.name && isTrackSlotKind(shape.kind)) {
             claim(tracks, shape.name, shape.id);
         } else if (shape.name && shape.kind === 'type') {
@@ -115,13 +119,11 @@ function addMutationEdges(
         }
         const mutated = new Set<string>();
         for (const name of written) {
-            const owner = names.consts.get(name);
-            if (owner === shape.id) {
+            const owners = names.consts.get(name) ?? [];
+            if (owners.includes(shape.id)) {
                 continue;
             }
-            if (owner) {
-                mutated.add(owner);
-            }
+            owners.forEach((owner) => mutated.add(owner));
             const writers = writersOf.get(name) ?? [];
             if (!writers.includes(shape.id)) {
                 writers.push(shape.id);
@@ -159,7 +161,6 @@ export const slotShapes = oncePer(
                 const found = recoverBrokenIdentity(sourceText, loose, scopes);
                 return {
                     ...shared,
-                    calleeName: found?.calleeName ?? null,
                     declaredNames: found?.declaredNames ?? [],
                     fullSpan: span,
                     hoisted: false,
@@ -174,7 +175,6 @@ export const slotShapes = oncePer(
                 collapsedCommentSpan(source, comments, found.collapsible);
             return {
                 ...shared,
-                calleeName: found.calleeName,
                 declaredNames: found.declaredNames,
                 fullSpan: collapsed
                     ? {

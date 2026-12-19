@@ -33,17 +33,13 @@ describe('TypeScript the patch parser adds to its library', () => {
         ['for (<any>a of b) {}', 'TSTypeAssertion'],
         // Top-level `using` and `await`.
         ['using x = y()', 'VariableDeclaration'],
-        [
-            'const x = await y',
-            'AwaitExpression',
-            'const x = __sl_in("x", () => (await y));',
-        ],
-    ])('%s', (source, type, expectedRuntime = source) => {
+        ['const x = await y', 'AwaitExpression'],
+    ])('%s', (source, type) => {
         expect(nodeTypes(source)).toContain(type);
-        // The same text between tracks, and as it runs.
+        // The same text between tracks, and as the checker reads it.
         strictParse(`kick: $saw(1)\n${source}\nbass: $sine(2)`);
-        expect(lowerShoreline(parseShoreline(source), 'runtime').code).toBe(
-            expectedRuntime,
+        expect(lowerShoreline(parseShoreline(source)).code).toBe(
+            `${source}\nexport {};\n`,
         );
     });
 });

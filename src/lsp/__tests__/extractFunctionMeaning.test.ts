@@ -72,10 +72,10 @@ extracts('What a function would change is not offered as one', [
     ],
     [
         'a name read outside that it binds',
-        ['kick: {', '  $saw(«$sine(b := 3)», { fm: b })', '}'],
+        ['const f = () => {', '  $saw(«$sine(b := 3)», { fm: b })', '}'],
         {
             constant: [
-                'kick: {',
+                'const f = () => {',
                 '  const extracted = $sine(b := 3)',
                 '  $saw(extracted, { fm: b })',
                 '}',

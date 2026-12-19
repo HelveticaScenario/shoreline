@@ -31,7 +31,6 @@ export interface SlotIdentity {
     readonly key: string;
     readonly name: string | null;
     readonly declaredNames: readonly string[];
-    readonly calleeName: string | null;
     readonly hoisted: boolean;
     /** The declaration `// @collapsed` comments above it fold with, if any. */
     readonly collapsible: TopLevelBinding | null;
@@ -137,7 +136,6 @@ function identity(
     fields: Pick<SlotIdentity, 'kind' | 'key'> & Partial<SlotIdentity>,
 ): SlotIdentity {
     return {
-        calleeName: null,
         collapsible: null,
         declaredNames: [],
         hoisted: false,
@@ -208,7 +206,6 @@ export function slotIdentity(
 function callIdentity(calleeName: string): SlotIdentity {
     const isSetting = GLOBAL_SETTING_CALLEES.has(calleeName);
     return identity({
-        calleeName,
         key: `${isSetting ? 'setting' : 'call'}:${calleeName}`,
         kind: isSetting ? 'globalSetting' : 'globalCall',
     });

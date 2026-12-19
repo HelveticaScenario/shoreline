@@ -8,6 +8,12 @@ import { lower } from './loweringRunner';
 function run(js: string, globals: Record<string, unknown> = {}): unknown[] {
     const logged: unknown[] = [];
     const context = vm.createContext({
+        __sl_slot: (
+            _id: string,
+            _kind: string,
+            _deps: string[],
+            fn: () => void,
+        ) => fn(),
         __sl_in: (_name: string, fn: () => unknown) => fn(),
         __sl_track: (...args: unknown[]) => {
             logged.push(args);

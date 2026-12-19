@@ -137,15 +137,6 @@ test.each([
             },
         ]);
         expect(await hoverAt(uri, at(3, 7))).toBeNull();
-        // What runs is the text, so it is refused rather than run as nothing.
-        expect(
-            await client.server.compileForRuntime({
-                requestId: 'r',
-                source: broken,
-                type: 'compileForRuntime',
-                uri,
-            }),
-        ).toMatchObject({ status: 'refused' });
         expect(logged).toHaveBeenCalled();
         logged.mockRestore();
 

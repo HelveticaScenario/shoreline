@@ -108,7 +108,6 @@ describe('what a patch cannot hold at its top level', () => {
         const source = 'if (x) return\nkick: $saw(seq := 1).amp(seq)';
         const { code, validation } = lowerShoreline(
             parseShoreline(source, { cache: false }),
-            'check',
         );
         expect(validation.bindings.map((b) => b.name)).toEqual(['seq']);
         expect(code).toContain('$saw((seq = __sl_bind(1))).amp(seq)');

@@ -12,9 +12,12 @@ import { topLevelConstBinding } from '../topLevelStatements';
 import { walkAst } from '../walk';
 import type { SlotDependencies } from './types';
 
-/** Slot IDs of the patch's top-level names, each the first slot to declare it. */
+/**
+ * Slot IDs of the patch's top-level names: every slot that declares a value
+ * name, in source order, and the first slot to declare a track or type.
+ */
 export interface SlotNames {
-    readonly consts: ReadonlyMap<string, string>;
+    readonly consts: ReadonlyMap<string, readonly string[]>;
     readonly tracks: ReadonlyMap<string, string>;
     readonly types: ReadonlyMap<string, string>;
 }
@@ -86,6 +89,17 @@ export function collectSlotDeps(
     const tapOrSend = (id: Identifier, targetId: string): void => {
         (sendIds?.has(id) ? busSends : trackTaps).add(targetId);
     };
+    // A value read depends on each slot that declares it: merged `enum`s
+    // and `namespace`s, and names declared again. A slot that declares the
+    // name again depends only on the declarations before it.
+    const addConsts = (name: string): boolean => {
+        const declarers = names.consts.get(name) ?? [];
+        const own = declarers.indexOf(slotId);
+        for (const id of own === -1 ? declarers : declarers.slice(0, own)) {
+            consts.add(id);
+        }
+        return declarers.length > 0;
+    };
     const addType = (id: Identifier): void => {
         const typeId = names.types.get(id.name);
         if (typeId && typeId !== slotId) {
@@ -120,23 +134,17 @@ export function collectSlotDeps(
             if (resolved.scope !== scopes.root || resolved.kind === 'inline') {
                 return;
             }
-            const targetId =
-                resolved.kind === 'track'
-                    ? names.tracks.get(resolved.name)
-                    : names.consts.get(resolved.name);
-            if (!targetId) {
+            if (resolved.kind !== 'track') {
+                addConsts(resolved.name);
                 return;
             }
-            if (resolved.kind === 'track') {
-                tapOrSend(child, targetId);
-            } else if (targetId !== slotId) {
-                consts.add(targetId);
+            const trackId = names.tracks.get(resolved.name);
+            if (trackId) {
+                tapOrSend(child, trackId);
             }
             return;
         }
-        const brokenConstId = names.consts.get(child.name);
-        if (brokenConstId && brokenConstId !== slotId) {
-            consts.add(brokenConstId);
+        if (addConsts(child.name)) {
             return;
         }
         const brokenTrackId = names.tracks.get(child.name);

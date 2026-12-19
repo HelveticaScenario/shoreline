@@ -117,7 +117,6 @@ export class EditChecker {
         const validation = validateShorelineAst(parsed);
         const { code } = lowerShoreline(
             parsed,
-            'check',
             validation,
             expectedTypesOf(validation, this.doc.expected),
         );
