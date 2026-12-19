@@ -13,6 +13,10 @@ use modular_runtime::reference_category::ReferenceCategory;
 /// line.
 const RAMP_SECONDS: f32 = 0.03;
 
+fn default_ramp_seconds() -> f32 {
+    RAMP_SECONDS
+}
+
 #[params(declares_range = (min, max))]
 #[derive(Clone, Deserr, JsonSchema, Connect, LaneCount)]
 #[serde(rename_all = "camelCase")]
@@ -28,10 +32,10 @@ struct SmoothControlParams {
     #[serde(default)]
     #[deserr(default)]
     max: Option<f32>,
-    #[input("seconds the output takes to reach a new value", default = 0.03, range = (0.0, 1.0))]
-    #[serde(default)]
-    #[deserr(default)]
-    ramp_seconds: Option<f32>,
+    #[input("seconds the output takes to reach a new value", range = (0.0, 1.0))]
+    #[serde(default = "default_ramp_seconds")]
+    #[deserr(default = default_ramp_seconds())]
+    ramp_seconds: f32,
 }
 
 fn validate_smooth_control_params(
@@ -39,6 +43,14 @@ fn validate_smooth_control_params(
     _location: deserr::ValuePointerRef,
 ) -> Result<SmoothControlParams, ModuleParamErrors> {
     check_declared_range(params.min, params.max)?;
+    if !(0.0..=1.0).contains(&params.ramp_seconds) {
+        let mut err = ModuleParamErrors::default();
+        err.add(
+            "rampSeconds".to_string(),
+            "rampSeconds must be between 0 and 1".to_string(),
+        );
+        return Err(err);
+    }
     Ok(params)
 }
 
@@ -115,12 +127,7 @@ impl SmoothControl {
 impl modular_runtime::types::PatchUpdateHandler for SmoothControl {
     fn on_patch_update(&mut self) {
         let value = sanitize(self.params.value as f32);
-        let ramp_sec = self
-            .params
-            .ramp_seconds
-            .filter(|s| s.is_finite())
-            .unwrap_or(RAMP_SECONDS)
-            .clamp(0.0, 1.0);
+        let ramp_sec = self.params.ramp_seconds;
         let state = &mut self.state;
         if !state.initialized {
             state.current = value;
@@ -150,7 +157,7 @@ mod tests {
 
     const SR: f32 = 48_000.0;
 
-    fn make_with_ramp(value: f64, ramp_seconds: Option<f32>) -> SmoothControl {
+    fn make_with_ramp(value: f64, ramp_seconds: f32) -> SmoothControl {
         let mut outputs = SmoothControlOutputs::default();
         outputs.set_all_lanes(1);
         let mut s = SmoothControl {
@@ -173,20 +180,16 @@ mod tests {
     }
 
     fn make(value: f64) -> SmoothControl {
-        make_with_ramp(value, None)
+        make_with_ramp(value, RAMP_SECONDS)
     }
 
     /// Mirrors a single-module update: a new control at `value` takes the old
     /// one's state, then runs its patch-update hook.
     fn replace(old: &mut SmoothControl, value: f64) -> SmoothControl {
-        replace_with_ramp(old, value, None)
+        replace_with_ramp(old, value, RAMP_SECONDS)
     }
 
-    fn replace_with_ramp(
-        old: &mut SmoothControl,
-        value: f64,
-        ramp_seconds: Option<f32>,
-    ) -> SmoothControl {
+    fn replace_with_ramp(old: &mut SmoothControl, value: f64, ramp_seconds: f32) -> SmoothControl {
         let mut new = make_with_ramp(value, ramp_seconds);
         new.state = std::mem::take(&mut old.state);
         new.on_patch_update();
@@ -273,13 +276,13 @@ mod tests {
         // the ramp never runs dry between updates, so every sample keeps advancing
         // strictly monotonically with zero stair-stepping plateaus.
         let ramp = 0.08_f32;
-        let mut s = make_with_ramp(0.0, Some(ramp));
+        let mut s = make_with_ramp(0.0, ramp);
         s.update(SR);
         let event_interval = (0.045 * SR) as usize;
         let mut prev = s.outputs.sample.get(0);
         let mut flat_samples = 0usize;
         for step in 1..=10 {
-            s = replace_with_ramp(&mut s, step as f64 * 0.5, Some(ramp));
+            s = replace_with_ramp(&mut s, step as f64 * 0.5, ramp);
             for _ in 0..event_interval {
                 s.update(SR);
                 let out = s.outputs.sample.get(0);
@@ -304,9 +307,9 @@ mod tests {
 
     #[test]
     fn zero_ramp_seconds_snaps_immediately() {
-        let mut s = make_with_ramp(0.0, Some(0.0));
+        let mut s = make_with_ramp(0.0, 0.0);
         s.update(SR);
-        let mut s = replace_with_ramp(&mut s, 3.5, Some(0.0));
+        let mut s = replace_with_ramp(&mut s, 3.5, 0.0);
         s.update(SR);
         assert_eq!(s.outputs.sample.get(0), 3.5);
     }

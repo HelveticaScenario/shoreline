@@ -12,6 +12,10 @@ use napi_derive::napi;
 
 use crate::audio::TransportMeter;
 
+#[path = "session_tempo_change.rs"]
+mod tempo_change;
+use tempo_change::{end_bar_across, is_valid_rate, quarters_per_bar_of};
+
 /// Linear bar-timeline parameters for a live multiplayer session.
 ///
 /// `origin_ms` is the local wall-clock timestamp (ms since Unix epoch, already
@@ -38,24 +42,6 @@ pub struct SessionClockConfig {
     pub next_reset_bar: Option<bool>,
 }
 
-#[inline]
-fn quarters_per_bar_of(numerator: u32, denominator: u32) -> f64 {
-    numerator.max(1) as f64 * 4.0 / denominator.max(1) as f64
-}
-
-#[inline]
-fn is_valid_rate(tempo: f64, numerator: u32, denominator: u32) -> bool {
-    if !(tempo.is_finite()
-        && (1.0..=999.0).contains(&tempo)
-        && (1..=64).contains(&numerator)
-        && (1..=64).contains(&denominator))
-    {
-        return false;
-    }
-    let bars_per_ms = (tempo / 60_000.0) / quarters_per_bar_of(numerator, denominator);
-    bars_per_ms.is_finite() && bars_per_ms > 0.0
-}
-
 impl SessionClockConfig {
     pub(crate) fn is_valid(&self) -> bool {
         self.origin_ms.is_finite()
@@ -68,59 +54,6 @@ impl SessionClockConfig {
     #[inline]
     fn quarters_per_bar(&self) -> f64 {
         quarters_per_bar_of(self.numerator, self.denominator)
-    }
-
-    /// If a valid deferred tempo/time-signature change is scheduled, returns
-    /// `(change_ms, next_origin_bar, next_tempo, next_numerator, next_denominator)`.
-    #[inline]
-    fn pending_change(&self) -> Option<(f64, f64, f64, u32, u32)> {
-        let next_bar = self.next_origin_bar?;
-        let next_tempo = self.next_tempo?;
-        let next_num = self.next_numerator?;
-        let next_den = self.next_denominator?;
-        if !(next_bar.is_finite()
-            && next_bar.abs() <= 1e9
-            && next_bar >= self.origin_bar
-            && is_valid_rate(next_tempo, next_num, next_den))
-        {
-            return None;
-        }
-        let old_bars_per_ms = (self.tempo / 60_000.0) / self.quarters_per_bar();
-        let change_ms = self.origin_ms + (next_bar - self.origin_bar) / old_bars_per_ms;
-        change_ms
-            .is_finite()
-            .then_some((change_ms, next_bar, next_tempo, next_num, next_den))
-    }
-
-    /// Active `(bar, tempo, numerator, denominator)` at `now_ms`, honoring any
-    /// deferred change scheduled at `next_origin_bar`.
-    #[inline]
-    pub(crate) fn segment_at_ms(&self, now_ms: f64) -> (f64, f64, u32, u32) {
-        if let Some((change_ms, next_bar, next_tempo, next_num, next_den)) = self.pending_change()
-            && now_ms >= change_ms
-        {
-            let bars_per_ms = (next_tempo / 60_000.0) / quarters_per_bar_of(next_num, next_den);
-            return (
-                next_bar + (now_ms - change_ms) * bars_per_ms,
-                next_tempo,
-                next_num,
-                next_den,
-            );
-        }
-        let bars_per_ms = (self.tempo / 60_000.0) / self.quarters_per_bar();
-        (
-            self.origin_bar + (now_ms - self.origin_ms) * bars_per_ms,
-            self.tempo,
-            self.numerator,
-            self.denominator,
-        )
-    }
-
-    /// Bar position at `now_ms`.
-    #[inline]
-    #[cfg(test)]
-    pub(crate) fn bar_at_ms(&self, now_ms: f64) -> f64 {
-        self.segment_at_ms(now_ms).0
     }
 }
 
@@ -194,36 +127,7 @@ impl SessionClockState {
             Some(valid) => {
                 // Keep `last_end_bar` across minor offset refinements so phase
                 // slews smoothly; adjust or clear it across transport resets.
-                match self.config {
-                    None => {
-                        self.last_end_bar = None;
-                    }
-                    Some(prev) => {
-                        if prev.next_reset_bar == Some(true)
-                            && valid.next_reset_bar != Some(true)
-                            && let Some(reset_bar) = prev.next_origin_bar
-                            && valid.origin_bar == 0.0
-                        {
-                            // Settled post-switch config: shift `last_end_bar` into the
-                            // reset bar coordinates so PLL continuity stays seamless.
-                            if let Some(end) = self.last_end_bar {
-                                self.last_end_bar = if end >= reset_bar {
-                                    Some(end - reset_bar)
-                                } else {
-                                    None
-                                };
-                            }
-                        } else if valid.origin_bar == 0.0
-                            && valid.next_origin_bar.is_none()
-                            && (prev.origin_bar != 0.0
-                                || (valid.origin_ms - prev.origin_ms).abs() > 100.0)
-                        {
-                            // Fresh transport restart (e.g. immediate buffer switch):
-                            // drop prior PLL history so we snap cleanly to bar 0.
-                            self.last_end_bar = None;
-                        }
-                    }
-                }
+                self.last_end_bar = end_bar_across(self.config, &valid, self.last_end_bar);
                 self.config = Some(valid);
             }
             None => {
@@ -329,11 +233,7 @@ impl SessionClockState {
     #[inline]
     pub(crate) fn external_clock_at_frame(&self, cb_frame: usize) -> Option<ExternalClockState> {
         let buf = self.buffer?;
-        let raw_bar = buf.start_bar + cb_frame as f64 * buf.bars_per_sample;
-        let bar = match buf.reset_at_bar {
-            Some(reset_bar) if raw_bar >= reset_bar => raw_bar - reset_bar,
-            _ => raw_bar,
-        };
+        let bar = buf.transport_bar(buf.start_bar + cb_frame as f64 * buf.bars_per_sample);
         let (bar_phase, bar_index) = if !bar.is_finite() || bar < 0.0 {
             // Park at 0.0 during pre-origin lead-in so ROOT_CLOCK never
             // sawtooths through 0.89..0.99 before snapping back to bar 0.
@@ -414,11 +314,9 @@ impl SessionClockState {
             meter.write_session_clock(false, 0.0, false);
             return;
         };
-        let raw_bar = self.buffer.map(|b| b.start_bar).unwrap_or(cfg.origin_bar);
-        let bar = match self.buffer.and_then(|b| b.reset_at_bar) {
-            Some(reset_bar) if raw_bar >= reset_bar => raw_bar - reset_bar,
-            _ => raw_bar,
-        };
+        let bar = self
+            .buffer
+            .map_or(cfg.origin_bar, |b| b.transport_bar(b.start_bar));
         let (tempo, numerator, denominator) = self
             .buffer
             .map(|b| (b.tempo, b.numerator, b.denominator))
@@ -431,3 +329,7 @@ impl SessionClockState {
 #[cfg(test)]
 #[path = "session_clock_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "session_clock_switch_tests.rs"]
+mod switch_tests;

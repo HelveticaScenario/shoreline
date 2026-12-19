@@ -17,6 +17,7 @@ pub mod module_state;
 pub mod param_errors;
 pub mod params;
 pub mod patch;
+mod patch_structure;
 pub mod poly;
 pub mod profiling;
 pub mod reference_category;

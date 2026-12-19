@@ -64,6 +64,8 @@ pub(crate) struct PatchEditState {
     /// module id in it.
     pub(crate) patches: Vec<SettledPatch>,
     pub(crate) edits: ParamEdits,
+    /// Mute and solo clicks, stamped from `edits`' counter.
+    pub(crate) mixer_edits: crate::mixer_gates::MixerFlagEdits,
 }
 
 impl PatchEditState {

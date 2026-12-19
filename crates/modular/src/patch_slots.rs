@@ -1,5 +1,5 @@
-//! First-class `.sl2` slot ownership, control-group validation, and main-thread
-//! live patch structure state.
+//! The modules each top-level patch statement owns (its slot), control-group
+//! validation, and the main thread's copy of the live patch's structure.
 
 use std::collections::{HashMap, HashSet};
 
@@ -7,22 +7,12 @@ use modular_core::types::{
     ControlGroupSpec, ModuleSpec, PatchMixerSpec, PatchSlotSpec, PatchStructureSnapshot,
 };
 
-use crate::patch_mixer::effective_strip_gates;
+use crate::patch_mixer::validate_mixer;
 use crate::validation::ValidationError;
-
-const VALID_SLOT_KINDS: [&str; 7] = [
-    "const",
-    "statement",
-    "track",
-    "group",
-    "bus",
-    "globalSetting",
-    "globalCall",
-];
 
 /// Validate slot definitions and enforce strict module ownership disjointness:
 /// no module ID may belong to more than one slot.
-pub(crate) fn validate_slots(
+fn validate_slots(
     slots: &[PatchSlotSpec],
     module_by_id: &HashMap<&str, &ModuleSpec>,
     errors: &mut Vec<ValidationError>,
@@ -47,13 +37,6 @@ pub(crate) fn validate_slots(
         }
         if !slot_ids.insert(slot.id.as_str()) {
             push_err(errors, format!("Duplicate slot id '{}'", slot.id), None);
-        }
-        if !VALID_SLOT_KINDS.contains(&slot.kind.as_str()) {
-            push_err(
-                errors,
-                format!("Slot '{}' has invalid kind '{}'", slot.id, slot.kind),
-                None,
-            );
         }
     }
 
@@ -126,7 +109,7 @@ pub(crate) fn validate_slots(
 }
 
 /// Validate [`ControlGroupSpec`] declarations against patch modules and slots.
-pub(crate) fn validate_control_groups(
+fn validate_control_groups(
     groups: &[ControlGroupSpec],
     slots: Option<&[PatchSlotSpec]>,
     module_by_id: &HashMap<&str, &ModuleSpec>,
@@ -205,12 +188,6 @@ pub(crate) fn validate_control_groups(
     }
 }
 
-/// Result of updating a mixer strip's mute/solo flags.
-pub(crate) struct MixerMuteSoloUpdate {
-    pub(crate) gates: HashMap<String, bool>,
-    pub(crate) mute_module_updates: Vec<(String, f64)>,
-}
-
 /// Main-thread shadow of the live patch's first-class structure (slots, mixer,
 /// control groups). Never touched by the audio thread.
 #[derive(Debug, Clone)]
@@ -221,19 +198,38 @@ pub(crate) struct PatchStructureState {
 }
 
 impl PatchStructureState {
+    /// The structure a patch's `slots`, `mixer` and `control_groups` describe
+    /// over its `modules`: `Ok(None)` when it describes none, and every
+    /// inconsistency found when the description does not fit the modules.
     pub(crate) fn from_graph(
         slots: Option<Vec<PatchSlotSpec>>,
         mixer: Option<PatchMixerSpec>,
         control_groups: Option<Vec<ControlGroupSpec>>,
-    ) -> Option<Self> {
+        modules: &[ModuleSpec],
+    ) -> Result<Option<Self>, Vec<ValidationError>> {
         if slots.is_none() && mixer.is_none() && control_groups.is_none() {
-            return None;
+            return Ok(None);
         }
-        Some(Self {
+        let module_by_id: HashMap<&str, &ModuleSpec> =
+            modules.iter().map(|m| (m.id.as_str(), m)).collect();
+        let mut errors = Vec::new();
+        if let Some(ref slots) = slots {
+            validate_slots(slots, &module_by_id, &mut errors);
+        }
+        if let Some(ref mixer) = mixer {
+            validate_mixer(mixer, &module_by_id, &mut errors);
+        }
+        if let Some(ref groups) = control_groups {
+            validate_control_groups(groups, slots.as_deref(), &module_by_id, &mut errors);
+        }
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        Ok(Some(Self {
             slots: slots.unwrap_or_default(),
             mixer,
             control_groups: control_groups.unwrap_or_default(),
-        })
+        }))
     }
 
     pub(crate) fn snapshot(&self) -> PatchStructureSnapshot {
@@ -243,54 +239,12 @@ impl PatchStructureState {
             control_groups: self.control_groups.clone(),
         }
     }
-
-    /// Update a strip's mute/solo flags in the live mixer state, returning the
-    /// full effective gate map plus `(mute_module_id, new_volts)` pairs for every
-    /// strip whose effective gate changed.
-    pub(crate) fn set_mixer_mute_solo(
-        &mut self,
-        key: &str,
-        mute: Option<bool>,
-        solo: Option<bool>,
-    ) -> Result<MixerMuteSoloUpdate, String> {
-        let Some(ref mut mixer) = self.mixer else {
-            return Err("No active patch mixer".to_string());
-        };
-        let before = effective_strip_gates(&mixer.strips);
-        let Some(strip) = mixer.strips.iter_mut().find(|s| s.key == key) else {
-            return Err(format!("Unknown mixer strip '{key}'"));
-        };
-        if strip.kind == "bus" && solo == Some(true) {
-            return Err(format!("Bus strip '{key}' cannot be soloed"));
-        }
-        if let Some(m) = mute {
-            strip.mute = m;
-        }
-        if let Some(s) = solo {
-            strip.solo = s;
-        }
-        let after = effective_strip_gates(&mixer.strips);
-        let mut mute_module_updates = Vec::new();
-        for strip in &mixer.strips {
-            let prev = before.get(&strip.key).copied().unwrap_or(true);
-            let next = after.get(&strip.key).copied().unwrap_or(true);
-            if prev != next
-                && let Some(ref mute_id) = strip.mute_module_id
-            {
-                mute_module_updates.push((mute_id.clone(), if next { 5.0 } else { 0.0 }));
-            }
-        }
-        Ok(MixerMuteSoloUpdate {
-            gates: after,
-            mute_module_updates,
-        })
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use modular_core::types::MixerStripSpec;
+    use modular_core::types::SlotKind;
     use serde_json::json;
 
     fn mod_spec(id: &str, module_type: &str) -> ModuleSpec {
@@ -314,7 +268,7 @@ mod tests {
         let slots = vec![
             PatchSlotSpec {
                 id: "track:bass".to_string(),
-                kind: "track".to_string(),
+                kind: SlotKind::Track,
                 name: Some("bass".to_string()),
                 module_ids: vec!["bass/saw_1".to_string()],
                 hard_deps: vec![],
@@ -322,7 +276,7 @@ mod tests {
             },
             PatchSlotSpec {
                 id: "track:lead".to_string(),
-                kind: "track".to_string(),
+                kind: SlotKind::Track,
                 name: Some("lead".to_string()),
                 module_ids: vec!["bass/saw_1".to_string(), "lead/sine_1".to_string()],
                 hard_deps: vec!["const:missing".to_string()],
@@ -343,13 +297,44 @@ mod tests {
     }
 
     #[test]
+    fn inconsistent_structure_yields_errors_and_no_structure() {
+        let modules = [mod_spec("bass/saw_1", "$saw")];
+        let claim = |id: &str| PatchSlotSpec {
+            id: id.to_string(),
+            kind: SlotKind::Track,
+            name: None,
+            module_ids: vec!["bass/saw_1".to_string()],
+            hard_deps: vec![],
+            symbolic_deps: vec![],
+        };
+        let errors = PatchStructureState::from_graph(
+            Some(vec![claim("track:bass"), claim("track:lead")]),
+            None,
+            None,
+            &modules,
+        )
+        .unwrap_err();
+        assert_eq!(errors.len(), 1);
+        assert!(
+            PatchStructureState::from_graph(None, None, None, &modules)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            PatchStructureState::from_graph(Some(vec![claim("track:bass")]), None, None, &modules)
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
     fn validate_control_groups_rejects_duplicate_control_and_missing_slot() {
         let modules = [mod_spec("__slider_cutoff", "$signal")];
         let by_id: HashMap<&str, &ModuleSpec> =
             modules.iter().map(|m| (m.id.as_str(), m)).collect();
         let slots = vec![PatchSlotSpec {
             id: "track:bass".to_string(),
-            kind: "track".to_string(),
+            kind: SlotKind::Track,
             name: Some("bass".to_string()),
             module_ids: vec![],
             hard_deps: vec![],
@@ -373,42 +358,5 @@ mod tests {
         assert_eq!(errors.len(), 2);
         assert!(errors[0].message.contains("unknown slot 'track:lead'"));
         assert!(errors[1].message.contains("belongs to both group"));
-    }
-
-    #[test]
-    fn set_mixer_mute_solo_returns_changed_mute_module_voltages() {
-        let strip = |key: &str| MixerStripSpec {
-            key: key.to_string(),
-            kind: "track".to_string(),
-            base_channel: 0,
-            channels: 2,
-            group: None,
-            mute: false,
-            solo: false,
-            tap_module_id: format!("__vuTap_{key}"),
-            gate_module_id: Some(format!("__vuGate_{key}")),
-            mute_module_id: Some(format!("__vuMute_{key}")),
-            gain_module_id: None,
-            pan_module_id: None,
-            sends: vec![],
-        };
-        let mut state = PatchStructureState::from_graph(
-            None,
-            Some(PatchMixerSpec {
-                strips: vec![strip("bass"), strip("lead")],
-                main_gain_module_id: None,
-                output_module_id: "ROOT_OUTPUT".to_string(),
-            }),
-            None,
-        )
-        .unwrap();
-
-        let update = state.set_mixer_mute_solo("bass", None, Some(true)).unwrap();
-        assert!(update.gates["bass"]);
-        assert!(!update.gates["lead"]);
-        assert_eq!(
-            update.mute_module_updates,
-            vec![("__vuMute_lead".to_string(), 0.0)]
-        );
     }
 }

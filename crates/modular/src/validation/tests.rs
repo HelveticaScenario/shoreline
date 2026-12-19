@@ -675,3 +675,36 @@ fn test_null_params_is_tolerated() {
 
     assert!(validate_patch(&patch, &schemas).is_ok());
 }
+
+#[test]
+fn inconsistent_slot_and_mixer_metadata_never_rejects_the_patch() {
+    use modular_core::types::{PatchMixerSpec, PatchSlotSpec, SlotKind};
+
+    let schemas = schemas();
+    let claim = |id: &str| PatchSlotSpec {
+        id: id.to_string(),
+        kind: SlotKind::Track,
+        name: None,
+        module_ids: vec!["noise-1".to_string(), "missing".to_string()],
+        hard_deps: vec![],
+        symbolic_deps: vec![],
+    };
+    let patch = PatchGraph {
+        modules: vec![ModuleSpec {
+            id: "noise-1".to_string(),
+            module_type: "$noise".to_string(),
+            id_is_explicit: None,
+            skip_state_transfer: None,
+            params: json!({}),
+        }],
+        slots: Some(vec![claim("track:a"), claim("track:b")]),
+        mixer: Some(PatchMixerSpec {
+            strips: vec![],
+            main_gain_module_id: None,
+            output_module_id: "missing".to_string(),
+        }),
+        ..Default::default()
+    };
+
+    assert!(validate_patch(&patch, &schemas).is_ok());
+}

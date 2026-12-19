@@ -1,6 +1,8 @@
 #[cfg(feature = "alloc-detector")]
 mod alloc_detector;
 
+mod asset_decode;
+mod asset_preload;
 mod audio;
 mod commands;
 #[cfg(target_os = "macos")]
@@ -19,6 +21,7 @@ mod link;
 mod linux_hosts_tests;
 mod media_audio;
 mod midi;
+mod mixer_gates;
 mod output_choice;
 mod panic_log;
 mod param_edits;
@@ -26,10 +29,12 @@ mod params_cache;
 mod patch_edits;
 mod patch_mixer;
 mod patch_slots;
+mod patch_submission;
 mod recording;
 mod scope_buffer;
 mod scope_swap;
 mod session_clock;
+mod staged_patch;
 mod stream_health;
 mod stream_resolve;
 mod streams;
@@ -50,31 +55,30 @@ mod wav_metadata;
 #[global_allocator]
 static GLOBAL_ALLOC: alloc_detector::AudioAllocDetector = alloc_detector::AudioAllocDetector;
 
-use napi::bindgen_prelude::{AsyncTask, Buffer, Float32Array, Task};
+use napi::bindgen_prelude::{Buffer, Float32Array};
 use parking_lot::Mutex;
 use std::{
     collections::HashMap,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, atomic::AtomicU64},
 };
 
 use modular_core::{
     PatchGraph,
     dsp::schema,
-    types::{ROOT_CLOCK_ID, ScopeAutoScaleResult, ScopeBufferKey, ScopeStats},
+    types::{ScopeAutoScaleResult, ScopeBufferKey, ScopeStats},
 };
 use napi::Result;
 use napi_derive::napi;
 
+use crate::asset_decode::{load_drawing_into, load_media_audio_into, load_wav_into};
 use crate::audio::{
     ApplyPatchError, AudioBudgetSnapshot, AudioDeviceCache, AudioState, CurrentAudioState,
     DeviceCacheSnapshot, HostDeviceInfo, PatchSubmission, ScopeControlUpdate, TransportSnapshot,
 };
-use crate::commands::{GraphCommand, QueuedTrigger, TransportMeta};
+use crate::commands::{GraphCommand, QueuedTrigger};
 use crate::midi::MidiInputManager;
 use crate::output_choice::OutputChoice;
+use crate::staged_patch::StagedPatch;
 use crate::stream_resolve::{
     Fit, OpenRequest, OutputTarget, append_warning, chosen_input, host_for_id,
     missing_output_warning, system_default_output_id,
@@ -491,127 +495,6 @@ impl WavCache {
     }
 }
 
-/// Decode a media file's audio track without holding any cache lock (safe on a
-/// worker thread).
-fn decode_media_audio_file(
-    key: &str,
-    full_path: &Path,
-    mtime: SystemTime,
-) -> Result<Option<(WavCacheEntry, WavLoadInfo)>> {
-    let Some(audio) =
-        media_audio::decode_audio(full_path, Some(media_audio::MAX_MEDIA_DURATION_SECONDS))
-            .map_err(napi::Error::from_reason)?
-    else {
-        return Ok(None);
-    };
-    let frame_count = audio.channels.first().map_or(0, Vec::len);
-    let channel_count = audio.channels.len();
-    let wav_metadata = wav_metadata::WavMetadata {
-        sample_rate: audio.sample_rate,
-        frame_count: frame_count as u64,
-        bit_depth: 32,
-        pitch: None,
-        playback: None,
-        bpm: None,
-        beats: None,
-        time_signature: None,
-        bar_count: None,
-        loops: Vec::new(),
-        cue_points: Vec::new(),
-    };
-    let info = build_wav_load_info(
-        key,
-        channel_count as u32,
-        frame_count as u32,
-        &wav_metadata,
-        mtime_to_epoch_millis(mtime),
-    );
-    let entry = WavCacheEntry {
-        data: Arc::new(modular_core::types::WavData::new(
-            modular_core::types::SampleBuffer::from_samples(
-                audio.channels,
-                audio.sample_rate as f32,
-            ),
-            None,
-        )),
-        mtime,
-        metadata: wav_metadata,
-    };
-    Ok(Some((entry, info)))
-}
-
-/// Decode a WAV file and extract RIFF/BPM metadata without holding any cache
-/// lock (safe on a worker thread).
-fn decode_wav_file(
-    path: &str,
-    full_path: &Path,
-    mtime: SystemTime,
-) -> Result<(WavCacheEntry, WavLoadInfo)> {
-    let decoded = media_audio::decode_audio(full_path, None)
-        .map_err(|e| napi::Error::from_reason(format!("Failed to read WAV file: {e}")))?
-        .ok_or_else(|| {
-            napi::Error::from_reason(format!("WAV file has no audio: {}", full_path.display()))
-        })?;
-    let file_sample_rate = decoded.sample_rate as f32;
-    let channels = decoded.channels;
-    let num_channels = channels.len();
-    let frame_count = channels.first().map_or(0, Vec::len);
-
-    // Build a mono mixdown for BPM analysis (cheap — runs once, only on cache miss).
-    let mono_for_analysis: Vec<f32> = if num_channels <= 1 {
-        channels.first().cloned().unwrap_or_default()
-    } else {
-        let scale = 1.0 / num_channels as f32;
-        (0..frame_count)
-            .map(|i| channels.iter().map(|c| c[i]).sum::<f32>() * scale)
-            .collect()
-    };
-
-    // Detect wavetable frame size from vendor-specific RIFF chunks (pre-decode probe).
-    let detected_frame_size = detect_wavetable_frame_size(full_path);
-
-    let wav_data = Arc::new(modular_core::types::WavData::new(
-        modular_core::types::SampleBuffer::from_samples(channels, file_sample_rate),
-        detected_frame_size,
-    ));
-
-    // Extract RIFF metadata (re-open file for a clean read)
-    let mut riff_file = std::fs::File::open(full_path).map_err(|e| {
-        napi::Error::from_reason(format!(
-            "Failed to open WAV for metadata: {} ({})",
-            full_path.display(),
-            e
-        ))
-    })?;
-    let metadata = wav_metadata::extract(
-        &mut riff_file,
-        frame_count as u64,
-        Some(full_path),
-        Some(&mono_for_analysis),
-    )
-    .map_err(|e| {
-        napi::Error::from_reason(format!(
-            "Failed to extract WAV metadata from {}: {}",
-            full_path.display(),
-            e
-        ))
-    })?;
-
-    let info = build_wav_load_info(
-        path,
-        num_channels as u32,
-        frame_count as u32,
-        &metadata,
-        mtime_to_epoch_millis(mtime),
-    );
-    let entry = WavCacheEntry {
-        data: wav_data,
-        mtime,
-        metadata,
-    };
-    Ok((entry, info))
-}
-
 impl WavCache {
     fn resolve_media_audio(
         &self,
@@ -650,217 +533,6 @@ impl WavCache {
                 mtime_to_epoch_millis(mtime),
             )
         })
-    }
-
-    /// Decode the audio track of a workspace media file, returning cached data
-    /// if mtime hasn't changed. `None` means the file has no audio track. The
-    /// entry is keyed `media:<path>`, which is also the path of the returned
-    /// info, so a `Wav` built from it resolves to this entry.
-    fn load_media_audio(&mut self, rel_path: &str) -> Result<Option<WavLoadInfo>> {
-        let (key, full_path, mtime, _) = self.resolve_media_audio(rel_path)?;
-        if let Some(info) = self.cached_info(&key, mtime) {
-            return Ok(Some(info));
-        }
-        match decode_media_audio_file(&key, &full_path, mtime)? {
-            Some((entry, info)) => {
-                self.entries.insert(key, entry);
-                Ok(Some(info))
-            }
-            None => {
-                self.entries.remove(&key);
-                Ok(None)
-            }
-        }
-    }
-
-    /// Load a WAV file, returning cached data if mtime hasn't changed.
-    /// `path` is a workspace or built-in path (see `asset_file`), and is also
-    /// the cache key a `Wav` parameter uses to find the decoded audio.
-    fn load(&mut self, path: &str) -> Result<WavLoadInfo> {
-        let full_path = self.asset_file(path)?;
-        let metadata = std::fs::metadata(&full_path)
-            .map_err(|e| napi::Error::from_reason(format!("cannot read {path} ({e})")))?;
-        let mtime = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-        if let Some(info) = self.cached_info(path, mtime) {
-            return Ok(info);
-        }
-        let (entry, info) = decode_wav_file(path, &full_path, mtime)?;
-        self.entries.insert(path.to_string(), entry);
-        Ok(info)
-    }
-}
-
-pub struct PreloadWavTask {
-    wav_cache: Arc<Mutex<WavCache>>,
-    path: String,
-}
-
-impl Task for PreloadWavTask {
-    type Output = WavLoadInfo;
-    type JsValue = WavLoadInfo;
-
-    fn compute(&mut self) -> Result<Self::Output> {
-        let (full_path, mtime, expected_workspace) = {
-            let cache = self.wav_cache.lock();
-            let full_path = cache.asset_file(&self.path)?;
-            let metadata = std::fs::metadata(&full_path).map_err(|e| {
-                napi::Error::from_reason(format!("cannot read {} ({e})", self.path))
-            })?;
-            let mtime = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-            if let Some(info) = cache.cached_info(&self.path, mtime) {
-                return Ok(info);
-            }
-            (full_path, mtime, cache.workspace_path.clone())
-        };
-
-        let (entry, info) = decode_wav_file(&self.path, &full_path, mtime)?;
-        let mut cache = self.wav_cache.lock();
-        if self.path.starts_with(BUILTIN_PREFIX) || cache.workspace_path == expected_workspace {
-            cache.entries.insert(self.path.clone(), entry);
-        }
-        Ok(info)
-    }
-
-    fn resolve(&mut self, _env: napi::Env, output: Self::Output) -> Result<Self::JsValue> {
-        Ok(output)
-    }
-}
-
-pub struct PreloadMediaAudioTask {
-    wav_cache: Arc<Mutex<WavCache>>,
-    path: String,
-}
-
-impl Task for PreloadMediaAudioTask {
-    type Output = Option<WavLoadInfo>;
-    type JsValue = Option<WavLoadInfo>;
-
-    fn compute(&mut self) -> Result<Self::Output> {
-        let (key, full_path, mtime, expected_workspace) = {
-            let cache = self.wav_cache.lock();
-            let (key, full_path, mtime, workspace) = cache.resolve_media_audio(&self.path)?;
-            if let Some(info) = cache.cached_info(&key, mtime) {
-                return Ok(Some(info));
-            }
-            (key, full_path, mtime, workspace)
-        };
-
-        let decoded = decode_media_audio_file(&key, &full_path, mtime)?;
-        let mut cache = self.wav_cache.lock();
-        if cache.workspace_path == expected_workspace {
-            match decoded {
-                Some((entry, info)) => {
-                    cache.entries.insert(key, entry);
-                    return Ok(Some(info));
-                }
-                None => {
-                    cache.entries.remove(&key);
-                    return Ok(None);
-                }
-            }
-        }
-        Ok(decoded.map(|(_, info)| info))
-    }
-
-    fn resolve(&mut self, _env: napi::Env, output: Self::Output) -> Result<Self::JsValue> {
-        Ok(output)
-    }
-}
-
-pub struct PreloadDrawingTask {
-    wav_cache: Arc<Mutex<WavCache>>,
-    drawing_cache: Arc<Mutex<drawing_cache::DrawingCache>>,
-    path: String,
-    need_morphs: bool,
-}
-
-impl Task for PreloadDrawingTask {
-    type Output = drawing_cache::DrawingLoadInfo;
-    type JsValue = drawing_cache::DrawingLoadInfo;
-
-    fn compute(&mut self) -> Result<Self::Output> {
-        let (file, expected_workspace) = {
-            let cache = self.wav_cache.lock();
-            let file = cache.asset_file(&self.path)?;
-            (file, cache.workspace_path.clone())
-        };
-        if let Some(cached) =
-            self.drawing_cache
-                .lock()
-                .check_cached(&self.path, &file, self.need_morphs)?
-        {
-            return Ok(cached);
-        }
-        let (entry, info) =
-            drawing_cache::decode_drawing_file(&self.path, &file, self.need_morphs)?;
-        let workspace_matches = self.path.starts_with(BUILTIN_PREFIX)
-            || self.wav_cache.lock().workspace_path == expected_workspace;
-        if workspace_matches {
-            self.drawing_cache.lock().insert(self.path.clone(), entry);
-        }
-        Ok(info)
-    }
-
-    fn resolve(&mut self, _env: napi::Env, output: Self::Output) -> Result<Self::JsValue> {
-        Ok(output)
-    }
-}
-
-pub struct PreparePatchTask {
-    state: Arc<AudioState>,
-    staged_patch: Arc<Mutex<Option<StagedPatch>>>,
-    staged_prepare_gen: Arc<AtomicU64>,
-    expected_gen: u64,
-    submission: Option<PatchSubmission>,
-    update_id: u64,
-    sample_rate: u32,
-    midi_devices: std::collections::HashSet<String>,
-    wants_all_midi: bool,
-}
-
-impl Task for PreparePatchTask {
-    type Output = PatchUpdateResult;
-    type JsValue = PatchUpdateResult;
-
-    fn compute(&mut self) -> Result<Self::Output> {
-        let Some(submission) = self.submission.take() else {
-            return Ok(PatchUpdateResult {
-                errors: vec![],
-                update_id: self.update_id as f64,
-            });
-        };
-        if self.staged_prepare_gen.load(Ordering::Acquire) != self.expected_gen {
-            return Ok(PatchUpdateResult {
-                errors: vec![],
-                update_id: self.update_id as f64,
-            });
-        }
-        match self.state.prepare_patch(submission) {
-            Ok(prepared) => {
-                let mut slot = self.staged_patch.lock();
-                if self.staged_prepare_gen.load(Ordering::Acquire) == self.expected_gen {
-                    *slot = Some(StagedPatch {
-                        update_id: self.update_id,
-                        sample_rate: self.sample_rate,
-                        prepared,
-                        midi_devices: std::mem::take(&mut self.midi_devices),
-                        wants_all_midi: self.wants_all_midi,
-                    });
-                }
-                Ok(PatchUpdateResult {
-                    errors: vec![],
-                    update_id: self.update_id as f64,
-                })
-            }
-            Err(err) => Ok(PatchUpdateResult {
-                errors: vec![err],
-                update_id: self.update_id as f64,
-            }),
-        }
-    }
-
-    fn resolve(&mut self, _env: napi::Env, output: Self::Output) -> Result<Self::JsValue> {
-        Ok(output)
     }
 }
 
@@ -994,14 +666,6 @@ pub struct AudioConfigOptions {
     pub input_device_id: Option<String>,
     pub sample_rate: Option<u32>,
     pub buffer_size: Option<u32>,
-}
-
-struct StagedPatch {
-    update_id: u64,
-    sample_rate: u32,
-    prepared: audio::PreparedPatch,
-    midi_devices: std::collections::HashSet<String>,
-    wants_all_midi: bool,
 }
 
 #[napi(js_name = "Synthesizer")]
@@ -1242,81 +906,13 @@ impl Synthesizer {
         self.state.begin_patch_update() as f64
     }
 
-    fn strip_tempo_set(patch: &mut PatchGraph) -> bool {
-        // `tempoSet` is a DSL-only flag, not a real Clock param (serde would
-        // reject the unknown field). Strip it before `apply_param_edits`
-        // validates any edited params against `$clock`.
-        patch
-            .modules
-            .iter_mut()
-            .find(|m| m.id == *ROOT_CLOCK_ID)
-            .and_then(|root_clock| root_clock.params.as_object_mut())
-            .and_then(|obj| obj.remove("tempoSet"))
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false)
-    }
-
-    fn extract_transport_meta(patch: &PatchGraph, tempo_set: bool) -> Option<TransportMeta> {
-        let root_clock = patch.modules.iter().find(|m| m.id == *ROOT_CLOCK_ID)?;
-        let bpm = root_clock
-            .params
-            .get("tempo")
-            .and_then(|v| v.as_f64())
-            .unwrap_or(120.0);
-        let numerator = root_clock
-            .params
-            .get("numerator")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(4) as u32;
-        let denominator = root_clock
-            .params
-            .get("denominator")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(4) as u32;
-        Some(TransportMeta {
-            tempo: bpm,
-            numerator,
-            denominator,
-            tempo_set,
-        })
-    }
-
-    fn normalize_commit_timing(
-        &self,
-        trigger: Option<QueuedTrigger>,
-        reset_clock: Option<bool>,
-        at_bar: Option<f64>,
-    ) -> (QueuedTrigger, bool, Option<f64>) {
-        let reset_clock = reset_clock.unwrap_or(false);
-        let trigger = trigger.unwrap_or(QueuedTrigger::Immediate);
-        // `at_bar` applies only when a multiplayer session clock is active;
-        // stripping it otherwise ensures `SettledPatch::immediate` and Link
-        // `NextBar` quantization never misclassify a stray value.
-        let at_bar = if self.session_clock_config.is_some() {
-            at_bar.filter(|b| b.is_finite())
-        } else {
-            None
-        };
-        let trigger = if reset_clock && at_bar.is_none() && self.link_enabled {
-            QueuedTrigger::NextBar
-        } else {
-            trigger
-        };
-        (trigger, reset_clock, at_bar)
-    }
-
-    pub(crate) fn clear_staged_patch(&self) {
-        self.staged_prepare_gen.fetch_add(1, Ordering::AcqRel);
-        *self.staged_patch.lock() = None;
-    }
-
     /// `stamp` comes from `begin_patch_update`: every `set_module_param` edit
     /// made after it is applied on top of `patch`'s params, except where the
     /// edited params are no longer valid for the patch.
     #[napi]
     pub fn update_patch(
         &mut self,
-        mut patch: PatchGraph,
+        patch: PatchGraph,
         trigger: Option<QueuedTrigger>,
         reset_clock: Option<bool>,
         stamp: f64,
@@ -1327,42 +923,27 @@ impl Synthesizer {
         // Drain deferred deallocations from the audio thread
         self.state.drain_garbage();
 
-        let tempo_set = Self::strip_tempo_set(&mut patch);
-        self.state.apply_param_edits(&mut patch, stamp as u64);
         let (trigger, reset_clock, at_bar) =
             self.normalize_commit_timing(trigger, reset_clock, at_bar);
-
-        // Assign a unique update ID
-        self.next_update_id += 1;
-        let update_id = self.next_update_id;
+        let submission = PatchSubmission {
+            trigger,
+            reset_clock,
+            at_bar,
+            ..self.submission(patch, stamp)
+        };
+        let update_id = submission.update_id;
 
         // Open this patch's MIDI devices proactively (early open is harmless). Closes
         // are deferred: a device the new patch drops is closed only once this update
         // is applied, so the still-playing patch keeps it until the swap. Then prune
         // any deferred closes whose update has since been applied on the audio thread.
-        self.sync_midi_devices_from_patch(&patch, update_id);
+        let (midi_devices, wants_all_midi) = Self::wanted_midi_devices(&submission.graph);
+        self.midi_manager
+            .sync_devices(&midi_devices, wants_all_midi, update_id);
         self.midi_manager
             .prune_disconnects(self.state.transport_meter.read_applied_update_id());
 
-        // Extract tempo/time-signature from ROOT_CLOCK to carry to the audio thread.
-        // The meter write and Link tempo push happen at apply time (see
-        // `apply_patch_update`) so a queued update doesn't change tempo before its
-        // patch swaps in.
-        let transport_meta = Self::extract_transport_meta(&patch, tempo_set);
-
-        let wav_data_snapshot = self.wav_cache.lock().snapshot();
-        let drawing_data_snapshot = self.drawing_cache.lock().snapshot();
-        let errors = self.state.handle_set_patch(PatchSubmission {
-            graph: patch,
-            sample_rate: self.streams.sample_rate as f32,
-            trigger,
-            update_id,
-            wav_data: wav_data_snapshot,
-            drawing_data: drawing_data_snapshot,
-            transport_meta,
-            reset_clock,
-            at_bar,
-        });
+        let errors = self.state.handle_set_patch(submission);
 
         PatchUpdateResult {
             errors,
@@ -1370,198 +951,11 @@ impl Synthesizer {
         }
     }
 
-    /// Phase 1 of 2-phase session patch commit (synchronous): validate,
-    /// construct all modules, settle connections/bounds, and run
-    /// `prepare_resources` WITHOUT mutating the running audio engine.
-    #[napi]
-    pub fn prepare_patch(&mut self, mut patch: PatchGraph, stamp: f64) -> PatchUpdateResult {
-        self.clear_staged_patch();
-        self.state.drain_garbage();
-
-        let tempo_set = Self::strip_tempo_set(&mut patch);
-        self.state.apply_param_edits(&mut patch, stamp as u64);
-
-        self.next_update_id += 1;
-        let update_id = self.next_update_id;
-
-        let (midi_devices, wants_all_midi) =
-            midi::wanted_devices(patch.modules.iter().map(|module| {
-                (
-                    module.module_type.as_str(),
-                    module.params.get("device").and_then(|v| v.as_str()),
-                )
-            }));
-        let transport_meta = Self::extract_transport_meta(&patch, tempo_set);
-        let sample_rate = self.streams.sample_rate;
-        let wav_data = self.wav_cache.lock().snapshot();
-        let drawing_data = self.drawing_cache.lock().snapshot();
-
-        match self.state.prepare_patch(PatchSubmission {
-            graph: patch,
-            sample_rate: sample_rate as f32,
-            trigger: QueuedTrigger::Immediate,
-            update_id,
-            wav_data,
-            drawing_data,
-            transport_meta,
-            reset_clock: false,
-            at_bar: None,
-        }) {
-            Ok(prepared) => {
-                *self.staged_patch.lock() = Some(StagedPatch {
-                    update_id,
-                    sample_rate,
-                    prepared,
-                    midi_devices,
-                    wants_all_midi,
-                });
-                PatchUpdateResult {
-                    errors: vec![],
-                    update_id: update_id as f64,
-                }
-            }
-            Err(err) => PatchUpdateResult {
-                errors: vec![err],
-                update_id: update_id as f64,
-            },
-        }
-    }
-
-    /// Phase 1 of 2-phase session patch commit (off-thread): validates,
-    /// constructs modules, and runs `prepare_resources` (FFT mipmaps,
-    /// convolution IRs) on a background worker thread so the Electron main
-    /// process event loop and network keepalives stay responsive.
-    #[napi(ts_return_type = "Promise<PatchUpdateResult>")]
-    pub fn prepare_patch_async(
-        &mut self,
-        mut patch: PatchGraph,
-        stamp: f64,
-    ) -> AsyncTask<PreparePatchTask> {
-        let expected_gen = self.staged_prepare_gen.fetch_add(1, Ordering::AcqRel) + 1;
-        *self.staged_patch.lock() = None;
-        // `build_prepared_patch` drains deferred audio-thread garbage on the
-        // worker thread so dropping large previous patch resources never stalls
-        // the Electron main thread.
-
-        let tempo_set = Self::strip_tempo_set(&mut patch);
-        self.state.apply_param_edits(&mut patch, stamp as u64);
-
-        self.next_update_id += 1;
-        let update_id = self.next_update_id;
-
-        let (midi_devices, wants_all_midi) =
-            midi::wanted_devices(patch.modules.iter().map(|module| {
-                (
-                    module.module_type.as_str(),
-                    module.params.get("device").and_then(|v| v.as_str()),
-                )
-            }));
-        let transport_meta = Self::extract_transport_meta(&patch, tempo_set);
-        let sample_rate = self.streams.sample_rate;
-        let wav_data = self.wav_cache.lock().snapshot();
-        let drawing_data = self.drawing_cache.lock().snapshot();
-
-        AsyncTask::new(PreparePatchTask {
-            state: Arc::clone(&self.state),
-            staged_patch: Arc::clone(&self.staged_patch),
-            staged_prepare_gen: Arc::clone(&self.staged_prepare_gen),
-            expected_gen,
-            submission: Some(PatchSubmission {
-                graph: patch,
-                sample_rate: sample_rate as f32,
-                trigger: QueuedTrigger::Immediate,
-                update_id,
-                wav_data,
-                drawing_data,
-                transport_meta,
-                reset_clock: false,
-                at_bar: None,
-            }),
-            update_id,
-            sample_rate,
-            midi_devices,
-            wants_all_midi,
-        })
-    }
-
-    /// Phase 2 of 2-phase session patch commit: install the previously staged
-    /// patch matching `update_id` onto the audio thread. Returns `true` if the
-    /// staged patch was committed, or `false` if no matching staged patch is
-    /// available (e.g. superseded, discarded, or sample rate changed), in which
-    /// case the caller should fall back to `update_patch`.
-    #[napi]
-    pub fn commit_prepared_patch(
-        &mut self,
-        update_id: f64,
-        trigger: Option<QueuedTrigger>,
-        reset_clock: Option<bool>,
-        at_bar: Option<f64>,
-    ) -> Result<bool> {
-        let target_id = update_id as u64;
-        let staged = {
-            let mut guard = self.staged_patch.lock();
-            if guard.as_ref().is_some_and(|s| {
-                s.update_id == target_id && s.sample_rate == self.streams.sample_rate
-            }) {
-                guard.take()
-            } else {
-                None
-            }
-        };
-        let Some(staged) = staged else {
-            return Ok(false);
-        };
-        let (trigger, reset_clock, at_bar) =
-            self.normalize_commit_timing(trigger, reset_clock, at_bar);
-
-        self.midi_manager.sync_devices(
-            &staged.midi_devices,
-            staged.wants_all_midi,
-            staged.update_id,
-        );
-        self.midi_manager
-            .prune_disconnects(self.state.transport_meter.read_applied_update_id());
-
-        self.state
-            .commit_prepared_patch(staged.prepared, trigger, reset_clock, at_bar)
-            .map_err(|e| napi::Error::from_reason(e.message))?;
-        Ok(true)
-    }
-
-    /// Drop any staged patch prepared by `prepare_patch` or
-    /// `prepare_patch_async` (optionally scoped to `update_id`) without
-    /// touching the running audio engine.
-    #[napi]
-    pub fn discard_prepared_patch(&mut self, update_id: Option<f64>) {
-        match update_id {
-            Some(id) => {
-                let mut guard = self.staged_patch.lock();
-                if guard.as_ref().is_some_and(|s| s.update_id == id as u64) {
-                    self.staged_prepare_gen.fetch_add(1, Ordering::AcqRel);
-                    *guard = None;
-                }
-            }
-            None => {
-                self.clear_staged_patch();
-            }
-        }
-    }
-
     /// Load a WAV file into the cache, returning metadata about the loaded
     /// sample. `path` starts with `/`, the workspace root.
     #[napi]
     pub fn load_wav(&mut self, path: String) -> Result<WavLoadInfo> {
-        self.wav_cache.lock().load(&path)
-    }
-
-    /// Decode a WAV file into the cache on a background worker thread so large
-    /// files never block the Electron main process event loop or VM timeout.
-    #[napi(ts_return_type = "Promise<WavLoadInfo>")]
-    pub fn preload_wav(&self, path: String) -> AsyncTask<PreloadWavTask> {
-        AsyncTask::new(PreloadWavTask {
-            wav_cache: Arc::clone(&self.wav_cache),
-            path,
-        })
+        load_wav_into(&self.wav_cache, &path)
     }
 
     /// Decode the audio track of a workspace media file into the cache. `None`
@@ -1569,17 +963,7 @@ impl Synthesizer {
     /// parameter uses to refer to the decoded audio.
     #[napi]
     pub fn load_media_audio(&mut self, path: String) -> Result<Option<WavLoadInfo>> {
-        self.wav_cache.lock().load_media_audio(&path)
-    }
-
-    /// Decode a workspace media file's audio track into the cache on a
-    /// background worker thread.
-    #[napi(ts_return_type = "Promise<WavLoadInfo | null>")]
-    pub fn preload_media_audio(&self, path: String) -> AsyncTask<PreloadMediaAudioTask> {
-        AsyncTask::new(PreloadMediaAudioTask {
-            wav_cache: Arc::clone(&self.wav_cache),
-            path,
-        })
+        load_media_audio_into(&self.wav_cache, &path)
     }
 
     /// Traces the SVG drawing at `path`, a workspace (`/...`) or bundled
@@ -1592,25 +976,12 @@ impl Synthesizer {
         path: String,
         blend: Option<bool>,
     ) -> Result<drawing_cache::DrawingLoadInfo> {
-        let file = self.wav_cache.lock().asset_file(&path)?;
-        self.drawing_cache
-            .lock()
-            .load(&path, &file, blend.unwrap_or(true))
-    }
-
-    /// Trace an SVG drawing into the cache on a background worker thread.
-    #[napi(ts_return_type = "Promise<DrawingLoadInfo>")]
-    pub fn preload_drawing(
-        &self,
-        path: String,
-        blend: Option<bool>,
-    ) -> AsyncTask<PreloadDrawingTask> {
-        AsyncTask::new(PreloadDrawingTask {
-            wav_cache: Arc::clone(&self.wav_cache),
-            drawing_cache: Arc::clone(&self.drawing_cache),
-            path,
-            need_morphs: blend.unwrap_or(true),
-        })
+        load_drawing_into(
+            &self.wav_cache,
+            &self.drawing_cache,
+            &path,
+            blend.unwrap_or(true),
+        )
     }
 
     /// The DX7 voices of a `.syx` file, in file order. `path` is a workspace
@@ -1672,12 +1043,16 @@ impl Synthesizer {
                 self.streams.sample_rate as f32,
             )
             .map_err(napi::Error::from_reason)?;
+        self.send_rebuilt(&module_type, rebuilt);
+        Ok(())
+    }
 
-        // Reconcile editor state of the playing patch to the new params
-        // (no-op for stateless types and for edits that landed only in a
-        // queued patch).
+    /// Send modules of `module_type` rebuilt by an edit to the audio thread,
+    /// reconciling the editor state of the one the playing patch takes (no-op
+    /// for stateless types and for edits that landed only in a queued patch).
+    fn send_rebuilt(&self, module_type: &str, rebuilt: Vec<audio::RebuiltModule>) {
         let state_builder = modular_core::dsp::get_module_state_builders()
-            .get(&module_type)
+            .get(module_type)
             .copied();
         if let (Some(builder), Some(landed)) =
             (state_builder, rebuilt.iter().find(|edited| !edited.queued))
@@ -1689,7 +1064,6 @@ impl Synthesizer {
             self.state
                 .send_module_update(edited.id, edited.module, edited.update_id);
         }
-        Ok(())
     }
 
     /// The params of each of `module_ids` in the patch that is playing, or
@@ -1719,6 +1093,7 @@ impl Synthesizer {
         trigger: Option<QueuedTrigger>,
         at_bar: Option<f64>,
     ) -> Result<bool> {
+        let (trigger, _, at_bar) = self.normalize_commit_timing(trigger, None, at_bar);
         let wav_data = self.wav_cache.lock().snapshot();
         self.state
             .try_apply_slot_update(
@@ -1726,14 +1101,17 @@ impl Synthesizer {
                 &modules,
                 self.streams.sample_rate as f32,
                 &wav_data,
-                trigger.unwrap_or(QueuedTrigger::Immediate),
+                trigger,
                 at_bar,
             )
             .map_err(napi::Error::from_reason)
     }
 
-    /// Update a mixer strip's mute/solo flags in the live patch structure and
-    /// push the resulting `$signal` gate updates to the audio thread.
+    /// Set mixer strip `key`'s mute and solo (each left out keeps its value)
+    /// in the playing patch and any queued one, and in a patch update still
+    /// compiling once it arrives, and send the mute modules whose gates
+    /// change. Returns whether each strip of the playing patch is heard, by
+    /// key.
     #[napi]
     pub fn set_mixer_mute_solo(
         &self,
@@ -1752,19 +1130,12 @@ impl Synthesizer {
         Ok(gates)
     }
 
-    /// Extract MIDI device names from patch modules and sync connections.
-    /// `update_id` tags any deferred closes so they only take effect once this
-    /// update is applied on the audio thread (see `MidiInputManager`).
-    fn sync_midi_devices_from_patch(&self, patch: &PatchGraph, update_id: u64) {
-        let (devices, wants_all_devices) =
-            midi::wanted_devices(patch.modules.iter().map(|module| {
-                (
-                    module.module_type.as_str(),
-                    module.params.get("device").and_then(|v| v.as_str()),
-                )
-            }));
-        self.midi_manager
-            .sync_devices(&devices, wants_all_devices, update_id);
+    /// Whether each mixer strip of update `update_id`'s patch is heard, by
+    /// key, with every mute and solo click it has taken. `null` when that
+    /// patch has no mixer or has been replaced.
+    #[napi]
+    pub fn mixer_gates(&self, update_id: f64) -> Option<HashMap<String, bool>> {
+        self.state.mixer_gates(update_id as u64)
     }
 
     #[napi]
@@ -2609,9 +1980,18 @@ mod detect_wavetable_tests {
 
 #[cfg(test)]
 mod wav_cache_tests {
-    use super::WavCache;
+    use super::{WavCache, WavLoadInfo};
+    use parking_lot::Mutex;
     use std::io::Write;
     use std::path::PathBuf;
+
+    /// Load `path` into `cache` as the app does.
+    fn load(cache: &mut WavCache, path: &str) -> napi::Result<WavLoadInfo> {
+        let shared = Mutex::new(std::mem::replace(cache, WavCache::new(PathBuf::new())));
+        let result = super::load_wav_into(&shared, path);
+        *cache = shared.into_inner();
+        result
+    }
 
     /// Build a 16-bit mono PCM wav whose data chunk claims
     /// `claimed_data_bytes` but actually holds only `real_samples`.
@@ -2667,7 +2047,7 @@ mod wav_cache_tests {
         let file_len = std::fs::metadata(&wav_path).expect("stat wav").len();
 
         let mut cache = WavCache::new(workspace.clone());
-        let result = cache.load("/wavs/hostile.wav");
+        let result = load(&mut cache, "/wavs/hostile.wav");
         let _ = std::fs::remove_dir_all(&workspace);
 
         result.expect("a wav with an overlong data chunk must decode");
@@ -2716,7 +2096,7 @@ mod wav_cache_tests {
             .expect("write wav");
 
         let mut cache = WavCache::new(workspace.clone());
-        let result = cache.load("/wavs/trunc.wav");
+        let result = load(&mut cache, "/wavs/trunc.wav");
         let _ = std::fs::remove_dir_all(&workspace);
 
         result.expect("truncated stereo wav must decode without error");
@@ -2757,7 +2137,7 @@ mod wav_cache_tests {
             .and_then(|mut f| f.write_all(&bytes))
             .expect("write wav");
         let mut cache = WavCache::new(workspace.clone());
-        let result = cache.load("/wavs/odd.wav");
+        let result = load(&mut cache, "/wavs/odd.wav");
         let _ = std::fs::remove_dir_all(&workspace);
 
         let info = result.expect("a wav with an odd-length chunk must decode");
@@ -2855,9 +2235,7 @@ mod wav_cache_tests {
         assert_eq!(names.len(), 25, "{names:?}");
         for name in names {
             let path = format!("builtin/tables/mi/{name}");
-            let info = cache
-                .load(&path)
-                .unwrap_or_else(|e| panic!("{path}: {}", e.reason));
+            let info = load(&mut cache, &path).unwrap_or_else(|e| panic!("{path}: {}", e.reason));
             assert_eq!(info.channels, 1, "{path}");
             assert!(
                 [8 * 2048, 16 * 2048].contains(&info.frame_count),
@@ -2886,9 +2264,7 @@ mod wav_cache_tests {
         assert!(!names.is_empty());
         for name in names {
             let path = format!("builtin/irs/{name}");
-            let info = cache
-                .load(&path)
-                .unwrap_or_else(|e| panic!("{path}: {}", e.reason));
+            let info = load(&mut cache, &path).unwrap_or_else(|e| panic!("{path}: {}", e.reason));
             assert!([1, 2].contains(&info.channels), "{path}");
             let seconds = info.frame_count as f64 / f64::from(info.sample_rate);
             assert!((0.5..=20.0).contains(&seconds), "{path}: {seconds} s");
@@ -2905,8 +2281,7 @@ mod wav_cache_tests {
         let mut cache = WavCache::new(std::path::PathBuf::new());
         cache.set_builtin_path(assets);
 
-        let info = cache
-            .load("builtin/wavs/amen.wav")
+        let info = load(&mut cache, "builtin/wavs/amen.wav")
             .unwrap_or_else(|e| panic!("amen.wav: {}", e.reason));
         assert_eq!(info.channels, 2);
         assert_eq!(info.sample_rate, 44_100);

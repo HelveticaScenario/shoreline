@@ -119,24 +119,6 @@ impl DrawingCache {
         self.entries.insert(path, entry);
     }
 
-    /// Traces the SVG at `file`, which `path` names, unless the cache holds it
-    /// unchanged (and with morph tables built when `need_morphs` is set). A
-    /// file that changed replaces its old table; an unblended entry is upgraded
-    /// in place when a patch asks for `blend: true`.
-    pub(crate) fn load(
-        &mut self,
-        path: &str,
-        file: &Path,
-        need_morphs: bool,
-    ) -> Result<DrawingLoadInfo> {
-        if let Some(cached) = self.check_cached(path, file, need_morphs)? {
-            return Ok(cached);
-        }
-        let (entry, loaded) = decode_drawing_file(path, file, need_morphs)?;
-        self.insert(path.to_string(), entry);
-        Ok(loaded)
-    }
-
     /// Forgets the workspace's drawings, keeping the bundled ones.
     pub(crate) fn forget_workspace(&mut self) {
         self.entries
@@ -178,6 +160,23 @@ mod tests {
         }
     }
 
+    /// Load the drawing `path` names, `file` in the scratch folder taken as
+    /// the workspace, into `cache` as the app does.
+    fn load(
+        cache: &mut DrawingCache,
+        path: &str,
+        file: &Path,
+        need_morphs: bool,
+    ) -> Result<DrawingLoadInfo> {
+        let workspace = parking_lot::Mutex::new(crate::WavCache::new(
+            file.parent().expect("file in a folder").to_path_buf(),
+        ));
+        let shared = parking_lot::Mutex::new(std::mem::take(cache));
+        let result = crate::asset_decode::load_drawing_into(&workspace, &shared, path, need_morphs);
+        *cache = shared.into_inner();
+        result
+    }
+
     impl Drop for Scratch {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
@@ -208,7 +207,7 @@ mod tests {
         std::fs::write(&file, &svg).unwrap();
 
         let mut cache = DrawingCache::default();
-        let info = cache.load("/clip.svg", &file, false).unwrap();
+        let info = load(&mut cache, "/clip.svg", &file, false).unwrap();
         assert_eq!(info.path, "/clip.svg");
         assert!((info.aspect - 1.0).abs() < 1e-6);
         let snapshot = cache.snapshot();
@@ -228,13 +227,13 @@ mod tests {
         let file = dir.path().join("d.svg");
         std::fs::write(&file, frames_svg(1, 0)).unwrap();
         let mut cache = DrawingCache::default();
-        cache.load("/d.svg", &file, false).unwrap();
+        load(&mut cache, "/d.svg", &file, false).unwrap();
         let first = Arc::clone(&cache.snapshot()["/d.svg"]);
-        cache.load("/d.svg", &file, false).unwrap();
+        load(&mut cache, "/d.svg", &file, false).unwrap();
         assert!(Arc::ptr_eq(&first, &cache.snapshot()["/d.svg"]));
 
         std::fs::write(&file, frames_svg(2, 0)).unwrap();
-        cache.load("/d.svg", &file, false).unwrap();
+        load(&mut cache, "/d.svg", &file, false).unwrap();
         assert!(!Arc::ptr_eq(&first, &cache.snapshot()["/d.svg"]));
     }
 
@@ -245,24 +244,24 @@ mod tests {
         std::fs::write(&file, frames_svg(3, 0)).unwrap();
         let mut cache = DrawingCache::default();
 
-        cache.load("/anim.svg", &file, false).unwrap();
+        load(&mut cache, "/anim.svg", &file, false).unwrap();
         let unblended = Arc::clone(&cache.snapshot()["/anim.svg"]);
         assert!(!unblended.has_morphs());
 
         // Subsequent unblended loads reuse the cached frames-only table.
-        cache.load("/anim.svg", &file, false).unwrap();
+        load(&mut cache, "/anim.svg", &file, false).unwrap();
         assert!(Arc::ptr_eq(&unblended, &cache.snapshot()["/anim.svg"]));
 
         // Requesting blend upgrades the cached table to include morph pairs.
-        cache.load("/anim.svg", &file, true).unwrap();
+        load(&mut cache, "/anim.svg", &file, true).unwrap();
         let blended = Arc::clone(&cache.snapshot()["/anim.svg"]);
         assert!(blended.has_morphs());
         assert!(!Arc::ptr_eq(&unblended, &blended));
 
         // Later unblended or blended loads both reuse the upgraded table.
-        cache.load("/anim.svg", &file, false).unwrap();
+        load(&mut cache, "/anim.svg", &file, false).unwrap();
         assert!(Arc::ptr_eq(&blended, &cache.snapshot()["/anim.svg"]));
-        cache.load("/anim.svg", &file, true).unwrap();
+        load(&mut cache, "/anim.svg", &file, true).unwrap();
         assert!(Arc::ptr_eq(&blended, &cache.snapshot()["/anim.svg"]));
     }
 
@@ -275,7 +274,7 @@ mod tests {
             .set_len(MAX_DRAWING_BYTES + 1)
             .unwrap();
         let mut cache = DrawingCache::default();
-        let err = cache.load("/huge.svg", &file, false).err().unwrap();
+        let err = load(&mut cache, "/huge.svg", &file, false).err().unwrap();
         assert!(err.reason.contains("limited to 64 MB"), "{}", err.reason);
     }
 }

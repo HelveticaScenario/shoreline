@@ -147,8 +147,9 @@ impl PreviousIds for TransferSourceIds<'_> {
     }
 }
 
-/// Pre-built replacement modules for a single isolated `.sl2` slot whose
-/// topology and external boundary contract match the playing patch.
+/// Pre-built replacement modules for the modules one slot (a top-level patch
+/// statement) owns, whose topology and connections to the rest of the patch
+/// match the playing patch.
 ///
 /// Applied on the audio thread with zero allocation by swapping each module in
 /// place, transferring state, reconnecting, and stowing every displaced module
@@ -163,6 +164,15 @@ pub(crate) struct SlotUpdate {
     pub(crate) modules: Vec<(String, Box<dyn Sampleable>, bool)>,
     /// Optional session-clock target bar when synced in multiplayer.
     pub(crate) at_bar: Option<f64>,
+}
+
+impl std::fmt::Debug for SlotUpdate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SlotUpdate")
+            .field("slot_id", &self.slot_id)
+            .field("base_update_id", &self.base_update_id)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Commands sent to audio thread via the command queue.
@@ -231,8 +241,17 @@ pub(crate) enum GraphCommand {
 /// Error types that can be reported from the audio thread back to the main thread.
 #[derive(Debug)]
 pub(crate) enum AudioError {
-    GarbageQueueFull { message: PushError<GarbageItem> },
-    MessageDispatchFailed { message: Error },
+    GarbageQueueFull {
+        message: PushError<GarbageItem>,
+    },
+    MessageDispatchFailed {
+        message: Error,
+    },
+    /// A slot update arrived while every queued slot update entry was taken,
+    /// and was dropped; it rides back here for deallocation.
+    SlotUpdateDropped {
+        update: Box<SlotUpdate>,
+    },
 }
 
 impl std::fmt::Display for AudioError {
@@ -247,6 +266,13 @@ impl std::fmt::Display for AudioError {
             }
             AudioError::MessageDispatchFailed { message } => {
                 write!(f, "Failed to dispatch message: {}", message)
+            }
+            AudioError::SlotUpdateDropped { update } => {
+                write!(
+                    f,
+                    "Dropped the update to slot '{}': too many slot updates were waiting",
+                    update.slot_id
+                )
             }
         }
     }

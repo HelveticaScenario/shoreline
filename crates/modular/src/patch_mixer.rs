@@ -1,74 +1,11 @@
-//! First-class patch mixer validation, mute/solo gating, and closing-gate derivation.
+//! First-class patch mixer validation.
 
 use std::collections::{HashMap, HashSet};
 
-use modular_core::types::{MixerStripSpec, ModuleSpec, PatchMixerSpec};
+use modular_core::types::{MixerStripSpec, ModuleSpec, PatchMixerSpec, StripKind};
 
+use crate::track_gates::TRACK_GATE;
 use crate::validation::ValidationError;
-
-const VALID_STRIP_KINDS: [&str; 3] = ["track", "group", "bus"];
-
-/// Effective audibility gate (`true` = open, `false` = muted) for each strip key.
-///
-/// Mirrors `src/shared/dsl/trackGates.ts`:
-/// - With no solo anywhere, every strip plays unless muted.
-/// - With any solo active, a bus plays unless muted; a track or group plays if
-///   soloed itself, or unmuted and either plays into a soloed group or carries
-///   a soloed descendant.
-pub(crate) fn effective_strip_gates(strips: &[MixerStripSpec]) -> HashMap<String, bool> {
-    let by_key: HashMap<&str, &MixerStripSpec> =
-        strips.iter().map(|s| (s.key.as_str(), s)).collect();
-    let mut gates = HashMap::with_capacity(strips.len());
-
-    if !strips.iter().any(|s| s.solo) {
-        for s in strips {
-            gates.insert(s.key.clone(), !s.mute);
-        }
-        return gates;
-    }
-
-    let mut carries_solo: HashSet<&str> = HashSet::new();
-    for s in strips {
-        if !s.solo {
-            continue;
-        }
-        let mut seen: HashSet<&str> = HashSet::new();
-        let mut cur = s.group.as_deref();
-        while let Some(g) = cur {
-            if !seen.insert(g) {
-                break;
-            }
-            carries_solo.insert(g);
-            cur = by_key.get(g).and_then(|parent| parent.group.as_deref());
-        }
-    }
-
-    let in_soloed_group = |strip: &MixerStripSpec| -> bool {
-        let mut seen: HashSet<&str> = HashSet::new();
-        let mut cur = strip.group.as_deref();
-        while let Some(g) = cur {
-            if !seen.insert(g) {
-                break;
-            }
-            if by_key.get(g).is_some_and(|parent| parent.solo) {
-                return true;
-            }
-            cur = by_key.get(g).and_then(|parent| parent.group.as_deref());
-        }
-        false
-    };
-
-    for s in strips {
-        let open = if s.kind == "bus" {
-            !s.mute
-        } else {
-            s.solo || (!s.mute && (carries_solo.contains(s.key.as_str()) || in_soloed_group(s)))
-        };
-        gates.insert(s.key.clone(), open);
-    }
-
-    gates
-}
 
 /// Validate a [`PatchMixerSpec`] against the patch's module map.
 pub(crate) fn validate_mixer(
@@ -132,17 +69,6 @@ pub(crate) fn validate_mixer(
     }
 
     for strip in &mixer.strips {
-        if !VALID_STRIP_KINDS.contains(&strip.kind.as_str()) {
-            push_err(
-                errors,
-                format!(
-                    "Mixer strip '{}' has invalid kind '{}'",
-                    strip.key, strip.kind
-                ),
-                None,
-            );
-        }
-
         if strip.channels != 1 && strip.channels != 2 {
             push_err(
                 errors,
@@ -203,10 +129,10 @@ pub(crate) fn validate_mixer(
                     ),
                     Some(gate_id.clone()),
                 ),
-                Some(m) if m.module_type != "_trackGate" => push_err(
+                Some(m) if m.module_type != TRACK_GATE => push_err(
                     errors,
                     format!(
-                        "Mixer strip '{}' gate module '{}' must be a _trackGate, got '{}'",
+                        "Mixer strip '{}' gate module '{}' must be a {TRACK_GATE}, got '{}'",
                         strip.key, gate_id, m.module_type
                     ),
                     Some(gate_id.clone()),
@@ -247,7 +173,7 @@ pub(crate) fn validate_mixer(
             }
         }
 
-        if strip.kind == "bus" {
+        if strip.kind == StripKind::Bus {
             if strip.group.is_some() {
                 push_err(
                     errors,
@@ -281,10 +207,10 @@ pub(crate) fn validate_mixer(
                     ),
                     None,
                 ),
-                Some(parent) if parent.kind != "group" => push_err(
+                Some(parent) if parent.kind != StripKind::Group => push_err(
                     errors,
                     format!(
-                        "Mixer strip '{}' group target '{}' is a '{}', not a group",
+                        "Mixer strip '{}' group target '{}' is a {:?}, not a group",
                         strip.key, parent_key, parent.kind
                     ),
                     None,
@@ -331,10 +257,10 @@ pub(crate) fn validate_mixer(
                     ),
                     None,
                 ),
-                Some(bus) if bus.kind != "bus" => push_err(
+                Some(bus) if bus.kind != StripKind::Bus => push_err(
                     errors,
                     format!(
-                        "Mixer strip '{}' send target '{}' is a '{}', not a bus",
+                        "Mixer strip '{}' send target '{}' is a {:?}, not a bus",
                         strip.key, send.bus_key, bus.kind
                     ),
                     None,
@@ -363,10 +289,16 @@ mod tests {
     use modular_core::types::MixerSendSpec;
     use serde_json::json;
 
-    fn strip(key: &str, kind: &str, mute: bool, solo: bool, group: Option<&str>) -> MixerStripSpec {
+    fn strip(
+        key: &str,
+        kind: StripKind,
+        mute: bool,
+        solo: bool,
+        group: Option<&str>,
+    ) -> MixerStripSpec {
         MixerStripSpec {
             key: key.to_string(),
-            kind: kind.to_string(),
+            kind,
             base_channel: 0,
             channels: 2,
             group: group.map(ToString::to_string),
@@ -392,51 +324,15 @@ mod tests {
     }
 
     #[test]
-    fn effective_gates_respect_solo_groups_and_buses() {
-        let strips = vec![
-            strip("drums", "group", false, false, None),
-            strip("kick", "track", false, true, Some("drums")),
-            strip("hat", "track", false, false, Some("drums")),
-            strip("bass", "track", false, false, None),
-            strip("verb", "bus", false, false, None),
-            strip("delay", "bus", true, false, None),
-        ];
-
-        let gates = effective_strip_gates(&strips);
-        assert!(gates["kick"]);
-        assert!(gates["drums"], "group carrying solo stays open");
-        assert!(!gates["hat"], "unsoloed sibling is gated");
-        assert!(!gates["bass"], "unsoloed track is gated");
-        assert!(gates["verb"], "unmuted bus plays through solo");
-        assert!(!gates["delay"], "muted bus stays closed");
-    }
-
-    #[test]
-    fn soloed_group_opens_unmuted_members() {
-        let strips = vec![
-            strip("drums", "group", false, true, None),
-            strip("kick", "track", false, false, Some("drums")),
-            strip("hat", "track", true, false, Some("drums")),
-            strip("bass", "track", false, false, None),
-        ];
-
-        let gates = effective_strip_gates(&strips);
-        assert!(gates["drums"]);
-        assert!(gates["kick"]);
-        assert!(!gates["hat"], "muted child stays muted");
-        assert!(!gates["bass"]);
-    }
-
-    #[test]
     fn validate_mixer_rejects_group_cycles_and_bus_violations() {
-        let mut bus = strip("verb", "bus", false, true, Some("g1"));
+        let mut bus = strip("verb", StripKind::Bus, false, true, Some("g1"));
         bus.sends.push(MixerSendSpec {
             bus_key: "verb".to_string(),
             level_module_id: None,
             level: 2.0,
         });
-        let g1 = strip("g1", "group", false, false, Some("g2"));
-        let g2 = strip("g2", "group", false, false, Some("g1"));
+        let g1 = strip("g1", StripKind::Group, false, false, Some("g2"));
+        let g2 = strip("g2", StripKind::Group, false, false, Some("g1"));
 
         let modules = vec![
             mod_spec("ROOT_OUTPUT", "$signal", json!({ "value": 0.0 })),
@@ -447,7 +343,7 @@ mod tests {
             ),
             mod_spec(
                 "__vuGate_verb",
-                "_trackGate",
+                TRACK_GATE,
                 json!({ "input": 0.0, "gate": 5.0 }),
             ),
             mod_spec("__vuMute_verb", "$signal", json!({ "value": 5.0 })),
@@ -455,7 +351,7 @@ mod tests {
             mod_spec("__vuTap_g1", "$gain", json!({ "input": 0.0, "level": 5.0 })),
             mod_spec(
                 "__vuGate_g1",
-                "_trackGate",
+                TRACK_GATE,
                 json!({ "input": 0.0, "gate": 5.0 }),
             ),
             mod_spec("__vuMute_g1", "$signal", json!({ "value": 5.0 })),
@@ -463,7 +359,7 @@ mod tests {
             mod_spec("__vuTap_g2", "$gain", json!({ "input": 0.0, "level": 5.0 })),
             mod_spec(
                 "__vuGate_g2",
-                "_trackGate",
+                TRACK_GATE,
                 json!({ "input": 0.0, "gate": 5.0 }),
             ),
             mod_spec("__vuMute_g2", "$signal", json!({ "value": 5.0 })),

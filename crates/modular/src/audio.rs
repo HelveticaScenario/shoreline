@@ -7,7 +7,6 @@ use cpal::traits::{DeviceTrait, HostTrait};
 
 use modular_core::PORT_MAX_LANES;
 use modular_core::PatchGraph;
-use modular_core::dsp::schema;
 use modular_core::dsp::utilities::video_tap;
 use modular_core::dsp::utils::OUTPUT_FULL_SCALE_VOLTS;
 use modular_core::profiling::{ModuleProfileAccum, ModuleProfileCollection};
@@ -15,9 +14,9 @@ use modular_core::profiling::{ModuleProfileAccum, ModuleProfileCollection};
 use modular_core::types::ClockMessages;
 use modular_core::types::Message;
 use modular_core::types::OutputType;
+use modular_core::types::PreviousIds;
 #[cfg(test)]
 use modular_core::types::ScopeMode;
-use modular_core::types::{PreviousIds, SameIds};
 use napi::Result;
 use napi::bindgen_prelude::Float32Array;
 use napi_derive::napi;
@@ -93,55 +92,6 @@ impl ModuleStateMetaCache {
             metas.contains_key(id) || self.pending.iter().any(|(_, m)| m.contains_key(id))
         });
         self.live = metas;
-    }
-}
-
-/// Structural signature of a module's params JSON used to decide whether an
-/// isolated per-slot audio-thread swap can reuse the playing patch's Tarjan
-/// SCC mode, polyphony lane count, bounds settlement, and resource tables.
-/// Any change to cable objects, array lengths, object key sets, value kinds, or
-/// bounds/resource-affecting keys produces a different signature and triggers a
-/// safe fallback to full `apply_patch`.
-#[derive(PartialEq)]
-enum WiringShape {
-    Null,
-    Bool,
-    Number,
-    String,
-    Exact(serde_json::Value),
-    Array(Vec<WiringShape>),
-    Object(std::collections::BTreeMap<String, WiringShape>),
-}
-
-const STRUCTURAL_PARAM_KEYS: &[&str] = &[
-    "min", "max", "mode", "voices", "lanes", "channels", "wav", "drawing", "sample", "file",
-    "path", "range",
-];
-
-fn param_wiring_signature(val: &serde_json::Value) -> WiringShape {
-    match val {
-        serde_json::Value::Null => WiringShape::Null,
-        serde_json::Value::Bool(_) => WiringShape::Bool,
-        serde_json::Value::Number(_) => WiringShape::Number,
-        serde_json::Value::String(_) => WiringShape::String,
-        serde_json::Value::Array(items) => {
-            WiringShape::Array(items.iter().map(param_wiring_signature).collect())
-        }
-        serde_json::Value::Object(map) => {
-            if map.contains_key("module") {
-                return WiringShape::Exact(val.clone());
-            }
-            let mut entries = std::collections::BTreeMap::new();
-            for (k, v) in map {
-                let shape = if STRUCTURAL_PARAM_KEYS.contains(&k.as_str()) {
-                    WiringShape::Exact(v.clone())
-                } else {
-                    param_wiring_signature(v)
-                };
-                entries.insert(k.clone(), shape);
-            }
-            WiringShape::Object(entries)
-        }
     }
 }
 
@@ -716,17 +666,6 @@ pub(crate) struct PatchSubmission {
     pub at_bar: Option<f64>,
 }
 
-/// A fully constructed, resource-prepared patch staged on the main thread,
-/// ready to be committed to the audio thread in sub-millisecond time.
-/// Dropping a `PreparedPatch` without committing frees everything on the main
-/// thread with zero side effects on the running audio engine.
-pub(crate) struct PreparedPatch {
-    pub(crate) update: PatchUpdate,
-    pub(crate) settled: SettledPatch,
-    pub(crate) state_metas: ModuleStateMetas,
-    pub(crate) state_live: HashMap<String, Box<dyn ModuleLiveState>>,
-}
-
 #[napi(object)]
 pub struct ApplyPatchError {
     pub message: String,
@@ -752,7 +691,6 @@ impl From<napi::Error> for ApplyPatchError {
 }
 
 use crate::validation::ValidationError;
-use crate::validation::validate_patch;
 
 /// Volts-to-full-scale factor for audio output.
 const AUDIO_OUTPUT_ATTENUATION: f32 = 1.0 / OUTPUT_FULL_SCALE_VOLTS;
@@ -1670,6 +1608,33 @@ impl AudioState {
             return Ok(Vec::new());
         }
         let mut rebuilt = Vec::new();
+        self.rebuild_targets(
+            state,
+            constructor,
+            id,
+            module_type,
+            ops,
+            sample_rate,
+            &mut rebuilt,
+        )?;
+        state.commit(&rebuilt);
+        Ok(rebuilt)
+    }
+
+    /// Append to `rebuilt` module `id` rebuilt with `ops` applied for each
+    /// patch the edit reaches, without storing the edited params in any
+    /// patch. Call after `prune_patches` returned true. Main thread.
+    #[expect(clippy::too_many_arguments)]
+    fn rebuild_targets(
+        &self,
+        state: &PatchEditState,
+        constructor: &modular_core::types::SampleableConstructor,
+        id: &str,
+        module_type: &str,
+        ops: &[crate::param_edits::ParamOp],
+        sample_rate: f32,
+        rebuilt: &mut Vec<RebuiltModule>,
+    ) -> std::result::Result<(), String> {
         for (patch, target_id, queued) in state.targets(id) {
             let Some((target_id, params)) = patch.edited(target_id, module_type, ops) else {
                 continue;
@@ -1697,8 +1662,7 @@ impl AudioState {
                 params,
             });
         }
-        state.commit(&rebuilt);
-        Ok(rebuilt)
+        Ok(())
     }
 
     /// Build module `id` of `module_type` from `params`, prepared as
@@ -1850,240 +1814,6 @@ impl AudioState {
         self.stopped.store(true, Ordering::SeqCst);
         let _ = self.send_command(GraphCommand::Stop);
         self.patch_edits.lock().patches.clear();
-    }
-
-    /// Try to apply an isolated per-slot update on the audio thread without a
-    /// full patch swap. Returns `Ok(true)` when `slot_id` exists in the playing
-    /// patch with an identical `(id, module_type)` module set, invariant cable
-    /// wiring / polyphony / bounds-affecting params, and every module rebuilds
-    /// under the playing patch's settlement; returns `Ok(false)` when the caller
-    /// should fall back to a full `apply_patch`. Main thread only.
-    pub(crate) fn try_apply_slot_update(
-        &self,
-        slot_id: &str,
-        modules: &[modular_core::types::ModuleSpec],
-        sample_rate: f32,
-        wav_data: &HashMap<String, Arc<modular_core::types::WavData>>,
-        trigger: QueuedTrigger,
-        at_bar: Option<f64>,
-    ) -> std::result::Result<bool, String> {
-        let mut state = self.patch_edits.lock();
-        if !self.prune_patches(&mut state) {
-            return Ok(false);
-        }
-        // Only take the isolated per-slot path when no full patch swap is
-        // already queued ahead of it, preserving strict update ordering.
-        if state.patches.len() > 1 {
-            return Ok(false);
-        }
-        let playing = &state.patches[0];
-        let Some(ref structure) = playing.structure else {
-            return Ok(false);
-        };
-        let Some(slot_spec) = structure.slots.iter().find(|s| s.id == slot_id) else {
-            return Ok(false);
-        };
-        if slot_spec.module_ids.is_empty() || slot_spec.module_ids.len() != modules.len() {
-            return Ok(false);
-        }
-
-        let is_immediate = matches!(trigger, QueuedTrigger::Immediate) && at_bar.is_none();
-        let state_builders = modular_core::dsp::get_module_state_builders();
-        let owned: std::collections::HashSet<&str> =
-            slot_spec.module_ids.iter().map(String::as_str).collect();
-        let mut seen: std::collections::HashSet<&str> =
-            std::collections::HashSet::with_capacity(modules.len());
-        let constructors = modular_core::dsp::get_constructors();
-        struct BuiltSlotModule {
-            id: String,
-            module: Box<dyn modular_core::types::Sampleable>,
-            params: serde_json::Value,
-            skip_transfer: bool,
-        }
-        struct BuiltSlotState {
-            id: String,
-            live: Box<dyn ModuleLiveState>,
-            meta: Box<dyn ModuleStateMeta>,
-        }
-        let mut built: Vec<BuiltSlotModule> = Vec::with_capacity(modules.len());
-        let mut state_updates: Vec<BuiltSlotState> = Vec::new();
-
-        for spec in modules {
-            if !owned.contains(spec.id.as_str()) || !seen.insert(spec.id.as_str()) {
-                return Ok(false);
-            }
-            let Some((existing_type, existing_params)) = playing.modules.get(&spec.id) else {
-                return Ok(false);
-            };
-            if existing_type != &spec.module_type {
-                return Ok(false);
-            }
-            // Reject any cable rewiring, lane-count change, or structural param
-            // change (bounds/resources/voices) so Tarjan SCC, bounds, channels,
-            // and connected outputs re-settle via a full patch swap.
-            if param_wiring_signature(existing_params) != param_wiring_signature(&spec.params) {
-                return Ok(false);
-            }
-            if let Some(builder) = state_builders.get(&spec.module_type) {
-                // Quantized stateful modules need update_id-tied pending
-                // metadata promotion; fall back to full apply_patch.
-                if !is_immediate {
-                    return Ok(false);
-                }
-                if let Some((live, meta)) = builder(&spec.params) {
-                    state_updates.push(BuiltSlotState {
-                        id: spec.id.clone(),
-                        live,
-                        meta,
-                    });
-                }
-            }
-            let Some(constructor) = constructors.get(spec.module_type.as_str()) else {
-                return Ok(false);
-            };
-            let Ok(module) = self.build_rebuilt(
-                constructor,
-                &playing.settlement,
-                &spec.id,
-                &spec.module_type,
-                spec.params.clone(),
-                sample_rate,
-            ) else {
-                return Ok(false);
-            };
-            playing.settlement.settle_rebuilt(&spec.id, module.as_ref());
-            module.prepare_resources(wav_data);
-            let skip_transfer = spec.skip_state_transfer == Some(true);
-            built.push(BuiltSlotModule {
-                id: spec.id.clone(),
-                module,
-                params: spec.params.clone(),
-                skip_transfer,
-            });
-        }
-
-        let base_update_id = playing.update_id;
-        let playing_mut = &mut state.patches[0];
-        let mut slot_modules = Vec::with_capacity(built.len());
-        for item in built {
-            // Only overwrite main-thread stored params for immediate swaps;
-            // quantized slot swaps may still be cancelled before firing.
-            if is_immediate && let Some((_, stored_params)) = playing_mut.modules.get_mut(&item.id)
-            {
-                *stored_params = item.params;
-            }
-            slot_modules.push((item.id, item.module, item.skip_transfer));
-        }
-
-        if is_immediate && !state_updates.is_empty() {
-            let mut states = self.module_states.lock();
-            let mut meta = self.module_state_meta.lock();
-            meta.promote_if_applied(&mut states, self.transport_meter.read_applied_update_id());
-            for item in state_updates {
-                states.entry(item.id.clone()).or_insert(item.live);
-                meta.live.insert(item.id, item.meta);
-            }
-        }
-
-        let cmd = GraphCommand::QueuedSlotUpdate {
-            update: Box::new(SlotUpdate {
-                slot_id: slot_id.to_string(),
-                base_update_id,
-                modules: slot_modules,
-                at_bar,
-            }),
-            trigger,
-        };
-        drop(state);
-        self.send_command(cmd)
-            .map_err(|e| format!("Failed to send slot update: {e}"))?;
-        Ok(true)
-    }
-
-    pub(crate) fn get_patch_structure(
-        &self,
-    ) -> Option<modular_core::types::PatchStructureSnapshot> {
-        let mut state = self.patch_edits.lock();
-        if !self.prune_patches(&mut state) {
-            return None;
-        }
-        state
-            .patches
-            .first()
-            .and_then(|p| p.structure.as_ref())
-            .map(crate::patch_slots::PatchStructureState::snapshot)
-    }
-
-    /// Atomically update a mixer strip's mute/solo flags in the live (and any
-    /// non-cancelled queued) patch structure, rebuilding every affected
-    /// `$signal` mute module before committing so a partial failure rolls back.
-    pub(crate) fn edit_mixer_mute_solo(
-        &self,
-        key: &str,
-        mute: Option<bool>,
-        solo: Option<bool>,
-        sample_rate: f32,
-    ) -> std::result::Result<(HashMap<String, bool>, Vec<RebuiltModule>), String> {
-        let mut state = self.patch_edits.lock();
-        if !self.prune_patches(&mut state) {
-            return Err("No active patch mixer".to_string());
-        }
-        let Some(mut next_structure) = state.patches[0].structure.clone() else {
-            return Err("No active patch mixer".to_string());
-        };
-        let update = next_structure.set_mixer_mute_solo(key, mute, solo)?;
-
-        let constructors = modular_core::dsp::get_constructors();
-        let constructor = constructors
-            .get("$signal")
-            .ok_or_else(|| "Unknown module type: $signal".to_string())?;
-        let mut all_rebuilt = Vec::new();
-        let mut recorded_ops = Vec::new();
-        for (mute_id, volts) in update.mute_module_updates {
-            let ops = vec![crate::param_edits::ParamOp::Set {
-                path: vec![crate::param_edits::PathKey::Key("value".to_string())],
-                value: serde_json::json!(volts),
-            }];
-            for (patch, target_id, queued) in state.targets(&mute_id) {
-                let Some((target_id, params)) = patch.edited(target_id, "$signal", &ops) else {
-                    continue;
-                };
-                let module = match self.build_rebuilt(
-                    constructor,
-                    &patch.settlement,
-                    target_id,
-                    "$signal",
-                    params.clone(),
-                    sample_rate,
-                ) {
-                    Ok(module) => module,
-                    Err(_) if queued => continue,
-                    Err(e) => return Err(e),
-                };
-                patch.settlement.settle_rebuilt(target_id, module.as_ref());
-                all_rebuilt.push(RebuiltModule {
-                    id: target_id.clone(),
-                    module,
-                    update_id: patch.update_id,
-                    queued,
-                    params,
-                });
-            }
-            recorded_ops.push((mute_id, ops));
-        }
-
-        state.patches[0].structure = Some(next_structure);
-        if state.patches.len() > 1
-            && let Some(queued_patch) = state.patches.last_mut().filter(|p| !p.cancel_requested)
-            && let Some(ref mut queued_structure) = queued_patch.structure
-        {
-            let _ = queued_structure.set_mixer_mute_solo(key, mute, solo);
-        }
-        state.commit(&all_rebuilt);
-        for (mute_id, ops) in recorded_ops {
-            state.edits.record(mute_id, "$signal".to_string(), ops);
-        }
-        Ok((update.gates, all_rebuilt))
     }
 
     /// Request transport start. Does NOT flip the atomic — the audio thread's
@@ -2505,7 +2235,7 @@ impl AudioState {
         }
     }
 
-    /// Build a `PreparedPatch` on the main thread (module construction, bounds
+    /// Build a `PreparedPatch` off the audio thread (module construction, bounds
     /// and connection settlement, resource preparation such as FFT mipmaps and
     /// impulse responses) without mutating live audio state or sending any
     /// commands to the audio thread.
@@ -2525,7 +2255,7 @@ impl AudioState {
             at_bar,
         } = submission;
         let PatchGraph {
-            modules,
+            mut modules,
             module_id_remaps,
             scopes,
             vu_meters,
@@ -2545,9 +2275,9 @@ impl AudioState {
         let remaps = module_id_remaps.unwrap_or_default();
         update.set_remaps(&remaps);
 
-        update.closing_gates = crate::track_gates::gates_closed_by(&modules);
         let next_structure =
-            crate::patch_slots::PatchStructureState::from_graph(slots, mixer, control_groups);
+            prepared_patch::settle_structure(slots, mixer, control_groups, &mut modules);
+        update.closing_gates = crate::track_gates::gates_closed_by(&modules);
 
         // Runs after `set_remaps` so the forced `None` wins over any remap
         // pairing the flagged module with a predecessor.
@@ -2860,154 +2590,6 @@ impl AudioState {
         })
     }
 
-    /// Validate a patch graph and prepare all modules and resources on the
-    /// main thread without applying it to the audio engine yet.
-    pub(crate) fn prepare_patch(
-        &self,
-        submission: PatchSubmission,
-    ) -> std::result::Result<PreparedPatch, ApplyPatchError> {
-        let schemas = schema();
-        if let Err(errors) = validate_patch(&submission.graph, &schemas) {
-            return Err(ApplyPatchError::validation(errors));
-        }
-        self.build_prepared_patch(submission)
-    }
-
-    /// Commit a previously prepared patch to the audio thread with the final
-    /// quantization trigger and bar anchor. This only locks tiny metadata maps
-    /// and pushes commands onto the lock-free ring buffer (sub-millisecond).
-    pub(crate) fn commit_prepared_patch(
-        &self,
-        prepared: PreparedPatch,
-        mut trigger: QueuedTrigger,
-        reset_clock: bool,
-        mut at_bar: Option<f64>,
-    ) -> std::result::Result<(), ApplyPatchError> {
-        // When starting from stopped with an explicit session `at_bar`,
-        // `Start { at_bar }` owns waiting for the target bar while the initial
-        // patch itself installs immediately.
-        let start_from_stopped = if self.is_stopped() {
-            let start_at_bar = at_bar.take().filter(|b| b.is_finite());
-            if start_at_bar.is_some() {
-                trigger = QueuedTrigger::Immediate;
-            }
-            Some(start_at_bar)
-        } else {
-            None
-        };
-        self.commit_prepared_patch_with_start(
-            prepared,
-            trigger,
-            reset_clock,
-            at_bar,
-            start_from_stopped,
-        )
-    }
-
-    fn commit_prepared_patch_with_start(
-        &self,
-        prepared: PreparedPatch,
-        trigger: QueuedTrigger,
-        reset_clock: bool,
-        at_bar: Option<f64>,
-        start_from_stopped: Option<Option<f64>>,
-    ) -> std::result::Result<(), ApplyPatchError> {
-        let PreparedPatch {
-            mut update,
-            mut settled,
-            state_metas,
-            state_live,
-        } = prepared;
-        let update_id = update.update_id;
-        update.reset_clock = reset_clock;
-        update.at_bar = at_bar;
-        settled.immediate = matches!(trigger, QueuedTrigger::Immediate) && at_bar.is_none();
-
-        // Carry over running VU levels from any current entry metering the same
-        // tap so a patch update doesn't blink the display (skipped when
-        // starting from stopped, which clears all VU state immediately below).
-        if start_from_stopped.is_none() {
-            let vu_collection = self.vu_collection.lock();
-            let previous_ids = TransferSourceIds(&update.transfer_sources);
-            for meter in update.vu_next.iter_mut() {
-                if let Some(source_id) = previous_ids.previous(&meter.module_id)
-                    && let Some(prev) = vu_collection
-                        .iter()
-                        .find(|p| p.module_id == source_id && p.port_name == meter.port_name)
-                {
-                    meter.transfer_levels_from(prev);
-                }
-            }
-        }
-
-        // Add-only: the audio thread must write only into pre-existing slots, so a
-        // dropped module's removal is deferred until its swap lands. Promote any
-        // prior applied update first (bounds slots if the editor isn't polling).
-        {
-            let mut states = self.module_states.lock();
-            let mut meta = self.module_state_meta.lock();
-            meta.promote_if_applied(&mut states, self.transport_meter.read_applied_update_id());
-            for (id, live) in state_live {
-                states.entry(id).or_insert(live);
-            }
-            meta.pending.push((update_id, state_metas));
-        }
-
-        // If starting from stopped, clear the old audio-thread state right
-        // before sending the new patch and Start command back-to-back, only
-        // after module construction and resource preparation succeeded.
-        if let Some(start_at_bar) = start_from_stopped {
-            let _ = self.send_command(GraphCommand::ClearPatch {
-                fresh_patch: Patch::new(),
-            });
-            {
-                let mut scopes = self.scopes.lock();
-                scopes.buffers.clear();
-                scopes.groups.clear();
-            }
-            self.scope_ring_pool.lock().clear();
-            self.vu_collection.lock().clear();
-            self.send_command(GraphCommand::QueuedPatchUpdate {
-                update: Box::new(update),
-                trigger,
-            })?;
-            self.request_start(start_at_bar);
-        } else {
-            self.send_command(GraphCommand::QueuedPatchUpdate {
-                update: Box::new(update),
-                trigger,
-            })?;
-        }
-        let mut state = self.patch_edits.lock();
-        // Prune first so an already-applied queued patch is promoted to live
-        // `patches[0]` before `push_patch` replaces any still-queued entry.
-        self.prune_patches(&mut state);
-        state.push_patch(settled);
-        self.prune_patches(&mut state);
-        Ok(())
-    }
-
-    /// Build a PatchUpdate from desired graph and send to audio thread.
-    /// This computes the diff using the shadow state and constructs new modules on the main thread.
-    #[cfg(test)]
-    pub(crate) fn apply_patch(
-        &self,
-        mut submission: PatchSubmission,
-        start_from_stopped: Option<Option<f64>>,
-    ) -> std::result::Result<(), ApplyPatchError> {
-        let trigger = std::mem::replace(&mut submission.trigger, QueuedTrigger::Immediate);
-        let reset_clock = submission.reset_clock;
-        let at_bar = submission.at_bar;
-        let prepared = self.build_prepared_patch(submission)?;
-        self.commit_prepared_patch_with_start(
-            prepared,
-            trigger,
-            reset_clock,
-            at_bar,
-            start_from_stopped,
-        )
-    }
-
     pub(crate) fn handle_set_patch(&self, mut submission: PatchSubmission) -> Vec<ApplyPatchError> {
         let trigger = std::mem::replace(&mut submission.trigger, QueuedTrigger::Immediate);
         let reset_clock = submission.reset_clock;
@@ -3195,10 +2777,6 @@ pub(crate) struct ProcessHandle(modular_core::types::SampleablePtr);
 // dereferenced on the audio thread that owns the patch. This mirrors the
 // `unsafe impl Send` on `Signal`/`Buffer`, which cache the same pointer type.
 unsafe impl Send for ProcessHandle {}
-
-/// Maximum number of concurrently queued independent per-slot updates on the
-/// audio thread. Pre-sized inline so enqueuing/dequeuing never allocates.
-const MAX_QUEUED_SLOT_UPDATES: usize = 32;
 
 struct AudioProcessor {
     /// The DSP patch graph - owned directly, no mutex needed
@@ -3488,18 +3066,18 @@ impl AudioProcessor {
                         self.try_push_garbage_item(GarbageItem::Module((module_id, new_module)));
                         continue;
                     }
-                    // State transfer + replace, then reconnect. `remove_entry`
-                    // keeps the map's owned key so the re-insert reuses it (no
-                    // clone, and no growth after a same-key remove); the key's
-                    // strings never drop here. Message listeners are untouched:
-                    // they are keyed by id, and the replacement has the same id
-                    // and type — hence the same static `handled_message_tags` —
-                    // so the existing entries already route to the new box.
-                    if let Some((key, old_module)) = self.patch.sampleables.remove_entry(&module_id)
-                    {
-                        new_module.transfer_state_from(old_module.as_ref(), &SameIds);
-                        self.patch.sampleables.insert(key, new_module);
-                        self.try_push_garbage_item(GarbageItem::Module((module_id, old_module)));
+                    // Message listeners are untouched: they are keyed by id,
+                    // and the replacement has the same id and type — hence
+                    // the same static `handled_message_tags` — so the
+                    // existing entries already route to the new box. With no
+                    // module at this id (it raced a removal in a patch swap)
+                    // nothing is inserted, since that would register a module
+                    // absent from the processing order; either way `module`
+                    // ends up holding the box to ship back for deallocation.
+                    let mut module = new_module;
+                    let swapped = self.swap_module_in_place(&module_id, &mut module, false, 0);
+                    self.try_push_garbage_item(GarbageItem::Module((module_id, module)));
+                    if swapped {
                         // Reconnect all modules so the new module picks up its
                         // connections, then refresh module-local caches rebuilt
                         // from params.
@@ -3509,12 +3087,6 @@ impl AudioProcessor {
                         // modules and cables — only this module's params differ), so reuse
                         // `process_order_ids` and just re-resolve the pointers.
                         self.rebuild_process_order_ptrs();
-                    } else {
-                        // No module at this id (it raced a removal in a patch
-                        // swap). Inserting would grow the map and register a
-                        // module absent from the processing order, so ship the
-                        // unmatched replacement straight back for deallocation.
-                        self.try_push_garbage_item(GarbageItem::Module((module_id, new_module)));
                     }
                 }
                 GraphCommand::Start { at_bar } => {
@@ -3596,176 +3168,6 @@ impl AudioProcessor {
                 }
             }
         }
-    }
-
-    /// Enqueue a per-slot update in the fixed inline array (zero allocation).
-    /// Supersedes any pending update for the same `slot_id`, shipping the
-    /// displaced husk back to the main thread.
-    fn enqueue_slot_update(&mut self, update: Box<SlotUpdate>, trigger: QueuedTrigger) {
-        for idx in 0..MAX_QUEUED_SLOT_UPDATES {
-            if self.queued_slot_updates[idx]
-                .as_ref()
-                .is_some_and(|(u, _)| u.slot_id == update.slot_id)
-            {
-                if let Some((old, _)) = self.queued_slot_updates[idx].replace((update, trigger)) {
-                    self.try_push_garbage_item(GarbageItem::SlotUpdate(old));
-                }
-                return;
-            }
-        }
-        if let Some(empty) = self.queued_slot_updates.iter_mut().find(|s| s.is_none()) {
-            *empty = Some((update, trigger));
-            return;
-        }
-        // Capacity saturated: evict index 0 to garbage without allocating.
-        if let Some((old, _)) = self.queued_slot_updates[0].replace((update, trigger)) {
-            self.try_push_garbage_item(GarbageItem::SlotUpdate(old));
-        }
-    }
-
-    fn discard_queued_slot_updates(&mut self) {
-        for idx in 0..MAX_QUEUED_SLOT_UPDATES {
-            if let Some((old, _)) = self.queued_slot_updates[idx].take() {
-                self.try_push_garbage_item(GarbageItem::SlotUpdate(old));
-            }
-        }
-    }
-
-    fn has_queued_slot_updates(&self) -> bool {
-        self.queued_slot_updates.iter().any(Option::is_some)
-    }
-
-    /// Scan already-filled `ROOT_CLOCK` outputs (or session bar) across
-    /// `[from, limit)` to find the earliest sample index where any armed
-    /// `queued_slot_updates` entry triggers. Pure read-only, zero alloc.
-    fn earliest_slot_trigger_sample(
-        &self,
-        from: usize,
-        limit: usize,
-        written_at_call: usize,
-    ) -> Option<usize> {
-        let mut earliest: Option<usize> = None;
-        for entry in &self.queued_slot_updates {
-            let Some((update, trigger)) = entry.as_ref() else {
-                continue;
-            };
-            let hit =
-                self.slot_update_trigger_in_range(update, trigger, from, limit, written_at_call);
-            if let Some(pos) = hit {
-                earliest = Some(earliest.map_or(pos, |cur| cur.min(pos)));
-                if pos == from {
-                    break;
-                }
-            }
-        }
-        earliest
-    }
-
-    fn slot_update_trigger_in_range(
-        &self,
-        update: &SlotUpdate,
-        trigger: &QueuedTrigger,
-        from: usize,
-        limit: usize,
-        written_at_call: usize,
-    ) -> Option<usize> {
-        use modular_core::types::ROOT_CLOCK_ID;
-        if let Some(target_bar) = update.at_bar
-            && self.external_clock.is_session_active()
-        {
-            if !target_bar.is_finite() {
-                return Some(from);
-            }
-            for i in from..limit {
-                let cb_frame = written_at_call + (i - from);
-                let reached = self
-                    .external_clock
-                    .session_bar_at_frame(cb_frame)
-                    .map(|bar| bar >= target_bar)
-                    .unwrap_or(true);
-                if reached {
-                    return Some(i);
-                }
-            }
-            return None;
-        }
-        match trigger {
-            QueuedTrigger::Immediate => Some(from),
-            QueuedTrigger::NextBar | QueuedTrigger::NextBeat => {
-                let port = if matches!(trigger, QueuedTrigger::NextBar) {
-                    "barTrigger"
-                } else {
-                    "beatTrigger"
-                };
-                let Some(root_clock) = self.patch.sampleables.get(&*ROOT_CLOCK_ID) else {
-                    return Some(from);
-                };
-                for i in from..limit {
-                    if root_clock.get_value_at(port, 0, i) >= 1.0 {
-                        return Some(i);
-                    }
-                }
-                None
-            }
-        }
-    }
-
-    /// Apply every armed `queued_slot_updates` entry whose trigger fires at
-    /// `swap_pos`. Returns `true` if at least one slot swapped. Zero alloc.
-    fn apply_ready_slot_updates(&mut self, swap_pos: usize, written_at_call: usize) -> bool {
-        let mut swapped_any = false;
-        for idx in 0..MAX_QUEUED_SLOT_UPDATES {
-            let ready = match self.queued_slot_updates[idx].as_ref() {
-                Some((update, trigger)) => {
-                    self.slot_update_trigger_in_range(
-                        update,
-                        trigger,
-                        swap_pos,
-                        swap_pos + 1,
-                        written_at_call,
-                    ) == Some(swap_pos)
-                }
-                None => false,
-            };
-            if ready
-                && let Some((update, _)) = self.queued_slot_updates[idx].take()
-                && self.apply_slot_update(update, swap_pos)
-            {
-                swapped_any = true;
-            }
-        }
-        swapped_any
-    }
-
-    /// Swap a single isolated slot's modules in place with zero allocation,
-    /// transferring state from each predecessor, reconnecting, rebuilding
-    /// process-order pointers, and shipping displaced modules to garbage.
-    fn apply_slot_update(&mut self, mut update: Box<SlotUpdate>, swap_pos: usize) -> bool {
-        if update.base_update_id != self.transport_meter.read_applied_update_id() {
-            self.try_push_garbage_item(GarbageItem::SlotUpdate(update));
-            return false;
-        }
-        let mut swapped_any = false;
-        for (mod_id, new_mod, skip_transfer) in &mut update.modules {
-            if let Some((key, mut old_mod)) = self.patch.sampleables.remove_entry(mod_id.as_str()) {
-                if !*skip_transfer {
-                    new_mod.transfer_state_from(old_mod.as_ref(), &SameIds);
-                }
-                if swap_pos > 0 {
-                    new_mod.set_initial_index(swap_pos);
-                }
-                std::mem::swap(new_mod, &mut old_mod);
-                // Re-insert using the removed owned key (no clone, no growth).
-                self.patch.sampleables.insert(key, old_mod);
-                swapped_any = true;
-            }
-        }
-        if swapped_any {
-            self.patch.connect_all();
-            self.rebuild_process_order_ptrs();
-        }
-        self.try_push_garbage_item(GarbageItem::SlotUpdate(update));
-        swapped_any
     }
 
     /// Apply a queued patch update. `swap_pos` is the per-block slot index at
@@ -4128,57 +3530,60 @@ impl AudioProcessor {
         }
     }
 
-    /// Advance ROOT_CLOCK one slot at a time through `[from, end)`, watching
-    /// its `port` trigger output for the first slot that goes `>= 1.0`, and
-    /// stop filling the moment it fires.
-    fn fill_and_scan_trigger(
+    /// The first slot in `[from, end)` at which a swap waiting on `trigger`
+    /// fires, or, under an active session clock, on reaching `at_bar`. An
+    /// `Immediate` swap, a target already passed and a patch without
+    /// ROOT_CLOCK fire at `from`. With `fill_clock`, ROOT_CLOCK is stepped
+    /// through each slot the scan passes, and the scan stops filling the
+    /// moment the swap fires; without it the scan reads slots already filled.
+    fn scan_for_swap(
         &self,
-        port: &str,
+        trigger: &QueuedTrigger,
+        at_bar: Option<f64>,
         from: usize,
         end: usize,
         written_at_call: usize,
+        fill_clock: bool,
     ) -> Option<usize> {
         use modular_core::types::ROOT_CLOCK_ID;
-        let Some(root_clock) = self.patch.sampleables.get(&*ROOT_CLOCK_ID) else {
+        let root_clock = self.patch.sampleables.get(&*ROOT_CLOCK_ID);
+        let step = |i: usize| {
+            if fill_clock && let Some(clock) = root_clock {
+                self.step_root_clock(clock.as_ref(), i, written_at_call + (i - from));
+            }
+        };
+        if let Some(target_bar) = at_bar
+            && self.external_clock.is_session_active()
+        {
+            if !target_bar.is_finite() {
+                return Some(from);
+            }
+            for i in from..end {
+                let reached = self
+                    .external_clock
+                    .session_bar_at_frame(written_at_call + (i - from))
+                    .is_none_or(|bar| bar >= target_bar);
+                // Return BEFORE stepping ROOT_CLOCK at the swap slot so the
+                // incoming patch's post-swap eager-fill steps slot `i` once.
+                if reached {
+                    return Some(i);
+                }
+                step(i);
+            }
+            return None;
+        }
+        let port = match trigger {
+            QueuedTrigger::Immediate => return Some(from),
+            QueuedTrigger::NextBar => "barTrigger",
+            QueuedTrigger::NextBeat => "beatTrigger",
+        };
+        let Some(root_clock) = root_clock else {
             return Some(from);
         };
         for i in from..end {
-            self.step_root_clock(root_clock.as_ref(), i, written_at_call + (i - from));
+            step(i);
             if root_clock.get_value_at(port, 0, i) >= 1.0 {
                 return Some(i);
-            }
-        }
-        None
-    }
-
-    /// Advance ROOT_CLOCK slot-by-slot until the active session clock reaches
-    /// `target_bar`. Fires immediately at `from` when already at or past it.
-    fn fill_and_scan_target_bar(
-        &self,
-        target_bar: f64,
-        from: usize,
-        end: usize,
-        written_at_call: usize,
-    ) -> Option<usize> {
-        use modular_core::types::ROOT_CLOCK_ID;
-        if !target_bar.is_finite() {
-            return Some(from);
-        }
-        let root_clock = self.patch.sampleables.get(&*ROOT_CLOCK_ID);
-        for i in from..end {
-            let cb_frame = written_at_call + (i - from);
-            let reached = self
-                .external_clock
-                .session_bar_at_frame(cb_frame)
-                .map(|bar| bar >= target_bar)
-                .unwrap_or(true);
-            // Return BEFORE stepping ROOT_CLOCK at the swap slot so the
-            // incoming patch's post-swap eager-fill steps slot `i` once.
-            if reached {
-                return Some(i);
-            }
-            if let Some(clock) = root_clock {
-                self.step_root_clock(clock.as_ref(), i, cb_frame);
             }
         }
         None
@@ -4527,40 +3932,19 @@ where
                             // stop at the trigger slot; an armed Immediate
                             // update leaves the clock untouched (the post-swap
                             // refill fills it under the new patch).
-                            let trigger_sample: Option<usize> = match audio_processor
+                            let trigger_sample: Option<usize> = audio_processor
                                 .queued_update
                                 .as_ref()
-                                .map(|(u, t)| (u.at_bar, t))
-                            {
-                                Some((Some(target_bar), _))
-                                    if audio_processor.external_clock.is_session_active() =>
-                                {
-                                    audio_processor.fill_and_scan_target_bar(
-                                        target_bar,
+                                .and_then(|(update, trigger)| {
+                                    audio_processor.scan_for_swap(
+                                        trigger,
+                                        update.at_bar,
                                         audio_processor.block_pos,
                                         scan_end,
                                         written,
+                                        true,
                                     )
-                                }
-                                Some((_, QueuedTrigger::Immediate)) => {
-                                    Some(audio_processor.block_pos)
-                                }
-                                Some((_, QueuedTrigger::NextBar)) => audio_processor
-                                    .fill_and_scan_trigger(
-                                        "barTrigger",
-                                        audio_processor.block_pos,
-                                        scan_end,
-                                        written,
-                                    ),
-                                Some((_, QueuedTrigger::NextBeat)) => audio_processor
-                                    .fill_and_scan_trigger(
-                                        "beatTrigger",
-                                        audio_processor.block_pos,
-                                        scan_end,
-                                        written,
-                                    ),
-                                None => None,
-                            };
+                                });
 
                             let patch_end =
                                 trigger_sample.map(|n| n.min(scan_end)).unwrap_or(scan_end);
@@ -5322,6 +4706,23 @@ pub struct TransportSnapshot {
     /// Armed for a quantized start on the session clock
     pub session_pending_start: bool,
 }
+
+#[path = "edit_replay.rs"]
+mod edit_replay;
+
+#[path = "mixer_mute_solo.rs"]
+mod mixer_mute_solo;
+
+#[path = "prepared_patch.rs"]
+mod prepared_patch;
+pub(crate) use prepared_patch::PreparedPatch;
+
+#[path = "slot_update_queue.rs"]
+mod slot_update_queue;
+use slot_update_queue::MAX_QUEUED_SLOT_UPDATES;
+
+#[path = "slot_updates.rs"]
+mod slot_updates;
 
 #[cfg(test)]
 #[path = "scope_swap_tests.rs"]
@@ -8151,439 +7552,5 @@ mod tests {
             .write_meter(&processor.transport_meter);
         let released = processor.transport_meter.snapshot();
         assert!(!released.session_pending_start);
-    }
-
-    #[test]
-    fn prepare_patch_is_side_effect_free_until_commit() {
-        let state = create_test_audio_state();
-        assert!(state.get_patch_structure().is_none());
-
-        let graph = PatchGraph {
-            modules: vec![
-                module_spec("bass/saw", "$saw", serde_json::json!({ "freq": 0.0 })),
-                module_spec(
-                    "ROOT_OUTPUT",
-                    "$signal",
-                    serde_json::json!({ "value": 0.0 }),
-                ),
-            ],
-            slots: Some(vec![modular_core::types::PatchSlotSpec {
-                id: "track:bass".into(),
-                kind: "track".into(),
-                name: Some("bass".into()),
-                module_ids: vec!["bass/saw".into()],
-                hard_deps: vec![],
-                symbolic_deps: vec![],
-            }]),
-            module_id_remaps: None,
-            scopes: vec![],
-            vu_meters: vec![],
-            mixer: None,
-            control_groups: None,
-        };
-
-        let prepared = state
-            .build_prepared_patch(PatchSubmission {
-                graph,
-                sample_rate: 48_000.0,
-                trigger: QueuedTrigger::Immediate,
-                update_id: 7,
-                wav_data: HashMap::new(),
-                drawing_data: HashMap::new(),
-                transport_meta: None,
-                reset_clock: false,
-                at_bar: None,
-            })
-            .map_err(|e| e.message)
-            .expect("build_prepared_patch should succeed");
-
-        // Before commit: live patch structure and patch_edits must be untouched.
-        assert!(state.get_patch_structure().is_none());
-        assert!(state.patch_edits.lock().patches.is_empty());
-
-        // Commit installs the prepared patch into patch_edits and enqueues the
-        // audio-thread commands.
-        state
-            .commit_prepared_patch(prepared, QueuedTrigger::Immediate, true, None)
-            .map_err(|e| e.message)
-            .expect("commit_prepared_patch should succeed");
-        assert!(state.get_patch_structure().is_some());
-        assert_eq!(state.patch_edits.lock().patches.len(), 1);
-    }
-
-    #[test]
-    fn patch_structure_round_trip_and_mixer_mute_solo() {
-        let state = create_test_audio_state();
-        assert!(state.get_patch_structure().is_none());
-
-        let graph = PatchGraph {
-            modules: vec![
-                module_spec("bass/saw", "$saw", serde_json::json!({ "freq": 0.0 })),
-                module_spec(
-                    "__vuTap_bass",
-                    "$gain",
-                    serde_json::json!({ "input": 0.0, "level": 5.0 }),
-                ),
-                module_spec(
-                    "__vuMute_bass",
-                    "$signal",
-                    serde_json::json!({ "value": 5.0, "min": 0.0, "max": 5.0 }),
-                ),
-                module_spec(
-                    "__vuGate_bass",
-                    "_trackGate",
-                    serde_json::json!({
-                        "input": 0.0,
-                        "gate": [{ "type": "cable", "module": "__vuMute_bass", "port": "output", "lane": 0 }]
-                    }),
-                ),
-                module_spec(
-                    "ROOT_OUTPUT",
-                    "$signal",
-                    serde_json::json!({ "value": 0.0 }),
-                ),
-            ],
-            slots: Some(vec![modular_core::types::PatchSlotSpec {
-                id: "track:bass".into(),
-                kind: "track".into(),
-                name: Some("bass".into()),
-                module_ids: vec!["bass/saw".into()],
-                hard_deps: vec![],
-                symbolic_deps: vec![],
-            }]),
-            mixer: Some(modular_core::types::PatchMixerSpec {
-                strips: vec![modular_core::types::MixerStripSpec {
-                    key: "bass".into(),
-                    kind: "track".into(),
-                    base_channel: 0,
-                    channels: 2,
-                    group: None,
-                    mute: false,
-                    solo: false,
-                    tap_module_id: "__vuTap_bass".into(),
-                    gate_module_id: Some("__vuGate_bass".into()),
-                    mute_module_id: Some("__vuMute_bass".into()),
-                    gain_module_id: None,
-                    pan_module_id: None,
-                    sends: vec![],
-                }],
-                main_gain_module_id: None,
-                output_module_id: "ROOT_OUTPUT".into(),
-            }),
-            control_groups: Some(vec![]),
-            ..Default::default()
-        };
-
-        let apply_res = state.apply_patch(
-            PatchSubmission {
-                graph,
-                sample_rate: 44_100.0,
-                trigger: QueuedTrigger::Immediate,
-                update_id: 1,
-                wav_data: HashMap::new(),
-                drawing_data: HashMap::new(),
-                transport_meta: None,
-                reset_clock: false,
-                at_bar: None,
-            },
-            None,
-        );
-        assert!(apply_res.is_ok(), "apply_patch should succeed");
-
-        let snap = state
-            .get_patch_structure()
-            .expect("structure snapshot present");
-        assert_eq!(snap.slots.len(), 1);
-        assert_eq!(snap.slots[0].id, "track:bass");
-        assert_eq!(snap.mixer.as_ref().unwrap().strips[0].key, "bass");
-
-        // A quantized queued patch must NOT clobber the live playing structure
-        // before it swaps, and cancelling it must keep the live structure intact.
-        let queued_graph = PatchGraph {
-            modules: vec![
-                module_spec("lead/sine", "$sine", serde_json::json!({ "freq": 0.0 })),
-                module_spec(
-                    "ROOT_OUTPUT",
-                    "$signal",
-                    serde_json::json!({ "value": 0.0 }),
-                ),
-            ],
-            slots: Some(vec![modular_core::types::PatchSlotSpec {
-                id: "track:lead".into(),
-                kind: "track".into(),
-                name: Some("lead".into()),
-                module_ids: vec!["lead/sine".into()],
-                hard_deps: vec![],
-                symbolic_deps: vec![],
-            }]),
-            ..Default::default()
-        };
-        assert!(
-            state
-                .apply_patch(
-                    PatchSubmission {
-                        graph: queued_graph,
-                        sample_rate: 44_100.0,
-                        trigger: QueuedTrigger::NextBar,
-                        update_id: 2,
-                        wav_data: HashMap::new(),
-                        drawing_data: HashMap::new(),
-                        transport_meta: None,
-                        reset_clock: false,
-                        at_bar: None,
-                    },
-                    None,
-                )
-                .is_ok()
-        );
-        assert_eq!(
-            state.get_patch_structure().unwrap().slots[0].id,
-            "track:bass",
-            "queued patch must not overwrite live structure before swap"
-        );
-        state.mark_queued_cancel();
-        assert_eq!(
-            state.get_patch_structure().unwrap().slots[0].id,
-            "track:bass",
-            "cancelling queued patch keeps live structure"
-        );
-
-        let (gates, rebuilt) = state
-            .edit_mixer_mute_solo("bass", Some(true), None, 44_100.0)
-            .expect("mute toggle succeeds");
-        assert!(!gates["bass"]);
-        assert_eq!(rebuilt.len(), 1);
-        assert_eq!(rebuilt[0].id, "__vuMute_bass");
-        assert_eq!(rebuilt[0].params["value"], serde_json::json!(0.0));
-
-        state.request_stop();
-        assert!(state.get_patch_structure().is_none());
-    }
-
-    #[test]
-    fn isolated_slot_updates_quantize_independently_and_fallback_on_topology_change() {
-        let (state, mut cmd_rx, mut processor) = {
-            let (cmd_tx, cmd_rx) = rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
-            let (err_tx, err_rx) = rtrb::RingBuffer::new(ERROR_QUEUE_CAPACITY);
-            let (garb_tx, garb_rx) = rtrb::RingBuffer::new(GARBAGE_QUEUE_CAPACITY);
-            let midi = Arc::new(MidiInputManager::new());
-            let state = AudioState::new_with_channels(
-                cmd_tx,
-                err_rx,
-                garb_rx,
-                44_100.0,
-                2,
-                Arc::clone(&midi),
-                1,
-            );
-            let shared = AudioSharedState {
-                stopped: Arc::clone(&state.stopped),
-                scopes: Arc::clone(&state.scopes),
-                vu_collection: Arc::clone(&state.vu_collection),
-                module_states: Arc::clone(&state.module_states),
-                midi_manager: midi,
-                transport_meter: Arc::clone(&state.transport_meter),
-                module_profile_collection: Arc::clone(&state.module_profile_collection),
-            };
-            let processor = AudioProcessor::new(cmd_rx, err_tx, garb_tx, shared, 44_100.0, 1);
-            // We also need cmd_rx on processor; it's already moved into processor.
-            (state, (), processor)
-        };
-        let _ = &mut cmd_rx;
-
-        let graph = PatchGraph {
-            modules: vec![
-                module_spec(
-                    "ROOT_CLOCK",
-                    "_clock",
-                    serde_json::json!({ "tempo": 120.0, "numerator": 4, "denominator": 4 }),
-                ),
-                module_spec(
-                    "bass/sig",
-                    "$signal",
-                    serde_json::json!({ "value": 1.0, "min": 0.0, "max": 5.0 }),
-                ),
-                module_spec(
-                    "lead/sig",
-                    "$signal",
-                    serde_json::json!({ "value": 2.0, "min": 0.0, "max": 5.0 }),
-                ),
-                module_spec(
-                    "ROOT_OUTPUT",
-                    "$signal",
-                    serde_json::json!({ "value": 0.0 }),
-                ),
-            ],
-            slots: Some(vec![
-                modular_core::types::PatchSlotSpec {
-                    id: "track:bass".into(),
-                    kind: "track".into(),
-                    name: Some("bass".into()),
-                    module_ids: vec!["bass/sig".into()],
-                    hard_deps: vec![],
-                    symbolic_deps: vec![],
-                },
-                modular_core::types::PatchSlotSpec {
-                    id: "track:lead".into(),
-                    kind: "track".into(),
-                    name: Some("lead".into()),
-                    module_ids: vec!["lead/sig".into()],
-                    hard_deps: vec![],
-                    symbolic_deps: vec![],
-                },
-            ]),
-            ..Default::default()
-        };
-
-        assert!(
-            state
-                .apply_patch(
-                    PatchSubmission {
-                        graph,
-                        sample_rate: 44_100.0,
-                        trigger: QueuedTrigger::Immediate,
-                        update_id: 1,
-                        wav_data: HashMap::new(),
-                        drawing_data: HashMap::new(),
-                        transport_meta: None,
-                        reset_clock: false,
-                        at_bar: None,
-                    },
-                    None,
-                )
-                .is_ok()
-        );
-        processor.process_commands();
-        let (update, _) = processor.queued_update.take().unwrap();
-        let applied_id = update.update_id;
-        processor.apply_patch_update(update, 0);
-        processor
-            .transport_meter
-            .write_applied_update_id(applied_id);
-
-        // Start transport and step past bar 0's trigger pulse so ROOT_CLOCK's
-        // `barTrigger` is low (mid-bar).
-        let _ = processor
-            .patch
-            .dispatch_message(&Message::Clock(ClockMessages::Start));
-        for _ in 0..256 {
-            for m in processor.patch.sampleables.values() {
-                m.start_block();
-            }
-            processor.eager_fill_clock(0, 1, 0);
-            processor.process_all_modules_to(1);
-        }
-
-        let empty_wavs = HashMap::new();
-        // Queue `track:bass` on NextBar and `track:lead` on Immediate concurrently!
-        let bass_ok = state
-            .try_apply_slot_update(
-                "track:bass",
-                &[module_spec(
-                    "bass/sig",
-                    "$signal",
-                    serde_json::json!({ "value": 3.5, "min": 0.0, "max": 5.0 }),
-                )],
-                44_100.0,
-                &empty_wavs,
-                QueuedTrigger::NextBar,
-                None,
-            )
-            .unwrap();
-        let lead_ok = state
-            .try_apply_slot_update(
-                "track:lead",
-                &[module_spec(
-                    "lead/sig",
-                    "$signal",
-                    serde_json::json!({ "value": 4.5, "min": 0.0, "max": 5.0 }),
-                )],
-                44_100.0,
-                &empty_wavs,
-                QueuedTrigger::Immediate,
-                None,
-            )
-            .unwrap();
-        assert!(bass_ok && lead_ok);
-
-        // Cable rewiring / structural change gracefully returns Ok(false) for full-swap fallback.
-        let cable_fallback = state
-            .try_apply_slot_update(
-                "track:lead",
-                &[module_spec(
-                    "lead/sig",
-                    "$signal",
-                    serde_json::json!({
-                        "value": { "module": "bass/sig", "output": "output" },
-                        "min": 0.0,
-                        "max": 5.0
-                    }),
-                )],
-                44_100.0,
-                &empty_wavs,
-                QueuedTrigger::Immediate,
-                None,
-            )
-            .unwrap();
-        assert!(!cable_fallback);
-
-        // Topology change (extra module in slot) gracefully returns Ok(false) for full-swap fallback.
-        let topo_fallback = state
-            .try_apply_slot_update(
-                "track:lead",
-                &[
-                    module_spec(
-                        "lead/sig",
-                        "$signal",
-                        serde_json::json!({ "value": 4.5, "min": 0.0, "max": 5.0 }),
-                    ),
-                    module_spec("lead/extra", "$saw", serde_json::json!({ "freq": 0.0 })),
-                ],
-                44_100.0,
-                &empty_wavs,
-                QueuedTrigger::Immediate,
-                None,
-            )
-            .unwrap();
-        assert!(!topo_fallback);
-
-        processor.process_commands();
-        assert!(processor.has_queued_slot_updates());
-
-        // Advance one frame: `track:lead` swaps immediately, `track:bass` stays queued for NextBar!
-        for m in processor.patch.sampleables.values() {
-            m.start_block();
-        }
-        processor.eager_fill_clock(0, 1, 0);
-        assert!(processor.apply_ready_slot_updates(0, 0));
-        // `track:bass` must still be queued (waiting for NextBar)
-        assert!(processor.has_queued_slot_updates());
-
-        // Step 500 samples (~11ms) so SwapGlide glides `lead/sig` smoothly from
-        // 2.0 toward 4.5 while `bass/sig` remains untouched at 1.0 (waiting for NextBar).
-        for _ in 0..500 {
-            for m in processor.patch.sampleables.values() {
-                m.start_block();
-            }
-            processor.eager_fill_clock(0, 1, 0);
-            processor.process_all_modules_to(1);
-        }
-        let bass_val = processor.patch.sampleables["bass/sig"].get_value_at("output", 0, 0);
-        let lead_val = processor.patch.sampleables["lead/sig"].get_value_at("output", 0, 0);
-        assert!(
-            (bass_val - 1.0).abs() < 1e-4,
-            "bass stayed at 1.0, got {bass_val}"
-        );
-        assert!(
-            lead_val > 3.5,
-            "lead glided toward 4.5 after isolated swap, got {lead_val}"
-        );
-
-        // CancelQueuedUpdate must clear any remaining queued slot updates cleanly.
-        assert!(state.send_command(GraphCommand::CancelQueuedUpdate).is_ok());
-        processor.process_commands();
-        assert!(!processor.has_queued_slot_updates());
-
-        state.drain_garbage();
     }
 }
