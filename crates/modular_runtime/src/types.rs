@@ -3797,8 +3797,8 @@ pub struct VuMeterSpec {
 }
 
 pub use crate::patch_structure::{
-    ControlGroupSpec, MixerSendSpec, MixerStripSpec, PatchMixerSpec, PatchSlotSpec,
-    PatchStructureSnapshot, SlotKind, StripKind,
+    ControlGroupSpec, MixerSendSpec, MixerStripSpec, PatchMixerSpec, PatchSlotSpec, SlotKind,
+    StripKind,
 };
 
 #[derive(Debug, Clone, Default, PartialEq)]

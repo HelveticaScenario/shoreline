@@ -14,12 +14,6 @@ export declare class Synthesizer {
   /** Trace an SVG drawing into the cache on a background worker thread. */
   preloadDrawing(path: string, blend?: boolean | undefined | null): Promise<DrawingLoadInfo>
   /**
-   * Phase 1 of 2-phase session patch commit (synchronous): validate,
-   * construct all modules, settle connections/bounds, and run
-   * `prepare_resources` WITHOUT mutating the running audio engine.
-   */
-  preparePatch(patch: PatchGraph, stamp: number): PatchUpdateResult
-  /**
    * Phase 1 of 2-phase session patch commit (off-thread): validates,
    * constructs modules, and runs `prepare_resources` (FFT mipmaps,
    * convolution IRs) on a background worker thread so the Electron main
@@ -35,9 +29,9 @@ export declare class Synthesizer {
    */
   commitPreparedPatch(updateId: number, trigger?: QueuedTrigger | undefined | null, resetClock?: boolean | undefined | null, atBar?: number | undefined | null): boolean
   /**
-   * Drop any staged patch prepared by `prepare_patch` or
-   * `prepare_patch_async` (optionally scoped to `update_id`) without
-   * touching the running audio engine.
+   * Drop the patch `prepare_patch_async` staged or is still preparing
+   * (only when it prepares `update_id`, if given) without touching the
+   * running audio engine.
    */
   discardPreparedPatch(updateId?: number | undefined | null): void
   /**
@@ -161,8 +155,6 @@ export declare class Synthesizer {
    * made since. Ids the patch has no module for are left out.
    */
   getModuleParams(moduleIds: Array<string>): Record<string, any>
-  /** Snapshot of the live patch's first-class slots, mixer, and control groups. */
-  getPatchStructure(): PatchStructureSnapshot | null
   /**
    * Try to apply an isolated per-slot update on the audio thread with its
    * own quantization trigger (`Immediate`, `NextBeat`, `NextBar`, or `atBar`).
@@ -691,6 +683,12 @@ export interface SessionClockConfig {
    * restarts external bar phase and bar index at 0 (used on quantized buffer switches).
    */
   nextResetBar?: boolean
+  /**
+   * Changes each time the host restarts the transport, and only then: a
+   * config with another epoch than the installed one starts a fresh
+   * timeline instead of slewing from the old one.
+   */
+  restartEpoch?: number
 }
 
 /** What replacing the streams did to the engine. */
@@ -1146,13 +1144,6 @@ export interface PatchSlotSpec {
   hardDeps: Array<string>
   /** Symbolic mixer slot IDs (`TrackTap` / `$group` / `$bus`) referenced. */
   symbolicDeps: Array<string>
-}
-
-/** Live structural snapshot returned by `Synthesizer::get_patch_structure`. */
-export interface PatchStructureSnapshot {
-  slots: Array<PatchSlotSpec>
-  mixer?: PatchMixerSpec
-  controlGroups: Array<ControlGroupSpec>
 }
 
 export interface PositionalArg {

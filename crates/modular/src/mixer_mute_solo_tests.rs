@@ -4,7 +4,7 @@ use modular_core::types::{MixerStripSpec, ModuleSpec, PatchGraph, PatchMixerSpec
 use serde_json::json;
 
 use super::super::tests::{create_test_audio_state, module_spec};
-use super::super::{AudioState, PatchSubmission, QueuedTrigger};
+use super::super::{AudioState, CommitTiming, PatchSubmission, QueuedTrigger};
 
 const SR: f32 = 44_100.0;
 
@@ -69,14 +69,12 @@ fn apply(state: &AudioState, graph: PatchGraph, update_id: u64, trigger: QueuedT
         PatchSubmission {
             graph,
             sample_rate: SR,
-            trigger,
             update_id,
             wav_data: HashMap::new(),
             drawing_data: HashMap::new(),
             transport_meta: None,
-            reset_clock: false,
-            at_bar: None,
         },
+        CommitTiming::on(trigger),
         None,
     );
     assert!(applied.is_ok(), "the patch applies");
@@ -266,4 +264,24 @@ fn a_slot_update_keeps_each_mute_module_at_its_gate() {
     );
     assert_eq!(applied, Ok(true));
     assert_eq!(mute_value(&state, "bass"), 0.0);
+}
+
+#[test]
+fn a_mixer_that_does_not_fit_its_modules_leaves_every_mute_as_written() {
+    let state = create_test_audio_state();
+    let mut graph = mixed(&[("bass", false, false), ("lead", false, true)]);
+    graph.mixer.as_mut().unwrap().strips[0].tap_module_id = "__vuTap_missing".to_string();
+    apply(&state, graph, 1, QueuedTrigger::Immediate);
+
+    assert_eq!(
+        mute_value(&state, "bass"),
+        5.0,
+        "no solo applies without a mixer that clicks can reach"
+    );
+    assert!(state.get_patch_structure().is_none());
+    assert!(
+        state
+            .edit_mixer_mute_solo("lead", None, Some(false), SR)
+            .is_err()
+    );
 }

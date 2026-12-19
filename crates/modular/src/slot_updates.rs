@@ -91,6 +91,14 @@ impl AudioState {
         if slot_spec.module_ids.is_empty() || slot_spec.module_ids.len() != modules.len() {
             return Ok(false);
         }
+        // ROOT_CLOCK swaps only with a full update, which refills it for the
+        // rest of the block and carries its tempo to the transport meter and Link.
+        if slot_spec
+            .module_ids
+            .contains(&*modular_core::types::ROOT_CLOCK_ID)
+        {
+            return Ok(false);
+        }
         // A strip's mute module holds the gate the playing mixer gives it.
         let mut settled_modules = modules.to_vec();
         if let Some(ref mixer) = structure.mixer {
@@ -225,18 +233,14 @@ impl AudioState {
         Ok(true)
     }
 
-    pub(crate) fn get_patch_structure(
-        &self,
-    ) -> Option<modular_core::types::PatchStructureSnapshot> {
+    /// The playing patch's structure.
+    #[cfg(test)]
+    pub(crate) fn get_patch_structure(&self) -> Option<crate::patch_slots::PatchStructureState> {
         let mut state = self.patch_edits.lock();
         if !self.prune_patches(&mut state) {
             return None;
         }
-        state
-            .patches
-            .first()
-            .and_then(|p| p.structure.as_ref())
-            .map(crate::patch_slots::PatchStructureState::snapshot)
+        state.patches.first().and_then(|p| p.structure.clone())
     }
 }
 

@@ -116,14 +116,3 @@ pub struct PatchMixerSpec {
     pub main_gain_module_id: Option<String>,
     pub output_module_id: String,
 }
-
-/// Live structural snapshot returned by `Synthesizer::get_patch_structure`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-#[napi(object)]
-pub struct PatchStructureSnapshot {
-    pub slots: Vec<PatchSlotSpec>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mixer: Option<PatchMixerSpec>,
-    pub control_groups: Vec<ControlGroupSpec>,
-}

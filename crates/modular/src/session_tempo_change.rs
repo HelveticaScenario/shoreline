@@ -90,7 +90,8 @@ impl SessionBufferSnapshot {
 
 /// `last_end_bar` carried across installing `next` over `prev`: shifted into
 /// the reset bar's coordinates once a quantized switch settles, cleared by a
-/// fresh transport restart, and otherwise kept so phase slews smoothly.
+/// transport restart, and otherwise kept so phase slews smoothly, however far
+/// a clock-offset refinement moves the origin.
 pub(super) fn end_bar_across(
     prev: Option<SessionClockConfig>,
     next: &SessionClockConfig,
@@ -105,12 +106,8 @@ pub(super) fn end_bar_across(
         // Settled post-switch config: shift `last_end_bar` into the reset bar
         // coordinates so PLL continuity stays seamless.
         last_end_bar.and_then(|end| (end >= reset_bar).then_some(end - reset_bar))
-    } else if next.origin_bar == 0.0
-        && next.next_origin_bar.is_none()
-        && (prev.origin_bar != 0.0 || (next.origin_ms - prev.origin_ms).abs() > 100.0)
-    {
-        // Fresh transport restart (e.g. immediate buffer switch): drop prior
-        // PLL history so we snap cleanly to bar 0.
+    } else if next.restart_epoch != prev.restart_epoch {
+        // A transport restart snaps to its own timeline.
         None
     } else {
         last_end_bar

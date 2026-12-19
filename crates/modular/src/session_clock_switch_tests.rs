@@ -29,6 +29,7 @@ fn rate(tempo: f64, numerator: u32, denominator: u32) -> SessionClockConfig {
         next_numerator: None,
         next_denominator: None,
         next_reset_bar: None,
+        restart_epoch: None,
     }
 }
 
@@ -42,6 +43,7 @@ fn switching_config() -> SessionClockConfig {
         next_numerator: Some(3),
         next_denominator: Some(4),
         next_reset_bar: Some(true),
+        restart_epoch: None,
         ..rate(120.0, 4, 4)
     }
 }

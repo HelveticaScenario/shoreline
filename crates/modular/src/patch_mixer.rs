@@ -7,6 +7,9 @@ use modular_core::types::{MixerStripSpec, ModuleSpec, PatchMixerSpec, StripKind}
 use crate::track_gates::TRACK_GATE;
 use crate::validation::ValidationError;
 
+/// The module type of a strip's mute module, whose value is the strip's gate.
+pub(crate) const MUTE_TYPE: &str = "$signal";
+
 /// Validate a [`PatchMixerSpec`] against the patch's module map.
 pub(crate) fn validate_mixer(
     mixer: &PatchMixerSpec,
@@ -161,10 +164,10 @@ pub(crate) fn validate_mixer(
                     ),
                     Some(mute_id.clone()),
                 ),
-                Some(m) if m.module_type != "$signal" => push_err(
+                Some(m) if m.module_type != MUTE_TYPE => push_err(
                     errors,
                     format!(
-                        "Mixer strip '{}' mute module '{}' must be a $signal, got '{}'",
+                        "Mixer strip '{}' mute module '{}' must be a {MUTE_TYPE}, got '{}'",
                         strip.key, mute_id, m.module_type
                     ),
                     Some(mute_id.clone()),

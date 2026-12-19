@@ -14,6 +14,15 @@ use crate::{
     detect_wavetable_frame_size, drawing_cache, media_audio, mtime_to_epoch_millis, wav_metadata,
 };
 
+/// Whether the file at `full_path` is still the version modified at `mtime`.
+/// A decode of a version the file no longer holds is never cached, so a slow
+/// decode cannot replace the newer version a later load cached meanwhile.
+fn still_current(full_path: &Path, mtime: SystemTime) -> bool {
+    std::fs::metadata(full_path)
+        .and_then(|metadata| metadata.modified())
+        .is_ok_and(|current| current == mtime)
+}
+
 /// Decode a media file's audio track without holding any cache lock (safe on a
 /// worker thread).
 fn decode_media_audio_file(
@@ -154,7 +163,9 @@ pub(crate) fn load_wav_into(cache: &Mutex<WavCache>, path: &str) -> Result<WavLo
     };
     let (entry, info) = decode_wav_file(path, &full_path, mtime)?;
     let mut cache = cache.lock();
-    if path.starts_with(BUILTIN_PREFIX) || cache.workspace_path == expected_workspace {
+    if (path.starts_with(BUILTIN_PREFIX) || cache.workspace_path == expected_workspace)
+        && still_current(&full_path, mtime)
+    {
         cache.entries.insert(path.to_string(), entry);
     }
     Ok(info)
@@ -185,11 +196,15 @@ pub(crate) fn load_media_audio_into(
     }
     match decoded {
         Some((entry, info)) => {
-            cache.entries.insert(key, entry);
+            if still_current(&full_path, mtime) {
+                cache.entries.insert(key, entry);
+            }
             Ok(Some(info))
         }
         None => {
-            cache.entries.remove(&key);
+            if still_current(&full_path, mtime) {
+                cache.entries.remove(&key);
+            }
             Ok(None)
         }
     }
@@ -223,4 +238,34 @@ pub(crate) fn load_drawing_into(
         drawing_cache.lock().insert(path.to_string(), entry);
     }
     Ok(info)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn only_the_version_a_file_still_holds_is_current() {
+        let path = std::env::temp_dir().join(format!(
+            "shoreline_still_current_{}.wav",
+            std::process::id()
+        ));
+        std::fs::write(&path, b"RIFF").expect("write file");
+        let mtime = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .expect("stat file");
+
+        let current = still_current(&path, mtime);
+        let earlier = still_current(&path, mtime - Duration::from_secs(5));
+        let later = still_current(&path, mtime + Duration::from_secs(5));
+        let _ = std::fs::remove_file(&path);
+        let removed = still_current(&path, mtime);
+
+        assert!(current);
+        assert!(!earlier, "a decode of an older version is stale");
+        assert!(!later, "a decode of a version since replaced is stale");
+        assert!(!removed, "a decode of a deleted file is stale");
+    }
 }

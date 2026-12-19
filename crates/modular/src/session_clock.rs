@@ -40,6 +40,10 @@ pub struct SessionClockConfig {
     /// When `Some(true)`, switching onto the deferred segment at `next_origin_bar`
     /// restarts external bar phase and bar index at 0 (used on quantized buffer switches).
     pub next_reset_bar: Option<bool>,
+    /// Changes each time the host restarts the transport, and only then: a
+    /// config with another epoch than the installed one starts a fresh
+    /// timeline instead of slewing from the old one.
+    pub restart_epoch: Option<u32>,
 }
 
 impl SessionClockConfig {

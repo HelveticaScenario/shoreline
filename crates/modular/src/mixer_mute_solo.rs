@@ -11,8 +11,7 @@ use super::{AudioState, RebuiltModule};
 use crate::mixer_gates::{effective_strip_gates, mute_values, set_strip_flags};
 use crate::param_edits::{ParamOp, PathKey};
 use crate::patch_edits::SettledPatch;
-
-const MUTE_TYPE: &str = "$signal";
+use crate::patch_mixer::MUTE_TYPE;
 
 impl AudioState {
     /// Set strip `key`'s mute and solo (each `None` left as it is) in the

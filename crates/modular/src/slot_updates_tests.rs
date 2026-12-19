@@ -92,14 +92,12 @@ fn patch_structure_round_trip_and_mixer_mute_solo() {
         PatchSubmission {
             graph,
             sample_rate: 44_100.0,
-            trigger: QueuedTrigger::Immediate,
             update_id: 1,
             wav_data: HashMap::new(),
             drawing_data: HashMap::new(),
             transport_meta: None,
-            reset_clock: false,
-            at_bar: None,
         },
+        CommitTiming::on(QueuedTrigger::Immediate),
         None,
     );
     assert!(apply_res.is_ok(), "apply_patch should succeed");
@@ -138,14 +136,12 @@ fn patch_structure_round_trip_and_mixer_mute_solo() {
                 PatchSubmission {
                     graph: queued_graph,
                     sample_rate: 44_100.0,
-                    trigger: QueuedTrigger::NextBar,
                     update_id: 2,
                     wav_data: HashMap::new(),
                     drawing_data: HashMap::new(),
                     transport_meta: None,
-                    reset_clock: false,
-                    at_bar: None,
                 },
+                CommitTiming::on(QueuedTrigger::NextBar),
                 None,
             )
             .is_ok()
@@ -228,14 +224,12 @@ fn isolated_slot_updates_quantize_independently_and_fallback_on_topology_change(
                 PatchSubmission {
                     graph,
                     sample_rate: 44_100.0,
-                    trigger: QueuedTrigger::Immediate,
                     update_id: 1,
                     wav_data: HashMap::new(),
                     drawing_data: HashMap::new(),
                     transport_meta: None,
-                    reset_clock: false,
-                    at_bar: None,
                 },
+                CommitTiming::on(QueuedTrigger::Immediate),
                 None,
             )
             .is_ok()
@@ -372,4 +366,62 @@ fn isolated_slot_updates_quantize_independently_and_fallback_on_topology_change(
     assert!(!processor.has_queued_slot_updates());
 
     state.drain_garbage();
+}
+
+#[test]
+fn a_slot_owning_root_clock_swaps_only_with_a_full_update() {
+    let state = create_test_audio_state();
+    let clock = |tempo: f64| {
+        module_spec(
+            "ROOT_CLOCK",
+            "_clock",
+            serde_json::json!({ "tempo": tempo, "numerator": 4, "denominator": 4 }),
+        )
+    };
+    let graph = PatchGraph {
+        modules: vec![
+            clock(120.0),
+            module_spec(
+                "ROOT_OUTPUT",
+                "$signal",
+                serde_json::json!({ "value": 0.0 }),
+            ),
+        ],
+        slots: Some(vec![modular_core::types::PatchSlotSpec {
+            id: "setting:$setTempo".into(),
+            kind: modular_core::types::SlotKind::GlobalSetting,
+            name: None,
+            module_ids: vec!["ROOT_CLOCK".into()],
+            hard_deps: vec![],
+            symbolic_deps: vec![],
+        }]),
+        ..Default::default()
+    };
+    state
+        .apply_patch(
+            PatchSubmission {
+                graph,
+                sample_rate: 44_100.0,
+                update_id: 1,
+                wav_data: HashMap::new(),
+                drawing_data: HashMap::new(),
+                transport_meta: None,
+            },
+            CommitTiming::on(QueuedTrigger::Immediate),
+            None,
+        )
+        .map_err(|e| e.message)
+        .unwrap();
+
+    let isolated = state
+        .try_apply_slot_update(
+            "setting:$setTempo",
+            &[clock(140.0)],
+            44_100.0,
+            &HashMap::new(),
+            QueuedTrigger::Immediate,
+            None,
+        )
+        .unwrap();
+    assert!(!isolated);
 }

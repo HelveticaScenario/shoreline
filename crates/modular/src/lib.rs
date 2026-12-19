@@ -73,7 +73,7 @@ use napi_derive::napi;
 use crate::asset_decode::{load_drawing_into, load_media_audio_into, load_wav_into};
 use crate::audio::{
     ApplyPatchError, AudioBudgetSnapshot, AudioDeviceCache, AudioState, CurrentAudioState,
-    DeviceCacheSnapshot, HostDeviceInfo, PatchSubmission, ScopeControlUpdate, TransportSnapshot,
+    DeviceCacheSnapshot, HostDeviceInfo, ScopeControlUpdate, TransportSnapshot,
 };
 use crate::commands::{GraphCommand, QueuedTrigger};
 use crate::midi::MidiInputManager;
@@ -693,6 +693,9 @@ pub struct Synthesizer {
     session_clock_config: Option<crate::session_clock::SessionClockConfig>,
     staged_patch: Arc<Mutex<Option<StagedPatch>>>,
     staged_prepare_gen: Arc<AtomicU64>,
+    /// The update id of the latest `prepare_patch_async`, the one prepare
+    /// that can still stage a patch.
+    preparing_update_id: u64,
 }
 
 #[napi]
@@ -758,6 +761,7 @@ impl Synthesizer {
             session_clock_config: None,
             staged_patch: Arc::new(Mutex::new(None)),
             staged_prepare_gen: Arc::new(AtomicU64::new(0)),
+            preparing_update_id: 0,
         })
     }
 
@@ -923,14 +927,8 @@ impl Synthesizer {
         // Drain deferred deallocations from the audio thread
         self.state.drain_garbage();
 
-        let (trigger, reset_clock, at_bar) =
-            self.normalize_commit_timing(trigger, reset_clock, at_bar);
-        let submission = PatchSubmission {
-            trigger,
-            reset_clock,
-            at_bar,
-            ..self.submission(patch, stamp)
-        };
+        let timing = self.normalize_commit_timing(trigger, reset_clock, at_bar);
+        let submission = self.submission(patch, stamp);
         let update_id = submission.update_id;
 
         // Open this patch's MIDI devices proactively (early open is harmless). Closes
@@ -943,7 +941,7 @@ impl Synthesizer {
         self.midi_manager
             .prune_disconnects(self.state.transport_meter.read_applied_update_id());
 
-        let errors = self.state.handle_set_patch(submission);
+        let errors = self.state.handle_set_patch(submission, timing);
 
         PatchUpdateResult {
             errors,
@@ -1074,12 +1072,6 @@ impl Synthesizer {
         self.state.module_params(&module_ids)
     }
 
-    /// Snapshot of the live patch's first-class slots, mixer, and control groups.
-    #[napi]
-    pub fn get_patch_structure(&self) -> Option<modular_core::types::PatchStructureSnapshot> {
-        self.state.get_patch_structure()
-    }
-
     /// Try to apply an isolated per-slot update on the audio thread with its
     /// own quantization trigger (`Immediate`, `NextBeat`, `NextBar`, or `atBar`).
     /// Returns `true` if applied via the isolated audio-thread slot path, or
@@ -1093,7 +1085,7 @@ impl Synthesizer {
         trigger: Option<QueuedTrigger>,
         at_bar: Option<f64>,
     ) -> Result<bool> {
-        let (trigger, _, at_bar) = self.normalize_commit_timing(trigger, None, at_bar);
+        let timing = self.normalize_commit_timing(trigger, None, at_bar);
         let wav_data = self.wav_cache.lock().snapshot();
         self.state
             .try_apply_slot_update(
@@ -1101,8 +1093,8 @@ impl Synthesizer {
                 &modules,
                 self.streams.sample_rate as f32,
                 &wav_data,
-                trigger,
-                at_bar,
+                timing.trigger,
+                timing.at_bar,
             )
             .map_err(napi::Error::from_reason)
     }

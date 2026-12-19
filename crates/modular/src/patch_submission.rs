@@ -3,7 +3,7 @@
 use modular_core::PatchGraph;
 use modular_core::types::ROOT_CLOCK_ID;
 
-use crate::audio::PatchSubmission;
+use crate::audio::{CommitTiming, PatchSubmission};
 use crate::commands::{QueuedTrigger, TransportMeta};
 use crate::{Synthesizer, midi};
 
@@ -55,7 +55,7 @@ impl Synthesizer {
         trigger: Option<QueuedTrigger>,
         reset_clock: Option<bool>,
         at_bar: Option<f64>,
-    ) -> (QueuedTrigger, bool, Option<f64>) {
+    ) -> CommitTiming {
         let reset_clock = reset_clock.unwrap_or(false);
         let trigger = trigger.unwrap_or(QueuedTrigger::Immediate);
         // `at_bar` applies only when a multiplayer session clock is active;
@@ -71,7 +71,11 @@ impl Synthesizer {
         } else {
             trigger
         };
-        (trigger, reset_clock, at_bar)
+        CommitTiming {
+            trigger,
+            reset_clock,
+            at_bar,
+        }
     }
 
     /// `patch` with every edit stamped after `stamp` applied, under a new
@@ -87,13 +91,10 @@ impl Synthesizer {
         PatchSubmission {
             graph: patch,
             sample_rate: self.streams.sample_rate as f32,
-            trigger: QueuedTrigger::Immediate,
             update_id: self.next_update_id,
             wav_data: self.wav_cache.lock().snapshot(),
             drawing_data: self.drawing_cache.lock().snapshot(),
             transport_meta,
-            reset_clock: false,
-            at_bar: None,
         }
     }
 

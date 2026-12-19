@@ -96,13 +96,10 @@ mod tests {
                 ..Default::default()
             },
             sample_rate: 48_000.0,
-            trigger: QueuedTrigger::Immediate,
             update_id,
             wav_data: HashMap::new(),
             drawing_data: HashMap::new(),
             transport_meta: None,
-            reset_clock: false,
-            at_bar: None,
         };
         let build = |update_id| {
             state
@@ -112,7 +109,7 @@ mod tests {
         };
         let commit = |prepared| {
             state
-                .commit_prepared_patch(prepared, QueuedTrigger::Immediate, false, None)
+                .commit_prepared_patch(prepared, CommitTiming::on(QueuedTrigger::Immediate))
                 .map_err(|e| e.message)
                 .unwrap()
         };

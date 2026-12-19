@@ -12,6 +12,7 @@ fn cfg_120_4_4(origin_ms: f64, origin_bar: f64) -> SessionClockConfig {
         next_numerator: None,
         next_denominator: None,
         next_reset_bar: None,
+        restart_epoch: None,
     }
 }
 
@@ -46,6 +47,7 @@ fn non_4_4_time_signature_scales_bar_length() {
         next_numerator: None,
         next_denominator: None,
         next_reset_bar: None,
+        restart_epoch: None,
     }));
     clock.capture_buffer_state_at(1_500.0, 48_000.0, 256, true);
     assert!((clock.bar_at_frame(0).unwrap() - 1.0).abs() < 1e-9);
@@ -134,6 +136,7 @@ fn invalid_and_extreme_configs_disable_clock() {
             next_numerator: None,
             next_denominator: None,
             next_reset_bar: None,
+            restart_epoch: None,
         },
         SessionClockConfig {
             origin_ms: 0.0,
@@ -146,6 +149,7 @@ fn invalid_and_extreme_configs_disable_clock() {
             next_numerator: None,
             next_denominator: None,
             next_reset_bar: None,
+            restart_epoch: None,
         },
         SessionClockConfig {
             origin_ms: f64::NAN,
@@ -158,6 +162,7 @@ fn invalid_and_extreme_configs_disable_clock() {
             next_numerator: None,
             next_denominator: None,
             next_reset_bar: None,
+            restart_epoch: None,
         },
         SessionClockConfig {
             origin_ms: 0.0,
@@ -170,6 +175,7 @@ fn invalid_and_extreme_configs_disable_clock() {
             next_numerator: None,
             next_denominator: None,
             next_reset_bar: None,
+            restart_epoch: None,
         },
         SessionClockConfig {
             origin_ms: 0.0,
@@ -182,6 +188,7 @@ fn invalid_and_extreme_configs_disable_clock() {
             next_numerator: None,
             next_denominator: None,
             next_reset_bar: None,
+            restart_epoch: None,
         },
     ] {
         clock.install(Some(bad));
@@ -247,6 +254,7 @@ fn deferred_tempo_change_holds_old_tempo_until_next_origin_bar() {
         next_numerator: Some(4),
         next_denominator: Some(4),
         next_reset_bar: None,
+        restart_epoch: None,
     };
     assert!((cfg.bar_at_ms(3_000.0) - 1.5).abs() < 1e-9);
     assert!((cfg.bar_at_ms(4_000.0) - 2.0).abs() < 1e-9);
@@ -288,6 +296,7 @@ fn deferred_time_signature_change_switches_at_boundary() {
         next_numerator: Some(3),
         next_denominator: Some(4),
         next_reset_bar: None,
+        restart_epoch: None,
     }));
 
     clock.capture_buffer_state_at(1_000.0, 48_000.0, 256, false);
@@ -320,6 +329,7 @@ fn invalid_deferred_change_is_ignored_without_disabling_clock() {
         next_numerator: Some(4),
         next_denominator: Some(4),
         next_reset_bar: None,
+        restart_epoch: None,
     }));
     clock.capture_buffer_state_at(2_000.0, 48_000.0, 256, true);
     assert!((clock.bar_at_frame(0).unwrap() - 5.0).abs() < 1e-9);
@@ -343,6 +353,7 @@ fn quantized_buffer_switch_resets_transport_bar_at_boundary() {
         next_numerator: Some(3),
         next_denominator: Some(4),
         next_reset_bar: Some(true),
+        restart_epoch: None,
     }));
 
     // Before boundary (t = 7000 ms -> bar 3.5): still patch A at bar 3.5, 120 BPM.
@@ -383,6 +394,7 @@ fn quantized_buffer_switch_resets_transport_bar_at_boundary() {
         next_numerator: None,
         next_denominator: None,
         next_reset_bar: None,
+        restart_epoch: None,
     }));
     clock.capture_buffer_state_at(10_010.0, 48_000.0, 256, true);
     let settled = clock.external_clock_at_frame(0).unwrap();
@@ -399,10 +411,30 @@ fn immediate_buffer_switch_reanchor_clears_prior_pll_history() {
     assert!(clock.bar_at_frame(0).unwrap() >= 0.049);
 
     // Immediate switch to patch B starting at bar 0 at t = 1320 ms (+220 ms lead).
-    clock.install(Some(cfg_120_4_4(1_320.0, 0.0)));
+    clock.install(Some(SessionClockConfig {
+        restart_epoch: Some(1),
+        ..cfg_120_4_4(1_320.0, 0.0)
+    }));
     clock.capture_buffer_state_at(1_100.0, 48_000.0, 256, true);
     assert!(
         clock.bar_at_frame(0).unwrap() < 0.0,
         "immediate switch must snap to pre-origin lead-in instead of PLL-slewing from old patch"
+    );
+}
+
+#[test]
+fn clock_offset_refinement_slews_instead_of_snapping() {
+    let mut clock = SessionClockState::new();
+    clock.install(Some(cfg_120_4_4(1_000.0, 0.0)));
+    clock.capture_buffer_state_at(2_000.0, 48_000.0, 256, true);
+    let end_of_first = clock.bar_at_frame(256).unwrap();
+
+    // The guest's offset estimate moves the origin 150 ms: same epoch, same
+    // origin bar, within the snap threshold.
+    clock.install(Some(cfg_120_4_4(850.0, 0.0)));
+    clock.capture_buffer_state_at(2_005.333, 48_000.0, 256, true);
+    assert!(
+        (clock.bar_at_frame(0).unwrap() - end_of_first).abs() < 1e-12,
+        "an offset refinement continues from the last callback's end"
     );
 }
