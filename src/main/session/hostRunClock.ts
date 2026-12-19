@@ -1,23 +1,58 @@
 import type { QueuedTrigger } from '@modular/core';
 import { extractPatchTempoMeta } from '../../shared/sessionAst';
 import type { SessionClockState } from '../../shared/sessionTypes';
-import { barAtHostMs } from './clockSync';
+import { barAtHostMs, barsPerMsOf, hostMsAtBar } from './clockSync';
 
 const PLAY_START_LEAD_MS = 220;
 const DEFAULT_PATCH_TEMPO = 120;
 const DEFAULT_PATCH_NUMERATOR = 4;
 const DEFAULT_PATCH_DENOMINATOR = 4;
 
-/** Convert a wall-clock lead time in ms to bars at the given tempo and time signature. */
-function msToBars(
-    ms: number,
-    tempo: number,
-    numerator: number,
-    denominator: number,
+/**
+ * The bar a quantized run committed at `now` lands on, in the bars of
+ * `clock`'s active segment: the first bar or beat boundary at least the
+ * start lead away.
+ */
+function quantizedLanding(
+    clock: SessionClockState,
+    now: number,
+    trigger: 'NextBar' | 'NextBeat',
 ): number {
-    const quartersPerBar =
-        (Math.max(1, numerator) * 4) / Math.max(1, denominator);
-    return (ms * tempo) / (60_000 * quartersPerBar);
+    const leadBars =
+        PLAY_START_LEAD_MS *
+        barsPerMsOf(clock.tempo, clock.numerator, clock.denominator);
+    const earliest = barAtHostMs(clock, now) + leadBars;
+    if (trigger === 'NextBar') {
+        return Math.ceil(earliest);
+    }
+    const beatStep = 1 / Math.max(1, clock.numerator);
+    return Math.ceil(earliest / beatStep) * beatStep;
+}
+
+/**
+ * When a quantized run of the buffer a pending transport-resetting switch
+ * brings in (`clock` settled at `now`) cannot land with that switch, the host
+ * time the switch lands at, which the run waits for so it lands in the
+ * restarted transport's bars. Null for any other run.
+ */
+export function resetSwitchToAwait(
+    clock: SessionClockState,
+    now: number,
+    trigger: QueuedTrigger,
+    switchingBuffer: boolean,
+): number | null {
+    if (
+        trigger === 'Immediate' ||
+        switchingBuffer ||
+        !clock.playing ||
+        clock.nextResetBar !== true ||
+        clock.nextOriginBar === undefined
+    ) {
+        return null;
+    }
+    return quantizedLanding(clock, now, trigger) > clock.nextOriginBar
+        ? hostMsAtBar(clock, clock.nextOriginBar)
+        : null;
 }
 
 /**
@@ -25,7 +60,10 @@ function msToBars(
  * `now`) and the bar the run lands on. `tempoMeta` overrides the patch's own
  * tempo and time signature, which default to 120 BPM in 4/4. A run that
  * starts playback, or an immediate run that switches buffer, restarts the
- * transport; a quantized run holds the active rate until `atBar`.
+ * transport; a quantized run holds the active rate until `atBar`. A
+ * quantized run of the buffer a pending reset switch brings in lands with
+ * that switch, keeping its bar; one that cannot waits for it first
+ * (`resetSwitchToAwait`).
  */
 export function scheduleRunClock(
     clock: SessionClockState,
@@ -58,23 +96,22 @@ export function scheduleRunClock(
                 originBar: 0,
                 originHostMs: now + PLAY_START_LEAD_MS,
                 playing: true,
+                restartEpoch: (clock.restartEpoch ?? 0) + 1,
                 tempo: nextTempo,
             },
         };
     }
-    let atBar: number | undefined;
-    const currentBar = barAtHostMs(clock, now);
-    const leadBars = msToBars(
-        PLAY_START_LEAD_MS,
-        clock.tempo,
-        clock.numerator,
-        clock.denominator,
-    );
-    if (trigger === 'NextBar') {
-        atBar = Math.ceil(currentBar + leadBars);
-    } else if (trigger === 'NextBeat') {
-        const beatStep = 1 / Math.max(1, clock.numerator);
-        atBar = Math.ceil((currentBar + leadBars) / beatStep) * beatStep;
+    let atBar =
+        trigger === 'Immediate'
+            ? undefined
+            : quantizedLanding(clock, now, trigger);
+    if (
+        atBar !== undefined &&
+        pendingResetSwitch &&
+        !switchingBuffer &&
+        clock.nextOriginBar !== undefined
+    ) {
+        atBar = Math.max(atBar, clock.nextOriginBar);
     }
     const rateChanged =
         nextTempo !== clock.tempo ||
@@ -105,6 +142,7 @@ export function scheduleRunClock(
                 originBar: clock.originBar,
                 originHostMs: clock.originHostMs,
                 playing: true,
+                restartEpoch: clock.restartEpoch,
                 tempo: clock.tempo,
             },
         };
@@ -115,9 +153,10 @@ export function scheduleRunClock(
             clock: {
                 denominator: nextDen,
                 numerator: nextNum,
-                originBar: currentBar,
+                originBar: barAtHostMs(clock, now),
                 originHostMs: now,
                 playing: true,
+                restartEpoch: clock.restartEpoch,
                 tempo: nextTempo,
             },
         };
@@ -132,6 +171,7 @@ export function scheduleRunClock(
             originBar: clock.originBar,
             originHostMs: clock.originHostMs,
             playing: true,
+            restartEpoch: clock.restartEpoch,
             tempo: clock.tempo,
         },
     };

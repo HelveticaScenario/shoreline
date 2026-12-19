@@ -209,14 +209,6 @@ export class HostSlotClaims {
         return this.controlLocks.isBlockedForPeer(bufferPath, lockId, senderId);
     }
 
-    refreshControlLock(
-        bufferPath: string,
-        lockId: string,
-        senderId: string,
-    ): void {
-        this.controlLocks.refresh(bufferPath, lockId, senderId);
-    }
-
     /**
      * Prunes claims for vanished slots and stale `auto` claims, then works out
      * how a run from `senderId` is scoped by the claims peers hold.

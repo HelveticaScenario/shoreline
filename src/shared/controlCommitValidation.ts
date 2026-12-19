@@ -302,9 +302,6 @@ function passesSyntaxGuard(before: string, after: string): boolean {
     if (afterParsed.broken.length > beforeParsed.broken.length) {
         return false;
     }
-    if (!beforeParsed.recovered && afterParsed.recovered) {
-        return false;
-    }
     const minLen = Math.min(before.length, after.length);
     let diffStart = 0;
     while (

@@ -240,7 +240,6 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
         if (scoped.kind !== 'run') return;
         expect(scoped.source).toContain('bass: $saw(root)');
         expect(scoped.source).toContain('lead: $sine("a4")');
-        expect(scoped.targetSlotIds).toEqual(['track:lead']);
 
         // Shared const `root` changes while `bass:` is mid-edit broken -> `root` update blocked!
         const v3 = [

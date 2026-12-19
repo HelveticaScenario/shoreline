@@ -32,6 +32,8 @@ export interface BufferStampState {
     stamps: EditStamp[];
     /** Last peer who cleanly deleted a committed slot (cleared if restored or committed). */
     deletedBySlot: Map<string, string>;
+    /** The last mutation's text and its tree, the next mutation's before tree. */
+    lastTree: { text: string; tree: PatchDocumentTree } | null;
 }
 
 export function isClaimableSlot(slot: PatchSlotNode): boolean {

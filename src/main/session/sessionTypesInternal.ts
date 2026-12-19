@@ -1,7 +1,11 @@
 import type { ModuleSchema, SessionClockConfig } from '@modular/core';
 import type { CodeStyle } from '@shoreline/lang';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
-import type { SlotMergePlan, SlotRegistry } from '../dsl/slotRegistry';
+import type {
+    CommittedSlot,
+    SlotMergePlan,
+    SlotRegistry,
+} from '../dsl/slotRegistry';
 import type {
     AssetManifestEntry,
     SessionControlApplyEvent,
@@ -21,6 +25,21 @@ export type PlaybackValidationResult =
           /** The merge the validation ran; the Host commits it as validated. */
           plan?: SlotMergePlan;
       };
+
+/** The patch the engine plays and where its transport stands. */
+export interface PlayingPatch {
+    /** The stable id of the buffer the patch was run from. */
+    sourceId: string | null;
+    /** The source that plays, which may differ from the buffer's text. */
+    source: string;
+    snapshots: ReadonlyMap<string, CommittedSlot>;
+    tempo: number;
+    numerator: number;
+    denominator: number;
+    /** The transport position in bars at wall time `atMs`. */
+    bar: number;
+    atMs: number;
+}
 
 export interface SessionHostBridge {
     cacheRoot: string;
@@ -50,7 +69,7 @@ export interface SessionHostBridge {
     /**
      * Phase 1 of 2-phase session playback commit: compile, execute, decode
      * referenced assets, construct Rust DSP modules and prepare resources
-     * (`synth.preparePatch`) ahead of the shared start/update bar so Phase 2
+     * (`synth.preparePatchAsync`) ahead of the shared start/update bar so Phase 2
      * commits in sub-millisecond time across all peers.
      */
     prepareSessionPatch?: (
@@ -58,6 +77,8 @@ export interface SessionHostBridge {
         source: string,
         signal: AbortSignal,
     ) => Promise<void>;
+    /** The patch the engine plays, or null while it is stopped. */
+    getPlayingPatch?: () => PlayingPatch | null;
     /** Drop any staged patch prepared by `prepareSessionPatch` without affecting live audio. */
     discardPreparedSessionPatch?: () => void;
     /** Read a workspace file for editor/Yjs display (stripping any version stamp). */

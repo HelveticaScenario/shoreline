@@ -3,6 +3,7 @@ import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
 import { codeStyleFromPrettier, parseShoreline } from '@shoreline/lang';
 import { resolvePrettierOptions } from '../../../shared/dsl/prettierOptions';
 import type {
@@ -577,6 +578,24 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         );
         const openedUntitledB = await guestB.openFile('untitled:1');
         expect(openedUntitledB.content).toBe("scratch: $sine('c4')\n");
+
+        // The creator's edit builds on the host's insertion of the text, so
+        // every peer holds one copy with the edit in it.
+        const creatorDoc = new Y.Doc();
+        Y.applyUpdate(creatorDoc, guestA.getDocState('untitled:1')!);
+        const beforeEdit = Y.encodeStateVector(creatorDoc);
+        creatorDoc.getText('content').insert(5, 'X');
+        guestA.applyLocalYjsUpdate(
+            'untitled:1',
+            Y.encodeStateAsUpdate(creatorDoc, beforeEdit),
+        );
+        const editedUntitled = "scratXch: $sine('c4')\n";
+        await waitFor(
+            () =>
+                host.getDocContent('untitled:1') === editedUntitled &&
+                guestB.getDocContent('untitled:1') === editedUntitled,
+        );
+        expect(guestA.getDocContent('untitled:1')).toBe(editedUntitled);
 
         // Promote shared untitled buffer to a real workspace file
         const promoted = await guestB.promoteUntitled(

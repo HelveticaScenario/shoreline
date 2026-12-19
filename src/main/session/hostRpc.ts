@@ -10,6 +10,7 @@ import type {
     SlotClaimResult,
 } from '../../shared/sessionTypes';
 import { sanitizeCursor } from './clockSync';
+import type { AssetProgressUpdate } from './hostAssetBarrier';
 import type { ConnectedGuest, HostPeerRegistry } from './hostPeers';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import type { YjsWireMessage } from './protocol';
@@ -104,18 +105,7 @@ export interface HostRpcTarget {
         senderId: string,
     ) => boolean;
     waitAssetManifest: () => Promise<AssetManifestEntry[]>;
-    onAssetSyncProgress: (
-        peerId: string,
-        update: {
-            syncId: string;
-            bytesDone: number;
-            bytesTotal: number;
-            done: boolean;
-            error?: string;
-            needsTransfer?: boolean;
-            assetCount?: number;
-        },
-    ) => void;
+    onAssetSyncProgress: (peerId: string, update: AssetProgressUpdate) => void;
     onControlApply: (event: SessionControlApplyEvent, senderId: string) => void;
     setControlLock: (
         bufferPath: string,
@@ -165,15 +155,18 @@ export function registerHostRpcResponders(
         return { ok: true, ...target.getOpenEditorsState() };
     });
 
+    // The reply carries the new doc's state for the guest to seed from, so
+    // both sides share the host's insertion of the text.
     rpc.respond('createUntitled', (params) => {
         const { content } = RpcCreateUntitledParamSchema.parse(params);
         const res = target.createUntitledBuffer(content);
         guest.openFiles.add(res.path);
-        const step2 = target.docs.encodeSyncStep2(res.path);
-        if (step2) {
-            guest.channels.sendYjs({ filePath: res.path, payload: step2 });
-        }
-        return { ...res, ...target.getOpenEditorsState() };
+        const state = target.docs.encodeState(res.path);
+        return {
+            ...res,
+            ...target.getOpenEditorsState(),
+            state: state ? Buffer.from(state).toString('base64') : '',
+        };
     });
 
     rpc.respond('closeSharedEditor', (params) => {

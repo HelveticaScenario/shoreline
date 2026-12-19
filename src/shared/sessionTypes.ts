@@ -82,6 +82,8 @@ export interface SessionClockState {
     nextDenominator?: number;
     /** When true, crossing `nextOriginBar` also resets bar phase/index to 0 (patch switch). */
     nextResetBar?: boolean;
+    /** Changes each time the host restarts the transport, and only then. */
+    restartEpoch?: number;
 }
 
 /** Workspace asset entry indexed by the Host for on-demand streaming. */
@@ -114,8 +116,6 @@ export type SessionPlaybackCommand =
           holeSlots?: string[];
           /** Per-slot error/block details for `stale_running` and `hole` slots so all peers highlight them distinctly. */
           slotStatuses?: SlotStatusEntry[];
-          /** Scoped slot IDs requested by the sender, if any. */
-          targetSlotIds?: string[];
       }
     | {
           kind: 'stop';
@@ -376,6 +376,11 @@ export interface HostSessionOptions {
     initialOpenEditors?: string[];
     /** Host's active editor session path when hosting starts. */
     initialActiveEditor?: string | null;
+    /**
+     * The buffer whose patch the host plays when hosting starts: its session
+     * path and the stable buffer id its run was sent with.
+     */
+    initialPlaying?: { path: string; sourceId: string | null } | null;
 }
 
 export interface JoinSessionOptions {

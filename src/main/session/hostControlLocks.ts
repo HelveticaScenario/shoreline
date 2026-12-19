@@ -6,9 +6,10 @@ import type {
 import { deleteMapKeysUnder, remapMapKeys } from './sessionPathMaps';
 
 /**
- * Safety TTL for an active control lock when no refresh/live update arrives.
- * Long drags refresh `since` automatically via live control events and periodic
- * heartbeats, while a dropped release message can never permanently wedge a control.
+ * How long a control lock outlives its owner's last acquire or live move, so
+ * a lost release can never wedge a control. A control held still for longer
+ * is free for another peer to take; the owner's next move takes it back
+ * while it is still free.
  */
 export const CONTROL_LOCK_TTL_MS = 12_000;
 
@@ -76,19 +77,6 @@ export class HostControlLockStore {
         }
         buf.set(controlId, { bufferPath, controlId, peerId, since: now });
         return { acquired: true, changed: true, ownerPeerId: peerId };
-    }
-
-    /** Refresh an existing lock's timestamp if currently owned by `peerId`. */
-    refresh(
-        bufferPath: string,
-        controlId: string,
-        peerId: string,
-        now = Date.now(),
-    ): void {
-        const existing = this.byBuffer.get(bufferPath)?.get(controlId);
-        if (existing && existing.peerId === peerId) {
-            existing.since = now;
-        }
     }
 
     /** Release `(bufferPath, controlId)` if owned by `peerId`. Returns whether state changed. */

@@ -211,6 +211,7 @@ function scopeAroundExclusions(
  * `targetSlotIds` only those claims apply; otherwise `excludedClaimIds` are
  * protected. Sub-slot facet claims (`track:kick::tr808.kick.tone`,
  * `track:kick::state`, etc.) are spliced into the committed slot text.
+ * `sourceTree`, when given, is `source` already parsed.
  */
 export function prepareScopedRun(
     registry: SlotRegistry,
@@ -218,13 +219,16 @@ export function prepareScopedRun(
     targetSlotIds: readonly string[] | undefined,
     excludedClaimIds: ReadonlySet<string> | undefined,
     paramResolver: () => FacetParamResolver | undefined,
+    sourceTree?: PatchDocumentTree,
 ): PreparedRun {
-    const liveTree = buildPatchDocumentTree(
-        parseShoreline(source, {
-            cache: false,
-            recover: true,
-        }),
-    );
+    const liveTree =
+        sourceTree ??
+        buildPatchDocumentTree(
+            parseShoreline(source, {
+                cache: false,
+                recover: true,
+            }),
+        );
     const acc: ScopeAccumulator = {
         noopClaimIds: [],
         partialAppliedBySlot: new Map(),

@@ -198,35 +198,31 @@ export function editedRangesFromDelta(
 }
 
 /**
- * Reports every text change of `entry`'s doc after seeding to the current
- * listener as a `DocTextMutation`, skipping `initOrigin` transactions, no-op
- * changes and origins `classify` does not attribute. `entry.lastText` tracks
- * the text between changes.
+ * Reports every later text change of `entry`'s doc to `onMutation` as a
+ * `DocTextMutation`, skipping `initOrigin` transactions, no-op changes and
+ * origins `classify` does not attribute.
  */
 export function observeTextMutations(
     text: Y.Text,
-    entry: { path: string; lastText: string },
+    entry: { readonly path: string },
     options: {
         initOrigin: string;
         classify: (
             origin: unknown,
         ) => Pick<DocTextMutation, 'authorKind' | 'authorPeerId'> | null;
-        getListener: () => ((mutation: DocTextMutation) => void) | undefined;
+        onMutation: (mutation: DocTextMutation) => void;
         resolveRelPos: (
             filePath: string,
             relBytes: Uint8Array,
         ) => number | null;
     },
 ): void {
+    let lastText = text.toJSON();
     text.observe((yEvent, tx) => {
-        const beforeText = entry.lastText;
+        const beforeText = lastText;
         const afterText = text.toJSON();
-        entry.lastText = afterText;
+        lastText = afterText;
         if (tx.origin === options.initOrigin || beforeText === afterText) {
-            return;
-        }
-        const listener = options.getListener();
-        if (!listener) {
             return;
         }
         const author = options.classify(tx.origin);
@@ -240,7 +236,7 @@ export function observeTextMutations(
             beforeText,
             createRelPos,
         );
-        listener({
+        options.onMutation({
             ...author,
             afterText,
             beforeText,

@@ -41,13 +41,15 @@ describe('HostControlLockStore', () => {
             ),
         ).toBe(true);
 
-        // Peer A refreshes TTL so long drags stay alive
-        store.refresh(
-            'main.sl',
-            'slider:Cutoff',
-            'peer-a',
-            now + CONTROL_LOCK_TTL_MS - 100,
-        );
+        // Peer A re-acquiring refreshes the TTL so long drags stay alive
+        expect(
+            store.acquire(
+                'main.sl',
+                'slider:Cutoff',
+                'peer-a',
+                now + CONTROL_LOCK_TTL_MS - 100,
+            ),
+        ).toEqual({ acquired: true, changed: false, ownerPeerId: 'peer-a' });
         expect(
             store.isBlockedForPeer(
                 'main.sl',
@@ -67,6 +69,25 @@ describe('HostControlLockStore', () => {
             changed: true,
             ownerPeerId: 'peer-b',
         });
+    });
+
+    it('lets the owner take back an expired lock that no other peer took', () => {
+        const store = new HostControlLockStore();
+        const now = 10_000;
+        store.acquire('main.sl', 'slider:Cutoff', 'peer-a', now);
+        const stillFor = now + CONTROL_LOCK_TTL_MS + 1_000;
+        store.pruneExpired(stillFor);
+        expect(
+            store.acquire('main.sl', 'slider:Cutoff', 'peer-a', stillFor),
+        ).toEqual({ acquired: true, changed: true, ownerPeerId: 'peer-a' });
+        expect(
+            store.isBlockedForPeer(
+                'main.sl',
+                'slider:Cutoff',
+                'peer-b',
+                stillFor + 1,
+            ),
+        ).toBe(true);
     });
 
     it('auto-expires stale locks after TTL and cleans up on disconnect, rename, and delete', () => {

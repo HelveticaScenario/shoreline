@@ -109,7 +109,8 @@ export class ClockSyncFilter {
     }
 }
 
-function barsPerMsOf(
+/** Bars per millisecond at `tempo` quarter notes per minute in `numerator`/`denominator`. */
+export function barsPerMsOf(
     tempo: number,
     numerator: number,
     denominator: number,
@@ -117,6 +118,18 @@ function barsPerMsOf(
     const quartersPerBar =
         (Math.max(1, numerator) * 4) / Math.max(1, denominator);
     return tempo / 60_000 / quartersPerBar;
+}
+
+/**
+ * The host wall time at which `clock`'s active segment reaches `bar`, before
+ * any pending change takes over.
+ */
+export function hostMsAtBar(clock: SessionClockState, bar: number): number {
+    return (
+        clock.originHostMs +
+        (bar - clock.originBar) /
+            barsPerMsOf(clock.tempo, clock.numerator, clock.denominator)
+    );
 }
 
 function pendingChangeOf(clock: SessionClockState): {
@@ -161,8 +174,7 @@ function pendingChangeOf(clock: SessionClockState): {
     if (!Number.isFinite(oldBarsPerMs) || oldBarsPerMs <= 0) {
         return null;
     }
-    const changeMs =
-        clock.originHostMs + (nextOriginBar - clock.originBar) / oldBarsPerMs;
+    const changeMs = hostMsAtBar(clock, nextOriginBar);
     if (!Number.isFinite(changeMs)) {
         return null;
     }
@@ -196,6 +208,7 @@ export function toLocalClockConfig(
         numerator: clock.numerator,
         originBar: clock.originBar,
         originMs: clock.originHostMs - offsetMs,
+        restartEpoch: clock.restartEpoch,
         tempo: clock.tempo,
     };
 }
@@ -224,6 +237,7 @@ export function settleClockAtHostMs(
                 originBar: clock.originBar,
                 originHostMs: clock.originHostMs,
                 playing: clock.playing,
+                restartEpoch: clock.restartEpoch,
                 tempo: clock.tempo,
             };
         }
@@ -236,6 +250,7 @@ export function settleClockAtHostMs(
             originBar: pending.nextResetBar ? 0 : pending.nextOriginBar,
             originHostMs: pending.changeMs,
             playing: clock.playing,
+            restartEpoch: clock.restartEpoch,
             tempo: pending.nextTempo,
         };
     }

@@ -21,6 +21,7 @@ import {
     UpdateAvailableInfo,
 } from '../shared/ipcTypes';
 import type { LanguageStatus } from '../shared/languageTooling';
+import type { RunActivity } from '../shared/runActivity';
 import type {
     AudioDeviceNotice,
     FileChange,
@@ -75,6 +76,8 @@ export interface ElectronAPI {
 
     // DSL operations
     executeDSL: (request: DslExecuteRequest) => Promise<DSLExecuteResult>;
+    /** Calls back with each stage of the patch run in flight. */
+    onRunActivity: (callback: (activity: RunActivity) => void) => () => void;
     languageServer: {
         /** Connects the renderer's language client to `shoreline-lsp`. Its
          *  message port arrives as a window message carrying `id`, since
@@ -142,6 +145,9 @@ export interface ElectronAPI {
         >;
         setMixerMuteSolo: Promisify<
             IPCHandlers[typeof IPC_CHANNELS.SYNTH_SET_MIXER_MUTE_SOLO]
+        >;
+        commitLiveControl: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.SYNTH_COMMIT_LIVE_CONTROL]
         >;
         getTransportState: Promisify<
             IPCHandlers[typeof IPC_CHANNELS.SYNTH_GET_TRANSPORT_STATE]
@@ -416,6 +422,7 @@ const electronAPI: ElectronAPI = {
 
     // DSL operations
     executeDSL: (request) => invokeIPC('DSL_EXECUTE', request),
+    onRunActivity: menuEventHandler<[RunActivity]>(IPC_CHANNELS.RUN_ACTIVITY),
     languageServer: {
         connect: (id) => ipcRenderer.send(LANGUAGE_SERVER_CONNECT_CHANNEL, id),
         onStatus: (callback) => {
@@ -479,6 +486,9 @@ const electronAPI: ElectronAPI = {
 
         setMixerMuteSolo: (...args) =>
             invokeIPC('SYNTH_SET_MIXER_MUTE_SOLO', ...args),
+
+        commitLiveControl: (...args) =>
+            invokeIPC('SYNTH_COMMIT_LIVE_CONTROL', ...args),
 
         startRecording: (...args) =>
             invokeIPC('SYNTH_START_RECORDING', ...args),

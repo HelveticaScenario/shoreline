@@ -8,6 +8,7 @@ import type {
     SemanticControlIntent,
     SessionControlApplyEvent,
 } from '../../shared/sessionTypes';
+import type { HostHeldGates } from './hostHeldGates';
 import type { HostPeerRegistry } from './hostPeers';
 import type { HostPlaybackController } from './hostPlayback';
 import type { HostSlotClaims } from './hostSlotClaims';
@@ -17,6 +18,7 @@ import type { WorkspaceDocStore } from './workspaceDoc';
 export interface HostControlApplyDeps {
     bridge: SessionHostBridge;
     docs: WorkspaceDocStore;
+    heldGates: HostHeldGates;
     playback: HostPlaybackController;
     peerRegistry: HostPeerRegistry;
     slotClaims: HostSlotClaims;
@@ -47,7 +49,8 @@ export function liveAnchorFor(
  * Applies a control event from `senderId` on the host: drops it when another
  * peer's lock blocks it, folds a settled edit into the playing buffer's
  * committed sources, and relays it to the renderer and the other peers. Live
- * (in-gesture) events go best-effort.
+ * (in-gesture) events go best-effort. Momentary buttons held down are noted,
+ * so a peer that leaves lets go of them.
  */
 export function applyHostControlEvent(
     deps: HostControlApplyDeps,
@@ -63,13 +66,15 @@ export function applyHostControlEvent(
             return;
         }
         if (isLive) {
-            deps.slotClaims.refreshControlLock(
+            deps.slotClaims.setControlLock(
                 event.bufferPath,
                 lockId,
+                true,
                 senderId,
             );
         }
     }
+    deps.heldGates.note(event, senderId);
     if (!isLive && deps.playback.isPlayingBuffer(event.bufferPath)) {
         const intent = controlApplyEventToIntent(event);
         if (

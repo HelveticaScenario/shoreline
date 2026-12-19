@@ -44,16 +44,23 @@ export async function requestEditorTabChange(
     }
 }
 
+/**
+ * Asks the host for a new untitled buffer and seeds the local doc from the
+ * host's state in the reply, never from `content`, so every edit the creator
+ * makes builds on the same Yjs items the host and other guests hold.
+ */
 export async function requestUntitledBuffer(
     mirror: GuestEditorsMirror,
     content: string,
 ): Promise<{ path: string }> {
     const res = (await mirror.transport.sendRpc('createUntitled', {
         content,
-    })) as OpenEditorsReply & { path: string };
-    // Seed local Y.Doc immediately (Host also pushed SyncStep2 & subscribed openFiles)
-    // so the creator can start typing without losing initial keystrokes.
-    mirror.docs.ensureDoc(res.path, content);
+    })) as OpenEditorsReply & { path: string; state: string };
+    mirror.docs.ensureDoc(
+        res.path,
+        undefined,
+        new Uint8Array(Buffer.from(res.state, 'base64')),
+    );
     applyOpenEditorsReply(mirror, res);
     return { path: res.path };
 }

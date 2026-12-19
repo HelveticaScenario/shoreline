@@ -32,6 +32,50 @@ const ASSETS: AssetManifestEntry[] = [
 ];
 
 describe('HostAssetBarrier', () => {
+    it('goes ahead without a guest whose own staged compile failed, naming it, but fails on an asset error', async () => {
+        const barrier = new HostAssetBarrier(() => {});
+        const a = makeGuest('peer-a', 'Alex');
+        const b = makeGuest('peer-b', 'Sam');
+        const guests = new Map<string, ConnectedGuest>([
+            ['peer-a', a.guest],
+            ['peer-b', b.guest],
+        ]);
+        const done = { bytesDone: 0, bytesTotal: 0, done: true };
+
+        const compiled = barrier.prepare('song.sl', [], guests, 'kick: 1');
+        let msg = a.sent.at(-1);
+        if (msg?.type !== 'prepareAssets') {
+            throw new Error('expected prepareAssets');
+        }
+        barrier.handlePeerProgress('peer-a', {
+            ...done,
+            error: 'Language server timed out',
+            prepareFailed: true,
+            syncId: msg.syncId,
+        });
+        barrier.handlePeerProgress('peer-b', { ...done, syncId: msg.syncId });
+        expect(await compiled).toEqual({
+            ready: true,
+            unpreparedPeers: ['Alex'],
+        });
+
+        const fetched = barrier.prepare('song.sl', ASSETS, guests);
+        msg = a.sent.at(-1);
+        if (msg?.type !== 'prepareAssets') {
+            throw new Error('expected prepareAssets');
+        }
+        barrier.handlePeerProgress('peer-a', {
+            ...done,
+            error: 'sha256 mismatch',
+            syncId: msg.syncId,
+        });
+        barrier.handlePeerProgress('peer-b', { ...done, syncId: msg.syncId });
+        expect(await fetched).toEqual({
+            error: 'Asset sync failed for Alex: sha256 mismatch',
+            ready: false,
+        });
+    });
+
     it('stays silent when all guests already have assets cached (no status bar flicker)', async () => {
         const states: Array<SessionAssetSyncState | null> = [];
         const barrier = new HostAssetBarrier((state) => {

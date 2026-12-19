@@ -18,6 +18,7 @@ import {
     RemoteCursorStateSchema,
     SessionControlApplySchema,
 } from './protocolControlSchemas';
+import { SLOT_STATUS_LIMITS } from './slotStatusWire';
 
 const AssetKindSchema = z.enum(['wav', 'image', 'video', 'drawing', 'syx']);
 
@@ -70,6 +71,7 @@ const SessionClockStateSchema: z.ZodType<SessionClockState> = z.object({
     originBar: z.number().finite(),
     originHostMs: z.number().finite(),
     playing: z.boolean(),
+    restartEpoch: z.number().int().min(0).max(0xffff_ffff).optional(),
     tempo: z.number().finite().min(1).max(999),
 });
 
@@ -110,8 +112,11 @@ const SessionControlLocksSchema: z.ZodType<SessionControlLocks> = z.record(
 );
 
 const SlotStatusEntrySchema: z.ZodType<SlotStatusEntry> = z.object({
-    blockers: z.array(z.string().max(512)).max(128).optional(),
-    id: z.string().min(1).max(512),
+    blockers: z
+        .array(z.string().max(SLOT_STATUS_LIMITS.blockerLength))
+        .max(SLOT_STATUS_LIMITS.blockers)
+        .optional(),
+    id: z.string().min(1).max(SLOT_STATUS_LIMITS.idLength),
     kind: z.enum([
         'const',
         'statement',
@@ -123,8 +128,8 @@ const SlotStatusEntrySchema: z.ZodType<SlotStatusEntry> = z.object({
         'type',
         'broken',
     ]),
-    message: z.string().max(2048).optional(),
-    name: z.string().max(256).nullable(),
+    message: z.string().max(SLOT_STATUS_LIMITS.messageLength).optional(),
+    name: z.string().max(SLOT_STATUS_LIMITS.nameLength).nullable(),
     reason: z
         .enum([
             'syntax_error',
@@ -148,10 +153,12 @@ const SessionPlaybackCommandSchema: z.ZodType<SessionPlaybackCommand> =
             kind: z.literal('run'),
             senderId: z.string(),
             seq: z.number().int().nonnegative(),
-            slotStatuses: z.array(SlotStatusEntrySchema).max(512).optional(),
+            slotStatuses: z
+                .array(SlotStatusEntrySchema)
+                .max(SLOT_STATUS_LIMITS.statuses)
+                .optional(),
             source: z.string(),
             staleSlots: z.array(z.string()).optional(),
-            targetSlotIds: z.array(z.string()).optional(),
             trigger: QueuedTriggerSchema,
             updatedSlots: z.array(z.string()).optional(),
         }),
@@ -295,6 +302,7 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
         done: z.boolean(),
         error: z.string().max(512).optional(),
         needsTransfer: z.boolean().optional(),
+        prepareFailed: z.boolean().optional(),
         syncId: z.string().min(1).max(128),
         type: z.literal('assetSyncProgress'),
     }),

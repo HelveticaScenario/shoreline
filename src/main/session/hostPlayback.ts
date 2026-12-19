@@ -1,5 +1,5 @@
 import type { QueuedTrigger } from '@modular/core';
-import type { FacetParamResolver } from '@shoreline/lang';
+import type { FacetParamResolver, PatchDocumentTree } from '@shoreline/lang';
 import type {
     SemanticControlIntent,
     SessionClockState,
@@ -9,16 +9,18 @@ import { SlotRegistry, type SlotMergePlan } from '../dsl/slotRegistry';
 import {
     barAtHostMs,
     defaultClock,
+    hostMsAtBar,
     settleClockAtHostMs,
     toLocalClockConfig,
 } from './clockSync';
 import { cachedFacetParamResolver } from './facetParamResolver';
+import type { AdoptedRun } from './hostAdoptPlaying';
 import {
     commitControlToRegistry,
     patchRunSource,
     type LiveControlCommitOptions,
 } from './hostCommittedControl';
-import { scheduleRunClock } from './hostRunClock';
+import { resetSwitchToAwait, scheduleRunClock } from './hostRunClock';
 import { buildRunCommand, committedClaimIds } from './hostRunCommand';
 import {
     mergedRunSource,
@@ -44,6 +46,19 @@ export class HostPlaybackController {
     private readonly committedRegistries = new Map<string, SlotRegistry>();
     /** The merge each prepared run's validation ran and passed. */
     private readonly validatedPlans = new WeakMap<PreparedRun, SlotMergePlan>();
+    /**
+     * Control edits committed into the latest prepared run's buffer since it
+     * was prepared, which its commit replays over its own merge so a run that
+     * waited on validation or the prepare barrier never reverts them.
+     */
+    private controlsSincePrepare: {
+        prepared: PreparedRun;
+        path: string;
+        edits: Array<{
+            intent: SemanticControlIntent;
+            options: LiveControlCommitOptions;
+        }>;
+    } | null = null;
 
     private readonly paramResolver: () => FacetParamResolver | undefined;
 
@@ -74,6 +89,74 @@ export class HostPlaybackController {
 
     getLastPlayback(): SessionPlaybackCommand | null {
         return this.lastPlayback;
+    }
+
+    /**
+     * The clock and last command a peer joining now starts from. A run that
+     * has already landed gets its `atBar` in that clock's bars, which a
+     * transport reset since the run restarted from 0.
+     */
+    getJoinState(): {
+        clock: SessionClockState;
+        lastPlayback: SessionPlaybackCommand | null;
+    } {
+        const now = Date.now();
+        const clock = settleClockAtHostMs(this.clock, now);
+        const last = this.lastPlayback;
+        if (last?.kind !== 'run' || last.atBar === undefined) {
+            return { clock, lastPlayback: last };
+        }
+        const landedMs = hostMsAtBar(last.clock, last.atBar);
+        if (landedMs > now) {
+            return { clock, lastPlayback: last };
+        }
+        return {
+            clock,
+            lastPlayback: {
+                ...last,
+                atBar: barAtHostMs(clock, landedMs),
+                clock: { ...clock },
+            },
+        };
+    }
+
+    /**
+     * When a quantized run of `normalizedPath` committed now would land past
+     * a pending transport-resetting switch to it, the host time that switch
+     * lands at, which the run waits for before it commits.
+     */
+    resetSwitchLandingMs(
+        normalizedPath: string,
+        trigger: QueuedTrigger,
+    ): number | null {
+        const now = Date.now();
+        const settled = settleClockAtHostMs(this.clock, now);
+        return resetSwitchToAwait(
+            settled,
+            now,
+            trigger,
+            this.isSwitchingTo(settled, normalizedPath),
+        );
+    }
+
+    private isSwitchingTo(
+        settled: SessionClockState,
+        normalizedPath: string,
+    ): boolean {
+        return (
+            settled.playing &&
+            this.activeBufferPath !== null &&
+            this.activeBufferPath !== normalizedPath
+        );
+    }
+
+    /** Takes `run`, the patch the engine already plays, as the session's first run. */
+    adopt(run: AdoptedRun): void {
+        this.clock = run.clock;
+        this.activeBufferPath = run.bufferPath;
+        this.committedRegistries.clear();
+        this.committedRegistries.set(run.bufferPath, run.registry);
+        this.lastPlayback = { ...run.command, seq: ++this.playbackSeq };
     }
 
     publishInitialClock(): void {
@@ -159,6 +242,9 @@ export class HostPlaybackController {
         if (!committed) {
             return false;
         }
+        if (this.controlsSincePrepare?.path === normalizedPath) {
+            this.controlsSincePrepare.edits.push({ intent, options });
+        }
         if (
             this.lastPlayback?.kind === 'run' &&
             this.lastPlayback.bufferPath === normalizedPath
@@ -179,24 +265,38 @@ export class HostPlaybackController {
         return true;
     }
 
+    /** `sourceTree`, when given, is `source` already parsed. */
     prepareRun(
         normalizedPath: string,
         source: string,
         targetSlotIds?: readonly string[],
         excludedClaimIds?: ReadonlySet<string>,
+        sourceTree?: PatchDocumentTree,
     ): PreparedRun {
         // A buffer without a baseline gets a detached registry that joins
         // `committedRegistries` only when `finalizeRun` commits it, so a run
         // that fails or is superseded leaves every baseline untouched.
         const registry =
             this.committedRegistries.get(normalizedPath) ?? new SlotRegistry();
-        return prepareScopedRun(
+        const prepared = prepareScopedRun(
             registry,
             source,
             targetSlotIds,
             excludedClaimIds,
             this.paramResolver,
+            sourceTree,
         );
+        this.controlsSincePrepare = {
+            edits: [],
+            path: normalizedPath,
+            prepared,
+        };
+        return prepared;
+    }
+
+    /** Stops recording control edits for a prepared run that will not commit. */
+    forgetPrepared(): void {
+        this.controlsSincePrepare = null;
     }
 
     /**
@@ -235,11 +335,31 @@ export class HostPlaybackController {
         prepared: PreparedRun,
         runtimeErrors?: ReadonlyMap<string, string>,
     ): SessionPlaybackCommand {
-        const { effectiveSource, plan } = this.resolveMerge(
-            prepared,
-            runtimeErrors,
-        );
+        const merged = this.resolveMerge(prepared, runtimeErrors);
+        const { plan } = merged;
         prepared.registry.commit(plan.nextCommitted);
+        let effectiveSource = merged.effectiveSource;
+        const replayed =
+            this.controlsSincePrepare?.prepared === prepared
+                ? this.controlsSincePrepare.edits
+                : [];
+        this.controlsSincePrepare = null;
+        for (const { intent, options } of replayed) {
+            const committed = commitControlToRegistry(
+                prepared.registry,
+                intent,
+                options,
+            );
+            if (committed) {
+                effectiveSource =
+                    patchRunSource(
+                        effectiveSource,
+                        committed,
+                        intent,
+                        options,
+                    ) ?? effectiveSource;
+            }
+        }
         // Only the playing buffer keeps a committed baseline.
         this.committedRegistries.clear();
         this.committedRegistries.set(normalizedPath, prepared.registry);
@@ -252,9 +372,7 @@ export class HostPlaybackController {
             trigger,
             effectiveSource,
             tempoMeta,
-            settled.playing &&
-                this.activeBufferPath !== null &&
-                this.activeBufferPath !== normalizedPath,
+            this.isSwitchingTo(settled, normalizedPath),
         );
         this.clock = scheduled.clock;
 
@@ -266,7 +384,6 @@ export class HostPlaybackController {
             senderId,
             seq: ++this.playbackSeq,
             source: effectiveSource,
-            targetSlotIds,
             trigger,
         });
         this.activeBufferPath = normalizedPath;
@@ -322,6 +439,7 @@ export class HostPlaybackController {
             originBar: barAtHostMs(settled, now),
             originHostMs: now,
             playing: false,
+            restartEpoch: settled.restartEpoch,
             tempo: settled.tempo,
         };
         const command: SessionPlaybackCommand = {

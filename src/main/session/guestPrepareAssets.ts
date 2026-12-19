@@ -101,6 +101,7 @@ export function runGuestPrepare(
             bytesTotal: number;
             done: boolean;
             error?: string;
+            prepareFailed?: boolean;
         }) => {
             if (isDisposed() || ac.signal.aborted) {
                 return;
@@ -113,6 +114,7 @@ export function runGuestPrepare(
                 done: p.done,
                 ...(p.error ? { error: p.error.slice(0, 512) } : {}),
                 needsTransfer,
+                ...(p.prepareFailed ? { prepareFailed: true } : {}),
                 syncId,
                 type: 'assetSyncProgress',
             });
@@ -126,12 +128,13 @@ export function runGuestPrepare(
         done: boolean,
         error?: string,
         force = false,
+        prepareFailed = false,
     ) => {
         if (isDisposed() || ac.signal.aborted) {
             throttle.cancel();
             return;
         }
-        const progress = { bytesDone, bytesTotal, done, error };
+        const progress = { bytesDone, bytesTotal, done, error, prepareFailed };
         if (done || force) {
             throttle.flush(progress);
         } else {
@@ -176,6 +179,7 @@ export function runGuestPrepare(
                 : noTransfer(),
         ]);
         const error = missingRes.error ?? cachedRes.error;
+        let prepareError: string | undefined;
         if (!error && !isDisposed() && !ac.signal.aborted) {
             if (needsTransfer) {
                 sendProgress(
@@ -186,26 +190,43 @@ export function runGuestPrepare(
                     true,
                 );
             }
-            if (bridge.prewarmAsset) {
-                for (const entry of assets) {
-                    if (isDisposed() || ac.signal.aborted) {
-                        return;
+            try {
+                if (bridge.prewarmAsset) {
+                    for (const entry of assets) {
+                        if (isDisposed() || ac.signal.aborted) {
+                            return;
+                        }
+                        await bridge.prewarmAsset(entry);
+                        await new Promise<void>((resolve) =>
+                            setImmediate(resolve),
+                        );
                     }
-                    await bridge.prewarmAsset(entry);
-                    await new Promise<void>((resolve) => setImmediate(resolve));
                 }
-            }
-            if (
-                source !== undefined &&
-                bridge.prepareSessionPatch &&
-                !isDisposed() &&
-                !ac.signal.aborted
-            ) {
-                await bridge.prepareSessionPatch(bufferPath, source, ac.signal);
+                if (
+                    source !== undefined &&
+                    bridge.prepareSessionPatch &&
+                    !isDisposed() &&
+                    !ac.signal.aborted
+                ) {
+                    await bridge.prepareSessionPatch(
+                        bufferPath,
+                        source,
+                        ac.signal,
+                    );
+                }
+            } catch (err) {
+                prepareError = err instanceof Error ? err.message : String(err);
             }
         }
         deps.onSettled();
-        sendProgress(missingRes.bytesDone, missingRes.bytesTotal, true, error);
+        sendProgress(
+            missingRes.bytesDone,
+            missingRes.bytesTotal,
+            true,
+            error ?? prepareError,
+            false,
+            prepareError !== undefined,
+        );
     })().catch((err) => {
         deps.onSettled();
         const msg = err instanceof Error ? err.message : String(err);

@@ -6,11 +6,12 @@ import type {
 } from '../../shared/sessionTypes';
 import type { SlotMergePlan } from '../dsl/slotRegistry';
 import type { PreparedRun } from './hostRunScope';
+import { clampSlotStatuses } from './slotStatusWire';
 
 /**
  * The `run` command for a committed merge: its slot diff and the broken
  * slots peers mark, leaving out slots held back only because they are
- * unclaimed.
+ * unclaimed, cut to the limits peers accept.
  */
 export function buildRunCommand(fields: {
     atBar: number | undefined;
@@ -20,7 +21,6 @@ export function buildRunCommand(fields: {
     senderId: string;
     seq: number;
     source: string;
-    targetSlotIds: readonly string[] | undefined;
     trigger: QueuedTrigger;
 }): SessionPlaybackCommand {
     const { diff, slotStatuses } = fields.plan;
@@ -41,13 +41,12 @@ export function buildRunCommand(fields: {
         kind: 'run',
         senderId: fields.senderId,
         seq: fields.seq,
-        ...(brokenStatuses.length > 0 ? { slotStatuses: brokenStatuses } : {}),
+        ...(brokenStatuses.length > 0
+            ? { slotStatuses: clampSlotStatuses(brokenStatuses) }
+            : {}),
         source: fields.source,
         ...(diff.staleSlots.length > 0
             ? { staleSlots: [...diff.staleSlots] }
-            : {}),
-        ...(fields.targetSlotIds !== undefined
-            ? { targetSlotIds: [...fields.targetSlotIds] }
             : {}),
         trigger: fields.trigger,
         ...(updatedSlots.length > 0 ? { updatedSlots } : {}),

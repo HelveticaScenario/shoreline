@@ -12,8 +12,6 @@ export interface SlotRunRequest {
      * locations back onto exact editor offsets.
      */
     editorSource?: string;
-    /** When set, restricts sub-program commits to the given slot IDs (e.g. claimed tracks). */
-    targetSlotIds?: string[];
 }
 
 /** The per-slot outcome of a DSL execute result. */

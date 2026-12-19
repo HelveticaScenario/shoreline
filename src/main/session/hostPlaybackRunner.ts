@@ -10,6 +10,7 @@ import {
     indexManifest,
     lookupManifestEntry,
 } from './assetHelpers';
+import { reportRunActivity } from '../runActivity';
 import type { AssetBarrierResult, HostAssetBarrier } from './hostAssetBarrier';
 import type { HostAssetStore } from './hostAssetStore';
 import type { HostControlCommitQueue } from './hostControlQueue';
@@ -18,6 +19,7 @@ import type { HostPeerRegistry } from './hostPeers';
 import type { HostPlaybackController } from './hostPlayback';
 import type { HostSlotClaims } from './hostSlotClaims';
 import { normalizeRelativePath } from './hostWorkspaceFs';
+import { matchesOrUnder } from './sessionPathMaps';
 import type { SessionHostBridge } from './sessionTypesInternal';
 import type { WorkspaceDocStore } from './workspaceDoc';
 
@@ -87,6 +89,8 @@ export class HostPlaybackRunner {
      */
     private readonly unindexedAfterRefresh = new Set<string>();
     private activeHostPrepareAc: AbortController | null = null;
+    /** The buffer the run in flight plays, while one is. */
+    private runningPath: string | null = null;
 
     constructor(private readonly deps: HostPlaybackRunnerDeps) {}
 
@@ -98,6 +102,8 @@ export class HostPlaybackRunner {
     /** Supersedes any run in flight and discards its staged patch. */
     cancelPending(): void {
         this.playbackRequestGen += 1;
+        this.runningPath = null;
+        this.deps.playback.forgetPrepared();
         this.abortHostPrepare();
     }
 
@@ -105,6 +111,23 @@ export class HostPlaybackRunner {
         this.activeHostPrepareAc?.abort();
         this.activeHostPrepareAc = null;
         this.deps.bridge.discardPreparedSessionPatch?.();
+    }
+
+    /**
+     * Cancels the run in flight when its buffer is at or under `normalized`,
+     * which is being renamed or deleted.
+     */
+    cancelRunOn(normalized: string): void {
+        if (
+            this.runningPath === null ||
+            !matchesOrUnder(this.runningPath, normalized)
+        ) {
+            return;
+        }
+        this.cancelPending();
+        if (this.deps.assetBarrier.isActive()) {
+            this.deps.assetBarrier.cancel();
+        }
     }
 
     cancelAssetSync(): boolean {
@@ -129,9 +152,12 @@ export class HostPlaybackRunner {
         const gen = ++this.playbackRequestGen;
         const isCurrent = () =>
             !this.deps.isDisposed() && gen === this.playbackRequestGen;
+        this.runningPath = null;
         try {
+            const normalized = normalizeRelativePath(bufferPath);
+            this.runningPath = normalized;
             return await this.runPasses(
-                bufferPath,
+                normalized,
                 trigger,
                 tempoMeta,
                 senderId,
@@ -142,11 +168,16 @@ export class HostPlaybackRunner {
                 return CANCELLED;
             }
             throw err;
+        } finally {
+            if (gen === this.playbackRequestGen) {
+                this.runningPath = null;
+                this.deps.playback.forgetPrepared();
+            }
         }
     }
 
     private async runPasses(
-        bufferPath: string,
+        normalized: string,
         trigger: QueuedTrigger,
         tempoMeta: TempoMeta | undefined,
         senderId: string,
@@ -160,7 +191,6 @@ export class HostPlaybackRunner {
         };
         await deps.controlQueue.drain();
         assertCurrent();
-        const normalized = normalizeRelativePath(bufferPath);
         const existingSource = deps.docs.getContent(normalized);
         let source: string;
         if (existingSource === null) {
@@ -195,6 +225,7 @@ export class HostPlaybackRunner {
                 source,
                 targetSlotIds,
                 excludedClaimIds,
+                liveTree,
             );
             const { accessedAssets, runtimeErrors } =
                 await deps.playback.validatePrepared(normalized, prepared);
@@ -233,6 +264,7 @@ export class HostPlaybackRunner {
             } else if (deps.assetBarrier.isActive()) {
                 deps.assetBarrier.cancel();
             }
+            await this.awaitResetSwitch(normalized, trigger, assertCurrent);
 
             const command = deps.playback.finalizeRun(
                 normalized,
@@ -251,6 +283,32 @@ export class HostPlaybackRunner {
                 deps.playback.getLastCommittedSlotIds(),
             );
             return command;
+        }
+    }
+
+    /**
+     * Waits until a pending transport-resetting switch to `normalized` has
+     * landed when the run could not land with it, so it commits in the
+     * restarted transport's bars.
+     */
+    private async awaitResetSwitch(
+        normalized: string,
+        trigger: QueuedTrigger,
+        assertCurrent: () => void,
+    ): Promise<void> {
+        while (true) {
+            const landingMs = this.deps.playback.resetSwitchLandingMs(
+                normalized,
+                trigger,
+            );
+            if (landingMs === null) {
+                return;
+            }
+            reportRunActivity({ kind: 'waitingForBar' });
+            await new Promise<void>((resolve) =>
+                setTimeout(resolve, Math.max(1, landingMs - Date.now() + 1)),
+            );
+            assertCurrent();
         }
     }
 
@@ -317,6 +375,15 @@ export class HostPlaybackRunner {
                   hostPrepareAc.signal,
               )
             : Promise.resolve();
+        // Once the host's own patch is staged, what is left is the guests'.
+        void hostPreparePromise.then(
+            () => {
+                if (isCurrent() && deps.assetBarrier.isActive()) {
+                    reportRunActivity({ kind: 'waitingForPeers' });
+                }
+            },
+            () => {},
+        );
         let syncResult: AssetBarrierResult;
         try {
             const [res] = await Promise.all([
@@ -346,6 +413,12 @@ export class HostPlaybackRunner {
             console.warn(
                 '[session] starting without unresponsive guests:',
                 syncResult.stalledPeers.join(', '),
+            );
+        }
+        if (syncResult.unpreparedPeers) {
+            console.warn(
+                '[session] starting without guests that could not prepare the patch:',
+                syncResult.unpreparedPeers.join(', '),
             );
         }
         if (!syncResult.ready) {

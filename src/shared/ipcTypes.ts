@@ -10,6 +10,7 @@ import {
     type SessionEditingIPCHandlers,
 } from './sessionEditingIpc';
 import type { SlotRunRequest, SlotRunResult } from './slotRunIpcTypes';
+import type { LiveControlAnchor } from './liveControlSlotSync';
 import type { ParamOp } from './paramOps';
 import type { PatchLocation, ResolvedInterpolation } from '@shoreline/lang';
 import type { AssetKind } from './assetFiles';
@@ -17,6 +18,7 @@ import type { CursorStyle } from './cursorStyle';
 import type { LanguageStatus } from './languageTooling';
 import type { MonospaceFont } from './fonts';
 import type { ReleaseNotes } from './releaseNotes';
+import type { RunActivity } from './runActivity';
 import type {
     ControlCommitResult,
     HostSessionOptions,
@@ -404,6 +406,7 @@ export const IPC_CHANNELS = {
 
     // DSL operations
     DSL_EXECUTE: 'modular:dsl:execute',
+    RUN_ACTIVITY: 'modular:dsl:run-activity',
 
     // Language server
     LANGUAGE_STATUS: 'modular:language:status',
@@ -433,6 +436,7 @@ export const IPC_CHANNELS = {
     SYNTH_IS_STOPPED: 'modular:synth:is-stopped',
     SYNTH_SET_MODULE_PARAM: 'modular:synth:set-module-param',
     SYNTH_SET_MIXER_MUTE_SOLO: 'modular:synth:set-mixer-mute-solo',
+    SYNTH_COMMIT_LIVE_CONTROL: 'modular:synth:commit-live-control',
     SYNTH_GET_TRANSPORT_STATE: 'modular:synth:get-transport-state',
     SYNTH_ENABLE_LINK: 'modular:synth:enable-link',
     SYNTH_IS_AUDIO_THREAD_PANICKED: 'modular:synth:is-audio-thread-panicked',
@@ -585,6 +589,8 @@ export interface IPCHandlers extends SessionEditingIPCHandlers {
     [IPC_CHANNELS.DSL_EXECUTE]: (
         request: DslExecuteRequest,
     ) => Promise<DSLExecuteResult>;
+    /** What the patch run in flight is doing; sent by Main. */
+    [IPC_CHANNELS.RUN_ACTIVITY]: (activity: RunActivity) => void;
     /** Starts the language server or its type checker after either stopped. */
     [IPC_CHANNELS.LANGUAGE_RETRY]: () => void;
     /** The editor model at `uri`, which patches ran from, is gone. */
@@ -646,6 +652,14 @@ export interface IPCHandlers extends SessionEditingIPCHandlers {
         mute?: boolean,
         solo?: boolean,
     ) => Record<string, boolean>;
+
+    /** Records a control edit the engine applied live (a mute, a slider,
+     *  a `$toggleBtn`, a panel) as part of the patch it plays. `liveAnchor`
+     *  locates an EQ or keyframes call in the editor's buffer. */
+    [IPC_CHANNELS.SYNTH_COMMIT_LIVE_CONTROL]: (
+        intent: SemanticControlIntent,
+        liveAnchor?: LiveControlAnchor,
+    ) => void;
 
     [IPC_CHANNELS.SYNTH_GET_TRANSPORT_STATE]: typeof Synthesizer.prototype.getTransportState;
 

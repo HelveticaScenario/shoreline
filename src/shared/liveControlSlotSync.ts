@@ -3,7 +3,6 @@ import {
     isIdentifier,
     parseShoreline,
     walkAst,
-    type CodeStyle,
 } from '@shoreline/lang';
 import {
     computeSemanticControlCommit,
@@ -30,12 +29,21 @@ export function isLiveAppliedControlIntent(
     return true;
 }
 
-/** Find all `$eq`/`eq` or `$keyframes` call-site start offsets inside a document. */
-function findInlineCallOffsets(
+/**
+ * An inline `$eq`/`eq` or `$keyframes` call site: its anchor offset and the
+ * source text of the expression a `.eq(...)` is called on (empty otherwise).
+ */
+interface InlineCall {
+    offset: number;
+    receiver: string;
+}
+
+/** Find all `$eq`/`eq` or `$keyframes` call sites inside a document. */
+function findInlineCalls(
     source: string,
     kind: 'eq' | 'keyframes',
-): number[] {
-    const offsets: number[] = [];
+): InlineCall[] {
+    const calls: InlineCall[] = [];
     const parsed = parseShoreline(source, { cache: false, recover: true });
     walkAst(parsed.program, (node) => {
         if (node.type !== 'CallExpression') {
@@ -43,7 +51,7 @@ function findInlineCallOffsets(
         }
         if (kind === 'eq') {
             if (isIdentifier(node.callee) && node.callee.name === '$eq') {
-                offsets.push(node.start);
+                calls.push({ offset: node.start, receiver: '' });
                 return;
             }
             if (
@@ -52,16 +60,20 @@ function findInlineCallOffsets(
                 isIdentifier(node.callee.property) &&
                 node.callee.property.name === 'eq'
             ) {
-                offsets.push(node.callee.property.start);
+                const { object } = node.callee;
+                calls.push({
+                    offset: node.callee.property.start,
+                    receiver: source.slice(object.start, object.end),
+                });
             }
         } else if (
             isIdentifier(node.callee) &&
             node.callee.name === '$keyframes'
         ) {
-            offsets.push(node.start);
+            calls.push({ offset: node.start, receiver: '' });
         }
     });
-    return offsets;
+    return calls;
 }
 
 /** The live buffer an `eq`/`keyframes` intent was made in, and its call anchor there. */
@@ -73,11 +85,14 @@ export interface LiveControlAnchor {
 /**
  * Map the live call anchor to the same call in the assembled committed
  * source: the call with the same ordinal among the inline calls of the slot
- * holding the anchor, or null when that slot or call has no committed match.
+ * holding the anchor. Null when that slot has no committed match, or when
+ * the live slot's inline calls differ from the committed slot's in number or
+ * in the expressions they are called on, since an uncommitted edit then
+ * leaves the ordinal pointing at another call.
  */
 function committedAnchorFor(
     committedSources: ReadonlyMap<string, string>,
-    committedAnchors: readonly number[],
+    committedCalls: readonly InlineCall[],
     kind: 'eq' | 'keyframes',
     live: LiveControlAnchor,
 ): number | null {
@@ -90,20 +105,24 @@ function committedAnchorFor(
     if (!liveSlot) {
         return null;
     }
+    const liveInSlot = findInlineCalls(live.source, kind).filter(
+        (c) => c.offset >= liveSlot.span.start && c.offset < liveSlot.span.end,
+    );
     const ordinal =
-        findInlineCallOffsets(live.source, kind).filter(
-            (o) => o >= liveSlot.span.start && o <= live.offset,
-        ).length - 1;
+        liveInSlot.filter((c) => c.offset <= live.offset).length - 1;
     if (ordinal < 0) {
         return null;
     }
     let base = 0;
     for (const [slotId, text] of committedSources) {
         if (slotId === liveSlot.id) {
-            const inSlot = committedAnchors.filter(
-                (o) => o >= base && o < base + text.length,
+            const inSlot = committedCalls.filter(
+                (c) => c.offset >= base && c.offset < base + text.length,
             );
-            return inSlot[ordinal] ?? null;
+            const matches =
+                inSlot.length === liveInSlot.length &&
+                inSlot.every((c, i) => c.receiver === liveInSlot[i].receiver);
+            return matches ? inSlot[ordinal].offset : null;
         }
         base += text.length + 1;
     }
@@ -150,12 +169,12 @@ export function applyLiveControlIntentToSlotSources(
             return null;
         }
         const { liveAnchor, ...commitOptions } = options;
-        const anchors = findInlineCallOffsets(assembled, intent.kind);
-        let candidates: readonly number[] = anchors;
+        const calls = findInlineCalls(assembled, intent.kind);
+        let candidates: readonly number[] = calls.map((c) => c.offset);
         if (liveAnchor) {
             const mapped = committedAnchorFor(
                 committedSources,
-                anchors,
+                calls,
                 intent.kind,
                 liveAnchor,
             );
@@ -246,18 +265,4 @@ export function controlApplyEventToIntent(
         return event.previewIntent;
     }
     return null;
-}
-
-export function applyLiveControlEventToSlotSources(
-    committedSources: ReadonlyMap<string, string>,
-    event: SessionControlApplyEvent,
-    style?: CodeStyle,
-): { slotId: string; nextSourceText: string } | null {
-    const intent = controlApplyEventToIntent(event);
-    if (!intent) {
-        return null;
-    }
-    return applyLiveControlIntentToSlotSources(committedSources, intent, {
-        style,
-    });
 }

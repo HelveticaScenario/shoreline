@@ -78,6 +78,7 @@ export class HostFacetTracker {
         if (!state) {
             state = {
                 deletedBySlot: new Map(),
+                lastTree: null,
                 nextSeq: 0,
                 stamps: [],
             };
@@ -103,8 +104,12 @@ export class HostFacetTracker {
         const state = this.getOrCreateBuffer(normalizedPath);
         const paramResolver = this.paramResolver();
 
-        const beforeTree = parseTree(mutation.beforeText);
+        const beforeTree =
+            state.lastTree?.text === mutation.beforeText
+                ? state.lastTree.tree
+                : parseTree(mutation.beforeText);
         const afterTree = parseTree(mutation.afterText);
+        state.lastTree = { text: mutation.afterText, tree: afterTree };
         const slots = classifyMutationSlots(
             beforeTree,
             afterTree,

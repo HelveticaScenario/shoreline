@@ -51,7 +51,6 @@ interface TrackedDoc {
     path: string;
     doc: Y.Doc;
     text: Y.Text;
-    lastText: string;
     savedContent: string | null;
 }
 
@@ -103,7 +102,6 @@ export class WorkspaceDocStore {
                 : undefined;
         const entry: TrackedDoc = {
             doc,
-            lastText: '',
             path: filePath,
             savedContent: normalizedInit ?? null,
             text,
@@ -125,22 +123,21 @@ export class WorkspaceDocStore {
                 text.insert(0, normalizedInit);
             }, INIT_ORIGIN);
         }
-        entry.lastText = text.toJSON();
-
-        observeTextMutations(text, entry, {
-            classify: (origin) =>
-                mutationAuthor(
-                    origin,
-                    LOCAL_RENDERER_ORIGIN,
-                    isRemotePeerOrigin,
-                ),
-            getListener: () =>
-                this.callbacks.onTextMutated &&
-                ((m) => this.callbacks.onTextMutated?.(m)),
-            initOrigin: INIT_ORIGIN,
-            resolveRelPos: (path, relBytes) =>
-                this.resolveRelativePosition(path, relBytes),
-        });
+        const { onTextMutated } = this.callbacks;
+        if (onTextMutated) {
+            observeTextMutations(text, entry, {
+                classify: (origin) =>
+                    mutationAuthor(
+                        origin,
+                        LOCAL_RENDERER_ORIGIN,
+                        isRemotePeerOrigin,
+                    ),
+                initOrigin: INIT_ORIGIN,
+                onMutation: onTextMutated,
+                resolveRelPos: (path, relBytes) =>
+                    this.resolveRelativePosition(path, relBytes),
+            });
+        }
 
         doc.on('update', (update: Uint8Array, origin: unknown) => {
             if (origin === LOCAL_RENDERER_ORIGIN) {

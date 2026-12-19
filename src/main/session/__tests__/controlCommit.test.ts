@@ -1,13 +1,27 @@
 import { describe, expect, it } from 'vitest';
 import { parseShoreline } from '@shoreline/lang';
 import * as Y from 'yjs';
-import type { SemanticControlIntent } from '../../../shared/sessionTypes';
+import type {
+    SemanticControlIntent,
+    SessionControlApplyEvent,
+} from '../../../shared/sessionTypes';
 import { computeSemanticControlCommit } from '../../../shared/controlCommit';
 import {
-    applyLiveControlEventToSlotSources,
     applyLiveControlIntentToSlotSources,
+    controlApplyEventToIntent,
 } from '../../../shared/liveControlSlotSync';
 import { WorkspaceDocStore } from '../workspaceDoc';
+
+/** Folds a settled control event into the committed slot sources. */
+function syncEvent(
+    committed: ReadonlyMap<string, string>,
+    event: SessionControlApplyEvent,
+) {
+    const intent = controlApplyEventToIntent(event);
+    return intent
+        ? applyLiveControlIntentToSlotSources(committed, intent)
+        : null;
+}
 
 function assertWellFormed(source: string): void {
     const parsed = parseShoreline(source, { cache: false, recover: false });
@@ -701,7 +715,7 @@ describe('computeSemanticControlCommit', () => {
 
         // 3. Live cross-slot $cGroup $slider, auto-grouped $toggleBtn, main gain,
         //    EQ, and keyframes all sync cleanly.
-        const sliderSync = applyLiveControlEventToSlotSources(committed, {
+        const sliderSync = syncEvent(committed, {
             bufferPath: 'main.sl',
             group: ['Filter'],
             kind: 'slider',
@@ -712,7 +726,7 @@ describe('computeSemanticControlCommit', () => {
         expect(sliderSync?.slotId).toBe('track:bass');
         expect(sliderSync?.nextSourceText).toContain("$slider('cut', 650,");
 
-        const btnSync = applyLiveControlEventToSlotSources(committed, {
+        const btnSync = syncEvent(committed, {
             bufferPath: 'main.sl',
             group: ['lead'],
             kind: 'button',
@@ -723,7 +737,7 @@ describe('computeSemanticControlCommit', () => {
         expect(btnSync?.slotId).toBe('track:lead');
         expect(btnSync?.nextSourceText).toContain("$toggleBtn('on', true)");
 
-        const mainGainSync = applyLiveControlEventToSlotSources(committed, {
+        const mainGainSync = syncEvent(committed, {
             action: { type: 'gain', value: 4.5 },
             bufferPath: 'main.sl',
             kind: 'mixer',
@@ -803,6 +817,51 @@ describe('computeSemanticControlCommit', () => {
         // Without the live anchor several calls accept the ops, so none is chosen.
         expect(
             applyLiveControlIntentToSlotSources(committed, intent),
+        ).toBeNull();
+    });
+
+    it('syncs an EQ edit only into the committed call that matches the live one', () => {
+        const eqA =
+            ".eq({ sections: [{ type: 'bell', freq: 500, gain: 0, q: 1 }] })";
+        const eqB =
+            ".eq({ sections: [{ type: 'bell', freq: 700, gain: 0, q: 1 }] })";
+        const committedText = `pair: $mix([$saw('c')${eqA}, $saw('e')${eqB}])`;
+        const committed = new Map([['track:pair', committedText]]);
+        const editFreq = (live: string) => ({
+            anchorOffset: live.lastIndexOf('eq('),
+            bufferPath: 'main.sl',
+            kind: 'eq' as const,
+            ops: [
+                {
+                    field: 'freq' as const,
+                    index: 0,
+                    kind: 'set' as const,
+                    value: { text: '1200' },
+                },
+            ],
+            target: { count: 1, list: null, listCount: 0 },
+        });
+
+        const synced = applyLiveControlIntentToSlotSources(
+            committed,
+            editFreq(committedText),
+            {
+                liveAnchor: {
+                    offset: committedText.lastIndexOf('eq('),
+                    source: committedText,
+                },
+            },
+        );
+        expect(synced?.nextSourceText).toContain('freq: 500');
+        expect(synced?.nextSourceText).toContain('freq: 1200');
+
+        // The live slot dropped the first call without a run: its second
+        // call is the committed second call, so no committed call matches.
+        const live = `pair: $mix([$saw('c'), $saw('e')${eqB}])`;
+        expect(
+            applyLiveControlIntentToSlotSources(committed, editFreq(live), {
+                liveAnchor: { offset: live.lastIndexOf('eq('), source: live },
+            }),
         ).toBeNull();
     });
 });

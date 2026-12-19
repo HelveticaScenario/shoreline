@@ -16,10 +16,12 @@ import type {
     SlotClaimResult,
 } from '../../shared/sessionTypes';
 import { sanitizeCursor } from './clockSync';
-import { HostAssetBarrier } from './hostAssetBarrier';
+import { adoptedRun } from './hostAdoptPlaying';
+import { HostAssetBarrier, type AssetProgressUpdate } from './hostAssetBarrier';
 import { HostAssetStore } from './hostAssetStore';
 import { HostControlCommitQueue } from './hostControlQueue';
 import { HostFileStore } from './hostFileStore';
+import { HostHeldGates } from './hostHeldGates';
 import { applyHostControlEvent, liveAnchorFor } from './hostLiveControl';
 import { HostOpenEditors } from './hostOpenEditors';
 import { HostPeerRegistry } from './hostPeers';
@@ -68,6 +70,8 @@ export class HostSession implements HostRpcTarget {
     private readonly slotClaims: HostSlotClaims;
     private readonly runner: HostPlaybackRunner;
     private readonly controlQueue: HostControlCommitQueue;
+    private readonly heldGates = new HostHeldGates();
+    private readonly initialPlaying: HostSessionOptions['initialPlaying'];
 
     private disposed = false;
     private disposePromise: Promise<void> | null = null;
@@ -158,6 +162,7 @@ export class HostSession implements HostRpcTarget {
                 });
             },
             onPathRenamed: (oldNorm, newNorm) => {
+                this.runner.cancelRunOn(oldNorm);
                 this.peerRegistry.remapPaths(oldNorm, newNorm);
                 this.playback.remapPath(oldNorm, newNorm);
                 this.slotClaims.remapFacets(oldNorm, newNorm);
@@ -214,10 +219,9 @@ export class HostSession implements HostRpcTarget {
                 getWelcomeState: () => ({
                     activeEditor: this.editors.getActiveEditor(),
                     claims: this.slotClaims.getClaimsSnapshot(),
-                    clock: this.playback.getClock(),
                     controlLocks: this.slotClaims.getControlLocksSnapshot(),
                     fileTree: this.fileTree,
-                    lastPlayback: this.playback.getLastPlayback(),
+                    ...this.playback.getJoinState(),
                     ...this.editors.getState(),
                 }),
                 isDisposed: () => this.disposed,
@@ -232,6 +236,9 @@ export class HostSession implements HostRpcTarget {
                     this.bridge.onCursor?.({ cursor: null, peerId });
                     this.assetBarrier.handlePeerDisconnected(peerId);
                     this.slotClaims.onPeerDisconnected(peerId);
+                    for (const release of this.heldGates.releaseAll(peerId)) {
+                        this.onControlApply(release, peerId);
+                    }
                 },
             },
         );
@@ -248,6 +255,7 @@ export class HostSession implements HostRpcTarget {
             slotClaims: this.slotClaims,
         });
         this.files.seedInitialBuffers(options.initialBuffers);
+        this.initialPlaying = options.initialPlaying;
     }
 
     getSnapshot(): SessionSnapshot {
@@ -304,6 +312,16 @@ export class HostSession implements HostRpcTarget {
             throw new Error('Session cancelled');
         }
         this.fileTree = tree;
+        // A host already playing keeps playing: the session starts from its
+        // patch at the bar it has reached, so a guest joins into it.
+        const adopted = adoptedRun(
+            this.initialPlaying,
+            this.bridge.getPlayingPatch?.() ?? null,
+            this.peerRegistry.selfId,
+        );
+        if (adopted) {
+            this.playback.adopt(adopted);
+        }
 
         void this.assetStore
             .rebuildManifest(this.fileTree)
@@ -501,9 +519,11 @@ export class HostSession implements HostRpcTarget {
 
     /**
      * Drops all per-path state at or under a removed path; removing the
-     * playing buffer stops playback.
+     * playing buffer stops playback, and a run of a removed buffer is
+     * cancelled.
      */
     private forgetPath(normalized: string, wasPlaying: boolean): void {
+        this.runner.cancelRunOn(normalized);
         this.peerRegistry.deletePaths(normalized);
         if (wasPlaying) {
             this.requestPlaybackStop(this.peerRegistry.selfId);
@@ -602,18 +622,7 @@ export class HostSession implements HostRpcTarget {
         return this.playback.stop(senderId);
     }
 
-    onAssetSyncProgress(
-        peerId: string,
-        update: {
-            syncId: string;
-            bytesDone: number;
-            bytesTotal: number;
-            done: boolean;
-            error?: string;
-            needsTransfer?: boolean;
-            assetCount?: number;
-        },
-    ): void {
+    onAssetSyncProgress(peerId: string, update: AssetProgressUpdate): void {
         this.assetBarrier.handlePeerProgress(peerId, update);
     }
 
@@ -632,6 +641,7 @@ export class HostSession implements HostRpcTarget {
             {
                 bridge: this.bridge,
                 docs: this.docs,
+                heldGates: this.heldGates,
                 peerRegistry: this.peerRegistry,
                 playback: this.playback,
                 slotClaims: this.slotClaims,

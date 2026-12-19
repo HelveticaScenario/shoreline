@@ -62,15 +62,16 @@ function normalizeSlashesAndDrive(p: string): string {
 /**
  * Normalize a workspace-relative path (or canonical `untitled:<n>` virtual
  * buffer path) to POSIX form, rejecting empty paths, traversal (`..`), drive
- * prefixes, NUL bytes, and hidden dot segments.
+ * prefixes, NUL bytes, and hidden dot segments. A file named `untitled-<n>`
+ * stays a file: only `toSessionRelativePath` maps renderer untitled buffer ids.
  */
 export function normalizeSessionRelPath(raw: string): string {
     if (!raw || raw.includes('\0')) {
         throw new Error(`Invalid session path: ${raw}`);
     }
-    const untitled = toUntitledSessionPath(raw);
+    const untitled = SESSION_UNTITLED_RE.exec(raw);
     if (untitled) {
-        return untitled;
+        return `untitled:${untitled[1]}`;
     }
     const slashed = raw.replace(/\\/g, '/').replace(/^\/+/, '');
     if (!slashed || /^[a-zA-Z]:/.test(slashed)) {
