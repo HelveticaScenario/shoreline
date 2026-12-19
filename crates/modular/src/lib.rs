@@ -613,7 +613,10 @@ fn decode_wav_file(
 }
 
 impl WavCache {
-    fn resolve_media_audio(&self, rel_path: &str) -> Result<(String, PathBuf, SystemTime, PathBuf)> {
+    fn resolve_media_audio(
+        &self,
+        rel_path: &str,
+    ) -> Result<(String, PathBuf, SystemTime, PathBuf)> {
         let relative = std::path::Path::new(rel_path);
         if relative.is_absolute()
             || relative
@@ -788,7 +791,8 @@ impl Task for PreloadDrawingTask {
         {
             return Ok(cached);
         }
-        let (entry, info) = drawing_cache::decode_drawing_file(&self.path, &file, self.need_morphs)?;
+        let (entry, info) =
+            drawing_cache::decode_drawing_file(&self.path, &file, self.need_morphs)?;
         let workspace_matches = self.path.starts_with(BUILTIN_PREFIX)
             || self.wav_cache.lock().workspace_path == expected_workspace;
         if workspace_matches {
@@ -1496,10 +1500,9 @@ impl Synthesizer {
         let target_id = update_id as u64;
         let staged = {
             let mut guard = self.staged_patch.lock();
-            if guard
-                .as_ref()
-                .is_some_and(|s| s.update_id == target_id && s.sample_rate == self.streams.sample_rate)
-            {
+            if guard.as_ref().is_some_and(|s| {
+                s.update_id == target_id && s.sample_rate == self.streams.sample_rate
+            }) {
                 guard.take()
             } else {
                 None

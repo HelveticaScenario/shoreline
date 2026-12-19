@@ -46,9 +46,8 @@ pub(crate) fn decode_drawing_file(
     file: &Path,
     need_morphs: bool,
 ) -> Result<(Entry, DrawingLoadInfo)> {
-    let read_error = |e: &dyn std::fmt::Display| {
-        napi::Error::from_reason(format!("cannot read {path} ({e})"))
-    };
+    let read_error =
+        |e: &dyn std::fmt::Display| napi::Error::from_reason(format!("cannot read {path} ({e})"));
     let too_large = || {
         napi::Error::from_reason(format!(
             "{path}: drawings are limited to {} MB",
