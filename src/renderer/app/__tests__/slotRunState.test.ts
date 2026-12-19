@@ -3,6 +3,7 @@ import type { PatchUpdateDiff } from '../../../shared/dsl/slotTypes';
 import {
     clearSlotRunState,
     getSlotRunState,
+    recordFiredSlots,
     recordSlotRun,
     syncCommittedControlEvent,
     syncCommittedControlIntent,
@@ -161,5 +162,54 @@ describe('an EQ control sync', () => {
         const committed = getSlotRunState().committedSources;
         expect(committed.get('track:b')).toContain('freq: 1200');
         expect(committed.get('track:a')).toContain('freq: 500');
+    });
+});
+
+const TWO_TRACKS = "bass: $saw('c2')\ndrums: $tr808.kick($`x ~ x ~`)\n";
+const BOTH_EDITED = "bass: $saw('d2')\ndrums: $tr808.kick($`x x x ~`)\n";
+
+describe('slot runs whose slots fire on their own', () => {
+    function recordBoth(heldSlots?: ReadonlySet<string>) {
+        clearSlotRunState();
+        recordSlotRun({
+            bufferId: 'song.sl',
+            diff: { ...NO_CHANGES, addedSlots: ['track:bass', 'track:drums'] },
+            source: TWO_TRACKS,
+        });
+        recordSlotRun({
+            bufferId: 'song.sl',
+            diff: {
+                ...NO_CHANGES,
+                updatedSlots: ['track:bass', 'track:drums'],
+            },
+            heldSlots,
+            source: BOTH_EDITED,
+        });
+    }
+
+    it('keep a held slot at what it played before', () => {
+        recordBoth(new Set(['track:bass']));
+        const { committedSources } = getSlotRunState();
+        expect(committedSources.get('track:bass')).toBe("bass: $saw('c2')");
+        expect(committedSources.get('track:drums')).toContain('x x x ~');
+    });
+
+    it('commit a held slot once it fires', () => {
+        recordBoth(new Set(['track:bass']));
+        const before = getSlotRunState().runSeq;
+        recordFiredSlots('song.sl', BOTH_EDITED, ['track:bass']);
+        const after = getSlotRunState();
+        expect(after.committedSources.get('track:bass')).toBe(
+            "bass: $saw('d2')",
+        );
+        expect(after.runSeq).toBe(before + 1);
+    });
+
+    it('ignore fired slots of another buffer', () => {
+        recordBoth(new Set(['track:bass']));
+        recordFiredSlots('other.sl', BOTH_EDITED, ['track:bass']);
+        expect(getSlotRunState().committedSources.get('track:bass')).toBe(
+            "bass: $saw('c2')",
+        );
     });
 });

@@ -4,6 +4,7 @@ import type {
     AssetManifestEntry,
     SessionPlaybackRunResult,
 } from '../../shared/sessionTypes';
+import type { TempoMeta } from '../../shared/sessionAst';
 import {
     cleanAssetLiteral,
     findReferencedManifestEntries,
@@ -18,8 +19,8 @@ import type { HostFileStore } from './hostFileStore';
 import type { HostPeerRegistry } from './hostPeers';
 import type { HostPlaybackController } from './hostPlayback';
 import type { HostSlotClaims } from './hostSlotClaims';
+import { RunQueue } from './hostRunQueue';
 import { normalizeRelativePath } from './hostWorkspaceFs';
-import { matchesOrUnder } from './sessionPathMaps';
 import type { SessionHostBridge } from './sessionTypesInternal';
 import type { WorkspaceDocStore } from './workspaceDoc';
 
@@ -36,13 +37,11 @@ export interface HostPlaybackRunnerDeps {
     isDisposed: () => boolean;
 }
 
-type TempoMeta = { tempo: number; numerator: number; denominator: number };
-
 const MAX_RUN_PASSES = 3;
 
 const CANCELLED: SessionPlaybackRunResult = { kind: 'cancelled' };
 
-/** Unwinds a run that a newer run, a stop or the session's end superseded. */
+/** Unwinds a run that its sender's newer run, a stop or the session's end superseded. */
 class SupersededRun extends Error {
     constructor() {
         super('Playback run superseded');
@@ -78,10 +77,11 @@ function matchManifestEntries(
 /**
  * Runs a buffer for every peer: scopes the run by slot claims, validates it,
  * holds a prepare barrier until every guest has the assets and a staged
- * patch, then commits. A newer run or a stop supersedes a run in flight.
+ * patch, then commits. Runs go one at a time in request order; a newer run
+ * from the same sender, a stop or the session's end supersedes a run.
  */
 export class HostPlaybackRunner {
-    private playbackRequestGen = 0;
+    private readonly queue = new RunQueue();
     /**
      * Accessed asset paths still missing from the manifest after a refresh,
      * so a run does not relist the workspace for them again until the
@@ -89,8 +89,8 @@ export class HostPlaybackRunner {
      */
     private readonly unindexedAfterRefresh = new Set<string>();
     private activeHostPrepareAc: AbortController | null = null;
-    /** The buffer the run in flight plays, while one is. */
-    private runningPath: string | null = null;
+    /** Ends the running run's wait for a reset switch to land, if it waits. */
+    private wakeResetWait: (() => void) | null = null;
 
     constructor(private readonly deps: HostPlaybackRunnerDeps) {}
 
@@ -99,34 +99,31 @@ export class HostPlaybackRunner {
         this.unindexedAfterRefresh.clear();
     }
 
-    /** Supersedes any run in flight and discards its staged patch. */
+    /** Supersedes every run, waiting or running, and discards the staged patch. */
     cancelPending(): void {
-        this.playbackRequestGen += 1;
-        this.runningPath = null;
+        this.queue.supersedeAll();
         this.deps.playback.forgetPrepared();
         this.abortHostPrepare();
     }
 
+    /**
+     * Ends the running run's waits on its host prepare and on a reset switch
+     * landing, so a run that was superseded unwinds at once.
+     */
     abortHostPrepare(): void {
+        this.wakeResetWait?.();
         this.activeHostPrepareAc?.abort();
         this.activeHostPrepareAc = null;
         this.deps.bridge.discardPreparedSessionPatch?.();
     }
 
     /**
-     * Cancels the run in flight when its buffer is at or under `normalized`,
-     * which is being renamed or deleted.
+     * Cancels the runs of buffers at or under `normalized`, which is being
+     * renamed or deleted.
      */
     cancelRunOn(normalized: string): void {
-        if (
-            this.runningPath === null ||
-            !matchesOrUnder(this.runningPath, normalized)
-        ) {
-            return;
-        }
-        this.cancelPending();
-        if (this.deps.assetBarrier.isActive()) {
-            this.deps.assetBarrier.cancel();
+        if (this.queue.supersedeUnder(normalized)) {
+            this.unblockRunning();
         }
     }
 
@@ -149,13 +146,22 @@ export class HostPlaybackRunner {
         tempoMeta: TempoMeta | undefined,
         senderId: string,
     ): Promise<SessionPlaybackRunResult> {
-        const gen = ++this.playbackRequestGen;
-        const isCurrent = () =>
-            !this.deps.isDisposed() && gen === this.playbackRequestGen;
-        this.runningPath = null;
+        const normalized = normalizeRelativePath(bufferPath);
+        const { run, supersededRunning } = this.queue.enqueue(
+            senderId,
+            normalized,
+        );
+        if (supersededRunning) {
+            this.unblockRunning();
+        }
+        const isCurrent = () => !this.deps.isDisposed() && !run.superseded;
+        let started = false;
         try {
-            const normalized = normalizeRelativePath(bufferPath);
-            this.runningPath = normalized;
+            await run.turn;
+            if (!isCurrent()) {
+                return CANCELLED;
+            }
+            started = true;
             return await this.runPasses(
                 normalized,
                 trigger,
@@ -169,10 +175,21 @@ export class HostPlaybackRunner {
             }
             throw err;
         } finally {
-            if (gen === this.playbackRequestGen) {
-                this.runningPath = null;
+            if (started) {
                 this.deps.playback.forgetPrepared();
             }
+            this.queue.finish(run);
+        }
+    }
+
+    /**
+     * Ends the wait of a superseded running run on its host prepare and the
+     * guests, so the runs queued behind it start.
+     */
+    private unblockRunning(): void {
+        this.abortHostPrepare();
+        if (this.deps.assetBarrier.isActive()) {
+            this.deps.assetBarrier.cancel();
         }
     }
 
@@ -265,6 +282,7 @@ export class HostPlaybackRunner {
                 deps.assetBarrier.cancel();
             }
             await this.awaitResetSwitch(normalized, trigger, assertCurrent);
+            assertCurrent();
 
             const command = deps.playback.finalizeRun(
                 normalized,
@@ -305,9 +323,20 @@ export class HostPlaybackRunner {
                 return;
             }
             reportRunActivity({ kind: 'waitingForBar' });
-            await new Promise<void>((resolve) =>
-                setTimeout(resolve, Math.max(1, landingMs - Date.now() + 1)),
-            );
+            await new Promise<void>((resolve) => {
+                const wake = () => {
+                    clearTimeout(timer);
+                    if (this.wakeResetWait === wake) {
+                        this.wakeResetWait = null;
+                    }
+                    resolve();
+                };
+                const timer = setTimeout(
+                    wake,
+                    Math.max(1, landingMs - Date.now() + 1),
+                );
+                this.wakeResetWait = wake;
+            });
             assertCurrent();
         }
     }
@@ -398,11 +427,7 @@ export class HostPlaybackRunner {
             syncResult = res;
         } catch (err) {
             hostPrepareAc.abort();
-            // A superseded run leaves the barrier and the staged
-            // patch to the run that replaced it.
-            if (isCurrent()) {
-                deps.bridge.discardPreparedSessionPatch?.();
-            }
+            deps.bridge.discardPreparedSessionPatch?.();
             throw err;
         } finally {
             if (this.activeHostPrepareAc === hostPrepareAc) {
@@ -422,9 +447,7 @@ export class HostPlaybackRunner {
             );
         }
         if (!syncResult.ready) {
-            if (isCurrent()) {
-                deps.bridge.discardPreparedSessionPatch?.();
-            }
+            deps.bridge.discardPreparedSessionPatch?.();
             if (syncResult.error === undefined) {
                 return 'cancelled';
             }

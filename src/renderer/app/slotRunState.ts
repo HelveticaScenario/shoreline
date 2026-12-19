@@ -79,6 +79,9 @@ export interface SlotRunPayload {
     diff?: PatchUpdateDiff;
     statuses?: readonly SlotStatusEntry[];
     patch?: Pick<PatchGraph, 'slots' | 'mixer' | 'controlGroups'>;
+    /** Slots whose updates still wait on the audio thread, which keep the
+     *  text they played before. */
+    heldSlots?: ReadonlySet<string>;
 }
 
 export function recordSlotRun(params: SlotRunPayload): void {
@@ -182,12 +185,51 @@ export function recordSlotRun(params: SlotRunPayload): void {
         }
     }
 
+    for (const slotId of params.heldSlots ?? []) {
+        const prior = prevCommitted.get(slotId);
+        if (prior === undefined) {
+            nextCommitted.delete(slotId);
+        } else {
+            nextCommitted.set(slotId, prior);
+        }
+    }
+
     currentState = {
         bufferId: params.bufferId,
         committedSources: nextCommitted,
         runSeq: currentState.runSeq + 1,
         runtimeStatuses,
         snapshot,
+    };
+    notify();
+}
+
+/**
+ * Records `slotIds` as playing their text in `committedSource`, for a run
+ * whose slots fired after a newer run was recorded.
+ */
+export function recordFiredSlots(
+    bufferId: string,
+    committedSource: string,
+    slotIds: readonly string[],
+): void {
+    if (currentState.bufferId !== bufferId || slotIds.length === 0) {
+        return;
+    }
+    const tree = buildPatchDocumentTree(
+        parseShoreline(committedSource, { cache: false, recover: true }),
+    );
+    const fired = new Set(slotIds);
+    const committedSources = new Map(currentState.committedSources);
+    for (const slot of tree.slots) {
+        if (fired.has(slot.id)) {
+            committedSources.set(slot.id, slot.sourceText);
+        }
+    }
+    currentState = {
+        ...currentState,
+        committedSources,
+        runSeq: currentState.runSeq + 1,
     };
     notify();
 }

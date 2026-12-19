@@ -50,6 +50,7 @@ export interface HostPeerCallbacks {
         controlLocks: SessionControlLocks;
         fileTree: FileTreeEntry[];
         lastPlayback: SessionPlaybackCommand | null;
+        pendingPlayback: SessionPlaybackCommand[];
         openEditors: string[];
         openEditorsRev: number;
     };
@@ -220,6 +221,7 @@ export class HostPeerRegistry {
             openEditors: welcome.openEditors,
             openEditorsRev: welcome.openEditorsRev,
             peers: this.peers,
+            pendingPlayback: welcome.pendingPlayback,
             t0: entry.helloT0,
             t1: Date.now(),
             type: 'welcome',

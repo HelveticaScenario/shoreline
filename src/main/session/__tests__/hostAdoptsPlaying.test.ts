@@ -20,9 +20,14 @@ import type {
     SessionPlaybackCommand,
     SessionSnapshot,
 } from '../../../shared/sessionTypes';
-import { CommittedSlots } from '../../committedSlots';
+import {
+    recordWhole,
+    wholeOutcomes,
+} from '../../__tests__/updateLedgerFixture';
+import { applyLiveControl } from '../../committedSlots';
 import { SlotRegistry } from '../../dsl/slotRegistry';
 import { createPlayingPatchReader } from '../../playingPatch';
+import { UpdateLedger } from '../../updateLedger';
 import { readWorkspaceTree } from '../../workspaceTree';
 import { SessionManager } from '../sessionManager';
 import type { PlayingPatch } from '../sessionTypesInternal';
@@ -220,17 +225,12 @@ describe('hosting while the engine plays', () => {
             "const cut = $slider('cut', 500, 100, 2000)\n" +
             "s: $sampler('loop.wav', $`x ~ x ~`)\n" +
             "bass: $saw('c2').lpf(cut)\n";
-        const slots = new CommittedSlots();
-        slots.record(
-            'buffer-1',
-            ran,
-            new SlotRegistry().planMerge(
-                buildPatchDocumentTree(parseShoreline(ran, { recover: true })),
-            ),
-            1,
+        const slots = new UpdateLedger(
+            wholeOutcomes({ applied: 1, cancelled: 0 }),
         );
+        recordWhole(slots, 'buffer-1', ran, 1);
         const live = (intent: SemanticControlIntent) =>
-            slots.applyLiveControl(intent, { style: STYLE }, 1, 0);
+            applyLiveControl(slots, intent, { style: STYLE });
         live({
             action: { prop: 'mute', type: 'state', value: true },
             bufferPath: 'main.sl',

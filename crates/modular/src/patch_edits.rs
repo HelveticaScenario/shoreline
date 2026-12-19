@@ -2,10 +2,10 @@
 //!
 //! An edited module is rebuilt from the params of each patch the edit can
 //! still reach: the patch that is playing (or that an update applying at once
-//! is about to play), and the newest patch waiting for a bar or beat. This
-//! keeps those patches, with every edit made since they were built, and the
-//! edits that a patch update still compiling applies again when it arrives
-//! (see [`crate::param_edits`]).
+//! is about to play), the newest patch waiting for a bar or beat, and each
+//! slot run still waiting to fire. This keeps those patches and runs, with
+//! every edit made since they were built, and the edits that a patch update
+//! still compiling applies again when it arrives (see [`crate::param_edits`]).
 
 use std::collections::HashMap;
 
@@ -13,8 +13,11 @@ use modular_core::patch::Settlement;
 use modular_core::types::ModuleIdRemap;
 use serde_json::Value;
 
-use crate::audio::RebuiltModule;
+use crate::audio::{PendingSlotRun, RebuiltModule, UpdateLedger, Wiring};
 use crate::param_edits::{ParamEdits, ParamOp, applied, successor};
+
+/// Each module's type and params, by id.
+pub(crate) type ModuleParams = HashMap<String, (String, Value)>;
 
 /// What a single-module edit needs from a patch already sent to the engine:
 /// how it settled connections and bounds, its modules' params and its id
@@ -28,25 +31,47 @@ pub(crate) struct SettledPatch {
     pub(crate) cancel_requested: bool,
     pub(crate) settlement: Settlement,
     /// Each module's type and params, by id: as the patch built them, with
-    /// every edit since applied.
-    pub(crate) modules: HashMap<String, (String, Value)>,
+    /// every edit since applied, and every slot run that fired over it.
+    pub(crate) modules: ModuleParams,
     /// Id renames from the patch that was playing when this one was compiled
     /// to this patch's ids.
     pub(crate) remaps: Vec<ModuleIdRemap>,
     /// First-class slot, mixer, and control-group structure for this patch.
     pub(crate) structure: Option<crate::patch_slots::PatchStructureState>,
+    /// Its cables, taps and resources, which a slot run must share.
+    pub(crate) wiring: Wiring,
 }
 
 impl SettledPatch {
-    /// Module `id`'s params in this patch with `ops` applied, together with
-    /// the id string this patch stores for it. `None` when the patch has no
-    /// module of `module_type` at `id`, or when `ops` change nothing in it.
+    pub(crate) fn target(&self, queued: bool) -> EditTarget<'_> {
+        EditTarget {
+            update_id: self.update_id,
+            settlement: &self.settlement,
+            modules: &self.modules,
+            queued,
+        }
+    }
+}
+
+/// A patch or slot run an edit reaches, and how its modules settled.
+pub(crate) struct EditTarget<'a> {
+    pub(crate) update_id: u64,
+    pub(crate) settlement: &'a Settlement,
+    pub(crate) modules: &'a ModuleParams,
+    /// The target waits for a bar or beat rather than playing now.
+    pub(crate) queued: bool,
+}
+
+impl<'a> EditTarget<'a> {
+    /// Module `id`'s params in this target with `ops` applied, together with
+    /// the id string it stores for it. `None` when it has no module of
+    /// `module_type` at `id`, or when `ops` change nothing in it.
     pub(crate) fn edited(
         &self,
         id: &str,
         module_type: &str,
         ops: &[ParamOp],
-    ) -> Option<(&String, Value)> {
+    ) -> Option<(&'a String, Value)> {
         let (id, (patch_type, params)) = self.modules.get_key_value(id)?;
         if patch_type != module_type {
             return None;
@@ -66,6 +91,12 @@ pub(crate) struct PatchEditState {
     pub(crate) edits: ParamEdits,
     /// Mute and solo clicks, stamped from `edits`' counter.
     pub(crate) mixer_edits: crate::mixer_gates::MixerFlagEdits,
+    /// Runs sent as slot updates, oldest first, while any of their slot
+    /// updates waits on the audio thread. Each settled against `patches[0]`
+    /// or a patch since dropped.
+    pub(crate) pending_slots: Vec<PendingSlotRun>,
+    /// What became of each recent run.
+    pub(crate) ledger: UpdateLedger,
 }
 
 impl PatchEditState {
@@ -91,8 +122,8 @@ impl PatchEditState {
                 self.patches.drain(..current);
                 self.edits.follow(&self.patches[0].remaps);
             }
-            // Once a patch has taken over as `patches[0]`, it is live (no
-            // longer waiting in the single queued slot), so a subsequent
+            // Once a patch has taken over as `patches[0]`, it is live, no
+            // longer the audio thread's queued whole update, so a subsequent
             // queued `push_patch` must never pop it.
             self.patches[0].immediate = true;
             true
@@ -102,8 +133,7 @@ impl PatchEditState {
     }
 
     /// Record a newly submitted patch. The audio thread holds at most one
-    /// queued update slot, so a new queued patch supersedes any previous queued
-    /// entry instead of leaving ghost entries behind.
+    /// queued whole update, so a new queued patch replaces any queued one.
     pub(crate) fn push_patch(&mut self, settled: SettledPatch) {
         if !settled.immediate {
             while self.patches.last().is_some_and(|p| !p.immediate) {
@@ -113,46 +143,89 @@ impl PatchEditState {
         self.patches.push(settled);
     }
 
-    /// Mark every queued patch as cancelled, so no edit sent from now on
-    /// reaches it. Call after `prune`.
+    /// Mark every queued patch and slot run as cancelled, so no edit sent
+    /// from now on reaches it. Call after `prune`.
     pub(crate) fn cancel_queued(&mut self) {
         for patch in self.patches.iter_mut().skip(1) {
             patch.cancel_requested = true;
         }
+        for run in &mut self.pending_slots {
+            run.cancel_requested = true;
+        }
     }
 
-    /// The patches an edit to module `id` (an id in `patches[0]`) is rebuilt
-    /// for, each with the id the module has there and whether the patch is
-    /// queued: `patches[0]`, and the newest queued patch unless it is being
-    /// cancelled or gave the module's id to another module. Call after
-    /// `prune` returned true.
+    /// The slot runs still waiting to fire over `patches[0]`, oldest first.
+    pub(crate) fn waiting_runs(&self) -> impl Iterator<Item = &PendingSlotRun> {
+        let base = self.patches.first().map(|patch| patch.update_id);
+        self.pending_slots
+            .iter()
+            .filter(move |run| !run.cancel_requested && Some(run.base_update_id) == base)
+    }
+
+    /// What an edit to module `id` (an id in `patches[0]`) is rebuilt for,
+    /// each with the id the module has there: `patches[0]`, the newest
+    /// queued patch unless it is being cancelled or gave the module's id to
+    /// another module, and each slot run waiting to fire with that module.
+    /// Call after `prune` returned true.
     pub(crate) fn targets<'a>(
         &'a self,
         id: &'a str,
-    ) -> impl Iterator<Item = (&'a SettledPatch, &'a str, bool)> {
+    ) -> impl Iterator<Item = (EditTarget<'a>, &'a str)> {
         let queued = self
             .patches
             .last()
             .filter(|patch| self.patches.len() > 1 && !patch.cancel_requested)
-            .and_then(|patch| Some((patch, successor(&patch.remaps, id)?, true)));
+            .and_then(|patch| Some((patch.target(true), successor(&patch.remaps, id)?)));
+        let runs = self.patches.first().into_iter().flat_map(move |playing| {
+            self.waiting_runs()
+                .filter(move |run| run.modules.contains_key(id))
+                .map(move |run| (run.target(&playing.settlement), id))
+        });
         self.patches
             .first()
-            .map(|patch| (patch, id, false))
+            .map(|patch| (patch.target(false), id))
             .into_iter()
             .chain(queued)
+            .chain(runs)
     }
 
-    /// Store in each patch the params its module in `rebuilt` was built from.
-    /// Call only once every target built, so an edit that fails changes no
-    /// patch.
+    /// The patch or waiting slot run of update `update_id`, unless it is
+    /// being cancelled. Call after `prune` returned true.
+    pub(crate) fn target_of(&self, update_id: u64) -> Option<EditTarget<'_>> {
+        if let Some(index) = self
+            .patches
+            .iter()
+            .position(|patch| patch.update_id == update_id && !patch.cancel_requested)
+        {
+            return Some(self.patches[index].target(index > 0));
+        }
+        let playing = self.patches.first()?;
+        self.waiting_runs()
+            .find(|run| run.update_id == update_id)
+            .map(|run| run.target(&playing.settlement))
+    }
+
+    /// Store in each patch and slot run the params its module in `rebuilt`
+    /// was built from. Call only once every target built, so an edit that
+    /// fails changes nothing.
     pub(crate) fn commit(&mut self, rebuilt: &[RebuiltModule]) {
         for edited in rebuilt {
-            if let Some(patch) = self
+            let modules = match self
                 .patches
                 .iter_mut()
                 .find(|patch| patch.update_id == edited.update_id)
-                && let Some((_, params)) = patch.modules.get_mut(&edited.id)
             {
+                Some(patch) => &mut patch.modules,
+                None => match self
+                    .pending_slots
+                    .iter_mut()
+                    .find(|run| run.update_id == edited.update_id)
+                {
+                    Some(run) => &mut run.modules,
+                    None => continue,
+                },
+            };
+            if let Some((_, params)) = modules.get_mut(&edited.id) {
                 params.clone_from(&edited.params);
             }
         }
@@ -192,6 +265,7 @@ mod tests {
                 .collect(),
             remaps: Vec::new(),
             structure: None,
+            wiring: Wiring::default(),
         }
     }
 
@@ -202,7 +276,7 @@ mod tests {
     fn target_ids<'a>(state: &'a PatchEditState, id: &'a str) -> Vec<(u64, &'a str)> {
         state
             .targets(id)
-            .map(|(patch, id, _)| (patch.update_id, id))
+            .map(|(target, id)| (target.update_id, id))
             .collect()
     }
 

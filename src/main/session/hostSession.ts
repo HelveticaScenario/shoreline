@@ -15,6 +15,7 @@ import type {
     SessionStatus,
     SlotClaimResult,
 } from '../../shared/sessionTypes';
+import type { TempoMeta } from '../../shared/sessionAst';
 import { sanitizeCursor } from './clockSync';
 import { adoptedRun } from './hostAdoptPlaying';
 import { HostAssetBarrier, type AssetProgressUpdate } from './hostAssetBarrier';
@@ -603,7 +604,7 @@ export class HostSession implements HostRpcTarget {
     requestPlaybackRun(
         bufferPath: string,
         trigger: QueuedTrigger,
-        tempoMeta?: { tempo: number; numerator: number; denominator: number },
+        tempoMeta?: TempoMeta,
         senderId = this.peerRegistry.selfId,
     ): Promise<SessionPlaybackRunResult> {
         return this.runner.run(bufferPath, trigger, tempoMeta, senderId);

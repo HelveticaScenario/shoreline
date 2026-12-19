@@ -6,11 +6,14 @@ import {
     walkAst,
 } from '@shoreline/lang';
 
-export interface PatchTempoMeta {
-    tempo?: number;
-    numerator?: number;
-    denominator?: number;
+/** A clock's rate: its tempo and time signature. */
+export interface TempoMeta {
+    tempo: number;
+    numerator: number;
+    denominator: number;
 }
+
+export type PatchTempoMeta = Partial<TempoMeta>;
 
 /**
  * Statically extract top-level `$setTempo(bpm)` and `$setTimeSignature(num, den)`

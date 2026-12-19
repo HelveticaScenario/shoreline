@@ -11,7 +11,11 @@ const { electronAPI, editorNow, inSession } = vi.hoisted(() => ({
         executeDSL: vi.fn(),
         languageServer: { patchClosed: vi.fn() },
         session: { playbackRun: vi.fn() },
-        synthesizer: { getModuleParams: vi.fn(), stop: vi.fn() },
+        synthesizer: {
+            getModuleParams: vi.fn(),
+            stop: vi.fn(),
+            updateOutcomes: vi.fn(),
+        },
     },
     inSession: { current: false },
 }));
@@ -27,6 +31,7 @@ vi.mock('../../../keybindings/dispatch', () => ({
     getActiveEditor: () => editorNow.current,
 }));
 
+import type { UpdateStatus } from '@modular/core';
 import type { DSLExecuteResult } from '../../../../shared/ipcTypes';
 import type { VuMeterDef } from '../../../../shared/dsl/vuMeterTypes';
 import type { EqPanelController } from '../../../eq/eqPanelController';
@@ -98,12 +103,37 @@ const opened = () => {
     return { runner: mountRunner(), song };
 };
 
-/** The transport after the audio thread applied or cancelled updates. */
-const transport = (applied: number, cancelled = 0) =>
-    ({
-        lastAppliedUpdateId: applied,
-        lastCancelledUpdateId: cancelled,
-    }) as never;
+/** Bumped by each poll, so every poll asks the engine again. */
+let polls = 0;
+
+/**
+ * One transport poll, the engine answering that each run in `statuses`
+ * stands as given, with `firedSlots` fired for a slot run.
+ */
+async function poll(
+    runner: ReturnType<typeof usePatchRunner>,
+    statuses: Record<number, UpdateStatus>,
+    firedSlots: string[] = [],
+) {
+    electronAPI.synthesizer.updateOutcomes.mockImplementation((ids: number[]) =>
+        Promise.resolve(
+            ids.map((updateId) => ({
+                firedSlots,
+                status: statuses[updateId] ?? 'pending',
+                updateId,
+            })),
+        ),
+    );
+    polls += 1;
+    await act(async () => {
+        runner.settleQueuedUpdate({
+            lastAppliedUpdateId: polls,
+            lastCancelledUpdateId: 0,
+            lastLandedUpdateId: polls,
+        } as never);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+}
 
 beforeEach(() => {
     vi.clearAllMocks();
@@ -230,9 +260,9 @@ describe('a run queued for the next bar', () => {
         electronAPI.executeDSL.mockResolvedValue(PLAYED);
         await act(() => runner.submit('NextBar'));
         expect(runner.runningBufferId).toBe('song.sl');
-        act(() => runner.settleQueuedUpdate(transport(QUEUED - 1)));
+        await poll(runner, { [QUEUED]: 'pending' });
         expect(runner.patchUi.sliderDefs).toEqual([]);
-        await act(async () => runner.settleQueuedUpdate(transport(QUEUED)));
+        await poll(runner, { [QUEUED]: 'applied' });
         expect(runner.patchUi.sliderDefs).toEqual([SLIDER]);
     });
 
@@ -242,7 +272,7 @@ describe('a run queued for the next bar', () => {
         await act(() => runner.submit());
         expect(runner.patchUi.sliderDefs).toEqual([]);
         expect(electronAPI.synthesizer.getModuleParams).not.toHaveBeenCalled();
-        await act(async () => runner.settleQueuedUpdate(transport(QUEUED)));
+        await poll(runner, { [QUEUED]: 'applied' });
         expect(runner.patchUi.sliderDefs).toEqual([SLIDER]);
         expect(electronAPI.synthesizer.getModuleParams).toHaveBeenCalledOnce();
     });
@@ -257,7 +287,7 @@ describe('a run queued for the next bar', () => {
         await act(() => runner.submit('NextBar'));
         expect(errors.fail).not.toHaveBeenCalled();
         expect(errors.clear).not.toHaveBeenCalled();
-        await act(async () => runner.settleQueuedUpdate(transport(QUEUED)));
+        await poll(runner, { [QUEUED]: 'applied' });
         expect(errors.fail).toHaveBeenCalledWith(
             expect.stringContaining('track:lead: bad gain'),
         );
@@ -267,7 +297,7 @@ describe('a run queued for the next bar', () => {
         const runner = mountRunner();
         electronAPI.executeDSL.mockResolvedValue(PLAYED);
         await act(() => runner.submit('NextBar'));
-        act(() => runner.settleQueuedUpdate(transport(0, QUEUED)));
+        await poll(runner, { [QUEUED]: 'cancelled' });
         expect(errors.clear).not.toHaveBeenCalled();
         expect(errors.fail).not.toHaveBeenCalled();
     });
@@ -276,10 +306,75 @@ describe('a run queued for the next bar', () => {
         const runner = mountRunner();
         electronAPI.executeDSL.mockResolvedValue(PLAYED);
         await act(() => runner.submit('NextBar'));
-        act(() => runner.settleQueuedUpdate(transport(0, QUEUED)));
+        await poll(runner, { [QUEUED]: 'cancelled' });
         expect(runner.runningBufferId).toBeNull();
         expect(runner.patchUi.sliderDefs).toEqual([]);
-        act(() => runner.settleQueuedUpdate(transport(QUEUED)));
+        await poll(runner, { [QUEUED]: 'applied' });
+        expect(runner.patchUi.sliderDefs).toEqual([]);
+    });
+});
+
+/** A run queued after `PLAYED`, its slider at `value`, that swaps in `sentSlots` alone. */
+const queuedAfter = (value: number, sentSlots: string[]) =>
+    ({
+        ...PLAYED,
+        route: 'slots',
+        sentSlots,
+        sliders: [{ ...SLIDER, value }],
+        updateId: QUEUED + 1,
+    }) as unknown as DSLExecuteResult;
+
+describe('two runs queued at once', () => {
+    test('settle independently: the one landing first shows first, and the earlier one landing later leaves it on screen', async () => {
+        const runner = mountRunner();
+        electronAPI.executeDSL.mockResolvedValueOnce(PLAYED);
+        await act(() => runner.submit('NextBar'));
+        electronAPI.executeDSL.mockResolvedValueOnce(
+            queuedAfter(3, ['track:drums']),
+        );
+        await act(() => runner.submit('NextBeat'));
+
+        await poll(runner, { [QUEUED]: 'pending', [QUEUED + 1]: 'applied' }, [
+            'track:drums',
+        ]);
+        expect(runner.patchUi.sliderDefs).toEqual([{ ...SLIDER, value: 3 }]);
+
+        await poll(runner, { [QUEUED]: 'applied' });
+        expect(runner.patchUi.sliderDefs).toEqual([{ ...SLIDER, value: 3 }]);
+        expect(
+            electronAPI.synthesizer.updateOutcomes.mock.lastCall?.[0],
+        ).toEqual([QUEUED]);
+    });
+
+    test('one cancelled leaves the other waiting to show', async () => {
+        const runner = mountRunner();
+        electronAPI.executeDSL.mockResolvedValueOnce(PLAYED);
+        await act(() => runner.submit('NextBar'));
+        electronAPI.executeDSL.mockResolvedValueOnce(
+            queuedAfter(3, ['track:drums']),
+        );
+        await act(() => runner.submit('NextBeat'));
+
+        await poll(runner, { [QUEUED]: 'cancelled' });
+        expect(runner.runningBufferId).toBe('song.sl');
+        expect(runner.patchUi.sliderDefs).toEqual([]);
+
+        await poll(runner, { [QUEUED + 1]: 'applied' }, ['track:drums']);
+        expect(runner.patchUi.sliderDefs).toEqual([{ ...SLIDER, value: 3 }]);
+    });
+
+    test('are both dropped by Stop', async () => {
+        const runner = mountRunner();
+        electronAPI.executeDSL.mockResolvedValueOnce(PLAYED);
+        await act(() => runner.submit('NextBar'));
+        electronAPI.executeDSL.mockResolvedValueOnce(
+            queuedAfter(3, ['track:drums']),
+        );
+        await act(() => runner.submit('NextBeat'));
+        await act(() => runner.stop());
+        electronAPI.synthesizer.updateOutcomes.mockClear();
+        await poll(runner, { [QUEUED]: 'applied', [QUEUED + 1]: 'applied' });
+        expect(electronAPI.synthesizer.updateOutcomes).not.toHaveBeenCalled();
         expect(runner.patchUi.sliderDefs).toEqual([]);
     });
 });

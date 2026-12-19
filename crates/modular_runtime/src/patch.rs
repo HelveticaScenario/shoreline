@@ -57,7 +57,7 @@ impl Settled for MaskView<'_> {
 
 /// Which outputs of a patch are bounded and ranged, and which have their
 /// bounds read.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct PatchBounds {
     /// The bounded outputs, as `(module, port)`, each with whether it is
     /// ranged: its bounds swing.
@@ -81,13 +81,15 @@ impl Settled for PatchBounds {
 }
 
 /// How building a patch settled one module.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SettledModule {
     pub module_type: String,
     pub mode: ProcessingMode,
     pub f64_inputs: bool,
     /// Channels per lane: 1 for mono, 2 for stereo.
     pub channels: usize,
+    /// Its output lanes, each side of a stereo lane counted.
+    pub lanes: usize,
 }
 
 /// A module type's stereo mode and the output ports whose channels follow
@@ -127,7 +129,7 @@ pub fn stereo_layouts_from_schemas(
 /// What building a patch settled, which a module rebuilt on its own under the
 /// same id is settled by again, since a lone module cannot settle what
 /// depends on the rest of the graph.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settlement {
     pub bounds: PatchBounds,
     /// The outputs something reads, as `(module, port)`; all of them when
@@ -275,6 +277,7 @@ impl Patch {
                     mode: *mode,
                     f64_inputs: params.f64_inputs,
                     channels: params.channels,
+                    lanes: params.lane_count,
                 };
                 (id.clone(), settled)
             })

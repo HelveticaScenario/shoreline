@@ -186,12 +186,13 @@ fn validate_control_groups(
     }
 }
 
-/// Main-thread shadow of the live patch's slots and mixer, once its control
-/// groups have been checked against them. Never touched by the audio thread.
-#[derive(Debug, Clone)]
+/// Main-thread shadow of the live patch's slots, mixer and control groups,
+/// once checked against each other. Never touched by the audio thread.
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PatchStructureState {
     pub(crate) slots: Vec<PatchSlotSpec>,
     pub(crate) mixer: Option<PatchMixerSpec>,
+    pub(crate) control_groups: Vec<ControlGroupSpec>,
 }
 
 impl PatchStructureState {
@@ -225,6 +226,7 @@ impl PatchStructureState {
         Ok(Some(Self {
             slots: slots.unwrap_or_default(),
             mixer,
+            control_groups: control_groups.unwrap_or_default(),
         }))
     }
 }

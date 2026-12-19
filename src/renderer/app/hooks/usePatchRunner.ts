@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import type { QueuedTrigger } from '@modular/core';
-import type { editor } from 'monaco-editor';
 import type {
     DSLExecuteResult,
     TransportSnapshot,
@@ -17,7 +16,6 @@ import {
     flushActiveSliderDrag,
     flushPendingAutoClaims,
 } from '../../session/sessionControlDrag';
-import { unformatPath } from '../../components/monaco/monacoHelpers';
 import { setInterpolationResolutions } from '../../components/monaco/moduleStateTracking';
 import electronAPI from '../../electronAPI';
 import { getActiveEditor } from '../../keybindings/dispatch';
@@ -27,82 +25,35 @@ import type { MixerController } from '../../mixer/MixerController';
 import type { EditorBuffer } from '../../types/editor';
 import { getErrorMessage } from '../../utils/errorUtils';
 import { getBufferId } from '../buffers';
-import { syncControls, syncOutput, syncedModuleIds } from '../engineSync';
-import {
-    NO_PATCH_UI,
-    type PatchUi,
-    buildPatchUi,
-    disposePatchUi,
-    releaseRunningPatchUi,
-} from '../patchUi';
+import { type PatchUi, buildPatchUi, disposePatchUi } from '../patchUi';
+import { NOT_RUNNING, type RunSettlement } from '../pendingRuns';
 import {
     type SlotRunPayload,
     clearSlotRunState,
+    recordFiredSlots,
     recordSlotRun,
-    renameSlotRunBuffer,
 } from '../slotRunState';
 import { runActivity } from '../runActivity';
+import { modelMatchesBuffer, reportClosing } from './runEditorModel';
 import { slotRunOutcome } from './slotRunOutcome';
+import { usePendingRuns } from './usePendingRuns';
+import { useRunningBuffer } from './useRunningBuffer';
+import { useShownPatchUi } from './useShownPatchUi';
 import type { PatchErrors } from './usePatchErrors';
 
-/** The buffer the running patch came from: its path identity
- *  (`getBufferId`), which every consumer compares against the active
- *  buffer's, and its stable id, which survives saves and renames. */
-interface RunningBuffer {
-    bufferId: string | null;
-    sourceId: string | null;
-}
-
-const NOT_RUNNING: RunningBuffer = { bufferId: null, sourceId: null };
-
-const UNTITLED_SOURCE_ID_RE = /^untitled-\d+$/;
-
-function modelMatchesBuffer(
-    model: editor.ITextModel | null | undefined,
-    bufferId: string,
-): boolean {
-    if (!model) {
-        return false;
-    }
-    const raw = model.uri.fsPath ?? model.uri.path;
-    const unformatted = unformatPath(raw).replace(/\\/g, '/');
-    const target = bufferId.replace(/\\/g, '/');
-    return (
-        unformatted === target ||
-        unformatted === `/${target}` ||
-        `/${unformatted}` === target
-    );
-}
-
-/** `controls`, with `value` on the one module `moduleId` runs. */
-function withValue<C extends { moduleId: string; value: V }, V>(
-    controls: C[],
-    moduleId: string,
-    value: V,
-): C[] {
-    return controls.map((control) =>
-        control.moduleId === moduleId ? { ...control, value } : control,
-    );
-}
-
-/** Editor models whose closing Main hears about. */
-const reported = new WeakSet<editor.ITextModel>();
-
-/** Tells Main when `model`, which a patch runs from, closes. */
-function reportClosing(model: editor.ITextModel): void {
-    if (!reported.has(model)) {
-        reported.add(model);
-        const uri = model.uri.toString();
-        model.onWillDispose(() => {
-            void electronAPI.languageServer.patchClosed(uri);
-        });
-    }
+/** What a run waiting on the audio thread shows once it plays. */
+interface QueuedRunUi {
+    ui: PatchUi;
+    clickMark: number;
+    slotRun: SlotRunPayload;
+    failure: string | null;
 }
 
 /**
  * Runs patches and owns what the running one puts on screen. An immediate
  * run shows its UI at once; a run queued for the next bar or beat shows it
- * when the audio thread applies the update, and never if it is cancelled.
+ * when the audio thread applies it, and never if it is cancelled. Queued
+ * runs settle independently, each when its own update lands.
  */
 export function usePatchRunner({
     buffers,
@@ -127,120 +78,22 @@ export function usePatchRunner({
     errors: PatchErrors;
 }) {
     const [isClockRunning, setIsClockRunning] = useState(true);
-    const [running, setRunning] = useState(NOT_RUNNING);
-    const [shownBufferId, setShownBufferId] = useState<string | null>(null);
-    const [patchUi, setPatchUi] = useState(NO_PATCH_UI);
-    /** The UI on screen, whose editor decorations are released when the
-     *  next one replaces it. */
-    const shownRef = useRef(NO_PATCH_UI);
-    /** The UI and error of a queued update the audio thread has yet to
-     *  apply, and the running buffer to point back at if it is cancelled. */
-    const pendingRef = useRef<{
-        updateId: number;
-        ui: PatchUi;
-        clickMark: number;
-        previousRunning: RunningBuffer;
-        slotRun: SlotRunPayload;
-        failure: string | null;
-    } | null>(null);
+    const {
+        followSourceId,
+        patchUi,
+        setButtonValue,
+        setSliderValue,
+        show,
+        showStopped,
+        shownBufferId,
+    } = useShownPatchUi(buffers, eqController, keyframesController, mixer);
+    const pending = usePendingRuns<QueuedRunUi>();
+    const { renameRunningBuffer, running, setRunning } = useRunningBuffer(
+        buffers,
+        mixer,
+        followSourceId,
+    );
     const lastResultRef = useRef<DSLExecuteResult | null>(null);
-    /** Bumped by each show and stop, so a `getModuleParams` reply for an
-     *  earlier show is ignored. */
-    const syncGenRef = useRef(0);
-    const runningRef = useRef(running);
-    useEffect(() => {
-        const prev = runningRef.current;
-        if (
-            prev.sourceId !== null &&
-            prev.sourceId === running.sourceId &&
-            prev.bufferId !== null &&
-            running.bufferId !== null &&
-            prev.bufferId !== running.bufferId
-        ) {
-            renameSlotRunBuffer(prev.bufferId, running.bufferId);
-        }
-        runningRef.current = running;
-        if (running.bufferId !== null) {
-            mixer.edits.setBufferPath(running.bufferId);
-        }
-    }, [mixer, running]);
-
-    // Saving an untitled buffer or renaming a file changes the running
-    // buffer's path identity, which follows it here. An untitled buffer's
-    // path identity is its id, which a new untitled buffer reuses, so once
-    // the running one closes no buffer holds the running patch; a closed
-    // file keeps its path, and reconciles to its buffer id once opened.
-    if (running.sourceId !== null) {
-        const buffer = buffers.find((b) => b.id === running.sourceId);
-        if (buffer && getBufferId(buffer) !== running.bufferId) {
-            setRunning({ ...running, bufferId: getBufferId(buffer) });
-        } else if (!buffer && UNTITLED_SOURCE_ID_RE.test(running.sourceId)) {
-            setRunning(NOT_RUNNING);
-        } else if (!buffer && running.bufferId !== null) {
-            const opened = buffers.find(
-                (b) => getBufferId(b) === running.bufferId,
-            );
-            if (opened && opened.id !== running.sourceId) {
-                const prevSourceId = running.sourceId;
-                setRunning({ bufferId: running.bufferId, sourceId: opened.id });
-                setPatchUi((prev) =>
-                    prev.sourceId === prevSourceId
-                        ? { ...prev, sourceId: opened.id }
-                        : prev,
-                );
-            }
-        }
-    }
-
-    if (patchUi.sourceId !== null) {
-        const shownBuf = buffers.find((b) => b.id === patchUi.sourceId);
-        if (shownBuf && getBufferId(shownBuf) !== shownBufferId) {
-            setShownBufferId(getBufferId(shownBuf));
-        }
-    }
-
-    /** Show `ui`, from a run started when the mixer's track click count
-     *  was `clickMark`. */
-    const show = (ui: PatchUi, clickMark: number) => {
-        const gen = ++syncGenRef.current;
-        eqController.commit(ui.eqPanels);
-        keyframesController.commit(ui.keyframesPanels);
-        mixer.commit(
-            ui.vuOutputs,
-            ui.vuAnchors,
-            ui.sourceId,
-            clickMark,
-            ui.bufferId,
-            ui.mixerGates,
-        );
-        releaseRunningPatchUi(shownRef.current);
-        shownRef.current = ui;
-        setShownBufferId(ui.bufferId);
-        setPatchUi(ui);
-        if (ui.interpolationResolutions) {
-            setInterpolationResolutions(ui.interpolationResolutions);
-        }
-        // Control edits made while the run compiled or waited for its bar are
-        // in the engine but missing from `ui`.
-        const ids = syncedModuleIds(ui);
-        if (ids.length === 0) {
-            return;
-        }
-        void electronAPI.synthesizer
-            .getModuleParams(ids)
-            .then((params) => {
-                if (syncGenRef.current !== gen) {
-                    return;
-                }
-                for (const initial of ui.vuOutputs) {
-                    mixer.store.updateOutput(initial.key, (current) =>
-                        syncOutput(current, initial, params),
-                    );
-                }
-                setPatchUi((prev) => syncControls(prev, ui, params));
-            })
-            .catch(() => {});
-    };
 
     /** Write mixer and panel drags still in flight into the source (and, in
      *  a session, the shared doc) so the run compiles edits the engine
@@ -259,6 +112,7 @@ export function usePatchRunner({
         trigger?: QueuedTrigger;
         atBar?: number;
         fromSession?: boolean;
+        sessionSeq?: number;
         sessionStaleSlots?: readonly string[];
         sessionHoleSlots?: readonly string[];
         sessionSlotStatuses?: readonly SlotStatusEntry[];
@@ -270,6 +124,7 @@ export function usePatchRunner({
             editorSource,
             fromSession,
             sessionHoleSlots,
+            sessionSeq,
             sessionSlotStatuses,
             sessionStaleSlots,
             sourceId,
@@ -297,6 +152,7 @@ export function usePatchRunner({
         const result = await electronAPI.executeDSL({
             atBar,
             ...(editorSource !== undefined ? { editorSource } : {}),
+            sessionSeq,
             source: code,
             sourceId: sourceId ?? undefined,
             trigger,
@@ -316,11 +172,10 @@ export function usePatchRunner({
         }
 
         // While a queued update waits, the running marker already names its
-        // buffer; the patch that plays is the one that update would replace.
-        const previousRunning =
-            pendingRef.current?.previousRunning ?? runningRef.current;
+        // buffer.
+        const runBuffer = { bufferId, sourceId };
         setIsClockRunning(true);
-        setRunning({ bufferId, sourceId });
+        setRunning(runBuffer);
         const { failure, slotRun } = slotRunOutcome(result, {
             bufferId,
             code,
@@ -347,27 +202,39 @@ export function usePatchRunner({
             bufferId,
             sourceId,
         );
-        // A queued update that was never applied gives way to this one.
-        disposePatchUi(pendingRef.current?.ui ?? null);
+        const queuedUi = { clickMark, failure, slotRun, ui };
         const queued =
             result.queued ?? (trigger === 'NextBar' || trigger === 'NextBeat');
         if (queued && result.updateId != null) {
             // The running patch's decorations stay until the update
             // applies, so its view zones keep working meanwhile.
-            pendingRef.current = {
-                clickMark,
-                failure,
-                previousRunning,
-                slotRun,
-                ui,
+            pending.add({
+                payload: queuedUi,
+                running: runBuffer,
+                sentSlots:
+                    result.route === 'slots' ? (result.sentSlots ?? []) : null,
                 updateId: result.updateId,
-            };
+            });
         } else {
-            pendingRef.current = null;
-            showRunFailure(failure);
-            recordSlotRun(slotRun);
-            show(ui, clickMark);
+            showRun(
+                queuedUi,
+                pending.runs.showNow(
+                    result.updateId,
+                    runBuffer,
+                    result.route === 'slots' ? result.sentSlots : undefined,
+                ),
+            );
         }
+    };
+
+    /** Show a run that plays, with `heldSlots` still waiting to fire. */
+    const showRun = (
+        { clickMark, failure, slotRun, ui }: QueuedRunUi,
+        heldSlots: ReadonlySet<string>,
+    ) => {
+        showRunFailure(failure);
+        recordSlotRun({ ...slotRun, heldSlots });
+        show(ui, clickMark);
     };
 
     /** Show the error of a run once what it plays is heard, or clear the last one's. */
@@ -449,6 +316,7 @@ export function usePatchRunner({
                 : {}),
             fromSession: true,
             sessionHoleSlots: command.holeSlots,
+            sessionSeq: command.seq,
             sessionSlotStatuses: command.slotStatuses,
             sessionStaleSlots: command.staleSlots,
             sourceId,
@@ -460,37 +328,39 @@ export function usePatchRunner({
             .finally(() => runActivity.end(token));
     };
 
-    /** Show or drop the queued update's UI once `transport` reports the
-     *  audio thread applied or cancelled it. */
-    const settleQueuedUpdate = (transport: TransportSnapshot) => {
-        const pending = pendingRef.current;
-        if (!pending) {
+    const applySettlement = (settlement: RunSettlement<QueuedRunUi>) => {
+        const { payload } = settlement.run;
+        if (settlement.kind === 'show') {
+            showRun(payload, settlement.heldSlots);
             return;
         }
-        if (transport.lastAppliedUpdateId >= pending.updateId) {
-            pendingRef.current = null;
-            showRunFailure(pending.failure);
-            recordSlotRun(pending.slotRun);
-            show(pending.ui, pending.clickMark);
-        } else if (transport.lastCancelledUpdateId === pending.updateId) {
-            pendingRef.current = null;
-            disposePatchUi(pending.ui);
-            setRunning(pending.previousRunning);
+        disposePatchUi(payload.ui);
+        if (settlement.kind === 'late') {
+            const { bufferId, committedSource, source } = payload.slotRun;
+            recordFiredSlots(
+                bufferId,
+                committedSource ?? source,
+                settlement.firedSlots,
+            );
+        } else if (settlement.running) {
+            setRunning(settlement.running);
         }
     };
 
+    /** Show or drop the UI of queued runs as the audio thread applies or
+     *  cancels them, asking the engine as `transport` polls. */
+    const settleQueuedUpdate = (transport: TransportSnapshot) =>
+        pending.settle(transport, applySettlement);
+
     const stopLocal = async () => {
-        syncGenRef.current++;
         clearSlotRunState();
-        if (pendingRef.current) {
-            disposePatchUi(pendingRef.current.ui);
-            pendingRef.current = null;
+        for (const dropped of pending.clear()) {
+            disposePatchUi(dropped.payload.ui);
         }
         await electronAPI.synthesizer.stop();
         setIsClockRunning(false);
         setRunning(NOT_RUNNING);
-        setShownBufferId(null);
-        setPatchUi((prev) => ({ ...prev, sourceId: null }));
+        showStopped();
     };
 
     const stop = async () => {
@@ -499,41 +369,6 @@ export function usePatchRunner({
             return;
         }
         await stopLocal();
-    };
-
-    /** Show `value` on the running slider of module `moduleId`. */
-    const setSliderValue = (moduleId: string, value: number) =>
-        setPatchUi((prev) => ({
-            ...prev,
-            sliderDefs: withValue(prev.sliderDefs, moduleId, value),
-        }));
-
-    const setButtonValue = (moduleId: string, value: boolean) =>
-        setPatchUi((prev) => ({
-            ...prev,
-            buttonDefs: withValue(prev.buttonDefs, moduleId, value),
-        }));
-
-    /** Follow a playing untitled buffer when it promotes over an existing open file. */
-    const renameRunningBuffer = (oldBufferId: string, newBufferId: string) => {
-        if (oldBufferId === newBufferId) {
-            return;
-        }
-        renameSlotRunBuffer(oldBufferId, newBufferId);
-        const cur = runningRef.current;
-        if (cur.bufferId === oldBufferId || cur.sourceId === oldBufferId) {
-            const target = buffers.find((b) => getBufferId(b) === newBufferId);
-            const nextSourceId = target?.id ?? newBufferId;
-            const prevSourceId = cur.sourceId;
-            setRunning({ bufferId: newBufferId, sourceId: nextSourceId });
-            if (prevSourceId !== null && prevSourceId !== nextSourceId) {
-                setPatchUi((prev) =>
-                    prev.sourceId === prevSourceId
-                        ? { ...prev, sourceId: nextSourceId }
-                        : prev,
-                );
-            }
-        }
     };
 
     return {

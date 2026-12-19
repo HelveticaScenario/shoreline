@@ -1,18 +1,18 @@
-import type { PatchGraph, QueuedTrigger } from '@modular/core';
+import type { PatchCommit, PatchGraph, QueuedTrigger } from '@modular/core';
 
 /** True for a patch update that waits for the next bar or beat. */
 export const isQueued = (trigger: QueuedTrigger | undefined): boolean =>
     trigger === 'NextBar' || trigger === 'NextBeat';
 
 /**
- * True for a patch update the engine holds until the next bar or beat: a
- * queued trigger, or a buffer switch (`resetClock`) while Ableton Link is on.
+ * True for a run the engine holds until a later bar or beat: one its commit
+ * reports queued, or a buffer switch (`resetClock`) while Ableton Link is on.
  */
 export const waitsForBar = (
-    trigger: QueuedTrigger | undefined,
+    commit: Pick<PatchCommit, 'queued'>,
     resetClock: boolean,
     linkEnabled: boolean,
-): boolean => isQueued(trigger) || (resetClock && linkEnabled);
+): boolean => commit.queued || (resetClock && linkEnabled);
 
 /** The engine calls a patch update retry needs. */
 export interface RetryEngine {

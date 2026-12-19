@@ -31,16 +31,14 @@ describe('isQueued', () => {
 
 describe('waitsForBar', () => {
     it.each([
-        ['NextBar', false, false, true],
-        ['NextBeat', false, false, true],
-        ['Immediate', false, true, false],
-        ['Immediate', true, true, true],
-        ['Immediate', true, false, false],
-        [undefined, true, false, false],
+        [true, false, false, true],
+        [false, false, true, false],
+        [false, true, true, true],
+        [false, true, false, false],
     ] as const)(
-        'for trigger %s, buffer switch %s and Link %s is %s',
-        (trigger, resetClock, linkEnabled, expected) => {
-            expect(waitsForBar(trigger, resetClock, linkEnabled)).toBe(
+        'for a commit queued %s, buffer switch %s and Link %s is %s',
+        (queued, resetClock, linkEnabled, expected) => {
+            expect(waitsForBar({ queued }, resetClock, linkEnabled)).toBe(
                 expected,
             );
         },

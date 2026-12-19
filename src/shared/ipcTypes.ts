@@ -52,6 +52,7 @@ import type {
     TraceOptions,
     TraceResult,
     TransportSnapshot,
+    UpdateRoute,
 } from '@modular/core';
 import type { ScopeTimebase } from './dsl/scopeConstants';
 import type schemas from '@modular/core/schemas.json';
@@ -240,6 +241,8 @@ export interface DslExecuteRequest extends SlotRunRequest {
     uri?: string;
     /** The editor model's version. */
     version?: number;
+    /** The `seq` of the session playback command this run applies. */
+    sessionSeq?: number;
 }
 
 /** Scope entry produced by the DSL with editor metadata attached. */
@@ -283,6 +286,17 @@ export interface DSLExecuteResult extends SlotRunResult {
     updateId?: number;
     /** True when the engine holds this update until the next bar or beat. */
     queued?: boolean;
+    /**
+     * Whether the engine swaps the run in whole or slot by slot, the slots
+     * changed alone keeping the rest of the playing patch.
+     */
+    route?: UpdateRoute;
+    /** The slots a slot run sent to the audio thread, each firing alone. */
+    sentSlots?: string[];
+    /** The trigger the run waits on, raised to land no earlier than a slot run already waiting. */
+    trigger?: QueuedTrigger;
+    /** The session bar the run waits for. */
+    atBar?: number;
     /** Whether each mixer track of the update's patch is heard, by key, as
      *  the engine gates it from every track's mute and solo. */
     mixerGates?: Record<string, boolean>;
@@ -431,6 +445,7 @@ export const IPC_CHANNELS = {
         'modular:synth:set-module-profiling-sample-rate',
     SYNTH_GET_MODULE_STATES: 'modular:synth:get-module-states',
     SYNTH_GET_MODULE_PARAMS: 'modular:synth:get-module-params',
+    SYNTH_UPDATE_OUTCOMES: 'modular:synth:update-outcomes',
     SYNTH_STOP: 'modular:synth:stop',
     SYNTH_CANCEL_QUEUED_UPDATE: 'modular:synth:cancel-queued-update',
     SYNTH_IS_STOPPED: 'modular:synth:is-stopped',
@@ -632,6 +647,8 @@ export interface IPCHandlers extends SessionEditingIPCHandlers {
     [IPC_CHANNELS.SYNTH_GET_MODULE_PARAMS]: (
         moduleIds: string[],
     ) => Record<string, object>;
+
+    [IPC_CHANNELS.SYNTH_UPDATE_OUTCOMES]: typeof Synthesizer.prototype.updateOutcomes;
 
     [IPC_CHANNELS.SYNTH_STOP]: typeof Synthesizer.prototype.stop;
 

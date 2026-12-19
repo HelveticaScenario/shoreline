@@ -1,6 +1,6 @@
 import type { Synthesizer } from '@modular/core';
-import type { CommittedSlots } from './committedSlots';
 import type { PlayingPatch } from './session/sessionTypesInternal';
+import type { UpdateLedger } from './updateLedger';
 
 /**
  * Reads the patch the engine plays and where its transport stands, which a
@@ -8,7 +8,7 @@ import type { PlayingPatch } from './session/sessionTypesInternal';
  */
 export function createPlayingPatchReader(
     synth: Pick<Synthesizer, 'getTransportState' | 'isStopped'>,
-    committedSlots: CommittedSlots,
+    ledger: Pick<UpdateLedger, 'played'>,
 ): () => PlayingPatch | null {
     return () => {
         if (synth.isStopped()) {
@@ -19,10 +19,7 @@ export function createPlayingPatchReader(
         if (!transport.isPlaying) {
             return null;
         }
-        const played = committedSlots.played(
-            transport.lastAppliedUpdateId,
-            transport.lastCancelledUpdateId,
-        );
+        const played = ledger.played();
         if (!played) {
             return null;
         }

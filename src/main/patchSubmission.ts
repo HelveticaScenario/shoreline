@@ -1,24 +1,33 @@
-import type { PatchGraph } from '@modular/core';
+import type { PatchCommit, PatchGraph } from '@modular/core';
 import type { DslExecuteRequest, DSLExecuteResult } from '../shared/ipcTypes';
 import type { CompiledVideoShader } from '../shared/video/videoGraph';
 import { isBufferSwitch } from './bufferSwitch';
 import type { DSLExecutionResult } from './dsl/executor';
 import type { SlotSubprogramResult } from './dsl/slotExecutor';
-import type { EnginePlacer } from './enginePlacement';
+import type { SlotMergePlan } from './dsl/slotRegistry';
+import type { EnginePlacement, EnginePlacer } from './enginePlacement';
 import { executeResultOf, type EngineOutcome } from './executeResult';
 import { prepareRetry, waitsForBar } from './patchUpdateRetry';
 import type { SlotRunHost } from './slotRunHost';
+import { runOfPlan } from './updateLedger';
 import { updateVideoShader } from './videoBridge';
 
 /** Submitting a run's patch to the engine and noting what it now plays. */
 export function createPatchSubmission(host: SlotRunHost) {
-    const {
-        appliedPatch,
-        committedSlots,
-        lspSupervisor,
-        maxBaselineRetries,
-        synth,
-    } = host;
+    const { ledger, lspSupervisor, maxBaselineRetries, synth } = host;
+
+    /** Notes in the ledger that the engine took `patch`, planned by `plan`, as update `updateId`. */
+    function recordCommit(
+        { source, sourceId }: DslExecuteRequest,
+        plan: SlotMergePlan,
+        patch: PatchGraph,
+        updateId: number,
+        commit: PatchCommit,
+    ): void {
+        ledger.record(
+            runOfPlan(plan, source, sourceId, patch, updateId, commit),
+        );
+    }
 
     /**
      * Sends the renderer and language server what `run` plays once the engine
@@ -49,9 +58,11 @@ export function createPatchSubmission(host: SlotRunHost) {
     function submitPlaced(
         patch: PatchGraph,
         place: EnginePlacer,
-        { atBar, sourceId, trigger }: DslExecuteRequest,
+        request: DslExecuteRequest,
+        plan: SlotMergePlan,
         stamp: number,
     ): EngineOutcome & { placedVideo: CompiledVideoShader | null } {
+        const { atBar, sourceId, trigger } = request;
         for (let attempt = 0; ; attempt++) {
             const placement = place();
             if (
@@ -67,7 +78,7 @@ export function createPatchSubmission(host: SlotRunHost) {
                 placement.playingSourceId,
                 sourceId,
             );
-            const { errors, updateId } = synth.updatePatch(
+            const { commit, errors, updateId } = synth.updatePatch(
                 patch,
                 trigger,
                 resetClock,
@@ -75,23 +86,24 @@ export function createPatchSubmission(host: SlotRunHost) {
                 atBar,
             );
             const outcome = {
+                commit,
                 errors,
                 moduleIdRemap: placement.moduleIdRemap,
                 placedVideo: placement.placedVideo,
                 queued: false,
                 updateId,
             };
-            if (errors.length > 0) {
+            if (errors.length > 0 || !commit) {
                 return outcome;
             }
-            appliedPatch.record(patch, sourceId ?? null, updateId);
+            recordCommit(request, plan, patch, updateId, commit);
 
             // Another update applied while this one was sent: it, not the
             // baseline placed against, is what this update replaces. This
             // update's own application does not count.
             const after = synth.getTransportState();
             const applied = after.lastAppliedUpdateId;
-            const waiting = waitsForBar(trigger, resetClock, after.linkEnabled);
+            const waiting = waitsForBar(commit, resetClock, after.linkEnabled);
             if (
                 applied !== placement.baselineUpdateId &&
                 applied !== updateId &&
@@ -112,20 +124,60 @@ export function createPatchSubmission(host: SlotRunHost) {
         place: EnginePlacer,
     ): DSLExecuteResult {
         const run = sub.execution;
-        const outcome = submitPlaced(run.patch, place, request, stamp);
-        if (outcome.errors.length === 0) {
+        const outcome = submitPlaced(
+            run.patch,
+            place,
+            request,
+            sub.plan,
+            stamp,
+        );
+        if (outcome.commit) {
             noteRun(request, run, outcome.updateId, outcome.placedVideo);
-            committedSlots.record(
-                request.sourceId,
-                request.source,
-                sub.plan,
-                outcome.updateId,
-            );
         }
         return executeResultOf(run, outcome, sub);
     }
 
-    return { noteRun, submitExecution };
+    /**
+     * The result of `request` once the engine committed `sub`'s prepared patch
+     * as update `updateId`, recorded in the ledger and noted.
+     */
+    function finishPreparedCommit(
+        request: DslExecuteRequest,
+        sub: Extract<SlotSubprogramResult, { status: 'ok' }>,
+        {
+            commit,
+            placement,
+            resetClock,
+            updateId,
+        }: {
+            commit: PatchCommit;
+            placement: Pick<EnginePlacement, 'moduleIdRemap' | 'placedVideo'>;
+            resetClock: boolean;
+            updateId: number;
+        },
+    ): DSLExecuteResult {
+        const { execution } = sub;
+        recordCommit(request, sub.plan, execution.patch, updateId, commit);
+        noteRun(request, execution, updateId, placement.placedVideo);
+        const queued = waitsForBar(
+            commit,
+            resetClock,
+            synth.getTransportState().linkEnabled,
+        );
+        return executeResultOf(
+            execution,
+            {
+                commit,
+                errors: [],
+                moduleIdRemap: placement.moduleIdRemap,
+                queued,
+                updateId,
+            },
+            sub,
+        );
+    }
+
+    return { finishPreparedCommit, submitExecution };
 }
 
 export type PatchSubmission = ReturnType<typeof createPatchSubmission>;

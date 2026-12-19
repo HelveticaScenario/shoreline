@@ -88,10 +88,18 @@ describe('a peer joining around a reset buffer switch', () => {
         const playback = switchPending();
 
         vi.setSystemTime(A_ORIGIN_MS + 7_500);
+        // Until the switch lands, a joiner plays A and waits for B with
+        // everyone else.
         const before = playback.getJoinState();
         expect(
-            before.lastPlayback?.kind === 'run' && before.lastPlayback.atBar,
-        ).toBe(4);
+            before.lastPlayback?.kind === 'run' &&
+                before.lastPlayback.bufferPath,
+        ).toBe('a.sl');
+        expect(
+            before.pendingPlayback.map(
+                (c) => c.kind === 'run' && [c.bufferPath, c.atBar],
+            ),
+        ).toEqual([['b.sl', 4]]);
         expect(pendingResetOf(before.clock)).toEqual({
             nextOriginBar: 4,
             nextResetBar: true,
@@ -104,6 +112,7 @@ describe('a peer joining around a reset buffer switch', () => {
         const after = playback.getJoinState();
         expect(after.clock.originHostMs).toBe(SWITCH_MS);
         expect(after.clock.originBar).toBe(0);
+        expect(after.pendingPlayback).toEqual([]);
         const last = after.lastPlayback;
         if (last?.kind !== 'run' || last.atBar === undefined) {
             throw new Error('expected a quantized run');

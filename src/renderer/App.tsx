@@ -1,10 +1,4 @@
-import {
-    useEffect,
-    useEffectEvent,
-    useLayoutEffect,
-    useRef,
-    useState,
-} from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useState } from 'react';
 import type { editor } from 'monaco-editor';
 import './App.css';
 import { codeStyleFromPrettier } from '@shoreline/lang';
@@ -23,6 +17,7 @@ import { useTestApi } from './app/hooks/useTestApi';
 import { useWorkspace } from './app/hooks/useWorkspace';
 import { ScopeCanvases } from './app/scopeCanvases';
 import { applyRemoteControl } from './app/remoteControlApply';
+import { RemotePlaybackQueue } from './app/remotePlaybackQueue';
 import { updateTransport } from './app/transportStore';
 import { PerformancePreview } from './app/video/PerformancePreview';
 import { VideoBackdrop } from './app/video/VideoBackdrop';
@@ -164,23 +159,24 @@ function App() {
         mixer,
     });
     const { isClockRunning, patchUi } = patch;
-    const playbackGenRef = useRef(0);
-    const applyRemotePlaybackLatest = useEffectEvent(
-        (command: Parameters<typeof patch.applySessionPlayback>[0]) => {
+    const [remotePlayback] = useState(() => new RemotePlaybackQueue());
+    type PlaybackCommand = Parameters<typeof patch.applySessionPlayback>[0];
+    const applyRemotePlayback = useEffectEvent((command: PlaybackCommand) => {
+        if (isInMultiplayerSession()) {
             patch.applySessionPlayback(command);
-        },
-    );
+        }
+    });
     const session = useSession({
         activeBufferId,
         buffers,
         running: patch.running,
         onError: errors.show,
         onGuestSessionEnter: () => {
-            playbackGenRef.current += 1;
+            remotePlayback.reset();
             files.enterGuestSession();
         },
         onGuestSessionLeave: () => {
-            playbackGenRef.current += 1;
+            remotePlayback.reset();
             files.leaveGuestSession();
             void patch.stopLocal();
         },
@@ -216,30 +212,19 @@ function App() {
             files.applyRemotePathRenamed(oldAbsPath, newAbsPath);
         },
         onRemotePlayback: (command) => {
-            const gen = ++playbackGenRef.current;
-            if (command.kind === 'run') {
-                const needsOpen =
-                    !activeBufferId ||
-                    toSessionBufferPath(activeBufferId) === null;
-                if (needsOpen) {
-                    const openPromise = session
-                        .openSessionPath(command.bufferPath, true)
-                        .catch(() => {});
-                    void openPromise.finally(() => {
-                        if (
-                            playbackGenRef.current === gen &&
-                            isInMultiplayerSession()
-                        ) {
-                            applyRemotePlaybackLatest(command);
-                        }
-                    });
-                    return;
-                }
-            }
-            patch.applySessionPlayback(command);
+            remotePlayback.push(
+                () => openForPlayback(command),
+                () => applyRemotePlayback(command),
+            );
         },
         workspaceRoot: workspace.root,
     });
+    const openForPlayback = useEffectEvent((command: PlaybackCommand) =>
+        command.kind === 'run' &&
+        (!activeBufferId || toSessionBufferPath(activeBufferId) === null)
+            ? session.openSessionPath(command.bufferPath, true)
+            : null,
+    );
     const joinSession = async (options: Parameters<typeof session.join>[0]) => {
         if (!(await fileActions.settleDirtyFiles())) {
             return null;

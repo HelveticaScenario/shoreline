@@ -126,8 +126,9 @@ export type SessionPlaybackCommand =
 
 /**
  * What a run request settles to: the command every peer applies, or
- * `cancelled` when a newer run, a stop or a cancelled asset sync superseded
- * it. A cancelled run is not a failure; a failure rejects.
+ * `cancelled` when a newer run from the same peer, a stop or a cancelled
+ * asset sync superseded it. A cancelled run is not a failure; a failure
+ * rejects.
  */
 export type SessionPlaybackRunResult =
     SessionPlaybackCommand | { kind: 'cancelled' };

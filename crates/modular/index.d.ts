@@ -14,6 +14,12 @@ export declare class Synthesizer {
   /** Trace an SVG drawing into the cache on a background worker thread. */
   preloadDrawing(path: string, blend?: boolean | undefined | null): Promise<DrawingLoadInfo>
   /**
+   * Where each run in `update_ids` stands: pending while any of its
+   * updates waits on the audio thread, applied once a whole update applied
+   * or any slot of a slot run fired, and cancelled when none ever plays.
+   */
+  updateOutcomes(updateIds: Array<number>): Array<UpdateOutcome>
+  /**
    * Phase 1 of 2-phase session patch commit (off-thread): validates,
    * constructs modules, and runs `prepare_resources` (FFT mipmaps,
    * convolution IRs) on a background worker thread so the Electron main
@@ -22,12 +28,12 @@ export declare class Synthesizer {
   preparePatchAsync(patch: PatchGraph, stamp: number): Promise<PatchUpdateResult>
   /**
    * Phase 2 of 2-phase session patch commit: install the previously staged
-   * patch matching `update_id` onto the audio thread. Returns `true` if the
-   * staged patch was committed, or `false` if no matching staged patch is
-   * available (e.g. superseded, discarded, or sample rate changed), in which
-   * case the caller should fall back to `update_patch`.
+   * patch matching `update_id` onto the audio thread. Returns how it was
+   * committed, or `null` if no matching staged patch is available (e.g.
+   * superseded, discarded, or sample rate changed), in which case the
+   * caller should fall back to `update_patch`.
    */
-  commitPreparedPatch(updateId: number, trigger?: QueuedTrigger | undefined | null, resetClock?: boolean | undefined | null, atBar?: number | undefined | null): boolean
+  commitPreparedPatch(updateId: number, trigger?: QueuedTrigger | undefined | null, resetClock?: boolean | undefined | null, atBar?: number | undefined | null): PatchCommit | null
   /**
    * Drop the patch `prepare_patch_async` staged or is still preparing
    * (only when it prepares `update_id`, if given) without touching the
@@ -155,14 +161,6 @@ export declare class Synthesizer {
    * made since. Ids the patch has no module for are left out.
    */
   getModuleParams(moduleIds: Array<string>): Record<string, any>
-  /**
-   * Try to apply an isolated per-slot update on the audio thread with its
-   * own quantization trigger (`Immediate`, `NextBeat`, `NextBar`, or `atBar`).
-   * Returns `true` if applied via the isolated audio-thread slot path, or
-   * `false` when the slot's topology/boundary changed and the caller should
-   * fall back to `update_patch`.
-   */
-  updateSlot(slotId: string, modules: Array<ModuleSpec>, trigger?: QueuedTrigger | undefined | null, atBar?: number | undefined | null): boolean
   /**
    * Set mixer strip `key`'s mute and solo (each left out keeps its value)
    * in the playing patch and any queued one, and in a patch update still
@@ -567,11 +565,29 @@ export declare function noteVoltages(literal: string): Array<number>
  */
 export declare function parseSyx(bytes: Buffer): Array<SyxVoiceInfo>
 
+/** The route a committed run took and when it lands. */
+export interface PatchCommit {
+  route: UpdateRoute
+  /**
+   * The trigger the run waits on, raised for a whole update to the latest
+   * slot update already waiting.
+   */
+  trigger: QueuedTrigger
+  /** The session bar the run waits for, raised likewise. */
+  atBar?: number
+  /** The run waits for a bar or beat rather than landing at once. */
+  queued: boolean
+  /** The ids of the slots a slot run sent; empty for a whole update. */
+  slots: Array<string>
+}
+
 /** Result of a patch update, including any validation errors and the assigned update ID. */
 export interface PatchUpdateResult {
   errors: Array<ApplyPatchError>
   /** Unique ID for this update (as f64 since napi(object) doesn't support u64). */
   updateId: number
+  /** How the update was committed, once it was. */
+  commit?: PatchCommit
 }
 
 /**
@@ -803,6 +819,12 @@ export interface TransportSnapshot {
   /** The update_id of the most recently applied patch update (as f64 for N-API compatibility) */
   lastAppliedUpdateId: number
   /**
+   * The newest update_id of the patch updates and slot runs that landed,
+   * whichever kind (as f64 for N-API compatibility). Never goes back while
+   * the engine runs.
+   */
+  lastLandedUpdateId: number
+  /**
    * The update_id of the most recently cancelled queued patch update (as f64
    * for N-API compatibility). An update with this id never applies.
    */
@@ -826,6 +848,31 @@ export interface TransportSnapshot {
   /** Armed for a quantized start on the session clock */
   sessionPendingStart: boolean
 }
+
+/** Where run `update_id` stands, and the ids of the slots it fired. */
+export interface UpdateOutcome {
+  updateId: number
+  status: UpdateStatus
+  /** The slots of a slot run whose updates fired; empty for a whole update. */
+  firedSlots: Array<string>
+}
+
+/** How a committed run reaches the audio thread. */
+export type UpdateRoute = /** One patch update replacing the playing patch. */
+'whole'|
+/** One slot update per changed slot swapped into the playing patch. */
+'slots';
+
+/** Where a run stands. */
+export type UpdateStatus = /** Waiting on the audio thread. */
+'pending'|
+/**
+ * Playing or played until replaced: a whole update that applied or a
+ * slot run with at least one slot fired.
+ */
+'applied'|
+/** Never played. */
+'cancelled';
 
 /**
  * Validate a PatchGraph against the module schemas.

@@ -1069,8 +1069,8 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         );
         expect(hostPlaybacks).toHaveLength(3);
 
-        // 5. A run superseded mid-prepare leaves the newer run's staged patch
-        //    and barrier alone, and the newer run commits.
+        // 5. A run superseded mid-prepare discards its own staged patch and
+        //    barrier, and the newer run, which waited for it, commits.
         await host.writeFileContent(
             'song.sl',
             "$setTempo(140)\nbass: $saw('e2')\n",
@@ -1078,7 +1078,6 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         guestPrepareGate = new Promise<void>((resolve) => {
             releaseGuestPrepare = resolve;
         });
-        const hostDiscardsBefore = hostDiscards;
         const supersededRun = host.requestPlaybackRun('song.sl', 'NextBar');
         await waitFor(() => events.some((e) => e.includes("$saw('e2')")));
         await host.writeFileContent(
@@ -1087,7 +1086,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         );
         const newerRun = host.requestPlaybackRun('song.sl', 'NextBar');
         expect(await supersededRun).toEqual({ kind: 'cancelled' });
-        expect(hostDiscards).toBe(hostDiscardsBefore);
+        const hostDiscardsBefore = hostDiscards;
         await waitFor(() =>
             events.some((e) =>
                 e.startsWith(

@@ -1,9 +1,10 @@
 import type { PatchGraph } from '@modular/core';
 import { describe, expect, it } from 'vitest';
 import type { CompiledVideoShader } from '../../shared/video/videoGraph';
-import { AppliedPatchState } from '../appliedPatchState';
 import { enginePlacer, isSameSource } from '../enginePlacement';
+import { UpdateLedger } from '../updateLedger';
 import { VideoTapSlots } from '../videoTapSlots';
+import { recordWhole, wholeOutcomes } from './updateLedgerFixture';
 
 /** A patch whose taps read `sources` (module ids) on DSL slots 0, 1, ... */
 const patchOf = (...sources: string[]): PatchGraph =>
@@ -38,12 +39,14 @@ const slotOfSignal = (patch: PatchGraph, module: string) =>
 describe('enginePlacer', () => {
     it('places again from the DSL tap numbers, so the shader reads the same signal', () => {
         const videoTapSlots = new VideoTapSlots();
-        const appliedPatch = new AppliedPatchState();
+        const ledger = new UpdateLedger(
+            wholeOutcomes({ applied: 1, cancelled: 0 }),
+        );
         const playing = patchOf('a');
         videoTapSlots.assign(playing, null, null, {});
-        appliedPatch.record(playing, 'song', 1);
+        recordWhole(ledger, 'song', '', 1, { graph: playing });
         const host = {
-            appliedPatch,
+            ledger,
             remapOptions: {},
             synth: {
                 getTransportState: () =>

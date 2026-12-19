@@ -9,6 +9,7 @@ import type {
     SessionPlaybackRunResult,
     SlotClaimResult,
 } from '../../shared/sessionTypes';
+import type { TempoMeta } from '../../shared/sessionAst';
 import { sanitizeCursor } from './clockSync';
 import type { AssetProgressUpdate } from './hostAssetBarrier';
 import type { ConnectedGuest, HostPeerRegistry } from './hostPeers';
@@ -85,9 +86,7 @@ export interface HostRpcTarget {
     requestPlaybackRun: (
         bufferPath: string,
         trigger: QueuedTrigger,
-        tempoMeta:
-            | { tempo: number; numerator: number; denominator: number }
-            | undefined,
+        tempoMeta: TempoMeta | undefined,
         senderId: string,
     ) => Promise<SessionPlaybackRunResult>;
     requestPlaybackStop: (senderId: string) => SessionPlaybackCommand;

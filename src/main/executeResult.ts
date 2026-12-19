@@ -1,10 +1,12 @@
-import type { ApplyPatchError } from '@modular/core';
+import type { ApplyPatchError, PatchCommit } from '@modular/core';
 import type { DSLExecuteResult } from '../shared/ipcTypes';
 import type { DSLExecutionResult } from './dsl/executor';
 import type { SlotSubprogramResult } from './dsl/slotExecutor';
 
 /** What the engine made of a run's patch. */
 export interface EngineOutcome {
+    /** How the engine committed the run; absent when it refused it. */
+    commit?: PatchCommit;
     errors: ApplyPatchError[];
     moduleIdRemap: Record<string, string>;
     queued: boolean;
@@ -33,6 +35,14 @@ export function executeResultOf(
         success: outcome.errors.length === 0,
         updateId: outcome.updateId,
         videoPreviews: run.videoPreviews,
+        ...(outcome.commit && {
+            atBar: outcome.commit.atBar,
+            route: outcome.commit.route,
+            ...(outcome.commit.route === 'slots' && {
+                sentSlots: outcome.commit.slots,
+            }),
+            trigger: outcome.commit.trigger,
+        }),
         ...(sub && {
             partial: sub.partial,
             slotDiff: sub.diff,

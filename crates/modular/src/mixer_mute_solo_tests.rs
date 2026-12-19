@@ -237,33 +237,128 @@ fn a_staged_patch_takes_the_clicks_made_while_it_waited() {
 }
 
 #[test]
-fn a_slot_update_keeps_each_mute_module_at_its_gate() {
+fn a_run_writing_a_mute_module_open_keeps_it_at_its_gate() {
     let state = create_test_audio_state();
-    let mut graph = mixed(&[("bass", true, false)]);
+    let graph = || {
+        let mut graph = mixed(&[("bass", true, false)]);
+        graph.slots = Some(vec![modular_core::types::PatchSlotSpec {
+            id: "track:bass".into(),
+            kind: modular_core::types::SlotKind::Track,
+            name: Some("bass".into()),
+            module_ids: vec!["__vuMute_bass".into()],
+            hard_deps: vec![],
+            symbolic_deps: vec![],
+        }]);
+        graph
+    };
+    apply(&state, graph(), 1, QueuedTrigger::Immediate);
+    // A run edits a patch already playing on the audio thread.
+    state.transport_meter.write_applied_update_id(1);
+    let commit = state
+        .apply_patch(
+            PatchSubmission {
+                graph: graph(),
+                sample_rate: SR,
+                update_id: 2,
+                wav_data: HashMap::new(),
+                drawing_data: HashMap::new(),
+                transport_meta: None,
+            },
+            CommitTiming::on(QueuedTrigger::Immediate),
+            None,
+        )
+        .map_err(|e| e.message)
+        .unwrap();
+    assert!(matches!(
+        commit.route,
+        super::super::slot_routing::UpdateRoute::Slots
+    ));
+    assert_eq!(mute_value(&state, "bass"), 0.0);
+}
+
+/// `mixed` with a bass track slot holding its tap at `level` and its mute.
+fn bass_slot(level: f64) -> PatchGraph {
+    let mut graph = mixed(&[("bass", false, false), ("lead", false, false)]);
+    for module in &mut graph.modules {
+        if module.id == "__vuTap_bass" {
+            module.params["level"] = json!(level);
+        }
+    }
     graph.slots = Some(vec![modular_core::types::PatchSlotSpec {
         id: "track:bass".into(),
         kind: modular_core::types::SlotKind::Track,
         name: Some("bass".into()),
-        module_ids: vec!["__vuMute_bass".into()],
+        module_ids: vec!["__vuTap_bass".into(), "__vuMute_bass".into()],
         hard_deps: vec![],
         symbolic_deps: vec![],
     }]);
-    apply(&state, graph, 1, QueuedTrigger::Immediate);
-    let open = module_spec(
-        "__vuMute_bass",
-        "$signal",
-        json!({ "value": 5.0, "min": 0.0, "max": 5.0 }),
+    graph
+}
+
+#[test]
+fn a_click_reaches_the_mute_module_a_waiting_slot_run_swaps_in() {
+    use super::super::slot_outcomes::{SlotOutcome, SlotOutcomeKind};
+
+    let state = create_test_audio_state();
+    apply(&state, bass_slot(5.0), 1, QueuedTrigger::Immediate);
+    state.transport_meter.write_applied_update_id(1);
+    let commit = state
+        .apply_patch(
+            PatchSubmission {
+                graph: bass_slot(4.0),
+                sample_rate: SR,
+                update_id: 2,
+                wav_data: HashMap::new(),
+                drawing_data: HashMap::new(),
+                transport_meta: None,
+            },
+            CommitTiming::on(QueuedTrigger::NextBar),
+            None,
+        )
+        .map_err(|e| e.message)
+        .unwrap();
+    assert!(matches!(
+        commit.route,
+        super::super::slot_routing::UpdateRoute::Slots
+    ));
+    assert!(commit.queued);
+
+    let (_, rebuilt) = state
+        .edit_mixer_mute_solo("bass", Some(true), None, SR)
+        .unwrap();
+    let targets: Vec<(&str, u64, bool, f64)> = rebuilt
+        .iter()
+        .map(|r| {
+            (
+                r.id.as_str(),
+                r.update_id,
+                r.queued,
+                r.params["value"].as_f64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            ("__vuMute_bass", 1, false, 0.0),
+            ("__vuMute_bass", 2, true, 0.0)
+        ]
     );
-    let applied = state.try_apply_slot_update(
-        "track:bass",
-        &[open],
-        SR,
-        &HashMap::new(),
-        QueuedTrigger::Immediate,
-        None,
+
+    // The run fires at the bar: what plays, and what the main thread stores
+    // for it, stays muted.
+    let mut edits = state.patch_edits.lock();
+    state.settle_slot_outcomes(
+        &mut edits,
+        vec![SlotOutcome {
+            update_id: 2,
+            slot_index: 0,
+            kind: SlotOutcomeKind::Fired,
+        }],
     );
-    assert_eq!(applied, Ok(true));
+    drop(edits);
     assert_eq!(mute_value(&state, "bass"), 0.0);
+    assert!(!state.mixer_gates(2).unwrap()["bass"]);
 }
 
 #[test]

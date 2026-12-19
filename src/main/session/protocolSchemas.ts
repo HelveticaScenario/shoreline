@@ -18,6 +18,7 @@ import {
     RemoteCursorStateSchema,
     SessionControlApplySchema,
 } from './protocolControlSchemas';
+import { MAX_PENDING_PLAYBACK } from './hostRunTimeline';
 import { SLOT_STATUS_LIMITS } from './slotStatusWire';
 
 const AssetKindSchema = z.enum(['wav', 'image', 'video', 'drawing', 'syx']);
@@ -192,6 +193,10 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
         openEditors: z.array(z.string().min(1).max(512)).max(256).optional(),
         openEditorsRev: z.number().int().nonnegative().optional(),
         peers: z.array(SessionPeerSchema),
+        pendingPlayback: z
+            .array(SessionPlaybackCommandSchema)
+            .max(MAX_PENDING_PLAYBACK)
+            .optional(),
         t0: z.number().finite(),
         t1: z.number().finite(),
         type: z.literal('welcome'),

@@ -133,6 +133,9 @@ export function handleGuestHostMessage(
             if (msg.lastPlayback && msg.lastPlayback.kind === 'run') {
                 ctx.bridge.onPlaybackCommand(msg.lastPlayback);
             }
+            for (const command of msg.pendingPlayback ?? []) {
+                ctx.bridge.onPlaybackCommand(command);
+            }
             break;
         }
         case 'peers': {

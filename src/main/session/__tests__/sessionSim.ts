@@ -27,7 +27,10 @@ export function createSessionSim(options: {
     const filePath = options.filePath ?? 'song.sl';
     const { hostPeerId } = options;
     const bridge = makeBridge({ getSchemas: () => options.schemas ?? [] });
-    const playback = new HostPlaybackController(bridge, () => {});
+    const broadcasts: SessionPlaybackCommand[] = [];
+    const playback = new HostPlaybackController(bridge, (command) =>
+        broadcasts.push(command),
+    );
     let slotClaims: HostSlotClaims | null = null;
 
     const peerDocs = createPeerDocs({
@@ -97,6 +100,8 @@ export function createSessionSim(options: {
     };
 
     return {
+        /** Every command the host broadcast to its guests, in order. */
+        broadcasts,
         claimOwners,
         committedSource,
         dispose: peerDocs.dispose,
@@ -107,6 +112,8 @@ export function createSessionSim(options: {
         docText: () => docs.getContent(filePath) ?? '',
         editAt: peerDocs.editAt,
         /** A mixer edit the host applies for `peerId`, outside their undo history. */
+        /** What a peer joining now is sent. */
+        joinState: () => playback.getJoinState(),
         hostControlEdit: (
             peerId: string,
             start: number,

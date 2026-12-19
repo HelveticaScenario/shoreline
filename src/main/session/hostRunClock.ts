@@ -1,5 +1,5 @@
 import type { QueuedTrigger } from '@modular/core';
-import { extractPatchTempoMeta } from '../../shared/sessionAst';
+import { extractPatchTempoMeta, type TempoMeta } from '../../shared/sessionAst';
 import type { SessionClockState } from '../../shared/sessionTypes';
 import { barAtHostMs, barsPerMsOf, hostMsAtBar } from './clockSync';
 
@@ -55,34 +55,70 @@ export function resetSwitchToAwait(
         : null;
 }
 
+function sameRate(a: TempoMeta, b: TempoMeta): boolean {
+    return (
+        a.tempo === b.tempo &&
+        a.numerator === b.numerator &&
+        a.denominator === b.denominator
+    );
+}
+
+/** The rate `clock` runs at once its pending transition, if any, lands. */
+function latestScheduledRate(clock: SessionClockState): TempoMeta {
+    return {
+        denominator: clock.nextDenominator ?? clock.denominator,
+        numerator: clock.nextNumerator ?? clock.numerator,
+        tempo: clock.nextTempo ?? clock.tempo,
+    };
+}
+
+/** `clock` playing, without any pending transition. */
+function activeSegment(clock: SessionClockState): SessionClockState {
+    return {
+        denominator: clock.denominator,
+        numerator: clock.numerator,
+        originBar: clock.originBar,
+        originHostMs: clock.originHostMs,
+        playing: true,
+        restartEpoch: clock.restartEpoch,
+        tempo: clock.tempo,
+    };
+}
+
 /**
  * The clock after committing a run at `now` (from a clock already settled at
  * `now`) and the bar the run lands on. `tempoMeta` overrides the patch's own
  * tempo and time signature, which default to 120 BPM in 4/4. A run that
  * starts playback, or an immediate run that switches buffer, restarts the
- * transport; a quantized run holds the active rate until `atBar`. A
- * quantized run of the buffer a pending reset switch brings in lands with
- * that switch, keeping its bar; one that cannot waits for it first
- * (`resetSwitchToAwait`).
+ * transport. A quantized run of the buffer a pending reset switch brings in
+ * lands with that switch, keeping its bar; one that cannot waits for it
+ * first (`resetSwitchToAwait`). Otherwise a run moves the clock only when its
+ * rate differs from the latest scheduled one, and then no earlier than
+ * `latestUnlandedAtBar`, the bar the last run still waiting lands on, which
+ * the engine holds its whole update for; a run that keeps the rate leaves a
+ * pending transition where it is and lands no earlier than it.
  */
 export function scheduleRunClock(
     clock: SessionClockState,
     now: number,
     trigger: QueuedTrigger,
     effectiveSource: string,
-    tempoMeta:
-        { tempo: number; numerator: number; denominator: number } | undefined,
+    tempoMeta: TempoMeta | undefined,
     switchingBuffer: boolean,
+    latestUnlandedAtBar?: number,
 ): { clock: SessionClockState; atBar: number | undefined } {
     const parsedMeta = extractPatchTempoMeta(effectiveSource);
-    const nextTempo =
-        tempoMeta?.tempo ?? parsedMeta.tempo ?? DEFAULT_PATCH_TEMPO;
-    const nextNum =
-        tempoMeta?.numerator ?? parsedMeta.numerator ?? DEFAULT_PATCH_NUMERATOR;
-    const nextDen =
-        tempoMeta?.denominator ??
-        parsedMeta.denominator ??
-        DEFAULT_PATCH_DENOMINATOR;
+    const next: TempoMeta = {
+        denominator:
+            tempoMeta?.denominator ??
+            parsedMeta.denominator ??
+            DEFAULT_PATCH_DENOMINATOR,
+        numerator:
+            tempoMeta?.numerator ??
+            parsedMeta.numerator ??
+            DEFAULT_PATCH_NUMERATOR,
+        tempo: tempoMeta?.tempo ?? parsedMeta.tempo ?? DEFAULT_PATCH_TEMPO,
+    };
 
     const pendingResetSwitch = clock.playing && clock.nextResetBar === true;
     const needsTransportReset = switchingBuffer || pendingResetSwitch;
@@ -91,13 +127,11 @@ export function scheduleRunClock(
         return {
             atBar: 0,
             clock: {
-                denominator: nextDen,
-                numerator: nextNum,
+                ...next,
                 originBar: 0,
                 originHostMs: now + PLAY_START_LEAD_MS,
                 playing: true,
                 restartEpoch: (clock.restartEpoch ?? 0) + 1,
-                tempo: nextTempo,
             },
         };
     }
@@ -105,74 +139,66 @@ export function scheduleRunClock(
         trigger === 'Immediate'
             ? undefined
             : quantizedLanding(clock, now, trigger);
-    if (
-        atBar !== undefined &&
-        pendingResetSwitch &&
-        !switchingBuffer &&
-        clock.nextOriginBar !== undefined
-    ) {
-        atBar = Math.max(atBar, clock.nextOriginBar);
-    }
-    const rateChanged =
-        nextTempo !== clock.tempo ||
-        nextNum !== clock.numerator ||
-        nextDen !== clock.denominator;
-    if (atBar !== undefined) {
-        // Quantized update: hold the active tempo/time-signature until
-        // `atBar` so neither audio nor transport display jumps early.
-        // When switching to a different patch buffer, also restart the
-        // transport bar at 0 atomically at `atBar`.
-        const scheduleTransition = rateChanged || needsTransportReset;
+    if (needsTransportReset) {
+        // Quantized buffer switch: hold the active rate and restart the
+        // transport at bar 0 atomically at `atBar`.
+        if (
+            atBar !== undefined &&
+            pendingResetSwitch &&
+            !switchingBuffer &&
+            clock.nextOriginBar !== undefined
+        ) {
+            atBar = Math.max(atBar, clock.nextOriginBar);
+        }
         return {
             atBar,
             clock: {
-                denominator: clock.denominator,
-                ...(scheduleTransition
-                    ? {
-                          nextDenominator: nextDen,
-                          nextNumerator: nextNum,
-                          nextOriginBar: atBar,
-                          ...(needsTransportReset
-                              ? { nextResetBar: true }
-                              : {}),
-                          nextTempo,
-                      }
-                    : {}),
-                numerator: clock.numerator,
-                originBar: clock.originBar,
-                originHostMs: clock.originHostMs,
-                playing: true,
-                restartEpoch: clock.restartEpoch,
-                tempo: clock.tempo,
+                ...activeSegment(clock),
+                nextDenominator: next.denominator,
+                nextNumerator: next.numerator,
+                nextOriginBar: atBar,
+                nextResetBar: true,
+                nextTempo: next.tempo,
             },
         };
     }
-    if (rateChanged) {
+    if (sameRate(next, latestScheduledRate(clock))) {
+        // A pending transition is a whole update still waiting, which every
+        // run until it lands replaces on the engine, carrying its rate; so
+        // the run lands with the transition, never before it.
+        const transitionBar = clock.nextOriginBar;
+        if (transitionBar !== undefined) {
+            atBar = Math.max(atBar ?? transitionBar, transitionBar);
+        }
+        return { atBar, clock: { ...clock } };
+    }
+    if (latestUnlandedAtBar !== undefined) {
+        atBar = Math.max(atBar ?? latestUnlandedAtBar, latestUnlandedAtBar);
+    }
+    if (atBar === undefined) {
         return {
             atBar,
             clock: {
-                denominator: nextDen,
-                numerator: nextNum,
+                ...activeSegment(clock),
+                ...next,
                 originBar: barAtHostMs(clock, now),
                 originHostMs: now,
-                playing: true,
-                restartEpoch: clock.restartEpoch,
-                tempo: nextTempo,
             },
         };
     }
-    // Immediate update at the active rate clears any superseded
-    // pending transition from an earlier queued update.
+    // Hold the active rate until `atBar` so neither audio nor the transport
+    // display jumps early.
+    if (sameRate(next, clock)) {
+        return { atBar, clock: activeSegment(clock) };
+    }
     return {
         atBar,
         clock: {
-            denominator: clock.denominator,
-            numerator: clock.numerator,
-            originBar: clock.originBar,
-            originHostMs: clock.originHostMs,
-            playing: true,
-            restartEpoch: clock.restartEpoch,
-            tempo: clock.tempo,
+            ...activeSegment(clock),
+            nextDenominator: next.denominator,
+            nextNumerator: next.numerator,
+            nextOriginBar: atBar,
+            nextTempo: next.tempo,
         },
     };
 }

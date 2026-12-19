@@ -1,15 +1,15 @@
 import type { PatchGraph, Synthesizer } from '@modular/core';
 import type { CompiledVideoShader } from '../shared/video/videoGraph';
-import type { AppliedPatchState } from './appliedPatchState';
 import {
     reconcilePatchBySimilarity,
     type ReconcileOptions,
 } from './patchSimilarityRemap';
+import type { UpdateLedger } from './updateLedger';
 import type { VideoTapSlots } from './videoTapSlots';
 
 /** The app state placing a patch reads. */
 export interface PlacementHost {
-    appliedPatch: AppliedPatchState;
+    ledger: Pick<UpdateLedger, 'baseline'>;
     remapOptions: ReconcileOptions;
     synth: Pick<Synthesizer, 'getTransportState'>;
     videoTapSlots: VideoTapSlots;
@@ -38,7 +38,7 @@ export type EnginePlacer = () => EnginePlacement;
  * an earlier placement wrote.
  */
 export function enginePlacer(
-    { appliedPatch, remapOptions, synth, videoTapSlots }: PlacementHost,
+    { ledger, remapOptions, synth, videoTapSlots }: PlacementHost,
     patch: PatchGraph,
     video: CompiledVideoShader | null,
     sameSource: (playingSourceId: string | null) => boolean,
@@ -48,8 +48,7 @@ export function enginePlacer(
         .map((m) => [m, (m.params as { slot: number }).slot] as const);
     return () => {
         const transport = synth.getTransportState();
-        appliedPatch.resolve(transport.lastCancelledUpdateId);
-        const baseline = appliedPatch.baseline(transport.lastAppliedUpdateId);
+        const baseline = ledger.baseline();
         const reconciled = sameSource(baseline.sourceId);
         const playing = reconciled ? baseline.patchGraph : null;
         remapOptions.debugLog?.(

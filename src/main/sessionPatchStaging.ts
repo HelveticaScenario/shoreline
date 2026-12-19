@@ -9,6 +9,7 @@ import {
     toSessionRelativePath,
 } from '../shared/sessionPaths';
 import { isBufferSwitch } from './bufferSwitch';
+import { registryFor } from './committedSlots';
 import {
     executeSlotSubprograms,
     type SlotSubprogramResult,
@@ -18,9 +19,7 @@ import {
     isSameSource,
     type EnginePlacement,
 } from './enginePlacement';
-import { executeResultOf } from './executeResult';
 import type { PatchSubmission } from './patchSubmission';
-import { waitsForBar } from './patchUpdateRetry';
 import { reportRunActivity } from './runActivity';
 import { slotsRunError, type SlotRunExecution } from './slotRunExecution';
 import type { SlotRunHost } from './slotRunHost';
@@ -58,9 +57,9 @@ export function createSessionPatchStaging(
         executionOptions,
         lspSubprogramTranspiler,
     }: SlotRunExecution,
-    { noteRun }: PatchSubmission,
+    { finishPreparedCommit }: PatchSubmission,
 ) {
-    const { activeWorkspaceRoot, appliedPatch, committedSlots, synth } = host;
+    const { activeWorkspaceRoot, ledger, sessionCommits, synth } = host;
 
     let stagedSessionPatch: StagedSessionPatch | null = null;
     let stagedSessionPrepareGen = 0;
@@ -93,17 +92,18 @@ export function createSessionPatchStaging(
         signal: AbortSignal,
     ): Promise<void> {
         const gen = ++stagedSessionPrepareGen;
-        discardStaged();
-        if (signal.aborted) {
+        await sessionCommits.idle();
+        if (signal.aborted || gen !== stagedSessionPrepareGen) {
             return;
         }
+        discardStaged();
 
         const stamp = synth.beginPatchUpdate();
         const root = activeWorkspaceRoot();
         const uri = sessionBufferUri(root, bufferPath);
-        const registry = committedSlots.registryFor(
+        const registry = registryFor(
+            ledger,
             fromSessionRelativePath(root, bufferPath) ?? undefined,
-            synth.getTransportState().lastCancelledUpdateId,
         );
         const sub = await executeSlotsWithAssetPreload(
             source,
@@ -173,8 +173,7 @@ export function createSessionPatchStaging(
         }
         stagedSessionPatch = null;
         const transport = synth.getTransportState();
-        appliedPatch.resolve(transport.lastCancelledUpdateId);
-        const baseline = appliedPatch.baseline(transport.lastAppliedUpdateId);
+        const baseline = ledger.baseline();
         const { placement } = staged;
         if (
             staged.source !== request.source ||
@@ -186,50 +185,28 @@ export function createSessionPatchStaging(
             return null;
         }
         const resetClock = isBufferSwitch(baseline.sourceId, request.sourceId);
-        const committed = synth.commitPreparedPatch(
+        const commit = synth.commitPreparedPatch(
             staged.updateId,
             request.trigger,
             resetClock,
             request.atBar,
         );
-        if (!committed) {
+        if (!commit) {
             return null;
         }
 
-        const { execution } = staged.sub;
-        appliedPatch.record(
-            execution.patch,
-            request.sourceId ?? null,
-            staged.updateId,
-        );
-        noteRun(request, execution, staged.updateId, placement.placedVideo);
-        committedSlots.record(
-            request.sourceId,
-            request.source,
-            staged.sub.plan,
-            staged.updateId,
-        );
         if (
             request.editorSource !== undefined &&
             request.editorSource !== request.source
         ) {
             staged.sub.remapForEditor(request.editorSource);
         }
-        const queued = waitsForBar(
-            request.trigger,
+        return finishPreparedCommit(request, staged.sub, {
+            commit,
+            placement,
             resetClock,
-            synth.getTransportState().linkEnabled,
-        );
-        return executeResultOf(
-            execution,
-            {
-                errors: [],
-                moduleIdRemap: placement.moduleIdRemap,
-                queued,
-                updateId: staged.updateId,
-            },
-            staged.sub,
-        );
+            updateId: staged.updateId,
+        });
     }
 
     return {

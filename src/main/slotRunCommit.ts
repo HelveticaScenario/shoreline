@@ -17,7 +17,6 @@ import {
 import { executeResultOf } from './executeResult';
 import type { PatchSubmission } from './patchSubmission';
 import { reportRunActivity } from './runActivity';
-import { waitsForBar } from './patchUpdateRetry';
 import { slotsRunError, type SlotRunExecution } from './slotRunExecution';
 import type { SlotRunHost } from './slotRunHost';
 
@@ -44,9 +43,9 @@ export function createSlotRunCommit(
         executionOptions,
         lspSubprogramTranspiler,
     }: SlotRunExecution,
-    { noteRun, submitExecution }: PatchSubmission,
+    { finishPreparedCommit, submitExecution }: PatchSubmission,
 ) {
-    const { appliedPatch, committedSlots, maxBaselineRetries, synth } = host;
+    const { maxBaselineRetries, synth } = host;
 
     /**
      * Place `sub`'s patch and prepare all Rust modules and `prepare_resources`
@@ -146,39 +145,23 @@ export function createSlotRunCommit(
             placement.playingSourceId,
             request.sourceId,
         );
-        const committed = synth.commitPreparedPatch(
+        const commit = synth.commitPreparedPatch(
             updateId,
             request.trigger,
             resetClock,
             request.atBar,
         );
-        if (!committed) {
+        if (!commit) {
             // The engine stages one prepared patch, and another prepare took
             // its place: submit on the main thread instead.
             return submitExecution(request, stamp, sub, place);
         }
-        appliedPatch.record(
-            execution.patch,
-            request.sourceId ?? null,
-            updateId,
-        );
-        noteRun(request, execution, updateId, placement.placedVideo);
-        committedSlots.record(
-            request.sourceId,
-            request.source,
-            sub.plan,
-            updateId,
-        );
-        const queued = waitsForBar(
-            request.trigger,
+        return finishPreparedCommit(request, sub, {
+            commit,
+            placement,
             resetClock,
-            synth.getTransportState().linkEnabled,
-        );
-        return executeResultOf(
-            execution,
-            { errors: [], moduleIdRemap, queued, updateId },
-            sub,
-        );
+            updateId,
+        });
     }
 
     /** `result` with the engine's gates for its update's mixer tracks. */

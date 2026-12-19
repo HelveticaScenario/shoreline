@@ -5,11 +5,11 @@ import type {
     SessionClockState,
     SessionPlaybackCommand,
 } from '../../shared/sessionTypes';
+import type { TempoMeta } from '../../shared/sessionAst';
 import { SlotRegistry, type SlotMergePlan } from '../dsl/slotRegistry';
 import {
     barAtHostMs,
     defaultClock,
-    hostMsAtBar,
     settleClockAtHostMs,
     toLocalClockConfig,
 } from './clockSync';
@@ -21,6 +21,7 @@ import {
     type LiveControlCommitOptions,
 } from './hostCommittedControl';
 import { resetSwitchToAwait, scheduleRunClock } from './hostRunClock';
+import { RunTimeline } from './hostRunTimeline';
 import { buildRunCommand, committedClaimIds } from './hostRunCommand';
 import {
     mergedRunSource,
@@ -41,7 +42,7 @@ import type { SessionHostBridge } from './sessionTypesInternal';
 export class HostPlaybackController {
     private clock: SessionClockState = defaultClock();
     private playbackSeq = 0;
-    private lastPlayback: SessionPlaybackCommand | null = null;
+    private readonly timeline = new RunTimeline();
     private activeBufferPath: string | null = null;
     private readonly committedRegistries = new Map<string, SlotRegistry>();
     /** The merge each prepared run's validation ran and passed. */
@@ -88,36 +89,21 @@ export class HostPlaybackController {
     }
 
     getLastPlayback(): SessionPlaybackCommand | null {
-        return this.lastPlayback;
+        return this.timeline.latest();
     }
 
     /**
-     * The clock and last command a peer joining now starts from. A run that
-     * has already landed gets its `atBar` in that clock's bars, which a
-     * transport reset since the run restarted from 0.
+     * The clock a peer joining now starts from, the last command that has
+     * landed and the commands after it, which it applies in order.
      */
     getJoinState(): {
         clock: SessionClockState;
         lastPlayback: SessionPlaybackCommand | null;
+        pendingPlayback: SessionPlaybackCommand[];
     } {
         const now = Date.now();
         const clock = settleClockAtHostMs(this.clock, now);
-        const last = this.lastPlayback;
-        if (last?.kind !== 'run' || last.atBar === undefined) {
-            return { clock, lastPlayback: last };
-        }
-        const landedMs = hostMsAtBar(last.clock, last.atBar);
-        if (landedMs > now) {
-            return { clock, lastPlayback: last };
-        }
-        return {
-            clock,
-            lastPlayback: {
-                ...last,
-                atBar: barAtHostMs(clock, landedMs),
-                clock: { ...clock },
-            },
-        };
+        return { clock, ...this.timeline.joinState(clock, now) };
     }
 
     /**
@@ -156,7 +142,11 @@ export class HostPlaybackController {
         this.activeBufferPath = run.bufferPath;
         this.committedRegistries.clear();
         this.committedRegistries.set(run.bufferPath, run.registry);
-        this.lastPlayback = { ...run.command, seq: ++this.playbackSeq };
+        this.timeline.clear();
+        this.timeline.record(
+            { ...run.command, seq: ++this.playbackSeq },
+            Date.now(),
+        );
     }
 
     publishInitialClock(): void {
@@ -171,16 +161,18 @@ export class HostPlaybackController {
                 newNorm,
             );
         }
-        if (this.lastPlayback?.kind === 'run') {
-            this.lastPlayback = {
-                ...this.lastPlayback,
-                bufferPath: remapPath(
-                    this.lastPlayback.bufferPath,
-                    oldNorm,
-                    newNorm,
-                ),
-            };
-        }
+        this.timeline.revise((command) =>
+            command.kind === 'run'
+                ? {
+                      ...command,
+                      bufferPath: remapPath(
+                          command.bufferPath,
+                          oldNorm,
+                          newNorm,
+                      ),
+                  }
+                : command,
+        );
         remapMapKeys(this.committedRegistries, oldNorm, newNorm);
     }
 
@@ -191,12 +183,12 @@ export class HostPlaybackController {
         ) {
             this.activeBufferPath = null;
         }
-        if (
-            this.lastPlayback?.kind === 'run' &&
-            matchesOrUnder(this.lastPlayback.bufferPath, normalized)
-        ) {
-            this.lastPlayback = null;
-        }
+        this.timeline.revise((command) =>
+            command.kind === 'run' &&
+            matchesOrUnder(command.bufferPath, normalized)
+                ? null
+                : command,
+        );
         deleteMapKeysUnder(this.committedRegistries, normalized);
     }
 
@@ -245,23 +237,21 @@ export class HostPlaybackController {
         if (this.controlsSincePrepare?.path === normalizedPath) {
             this.controlsSincePrepare.edits.push({ intent, options });
         }
-        if (
-            this.lastPlayback?.kind === 'run' &&
-            this.lastPlayback.bufferPath === normalizedPath
-        ) {
-            const nextSource = patchRunSource(
-                this.lastPlayback.source,
+        this.timeline.revise((command) => {
+            if (
+                command.kind !== 'run' ||
+                command.bufferPath !== normalizedPath
+            ) {
+                return command;
+            }
+            const source = patchRunSource(
+                command.source,
                 committed,
                 intent,
                 options,
             );
-            if (nextSource !== null) {
-                this.lastPlayback = {
-                    ...this.lastPlayback,
-                    source: nextSource,
-                };
-            }
-        }
+            return source === null ? command : { ...command, source };
+        });
         return true;
     }
 
@@ -328,9 +318,7 @@ export class HostPlaybackController {
         normalizedPath: string,
         trigger: QueuedTrigger,
         senderId: string,
-        tempoMeta:
-            | { tempo: number; numerator: number; denominator: number }
-            | undefined,
+        tempoMeta: TempoMeta | undefined,
         targetSlotIds: readonly string[] | undefined,
         prepared: PreparedRun,
         runtimeErrors?: ReadonlyMap<string, string>,
@@ -373,6 +361,7 @@ export class HostPlaybackController {
             effectiveSource,
             tempoMeta,
             this.isSwitchingTo(settled, normalizedPath),
+            this.timeline.latestUnlandedAtBar(now),
         );
         this.clock = scheduled.clock;
 
@@ -392,7 +381,7 @@ export class HostPlaybackController {
             prepared,
             targetSlotIds,
         );
-        this.lastPlayback = command;
+        this.timeline.record(command, now);
         this.bridge.onClockConfig(toLocalClockConfig(this.clock, 0));
         this.broadcastPlayback(command);
         this.bridge.onPlaybackCommand(command);
@@ -448,7 +437,7 @@ export class HostPlaybackController {
             senderId,
             seq: ++this.playbackSeq,
         };
-        this.lastPlayback = command;
+        this.timeline.record(command, now);
         this.bridge.onClockConfig(toLocalClockConfig(this.clock, 0));
         this.broadcastPlayback(command);
         this.bridge.onPlaybackCommand(command);

@@ -63,6 +63,7 @@ const TRANSPORT: TransportSnapshot = {
     hasQueuedUpdate: false,
     isPlaying: true,
     lastAppliedUpdateId: 1,
+    lastLandedUpdateId: 1,
     lastCancelledUpdateId: 0,
     linkEnabled: false,
     linkPeers: 0,

@@ -1,0 +1,3 @@
+kind: Improved
+body: 'Track changes queued for the next beat or bar now land at their own time: running another track, or another performer''s change in a session, no longer replaces or delays them. A slider moved after a queued change lands keeps the values that change brought, mute and solo clicks made while it waits still hold once it lands, and a player who joins a session while changes wait hears each land at the same bar as everyone else.'
+time: 2026-12-19T09:26:18.138989-05:00

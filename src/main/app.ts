@@ -26,6 +26,8 @@ import type {
     MainLogEntry,
     SyphonToggleResult,
     UpdateAvailableInfo,
+    DslExecuteRequest,
+    DSLExecuteResult,
 } from '../shared/ipcTypes';
 import {
     IPC_CHANNELS,
@@ -52,8 +54,8 @@ import {
     normalizeSessionRelPath,
     toSessionRelativePath,
 } from '../shared/sessionPaths';
+import { UpdateLedger } from './updateLedger';
 import { VideoTapSlots } from './videoTapSlots';
-import { AppliedPatchState } from './appliedPatchState';
 import { createConfigStore, type AppConfig } from './appConfig';
 import { createFallbackWarningChannel } from './fallbackWarning';
 import {
@@ -107,7 +109,8 @@ import {
     togglePerformanceWindow,
     trackPerformanceWindow,
 } from './performanceWindow';
-import { CommittedSlots } from './committedSlots';
+import { applyLiveControl, registryFor } from './committedSlots';
+import { SessionCommits } from './sessionCommits';
 import { createSlotRuns } from './slotRuns';
 import { PatchRuns } from './dsl/patchRuns';
 import { isQueued } from './patchUpdateRetry';
@@ -723,7 +726,7 @@ function sendDeviceNotice(notice: AudioDeviceNotice, disconnected = false) {
 // The saved config is left alone: it holds the settings asked for, which the
 // next launch opens and a move falls back to where its device allows them.
 setInterval(() => {
-    const polled = pollAudioDevices(synth, appliedPatch, patchRuns);
+    const polled = pollAudioDevices(synth, ledger, patchRuns);
     if (!polled) {
         return;
     }
@@ -759,8 +762,8 @@ function startConfigWatcher() {
     });
 }
 
-// Patch reconciliation state (reset when a different file/buffer is evaluated)
-const appliedPatch = new AppliedPatchState();
+/** What became of each run submitted to the engine. */
+const ledger = new UpdateLedger(synth);
 
 const DEBUG_LOG =
     process.env.MODULAR_DEBUG_LOG === '1' ||
@@ -1014,9 +1017,6 @@ const MAX_BASELINE_RETRIES = 2;
 /** Keeps each signal read into video on one tap slot across patch updates. */
 const videoTapSlots = new VideoTapSlots();
 
-/** The slot snapshots of each patch update submitted to the engine. */
-const committedSlots = new CommittedSlots();
-
 function activeWorkspaceRoot(): string | null {
     if (sessionManager.isConnected()) {
         return sessionManager.getSessionWorkspaceRoot();
@@ -1114,6 +1114,8 @@ function buildExecutionOptions() {
     };
 }
 
+const sessionCommits = new SessionCommits();
+
 const {
     commitPreparedSlotSubprogram,
     discardPreparedSessionPatch,
@@ -1125,9 +1127,9 @@ const {
     withMixerGates,
 } = createSlotRuns({
     activeWorkspaceRoot,
-    appliedPatch,
+    sessionCommits,
     buildExecutionOptions,
-    committedSlots,
+    ledger,
     lspSupervisor,
     maxBaselineRetries: MAX_BASELINE_RETRIES,
     remapOptions: {
@@ -1139,7 +1141,13 @@ const {
     videoTapSlots,
 });
 
-registerIPCHandler('DSL_EXECUTE', async (request) => {
+registerIPCHandler('DSL_EXECUTE', (request) =>
+    sessionCommits.commit(request.sessionSeq, () => executeDsl(request)),
+);
+
+async function executeDsl(
+    request: DslExecuteRequest,
+): Promise<DSLExecuteResult> {
     const { source, sourceId, trigger, uri } = request;
     // Fast path for Phase 2 of a 2-phase session commit: the exact source was
     // already compiled, decoded, and prepared in Rust during Phase 1, so commit
@@ -1168,10 +1176,7 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
                 }
                 return prepareSlotRun(
                     request,
-                    committedSlots.registryFor(
-                        sourceId,
-                        synth.getTransportState().lastCancelledUpdateId,
-                    ),
+                    registryFor(ledger, sourceId),
                     stamp,
                     signal,
                 );
@@ -1189,7 +1194,7 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
             success: false,
         };
     }
-});
+}
 
 registerIPCHandler('VIDEO_GET_SHADER', () => getVideoShader());
 setVideoTapSource({
@@ -1197,10 +1202,10 @@ setVideoTapSource({
     sampleRate: () => synth.sampleRate(),
     isStopped: () => synth.isStopped(),
     updates: () => {
-        const { lastAppliedUpdateId, lastCancelledUpdateId } =
+        const { lastCancelledUpdateId, lastLandedUpdateId } =
             synth.getTransportState();
         return {
-            applied: lastAppliedUpdateId,
+            applied: lastLandedUpdateId,
             cancelled: lastCancelledUpdateId,
         };
     },
@@ -1223,7 +1228,7 @@ const cvSent = { updateId: -1, values: new Map<string, number>() };
 
 // Region averages and video playheads from the video renderer drive audio signals.
 registerIPCHandler('VIDEO_CV_VALUES', (values, updateId) => {
-    const applied = synth.getTransportState().lastAppliedUpdateId;
+    const applied = synth.getTransportState().lastLandedUpdateId;
     if (!isLiveVideoUpdate(updateId, applied)) return;
     if (applied !== cvSent.updateId) {
         cvSent.updateId = applied;
@@ -1279,6 +1284,10 @@ registerIPCHandler('SYNTH_GET_MODULE_PARAMS', (moduleIds) =>
     synth.getModuleParams(moduleIds),
 );
 
+registerIPCHandler('SYNTH_UPDATE_OUTCOMES', (updateIds) =>
+    synth.updateOutcomes(updateIds),
+);
+
 registerIPCHandler('SYNTH_START_RECORDING', (filePath) =>
     synth.startRecording(filePath),
 );
@@ -1318,8 +1327,7 @@ registerIPCHandler('SYNTH_STOP', () => {
     patchRuns.cancel();
     discardPreparedSessionPatch();
     synth.stop();
-    appliedPatch.clear();
-    committedSlots.clear();
+    ledger.clear();
 });
 
 registerIPCHandler('SYNTH_CANCEL_QUEUED_UPDATE', () => {
@@ -1345,19 +1353,12 @@ registerIPCHandler('SYNTH_SET_MIXER_MUTE_SOLO', (key, mute, solo) =>
 );
 
 registerIPCHandler('SYNTH_COMMIT_LIVE_CONTROL', (intent, liveAnchor) => {
-    const { lastAppliedUpdateId, lastCancelledUpdateId } =
-        synth.getTransportState();
-    committedSlots.applyLiveControl(
-        intent,
-        {
-            liveAnchor,
-            style: codeStyleFromPrettier(
-                resolvePrettierOptions(configStore.load().prettier),
-            ),
-        },
-        lastAppliedUpdateId,
-        lastCancelledUpdateId,
-    );
+    applyLiveControl(ledger, intent, {
+        liveAnchor,
+        style: codeStyleFromPrettier(
+            resolvePrettierOptions(configStore.load().prettier),
+        ),
+    });
 });
 
 registerIPCHandler('SYNTH_GET_TRANSPORT_STATE', () =>
@@ -1425,8 +1426,7 @@ registerIPCHandler(
         // A new sample rate or buffer size starts an empty engine; otherwise
         // the patch plays on with everything already sent to it.
         if (change.engineReset) {
-            appliedPatch.clear();
-            committedSlots.clear();
+            ledger.clear();
             cvSent.values.clear();
         }
         const state = synth.getCurrentAudioState();
@@ -2870,7 +2870,7 @@ const sessionManager = new SessionManager({
             resolvePrettierOptions(configStore.load().prettier),
         ),
     getHostWorkspaceRoot: () => currentWorkspaceRoot,
-    getPlayingPatch: createPlayingPatchReader(synth, committedSlots),
+    getPlayingPatch: createPlayingPatchReader(synth, ledger),
     getSchemas: () => schemas,
     listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
     onClockConfig: (config) => {
@@ -2902,9 +2902,13 @@ const sessionManager = new SessionManager({
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_PATH_RENAMED, event);
     },
     onPlaybackCommand: (command) => {
+        sessionCommits.forwarded(command);
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_PLAYBACK, command);
     },
     onStateChange: (snapshot) => {
+        if (snapshot.status === 'disconnected') {
+            sessionCommits.clear();
+        }
         if (snapshot.status === 'connecting') {
             try {
                 synth.enableLink(false);

@@ -8,10 +8,10 @@ impl AudioState {
         self.patch_edits.lock().edits.stamp()
     }
 
-    /// Rebuild, in the patch of update `update_id`, each module an edit
-    /// stamped after `stamp` changes, paired with its type. A module that
-    /// cannot take the edit keeps what the patch built. Empty once that patch
-    /// can no longer take an edit. Main thread.
+    /// Rebuild, in the patch or slot run of update `update_id`, each module
+    /// an edit stamped after `stamp` changes, paired with its type. A module
+    /// that cannot take the edit keeps what the update built. Empty once that
+    /// update can no longer take an edit. Main thread.
     pub(crate) fn replay_edits_since(
         &self,
         update_id: u64,
@@ -22,33 +22,31 @@ impl AudioState {
         if !self.prune_patches(&mut state) {
             return Vec::new();
         }
-        let Some(index) = state
-            .patches
-            .iter()
-            .position(|patch| patch.update_id == update_id && !patch.cancel_requested)
-        else {
+        let Some(target) = state.target_of(update_id) else {
             return Vec::new();
         };
+        // Stored edits are keyed by id in `patches[0]`, which a slot run
+        // shares and a queued patch maps through its renames.
+        let remaps = state
+            .patches
+            .iter()
+            .skip(1)
+            .find(|patch| patch.update_id == update_id)
+            .map_or(&[][..], |patch| patch.remaps.as_slice());
         let constructors = modular_core::dsp::get_constructors();
-        let patch = &state.patches[index];
         let mut types = Vec::new();
         let mut rebuilt = Vec::new();
         for (id, module_type, ops) in state.edits.newer_than(stamp) {
-            // Stored edits are keyed by id in `patches[0]`.
-            let id = if index == 0 {
-                Some(id)
-            } else {
-                crate::param_edits::successor(&patch.remaps, id)
-            };
+            let id = crate::param_edits::successor(remaps, id);
             let Some(((target_id, params), constructor)) = id
-                .and_then(|id| patch.edited(id, module_type, &ops))
+                .and_then(|id| target.edited(id, module_type, &ops))
                 .zip(constructors.get(module_type))
             else {
                 continue;
             };
             let Ok(module) = self.build_rebuilt(
                 constructor,
-                &patch.settlement,
+                target.settlement,
                 target_id,
                 module_type,
                 params.clone(),
@@ -56,13 +54,13 @@ impl AudioState {
             ) else {
                 continue;
             };
-            patch.settlement.settle_rebuilt(target_id, module.as_ref());
+            target.settlement.settle_rebuilt(target_id, module.as_ref());
             types.push(module_type.to_string());
             rebuilt.push(RebuiltModule {
                 id: target_id.clone(),
                 module,
                 update_id,
-                queued: index > 0,
+                queued: target.queued,
                 params,
             });
         }

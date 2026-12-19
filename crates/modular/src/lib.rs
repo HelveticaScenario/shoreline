@@ -633,6 +633,8 @@ pub struct PatchUpdateResult {
     pub errors: Vec<ApplyPatchError>,
     /// Unique ID for this update (as f64 since napi(object) doesn't support u64).
     pub update_id: f64,
+    /// How the update was committed, once it was.
+    pub commit: Option<audio::PatchCommit>,
 }
 
 /// Per-module audio-thread profile sample. `self_ns` excludes time spent
@@ -941,11 +943,18 @@ impl Synthesizer {
         self.midi_manager
             .prune_disconnects(self.state.transport_meter.read_applied_update_id());
 
-        let errors = self.state.handle_set_patch(submission, timing);
-
+        let committed = self
+            .state
+            .prepare_patch(submission)
+            .and_then(|prepared| self.state.commit_prepared_patch(prepared, timing));
+        let (errors, commit) = match committed {
+            Ok(commit) => (Vec::new(), Some(commit)),
+            Err(error) => (vec![error], None),
+        };
         PatchUpdateResult {
             errors,
             update_id: update_id as f64,
+            commit,
         }
     }
 
@@ -1070,33 +1079,6 @@ impl Synthesizer {
     #[napi]
     pub fn get_module_params(&self, module_ids: Vec<String>) -> HashMap<String, serde_json::Value> {
         self.state.module_params(&module_ids)
-    }
-
-    /// Try to apply an isolated per-slot update on the audio thread with its
-    /// own quantization trigger (`Immediate`, `NextBeat`, `NextBar`, or `atBar`).
-    /// Returns `true` if applied via the isolated audio-thread slot path, or
-    /// `false` when the slot's topology/boundary changed and the caller should
-    /// fall back to `update_patch`.
-    #[napi]
-    pub fn update_slot(
-        &self,
-        slot_id: String,
-        modules: Vec<modular_core::types::ModuleSpec>,
-        trigger: Option<QueuedTrigger>,
-        at_bar: Option<f64>,
-    ) -> Result<bool> {
-        let timing = self.normalize_commit_timing(trigger, None, at_bar);
-        let wav_data = self.wav_cache.lock().snapshot();
-        self.state
-            .try_apply_slot_update(
-                &slot_id,
-                &modules,
-                self.streams.sample_rate as f32,
-                &wav_data,
-                timing.trigger,
-                timing.at_bar,
-            )
-            .map_err(napi::Error::from_reason)
     }
 
     /// Set mixer strip `key`'s mute and solo (each left out keeps its value)

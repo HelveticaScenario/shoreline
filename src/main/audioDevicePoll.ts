@@ -1,7 +1,7 @@
 import type { DeviceReport, StreamsChange, Synthesizer } from '@modular/core';
 import type { AudioDeviceNotice } from '../shared/ipcTypes';
-import type { AppliedPatchState } from './appliedPatchState';
 import type { PatchRuns } from './dsl/patchRuns';
+import type { UpdateLedger } from './updateLedger';
 
 /** How often the audio devices are checked. */
 export const AUDIO_DEVICE_POLL_MS = 1000;
@@ -16,7 +16,7 @@ type PollingSynth = Pick<Synthesizer, 'pollDevices' | 'isStopped' | 'stop'>;
  */
 export function pollAudioDevices(
     synth: PollingSynth,
-    appliedPatch: AppliedPatchState,
+    ledger: Pick<UpdateLedger, 'clear'>,
     patchRuns: Pick<PatchRuns, 'cancel'>,
 ): {
     report: DeviceReport;
@@ -34,7 +34,7 @@ export function pollAudioDevices(
         synth.stop();
     }
     if (engineReset) {
-        appliedPatch.clear();
+        ledger.clear();
     }
     const stoppedPlayback = engineReset && wasPlaying;
     if (stoppedPlayback || report.outputLost) {

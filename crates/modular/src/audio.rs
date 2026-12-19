@@ -68,6 +68,12 @@ struct ModuleStateMetaCache {
     /// newest entry at or below it promotes into `live`, so a poll never pairs
     /// one patch's metadata with another patch's still-live state.
     pending: Vec<(u64, ModuleStateMetas)>,
+    /// The update id of the patch whose metadata `live` holds.
+    live_update_id: u64,
+    /// Metadata for the modules of slot runs still waiting to fire, by run
+    /// `update_id`. A slot's entries promote into `live` when it fires over
+    /// the patch `live` belongs to.
+    slot_pending: Vec<(u64, ModuleStateMetas)>,
 }
 
 impl ModuleStateMetaCache {
@@ -83,15 +89,21 @@ impl ModuleStateMetaCache {
             .iter()
             .take_while(|(id, _)| *id <= applied_update_id)
             .count();
-        let Some((_, metas)) = self.pending.drain(..applied).next_back() else {
+        let Some((update_id, metas)) = self.pending.drain(..applied).next_back() else {
             return;
         };
         // Keep any slot a still-pending update pre-added — its patch may swap
         // in next and the audio thread only ever writes into existing slots.
         states.retain(|id, _| {
-            metas.contains_key(id) || self.pending.iter().any(|(_, m)| m.contains_key(id))
+            metas.contains_key(id)
+                || self
+                    .pending
+                    .iter()
+                    .chain(&self.slot_pending)
+                    .any(|(_, m)| m.contains_key(id))
         });
         self.live = metas;
+        self.live_update_id = update_id;
     }
 }
 
@@ -1446,6 +1458,8 @@ pub(crate) struct AudioState {
     error_rx: Mutex<ErrorConsumer>,
     /// Garbage queue consumer - drains deferred deallocations from audio thread
     garbage_rx: Mutex<GarbageConsumer>,
+    /// What became of each slot update, reported by the audio thread.
+    slot_outcomes: SlotOutcomeRing,
     /// Stopped flag - shared with audio thread for quick reads
     stopped: Arc<AtomicBool>,
     /// Live scope buffers and multi-lane groups - shared with audio thread
@@ -1540,6 +1554,7 @@ impl AudioState {
             commands: Mutex::new(CommandSender::new(command_tx)),
             error_rx: Mutex::new(error_rx),
             garbage_rx: Mutex::new(garbage_rx),
+            slot_outcomes: SlotOutcomeRing::default(),
             stopped: Arc::new(AtomicBool::new(true)),
             scopes: Arc::new(Mutex::new(ScopeState::default())),
             scope_mirrors: Mutex::new(ScopeMirrors::default()),
@@ -1563,10 +1578,12 @@ impl AudioState {
         }
     }
 
-    /// Prune `state` against the updates the audio thread has applied or
-    /// cancelled (see [`PatchEditState::prune`]). Returns false when no patch
-    /// has taken over yet.
+    /// Settle the slot updates the audio thread has reported on, then prune
+    /// `state` against the updates it has applied or cancelled (see
+    /// [`PatchEditState::prune`]). Returns false when no patch has taken over
+    /// yet.
     fn prune_patches(&self, state: &mut PatchEditState) -> bool {
+        self.drain_slot_outcomes(state);
         state.prune(
             self.transport_meter.read_applied_update_id(),
             self.transport_meter.read_cancelled_update_id(),
@@ -1632,30 +1649,31 @@ impl AudioState {
         sample_rate: f32,
         rebuilt: &mut Vec<RebuiltModule>,
     ) -> std::result::Result<(), String> {
-        for (patch, target_id, queued) in state.targets(id) {
-            let Some((target_id, params)) = patch.edited(target_id, module_type, ops) else {
+        for (target, target_id) in state.targets(id) {
+            let Some((target_id, params)) = target.edited(target_id, module_type, ops) else {
                 continue;
             };
-            // A queued patch that cannot build the edited module keeps the
-            // module it has; only a failure in the playing patch is an error.
+            // A queued patch or slot run that cannot build the edited module
+            // keeps the module it has; only a failure in the playing patch is
+            // an error.
             let module = match self.build_rebuilt(
                 constructor,
-                &patch.settlement,
+                target.settlement,
                 target_id,
                 module_type,
                 params.clone(),
                 sample_rate,
             ) {
                 Ok(module) => module,
-                Err(_) if queued => continue,
+                Err(_) if target.queued => continue,
                 Err(e) => return Err(e),
             };
-            patch.settlement.settle_rebuilt(target_id, module.as_ref());
+            target.settlement.settle_rebuilt(target_id, module.as_ref());
             rebuilt.push(RebuiltModule {
                 id: target_id.clone(),
                 module,
-                update_id: patch.update_id,
-                queued,
+                update_id: target.update_id,
+                queued: target.queued,
                 params,
             });
         }
@@ -1813,7 +1831,9 @@ impl AudioState {
     pub(crate) fn request_stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
         let _ = self.send_command(GraphCommand::Stop);
-        self.patch_edits.lock().patches.clear();
+        let mut state = self.patch_edits.lock();
+        state.patches.clear();
+        self.discard_slot_runs(&mut state);
     }
 
     /// Request transport start. Does NOT flip the atomic — the audio thread's
@@ -1866,6 +1886,7 @@ impl AudioState {
             midi_manager: self.midi_manager.clone(),
             transport_meter: self.transport_meter.clone(),
             module_profile_collection: self.module_profile_collection.clone(),
+            slot_outcomes: self.slot_outcomes.take_producer(),
         }
     }
 
@@ -2171,6 +2192,8 @@ impl AudioState {
     }
 
     pub(crate) fn get_module_states(&self) -> Arc<HashMap<String, serde_json::Value>> {
+        // Slot runs that fired promote their metadata as their outcomes drain.
+        self.drain_slot_outcomes(&mut self.patch_edits.lock());
         // Snapshot under the lock, then build JSON after releasing it, so the audio
         // thread's `try_lock` never fails across JSON construction.
         let mut states_guard = match self.module_states.try_lock() {
@@ -2251,6 +2274,7 @@ impl AudioState {
             drawing_data,
             transport_meta,
         } = submission;
+        let wanted_midi = crate::Synthesizer::wanted_midi_devices(&desired_graph);
         let PatchGraph {
             mut modules,
             module_id_remaps,
@@ -2557,6 +2581,14 @@ impl AudioState {
             module.prepare_resources(&wav_data);
         }
 
+        let wiring = Wiring::new(
+            &cables,
+            scopes,
+            vu_meters,
+            wanted_midi,
+            &wav_data,
+            &drawing_data,
+        );
         // Populate wav_data from the cache snapshot
         update.new_patch.wav_data = wav_data;
         update.new_patch.drawing_data = drawing_data;
@@ -2574,9 +2606,11 @@ impl AudioState {
             structure: next_structure,
             state_metas,
             state_live,
+            wiring,
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn handle_set_patch(
         &self,
         submission: PatchSubmission,
@@ -2607,6 +2641,8 @@ pub(crate) struct AudioSharedState {
     /// Per-module profiler snapshot — audio thread flushes here via try_lock
     /// at the end of every callback.
     pub module_profile_collection: ModuleProfileCollection,
+    /// Where the audio thread reports what became of each slot update.
+    pub slot_outcomes: SlotOutcomeProducer,
 }
 
 fn chrono_simple_timestamp() -> String {
@@ -2807,6 +2843,11 @@ struct AudioProcessor {
     /// Independent per-slot queued updates with per-slot quantization triggers.
     /// Fixed inline array so enqueuing, superseding, and applying never allocate.
     queued_slot_updates: [Option<(Box<SlotUpdate>, QueuedTrigger)>; MAX_QUEUED_SLOT_UPDATES],
+    /// Reports what became of each slot update to the main thread.
+    slot_outcomes: SlotOutcomeProducer,
+    /// The runs whose slot updates fired over the playing patch, so an edit
+    /// settled for one of them still reaches the module it put in place.
+    fired_slot_runs: FiredSlotRuns,
     /// Transport state meter - written each frame, read by main thread
     transport_meter: Arc<TransportMeter>,
     /// Sample rate of the audio stream
@@ -2878,6 +2919,8 @@ impl AudioProcessor {
             midi_manager: shared.midi_manager,
             queued_update: None,
             queued_slot_updates: std::array::from_fn(|_| None),
+            slot_outcomes: shared.slot_outcomes,
+            fired_slot_runs: FiredSlotRuns::default(),
             transport_meter: shared.transport_meter,
             sample_rate,
             block_size,
@@ -2972,22 +3015,26 @@ impl AudioProcessor {
                     // still-playing patch's phase at the new tempo before its swap.
 
                     // Discard any previous queued update. Under an active
-                    // session clock with an explicit `at_bar`, keep the new
-                    // target bar (cancelling the old update's closing gates);
-                    // otherwise apply the superseding update immediately.
+                    // session clock with an explicit `at_bar`, or behind a
+                    // queued slot update the main thread raised its trigger
+                    // to, keep the new trigger (cancelling the old update's
+                    // closing gates); otherwise apply the superseding update
+                    // immediately.
                     if let Some((old_update, _)) = self.queued_update.take() {
-                        let next_trigger =
-                            if update.at_bar.is_some() && self.external_clock.is_session_active() {
-                                message_closing_gates(
-                                    &self.patch,
-                                    &old_update,
-                                    |_| true,
-                                    &Message::CloseGate(None),
-                                );
-                                trigger
-                            } else {
-                                QueuedTrigger::Immediate
-                            };
+                        let next_trigger = if (update.at_bar.is_some()
+                            && self.external_clock.is_session_active())
+                            || self.has_queued_slot_updates()
+                        {
+                            message_closing_gates(
+                                &self.patch,
+                                &old_update,
+                                |_| true,
+                                &Message::CloseGate(None),
+                            );
+                            trigger
+                        } else {
+                            QueuedTrigger::Immediate
+                        };
                         self.try_push_garbage_item(GarbageItem::PatchUpdate(old_update));
                         self.queued_update = Some((update, next_trigger));
                     } else {
@@ -3048,10 +3095,20 @@ impl AudioProcessor {
                         self.try_push_garbage_item(GarbageItem::Module((module_id, replaced)));
                         continue;
                     }
+                    // Settled for a queued slot update: it takes its
+                    // predecessor's place there.
+                    let mut module = new_module;
+                    if self.edit_queued_slot_module(update_id, &module_id, &mut module) {
+                        self.try_push_garbage_item(GarbageItem::Module((module_id, module)));
+                        continue;
+                    }
                     // Settled for a patch no longer playing, its channels and
-                    // lane layout may not fit the one that is.
-                    if update_id != self.transport_meter.read_applied_update_id() {
-                        self.try_push_garbage_item(GarbageItem::Module((module_id, new_module)));
+                    // lane layout may not fit the one that is. A slot run that
+                    // fired over the playing patch shares its settlement.
+                    if update_id != self.transport_meter.read_applied_update_id()
+                        && !self.slot_run_fired(update_id)
+                    {
+                        self.try_push_garbage_item(GarbageItem::Module((module_id, module)));
                         continue;
                     }
                     // Message listeners are untouched: they are keyed by id,
@@ -3062,7 +3119,6 @@ impl AudioProcessor {
                     // nothing is inserted, since that would register a module
                     // absent from the processing order; either way `module`
                     // ends up holding the box to ship back for deallocation.
-                    let mut module = new_module;
                     let swapped = self.swap_module_in_place(&module_id, &mut module, false, 0);
                     self.try_push_garbage_item(GarbageItem::Module((module_id, module)));
                     if swapped {
@@ -3112,6 +3168,7 @@ impl AudioProcessor {
                     // Discard any pending queued update and any scope
                     // membership still waiting for the cleared patch.
                     self.discard_queued_slot_updates();
+                    self.forget_fired_slot_runs();
                     if let Some((old_update, _)) = self.queued_update.take() {
                         self.try_push_garbage_item(GarbageItem::PatchUpdate(old_update));
                     }
@@ -3173,6 +3230,7 @@ impl AudioProcessor {
         // Any pending per-slot updates were settled for the outgoing patch;
         // ship them to garbage before swapping in the new patch.
         self.discard_queued_slot_updates();
+        self.forget_fired_slot_runs();
         // The new patch arrives fully constructed but unconnected. Bring it to liveness
         // without ever touching the live patch's map, then swap.
 
@@ -3915,39 +3973,9 @@ where
                             let scan_end =
                                 block_size.min(audio_processor.block_pos + (num_frames - written));
 
-                            // Resolve trigger sample for queued patch swap. The
-                            // quantized scans fill ROOT_CLOCK as they go and
-                            // stop at the trigger slot; an armed Immediate
-                            // update leaves the clock untouched (the post-swap
-                            // refill fills it under the new patch).
-                            let trigger_sample: Option<usize> = audio_processor
-                                .queued_update
-                                .as_ref()
-                                .and_then(|(update, trigger)| {
-                                    audio_processor.scan_for_swap(
-                                        trigger,
-                                        update.at_bar,
-                                        audio_processor.block_pos,
-                                        scan_end,
-                                        written,
-                                        true,
-                                    )
-                                });
-
-                            let patch_end =
-                                trigger_sample.map(|n| n.min(scan_end)).unwrap_or(scan_end);
-                            let slot_trigger_sample = if audio_processor.queued_update.is_none() {
-                                audio_processor.earliest_slot_trigger_sample(
-                                    audio_processor.block_pos,
-                                    patch_end,
-                                    written,
-                                )
-                            } else {
-                                None
-                            };
-                            let end = slot_trigger_sample
-                                .map(|n| n.min(patch_end))
-                                .unwrap_or(patch_end);
+                            let due = audio_processor.find_swaps(scan_end, written);
+                            let trigger_sample = due.patch;
+                            let end = due.end;
 
                             audio_processor.announce_closing_gates(
                                 audio_processor.block_pos,
@@ -4110,43 +4138,13 @@ where
                                 audio_processor.block_pos = end;
                             }
 
-                            // Apply queued swap if we stopped at the trigger sample.
-                            if trigger_sample == Some(audio_processor.block_pos)
-                                && audio_processor.block_pos < block_size
-                            {
-                                let (update, _) = audio_processor.queued_update.take().unwrap();
-                                let applied_id = update.update_id;
-                                let swap_pos = audio_processor.block_pos;
-                                audio_processor.apply_patch_update(update, swap_pos);
+                            let eager_end =
+                                block_size.min(audio_processor.block_pos + (num_frames - written));
+                            if audio_processor.apply_due_swaps(&due, written, eager_end) {
                                 // The swap may step the output (a muted patch
                                 // replacing a loud one, a track removed);
                                 // release the step at the emit stage.
                                 final_state_processor.arm_declick();
-                                audio_processor
-                                    .transport_meter
-                                    .write_applied_update_id(applied_id);
-                                // ROOT_CLOCK's transport state carries across the swap via
-                                // `transfer_state_from`. Fill this callback's remaining range
-                                // from `swap_pos` forward under the NEW patch's params. On a
-                                // quantized swap the trigger slot was already computed while
-                                // scanning, so recomputing it here runs the clock one sample
-                                // ahead — a bounded, sub-0.03 ms offset; an Immediate swap's
-                                // clock arrives untouched and fills exactly once.
-                                if let Some(root_clock) =
-                                    audio_processor.patch.sampleables.get(&*ROOT_CLOCK_ID)
-                                {
-                                    root_clock.set_initial_index(swap_pos);
-                                }
-                                let eager_end = block_size
-                                    .min(audio_processor.block_pos + (num_frames - written));
-                                audio_processor.eager_fill_clock(swap_pos, eager_end, written);
-                            } else if slot_trigger_sample == Some(audio_processor.block_pos)
-                                && audio_processor.block_pos < block_size
-                            {
-                                let swap_pos = audio_processor.block_pos;
-                                if audio_processor.apply_ready_slot_updates(swap_pos, written) {
-                                    final_state_processor.arm_declick();
-                                }
                             }
                         }
                     }
@@ -4484,6 +4482,8 @@ pub(crate) struct TransportMeter {
     has_queued_update: AtomicBool,
     /// The update_id of the most recently applied patch update
     last_applied_update_id: AtomicU64,
+    /// The newest update_id of the patch updates and slot runs that landed
+    last_landed_update_id: AtomicU64,
     /// The update_id of the most recently cancelled queued patch update
     last_cancelled_update_id: AtomicU64,
     /// Whether Ableton Link is currently enabled
@@ -4515,6 +4515,7 @@ impl Default for TransportMeter {
             is_playing: AtomicBool::new(false),
             has_queued_update: AtomicBool::new(false),
             last_applied_update_id: AtomicU64::new(0),
+            last_landed_update_id: AtomicU64::new(0),
             last_cancelled_update_id: AtomicU64::new(0),
             link_enabled: AtomicBool::new(false),
             link_peers: AtomicU32::new(0),
@@ -4560,10 +4561,21 @@ impl TransportMeter {
     }
 
     /// Record that the audio thread applied a patch update with this ID.
+    /// Released after every slot outcome it reported before, so a reader that
+    /// sees the id also finds those outcomes in the ring.
     #[inline]
     pub(crate) fn write_applied_update_id(&self, update_id: u64) {
         self.last_applied_update_id
-            .store(update_id, Ordering::Relaxed);
+            .store(update_id, Ordering::Release);
+    }
+
+    /// Record that a patch update or a slot run's slot update with this ID
+    /// landed on the audio thread. Slot runs land in trigger order, not id
+    /// order, so an older run landing after a newer one leaves the id alone.
+    #[inline]
+    pub(crate) fn write_landed_update_id(&self, update_id: u64) {
+        self.last_landed_update_id
+            .fetch_max(update_id, Ordering::Relaxed);
     }
 
     /// Record that the audio thread discarded a queued patch update with this ID.
@@ -4577,7 +4589,7 @@ impl TransportMeter {
     /// thread to prune deferred MIDI disconnects once their update has applied).
     #[inline]
     pub(crate) fn read_applied_update_id(&self) -> u64 {
-        self.last_applied_update_id.load(Ordering::Relaxed)
+        self.last_applied_update_id.load(Ordering::Acquire)
     }
 
     /// Read the ID of the most recently cancelled queued patch update.
@@ -4641,6 +4653,7 @@ impl TransportMeter {
             is_playing: self.is_playing.load(Ordering::Relaxed),
             has_queued_update: self.has_queued_update.load(Ordering::Relaxed),
             last_applied_update_id: self.last_applied_update_id.load(Ordering::Relaxed) as f64,
+            last_landed_update_id: self.last_landed_update_id.load(Ordering::Relaxed) as f64,
             last_cancelled_update_id: self.last_cancelled_update_id.load(Ordering::Relaxed) as f64,
             link_enabled: self.link_enabled.load(Ordering::Relaxed),
             link_peers: self.link_peers.load(Ordering::Relaxed),
@@ -4674,6 +4687,10 @@ pub struct TransportSnapshot {
     pub has_queued_update: bool,
     /// The update_id of the most recently applied patch update (as f64 for N-API compatibility)
     pub last_applied_update_id: f64,
+    /// The newest update_id of the patch updates and slot runs that landed,
+    /// whichever kind (as f64 for N-API compatibility). Never goes back while
+    /// the engine runs.
+    pub last_landed_update_id: f64,
     /// The update_id of the most recently cancelled queued patch update (as f64
     /// for N-API compatibility). An update with this id never applies.
     pub last_cancelled_update_id: f64,
@@ -4705,12 +4722,32 @@ mod mixer_mute_solo;
 mod prepared_patch;
 pub(crate) use prepared_patch::{CommitTiming, PreparedPatch};
 
+#[path = "render_swaps.rs"]
+mod render_swaps;
+
 #[path = "slot_update_queue.rs"]
 mod slot_update_queue;
-use slot_update_queue::MAX_QUEUED_SLOT_UPDATES;
+use slot_update_queue::{FiredSlotRuns, MAX_QUEUED_SLOT_UPDATES};
 
-#[path = "slot_updates.rs"]
-mod slot_updates;
+#[path = "slot_routing.rs"]
+mod slot_routing;
+pub(crate) use slot_routing::{PatchCommit, Wiring};
+
+#[path = "slot_outcomes.rs"]
+mod slot_outcomes;
+use slot_outcomes::{SlotOutcomeProducer, SlotOutcomeRing};
+
+#[path = "update_ledger.rs"]
+mod update_ledger;
+
+#[cfg(test)]
+#[path = "slot_test_rig.rs"]
+mod slot_test_rig;
+
+#[cfg(test)]
+#[path = "slot_queue_tests.rs"]
+mod slot_queue_tests;
+pub(crate) use update_ledger::{PendingSlotRun, UpdateLedger};
 
 #[cfg(test)]
 #[path = "scope_swap_tests.rs"]
@@ -5012,6 +5049,7 @@ mod tests {
             midi_manager: Arc::new(MidiInputManager::new()),
             transport_meter: Arc::new(TransportMeter::default()),
             module_profile_collection: modular_core::profiling::new_collection(),
+            slot_outcomes: SlotOutcomeRing::default().take_producer(),
         };
 
         let processor = AudioProcessor::new(

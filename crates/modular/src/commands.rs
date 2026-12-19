@@ -17,6 +17,7 @@ use crate::session_clock::SessionClockConfig;
 
 /// When a queued patch update should be applied.
 #[napi(string_enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QueuedTrigger {
     /// Apply immediately (no waiting).
     Immediate,
@@ -148,19 +149,22 @@ impl PreviousIds for TransferSourceIds<'_> {
 }
 
 /// Pre-built replacement modules for the modules one slot (a top-level patch
-/// statement) owns, whose topology and connections to the rest of the patch
-/// match the playing patch.
+/// statement) owns, from a run whose patch settles exactly as the playing one
+/// (see `slot_routing`).
 ///
 /// Applied on the audio thread with zero allocation by swapping each module in
 /// place, transferring state, reconnecting, and stowing every displaced module
 /// back into `modules` (the husk) for main-thread drop via `GarbageItem::SlotUpdate`.
 pub(crate) struct SlotUpdate {
-    pub(crate) slot_id: String,
+    /// The run this slot update belongs to.
+    pub(crate) update_id: u64,
+    /// The slot's index in the playing patch's slots.
+    pub(crate) slot_index: u32,
     /// The playing patch `update_id` this slot update was settled against.
     pub(crate) base_update_id: u64,
-    /// `(module_id, new_module, skip_state_transfer)` tuples owned by `slot_id`.
-    /// After apply, this carries the displaced old modules back to the main
-    /// thread for drop.
+    /// `(module_id, new_module, skip_state_transfer)` for every module the
+    /// slot owns. After apply, this carries the displaced old modules back to
+    /// the main thread for drop.
     pub(crate) modules: Vec<(String, Box<dyn Sampleable>, bool)>,
     /// Optional session-clock target bar when synced in multiplayer.
     pub(crate) at_bar: Option<f64>,
@@ -169,7 +173,8 @@ pub(crate) struct SlotUpdate {
 impl std::fmt::Debug for SlotUpdate {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SlotUpdate")
-            .field("slot_id", &self.slot_id)
+            .field("update_id", &self.update_id)
+            .field("slot_index", &self.slot_index)
             .field("base_update_id", &self.base_update_id)
             .finish_non_exhaustive()
     }
@@ -185,9 +190,9 @@ pub(crate) enum GraphCommand {
         trigger: QueuedTrigger,
     },
 
-    /// Queued per-slot isolated update with independent quantization trigger.
-    /// Multiple distinct slots may be queued concurrently on different musical
-    /// boundaries (`Immediate`, `NextBeat`, `NextBar`, or `at_bar`).
+    /// Queued per-slot update with its own quantization trigger. Distinct
+    /// slots may wait on different musical boundaries (`Immediate`,
+    /// `NextBeat`, `NextBar`, or `at_bar`) at once.
     QueuedSlotUpdate {
         update: Box<SlotUpdate>,
         trigger: QueuedTrigger,
@@ -203,8 +208,9 @@ pub(crate) enum GraphCommand {
     SingleModuleUpdate {
         module_id: String,
         module: Box<dyn Sampleable>,
-        /// The patch update the module was settled for: it replaces its
-        /// predecessor in that patch, queued or playing, and in no other.
+        /// The update the module was settled for: it replaces its
+        /// predecessor in that update, a queued patch or slot update or the
+        /// playing patch, and in no other.
         update_id: u64,
     },
 
@@ -270,8 +276,8 @@ impl std::fmt::Display for AudioError {
             AudioError::SlotUpdateDropped { update } => {
                 write!(
                     f,
-                    "Dropped the update to slot '{}': too many slot updates were waiting",
-                    update.slot_id
+                    "Dropped update {}'s change to slot {}: too many slot updates were waiting",
+                    update.update_id, update.slot_index
                 )
             }
         }

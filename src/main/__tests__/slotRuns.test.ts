@@ -1,13 +1,16 @@
-import type { PatchGraph, QueuedTrigger } from '@modular/core';
+import type { PatchCommit, PatchGraph, QueuedTrigger } from '@modular/core';
 import { describe, expect, it, vi } from 'vitest';
 import { transpile } from '../../lsp/__tests__/tscCompiler';
 import type { DslExecuteRequest } from '../../shared/ipcTypes';
-import { AppliedPatchState } from '../appliedPatchState';
+import type { SessionPlaybackCommand } from '../../shared/sessionTypes';
+import { registryFor } from '../committedSlots';
 import { SlotRegistry } from '../dsl/slotRegistry';
-import { CommittedSlots } from '../committedSlots';
+import { SessionCommits } from '../sessionCommits';
 import { createSlotRuns } from '../slotRuns';
 import type { SlotRunHost } from '../slotRunHost';
+import { UpdateLedger } from '../updateLedger';
 import { VideoTapSlots } from '../videoTapSlots';
+import { wholeOutcomes } from './updateLedgerFixture';
 
 /** An engine with one staged-patch slot, applying every update at once. */
 class FakeEngine {
@@ -23,6 +26,7 @@ class FakeEngine {
     getTransportState() {
         return {
             lastAppliedUpdateId: this.applied,
+            lastLandedUpdateId: this.applied,
             lastCancelledUpdateId: this.cancelled,
             linkEnabled: false,
         };
@@ -32,14 +36,28 @@ class FakeEngine {
         this.staged = this.supersedePrepares ? this.nextId++ : updateId;
         return { errors: [], updateId };
     }
-    commitPreparedPatch(updateId: number, trigger?: QueuedTrigger) {
+    commitPreparedPatch(
+        updateId: number,
+        trigger?: QueuedTrigger,
+    ): PatchCommit | null {
         if (this.staged !== updateId) {
-            return false;
+            return null;
         }
         this.staged = null;
         this.committed.push(updateId);
         this.apply(updateId, trigger);
-        return true;
+        return this.commitOf(trigger);
+    }
+    private commitOf(trigger?: QueuedTrigger): PatchCommit {
+        return {
+            queued: trigger === 'NextBar',
+            route: 'whole',
+            slots: [],
+            trigger: trigger ?? 'Immediate',
+        };
+    }
+    updateOutcomes(ids: number[]) {
+        return wholeOutcomes(this).updateOutcomes(ids);
     }
     discardPreparedPatch(updateId?: number) {
         if (updateId === undefined || updateId === this.staged) {
@@ -50,7 +68,7 @@ class FakeEngine {
         const updateId = this.nextId++;
         this.sent.push(updateId);
         this.apply(updateId, trigger);
-        return { errors: [], updateId };
+        return { commit: this.commitOf(trigger), errors: [], updateId };
     }
     /** A queued update waits for `applyQueued` or `cancelQueued`. */
     queued: number | null = null;
@@ -74,7 +92,7 @@ class FakeEngine {
 
 function harness() {
     const engine = new FakeEngine();
-    const committedSlots = new CommittedSlots();
+    const ledger = new UpdateLedger(engine);
     const compiledUris: (string | undefined)[] = [];
     const lspSupervisor = {
         async compileForRuntime({
@@ -96,14 +114,15 @@ function harness() {
         },
         updateRunRecords: vi.fn(),
     };
+    const sessionCommits = new SessionCommits();
     const host = {
         activeWorkspaceRoot: () => '/ws',
-        appliedPatch: new AppliedPatchState(),
         buildExecutionOptions: () => ({ sampleRate: 48_000 }),
-        committedSlots,
+        ledger,
         lspSupervisor,
         maxBaselineRetries: 2,
         remapOptions: {},
+        sessionCommits,
         synth: engine,
         videoTapSlots: new VideoTapSlots(),
     } as unknown as SlotRunHost;
@@ -122,13 +141,13 @@ function harness() {
         }
         const prepared = await runs.prepareSlotRun(
             request,
-            committedSlots.registryFor('song', engine.cancelled),
+            registryFor(ledger, 'song'),
             0,
             new AbortController().signal,
         );
         return runs.commitPreparedSlotSubprogram(request, 0, prepared);
     }
-    return { compiledUris, engine, run, runs };
+    return { compiledUris, engine, run, runs, sessionCommits };
 }
 
 const sawFreq = (patch: unknown, id: string) =>
@@ -180,6 +199,36 @@ describe('slot runs against the engine', () => {
 
         expect(result.success).toBe(true);
         expect(engine.committed).toEqual([staged]);
+    });
+
+    it('stages the next session patch only once the run before it commits', async () => {
+        const { engine, run, runs, sessionCommits } = harness();
+        const first = 'bass: $saw("c2")';
+        await runs.prepareSessionPatch(
+            'song.sl',
+            first,
+            new AbortController().signal,
+        );
+        const firstStaged = engine.staged;
+        sessionCommits.forwarded({
+            kind: 'run',
+            seq: 1,
+            source: first,
+        } as SessionPlaybackCommand);
+
+        const next = runs.prepareSessionPatch(
+            'song.sl',
+            'bass: $saw("c3")',
+            new AbortController().signal,
+        );
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(engine.staged).toBe(firstStaged);
+
+        await sessionCommits.commit(1, () => run([first]));
+        await next;
+        expect(engine.committed).toEqual([firstStaged]);
+        expect(engine.staged).not.toBeNull();
+        expect(engine.staged).not.toBe(firstStaged);
     });
 
     it('leaves a staged session patch of other text and runs the slow way', async () => {

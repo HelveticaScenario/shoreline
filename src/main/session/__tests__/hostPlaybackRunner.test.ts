@@ -75,7 +75,8 @@ function makeRunner({
         },
     } as unknown as HostPlaybackRunnerDeps;
     const runner = new HostPlaybackRunner(deps);
-    const run = () => runner.run('song.sl', 'NextBar', undefined, 'host');
+    const run = (senderId = 'host') =>
+        runner.run('song.sl', 'NextBar', undefined, senderId);
     return {
         assetBarrier,
         dispose: () => {
@@ -106,6 +107,51 @@ describe('a session run', () => {
         await vi.waitFor(() => expect(validations).toBe(1));
         const second = run();
         firstValidation.release();
+        await expect(first).resolves.toEqual(CANCELLED);
+        await expect(second).resolves.toBe(COMMAND);
+        expect(finalizeRun).toHaveBeenCalledOnce();
+    });
+
+    test('from another peer waits for the run in flight, and both commit in order', async () => {
+        const firstValidation = gate<void>();
+        let validations = 0;
+        const { finalizeRun, run } = makeRunner({
+            validate: () =>
+                ++validations === 1
+                    ? firstValidation.promise
+                    : Promise.resolve(),
+        });
+        const first = run('ana');
+        await vi.waitFor(() => expect(validations).toBe(1));
+        const second = run('bo');
+        await Promise.resolve();
+        expect(validations).toBe(1);
+        firstValidation.release();
+        await expect(first).resolves.toBe(COMMAND);
+        await expect(second).resolves.toBe(COMMAND);
+        expect(
+            (finalizeRun.mock.calls as unknown[][]).map((call) => call[2]),
+        ).toEqual(['ana', 'bo']);
+    });
+
+    test('superseded while guests prepare unblocks its barrier for the newer run', async () => {
+        const barrier = gate<AssetBarrierResult>();
+        let barriers = 0;
+        const { assetBarrier, finalizeRun, run } = makeRunner({
+            barrier: () =>
+                ++barriers === 1
+                    ? barrier.promise
+                    : Promise.resolve({ ready: true }),
+            withGuest: true,
+        });
+        assetBarrier.isActive = () => barriers === 1;
+        assetBarrier.cancel.mockImplementation(() => {
+            barrier.release({ ready: false });
+            return true;
+        });
+        const first = run();
+        await vi.waitFor(() => expect(barriers).toBe(1));
+        const second = run();
         await expect(first).resolves.toEqual(CANCELLED);
         await expect(second).resolves.toBe(COMMAND);
         expect(finalizeRun).toHaveBeenCalledOnce();
@@ -217,6 +263,28 @@ describe('a session run', () => {
         await expect(run()).resolves.toBe(COMMAND);
         expect(Date.now()).toBeGreaterThanOrEqual(landsAt);
         expect(finalizeRun).toHaveBeenCalledOnce();
+    });
+
+    test('superseded while it waits for a reset switch lets the newer run start at once', async () => {
+        vi.useFakeTimers();
+        try {
+            const landsAt = Date.now() + 60_000;
+            let waits = 0;
+            const resetSwitchLandingMs = vi.fn(() => {
+                waits += 1;
+                return waits === 1 ? landsAt : null;
+            });
+            const { finalizeRun, run } = makeRunner({ resetSwitchLandingMs });
+            const first = run('ana');
+            await vi.waitFor(() => expect(waits).toBe(1));
+            const second = run('ana');
+            await expect(first).resolves.toEqual(CANCELLED);
+            await expect(second).resolves.toBe(COMMAND);
+            expect(finalizeRun).toHaveBeenCalledOnce();
+            expect(Date.now()).toBeLessThan(landsAt);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     test('outlived by its session settles as cancelled', async () => {

@@ -13,6 +13,7 @@ import type {
     SessionSnapshot,
     SlotClaimResult,
 } from '../../shared/sessionTypes';
+import type { TempoMeta } from '../../shared/sessionAst';
 import { GuestSession } from './guestSession';
 import { HostSession } from './hostSession';
 import { normalizeRelativePath } from './hostWorkspaceFs';
@@ -415,7 +416,7 @@ export class SessionManager {
     requestPlaybackRun(
         bufferPath: string,
         trigger: QueuedTrigger,
-        tempoMeta?: { tempo: number; numerator: number; denominator: number },
+        tempoMeta?: TempoMeta,
     ): Promise<SessionPlaybackRunResult> {
         return Promise.resolve().then(() =>
             this.requireActive().requestPlaybackRun(

@@ -305,3 +305,12 @@ export function assembleCommittedSource(
 ): string {
     return orderedCommitted.map((slot) => slot.sourceText).join(SLOT_SEPARATOR);
 }
+
+/** Joins `snapshots` in source order into a canonical runnable patch string. */
+export function assembleSnapshots(
+    snapshots: ReadonlyMap<string, CommittedSlot>,
+): string {
+    return assembleCommittedSource(
+        [...snapshots.values()].sort((a, b) => a.order - b.order),
+    );
+}

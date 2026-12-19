@@ -1,26 +1,64 @@
 //! The audio thread's queue of per-slot updates, each waiting on its own
-//! quantization trigger and swapped in place when it fires.
+//! quantization trigger and swapped in place when it fires. Every slot update
+//! that reaches the queue leaves it with exactly one [`SlotOutcome`].
 
 use crate::commands::{AudioError, GarbageItem, QueuedTrigger, SlotUpdate};
-use modular_core::types::SameIds;
+use modular_core::types::{SameIds, Sampleable};
 
 use super::AudioProcessor;
+use super::slot_outcomes::{SlotOutcome, SlotOutcomeKind};
 
 /// Maximum number of concurrently queued independent per-slot updates on the
 /// audio thread. Pre-sized inline so enqueuing/dequeuing never allocates.
 pub(super) const MAX_QUEUED_SLOT_UPDATES: usize = 32;
 
+/// The last runs, by update id, whose slot updates fired over the playing
+/// patch. Inline, so remembering one never allocates.
+#[derive(Default)]
+pub(super) struct FiredSlotRuns {
+    /// 0 for an empty place.
+    ids: [u64; MAX_QUEUED_SLOT_UPDATES],
+    /// Where the next run goes.
+    next: usize,
+}
+
+impl FiredSlotRuns {
+    fn contains(&self, update_id: u64) -> bool {
+        update_id != 0 && self.ids.contains(&update_id)
+    }
+
+    fn remember(&mut self, update_id: u64) {
+        if !self.contains(update_id) {
+            let next = self.next % MAX_QUEUED_SLOT_UPDATES;
+            self.ids[next] = update_id;
+            self.next = next + 1;
+        }
+    }
+}
+
 impl AudioProcessor {
+    /// Report what became of `update` to the main thread. An outcome that
+    /// finds the ring full is lost; the main thread then settles the run once
+    /// a newer whole patch applies.
+    fn report_slot_outcome(&mut self, update: &SlotUpdate, kind: SlotOutcomeKind) {
+        let _ = self.slot_outcomes.push(SlotOutcome {
+            update_id: update.update_id,
+            slot_index: update.slot_index,
+            kind,
+        });
+    }
+
     /// Enqueue a per-slot update in the fixed inline array (zero allocation).
-    /// Supersedes any pending update for the same `slot_id`, shipping the
+    /// Supersedes any pending update for the same slot, shipping the
     /// displaced husk back to the main thread.
     pub(super) fn enqueue_slot_update(&mut self, update: Box<SlotUpdate>, trigger: QueuedTrigger) {
         for idx in 0..MAX_QUEUED_SLOT_UPDATES {
             if self.queued_slot_updates[idx]
                 .as_ref()
-                .is_some_and(|(u, _)| u.slot_id == update.slot_id)
+                .is_some_and(|(u, _)| u.slot_index == update.slot_index)
             {
                 if let Some((old, _)) = self.queued_slot_updates[idx].replace((update, trigger)) {
+                    self.report_slot_outcome(&old, SlotOutcomeKind::Superseded);
                     self.try_push_garbage_item(GarbageItem::SlotUpdate(old));
                 }
                 return;
@@ -33,6 +71,7 @@ impl AudioProcessor {
         // Every entry is taken: the waiting updates keep their places and this
         // one is dropped, reported through the error queue that also carries
         // it back for deallocation.
+        self.report_slot_outcome(&update, SlotOutcomeKind::Dropped);
         if let Err(rtrb::PushError::Full(AudioError::SlotUpdateDropped { update })) =
             self.error_tx.push(AudioError::SlotUpdateDropped { update })
         {
@@ -43,6 +82,7 @@ impl AudioProcessor {
     pub(super) fn discard_queued_slot_updates(&mut self) {
         for idx in 0..MAX_QUEUED_SLOT_UPDATES {
             if let Some((old, _)) = self.queued_slot_updates[idx].take() {
+                self.report_slot_outcome(&old, SlotOutcomeKind::Discarded);
                 self.try_push_garbage_item(GarbageItem::SlotUpdate(old));
             }
         }
@@ -50,6 +90,44 @@ impl AudioProcessor {
 
     pub(super) fn has_queued_slot_updates(&self) -> bool {
         self.queued_slot_updates.iter().any(Option::is_some)
+    }
+
+    /// Put `module` in place of module `module_id` in the queued slot update
+    /// of run `update_id`, leaving the replaced module in `module`. False,
+    /// changing nothing, when no queued slot update of that run holds it.
+    pub(super) fn edit_queued_slot_module(
+        &mut self,
+        update_id: u64,
+        module_id: &str,
+        module: &mut Box<dyn Sampleable>,
+    ) -> bool {
+        let held = self
+            .queued_slot_updates
+            .iter_mut()
+            .flatten()
+            .filter(|(update, _)| update.update_id == update_id)
+            .find_map(|(update, _)| update.modules.iter_mut().find(|(id, ..)| id == module_id));
+        match held {
+            Some((_, queued, _)) => {
+                std::mem::swap(queued, module);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Whether a slot update of run `update_id` fired over the playing patch.
+    pub(super) fn slot_run_fired(&self, update_id: u64) -> bool {
+        self.fired_slot_runs.contains(update_id)
+    }
+
+    /// Forget the runs fired over a patch that is being replaced.
+    pub(super) fn forget_fired_slot_runs(&mut self) {
+        self.fired_slot_runs = FiredSlotRuns::default();
+    }
+
+    fn remember_fired_slot_run(&mut self, update_id: u64) {
+        self.fired_slot_runs.remember(update_id);
     }
 
     /// Scan already-filled `ROOT_CLOCK` outputs (or session bar) across
@@ -89,24 +167,37 @@ impl AudioProcessor {
         self.scan_for_swap(trigger, update.at_bar, from, limit, written_at_call, false)
     }
 
+    /// Whether a swap waiting on `trigger` and `at_bar` finds its slot
+    /// without reading ROOT_CLOCK: it applies at once or waits for a session
+    /// bar.
+    pub(super) fn fires_without_clock(&self, trigger: &QueuedTrigger, at_bar: Option<f64>) -> bool {
+        matches!(trigger, QueuedTrigger::Immediate)
+            || (at_bar.is_some() && self.external_clock.is_session_active())
+    }
+
     /// Apply every armed `queued_slot_updates` entry whose trigger fires at
-    /// `swap_pos`. Returns `true` if at least one slot swapped. Zero alloc.
+    /// `swap_pos`. With `clock_filled` false ROOT_CLOCK has not been stepped
+    /// through `swap_pos`, so only entries that find their slot without it
+    /// are considered. Returns `true` if at least one slot swapped. Zero
+    /// alloc.
     pub(super) fn apply_ready_slot_updates(
         &mut self,
         swap_pos: usize,
         written_at_call: usize,
+        clock_filled: bool,
     ) -> bool {
         let mut swapped_any = false;
         for idx in 0..MAX_QUEUED_SLOT_UPDATES {
             let ready = match self.queued_slot_updates[idx].as_ref() {
                 Some((update, trigger)) => {
-                    self.slot_update_trigger_in_range(
-                        update,
-                        trigger,
-                        swap_pos,
-                        swap_pos + 1,
-                        written_at_call,
-                    ) == Some(swap_pos)
+                    (clock_filled || self.fires_without_clock(trigger, update.at_bar))
+                        && self.slot_update_trigger_in_range(
+                            update,
+                            trigger,
+                            swap_pos,
+                            swap_pos + 1,
+                            written_at_call,
+                        ) == Some(swap_pos)
                 }
                 None => false,
             };
@@ -120,15 +211,18 @@ impl AudioProcessor {
         swapped_any
     }
 
-    /// Swap a single isolated slot's modules in place with zero allocation,
-    /// transferring state from each predecessor, reconnecting, rebuilding
-    /// process-order pointers, and shipping displaced modules to garbage.
+    /// Swap one slot's modules in place with zero allocation, transferring
+    /// state from each predecessor, reconnecting, rebuilding process-order
+    /// pointers, and shipping displaced modules to garbage. A slot update
+    /// settled for a patch that is no longer playing is stale and changes
+    /// nothing.
     pub(super) fn apply_slot_update(
         &mut self,
         mut update: Box<SlotUpdate>,
         swap_pos: usize,
     ) -> bool {
         if update.base_update_id != self.transport_meter.read_applied_update_id() {
+            self.report_slot_outcome(&update, SlotOutcomeKind::Stale);
             self.try_push_garbage_item(GarbageItem::SlotUpdate(update));
             return false;
         }
@@ -140,6 +234,10 @@ impl AudioProcessor {
             self.patch.connect_all();
             self.rebuild_process_order_ptrs();
         }
+        self.report_slot_outcome(&update, SlotOutcomeKind::Fired);
+        self.remember_fired_slot_run(update.update_id);
+        self.transport_meter
+            .write_landed_update_id(update.update_id);
         self.try_push_garbage_item(GarbageItem::SlotUpdate(update));
         swapped_any
     }
@@ -153,7 +251,7 @@ impl AudioProcessor {
     pub(super) fn swap_module_in_place(
         &mut self,
         id: &str,
-        replacement: &mut Box<dyn modular_core::types::Sampleable>,
+        replacement: &mut Box<dyn Sampleable>,
         skip_transfer: bool,
         swap_pos: usize,
     ) -> bool {

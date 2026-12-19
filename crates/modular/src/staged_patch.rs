@@ -47,12 +47,14 @@ impl Task for PreparePatchTask {
             return Ok(PatchUpdateResult {
                 errors: vec![],
                 update_id: self.update_id as f64,
+                commit: None,
             });
         };
         if self.staged_prepare_gen.load(Ordering::Acquire) != self.expected_gen {
             return Ok(PatchUpdateResult {
                 errors: vec![],
                 update_id: self.update_id as f64,
+                commit: None,
             });
         }
         match self.state.prepare_patch(submission) {
@@ -74,11 +76,13 @@ impl Task for PreparePatchTask {
                 Ok(PatchUpdateResult {
                     errors: vec![],
                     update_id: self.update_id as f64,
+                    commit: None,
                 })
             }
             Err(err) => Ok(PatchUpdateResult {
                 errors: vec![err],
                 update_id: self.update_id as f64,
+                commit: None,
             }),
         }
     }
@@ -134,10 +138,10 @@ impl Synthesizer {
     }
 
     /// Phase 2 of 2-phase session patch commit: install the previously staged
-    /// patch matching `update_id` onto the audio thread. Returns `true` if the
-    /// staged patch was committed, or `false` if no matching staged patch is
-    /// available (e.g. superseded, discarded, or sample rate changed), in which
-    /// case the caller should fall back to `update_patch`.
+    /// patch matching `update_id` onto the audio thread. Returns how it was
+    /// committed, or `null` if no matching staged patch is available (e.g.
+    /// superseded, discarded, or sample rate changed), in which case the
+    /// caller should fall back to `update_patch`.
     #[napi]
     pub fn commit_prepared_patch(
         &mut self,
@@ -145,7 +149,7 @@ impl Synthesizer {
         trigger: Option<QueuedTrigger>,
         reset_clock: Option<bool>,
         at_bar: Option<f64>,
-    ) -> Result<bool> {
+    ) -> Result<Option<audio::PatchCommit>> {
         let target_id = update_id as u64;
         let staged = {
             let mut guard = self.staged_patch.lock();
@@ -158,7 +162,7 @@ impl Synthesizer {
             }
         };
         let Some(staged) = staged else {
-            return Ok(false);
+            return Ok(None);
         };
         let timing = self.normalize_commit_timing(trigger, reset_clock, at_bar);
 
@@ -170,7 +174,8 @@ impl Synthesizer {
         self.midi_manager
             .prune_disconnects(self.state.transport_meter.read_applied_update_id());
 
-        self.state
+        let commit = self
+            .state
             .commit_prepared_patch(staged.prepared, timing)
             .map_err(|e| napi::Error::from_reason(e.message))?;
         // Edits made while the patch waited reached only the patches already
@@ -190,7 +195,7 @@ impl Synthesizer {
             self.state
                 .send_module_update(rebuilt.id, rebuilt.module, rebuilt.update_id);
         }
-        Ok(true)
+        Ok(Some(commit))
     }
 
     /// Drop the patch `prepare_patch_async` staged or is still preparing

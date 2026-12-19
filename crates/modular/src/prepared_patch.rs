@@ -11,6 +11,7 @@ use modular_core::types::{
 };
 use serde_json::Value;
 
+use super::slot_routing::{PatchCommit, Wiring, behind_waiting_runs, changed_slots};
 use super::{ApplyPatchError, AudioState, ModuleLiveState, ModuleStateMetas, PatchSubmission};
 use crate::commands::{GraphCommand, PatchUpdate, QueuedTrigger, TransferSourceIds};
 use crate::patch_edits::SettledPatch;
@@ -31,6 +32,7 @@ pub(crate) struct PreparedPatch {
     pub(crate) structure: Option<PatchStructureState>,
     pub(crate) state_metas: ModuleStateMetas,
     pub(crate) state_live: HashMap<String, Box<dyn ModuleLiveState>>,
+    pub(crate) wiring: Wiring,
 }
 
 /// When a committed patch swaps in on the audio thread.
@@ -56,8 +58,8 @@ impl CommitTiming {
 /// The patch's structure, when it fits the modules, with each strip's mute
 /// module in `modules` set to the gate its mute and solo give it, so the
 /// patch's first block already plays it. Structure that does not fit leaves
-/// the modules as written and the patch playing without one, so slot updates
-/// fall back to full patch updates and mixer clicks are refused.
+/// the modules as written and the patch playing without one, so every run
+/// replaces it whole and mixer clicks are refused.
 pub(super) fn settle_structure(
     slots: Option<Vec<PatchSlotSpec>>,
     mixer: Option<PatchMixerSpec>,
@@ -92,13 +94,15 @@ impl AudioState {
     }
 
     /// Commit a previously prepared patch to the audio thread with the final
-    /// quantization trigger and bar anchor. This only locks tiny metadata maps
-    /// and pushes commands onto the lock-free ring buffer (sub-millisecond).
+    /// quantization trigger and bar anchor, as slot updates when it changes
+    /// only slots it can swap in place (see `slot_routing`). This only locks
+    /// tiny metadata maps and pushes commands onto the lock-free ring buffer
+    /// (sub-millisecond).
     pub(crate) fn commit_prepared_patch(
         &self,
         prepared: PreparedPatch,
         timing: CommitTiming,
-    ) -> std::result::Result<(), ApplyPatchError> {
+    ) -> std::result::Result<PatchCommit, ApplyPatchError> {
         let CommitTiming {
             mut trigger,
             reset_clock,
@@ -132,7 +136,25 @@ impl AudioState {
         prepared: PreparedPatch,
         timing: CommitTiming,
         start_from_stopped: Option<Option<f64>>,
-    ) -> std::result::Result<(), ApplyPatchError> {
+    ) -> std::result::Result<PatchCommit, ApplyPatchError> {
+        let timing = {
+            let mut state = self.patch_edits.lock();
+            self.prune_patches(&mut state);
+            // A start or a buffer switch restarts the transport, which only a
+            // whole update does.
+            if start_from_stopped.is_none()
+                && !timing.reset_clock
+                && let Some(slots) = changed_slots(
+                    &state,
+                    &prepared,
+                    self.transport_meter.read_applied_update_id(),
+                )
+            {
+                return Ok(self.commit_slots(&mut state, prepared, slots, timing));
+            }
+            behind_waiting_runs(&state, timing)
+        };
+        let commit = PatchCommit::whole(&timing);
         let PreparedPatch {
             mut update,
             settlement,
@@ -141,6 +163,7 @@ impl AudioState {
             structure,
             state_metas,
             state_live,
+            wiring,
         } = prepared;
         let CommitTiming {
             trigger,
@@ -158,6 +181,7 @@ impl AudioState {
             modules,
             remaps,
             structure,
+            wiring,
         };
 
         // Carry over running VU levels from any current entry metering the same
@@ -220,8 +244,9 @@ impl AudioState {
         // `patches[0]` before `push_patch` replaces any still-queued entry.
         self.prune_patches(&mut state);
         state.push_patch(settled);
+        state.ledger.record_whole(update_id);
         self.prune_patches(&mut state);
-        Ok(())
+        Ok(commit)
     }
 
     /// Build a PatchUpdate from desired graph and send to audio thread.
@@ -232,7 +257,7 @@ impl AudioState {
         submission: PatchSubmission,
         timing: CommitTiming,
         start_from_stopped: Option<Option<f64>>,
-    ) -> std::result::Result<(), ApplyPatchError> {
+    ) -> std::result::Result<PatchCommit, ApplyPatchError> {
         let prepared = self.build_prepared_patch(submission)?;
         self.commit_prepared_patch_with_start(prepared, timing, start_from_stopped)
     }
