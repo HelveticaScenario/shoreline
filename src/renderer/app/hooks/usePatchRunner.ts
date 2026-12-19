@@ -9,12 +9,14 @@ import type { SlotStatusEntry } from '../../../shared/dsl/slotTypes';
 import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
 import {
     clearLocalControlsDiverged,
-    flushActiveSliderDrag,
-    flushPendingAutoClaims,
     fromSessionBufferPath,
     isInMultiplayerSession,
     toSessionBufferPath,
 } from '../../session/sessionBridge';
+import {
+    flushActiveSliderDrag,
+    flushPendingAutoClaims,
+} from '../../session/sessionControlDrag';
 import { unformatPath } from '../../components/monaco/monacoHelpers';
 import { setInterpolationResolutions } from '../../components/monaco/moduleStateTracking';
 import electronAPI from '../../electronAPI';
@@ -39,6 +41,7 @@ import {
     recordSlotRun,
     renameSlotRunBuffer,
 } from '../slotRunState';
+import { slotRunOutcome } from './slotRunOutcome';
 import type { PatchErrors } from './usePatchErrors';
 
 /** The buffer the running patch came from: its path identity
@@ -50,6 +53,7 @@ interface RunningBuffer {
 }
 
 const NOT_RUNNING: RunningBuffer = { bufferId: null, sourceId: null };
+
 const UNTITLED_SOURCE_ID_RE = /^untitled-\d+$/;
 
 function modelMatchesBuffer(
@@ -205,6 +209,7 @@ export function usePatchRunner({
             ui.sourceId,
             clickMark,
             ui.bufferId,
+            ui.mixerGates,
         );
         releaseRunningPatchUi(shownRef.current);
         shownRef.current = ui;
@@ -235,6 +240,15 @@ export function usePatchRunner({
             .catch(() => {});
     };
 
+    /** Write mixer and panel drags still in flight into the source (and, in
+     *  a session, the shared doc) so the run compiles edits the engine
+     *  already plays. */
+    const flushControlEdits = () => {
+        eqController.flushCode();
+        keyframesController.flushCode();
+        mixer.edits.flush();
+    };
+
     const executeLocal = async (params: {
         bufferId: string;
         sourceId: string | null;
@@ -259,18 +273,15 @@ export function usePatchRunner({
             sourceId,
             trigger,
         } = params;
-        // Flush any deferred mixer or panel code writes so the compiled source
-        // includes edits that already reached the engine before this stamp.
         // Incoming synced session runs discard interrupted local panel drags
         // instead of broadcasting stale old-patch drag state onto the new run.
         if (fromSession) {
             eqController.discardPending();
             keyframesController.discardPending();
+            mixer.edits.flush();
         } else {
-            eqController.flushCode();
-            keyframesController.flushCode();
+            flushControlEdits();
         }
-        mixer.edits.flush();
         // A mute or solo click from here on is missing from the source this
         // run compiles, though the engine applies it on top of the patch.
         const clickMark = mixer.store.trackClickMark;
@@ -308,100 +319,19 @@ export function usePatchRunner({
             pendingRef.current?.previousRunning ?? runningRef.current;
         setIsClockRunning(true);
         setRunning({ bufferId, sourceId });
-        const sessionBrokenStatuses = (sessionSlotStatuses ?? []).filter(
-            (s) =>
-                (s.status === 'stale_running' || s.status === 'hole') &&
-                s.reason !== 'unclaimed',
-        );
-        if (
-            result.partial &&
-            result.slotErrors &&
-            result.slotErrors.length > 0
-        ) {
-            const summary = result.slotErrors
-                .map((e) => `${e.name ?? e.slotId}: ${e.message}`)
-                .join('\n');
-            errors.fail(
-                `Partial update applied — holding previous audio for errored slots:\n${summary}`,
-            );
-        } else if (sessionBrokenStatuses.length > 0) {
-            const summary = sessionBrokenStatuses
-                .map(
-                    (s) =>
-                        `${s.name ?? (s.id.includes(':') ? s.id.slice(s.id.indexOf(':') + 1) : s.id)}: ${s.message ?? s.reason ?? 'error'}`,
-                )
-                .join('\n');
-            errors.fail(
-                `Partial session update applied — skipped errored slots:\n${summary}`,
-            );
-        } else if (
-            (sessionStaleSlots && sessionStaleSlots.length > 0) ||
-            (sessionHoleSlots && sessionHoleSlots.length > 0)
-        ) {
-            const held = Array.from(
-                new Set([
-                    ...(sessionStaleSlots ?? []),
-                    ...(sessionHoleSlots ?? []),
-                ]),
-            )
-                .map((id) =>
-                    id.includes(':') ? id.slice(id.indexOf(':') + 1) : id,
-                )
-                .join(', ');
-            errors.fail(
-                `Partial session update applied — skipped errored slots: ${held}`,
-            );
-        } else {
-            errors.clear();
-        }
-
-        const hasSessionIssues =
-            (sessionStaleSlots && sessionStaleSlots.length > 0) ||
-            (sessionHoleSlots && sessionHoleSlots.length > 0);
-        const mergedDiff = hasSessionIssues
-            ? {
-                  addedSlots: result.slotDiff?.addedSlots ?? [],
-                  holeSlots: Array.from(
-                      new Set([
-                          ...(result.slotDiff?.holeSlots ?? []),
-                          ...(sessionHoleSlots ?? []),
-                      ]),
-                  ),
-                  pinnedDeletedSlots: result.slotDiff?.pinnedDeletedSlots ?? [],
-                  removedSlots: result.slotDiff?.removedSlots ?? [],
-                  staleSlots: Array.from(
-                      new Set([
-                          ...(result.slotDiff?.staleSlots ?? []),
-                          ...(sessionStaleSlots ?? []),
-                      ]),
-                  ),
-                  unchangedSlots: result.slotDiff?.unchangedSlots ?? [],
-                  updatedSlots: result.slotDiff?.updatedSlots ?? [],
-              }
-            : result.slotDiff;
-
-        const mergedStatuses =
-            sessionBrokenStatuses.length > 0
-                ? (() => {
-                      const byId = new Map<string, SlotStatusEntry>();
-                      for (const s of result.slotStatuses ?? []) {
-                          byId.set(s.id, s);
-                      }
-                      for (const s of sessionBrokenStatuses) {
-                          byId.set(s.id, s);
-                      }
-                      return [...byId.values()];
-                  })()
-                : result.slotStatuses;
-
-        const slotRun: SlotRunPayload = {
+        const { failure, slotRun } = slotRunOutcome(result, {
             bufferId,
-            committedSource: code,
-            diff: mergedDiff,
-            patch: result.appliedPatch,
-            source: editorSource ?? code,
-            statuses: mergedStatuses,
-        };
+            code,
+            editorSource,
+            sessionHoleSlots,
+            sessionSlotStatuses,
+            sessionStaleSlots,
+        });
+        if (failure === null) {
+            errors.clear();
+        } else {
+            errors.fail(failure);
+        }
 
         // Read at call time, so a run started as the editor mounts still
         // decorates it, while never attaching decorations to a different tab.
@@ -449,8 +379,13 @@ export function usePatchRunner({
         if (isInMultiplayerSession()) {
             const relPath = toSessionBufferPath(effectiveBufferId);
             if (relPath) {
+                // The Host compiles its shared doc, so drag previews must
+                // reach it first.
                 flushActiveSliderDrag();
+                flushControlEdits();
                 await flushPendingAutoClaims();
+                // A superseded run settles as `cancelled`, which is not an
+                // error; the Host's broadcast applies a committed one.
                 await electronAPI.session.playbackRun(
                     relPath,
                     trigger ?? 'Immediate',
@@ -475,11 +410,7 @@ export function usePatchRunner({
 
     const submit = (trigger?: QueuedTrigger, targetBufferId?: string) =>
         run(trigger, targetBufferId).catch((err) => {
-            const msg = getErrorMessage(err, 'Unknown error');
-            if (/Playback start cancelled/i.test(msg)) {
-                return;
-            }
-            errors.fail(msg);
+            errors.fail(getErrorMessage(err, 'Unknown error'));
         });
 
     /** Apply a synced Play / Update / Stop command broadcast by the session Host. */

@@ -1,14 +1,9 @@
-import React, { useEffect, useRef, useSyncExternalStore } from 'react';
-import { mixerControlLockId } from '../../shared/controlLockIds';
+import React, { useEffect, useRef } from 'react';
 import { OUT_PAN_RANGE } from '../../shared/dsl/controlRanges';
 import type { VuMeterDef, VuMeterGhost } from '../../shared/dsl/vuMeterTypes';
 import { METER_PAD_CSS, meterNormToDb } from '../app/vuMeter';
 import type { MixerController } from '../mixer/MixerController';
-import {
-    getRemoteControlLock,
-    getSessionBridgeState,
-    subscribeSessionBridge,
-} from '../session/sessionBridge';
+import { useMixerRemoteLocks } from './useMixerRemoteLocks';
 import {
     controlTooltip,
     isJumpGesture,
@@ -159,20 +154,9 @@ export function VuMeter({
         };
     }, [mixer, output.key, output.moduleId, output.channels]);
 
-    const { snapshot: sessionSnapshot } = useSyncExternalStore(
-        subscribeSessionBridge,
-        getSessionBridgeState,
-    );
-    const sessionBufferPath = mixer.edits.getSessionBufferPath();
-    const gainRemoteLock = getRemoteControlLock(
-        sessionSnapshot,
-        sessionBufferPath,
-        mixerControlLockId(output.key, 'gain'),
-    );
-    const panRemoteLock = getRemoteControlLock(
-        sessionSnapshot,
-        sessionBufferPath,
-        mixerControlLockId(output.key, 'pan'),
+    const { gain: gainRemoteLock, pan: panRemoteLock } = useMixerRemoteLocks(
+        mixer,
+        output.key,
     );
 
     const faderEnabled = output.gain.moduleId !== null && !gainRemoteLock;
@@ -205,14 +189,19 @@ export function VuMeter({
     // a normal pointerup is a no-op (the drag ref is already null).
     const handleFaderUp = () => {
         const drag = faderDragRef.current;
-        if (drag) {
-            faderDragRef.current = null;
-            if (!gainRemoteLock) {
-                mixer.gain.commit(output.key, drag.codeOnly);
-            }
+        if (!drag) {
+            return;
+        }
+        faderDragRef.current = null;
+        if (gainRemoteLock) {
             if (!drag.codeOnly) {
-                mixer.edits.setControlLock(output.key, 'gain', false);
+                mixer.edits.cancelDrag(output.key, 'gain');
             }
+            return;
+        }
+        mixer.gain.commit(output.key, drag.codeOnly);
+        if (!drag.codeOnly) {
+            mixer.edits.setControlLock(output.key, 'gain', false);
         }
     };
 

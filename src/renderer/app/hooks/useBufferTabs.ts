@@ -79,6 +79,9 @@ export function useBufferTabs({
         }
         if (sessionRel) {
             const loaded = await electronAPI.session.openFile(sessionRel);
+            // The Host lists the editor before its tab appears: a snapshot
+            // whose shared editors lack an open session tab closes that tab.
+            await electronAPI.session.openSharedEditor(sessionRel);
             dispatch({
                 activate: true,
                 buffer: newFileBuffer(
@@ -89,7 +92,6 @@ export function useBufferTabs({
                 savedContent: loaded.savedContent,
                 type: 'openRemoteFile',
             });
-            notifyShared();
             return;
         }
         const content = await readFile(absPath);

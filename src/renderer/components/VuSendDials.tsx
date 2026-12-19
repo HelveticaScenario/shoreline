@@ -9,10 +9,10 @@ import {
 import type { MixerController } from '../mixer/MixerController';
 import type { KnobRange } from '../mixer/knobPaint';
 import {
-    getRemoteControlLock,
     getSessionBridgeState,
     subscribeSessionBridge,
 } from '../session/sessionBridge';
+import { getRemoteControlLock } from '../session/sessionControlDrag';
 import { Knob } from './VuKnob';
 
 /** Height of one row of send dials, letter included. */

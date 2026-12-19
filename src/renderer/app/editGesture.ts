@@ -21,7 +21,7 @@ import { requestStatementFormat } from '../components/monaco/languageServer/form
 import {
     runBufferGestureEdit,
     stopBufferUndoCapturing,
-} from '../session/sessionBridge';
+} from '../session/sessionBufferHooks';
 
 /** How long a gesture's end waits for its statement's formatting. */
 const FORMAT_WAIT_MS = 300;

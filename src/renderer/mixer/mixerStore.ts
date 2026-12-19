@@ -10,6 +10,9 @@ export interface MixerSnapshot {
     /** The groups whose members are hidden, by key. They outlive the panel,
      *  which unmounts with its tab, and every patch update. */
     folded: ReadonlySet<string>;
+    /** Whether each track is heard, by key, as the engine gates it from every
+     *  track's mute and solo. A track it has not reported is heard. */
+    gates: ReadonlyMap<string, boolean>;
 }
 
 /**
@@ -20,9 +23,13 @@ export interface MixerSnapshot {
 export class MixerStore {
     private snapshot: MixerSnapshot = {
         folded: new Set(),
+        gates: new Map(),
         ghosts: new Map(),
         outputs: [],
     };
+    /** Counts the commits, so gates the engine reported for an earlier
+     *  patch are dropped. */
+    private commits = 0;
     private readonly listeners = new Set<() => void>();
     /** Counts the plain mute and solo clicks, which change the audio at once. */
     private trackClicks = 0;
@@ -73,6 +80,23 @@ export class MixerStore {
         }
     }
 
+    /** The number of commits so far, to pass to `setGates`. */
+    get commitCount(): number {
+        return this.commits;
+    }
+
+    /** Show the engine's `gates`, read when the commit count was
+     *  `commitCount`; ignored once another patch has been committed. */
+    setGates(
+        gates: Readonly<Record<string, boolean>>,
+        commitCount: number,
+    ): void {
+        if (commitCount !== this.commits) {
+            return;
+        }
+        this.set({ ...this.snapshot, gates: new Map(Object.entries(gates)) });
+    }
+
     /** Record a plain mute or solo click on track `key`. */
     markTrackClick(key: string, prop: 'mute' | 'solo'): void {
         this.lastTrackClick.set(`${key}:${prop}`, ++this.trackClicks);
@@ -88,16 +112,22 @@ export class MixerStore {
      * Show an applied patch's meters. The patch was compiled from the source,
      * so audio and code agree and every ghost drops. Each track's mute or solo
      * clicked after `clickMark` keeps the value it shows: the patch was
-     * compiled before the click. Returns whether any track kept a clicked
-     * mute or solo.
+     * compiled before the click. `gates` are the engine's for the patch.
+     * Returns whether any track kept a clicked mute or solo.
      */
-    commit(outputs: VuMeterDef[], clickMark: number | null = null): boolean {
+    commit(
+        outputs: VuMeterDef[],
+        clickMark: number | null = null,
+        gates: Readonly<Record<string, boolean>> = {},
+    ): boolean {
+        this.commits++;
         const clickedSince = (key: string, prop: 'mute' | 'solo') =>
             clickMark !== null &&
             (this.lastTrackClick.get(`${key}:${prop}`) ?? 0) > clickMark;
         let kept = false;
         this.set({
             ...this.snapshot,
+            gates: new Map(Object.entries(gates)),
             ghosts:
                 this.snapshot.ghosts.size === 0
                     ? this.snapshot.ghosts

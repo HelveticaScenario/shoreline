@@ -35,24 +35,24 @@ import {
 import { MixerController } from '../../mixer/MixerController';
 import { SOURCE_ID, track } from '../../mixer/__tests__/mixerHarness';
 
-const SL2_URI = 'file:///workspace/song.sl.mts';
+const PATCH_URI = 'file:///workspace/song.sl.mts';
 const noopParam = vi.fn(() => Promise.resolve());
 
-describe('.sl2 renderer writeback', () => {
+describe('panel writeback through a text model', () => {
     beforeEach(() => {
         stubFrames();
     });
 
-    test('sliders, toggle buttons, and group collapse write back on a .sl2 model', () => {
+    test('sliders, toggle buttons, and group collapse write back on a model', () => {
         const source = [
             `const drumG = $cGroup('drums', { collapsed: false })`,
             `const g = $cGroup('kick', { group: drumG })`,
             `const on = $toggleBtn('active', true, g)`,
             `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5, g) }).amp(on)`,
         ].join('\n');
-        const { model, text } = realTextModel(source, SL2_URI);
+        const { model, text } = realTextModel(source, PATCH_URI);
         const { buttons, groups, sliders } = resolveControls(
-            extractControls(source, 'sl'),
+            extractControls(source),
         );
 
         const sliderGesture = new EditGesture(model);
@@ -97,9 +97,9 @@ describe('.sl2 renderer writeback', () => {
             `    decay: $slider('decay', 3, 0, 5),`,
             `}).amp($toggleBtn('on', true))`,
         ].join('\n');
-        const { model, text } = realTextModel(source, SL2_URI);
+        const { model, text } = realTextModel(source, PATCH_URI);
 
-        const initial = resolveControls(extractControls(text(), 'sl'));
+        const initial = resolveControls(extractControls(text()));
         expect(
             initial.groups.map((g) => [g.group, g.label, g.collapsed]),
         ).toEqual([
@@ -114,7 +114,7 @@ describe('.sl2 renderer writeback', () => {
 
         // Collapse map, drums, and kick
         for (const label of ['map', 'drums', 'kick']) {
-            const current = resolveControls(extractControls(text(), 'sl'));
+            const current = resolveControls(extractControls(text()));
             const g = current.groups.find((one) => one.label === label)!;
             const gesture = new EditGesture(model);
             applyGroupCollapse(g, current.groups, true, gesture, CODE_STYLE);
@@ -135,8 +135,8 @@ describe('.sl2 renderer writeback', () => {
             ].join('\n'),
         );
 
-        // Slider writeback still works inside collapsed auto-grouped binding
-        const afterCollapse = resolveControls(extractControls(text(), 'sl'));
+        // Slider writeback works inside a collapsed auto-grouped binding
+        const afterCollapse = resolveControls(extractControls(text()));
         expect(afterCollapse.groups.every((g) => g.collapsed)).toBe(true);
         const decay = afterCollapse.sliders.find((s) => s.label === 'decay')!;
         const sliderGesture = new EditGesture(model);
@@ -152,7 +152,7 @@ describe('.sl2 renderer writeback', () => {
         expect(text()).toContain(`decay: $slider('decay', 1.25, 0, 5)`);
 
         // Expand drums removes only drums's // @collapsed comment
-        const beforeExpand = resolveControls(extractControls(text(), 'sl'));
+        const beforeExpand = resolveControls(extractControls(text()));
         const drumsGroup = beforeExpand.groups.find(
             (g) => g.label === 'drums',
         )!;
@@ -180,14 +180,14 @@ describe('.sl2 renderer writeback', () => {
         );
     });
 
-    test('mixer gain, pan, sends, mute, and main gain write back on a .sl2 track', () => {
+    test('mixer gain, pan, sends, mute, and main gain write back on a track', () => {
         const source = [
             `verb: $bus((m) => m.reverb(5))`,
             `const g = $cGroup('kick')`,
             `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5, g) })`,
         ].join('\n');
-        const { model, text } = realTextModel(source, SL2_URI);
-        const parsed = parseShoreline(source, { dialect: 'sl' });
+        const { model, text } = realTextModel(source, PATCH_URI);
+        const parsed = parseShoreline(source);
         const outputs = [
             track('verb', { isBus: true }),
             track('kick', {
@@ -213,7 +213,10 @@ describe('.sl2 renderer writeback', () => {
                 return { column, line: lineNumber };
             }),
         );
-        const mixer = new MixerController({ setModuleParam: noopParam });
+        const mixer = new MixerController({
+            setMixerMuteSolo: () => Promise.resolve({}),
+            setModuleParam: noopParam,
+        });
         mixer.edits.attachEditor({
             getModel: () => model,
             getSelections: () => null,
@@ -239,12 +242,12 @@ describe('.sl2 renderer writeback', () => {
         expect(text()).toContain(`\n$setMainGain(4)\n`);
     });
 
-    test('EQ panel writes section edits and additions back on a .sl2 model', () => {
+    test('EQ panel writes section edits and additions back on a model', () => {
         const source = [
             `const sig = $saw('c3')`,
             `lead: sig.eq({ ui: true, sections: [{ type: 'peak', freq: '1000hz', gain: 0, q: 1 }] })`,
         ].join('\n');
-        const { model, text } = realTextModel(source, SL2_URI);
+        const { model, text } = realTextModel(source, PATCH_URI);
         const call = `eq({ ui: true, sections: [{ type: 'peak', freq: '1000hz', gain: 0, q: 1 }] })`;
         const start = source.indexOf(call);
         const decorations = createModelRanges(model, [
@@ -282,12 +285,12 @@ describe('.sl2 renderer writeback', () => {
         expect(text()).toContain(`{ type: 'peak', freq: '250hz', gain: -3 }`);
     });
 
-    test('Keyframes panel writes drags and additions back on a .sl2 model', () => {
+    test('Keyframes panel writes drags and additions back on a model', () => {
         const source = [
             `const env = $keyframes([0, [5, 0.5], 0], { ui: true })`,
             `lead: $saw('c3').amp(env)`,
         ].join('\n');
-        const { model, text } = realTextModel(source, SL2_URI);
+        const { model, text } = realTextModel(source, PATCH_URI);
         const call = `$keyframes([0, [5, 0.5], 0], { ui: true })`;
         const start = source.indexOf(call);
         const decorations = createModelRanges(model, [
@@ -318,11 +321,11 @@ describe('.sl2 renderer writeback', () => {
         expect(text()).toContain(`[0, [2.5, 0.5], [4, 0.75], 0]`);
     });
 
-    test('Scope inline controls write config changes back on a .sl2 model', () => {
+    test('Scope inline controls write config changes back on a model', () => {
         const source = [`const sig = $saw('c3')`, `lead: sig.scope()`].join(
             '\n',
         );
-        const { model, text } = realTextModel(source, SL2_URI);
+        const { model, text } = realTextModel(source, PATCH_URI);
         const call = `scope()`;
         const start = source.indexOf(call);
         const ranges = createModelRanges(model, [
@@ -346,10 +349,10 @@ describe('.sl2 renderer writeback', () => {
     test('followControls immediately invalidates on // @collapsed edits so group toggles have no 50ms lag', () => {
         const before = `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`;
         const after = `// @collapsed\n${before}`;
-        const resolved = resolveControls(extractControls(before, 'sl'));
+        const resolved = resolveControls(extractControls(before));
         expect(followControls(resolved, before, after)).toBeNull();
 
-        const resolvedCollapsed = resolveControls(extractControls(after, 'sl'));
+        const resolvedCollapsed = resolveControls(extractControls(after));
         expect(followControls(resolvedCollapsed, after, before)).toBeNull();
     });
 });

@@ -17,7 +17,6 @@ import electronAPI from '../electronAPI';
 import type { EditorBuffer } from '../types/editor';
 import {
     clearLocalControlsDiverged,
-    encodeBufferYjsState,
     fromSessionBufferPath,
     getSessionBridgeState,
     setSessionSnapshot,
@@ -25,6 +24,7 @@ import {
     toSessionBufferPath,
     updateSessionPeerCursor,
 } from './sessionBridge';
+import { encodeBufferYjsState } from './sessionBufferHooks';
 
 interface UseSessionParams {
     buffers: EditorBuffer[];
@@ -162,9 +162,37 @@ export function useSession({
         },
     );
 
+    /** Open the session editor `rel` as a local tab, unless a newer
+     *  session sync starts while its content loads. */
+    const openSessionPath = async (
+        rel: string,
+        activate: boolean,
+    ): Promise<void> => {
+        const gen = syncGenRef.current;
+        const loaded = await electronAPI.session.openFile(rel);
+        if (syncGenRef.current !== gen) {
+            return;
+        }
+        if (isSessionUntitledPath(rel)) {
+            const id = fromUntitledSessionPath(rel);
+            if (id) {
+                onRemoteUntitledOpened(id, loaded.content, activate);
+            }
+            return;
+        }
+        const abs = fromSessionBufferPath(rel);
+        if (abs) {
+            onRemoteFileOpened(
+                abs,
+                loaded.content,
+                loaded.savedContent,
+                activate,
+            );
+        }
+    };
+
     const reconcileOpenEditors = useEffectEvent(
         (openEditors: readonly string[], hostActive: string | null) => {
-            const gen = syncGenRef.current;
             const targetSet = new Set(openEditors);
 
             const localByRel = new Map<string, EditorBuffer>();
@@ -200,33 +228,7 @@ export function useSession({
                 }
                 const activate = !hasLocalSessionTab && rel === preferredActive;
                 inFlightRemoteOpensRef.current.add(rel);
-                void electronAPI.session
-                    .openFile(rel)
-                    .then((loaded) => {
-                        if (syncGenRef.current !== gen) {
-                            return;
-                        }
-                        if (isSessionUntitledPath(rel)) {
-                            const id = fromUntitledSessionPath(rel);
-                            if (id) {
-                                onRemoteUntitledOpened(
-                                    id,
-                                    loaded.content,
-                                    activate,
-                                );
-                            }
-                        } else {
-                            const abs = fromSessionBufferPath(rel);
-                            if (abs) {
-                                onRemoteFileOpened(
-                                    abs,
-                                    loaded.content,
-                                    loaded.savedContent,
-                                    activate,
-                                );
-                            }
-                        }
-                    })
+                void openSessionPath(rel, activate)
                     .catch(() => {})
                     .finally(() => {
                         inFlightRemoteOpensRef.current.delete(rel);
@@ -235,9 +237,11 @@ export function useSession({
         },
     );
 
+    // Every snapshot carries a fresh `openEditors` array, so the effect keys
+    // on its contents.
     const openEditorsKey =
         snapshot.status === 'connected' && snapshot.openEditors
-            ? JSON.stringify(snapshot.openEditors)
+            ? snapshot.openEditors.join('\n')
             : '';
 
     useEffect(() => {
@@ -245,7 +249,7 @@ export function useSession({
             return;
         }
         reconcileOpenEditors(
-            JSON.parse(openEditorsKey) as string[],
+            openEditorsKey.split('\n'),
             snapshot.hostActiveEditor ?? null,
         );
     }, [
@@ -358,6 +362,7 @@ export function useSession({
         host,
         join,
         leave,
+        openSessionPath,
         snapshot,
         updateName,
     };

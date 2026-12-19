@@ -118,6 +118,11 @@ export const tokens = {
             activeSeqStep: 'rgba(78, 201, 176, 0.25)',
         },
         session: {
+            /** Your own edits and claims in a multiplayer session. */
+            accent: '#5ec2f2',
+            /** Edits and claims owned by another peer. */
+            warning: '#f29d5e',
+            error: '#f26d6d',
             ink: '#0b0e14',
             fallbackPeer: '#7dd3fc',
         },

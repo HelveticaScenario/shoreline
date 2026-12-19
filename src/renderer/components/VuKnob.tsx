@@ -9,7 +9,7 @@ import {
 } from '../mixer/knobPaint';
 import type { MixerController } from '../mixer/MixerController';
 import type { KnobId } from '../mixer/mixerKnobId';
-import type { RemoteControlLockInfo } from '../session/sessionBridge';
+import type { RemoteControlLockInfo } from '../session/sessionControlDrag';
 import { isJumpGesture } from './controlPanel/controlChrome';
 
 /** Vertical drag pixels across the knob's whole range. */
@@ -117,13 +117,23 @@ export function Knob({
     // Also bound to pointercancel/lostpointercapture, so a drag that loses
     // its capture still commits; after a normal pointerup it is a no-op. A
     // press that never moved the knob commits nothing.
+    // A peer that takes the lock mid-drag cancels it instead.
     const handlePointerUp = () => {
         const drag = dragRef.current;
         dragRef.current = null;
-        if (drag?.moved && !remoteLock) {
+        if (!drag) {
+            return;
+        }
+        if (remoteLock) {
+            if (!drag.codeOnly) {
+                mixer.edits.cancelDrag(trackKey, id);
+            }
+            return;
+        }
+        if (drag.moved) {
             commit(drag.lastValue, drag.codeOnly);
         }
-        if (drag && !drag.codeOnly) {
+        if (!drag.codeOnly) {
             mixer.edits.setControlLock(trackKey, id, false);
         }
     };
@@ -145,11 +155,9 @@ export function Knob({
             title={title}
             onPointerDown={interactionBlocked ? undefined : handlePointerDown}
             onPointerMove={interactionBlocked ? undefined : handlePointerMove}
-            onPointerUp={interactionBlocked ? undefined : handlePointerUp}
-            onPointerCancel={interactionBlocked ? undefined : handlePointerUp}
-            onLostPointerCapture={
-                interactionBlocked ? undefined : handlePointerUp
-            }
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            onLostPointerCapture={handlePointerUp}
             onContextMenu={
                 interactionBlocked
                     ? undefined

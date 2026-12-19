@@ -7,11 +7,7 @@ import {
 } from 'react';
 import type { editor } from 'monaco-editor';
 import './App.css';
-import {
-    codeStyleFromPrettier,
-    controlKey,
-    dialectForPath,
-} from '@shoreline/lang';
+import { codeStyleFromPrettier, controlKey } from '@shoreline/lang';
 import { formatBufferLabel, getBufferId } from './app/buffers';
 import { useAppCommands } from './app/hooks/useAppCommands';
 import { useControlActions, useControlViews } from './app/hooks/useControls';
@@ -26,7 +22,10 @@ import { useRecording } from './app/hooks/useRecording';
 import { useTestApi } from './app/hooks/useTestApi';
 import { useWorkspace } from './app/hooks/useWorkspace';
 import { ScopeCanvases } from './app/scopeCanvases';
-import { syncCommittedControlEvent } from './app/slotRunState';
+import {
+    applyRemoteCodePreview,
+    remoteSliderRampSeconds,
+} from './app/remoteControlPreview';
 import { updateTransport } from './app/transportStore';
 import { PerformancePreview } from './app/video/PerformancePreview';
 import { VideoBackdrop } from './app/video/VideoBackdrop';
@@ -54,8 +53,6 @@ import { TransportDisplay } from './components/TransportDisplay';
 import { useKeyboardMidi } from './keyboardMidi/useKeyboardMidi';
 import { VuMeterPanel } from './components/VuMeterPanel';
 import { GATE_HIGH_VOLTAGE } from '../shared/dsl/buttonTypes';
-import { computeSemanticControlCommit } from '../shared/controlCommit';
-import { controlApplyEventToIntent } from '../shared/liveControlSlotSync';
 import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
 import { setSmoothValue, setValue } from '../shared/paramOps';
 import electronAPI from './electronAPI';
@@ -70,15 +67,7 @@ import { MixerController } from './mixer/MixerController';
 import { fetchModuleStates } from './app/moduleStates';
 import { useMixerJump } from './mixer/useMixerJump';
 import {
-    fromUntitledSessionPath,
-    isSessionUntitledPath,
-} from '../shared/sessionPaths';
-import {
-    applySessionCodePreview,
-    fromSessionBufferPath,
-    getSessionModelText,
     isInMultiplayerSession,
-    resolveSessionRelPos,
     toSessionBufferPath,
 } from './session/sessionBridge';
 import { useSession } from './session/useSession';
@@ -102,6 +91,7 @@ const createKeyframesController = () =>
 
 const createMixer = () =>
     new MixerController({
+        setMixerMuteSolo: electronAPI.synthesizer.setMixerMuteSolo,
         setModuleParam: electronAPI.synthesizer.setModuleParam,
     });
 
@@ -211,50 +201,8 @@ function App() {
             if (toSessionBufferPath(patch.shownBufferId) !== event.bufferPath) {
                 return;
             }
-            const applyRemoteCodePreview = () => {
-                const isLive =
-                    (event.kind === 'slider' ||
-                        event.kind === 'mixer' ||
-                        event.kind === 'inlinePanel') &&
-                    event.live === true;
-                if (isLive) {
-                    const intent = controlApplyEventToIntent(event);
-                    const source = intent
-                        ? getSessionModelText(event.bufferPath)
-                        : null;
-                    if (intent && source !== null) {
-                        const resolvedAnchor =
-                            (intent.kind === 'eq' ||
-                                intent.kind === 'keyframes') &&
-                            intent.anchorRelPos
-                                ? (resolveSessionRelPos(
-                                      event.bufferPath,
-                                      intent.anchorRelPos,
-                                  ) ?? intent.anchorOffset)
-                                : undefined;
-                        const computed = computeSemanticControlCommit(
-                            source,
-                            intent,
-                            { resolvedAnchor, style: codeStyle },
-                        );
-                        if (
-                            computed.result.applied &&
-                            computed.edits &&
-                            computed.edits.length > 0
-                        ) {
-                            applySessionCodePreview(
-                                event.bufferPath,
-                                computed.edits,
-                            );
-                        }
-                    }
-                }
-                syncCommittedControlEvent(
-                    patch.shownBufferId,
-                    event,
-                    codeStyle,
-                );
-            };
+            const previewRemote = () =>
+                applyRemoteCodePreview(event, patch.shownBufferId, codeStyle);
             if (event.kind === 'slider') {
                 const targetKey = controlKey({
                     group: event.group,
@@ -270,23 +218,17 @@ function App() {
                     def.max,
                     Math.max(def.min, event.value),
                 );
-                // Continuous volts ('number') and 'hz' sliders ramp over 80 ms
-                // during live remote streaming (exceeding the ~33 ms send
-                // interval + network jitter) so audio glides smoothly without
-                // stair-stepping, while discrete 'note' sliders stay crisp.
-                const rampSeconds =
-                    def.unit === 'number' || def.unit === 'hz'
-                        ? event.live
-                            ? 0.08
-                            : 0.03
-                        : undefined;
+                const rampSeconds = remoteSliderRampSeconds(
+                    def.unit,
+                    event.live,
+                );
                 void electronAPI.synthesizer.setModuleParam(
                     def.moduleId,
                     '_smoothControl',
                     setSmoothValue(clamped, rampSeconds),
                 );
                 patch.setSliderValue(def.moduleId, clamped);
-                applyRemoteCodePreview();
+                previewRemote();
                 return;
             }
             if (event.kind === 'button') {
@@ -306,7 +248,7 @@ function App() {
                     setValue(event.pressed ? GATE_HIGH_VOLTAGE : 0),
                 );
                 patch.setButtonValue(def.moduleId, event.pressed);
-                applyRemoteCodePreview();
+                previewRemote();
                 return;
             }
             if (event.kind === 'mixer') {
@@ -315,7 +257,7 @@ function App() {
                     event.action,
                     event.live === true,
                 );
-                applyRemoteCodePreview();
+                previewRemote();
                 return;
             }
             if (event.kind === 'inlinePanel') {
@@ -330,7 +272,7 @@ function App() {
                         event.params,
                     );
                 }
-                applyRemoteCodePreview();
+                previewRemote();
             }
         },
         onRemoteFileSaved: (absPath, content) => {
@@ -346,34 +288,12 @@ function App() {
         onRemotePlayback: (command) => {
             const gen = ++playbackGenRef.current;
             if (command.kind === 'run') {
-                const absPath = fromSessionBufferPath(command.bufferPath);
                 const needsOpen =
                     !activeBufferId ||
                     toSessionBufferPath(activeBufferId) === null;
                 if (needsOpen) {
-                    const openPromise = electronAPI.session
-                        .openFile(command.bufferPath)
-                        .then((loaded) => {
-                            if (isSessionUntitledPath(command.bufferPath)) {
-                                const id = fromUntitledSessionPath(
-                                    command.bufferPath,
-                                );
-                                if (id) {
-                                    files.openRemoteUntitled(
-                                        id,
-                                        loaded.content,
-                                        true,
-                                    );
-                                }
-                            } else if (absPath) {
-                                files.openRemoteFile(
-                                    absPath,
-                                    loaded.content,
-                                    loaded.savedContent,
-                                    true,
-                                );
-                            }
-                        })
+                    const openPromise = session
+                        .openSessionPath(command.bufferPath, true)
                         .catch(() => {});
                     void openPromise.finally(() => {
                         if (
@@ -424,12 +344,7 @@ function App() {
     }, [scopeCanvases, patchUi.scopeViews]);
     const recording = useRecording();
 
-    const controls = useControlViews(
-        activeSourceId,
-        patchCode,
-        patchUi,
-        dialectForPath(activeBufferId),
-    );
+    const controls = useControlViews(activeSourceId, patchCode, patchUi);
     const revealInPerformance = usePerformanceWindow({
         activeBufferId,
         bindBuffer: controls.bindBuffer,

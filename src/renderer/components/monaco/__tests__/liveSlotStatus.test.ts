@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { layoutDirtyHighlights } from '../dirtyHighlightLayout';
 import {
     computeLiveBufferVisuals,
-    computeLiveSlotVisuals,
-    layoutDirtyHighlights,
     type LiveDirtyFacetVisual,
 } from '../liveSlotStatus';
 
-describe('computeLiveSlotVisuals', () => {
+describe('computeLiveBufferVisuals', () => {
     it('visualizes direct syntax breakage and transitive upstream breakage live before running', () => {
         const source = [
             'const scale = $saw(',
@@ -15,13 +14,15 @@ describe('computeLiveSlotVisuals', () => {
             'kick: $tr808.kick($`x ~ x ~`)',
         ].join('\n');
 
-        const visuals = computeLiveSlotVisuals(source, {
+        const visuals = computeLiveBufferVisuals(source, {
             committedSources: new Map(),
             isRunningBuffer: false,
             runtimeStatuses: new Map(),
         });
 
-        expect(visuals.map((v) => [v.slotId, v.kind, v.inlineBadge])).toEqual([
+        expect(
+            visuals.slots.map((v) => [v.slotId, v.kind, v.inlineBadge]),
+        ).toEqual([
             ['const:scale', 'broken', undefined],
             ['const:melody', 'transient_broken', 'blocked by const scale'],
             ['track:lead', 'transient_broken', 'blocked by const scale'],
@@ -41,15 +42,16 @@ describe('computeLiveSlotVisuals', () => {
             'hat: $noise()',
         ].join('\n');
 
-        const visuals = computeLiveSlotVisuals(liveSource, {
+        const visuals = computeLiveBufferVisuals(liveSource, {
             committedSources: committed,
             isRunningBuffer: true,
             runtimeStatuses: new Map(),
         });
 
-        expect(visuals.map((v) => [v.slotId, v.kind])).toEqual([
-            ['track:bass', 'dirty'],
-            ['track:hat', 'dirty'],
+        expect(visuals.slots).toEqual([]);
+        expect([...new Set(visuals.dirtyFacets.map((f) => f.slotId))]).toEqual([
+            'track:bass',
+            'track:hat',
         ]);
     });
 
@@ -59,13 +61,15 @@ describe('computeLiveSlotVisuals', () => {
             'kick$drums: $tr808.kick($`x ~ x ~`)',
         ].join('\n');
 
-        const visuals = computeLiveSlotVisuals(source, {
+        const visuals = computeLiveBufferVisuals(source, {
             committedSources: new Map(),
             isRunningBuffer: false,
             runtimeStatuses: new Map(),
         });
 
-        expect(visuals.map((v) => [v.slotId, v.kind, v.inlineBadge])).toEqual([
+        expect(
+            visuals.slots.map((v) => [v.slotId, v.kind, v.inlineBadge]),
+        ).toEqual([
             ['track:drums', 'broken', undefined],
             ['track:kick', 'transient_broken', 'blocked by drums'],
         ]);
@@ -206,13 +210,13 @@ describe('computeLiveSlotVisuals', () => {
             "bass: $saw('c2')",
             'const bad = class { accessor x = 1 }',
         ].join('\n');
-        const visuals = computeLiveSlotVisuals(live, {
+        const visuals = computeLiveBufferVisuals(live, {
             committedSources: new Map([['track:bass', "bass: $saw('c2')"]]),
             isRunningBuffer: true,
             runtimeStatuses: new Map(),
         });
-        expect(visuals.some((v) => v.kind === 'broken')).toBe(true);
-        expect(visuals.some((v) => v.kind === 'dirty')).toBe(false);
+        expect(visuals.slots.some((v) => v.kind === 'broken')).toBe(true);
+        expect(visuals.dirtyFacets).toEqual([]);
     });
 });
 
@@ -227,7 +231,6 @@ describe('layoutDirtyHighlights', () => {
         kind: 'modified',
         label: 'x',
         message: 'Unapplied x edit · you',
-        ownerColor: null,
         ownerName: 'you',
         ownerPeerId: 'peer-a',
         slotId: 'track:a',

@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { buildPatchDocumentTree, parseShoreline } from '@shoreline/lang';
 import {
     computeSlotFoldingRanges,
-    findTrackSlotAtOffset,
-    listTrackSlots,
+    findClaimableSlotAtOffset,
+    listClaimableSlots,
 } from '../slotFoldingController';
 
 const SAMPLE_PATCH = [
@@ -31,28 +31,24 @@ describe('slotFoldingController', () => {
         ]);
     });
 
-    it('lists track slots in source order and resolves the track at an offset', () => {
+    it('lists claimable slots in source order and resolves the slot at an offset', () => {
         const tree = parseTree(SAMPLE_PATCH);
 
-        expect(listTrackSlots(tree)).toEqual([
-            { id: 'track:bass', kind: 'track', name: 'bass' },
-            { id: 'track:lead', kind: 'track', name: 'lead' },
-            { id: 'track:hat', kind: 'track', name: 'hat' },
+        expect(listClaimableSlots(tree).map((s) => s.id)).toEqual([
+            'const:root',
+            'track:bass',
+            'track:lead',
+            'track:hat',
         ]);
-
-        // Inside `const root` -> null
-        expect(findTrackSlotAtOffset(tree, 6)).toBeNull();
-        // Inside `bass:` -> bass
         expect(
-            findTrackSlotAtOffset(tree, SAMPLE_PATCH.indexOf('.lpf')),
+            findClaimableSlotAtOffset(tree, SAMPLE_PATCH.indexOf('.lpf')),
         ).toEqual({
             id: 'track:bass',
             kind: 'track',
             name: 'bass',
         });
-        // Inside `hat:` -> hat
         expect(
-            findTrackSlotAtOffset(tree, SAMPLE_PATCH.indexOf('$noise')),
+            findClaimableSlotAtOffset(tree, SAMPLE_PATCH.indexOf('$noise')),
         ).toEqual({
             id: 'track:hat',
             kind: 'track',

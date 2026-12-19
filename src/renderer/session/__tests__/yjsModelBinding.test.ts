@@ -568,4 +568,41 @@ describe('YjsModelBinding', () => {
             "// top\nbass: $saw('c2').lpf($slider('cut', 100, 0, 1000))\nlead: $sine('e4').reverb(2)",
         );
     });
+
+    it('keeps a keystroke typed inside a live preview relative to the previewed text', async () => {
+        const initial = 'gain(0.5)';
+        const hostDoc = new Y.Doc();
+        hostDoc.getText('content').insert(0, initial);
+        const initialState = Y.encodeStateAsUpdate(hostDoc);
+        const model = new FakeTextModel(initial);
+        const binding = new YjsModelBinding({
+            closeFile: vi.fn(),
+            eolLf: 0,
+            getDocState: async () => initialState,
+            getModel: (rel) => (rel === 'main.sl' ? model : null),
+            isActiveModel: (m) => m === model,
+            isConnected: () => true,
+            onModelSynced: vi.fn(),
+            onRemoteContent: vi.fn(),
+            openFile: async () => ({
+                content: initial,
+                savedContent: initial,
+                state: initialState,
+            }),
+            sendUpdate: (_rel, u) => {
+                Y.applyUpdate(hostDoc, u);
+            },
+        });
+        binding.attachModel('main.sl', model);
+        await flushMicrotasks();
+
+        // A remote drag previews 0.5 -> 0.83; the user types '1' between 8 and 3.
+        binding.applyCodePreviewEdits('main.sl', [
+            { end: 8, start: 5, text: '0.83' },
+        ]);
+        binding.applyLocalChanges('main.sl', [model.userEdit(8, 0, '1')]);
+        expect(model.getValue()).toBe('gain(0.813)');
+        expect(hostDoc.getText('content').toJSON()).toBe('gain(0.813)');
+        expect(binding.hasPreview('main.sl')).toBe(false);
+    });
 });

@@ -465,4 +465,79 @@ describe('Always-on Yjs CRDT buffers (Zed-style)', () => {
         );
         expect(store.getContent('corrupt.sl')).toBe('lead: $sine("a4")');
     });
+
+    it('keeps keystrokes typed while a solo doc binds to a session, whether the state merges in a remote edit or the fetch fails', async () => {
+        const hostStore = new WorkspaceDocStore({
+            onNetworkUpdate: vi.fn(),
+            onRendererUpdate: vi.fn(),
+        });
+        let failFetch = false;
+        let releaseFetch: () => void = () => {};
+        const model = new FakeTextModel('abc');
+        let connected = false;
+        const binding = new YjsModelBinding({
+            alwaysOn: true,
+            closeFile: vi.fn(),
+            eolLf: 0,
+            getDocState: async () => {
+                await new Promise<void>((resolve) => {
+                    releaseFetch = resolve;
+                });
+                if (failFetch) {
+                    throw new Error('session dropped');
+                }
+                return hostStore.encodeState('song.sl');
+            },
+            getModel: (key) => (key === '/ws/song.sl' ? model : null),
+            isActiveModel: (m) => m === model,
+            isConnected: () => connected,
+            isSessionDoc: (key) => key.startsWith('/ws/'),
+            onModelSynced: vi.fn(),
+            onRemoteContent: vi.fn(),
+            openFile: vi.fn(),
+            sendUpdate: (_key, update) => {
+                hostStore.applyLocalRendererUpdate('song.sl', update);
+            },
+        });
+        binding.attachModel('/ws/song.sl', model);
+        hostStore.ensureDoc(
+            'song.sl',
+            'abc',
+            binding.encodeState('/ws/song.sl')!,
+        );
+
+        // The Host's state carries a remote edit the renderer has not seen.
+        const peer = new Y.Doc();
+        Y.applyUpdate(peer, hostStore.encodeState('song.sl')!);
+        const peerUpdates: Uint8Array[] = [];
+        peer.on('update', (u: Uint8Array) => peerUpdates.push(u));
+        peer.getText('content').insert(0, '>');
+        hostStore.applyLocalRendererUpdate('song.sl', peerUpdates[0]);
+
+        connected = true;
+        binding.attachSession();
+        binding.applyLocalChanges(
+            '/ws/song.sl',
+            model.localReplace(3, 0, 'XY'),
+        );
+        releaseFetch();
+        await new Promise((r) => setTimeout(r, 0));
+        expect(model.getValue()).toBe('>abcXY');
+        expect(hostStore.getContent('song.sl')).toBe('>abcXY');
+
+        // A failed fetch leaves the doc in step with the model, so later
+        // offsets still land where they were typed.
+        connected = false;
+        binding.detachSession();
+        failFetch = true;
+        connected = true;
+        binding.attachSession();
+        binding.applyLocalChanges('/ws/song.sl', model.localReplace(6, 0, 'Z'));
+        releaseFetch();
+        await new Promise((r) => setTimeout(r, 0));
+        binding.applyLocalChanges('/ws/song.sl', model.localReplace(7, 0, '!'));
+        expect(binding.getText('/ws/song.sl')).toBe('>abcXYZ!');
+        expect(model.getValue()).toBe('>abcXYZ!');
+        peer.destroy();
+    });
 });

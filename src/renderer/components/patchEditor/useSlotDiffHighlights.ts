@@ -8,11 +8,12 @@ import {
     modelUriToSessionBufferPath,
     subscribeSessionBridge,
 } from '../../session/sessionBridge';
+import { computeLiveBufferVisuals } from '../monaco/liveSlotStatus';
 import {
-    computeLiveBufferVisuals,
     layoutDirtyHighlights,
     type DirtyHighlightGroup,
-} from '../monaco/liveSlotStatus';
+} from '../monaco/dirtyHighlightLayout';
+import { tokens } from '../../design/tokens';
 import { formatPath } from '../monaco/monacoHelpers';
 import './slotDiffHighlights.css';
 
@@ -50,16 +51,18 @@ export function useSlotDiffHighlights({
     const runStateRef = useRef(runState);
     const sessionRef = useRef(sessionSnapshot);
     const schemasRef = useRef(schemas);
-    const applyLiveRef = useRef<(() => void) | null>(null);
+    const scheduleLiveRef = useRef<(() => void) | null>(null);
 
-    // 1. Transient flash on newly applied slots after each run.
+    // 1. Transient flash on newly applied slots after each run. Only a new
+    // run's snapshot flashes: control syncs and renames replace the state
+    // object but keep its snapshot.
+    const runSnapshot = runState.snapshot;
     useEffect(() => {
-        if (!editor || !monaco || !runState.snapshot || !runState.bufferId) {
+        const { bufferId } = getSlotRunState();
+        if (!editor || !monaco || !runSnapshot || !bufferId) {
             return;
         }
-        const expectedUri = monaco.Uri.parse(
-            formatPath(runState.bufferId),
-        ).toString();
+        const expectedUri = monaco.Uri.parse(formatPath(bufferId)).toString();
         const transientDecorations = editor.createDecorationsCollection([]);
 
         const model = editor.getModel();
@@ -70,7 +73,7 @@ export function useSlotDiffHighlights({
         ) {
             const maxLine = model.getLineCount();
             const transient: editor.IModelDeltaDecoration[] = [];
-            for (const slot of runState.snapshot.slots) {
+            for (const slot of runSnapshot.slots) {
                 if (slot.change !== 'added' && slot.change !== 'updated') {
                     continue;
                 }
@@ -101,20 +104,20 @@ export function useSlotDiffHighlights({
             clearTimeout(flashTimer);
             transientDecorations.clear();
         };
-    }, [editor, monaco, runState]);
+    }, [editor, monaco, runSnapshot]);
 
     useEffect(() => {
         runStateRef.current = runState;
         sessionRef.current = sessionSnapshot;
         schemasRef.current = schemas;
-        applyLiveRef.current?.();
+        scheduleLiveRef.current?.();
     }, [runState, sessionSnapshot, schemas]);
 
     // 2. Continuous live visualization of dirty facets (self vs others),
     // broken slots, and transitively broken slots while typing.
     useEffect(() => {
         if (!editor || !monaco) {
-            applyLiveRef.current = null;
+            scheduleLiveRef.current = null;
             return;
         }
         const liveDecorations = editor.createDecorationsCollection([]);
@@ -172,7 +175,7 @@ export function useSlotDiffHighlights({
                             hoverMessage: { value: v.message },
                             isWholeLine: true,
                             overviewRuler: {
-                                color: 'rgba(248, 113, 113, 0.85)',
+                                color: tokens.color.session.error,
                                 position: monaco.editor.OverviewRulerLane.Right,
                             },
                         },
@@ -185,7 +188,7 @@ export function useSlotDiffHighlights({
                             hoverMessage: { value: v.message },
                             isWholeLine: true,
                             overviewRuler: {
-                                color: 'rgba(251, 191, 36, 0.8)',
+                                color: tokens.color.palette.amber,
                                 position: monaco.editor.OverviewRulerLane.Right,
                             },
                         },
@@ -218,10 +221,10 @@ export function useSlotDiffHighlights({
             // B. In-code dirty facet highlight + continuous outline (one color for self, one for others)
             const overviewColorFor = (group: DirtyHighlightGroup): string =>
                 group === 'other'
-                    ? 'rgba(251, 146, 60, 0.8)'
+                    ? tokens.color.session.warning
                     : group === 'unclaimed'
-                      ? 'rgba(148, 163, 184, 0.7)'
-                      : 'rgba(56, 189, 248, 0.78)';
+                      ? tokens.color.text.secondary
+                      : tokens.color.session.accent;
 
             const { removedMarkers, segments } = layoutDirtyHighlights(
                 dirtyFacets,
@@ -276,8 +279,6 @@ export function useSlotDiffHighlights({
             liveDecorations.set(next);
         };
 
-        applyLiveRef.current = applyLive;
-
         let modelSub: { dispose: () => void } | null = null;
         let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -290,6 +291,7 @@ export function useSlotDiffHighlights({
                 applyLive();
             }, LIVE_REPARSE_DEBOUNCE_MS);
         };
+        scheduleLiveRef.current = scheduleLive;
 
         const bindModel = () => {
             if (debounceTimer) {
@@ -310,7 +312,7 @@ export function useSlotDiffHighlights({
         const swapSub = editor.onDidChangeModel(bindModel);
 
         return () => {
-            applyLiveRef.current = null;
+            scheduleLiveRef.current = null;
             if (debounceTimer) {
                 clearTimeout(debounceTimer);
             }

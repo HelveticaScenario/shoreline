@@ -8,31 +8,26 @@ import {
 import type { editor } from 'monaco-editor';
 import type { RemoteCursorState } from '../../shared/sessionTypes';
 import electronAPI from '../electronAPI';
-import { formatPath, unformatPath } from '../components/monaco/monacoHelpers';
+import { formatPath } from '../components/monaco/monacoHelpers';
 import type { Monaco } from '../hooks/useCustomMonaco';
 import { RemoteCursorOverlay } from './remoteCursorOverlay';
 import {
     fromSessionBufferPath,
     getSessionBridgeState,
     isInMultiplayerSession,
-    isSessionApplyingRemote,
     modelUriToSessionBufferPath,
-    notifyRemoteBufferUpdate,
-    setBufferGestureHook,
-    setBufferStateEncoder,
-    setSessionApplyingRemote,
-    setSessionCodePreviewHandler,
-    setSessionModelTextGetter,
-    setSessionRelPosEncoder,
-    setSessionRelPosResolver,
-    setSessionResyncModelHandler,
-    setSessionSyncPreviewHandler,
     setSessionUndoRedoHandler,
     subscribeSessionBridge,
-    toSessionBufferPath,
-    trackPendingAutoClaim,
 } from './sessionBridge';
-import { YjsModelBinding } from './yjsModelBinding';
+import { setSessionEditorBinding } from './sessionEditorBinding';
+import type { YjsModelBinding } from './yjsModelBinding';
+import {
+    createEditorYjsBinding,
+    registerBufferHooks,
+    trackAllModels,
+    uriToBufferId,
+} from './editorYjsBinding';
+import { useRemoteLockPreviewResync } from './useRemoteLockPreviewResync';
 
 const CURSOR_THROTTLE_MS = 50;
 
@@ -44,37 +39,6 @@ interface UseSessionEditorSyncParams {
     onRemoteBufferContent?: (absPath: string, content: string) => void;
     /** Inform `useBufferModels` that the model now holds `content`. */
     onModelSynced?: (content: string) => void;
-}
-
-function uriToBufferId(
-    uri:
-        | { fsPath?: string; path?: string; toString?: () => string }
-        | null
-        | undefined,
-    idByUri: ReadonlyMap<string, string>,
-): string | null {
-    if (!uri) {
-        return null;
-    }
-    const serialized = uri.toString?.();
-    if (serialized) {
-        const exact = idByUri.get(serialized);
-        if (exact) {
-            return exact;
-        }
-    }
-    const raw = uri.fsPath ?? uri.path;
-    if (!raw) {
-        return null;
-    }
-    const unformatted = unformatPath(raw);
-    if (
-        unformatted.startsWith('/untitled-') ||
-        unformatted.startsWith('/untitled:')
-    ) {
-        return unformatted.slice(1);
-    }
-    return unformatted;
 }
 
 /**
@@ -143,61 +107,13 @@ export function useSessionEditorSync({
         const resolveActiveBufferId = () =>
             uriToBufferId(editor.getModel()?.uri, idByUriRef.current);
 
-        const binding = new YjsModelBinding({
-            alwaysOn: true,
-            closeFile: (bufferId) => {
-                const rel = toSessionBufferPath(bufferId);
-                if (rel) {
-                    void electronAPI.session.closeFile(rel);
-                }
-            },
-            eolLf: monaco.editor.EndOfLineSequence.LF,
-            getDocState: (bufferId) => {
-                const rel = toSessionBufferPath(bufferId);
-                return rel
-                    ? electronAPI.session.getDocState(rel)
-                    : Promise.resolve(null);
-            },
-            getModel: (bufferId) => {
-                const m = monaco.editor.getModel(
-                    monaco.Uri.parse(formatPath(bufferId)),
-                );
-                return m && !m.isDisposed() ? m : null;
-            },
-            isActiveModel: (model) => editor.getModel() === model,
-            isConnected: isInMultiplayerSession,
-            isSessionDoc: (bufferId) => toSessionBufferPath(bufferId) !== null,
-            onApplyingRemoteChange: setSessionApplyingRemote,
+        const binding = createEditorYjsBinding(editor, monaco, {
             onDocChanged: (bufferId, hydratedNow) => {
                 onDocChangedRef.current?.(bufferId, hydratedNow);
             },
             onModelSynced: (content) => handleModelSynced(content),
-            onPreviewContent: (bufferId, content) => {
-                handleRemoteContent(bufferId, content);
-            },
-            onRemoteContent: (bufferId, content) => {
-                handleRemoteContent(bufferId, content);
-                notifyRemoteBufferUpdate(bufferId);
-            },
-            openFile: (bufferId) => {
-                const rel = toSessionBufferPath(bufferId);
-                if (!rel) {
-                    return Promise.reject(
-                        new Error(`Buffer "${bufferId}" is outside workspace`),
-                    );
-                }
-                return electronAPI.session.openFile(rel);
-            },
-            sendUpdate: (bufferId, update) => {
-                const rel = toSessionBufferPath(bufferId);
-                if (rel && isInMultiplayerSession()) {
-                    trackPendingAutoClaim(
-                        electronAPI.session
-                            .applyYjsUpdate(rel, update)
-                            .catch(() => {}),
-                    );
-                }
-            },
+            onRemoteContent: (bufferId, content) =>
+                handleRemoteContent(bufferId, content),
         });
         bindingRef.current = binding;
 
@@ -230,49 +146,11 @@ export function useSessionEditorSync({
             'shorelineInSessionDoc',
         );
 
-        setBufferStateEncoder((bufferId, expectedContent) =>
-            binding.encodeState(bufferId, expectedContent),
+        const unregisterBufferHooks = registerBufferHooks(
+            binding,
+            () => idByUriRef.current,
         );
-        setBufferGestureHook({
-            runInGesture: (uri, isContinuation, fn) => {
-                const bufferId = uriToBufferId(uri, idByUriRef.current);
-                if (bufferId) {
-                    binding.runInGesture(bufferId, isContinuation, fn);
-                } else {
-                    fn();
-                }
-            },
-            stopUndoCapturing: (uri) => {
-                const bufferId = uriToBufferId(uri, idByUriRef.current);
-                if (bufferId) {
-                    binding.stopUndoCapturing(bufferId);
-                }
-            },
-        });
-        setSessionRelPosEncoder((pathOrRel, offset) => {
-            const bufferId = fromSessionBufferPath(pathOrRel) ?? pathOrRel;
-            return binding.encodeRelPos(bufferId, offset);
-        });
-        setSessionRelPosResolver((pathOrRel, bytes) => {
-            const bufferId = fromSessionBufferPath(pathOrRel) ?? pathOrRel;
-            return binding.resolveRelPos(bufferId, bytes);
-        });
-        setSessionCodePreviewHandler((pathOrRel, edits) => {
-            const bufferId = fromSessionBufferPath(pathOrRel) ?? pathOrRel;
-            return binding.applyCodePreviewEdits(bufferId, edits);
-        });
-        setSessionModelTextGetter((pathOrRel) => {
-            const bufferId = fromSessionBufferPath(pathOrRel) ?? pathOrRel;
-            return binding.getModelText(bufferId);
-        });
-        setSessionResyncModelHandler((pathOrRel) => {
-            const bufferId = fromSessionBufferPath(pathOrRel) ?? pathOrRel;
-            binding.resyncModel(bufferId);
-        });
-        setSessionSyncPreviewHandler((pathOrRel) => {
-            const bufferId = fromSessionBufferPath(pathOrRel) ?? pathOrRel;
-            return binding.syncLocalPreviewToYjs(bufferId);
-        });
+        setSessionEditorBinding(binding);
         setSessionUndoRedoHandler((command) => {
             const bufferId = resolveActiveBufferId();
             if (!bufferId || !binding.hasDoc(bufferId)) {
@@ -286,49 +164,11 @@ export function useSessionEditorSync({
             return true;
         });
 
-        // Listen to ALL open Monaco models (not just the active model) so
-        // edits to background models (Performance Window, LSP code actions,
-        // async EditGesture formatting after tab switch) stay in sync with Yjs.
-        const modelDisposables = new Map<
-            editor.ITextModel,
-            { dispose: () => void }
-        >();
-        const trackModel = (model: editor.ITextModel) => {
-            if (model.isDisposed() || modelDisposables.has(model)) {
-                return;
-            }
-            const bufferId = uriToBufferId(model.uri, idByUriRef.current);
-            if (!bufferId) {
-                return;
-            }
-            binding.attachModel(bufferId, model);
-            const changeSub = model.onDidChangeContent((event) => {
-                if (isSessionApplyingRemote()) {
-                    return;
-                }
-                const targetId = uriToBufferId(model.uri, idByUriRef.current);
-                if (!targetId) {
-                    return;
-                }
-                binding.applyLocalChanges(targetId, event.changes);
-            });
-            const disposeSub = model.onWillDispose(() => {
-                changeSub.dispose();
-                disposeSub.dispose();
-                modelDisposables.delete(model);
-            });
-            modelDisposables.set(model, {
-                dispose: () => {
-                    changeSub.dispose();
-                    disposeSub.dispose();
-                },
-            });
-        };
-
-        for (const existing of monaco.editor.getModels()) {
-            trackModel(existing);
-        }
-        const createModelSub = monaco.editor.onDidCreateModel(trackModel);
+        const models = trackAllModels(
+            monaco,
+            binding,
+            () => idByUriRef.current,
+        );
 
         const attachToActiveModel = () => {
             const model = editor.getModel();
@@ -337,7 +177,7 @@ export function useSessionEditorSync({
                 : null;
             ctxKey.set(Boolean(bufferId));
             if (model && bufferId) {
-                trackModel(model);
+                models.track(model);
                 binding.attachModel(bufferId, model);
             }
         };
@@ -346,23 +186,13 @@ export function useSessionEditorSync({
         const swapDisposable = editor.onDidChangeModel(attachToActiveModel);
 
         return () => {
-            createModelSub.dispose();
-            for (const sub of modelDisposables.values()) {
-                sub.dispose();
-            }
-            modelDisposables.clear();
+            models.dispose();
             swapDisposable.dispose();
             binding.disposeAll();
             bindingRef.current = null;
-            setBufferStateEncoder(null);
-            setBufferGestureHook(null);
-            setSessionCodePreviewHandler(null);
-            setSessionModelTextGetter(null);
-            setSessionRelPosEncoder(null);
-            setSessionRelPosResolver(null);
+            unregisterBufferHooks();
+            setSessionEditorBinding(null);
             setSessionUndoRedoHandler(null);
-            setSessionResyncModelHandler(null);
-            setSessionSyncPreviewHandler(null);
             ctxKey.set(false);
             inSessionDocKeyRef.current = null;
         };
@@ -523,43 +353,5 @@ export function useSessionEditorSync({
         bindingRef.current.syncOpenFiles(new Set(openFiles));
     }, [editor, monaco, connected, openFiles]);
 
-    // If a remote peer releases a control lock (e.g. cancelled drag or abrupt
-    // disconnect) without a Yjs commit landing, reconcile any lingering live
-    // code preview back to authoritative Y.Doc text after a brief grace window.
-    const prevRemoteLockPathsRef = useRef(new Set<string>());
-    useEffect(() => {
-        const currentRemotePaths = new Set<string>();
-        if (connected && snapshot.controlLocks) {
-            for (const [relPath, locks] of Object.entries(
-                snapshot.controlLocks,
-            )) {
-                for (const lock of Object.values(locks)) {
-                    if (lock.peerId !== snapshot.selfId) {
-                        currentRemotePaths.add(relPath);
-                        break;
-                    }
-                }
-            }
-        }
-        const timers: ReturnType<typeof setTimeout>[] = [];
-        for (const prevPath of prevRemoteLockPathsRef.current) {
-            if (!currentRemotePaths.has(prevPath)) {
-                const absPath = fromSessionBufferPath(prevPath) ?? prevPath;
-                timers.push(
-                    setTimeout(() => {
-                        const binding = bindingRef.current;
-                        if (binding?.hasPreview(absPath)) {
-                            binding.resyncModel(absPath);
-                        }
-                    }, 250),
-                );
-            }
-        }
-        prevRemoteLockPathsRef.current = currentRemotePaths;
-        return () => {
-            for (const t of timers) {
-                clearTimeout(t);
-            }
-        };
-    }, [connected, snapshot.controlLocks, snapshot.selfId]);
+    useRemoteLockPreviewResync(connected, snapshot, bindingRef);
 }

@@ -7,10 +7,10 @@ import type { HistoryCommand } from '../app/hooks/useControls';
 import type { ChangePhase } from '../inlinePanel/gestures';
 import { useSurfaceCommands } from '../keybindings/surfaceCommands';
 import {
-    getRemoteControlLock,
     getSessionBridgeState,
     subscribeSessionBridge,
 } from '../session/sessionBridge';
+import { getRemoteControlLock } from '../session/sessionControlDrag';
 import { ButtonControl } from './controlPanel/ButtonControl';
 import {
     controlTooltip,

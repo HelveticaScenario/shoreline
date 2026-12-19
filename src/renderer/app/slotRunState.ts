@@ -14,8 +14,8 @@ import type {
     SlotStatusEntry,
 } from '../../shared/dsl/slotTypes';
 import {
-    applyLiveControlEventToSlotSources,
     applyLiveControlIntentToSlotSources,
+    controlApplyEventToIntent,
 } from '../../shared/liveControlSlotSync';
 import type {
     SemanticControlIntent,
@@ -33,6 +33,7 @@ export interface RecordedSlotRuntimeStatus {
 
 export interface SlotRunState {
     bufferId: string | null;
+    /** Bumped by each recorded run and each clear, never by control syncs. */
     runSeq: number;
     snapshot: DisplayPatchSnapshot | null;
     /** Last cleanly committed `sourceText` per slot ID for dirty-state detection. */
@@ -226,7 +227,6 @@ export function syncCommittedControlIntent(
     currentState = {
         ...currentState,
         committedSources: nextCommitted,
-        runSeq: currentState.runSeq + 1,
     };
     notify();
 }
@@ -240,29 +240,10 @@ export function syncCommittedControlEvent(
     event: SessionControlApplyEvent,
     style?: CodeStyle,
 ): void {
-    if (
-        !bufferId ||
-        currentState.bufferId !== bufferId ||
-        currentState.committedSources.size === 0
-    ) {
-        return;
+    const intent = controlApplyEventToIntent(event);
+    if (intent) {
+        syncCommittedControlIntent(bufferId, intent, style);
     }
-    const updated = applyLiveControlEventToSlotSources(
-        currentState.committedSources,
-        event,
-        style,
-    );
-    if (!updated) {
-        return;
-    }
-    const nextCommitted = new Map(currentState.committedSources);
-    nextCommitted.set(updated.slotId, updated.nextSourceText);
-    currentState = {
-        ...currentState,
-        committedSources: nextCommitted,
-        runSeq: currentState.runSeq + 1,
-    };
-    notify();
 }
 
 export function clearSlotRunState(): void {

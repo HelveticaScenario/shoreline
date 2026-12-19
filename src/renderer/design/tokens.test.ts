@@ -34,7 +34,10 @@ const SHARED_CSS_TOKENS: Readonly<Record<string, string>> = {
     '--palette-mauve': tokens.color.palette.mauve,
     '--palette-sky': tokens.color.palette.sky,
     '--palette-teal': tokens.color.palette.teal,
+    '--session-accent': tokens.color.session.accent,
+    '--session-error': tokens.color.session.error,
     '--session-ink': tokens.color.session.ink,
+    '--session-warning': tokens.color.session.warning,
     '--text-bright': tokens.color.text.bright,
     '--text-inverse': tokens.color.text.inverse,
     '--text-muted': tokens.color.text.muted,
@@ -48,6 +51,7 @@ const SHARED_CSS_TOKENS: Readonly<Record<string, string>> = {
 const RUNTIME_CSS_VARS = new Set([
     '--chip-color',
     '--code-backdrop-opacity',
+    '--lock-color',
     '--pianoroll-ruler',
     '--pianoroll-chords',
     '--pianoroll-cell-padding',

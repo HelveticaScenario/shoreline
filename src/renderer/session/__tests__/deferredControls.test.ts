@@ -16,10 +16,29 @@ import {
     fromSessionBufferPath,
     getSessionBridgeState,
     modelUriToSessionBufferPath,
-    setControlCommitHandler,
     setSessionSnapshot,
     toSessionBufferPath,
 } from '../sessionBridge';
+
+/** Stub the preload session API that `sessionBridge` calls. */
+function stubCommitControl(
+    commitControl: (intent: SemanticControlIntent) => Promise<unknown>,
+    setControlLock: (
+        bufferPath: string,
+        controlId: string,
+        locked: boolean,
+    ) => Promise<void> = async () => {},
+): void {
+    vi.stubGlobal('window', {
+        electronAPI: {
+            session: {
+                commitControl,
+                sendLiveControl: async () => {},
+                setControlLock,
+            },
+        },
+    });
+}
 
 function connectSession(workspaceRoot = '/tmp/session-ws'): void {
     setSessionSnapshot({
@@ -38,7 +57,7 @@ function connectSession(workspaceRoot = '/tmp/session-ws'): void {
 
 describe('sessionBridge path normalization', () => {
     afterEach(() => {
-        setControlCommitHandler(null);
+        vi.unstubAllGlobals();
         setSessionSnapshot({
             clockOffsetMs: 0,
             fileTree: [],
@@ -115,7 +134,7 @@ describe('sessionBridge path normalization', () => {
 
 describe('deferred multiplayer live controls', () => {
     afterEach(() => {
-        setControlCommitHandler(null);
+        vi.unstubAllGlobals();
         setSessionSnapshot({
             clockOffsetMs: 0,
             fileTree: [],
@@ -134,11 +153,15 @@ describe('deferred multiplayer live controls', () => {
         const commitControlMock = vi.fn(
             async (_intent: SemanticControlIntent) => ({ applied: true }),
         );
-        setControlCommitHandler(commitControlMock);
+        stubCommitControl(commitControlMock);
         connectSession('/tmp/session-ws');
 
         const setModuleParam = vi.fn(async () => {});
-        const mixer = new MixerController({ setModuleParam });
+        const setMixerMuteSolo = vi.fn(async () => ({}));
+        const mixer = new MixerController({
+            setMixerMuteSolo,
+            setModuleParam,
+        });
 
         const pushEditOperations = vi.fn();
         // Active tab is other.sl, while the running patch is main.sl!
@@ -226,6 +249,7 @@ describe('deferred multiplayer live controls', () => {
         // Single-property mute toggle sends `{ type: 'state', prop: 'mute', value: true }`.
         commitControlMock.mockClear();
         mixer.tracks.toggle('bass', 'mute', false);
+        expect(setMixerMuteSolo).toHaveBeenCalledWith('bass', true, undefined);
         expect(commitControlMock).toHaveBeenCalledWith(
             expect.objectContaining({
                 action: { prop: 'mute', type: 'state', value: true },
@@ -240,11 +264,55 @@ describe('deferred multiplayer live controls', () => {
         expect(getSessionBridgeState().diverged).toBe(false);
     });
 
+    it('releases a mixer drag a peer took over, so the next drag requests the lock again', () => {
+        const locks: boolean[] = [];
+        stubCommitControl(
+            async () => ({ applied: true }),
+            async (_path, _id, locked) => {
+                locks.push(locked);
+            },
+        );
+        connectSession('/tmp/session-ws');
+        const mixer = new MixerController({
+            setMixerMuteSolo: vi.fn(),
+            setModuleParam: vi.fn(),
+        });
+        mixer.commit(
+            [
+                {
+                    baseChannel: 0,
+                    channels: 2,
+                    gain: { locked: false, moduleId: 'gain_1', value: 5 },
+                    isBus: false,
+                    key: 'bass',
+                    label: 'bass',
+                    main: false,
+                    moduleId: 'vu_1',
+                    mute: false,
+                    muteModuleId: 'mute_1',
+                    pan: { locked: false, moduleId: 'pan_1', value: 0 },
+                    portName: 'output',
+                    sends: [],
+                    solo: false,
+                },
+            ],
+            null,
+            'source-uuid-1',
+            null,
+            '/tmp/session-ws/main.sl',
+        );
+        mixer.edits.setControlLock('bass', 'gain', true);
+        mixer.gain.change('bass', -6, false);
+        mixer.edits.cancelDrag('bass', 'gain');
+        mixer.edits.setControlLock('bass', 'gain', true);
+        expect(locks).toEqual([true, false, true]);
+    });
+
     it('defers scope config edits using stripped .mts URI without marking audio diverged', () => {
         const commitControlMock = vi.fn(
             async (_intent: SemanticControlIntent) => ({ applied: true }),
         );
-        setControlCommitHandler(commitControlMock);
+        stubCommitControl(commitControlMock);
         connectSession('/tmp/session-ws');
 
         const source = "out: $saw('c2').scope({ height: 80 })";

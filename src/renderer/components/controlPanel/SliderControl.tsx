@@ -8,7 +8,7 @@ import {
     voltsToPosition,
 } from '../../app/sliderPositions';
 import { voltsToHz, voltsToNoteName } from '../../../shared/dsl/sliderUnits';
-import type { RemoteControlLockInfo } from '../../session/sessionBridge';
+import type { RemoteControlLockInfo } from '../../session/sessionControlDrag';
 import {
     controlTooltip,
     jumpHandlers,

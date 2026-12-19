@@ -55,6 +55,8 @@ export interface PatchUi extends RunningPatchUi {
     /** One anchor per meter on its label's first character, index-aligned
      *  with `vuOutputs`; the main meter has none. */
     vuAnchors: ModelAnchors | null;
+    /** Whether each track is heard, by key, as the engine gates the patch. */
+    mixerGates: Readonly<Record<string, boolean>>;
     eqPanels: PanelSetup<PanelRuntime>;
     keyframesPanels: PanelSetup<KeyframesPanel>;
     interpolationResolutions: DSLExecuteResult['interpolationResolutions'];
@@ -247,6 +249,7 @@ export function buildPatchUi(
         eqPanels: eqController.stage(result, editorInstance),
         interpolationResolutions: result.interpolationResolutions,
         keyframesPanels: keyframesController.stage(result, editorInstance),
+        mixerGates: result.mixerGates ?? {},
         sliderDefs,
         sourceId,
         videoPreviews: editorInstance

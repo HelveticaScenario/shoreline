@@ -5,15 +5,22 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { mount } from '../../../__tests__/mount';
 import { realTextModel } from '../../__tests__/textModel';
 
-const { electronAPI, editorNow } = vi.hoisted(() => ({
+const { electronAPI, editorNow, inSession } = vi.hoisted(() => ({
     editorNow: { current: null as unknown },
     electronAPI: {
         executeDSL: vi.fn(),
         languageServer: { patchClosed: vi.fn() },
+        session: { playbackRun: vi.fn() },
         synthesizer: { getModuleParams: vi.fn(), stop: vi.fn() },
     },
+    inSession: { current: false },
 }));
 vi.mock('../../../electronAPI', () => ({ default: electronAPI }));
+vi.mock('../../../session/sessionBridge', async (importActual) => ({
+    ...(await importActual<object>()),
+    isInMultiplayerSession: () => inSession.current,
+    toSessionBufferPath: (bufferId: string) => bufferId,
+}));
 // The mixer writes no code here, so the editor stays out.
 vi.mock('../../editGesture', () => ({ gestureOn: () => null }));
 vi.mock('../../../keybindings/dispatch', () => ({
@@ -59,7 +66,10 @@ let mixer: MixerController;
 /** A mounted runner, whose fields follow each render. */
 function mountRunner() {
     const runner = {} as ReturnType<typeof usePatchRunner>;
-    mixer = new MixerController({ setModuleParam: () => Promise.resolve() });
+    mixer = new MixerController({
+        setMixerMuteSolo: () => Promise.resolve({}),
+        setModuleParam: () => Promise.resolve(),
+    });
     function Runner() {
         Object.assign(
             runner,
@@ -99,6 +109,7 @@ beforeEach(() => {
     vi.clearAllMocks();
     electronAPI.synthesizer.getModuleParams.mockResolvedValue({});
     editorNow.current = null;
+    inSession.current = false;
 });
 
 describe('a run', () => {
@@ -174,6 +185,42 @@ describe('a run', () => {
         expect(runner.runningBufferId).toBe('song.sl');
         expect(runner.patchUi.sliderDefs).toEqual([SLIDER]);
         expect(errors.clear).toHaveBeenCalledOnce();
+    });
+});
+
+describe('a run in a session', () => {
+    test('goes to the Host instead of the local engine', async () => {
+        inSession.current = true;
+        const runner = mountRunner();
+        electronAPI.session.playbackRun.mockResolvedValue({ kind: 'run' });
+        await act(() => runner.submit('NextBar'));
+        expect(electronAPI.session.playbackRun).toHaveBeenCalledWith(
+            'song.sl',
+            'NextBar',
+        );
+        expect(electronAPI.executeDSL).not.toHaveBeenCalled();
+    });
+
+    test('that is cancelled shows no error', async () => {
+        inSession.current = true;
+        const runner = mountRunner();
+        electronAPI.session.playbackRun.mockResolvedValue({
+            kind: 'cancelled',
+        });
+        await act(() => runner.submit());
+        expect(errors.fail).not.toHaveBeenCalled();
+    });
+
+    test('that fails shows its message', async () => {
+        inSession.current = true;
+        const runner = mountRunner();
+        electronAPI.session.playbackRun.mockRejectedValue(
+            new Error('Asset sync failed for Guest: disk full'),
+        );
+        await act(() => runner.submit());
+        expect(errors.fail).toHaveBeenCalledWith(
+            'Asset sync failed for Guest: disk full',
+        );
     });
 });
 
@@ -282,6 +329,19 @@ test('shows the engine values of mixer dials on commit, and no mute from a close
     expect(mixer.store.output('bass')?.mute).toBe(false);
 });
 
+test("shows the engine's gates of the patch it ran", async () => {
+    const runner = mountRunner();
+    electronAPI.executeDSL.mockResolvedValue({
+        ...MIXED,
+        mixerGates: { bass: false, lead: true },
+    });
+    await act(() => runner.submit());
+    expect(Object.fromEntries(mixer.store.getSnapshot().gates)).toEqual({
+        bass: false,
+        lead: true,
+    });
+});
+
 test('shows a solo clicked while the patch compiled once it plays', async () => {
     let played!: (result: DSLExecuteResult) => void;
     electronAPI.executeDSL.mockImplementation(
@@ -290,8 +350,8 @@ test('shows a solo clicked while the patch compiled once it plays', async () => 
                 played = resolve;
             }),
     );
-    // The engine applies the solo's gate edit on top of the patch, so lead's
-    // gate reads closed.
+    // The engine applies the solo on top of the patch, so lead's gate reads
+    // closed.
     electronAPI.synthesizer.getModuleParams.mockResolvedValue({
         'mute-lead': { value: 0 },
     });

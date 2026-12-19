@@ -4,7 +4,6 @@ import {
     buildRunTable,
     createFacetParamResolver,
     diffSlotFacets,
-    facetCovers,
     LineIndex,
     parseShoreline,
     unrunnableForms,
@@ -13,11 +12,12 @@ import {
 import type {
     BufferSlotClaims,
     SessionPeer,
-    SlotClaimRecord,
 } from '../../../shared/sessionTypes';
 import type { RecordedSlotRuntimeStatus } from '../../app/slotRunState';
+import { slotDisplayName } from '../../app/slotDisplayName';
+import { createDirtyFacetPusher } from './liveDirtyFacets';
 
-export type LiveSlotVisualKind = 'broken' | 'transient_broken' | 'dirty';
+export type LiveSlotVisualKind = 'broken' | 'transient_broken';
 
 export interface LiveSlotVisual {
     slotId: string;
@@ -50,7 +50,6 @@ export interface LiveDirtyFacetVisual {
     /** Claiming peer metadata when in a multiplayer session; null if solo / unclaimed. */
     ownerPeerId: string | null;
     ownerName: string | null;
-    ownerColor: string | null;
     isSelf: boolean;
     message: string;
 }
@@ -60,25 +59,6 @@ export interface LiveBufferVisuals {
     slots: LiveSlotVisual[];
     /** Exact in-code dirty expression/facet highlights + owner metadata. */
     dirtyFacets: LiveDirtyFacetVisual[];
-}
-
-function formatSlotName(slotId: string): string {
-    if (slotId.startsWith('const:')) {
-        return `const ${slotId.slice('const:'.length)}`;
-    }
-    if (slotId.startsWith('track:')) {
-        return slotId.slice('track:'.length);
-    }
-    if (slotId.startsWith('setting:')) {
-        return slotId.slice('setting:'.length);
-    }
-    if (slotId.startsWith('call:')) {
-        return slotId.slice('call:'.length);
-    }
-    if (slotId.startsWith('stmt:')) {
-        return 'statement';
-    }
-    return slotId;
 }
 
 function headerEndCol(
@@ -93,29 +73,6 @@ function headerEndCol(
         end -= 1;
     }
     return end - lineStart + 1;
-}
-
-function findOwnerClaim(
-    claims: BufferSlotClaims | undefined,
-    facetId: string,
-): SlotClaimRecord | null {
-    if (!claims) {
-        return null;
-    }
-    const direct = claims[facetId];
-    if (direct) {
-        return direct;
-    }
-    let best: SlotClaimRecord | null = null;
-    for (const rec of Object.values(claims)) {
-        if (facetCovers(rec.slotId, facetId)) {
-            // Prefer the most specific covering claim.
-            if (!best || rec.slotId.length > best.slotId.length) {
-                best = rec;
-            }
-        }
-    }
-    return best;
 }
 
 /**
@@ -182,65 +139,13 @@ export function computeLiveBufferVisuals(
     const slots: LiveSlotVisual[] = [];
     const dirtyFacets: LiveDirtyFacetVisual[] = [];
 
-    const pushDirtyFacet = (
-        slotId: string,
-        facetId: string,
-        kind: DirtyFacetKind,
-        label: string,
-        startOffset: number,
-        endOffset: number,
-        isNewSlot = false,
-    ) => {
-        const clampedStart = Math.max(0, Math.min(startOffset, source.length));
-        const clampedEnd =
-            kind === 'removed' && startOffset === endOffset
-                ? clampedStart
-                : Math.max(
-                      clampedStart,
-                      Math.min(
-                          endOffset > clampedStart
-                              ? endOffset
-                              : clampedStart + 1,
-                          source.length,
-                      ),
-                  );
-        const startPos = lines.positionAt(clampedStart);
-        const endPos = lines.positionAt(clampedEnd);
-        const claim = findOwnerClaim(claims, facetId);
-        const peer = claim ? peerById.get(claim.peerId) : undefined;
-        const isSelf = Boolean(claim && selfId && claim.peerId === selfId);
-        const ownerName = claim
-            ? isSelf
-                ? 'you'
-                : (peer?.name ?? 'Peer')
-            : null;
-        const message = isNewSlot
-            ? ownerName
-                ? `New slot · ${ownerName}`
-                : 'New slot (unapplied)'
-            : kind === 'removed'
-              ? ownerName
-                  ? `Removed ${label} · ${ownerName}`
-                  : `Removed ${label}`
-              : ownerName
-                ? `Unapplied ${label} edit · ${ownerName}`
-                : `Unapplied ${label} edit`;
-        dirtyFacets.push({
-            endColumn: endPos.character + 1,
-            endLine: endPos.line + 1,
-            facetId,
-            isSelf,
-            kind,
-            label,
-            message,
-            ownerColor: peer?.color ?? null,
-            ownerName,
-            ownerPeerId: claim?.peerId ?? null,
-            slotId,
-            startColumn: startPos.character + 1,
-            startLine: startPos.line + 1,
-        });
-    };
+    const pushDirtyFacet = createDirtyFacetPusher(dirtyFacets, {
+        claims,
+        lines,
+        peerById,
+        selfId,
+        source,
+    });
 
     for (const slot of tree.slots) {
         if (slot.kind === 'type') {
@@ -299,7 +204,7 @@ export function computeLiveBufferVisuals(
             const blockers = [
                 ...new Set([...slot.upstreamBlockers, ...symbolicBlockers]),
             ];
-            const names = blockers.map(formatSlotName);
+            const names = blockers.map(slotDisplayName);
             const label = names.length > 0 ? names.join(', ') : 'upstream';
             slots.push({
                 endLine,
@@ -326,7 +231,7 @@ export function computeLiveBufferVisuals(
             const isTransient =
                 runtime.reason === 'upstream_error' ||
                 runtime.reason === 'blocked_by_dependent';
-            const blockerNames = (runtime.blockers ?? []).map(formatSlotName);
+            const blockerNames = (runtime.blockers ?? []).map(slotDisplayName);
             const inlineBadge =
                 isTransient && blockerNames.length > 0
                     ? `blocked by ${blockerNames.join(', ')}`
@@ -383,174 +288,4 @@ export function computeLiveBufferVisuals(
     }
 
     return { dirtyFacets, slots };
-}
-
-export type DirtyHighlightGroup = 'self' | 'other' | 'unclaimed';
-
-export interface DirtyHighlightSegment {
-    line: number;
-    startColumn: number;
-    endColumn: number;
-    group: DirtyHighlightGroup;
-    message: string;
-}
-
-export interface DirtyRemovedMarker {
-    line: number;
-    column: number;
-    label: string;
-    group: DirtyHighlightGroup;
-    message: string;
-}
-
-/**
- * Expands dirty facet ranges into per-line segments and merges horizontally
- * touching or overlapping segments of the same visual group (`self`, `other`,
- * `unclaimed`) on each line so adjacent highlights render as one continuous
- * outline.
- */
-export function layoutDirtyHighlights(
-    dirtyFacets: readonly LiveDirtyFacetVisual[],
-    maxLine: number,
-    lineMaxColumn: (line: number) => number,
-    connected: boolean,
-): {
-    segments: DirtyHighlightSegment[];
-    removedMarkers: DirtyRemovedMarker[];
-} {
-    const removedMarkers: DirtyRemovedMarker[] = [];
-    interface RawSeg {
-        line: number;
-        startColumn: number;
-        endColumn: number;
-        group: DirtyHighlightGroup;
-        messages: string[];
-    }
-    const byGroupAndLine = new Map<string, RawSeg[]>();
-
-    for (const f of dirtyFacets) {
-        const startLine = Math.max(1, Math.min(f.startLine, maxLine));
-        const endLine = Math.max(startLine, Math.min(f.endLine, maxLine));
-        const group: DirtyHighlightGroup =
-            f.ownerPeerId && !f.isSelf
-                ? 'other'
-                : connected && !f.ownerPeerId
-                  ? 'unclaimed'
-                  : 'self';
-
-        if (
-            f.kind === 'removed' &&
-            startLine === endLine &&
-            f.startColumn === f.endColumn
-        ) {
-            removedMarkers.push({
-                column: f.startColumn,
-                group,
-                label: f.label,
-                line: startLine,
-                message: f.message,
-            });
-            continue;
-        }
-
-        for (let line = startLine; line <= endLine; line++) {
-            const lineMax = Math.max(1, lineMaxColumn(line));
-            const startColumn =
-                line === startLine
-                    ? Math.max(1, Math.min(f.startColumn, lineMax))
-                    : 1;
-            const endColumn =
-                line === endLine
-                    ? Math.max(startColumn, Math.min(f.endColumn, lineMax))
-                    : lineMax;
-            if (endColumn <= startColumn) {
-                continue;
-            }
-            const key = `${group}:${line}`;
-            let bucket = byGroupAndLine.get(key);
-            if (!bucket) {
-                bucket = [];
-                byGroupAndLine.set(key, bucket);
-            }
-            bucket.push({
-                endColumn,
-                group,
-                line,
-                messages: [f.message],
-                startColumn,
-            });
-        }
-    }
-
-    const segments: DirtyHighlightSegment[] = [];
-    for (const list of byGroupAndLine.values()) {
-        list.sort(
-            (a, b) =>
-                a.startColumn - b.startColumn || a.endColumn - b.endColumn,
-        );
-        const merged: RawSeg[] = [];
-        for (const seg of list) {
-            const prev = merged[merged.length - 1];
-            if (prev && seg.startColumn <= prev.endColumn) {
-                if (seg.endColumn > prev.endColumn) {
-                    prev.endColumn = seg.endColumn;
-                }
-                for (const m of seg.messages) {
-                    if (!prev.messages.includes(m)) {
-                        prev.messages.push(m);
-                    }
-                }
-            } else {
-                merged.push({ ...seg, messages: [...seg.messages] });
-            }
-        }
-        for (const seg of merged) {
-            segments.push({
-                endColumn: seg.endColumn,
-                group: seg.group,
-                line: seg.line,
-                message: seg.messages.join('\n'),
-                startColumn: seg.startColumn,
-            });
-        }
-    }
-
-    segments.sort((a, b) => a.line - b.line || a.startColumn - b.startColumn);
-
-    return { removedMarkers, segments };
-}
-
-/**
- * Backward-compatible summary returning slot-level visuals including a `dirty`
- * entry for any slot that has one or more dirty facets.
- */
-export function computeLiveSlotVisuals(
-    source: string,
-    options: {
-        isRunningBuffer: boolean;
-        committedSources: ReadonlyMap<string, string>;
-        runtimeStatuses: ReadonlyMap<string, RecordedSlotRuntimeStatus>;
-        claims?: BufferSlotClaims;
-        peers?: readonly SessionPeer[];
-        selfId?: string | null;
-    },
-): LiveSlotVisual[] {
-    const res = computeLiveBufferVisuals(source, options);
-    const seen = new Set(res.slots.map((s) => s.slotId));
-    const out = [...res.slots];
-    for (const f of res.dirtyFacets) {
-        if (seen.has(f.slotId)) {
-            continue;
-        }
-        seen.add(f.slotId);
-        out.push({
-            endLine: f.endLine,
-            headerEndColumn: f.endColumn,
-            kind: 'dirty',
-            message: f.message,
-            slotId: f.slotId,
-            startLine: f.startLine,
-        });
-    }
-    return out;
 }
