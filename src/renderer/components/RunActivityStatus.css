@@ -6,6 +6,8 @@
     font-size: 0.85em;
     white-space: nowrap;
     animation: run-activity-in 150ms ease-out;
+    /* The header packs its controls to the right; this one sits on the left. */
+    margin-right: auto;
 }
 
 .run-activity-dot {

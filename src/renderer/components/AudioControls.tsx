@@ -1,5 +1,3 @@
-import { RunActivityStatus } from './RunActivityStatus';
-
 interface AudioControlsProps {
     isRunning: boolean;
     isSyncingAssets?: boolean;
@@ -58,7 +56,6 @@ export function AudioControls({
                     </button>
                 )} */}
             </div>
-            <RunActivityStatus />
         </div>
     );
 }

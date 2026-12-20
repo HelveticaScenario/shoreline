@@ -29,6 +29,7 @@ import { VideoBackdrop } from './app/video/VideoBackdrop';
 import { AppUpdates } from './components/AppUpdates';
 import { TraceTool } from './components/traceTool/TraceTool';
 import { AudioControls } from './components/AudioControls';
+import { RunActivityStatus } from './components/RunActivityStatus';
 import { AudioDeviceBanner } from './components/AudioDeviceBanner';
 import { AudioPanicDialog } from './components/AudioPanicDialog';
 import { BottomBar } from './components/BottomBar';
@@ -392,6 +393,7 @@ function App() {
     return (
         <div className="app">
             <header className="app-header">
+                <RunActivityStatus />
                 <TransportDisplay
                     linkDisabled={inSession}
                     onToggleLink={(enabled) => {
