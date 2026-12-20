@@ -1,5 +1,34 @@
+/* The flash's strength animates on the editor root, not on the decoration:
+   Monaco rebuilds decoration elements whenever it redraws a line, which would
+   restart an animation placed on them. */
+@property --shoreline-slot-flash {
+    syntax: '<percentage>';
+    inherits: true;
+    initial-value: 0%;
+}
+
+.shoreline-slot-flash {
+    animation: shoreline-slot-flash var(--shoreline-slot-flash-duration) linear
+        forwards;
+}
+
+@keyframes shoreline-slot-flash {
+    0%,
+    30% {
+        --shoreline-slot-flash: 10%;
+        animation-timing-function: ease-in-out;
+    }
+    100% {
+        --shoreline-slot-flash: 0%;
+    }
+}
+
 .shoreline-slot-diff-updated {
-    background-color: color-mix(in srgb, var(--palette-teal) 10%, transparent);
+    background-color: color-mix(
+        in srgb,
+        var(--palette-teal) var(--shoreline-slot-flash),
+        transparent
+    );
 }
 
 .shoreline-dirty-span {

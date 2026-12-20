@@ -31,7 +31,7 @@ interface UseSlotDiffHighlightsParams {
  *   (mute/solo, inline pattern, module param, slider, EQ, keyframes, track mix):
  *   one color for edits you own (`.shoreline-dirty-span--self`) and a distinct
  *   shared color for edits owned by any other peer (`.shoreline-dirty-span--other`).
- * - Transient 1.8s flash on slots just applied by a patch update.
+ * - Transient 1.8s flash on slots just applied by a patch update, fading out.
  * - In-code red highlight on broken slots and amber highlight + `blocked by ...`
  *   tag on transitively blocked downstream slots.
  */
@@ -96,12 +96,24 @@ export function useSlotDiffHighlights({
             transientDecorations.set(transient);
         }
 
+        // Restarting the animation needs a style flush between removing and
+        // re-adding the class, or a run during a flash would not fade again.
+        const root = editor.getDomNode();
+        root?.style.setProperty(
+            '--shoreline-slot-flash-duration',
+            `${CHANGE_FLASH_MS}ms`,
+        );
+        root?.classList.remove('shoreline-slot-flash');
+        void root?.offsetWidth;
+        root?.classList.add('shoreline-slot-flash');
+
         const flashTimer = setTimeout(() => {
             transientDecorations.clear();
         }, CHANGE_FLASH_MS);
 
         return () => {
             clearTimeout(flashTimer);
+            root?.classList.remove('shoreline-slot-flash');
             transientDecorations.clear();
         };
     }, [editor, monaco, runSnapshot]);
