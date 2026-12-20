@@ -1,0 +1,347 @@
+{
+    "about": "Song MIDI bindings and whether each event matches. Read by songMidi.test.ts and crates/modular/src/midi/song_tap_tests.rs, so the conductor's matcher and the native tap agree.",
+    "cases": [
+        {
+            "why": "no channel or device listens everywhere",
+            "binding": {
+                "kind": "note",
+                "number": 36
+            },
+            "event": {
+                "kind": "press",
+                "number": 36,
+                "channel": 1,
+                "device": "Launchpad X"
+            },
+            "matches": true
+        },
+        {
+            "why": "a note binding hears releases",
+            "binding": {
+                "kind": "note",
+                "number": 36
+            },
+            "event": {
+                "kind": "release",
+                "number": 36,
+                "channel": 16,
+                "device": "IAC Driver Bus 1"
+            },
+            "matches": true
+        },
+        {
+            "why": "another note",
+            "binding": {
+                "kind": "note",
+                "number": 36
+            },
+            "event": {
+                "kind": "press",
+                "number": 37,
+                "channel": 1,
+                "device": "Launchpad X"
+            },
+            "matches": false
+        },
+        {
+            "why": "a controller of the same number is not the note",
+            "binding": {
+                "kind": "note",
+                "number": 36
+            },
+            "event": {
+                "kind": "change",
+                "number": 36,
+                "channel": 1,
+                "device": "Launchpad X"
+            },
+            "matches": false
+        },
+        {
+            "why": "a controller binding hears changes",
+            "binding": {
+                "kind": "cc",
+                "number": 74
+            },
+            "event": {
+                "kind": "change",
+                "number": 74,
+                "channel": 3,
+                "device": "Arturia KeyStep"
+            },
+            "matches": true
+        },
+        {
+            "why": "a note of the same number is not the controller",
+            "binding": {
+                "kind": "cc",
+                "number": 74
+            },
+            "event": {
+                "kind": "press",
+                "number": 74,
+                "channel": 3,
+                "device": "Arturia KeyStep"
+            },
+            "matches": false
+        },
+        {
+            "why": "its channel",
+            "binding": {
+                "kind": "note",
+                "number": 60,
+                "channel": 10
+            },
+            "event": {
+                "kind": "press",
+                "number": 60,
+                "channel": 10,
+                "device": "Launchpad X"
+            },
+            "matches": true
+        },
+        {
+            "why": "another channel",
+            "binding": {
+                "kind": "note",
+                "number": 60,
+                "channel": 10
+            },
+            "event": {
+                "kind": "press",
+                "number": 60,
+                "channel": 9,
+                "device": "Launchpad X"
+            },
+            "matches": false
+        },
+        {
+            "why": "channel 1",
+            "binding": {
+                "kind": "note",
+                "number": 60,
+                "channel": 1
+            },
+            "event": {
+                "kind": "release",
+                "number": 60,
+                "channel": 1,
+                "device": "Computer Keyboard"
+            },
+            "matches": true
+        },
+        {
+            "why": "the lowest note on the last channel",
+            "binding": {
+                "kind": "note",
+                "number": 0,
+                "channel": 16
+            },
+            "event": {
+                "kind": "press",
+                "number": 0,
+                "channel": 16,
+                "device": "x"
+            },
+            "matches": true
+        },
+        {
+            "why": "the highest controller",
+            "binding": {
+                "kind": "cc",
+                "number": 127,
+                "channel": 16
+            },
+            "event": {
+                "kind": "change",
+                "number": 127,
+                "channel": 16,
+                "device": "x"
+            },
+            "matches": true
+        },
+        {
+            "why": "device matches a substring ignoring case",
+            "binding": {
+                "kind": "note",
+                "number": 36,
+                "device": "launchpad"
+            },
+            "event": {
+                "kind": "press",
+                "number": 36,
+                "channel": 1,
+                "device": "Launchpad X LPX MIDI"
+            },
+            "matches": true
+        },
+        {
+            "why": "the binding's case is ignored too",
+            "binding": {
+                "kind": "note",
+                "number": 36,
+                "device": "LAUNCHPAD x"
+            },
+            "event": {
+                "kind": "press",
+                "number": 36,
+                "channel": 1,
+                "device": "Launchpad X"
+            },
+            "matches": true
+        },
+        {
+            "why": "another device",
+            "binding": {
+                "kind": "note",
+                "number": 36,
+                "device": "launchpad"
+            },
+            "event": {
+                "kind": "press",
+                "number": 36,
+                "channel": 1,
+                "device": "IAC Driver Bus 1"
+            },
+            "matches": false
+        },
+        {
+            "why": "a device name shorter than the binding's",
+            "binding": {
+                "kind": "note",
+                "number": 36,
+                "device": "Launchpad X LPX MIDI In"
+            },
+            "event": {
+                "kind": "press",
+                "number": 36,
+                "channel": 1,
+                "device": "Launchpad X"
+            },
+            "matches": false
+        },
+        {
+            "why": "the computer keyboard by substring",
+            "binding": {
+                "kind": "note",
+                "number": 36,
+                "device": "keyboard"
+            },
+            "event": {
+                "kind": "press",
+                "number": 36,
+                "channel": 1,
+                "device": "Computer Keyboard"
+            },
+            "matches": true
+        },
+        {
+            "why": "the computer keyboard by name",
+            "binding": {
+                "kind": "note",
+                "number": 36,
+                "device": "Computer Keyboard"
+            },
+            "event": {
+                "kind": "press",
+                "number": 36,
+                "channel": 1,
+                "device": "Computer Keyboard"
+            },
+            "matches": true
+        },
+        {
+            "why": "channel and device together",
+            "binding": {
+                "kind": "cc",
+                "number": 1,
+                "channel": 2,
+                "device": "bus 1"
+            },
+            "event": {
+                "kind": "change",
+                "number": 1,
+                "channel": 2,
+                "device": "IAC Driver Bus 1"
+            },
+            "matches": true
+        },
+        {
+            "why": "device matches, channel does not",
+            "binding": {
+                "kind": "cc",
+                "number": 1,
+                "channel": 2,
+                "device": "bus 1"
+            },
+            "event": {
+                "kind": "change",
+                "number": 1,
+                "channel": 3,
+                "device": "IAC Driver Bus 1"
+            },
+            "matches": false
+        },
+        {
+            "why": "channel matches, device does not",
+            "binding": {
+                "kind": "cc",
+                "number": 1,
+                "channel": 2,
+                "device": "bus 2"
+            },
+            "event": {
+                "kind": "change",
+                "number": 1,
+                "channel": 2,
+                "device": "IAC Driver Bus 1"
+            },
+            "matches": false
+        },
+        {
+            "why": "accented letters fold case",
+            "binding": {
+                "kind": "note",
+                "number": 48,
+                "device": "Éclair"
+            },
+            "event": {
+                "kind": "press",
+                "number": 48,
+                "channel": 1,
+                "device": "ÉCLAIR Pads"
+            },
+            "matches": true
+        },
+        {
+            "why": "a space is a substring like any other",
+            "binding": {
+                "kind": "note",
+                "number": 48,
+                "device": " "
+            },
+            "event": {
+                "kind": "press",
+                "number": 48,
+                "channel": 1,
+                "device": "IAC Driver Bus 1"
+            },
+            "matches": true
+        },
+        {
+            "why": "a space the name lacks",
+            "binding": {
+                "kind": "note",
+                "number": 48,
+                "device": " "
+            },
+            "event": {
+                "kind": "press",
+                "number": 48,
+                "channel": 1,
+                "device": "Launchpad"
+            },
+            "matches": false
+        }
+    ]
+}

@@ -62,37 +62,89 @@ pub(super) fn plan_deferrals(
     *desired = device_names.clone();
 }
 
+/// The ports the song's MIDI bindings listen on.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(super) struct SongWants {
+    /// Every port, for a binding that names no device.
+    pub every_port: bool,
+    /// Lowercase substrings; a port whose lowercase name contains one is wanted.
+    pub substrings: Vec<String>,
+}
+
+impl SongWants {
+    pub(super) fn is_empty(&self) -> bool {
+        !self.every_port && self.substrings.is_empty()
+    }
+
+    pub(super) fn wants(&self, port: &str) -> bool {
+        if self.every_port {
+            return true;
+        }
+        if self.substrings.is_empty() {
+            return false;
+        }
+        let port = port.to_lowercase();
+        self.substrings.iter().any(|s| port.contains(s.as_str()))
+    }
+}
+
 /// The available ports `try_reconnect` opens: those not connected that the
-/// patch wants, which is every one while a deviceless module listens to all.
+/// patch wants, which is every one while a deviceless module listens to all,
+/// or that the song wants.
 pub(super) fn plan_reconnects(
     available: &[String],
     connected: &HashSet<String>,
     desired: &HashSet<String>,
     wants_all_devices: bool,
+    song: &SongWants,
 ) -> Vec<String> {
     available
         .iter()
-        .filter(|name| !connected.contains(*name) && (wants_all_devices || desired.contains(*name)))
+        .filter(|name| {
+            !connected.contains(*name)
+                && (wants_all_devices || desired.contains(*name) || song.wants(name))
+        })
         .cloned()
         .collect()
 }
 
 /// Pure bookkeeping for `prune_disconnects`: drain and return deferred devices
-/// whose dropping update has applied (`uid <= applied`) and that the current
-/// patch does not want. The `desired` guard covers the explicit `connect()`
-/// path, which re-adds a device without going through `plan_deferrals`.
+/// whose dropping update has applied (`uid <= applied`) and that neither the
+/// current patch nor the song wants. The `desired` guard covers the explicit
+/// `connect()` path, which re-adds a device without going through
+/// `plan_deferrals`. A device the song wants keeps its entry, so it closes
+/// here once the song lets it go.
 pub(super) fn plan_prunes(
     deferred: &mut HashMap<String, u64>,
     desired: &HashSet<String>,
     applied: u64,
+    song: &SongWants,
 ) -> Vec<String> {
     let to_close: Vec<String> = deferred
         .iter()
-        .filter(|(name, uid)| **uid <= applied && !desired.contains(*name))
+        .filter(|(name, uid)| **uid <= applied && !desired.contains(*name) && !song.wants(name))
         .map(|(name, _)| name.clone())
         .collect();
     for name in &to_close {
         deferred.remove(name);
     }
     to_close
+}
+
+/// The connected ports only the song kept open, which close at once when it
+/// stops wanting them: the patch does not want them, and no deferred close
+/// waits on a swap for them.
+pub(super) fn plan_song_closes(
+    connected: &HashSet<String>,
+    desired: &HashSet<String>,
+    deferred: &HashMap<String, u64>,
+    song: &SongWants,
+) -> Vec<String> {
+    connected
+        .iter()
+        .filter(|name| {
+            !desired.contains(*name) && !deferred.contains_key(*name) && !song.wants(name)
+        })
+        .cloned()
+        .collect()
 }

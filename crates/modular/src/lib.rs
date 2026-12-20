@@ -34,6 +34,7 @@ mod recording;
 mod scope_buffer;
 mod scope_swap;
 mod session_clock;
+mod song_midi;
 mod staged_patch;
 mod stream_health;
 mod stream_resolve;
@@ -174,6 +175,10 @@ pub const MAX_VIDEO_TAPS: u32 = video_tap::MAX_VIDEO_TAPS as u32;
 /// Samples of history each video tap keeps.
 #[napi]
 pub const VIDEO_HISTORY_LEN: u32 = video_tap::VIDEO_HISTORY_LEN as u32;
+
+/// The most notes and controllers a song script listens to at once.
+#[napi]
+pub const SONG_MIDI_MAX_BINDINGS: u32 = song_midi::MAX_BINDINGS;
 
 // ============================================================================
 // WAV Cache

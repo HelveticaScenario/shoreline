@@ -232,7 +232,7 @@ export class ShorelineLspServer {
     }
 
     updateMidiInputs(inputs: readonly string[]): void {
-        this.midiInputs = inputs;
+        this.midiInputs = this.songs.midiInputs = inputs;
     }
 
     updateAssets(assets: readonly WorkspaceAssetEntry[]): void {

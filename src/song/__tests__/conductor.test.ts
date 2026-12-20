@@ -1,52 +1,9 @@
-import { API } from 'typescript-7/sync';
 import { afterAll, describe, expect, test, vi } from 'vitest';
-import { transpiledCode } from '../../lsp/runtimeCompiler';
-import { SONG_TRANSPILE_OPTIONS } from '../../lsp/transpileOptions';
 import { Conductor } from '../conductor';
 import type { SongToMainMessage } from '../protocol';
+import { closeCompiler, conduct } from './conductorHarness';
 
-let api: API | null = null;
-
-afterAll(() => {
-    api?.close();
-    api = null;
-});
-
-function compile(script: string): { code: string; sourceMap: string } {
-    api ??= new API();
-    const result = transpiledCode(
-        api.transpileModule(script, SONG_TRANSPILE_OPTIONS),
-    );
-    if (result.status !== 'ok') {
-        throw new Error(result.status);
-    }
-    return { code: result.jsCode, sourceMap: result.sourceMapText };
-}
-
-/** A conductor and what it sent, running `script` as run 1 from `position`. */
-function conduct(script: string, position = -0.5) {
-    const sent: SongToMainMessage[] = [];
-    const conductor = new Conductor((msg) => sent.push(msg), 100);
-    conductor.handle({
-        beatsPerBar: 4,
-        position,
-        runId: 1,
-        type: 'run',
-        ...compile(script),
-    });
-    const clock = (to: number) =>
-        conductor.handle({
-            beatsPerBar: 4,
-            position: to,
-            runId: 1,
-            type: 'clock',
-        });
-    const cues = () =>
-        sent.flatMap((msg) =>
-            msg.type === 'cue' ? [[msg.ref, msg.at, msg.bars, msg.line]] : [],
-        );
-    return { clock, conductor, cues, sent };
-}
+afterAll(closeCompiler);
 
 const LINEAR = `
 export async function arrange() {
@@ -162,26 +119,101 @@ export async function arrange() {
         ]);
     });
 
-    test('queue jumps and ends the run there', () => {
+    test('queue launches from where the script stands, and the arrangement goes on', () => {
         const { clock, cues, sent } = conduct(`
 export async function arrange() {
     await cue('a', { bars: 4 });
     queue('break', { on: 'nextBeat' });
-    await cue('never', { bars: 4 });
+    queue({ bass: 'fill' }, { bars: 0.5, on: 'nextBar' });
+    await cue('b', { bars: 4 });
 }
 `);
         clock(2);
-        expect(sent.at(-1)).toEqual({
+        expect(sent.filter(({ type }) => type === 'launch')).toEqual([
+            {
+                from: 4,
+                line: 4,
+                on: 'nextBeat',
+                ref: 'break',
+                runId: 1,
+                type: 'launch',
+            },
+            {
+                bars: 0.5,
+                from: 4,
+                line: 5,
+                on: 'nextBar',
+                ref: { bass: 'fill' },
+                runId: 1,
+                type: 'launch',
+            },
+        ]);
+        expect(cues()).toEqual([
+            ['a', 0, 4, 3],
+            ['b', 4, 4, 6],
+        ]);
+    });
+
+    test('queue takes bars in whole beats, above 0', () => {
+        for (const bars of ['0', '-1', '0.3', 'Infinity', "'2'"]) {
+            const { sent } = conduct(
+                `export async function arrange() {\n    queue('a', { bars: ${bars}, on: 'nextBar' });\n}\n`,
+            );
+            expect(sent).toEqual([
+                expect.objectContaining({
+                    line: 2,
+                    message: expect.stringMatching(
+                        /^queue\(\) takes \{ bars \}/,
+                    ),
+                    type: 'error',
+                }),
+            ]);
+        }
+    });
+
+    test('the run outlives arrange(): what it left running still launches', () => {
+        const { clock, sent } = conduct(`
+export async function arrange() {
+    cue('a', { bars: 4 }).then(() => queue('b', { on: 'nextBar' }));
+}
+`);
+        expect(sent.map(({ type }) => type)).toEqual([
+            'cue',
+            'ended',
+            'started',
+        ]);
+        clock(2);
+        expect(sent.at(-1)).toMatchObject({
             from: 4,
-            line: 4,
-            on: 'nextBeat',
-            ref: 'break',
-            runId: 1,
-            type: 'jump',
+            ref: 'b',
+            type: 'launch',
         });
-        expect(cues()).toEqual([['a', 0, 4, 3]]);
-        clock(50);
-        expect(sent.at(-1)?.type).toBe('jump');
+    });
+
+    test('loopUntil decides each pass a bar before it would begin, read a quarter bar later', () => {
+        const { clock, cues } = conduct(`
+export async function arrange() {
+    await loopUntil(
+        () => bar() >= 8,
+        async () => {
+            await cue('a', { bars: 4 });
+        },
+    );
+    await cue('b', { bars: 4 });
+}
+`);
+        expect(cues().map(([ref, at]) => [ref, at])).toEqual([['a', 0]]);
+        clock(3.24);
+        expect(cues()).toHaveLength(1);
+        clock(3.25);
+        expect(cues().map(([ref, at]) => [ref, at])).toEqual([
+            ['a', 0],
+            ['a', 4],
+        ]);
+        clock(7.24);
+        expect(cues()).toHaveLength(2);
+        clock(7.25);
+        expect(cues().at(-1)?.slice(0, 2)).toEqual(['b', 8]);
     });
 
     test('a runaway pass times out as an error, after a cue too', () => {
@@ -190,7 +222,8 @@ export async function arrange() {
         );
         expect(first.sent).toEqual([
             expect.objectContaining({
-                message: 'The song ran for over 100 ms without awaiting a cue.',
+                message:
+                    'The song ran for over 100 ms without awaiting a cue or returning from a MIDI handler.',
                 type: 'error',
             }),
         ]);

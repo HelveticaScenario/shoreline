@@ -8,6 +8,8 @@ import type {
 import { parseDocsPageUri } from '../../shared/dsl/docsIndex';
 import { allExamples } from '../../shared/dsl/referenceDocs';
 import { SONG_API, SONG_ARRANGE } from '../../shared/song/songApi';
+import { SONG_MIDI_API } from '../../shared/song/songMidiApi';
+import { GUIDE_SOURCES } from '../../renderer/docs/guide/guideSources';
 import { atCursor } from './cursorText';
 import { client, startClient } from './sharedClient';
 
@@ -58,10 +60,20 @@ describe('song scripts in the language server', () => {
     });
 
     test('every example of the song API checks clean', async () => {
-        for (const fn of [SONG_ARRANGE, ...SONG_API]) {
+        for (const fn of [SONG_ARRANGE, ...SONG_API, ...SONG_MIDI_API]) {
             for (const { code, title } of allExamples(fn.docs)) {
                 expect(await diagnosticsOf(code), title).toEqual([]);
             }
+        }
+    });
+
+    test('every song script of the guide’s Song chapter checks clean', async () => {
+        const blocks = [
+            ...GUIDE_SOURCES.song.matchAll(/```ts\n([^]*?)```/g),
+        ].map(([, code]) => code);
+        expect(blocks.join()).toContain('midi.note');
+        for (const code of blocks) {
+            expect(await diagnosticsOf(code), code).toEqual([]);
         }
     });
 
@@ -115,6 +127,7 @@ export async function play() {
                 'loopUntil',
                 'bar',
                 'scope',
+                'midi',
             ]),
         );
         expect(found).not.toContain('$sine');
@@ -137,6 +150,31 @@ export async function play() {
         expect(
             links.map(({ targetUri }) => parseDocsPageUri(targetUri)),
         ).toEqual([{ name: 'loopUntil', symbolType: 'song' }]);
+    });
+
+    test('go to definition of a midi function opens its Docs page', async () => {
+        const links = await ask<LocationLink[]>(
+            'definition',
+            `midi.no|te(36).onPress(() => {});\nexport async function arrange() {}`,
+        );
+        expect(
+            links.map(({ targetUri }) => parseDocsPageUri(targetUri)),
+        ).toEqual([{ name: 'midi.note', symbolType: 'song' }]);
+    });
+
+    test('checks midi calls and their handlers against their types', async () => {
+        const found = await diagnosticsOf(`midi.note('c2', { channel: '1' });
+midi.cc(1).onChange((value: string) => queue(value, { on: 'nextBar' }));
+midi.note(36)
+    .onPress((velocity) => queue(velocity > 64 ? 'drop' : 'break', { on: 'nextBar' }))
+    .onRelease(() => {});
+export async function arrange() {
+    await loopUntil(midi.note(36), async () => {
+        await cue('verse', { bars: 8 });
+    });
+}
+`);
+        expect(found.map(({ line }) => line)).toEqual([1, 2]);
     });
 
     test('go to definition of the script’s own names stays in it', async () => {

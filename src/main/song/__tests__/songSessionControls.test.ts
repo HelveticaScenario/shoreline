@@ -1,10 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { SongMidiEvent } from '../../../shared/song/songMidi';
 import {
     STOPPED_SONG,
     type SongControl,
     type SongState,
 } from '../../../shared/song/songTypes';
-import { sessionSongControls } from '../songSessionControls';
+import { CC_FORWARD_MS, sessionSongControls } from '../songSessionControls';
 
 const ROOT = '/ws';
 const relPath = (filePath: string) =>
@@ -64,6 +65,114 @@ describe("a session's song as this app plays it", () => {
         ).toEqual({ ...playing, patchPath: `${ROOT}/acid.sl` });
         expect(controlsIn({ connected: true }).controls()!.state()).toEqual(
             STOPPED_SONG,
+        );
+    });
+});
+
+describe("a session's song as this app's controller drives it", () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    const press: SongMidiEvent = {
+        bar: 4.25,
+        channel: 1,
+        device: 'Pads',
+        kind: 'press',
+        number: 36,
+        value: 100,
+    };
+    const knob = (value: number, number = 74): SongMidiEvent => ({
+        ...press,
+        kind: 'change',
+        number,
+        value,
+    });
+    const sent = (songControl: ReturnType<typeof controlsIn>['songControl']) =>
+        songControl.mock.calls.map(([control]) => control);
+
+    it('sends each press and release to the host as it comes, without waiting for an answer', () => {
+        const { controls, songControl } = controlsIn({ connected: true });
+        songControl.mockReturnValue(new Promise(() => {}));
+        const release = { ...press, kind: 'release' as const, value: 0 };
+        controls()!.midi(press);
+        controls()!.midi(press);
+        controls()!.midi(release);
+        expect(sent(songControl)).toEqual([
+            { action: 'midi', event: press },
+            { action: 'midi', event: press },
+            { action: 'midi', event: release },
+        ]);
+    });
+
+    it('ignores a host that refuses an event or is gone', async () => {
+        const { controls, songControl } = controlsIn({ connected: true });
+        songControl.mockRejectedValue(new Error('Not connected'));
+        controls()!.midi(press);
+        await Promise.resolve();
+        expect(songControl).toHaveBeenCalledTimes(1);
+    });
+
+    it("sends a turning controller's first change at once, then its latest every 20 ms", () => {
+        vi.useFakeTimers();
+        const { controls, songControl } = controlsIn({ connected: true });
+        const song = controls()!;
+        song.midi(knob(10));
+        song.midi(knob(11));
+        song.midi(knob(12));
+        song.midi(knob(50, 75));
+        expect(sent(songControl)).toEqual([
+            { action: 'midi', event: knob(10) },
+            { action: 'midi', event: knob(50, 75) },
+        ]);
+        vi.advanceTimersByTime(CC_FORWARD_MS);
+        expect(sent(songControl).slice(2)).toEqual([
+            { action: 'midi', event: knob(12) },
+        ]);
+        song.midi(knob(13));
+        vi.advanceTimersByTime(CC_FORWARD_MS - 1);
+        expect(songControl).toHaveBeenCalledTimes(3);
+        vi.advanceTimersByTime(1);
+        expect(sent(songControl).slice(3)).toEqual([
+            { action: 'midi', event: knob(13) },
+        ]);
+        vi.advanceTimersByTime(CC_FORWARD_MS * 2);
+        song.midi(knob(14));
+        expect(sent(songControl).slice(4)).toEqual([
+            { action: 'midi', event: knob(14) },
+        ]);
+        vi.advanceTimersByTime(CC_FORWARD_MS * 4);
+        expect(songControl).toHaveBeenCalledTimes(5);
+    });
+
+    it('sends the changes waiting before a note first, in the order they came', () => {
+        vi.useFakeTimers();
+        const { controls, songControl } = controlsIn({ connected: true });
+        const song = controls()!;
+        song.midi(knob(10));
+        song.midi(knob(100));
+        song.midi(press);
+        expect(sent(songControl)).toEqual([
+            { action: 'midi', event: knob(10) },
+            { action: 'midi', event: knob(100) },
+            { action: 'midi', event: press },
+        ]);
+        vi.advanceTimersByTime(CC_FORWARD_MS * 4);
+        expect(songControl).toHaveBeenCalledTimes(3);
+    });
+
+    it('keeps each channel and device of a controller apart', () => {
+        vi.useFakeTimers();
+        const { controls, songControl } = controlsIn({ connected: true });
+        const song = controls()!;
+        const other = [
+            { ...knob(1), channel: 2 },
+            { ...knob(2), device: 'Knobs' },
+            knob(3),
+        ];
+        other.forEach((event) => song.midi(event));
+        expect(sent(songControl)).toEqual(
+            other.map((event) => ({ action: 'midi', event })),
         );
     });
 });

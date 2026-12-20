@@ -132,6 +132,32 @@ describe('song script completions', () => {
         ).not.toContain('intro');
     });
 
+    test('a midi function’s device string offers the MIDI inputs, before Main told the patch’s scenes too', async () => {
+        client.server.updateMidiInputs(['Launchpad Mini', 'IAC Bus 1']);
+        try {
+            const note = await complete(
+                "midi.note(36, { device: 'la|' }).onPress(() => {});\n",
+                null,
+            );
+            expect(note.labels).toEqual(['Launchpad Mini', 'IAC Bus 1']);
+            expect(note.items[0]).toMatchObject({ detail: 'MIDI input #0' });
+            expect(note.take('IAC Bus 1')).toBe(
+                "midi.note(36, { device: 'IAC Bus 1' }).onPress(() => {});\n",
+            );
+            expect(
+                (await complete("midi.cc(1, { device: '|' });\n")).labels,
+            ).toEqual(['Launchpad Mini', 'IAC Bus 1']);
+            expect(
+                (await complete("other.note(36, { device: '|' });\n")).labels,
+            ).not.toContain('IAC Bus 1');
+            expect(
+                (await complete("midi.note('|', { device: 'x' });\n")).labels,
+            ).not.toContain('IAC Bus 1');
+        } finally {
+            client.server.updateMidiInputs([]);
+        }
+    });
+
     test('before Main tells what the patch has, scenes are not offered', async () => {
         expect(
             (await complete(inArrange("await cue('|');"), null)).labels,

@@ -3,7 +3,8 @@ import type { SongState } from '../../shared/song/songTypes';
 
 /**
  * What the song plays and how far into it, as the transport reads now:
- * `drop-a · bar 5 / 8`, or just the cue's bar for one `queue` jumped to.
+ * `drop-a · bar 5 / 8`, or just the bar for a scene `queue` launched
+ * without `bars`.
  * Null while no cue plays.
  */
 export function cueProgress(

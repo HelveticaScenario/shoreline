@@ -66,6 +66,9 @@ export class SongDocuments {
     private readonly contexts = new Map<string, SongContext>();
     readonly paths: SessionDirPaths;
 
+    /** The app's MIDI inputs, which a `midi` function's `device` names. */
+    midiInputs: readonly string[] = [];
+
     constructor(
         private readonly sessionDir: SessionDirectory,
         readonly bridge: TscBridge,

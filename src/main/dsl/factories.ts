@@ -7,6 +7,7 @@ import {
     CollectionWithRange,
 } from './GraphBuilder';
 import type { Channels } from '../../shared/dsl/channels';
+import { noteNameMidi } from '../../shared/dsl/noteNames';
 import type { PatchLocation, RunTableCall, SourceSpan } from '@shoreline/lang';
 import {
     chooseOutput,
@@ -632,38 +633,13 @@ export function hz(frequency: number): number {
  * Supports notes like "c4", "c#4", "db4", etc.
  */
 export function note(noteName: string): number {
-    const noteRegex = /^([a-g])([#b]?)(-?\d+)?$/i;
-    const match = noteName.toLowerCase().match(noteRegex);
-
-    if (!match) {
+    const midi = noteNameMidi(noteName, 3);
+    if (midi === null) {
         throw new Error(`Invalid note name: ${noteName}`);
     }
 
-    const [, noteLetter, accidental, octaveStr] = match;
-    const octave = octaveStr ? parseInt(octaveStr, 10) : 3;
-
-    // Map note letters to semitones (C = 0)
-    const noteMap: Record<string, number> = {
-        a: 9,
-        b: 11,
-        c: 0,
-        d: 2,
-        e: 4,
-        f: 5,
-        g: 7,
-    };
-
-    let semitone = noteMap[noteLetter];
-
-    // Apply accidentals
-    if (accidental === '#') {
-        semitone += 1;
-    } else if (accidental === 'b') {
-        semitone -= 1;
-    }
-
     // Calculate frequency: C4 = 261.6255653005986 Hz (middle C)
-    const semitonesFromC4 = (octave - 4) * 12 + semitone;
+    const semitonesFromC4 = midi - 60;
     const frequency = C4_HZ * 2 ** (semitonesFromC4 / 12);
 
     return hz(frequency);

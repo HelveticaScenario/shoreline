@@ -4,7 +4,7 @@ import type {
     DSLExecuteResult,
 } from '../../shared/ipcTypes';
 import type { SongState } from '../../shared/song/songTypes';
-import type { MainToSongMessage } from '../../song/protocol';
+import type { MainToSongMessage, SongPress } from '../../song/protocol';
 import type { Arrangement } from './songArrangement';
 import type { ClockReading, SongClock } from './songClock';
 import { SongOwnership } from './songOwnership';
@@ -70,6 +70,8 @@ export interface Active {
     /** The source of the song's latest run, which buffer runs take its slots from. */
     latest: string | null;
     validation: SongValidation | null;
+    /** Every press the song's runs heard, which a reload's run catches its loops up on. */
+    presses: SongPress[];
 }
 
 /** A song of `patchPath` starting at `reading`, its first run `run`. */
@@ -89,6 +91,7 @@ export async function freshActive(
         latest: null,
         ownership: new SongOwnership((name) => returnPoint.textOf(name)),
         patchPath,
+        presses: [],
         returnPoint,
         restartPeak: switching ? reading.bar : null,
         run,

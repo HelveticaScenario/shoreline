@@ -3,7 +3,10 @@ import type {
     DslExecuteRequest,
     DSLExecuteResult,
 } from '../../../shared/ipcTypes';
+import type { SessionSnapshot } from '../../../shared/sessionTypes';
+import type { SongMidiEvent } from '../../../shared/song/songMidi';
 import { STOPPED_SONG } from '../../../shared/song/songTypes';
+import type { SongControls } from '../songIpc';
 import type { SongPlayerHost } from '../songActive';
 
 const fake = vi.hoisted(() => ({
@@ -12,6 +15,7 @@ const fake = vi.hoisted(() => ({
     landed: vi.fn(),
     stopNow: vi.fn(),
     moved: vi.fn(),
+    midi: vi.fn(),
 }));
 vi.mock('../songSupervisor', () => ({
     SongSupervisor: class {
@@ -34,6 +38,7 @@ vi.mock('../songPlayer', () => ({
         }
         stopNow = fake.stopNow;
         moved = fake.moved;
+        midi = fake.midi;
         state = () => STOPPED_SONG;
     },
 }));
@@ -53,13 +58,21 @@ class FakeLsp {
     }
 }
 
-function wiring(lsp: FakeLsp | null = null) {
+function wiring(
+    lsp: FakeLsp | null = null,
+    session: () => SongControls | null = () => null,
+) {
     fake.patchPath = SONG_PATCH;
     fake.landed.mockClear();
     fake.stopNow.mockClear();
     const latestRun = vi.fn((sourceId: string | null) =>
         sourceId === 'tab-1' ? { snapshots: new Map(), source: 'x' } : null,
     );
+    const synth = {
+        getTransportState: vi.fn() as never,
+        listenSongMidi: vi.fn(),
+        setSongMidiBindings: vi.fn(),
+    };
     const songs = createSongWiring({
         compile: vi.fn(),
         execute: vi.fn(),
@@ -72,13 +85,13 @@ function wiring(lsp: FakeLsp | null = null) {
         publish: vi.fn(),
         readPatch: vi.fn(async () => ''),
         returns: { returnPoint: () => null },
-        session: () => null,
+        session,
         shownHistory: () =>
             ({ source: vi.fn(), view: vi.fn(async () => null) }) as never,
-        synth: { getTransportState: vi.fn() as never },
+        synth,
         validate: vi.fn(),
     });
-    return { songs };
+    return { songs, synth };
 }
 
 const ran =
@@ -170,5 +183,55 @@ describe('the song wiring of the language server', () => {
         await vi.waitFor(() => expect(lsp.contexts.size).toBe(1));
         await handlers.get('SONG_SHOW')!(SONG_PATCH, false);
         expect(lsp.contexts.size).toBe(0);
+    });
+});
+
+describe('the song wiring of MIDI', () => {
+    const event: SongMidiEvent = {
+        bar: 2,
+        channel: 1,
+        device: 'Pads',
+        kind: 'press',
+        number: 36,
+        value: 100,
+    };
+
+    test('hands the engine’s events to the song the app plays, or the session’s', () => {
+        let session: SongControls | null = null;
+        const { synth } = wiring(null, () => session);
+        const [[listener]] = synth.listenSongMidi.mock.calls as unknown as [
+            [(event: SongMidiEvent) => void],
+        ];
+        listener(event);
+        expect(fake.midi).toHaveBeenCalledWith(event);
+        const midi = vi.fn();
+        session = { midi } as unknown as SongControls;
+        listener(event);
+        expect(midi).toHaveBeenCalledWith(event);
+        expect(fake.midi).toHaveBeenCalledTimes(1);
+    });
+
+    test('listens to the bindings of each state the song publishes', () => {
+        const { synth } = wiring();
+        const midi = [{ kind: 'note' as const, number: 36 }];
+        fake.host.publish({ ...STOPPED_SONG, midi, status: 'playing' });
+        fake.host.publish(STOPPED_SONG);
+        expect(synth.setSongMidiBindings.mock.calls).toEqual([[midi], [[]]]);
+    });
+
+    test("a guest listens to the bindings the host's song shares until it leaves the session", () => {
+        let session: SongControls | null = null;
+        const { songs, synth } = wiring(null, () => session);
+        const midi = [{ device: 'pads', kind: 'note' as const, number: 36 }];
+        session = {
+            state: () => ({ ...STOPPED_SONG, midi, status: 'playing' }),
+        } as unknown as SongControls;
+        songs.sessionChanged({ status: 'connected' } as SessionSnapshot);
+        expect(synth.setSongMidiBindings).toHaveBeenLastCalledWith(midi);
+        fake.host.publish({ ...STOPPED_SONG, midi: [] });
+        expect(synth.setSongMidiBindings).toHaveBeenCalledTimes(1);
+        session = null;
+        songs.sessionChanged({ status: 'disconnected' } as SessionSnapshot);
+        expect(synth.setSongMidiBindings).toHaveBeenLastCalledWith([]);
     });
 });

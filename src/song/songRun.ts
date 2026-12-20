@@ -1,59 +1,21 @@
 import * as vm from 'node:vm';
 import { originalPositionFor, TraceMap } from '@jridgewell/trace-mapping';
-import { EMIT_AHEAD, type CueRef, type SongToMainMessage } from './protocol';
+import type { SongMidiEvent } from '../shared/song/songMidi';
+import {
+    DECIDE_AHEAD,
+    DECIDE_GRACE,
+    EMIT_AHEAD,
+    type CueRef,
+    type SongPress,
+    type SongToMainMessage,
+} from './protocol';
+import { API_SOURCE } from './songApiSource';
+import { RunMidi, type Later } from './songMidi';
 
 /** How long the script may run between two awaits. */
 const SYNC_TIMEOUT_MS = 500;
 
 const SCRIPT_FILE = 'song.js';
-
-/**
- * The song API inside the run's context, so the promises the script awaits
- * belong to it and their continuations run in its own microtask queue,
- * under the timeout.
- */
-const API_SOURCE = `(host) => {
-    globalThis.exports = {};
-    globalThis.module = { exports: globalThis.exports };
-    globalThis.scope = (...slots) => host.scope(slots);
-    globalThis.cue = (ref, options) => {
-        const cued = new Promise((resolve, reject) =>
-            host.cue(ref, options, resolve, reject),
-        );
-        // An abort rejects every cue; one the script never awaited stays quiet.
-        cued.catch(() => {});
-        return cued;
-    };
-    globalThis.queue = (ref, options) => host.queue(ref, options);
-    globalThis.bar = () => host.bar();
-    globalThis.loopUntil = async (until, body) => {
-        if (typeof until !== 'function' || typeof body !== 'function') {
-            throw new TypeError('loopUntil takes a function that says when to stop and an async function to repeat');
-        }
-        while (!until()) {
-            const before = host.cues();
-            await body();
-            if (host.cues() === before) {
-                throw new Error('A pass of loopUntil cued nothing, so it would repeat without end');
-            }
-        }
-    };
-    globalThis.console = {
-        error: (...args) => host.log(args),
-        log: (...args) => host.log(args),
-        warn: (...args) => host.log(args),
-    };
-    return () => {
-        const arrange = globalThis.exports.arrange;
-        if (typeof arrange !== 'function') {
-            host.failed(new Error('A song script exports async function arrange()'));
-            return;
-        }
-        Promise.resolve()
-            .then(() => arrange())
-            .then(() => host.ended(), (error) => host.failed(error));
-    };
-}`;
 
 interface Waiter {
     /** The playhead at which it resolves. */
@@ -84,6 +46,19 @@ const onBeat = (bars: number, beatsPerBar: number): boolean => {
     return Math.abs(beats - Math.round(beats)) < 1e-9;
 };
 
+/** Checks `bars`, an option of `fn`: a length above 0 in whole beats. */
+function checkBars(fn: string, bars: unknown, beatsPerBar: number): number {
+    if (typeof bars !== 'number' || !(bars > 0) || !Number.isFinite(bars)) {
+        throw new TypeError(`${fn}() takes { bars }, a number above 0`);
+    }
+    if (!onBeat(bars, beatsPerBar)) {
+        throw new TypeError(
+            `${fn}() takes { bars } in whole beats: a multiple of 1/${beatsPerBar} in ${beatsPerBar} beats to the bar`,
+        );
+    }
+    return bars;
+}
+
 /** An error whose stack reaches past the song API's frames into the script. */
 function deepError(): Error {
     const limit = Error.stackTraceLimit;
@@ -97,8 +72,12 @@ function deepError(): Error {
  * One evaluation of a song script in a context of its own. It keeps the
  * script's virtual time, the song bar its next cue starts at, and resolves
  * each `await cue(...)` once the playhead is within `EMIT_AHEAD` bars of the
- * cue's end, so the next cue is named two bars early. A playhead far ahead
- * fast-forwards through every cue before it.
+ * cue's end, so the next cue is named two bars early, and each `loopUntil`
+ * decision `DECIDE_AHEAD` bars before the pass it decides, read
+ * `DECIDE_GRACE` bars later. A playhead far ahead fast-forwards through
+ * every cue before it, the loops reading the presses the song heard. The run
+ * outlives `arrange()`, taking launches and running MIDI handlers until Main
+ * aborts it.
  */
 export class SongRun {
     private readonly abort = new AbortController();
@@ -108,7 +87,10 @@ export class SongRun {
     private time = 0;
     private cueCount = 0;
     private arranging = false;
+    /** While `start` catches up with the playhead. */
+    private replaying = false;
     private errored = false;
+    private readonly midi: RunMidi;
 
     constructor(
         readonly runId: number,
@@ -116,6 +98,7 @@ export class SongRun {
         private beatsPerBar: number,
         private readonly send: (msg: SongToMainMessage) => void,
         sourceMap: string,
+        presses: SongPress[],
         private readonly timeoutMs = SYNC_TIMEOUT_MS,
     ) {
         this.lines = sourceMap ? new TraceMap(sourceMap) : null;
@@ -126,7 +109,19 @@ export class SongRun {
                 microtaskMode: 'afterEvaluate',
             },
         );
+        this.midi = new RunMidi(
+            {
+                failed: (error) => this.handlerFailed(error),
+                listen: (bindings) =>
+                    this.post({ bindings, runId: this.runId, type: 'listen' }),
+                recovered: () =>
+                    this.post({ runId: this.runId, type: 'handlersRecovered' }),
+                time: () => this.time,
+            },
+            [...presses],
+        );
         this.abort.signal.addEventListener('abort', () => {
+            this.midi.clear();
             const waiters = this.waiters;
             this.waiters = [];
             for (const waiter of waiters) {
@@ -147,18 +142,29 @@ export class SongRun {
     /** Evaluates `code` and starts `arrange()`. */
     start(code: string): void {
         const install = this.evaluate(API_SOURCE, 'song-api.js') as
-            ((host: unknown) => () => void) | undefined;
-        const begin = install && this.guard(() => install(this.host()));
-        if (!begin) {
+            | ((host: unknown) => { begin: () => void; later: Later })
+            | undefined;
+        const api = install && this.guard(() => install(this.host()));
+        if (!api) {
             return;
         }
+        this.midi.attach(api.later);
         this.evaluate(code, SCRIPT_FILE);
         if (this.closed) {
             return;
         }
         this.arranging = true;
-        this.guard(begin);
+        this.replaying = true;
+        this.guard(api.begin);
         this.flush();
+        this.replaying = false;
+    }
+
+    /** Runs the handlers of `event`, pressed or turned at song bar `position`. */
+    deliver(event: SongMidiEvent, position: number): void {
+        if (!this.closed && this.midi.deliver(event, position)) {
+            this.flush();
+        }
     }
 
     /** Moves the playhead, resolving every cue it reaches. */
@@ -218,6 +224,17 @@ export class SongRun {
         }
     }
 
+    /** A MIDI handler threw: the pane shows it, and the run plays on. */
+    private handlerFailed(error: unknown): void {
+        const line = this.lineOf(error);
+        this.post({
+            message: String(fieldOf(error, 'message') ?? error),
+            runId: this.runId,
+            type: 'handlerError',
+            ...(line === undefined ? {} : { line }),
+        });
+    }
+
     private fail(error: unknown): void {
         if (this.closed) {
             return;
@@ -227,7 +244,7 @@ export class SongRun {
             (error as { code?: string } | null)?.code ===
             'ERR_SCRIPT_EXECUTION_TIMEOUT';
         const message = timedOut
-            ? `The song ran for over ${this.timeoutMs} ms without awaiting a cue.`
+            ? `The song ran for over ${this.timeoutMs} ms without awaiting a cue or returning from a MIDI handler.`
             : String(fieldOf(error, 'message') ?? error);
         const line = this.lineOf(error);
         this.post({
@@ -256,6 +273,7 @@ export class SongRun {
 
     private host() {
         return {
+            ...this.midi.host(),
             bar: () => this.time,
             cue: (
                 ref: unknown,
@@ -264,10 +282,13 @@ export class SongRun {
                 reject: (error: unknown) => void,
             ) => this.cue(ref, options, resolve, reject),
             cues: () => this.cueCount,
-            ended: () => {
-                this.post({ runId: this.runId, type: 'ended' });
-                this.close();
-            },
+            decide: (resolve: () => void, reject: (error: unknown) => void) =>
+                this.wait(
+                    this.time - DECIDE_AHEAD + DECIDE_GRACE,
+                    resolve,
+                    reject,
+                ),
+            ended: () => this.post({ runId: this.runId, type: 'ended' }),
             failed: (error: unknown) => this.fail(error),
             log: (args: unknown[]) => console.log('[song]', ...args),
             queue: (ref: unknown, options: unknown) => this.queue(ref, options),
@@ -295,20 +316,17 @@ export class SongRun {
             reject(new Error('The song has ended.'));
             return;
         }
+        this.midi.arranging('cue');
         if (!isRef(ref)) {
             throw new TypeError(
                 'cue() takes a scene name, a node id or a map of slots to them',
             );
         }
-        const bars = (options as { bars?: unknown } | null)?.bars;
-        if (typeof bars !== 'number' || !(bars > 0) || !Number.isFinite(bars)) {
-            throw new TypeError('cue() takes { bars }, a number above 0');
-        }
-        if (!onBeat(bars, this.beatsPerBar)) {
-            throw new TypeError(
-                `cue() takes { bars } in whole beats: a multiple of 1/${this.beatsPerBar} in ${this.beatsPerBar} beats to the bar`,
-            );
-        }
+        const bars = checkBars(
+            'cue',
+            (options as { bars?: unknown } | null)?.bars,
+            this.beatsPerBar,
+        );
         const at = this.time;
         this.time += bars;
         this.post({
@@ -320,8 +338,21 @@ export class SongRun {
             runId: this.runId,
             type: 'cue',
         });
-        this.waiters.push({ at: at + bars - EMIT_AHEAD, reject, resolve });
-        // A cue the playhead already passed goes on once the script yields.
+        this.wait(at + bars - EMIT_AHEAD, resolve, reject);
+    }
+
+    /** Resolves once the playhead reaches `at`, or rejects on an abort. */
+    private wait(
+        at: number,
+        resolve: () => void,
+        reject: (error: unknown) => void,
+    ): void {
+        if (this.closed) {
+            reject(new Error('The song has ended.'));
+            return;
+        }
+        this.waiters.push({ at, reject, resolve });
+        // A wait the playhead already passed goes on once the script yields.
         this.resolveDue();
     }
 
@@ -331,18 +362,27 @@ export class SongRun {
                 'queue() takes a scene name, a node id or a map of slots to them',
             );
         }
-        const on = (options as { on?: unknown } | null)?.on;
+        const { bars, on } = (options ?? {}) as {
+            bars?: unknown;
+            on?: unknown;
+        };
         if (on !== 'nextBar' && on !== 'nextBeat') {
             throw new TypeError("queue() takes { on: 'nextBar' | 'nextBeat' }");
         }
+        const position = this.midi.position();
         this.post({
-            from: this.time,
+            from: position ?? this.time,
             line: this.lineOf() ?? 1,
             on,
             ref: plainRef(ref),
             runId: this.runId,
-            type: 'jump',
+            type: 'launch',
+            ...(bars === undefined
+                ? {}
+                : { bars: checkBars('queue', bars, this.beatsPerBar) }),
+            ...(this.replaying && position === null
+                ? { replayed: true as const }
+                : {}),
         });
-        this.close();
     }
 }

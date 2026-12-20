@@ -14,7 +14,8 @@ const UNAVAILABLE: SongControlResult = {
 
 /**
  * Does what a peer asks of the host's song. Play runs the song script as
- * the session's shared doc of it holds it, so every peer's edits play.
+ * the session's shared doc of it holds it, so every peer's edits play; a
+ * MIDI event plays as the host's own controller would.
  */
 export async function handleSongControl(
     song: HostSong | null,
@@ -22,6 +23,10 @@ export async function handleSongControl(
 ): Promise<SongControlResult> {
     if (!song) {
         return UNAVAILABLE;
+    }
+    if (control.action === 'midi') {
+        song.midi(control.event);
+        return { refusal: null };
     }
     const path = normalizeRelativePath(control.path);
     switch (control.action) {

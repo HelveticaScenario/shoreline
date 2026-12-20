@@ -81,7 +81,7 @@ describe('a song starting and reloading', () => {
         expect(song.player.state().status).toBe('stopped');
     });
 
-    test('queue jumps from where the script stands, not two bars early', async () => {
+    test('queue launches from where the script stands, not two bars early', async () => {
         const song = songHarness({
             bar: 4.5,
             file: FILE,
@@ -103,6 +103,84 @@ export async function arrange() {
         await song.advance(7.05);
         await song.advance(8.2);
         expect(songRuns(song.runs).map((run) => run.atBar)).toEqual([5, 9]);
+    });
+
+    test('a launch with bars hides the cue under it, then the arrangement comes back', async () => {
+        const song = songHarness({
+            bar: 4.5,
+            file: FILE,
+            playing: BUFFER_TEXT,
+            scenes: SCENES,
+        });
+        await song.player.start(
+            FILE,
+            `
+scope('bass', 'lead');
+export async function arrange() {
+    await cue('intro', { bars: 4 });
+    queue('drop', { bars: 2, on: 'nextBar' });
+    await cue('intro', { bars: 8 });
+}
+`,
+        );
+        await settle();
+        await song.advance(4.5);
+        await song.advance(7.05);
+        await song.advance(9.2);
+        expect(song.player.state().cue).toMatchObject({
+            at: 4,
+            bars: 2,
+            label: 'drop',
+        });
+        await song.advance(10.05);
+        await song.advance(11.2);
+        expect(
+            songRuns(song.runs).map(({ atBar, source }) => [atBar, source]),
+        ).toEqual([
+            [5, SCENES.intro],
+            [9, SCENES.drop],
+            [11, SCENES.intro],
+        ]);
+        expect(song.player.state().cue).toMatchObject({
+            at: 4,
+            bars: 8,
+            label: 'intro',
+        });
+    });
+
+    test('a reload carries the launch that plays', async () => {
+        const song = songHarness({
+            bar: 4.5,
+            file: FILE,
+            playing: BUFFER_TEXT,
+            scenes: SCENES,
+        });
+        const script = `
+scope('bass', 'lead');
+export async function arrange() {
+    await cue('intro', { bars: 4 });
+    queue('drop', { on: 'nextBar' });
+}
+`;
+        await song.player.start(FILE, script);
+        await settle();
+        await song.advance(4.5);
+        await song.advance(7.05);
+        await song.advance(10.5);
+        expect(await song.player.start(FILE, script)).toBeNull();
+        await settle();
+        await song.advance(10.6);
+        await song.advance(14.2);
+        expect(
+            songRuns(song.runs).map(({ atBar, source }) => [atBar, source]),
+        ).toEqual([
+            [5, SCENES.intro],
+            [9, SCENES.drop],
+        ]);
+        expect(song.player.state()).toMatchObject({
+            cue: { at: 4, bars: null, label: 'drop' },
+            status: 'ended',
+        });
     });
 
     test('a reload whose script throws on the way leaves the song playing', async () => {

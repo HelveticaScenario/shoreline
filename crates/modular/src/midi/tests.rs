@@ -1,4 +1,4 @@
-use super::devices::{plan_deferrals, plan_prunes, plan_reconnects, wanted_devices};
+use super::devices::{SongWants, plan_deferrals, plan_prunes, plan_reconnects, wanted_devices};
 use super::parse::{MidiParseState, parse_midi_message};
 use super::{MIDI_BUFFER_SIZE, MidiInputManager};
 use modular_core::types::{DeviceName, Message};
@@ -91,7 +91,7 @@ fn multi_module_same_device_not_deferred() {
 #[test]
 fn prune_closes_when_applied_ge_uid() {
     let mut deferred = HashMap::from([("X".to_string(), 2u64)]);
-    let to_close = plan_prunes(&mut deferred, &set(&[]), 2);
+    let to_close = plan_prunes(&mut deferred, &set(&[]), 2, &SongWants::default());
     assert_eq!(to_close, vec!["X".to_string()]);
     assert!(deferred.is_empty());
 }
@@ -99,7 +99,7 @@ fn prune_closes_when_applied_ge_uid() {
 #[test]
 fn prune_skips_when_not_yet_applied() {
     let mut deferred = HashMap::from([("X".to_string(), 2u64)]);
-    let to_close = plan_prunes(&mut deferred, &set(&[]), 1);
+    let to_close = plan_prunes(&mut deferred, &set(&[]), 1, &SongWants::default());
     assert!(to_close.is_empty());
     assert_eq!(deferred.get("X"), Some(&2));
 }
@@ -107,7 +107,7 @@ fn prune_skips_when_not_yet_applied() {
 #[test]
 fn prune_skips_when_still_desired() {
     let mut deferred = HashMap::from([("X".to_string(), 2u64)]);
-    let to_close = plan_prunes(&mut deferred, &set(&["X"]), 9);
+    let to_close = plan_prunes(&mut deferred, &set(&["X"]), 9, &SongWants::default());
     assert!(to_close.is_empty());
     assert_eq!(deferred.get("X"), Some(&2));
 }
@@ -115,7 +115,7 @@ fn prune_skips_when_still_desired() {
 #[test]
 fn prune_selects_subset() {
     let mut deferred = HashMap::from([("X".to_string(), 2u64), ("Y".to_string(), 4u64)]);
-    let to_close = plan_prunes(&mut deferred, &set(&[]), 3);
+    let to_close = plan_prunes(&mut deferred, &set(&[]), 3, &SongWants::default());
     assert_eq!(to_close, vec!["X".to_string()]);
     assert_eq!(deferred.get("Y"), Some(&4));
 }
@@ -123,7 +123,7 @@ fn prune_selects_subset() {
 #[test]
 fn no_prune_before_first_apply() {
     let mut deferred = HashMap::from([("X".to_string(), 1u64)]);
-    let to_close = plan_prunes(&mut deferred, &set(&[]), 0);
+    let to_close = plan_prunes(&mut deferred, &set(&[]), 0, &SongWants::default());
     assert!(to_close.is_empty());
 }
 
@@ -149,7 +149,7 @@ fn supersede_then_prune() {
         &mut desired,
     );
     assert_eq!(deferred.get("X"), Some(&2));
-    let to_close = plan_prunes(&mut deferred, &desired, 3);
+    let to_close = plan_prunes(&mut deferred, &desired, 3, &SongWants::default());
     assert_eq!(to_close, vec!["X".to_string()]);
 }
 
@@ -170,7 +170,7 @@ fn wants_all_keeps_connected_devices() {
     );
     assert!(deferred.is_empty());
     assert_eq!(desired, set(&["X"]));
-    let to_close = plan_prunes(&mut deferred, &desired, 9);
+    let to_close = plan_prunes(&mut deferred, &desired, 9, &SongWants::default());
     assert!(to_close.is_empty());
 }
 
@@ -314,6 +314,7 @@ fn reconnect_opens_every_available_port_for_a_deviceless_module() {
         &set(&["Keystep"]),
         &set(&[]),
         true,
+        &SongWants::default(),
     );
     assert_eq!(to_open, names(&["Arturia"]));
 }
@@ -325,6 +326,7 @@ fn reconnect_opens_only_named_ports_otherwise() {
         &set(&[]),
         &set(&["Keystep", "Missing"]),
         false,
+        &SongWants::default(),
     );
     assert_eq!(to_open, names(&["Keystep"]));
 }

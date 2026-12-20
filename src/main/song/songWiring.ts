@@ -26,13 +26,17 @@ import {
     type SongControls,
 } from './songIpc';
 import type { SongPlayerHost } from './songActive';
+import { SongMidiInput } from './songMidiInput';
 import type { ConductorMessage } from './songPending';
 import { SongPlayer } from './songPlayer';
 import { SongSupervisor } from './songSupervisor';
 import { candidateValidator } from './songValidation';
 
 export interface SongWiringDeps {
-    synth: Pick<Synthesizer, 'getTransportState'>;
+    synth: Pick<
+        Synthesizer,
+        'getTransportState' | 'listenSongMidi' | 'setSongMidiBindings'
+    >;
     ledger: Pick<UpdateLedger, 'latestRun'>;
     returns: Pick<AuditionReturns, 'returnPoint'>;
     history: HistoryReader;
@@ -94,11 +98,16 @@ export function createSongWiring(deps: SongWiringDeps) {
         (msg: ConductorMessage) => listeners.forEach((l) => l.handle(msg)),
         (reason) => listeners.forEach((l) => l.lost(reason)),
     );
+    const midiInput = new SongMidiInput({
+        midi: (event) => controls().midi(event),
+        synth: deps.synth,
+    });
     let sent: string | null = null;
     const send = (state: SongState) => {
         const json = JSON.stringify(state);
         if (json !== sent) {
             sent = json;
+            midiInput.follow(state);
             deps.publish(state);
             contexts.stateChanged();
         }

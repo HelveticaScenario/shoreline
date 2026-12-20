@@ -3,32 +3,9 @@
  * (`song.d.ts`, built by `songDeclarations`) and their docs, which the Docs
  * panel's Song scripts page shows.
  */
-import {
-    functionName,
-    type DocContent,
-    type FunctionDoc,
-} from '../dsl/referenceDocs';
-
-/** A type the song API names, declared and documented. */
-export interface SongTypeDoc {
-    name: string;
-    /** Its TypeScript declaration, as `song.d.ts` writes it. */
-    declaration: string;
-    /** One or two sentences of inline markdown. */
-    description: string;
-}
-
-const songDocs = (
-    summary: string,
-    description: string,
-    examples: DocContent['examples'],
-): DocContent => ({
-    categories: ['song'],
-    description,
-    examples,
-    sections: [],
-    summary,
-});
+import { functionName, type FunctionDoc } from '../dsl/referenceDocs';
+import { songDocs, type SongTypeDoc } from './songDocShape';
+import { MIDI_NAMESPACE, SONG_MIDI_API, SONG_MIDI_TYPES } from './songMidiApi';
 
 /** The function every song script exports, which the song plays. */
 export const SONG_ARRANGE: FunctionDoc = {
@@ -94,8 +71,8 @@ export async function arrange() {
     {
         declarations: ['queue(ref: CueRef, options: QueueOptions): void'],
         docs: songDocs(
-            'Jump to a scene',
-            'Plays a scene from the next bar or beat after the cues before it, where `bar()` stands, and ends the arrangement there: the scene plays on until you press Stop or Reload.',
+            'Launch a scene, like a clip',
+            "Plays a scene from the next bar or beat after the song's time, where `bar()` stands, or after the press in a MIDI handler, like launching a clip; a cue that starts on that bar yields to it. Without `bars` it plays until the arrangement's next cue, or once `arrange()` has returned until the next launch or Stop; with `bars` it plays that long, and then the arrangement comes back where it stands. A newer launch replaces an older one from its bar.",
             [
                 {
                     code: `export async function arrange() {
@@ -103,6 +80,14 @@ export async function arrange() {
     queue('drop', { on: 'nextBar' });
 }`,
                     title: 'Hold the drop',
+                },
+                {
+                    code: `export async function arrange() {
+    await cue('verse', { bars: 8 });
+    queue('break', { bars: 2, on: 'nextBar' });
+    await cue('chorus', { bars: 8 });
+}`,
+                    title: 'A break over the first two bars of the chorus',
                 },
             ],
         ),
@@ -113,11 +98,11 @@ export async function arrange() {
     },
     {
         declarations: [
-            'loopUntil(until: () => boolean, body: () => Promise<void>): Promise<void>',
+            'loopUntil(until: (() => boolean) | MidiNote, body: () => Promise<void>): Promise<void>',
         ],
         docs: songDocs(
             'Repeat a part',
-            'Plays `body` again and again until `until` returns true, asking before each pass. Every pass must cue something.',
+            'Plays `body` again and again until `until` returns true, or until the `midi.note(...)` it is given is pressed after the loop began, asking a bar before each pass would begin: the pass playing always finishes, and the cue after the loop lands on its bar. Every pass must cue something.',
             [
                 {
                     code: `export async function arrange() {
@@ -131,11 +116,20 @@ export async function arrange() {
 }`,
                     title: 'Verses until bar 32',
                 },
+                {
+                    code: `export async function arrange() {
+    await loopUntil(midi.note('c2'), async () => {
+        await cue('verse', { bars: 8 });
+    });
+    await cue('chorus', { bars: 8 });
+}`,
+                    title: 'Verses until the pad',
+                },
             ],
         ),
         params: {
             body: 'Cues one pass',
-            until: 'Says when to stop',
+            until: 'Says when to stop: a function, or a note to press',
         },
         returns: { description: 'Resolves after the last pass' },
     },
@@ -177,28 +171,67 @@ export const SONG_TYPES: SongTypeDoc[] = [
     },
     {
         declaration:
-            "interface QueueOptions {\n    on: 'nextBar' | 'nextBeat';\n}",
+            "interface QueueOptions {\n    on: 'nextBar' | 'nextBeat';\n    bars?: number;\n}",
         description:
-            "`on`: when the jump plays, `'nextBar'` or `'nextBeat'` of the song.",
+            "`on`: when the scene starts, `'nextBar'` or `'nextBeat'` of the song, counted from the press in a MIDI handler. `bars`: how long it plays, in whole beats; without it, it plays until the arrangement's next cue.",
         name: 'QueueOptions',
     },
 ];
 
+/**
+ * The song API's functions in the Docs panel's sections; `namespace` is
+ * the one a script calls them through, or null for globals.
+ */
+export const SONG_SECTIONS: readonly {
+    title: string;
+    namespace: string | null;
+    fns: readonly FunctionDoc[];
+}[] = [
+    { fns: [SONG_ARRANGE], namespace: null, title: 'The song' },
+    { fns: SONG_API, namespace: null, title: 'Functions' },
+    { fns: SONG_MIDI_API, namespace: MIDI_NAMESPACE, title: 'MIDI' },
+];
+
+/** What a script calls the song API by: `prefix` is `midi.` for the `midi` functions. */
+export interface NamedSongFunction {
+    name: string;
+    prefix: string;
+    fn: FunctionDoc;
+    namespace: string | null;
+}
+
+/** Every function of the song API with the name it is called by, `midi.note` for the `midi` ones. */
+export const NAMED_FUNCTIONS: readonly NamedSongFunction[] =
+    SONG_SECTIONS.flatMap(({ fns, namespace }) => {
+        const prefix = namespace === null ? '' : `${namespace}.`;
+        return fns.map((fn) => ({
+            fn,
+            name: prefix + functionName(fn),
+            namespace,
+            prefix,
+        }));
+    });
+
+/** Every type the song API names, each declared in `song.d.ts`. */
+export const ALL_SONG_TYPES: readonly SongTypeDoc[] = [
+    ...SONG_TYPES,
+    ...SONG_MIDI_TYPES,
+];
+
 /** Every name the song API documents, as the Docs panel lists them. */
 export const SONG_NAMES: readonly string[] = [
-    functionName(SONG_ARRANGE),
-    ...SONG_API.map(functionName),
-    ...SONG_TYPES.map(({ name }) => name),
+    ...NAMED_FUNCTIONS.map(({ name }) => name),
+    ...ALL_SONG_TYPES.map(({ name }) => name),
 ];
 
 /** A song API name's declaration and description, or null for another name. */
 export function songDocsText(name: string): string | null {
-    const fn = [SONG_ARRANGE, ...SONG_API].find(
-        (f) => functionName(f) === name,
-    );
-    if (fn) {
-        return `${fn.declarations.join('\n')}\n\n${fn.docs.description}`;
+    const named = NAMED_FUNCTIONS.find((f) => f.name === name);
+    if (named) {
+        const { fn, prefix } = named;
+        const declarations = fn.declarations.map((d) => prefix + d);
+        return `${declarations.join('\n')}\n\n${fn.docs.description}`;
     }
-    const type = SONG_TYPES.find((t) => t.name === name);
+    const type = ALL_SONG_TYPES.find((t) => t.name === name);
     return type ? `${type.declaration}\n\n${type.description}` : null;
 }

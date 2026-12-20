@@ -1,0 +1,3 @@
+kind: New
+body: 'A song script can listen to your MIDI controllers: `midi.note(''c2'').onPress(() => queue(''drop'', { on: ''nextBar'' }))` launches a scene from a pad at the next bar, `loopUntil(midi.note(36), ...)` repeats a part until you press the note, and `midi.cc(64).onChange(...)` follows a knob or pedal. `channel` and `device` pick what it listens to, and the editor completes your inputs'' names. In a session, every peer''s controllers drive the host''s song.'
+time: 2026-12-19T18:02:25.388323-05:00

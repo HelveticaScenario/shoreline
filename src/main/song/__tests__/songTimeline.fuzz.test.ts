@@ -9,6 +9,7 @@ import {
     startOf,
     type TimelineCue,
 } from '../songTimeline';
+import type { ArrangedCue } from '../songPlan';
 import { fuzzOptions } from './fuzzRuns';
 
 /** A tempo that holds for a while, in milliseconds. */
@@ -30,9 +31,8 @@ const scenarioArb = fc.record({
         maxLength: 600,
         minLength: 50,
     }),
-    /** At which tick the script is reloaded, jumps, or the song stops. */
+    /** At which tick the script is reloaded, or the song stops. */
     reloadAt: fc.option(fc.nat(), { nil: undefined }),
-    jumpAt: fc.option(fc.nat(), { nil: undefined }),
     stopAt: fc.option(fc.nat(), { nil: undefined }),
 });
 
@@ -67,7 +67,7 @@ interface Submitted {
  * submit. A reload replays the run fast-forwarded into a new timeline.
  */
 function play(scenario: Scenario) {
-    const cues: TimelineCue[] = [];
+    const cues: ArrangedCue[] = [];
     let at = 0;
     for (const [index, quarters] of scenario.bars.entries()) {
         const bars = quarters / 4;
@@ -77,7 +77,6 @@ function play(scenario: Scenario) {
     const submitted: Submitted[] = [];
     const runs = [{ emitted: 0, timeline: new SongTimeline() }];
     let ms = 0;
-    let jumped: { position: number; at: number } | null = null;
     let reloaded: number | null = null;
     for (const [tick, wait] of scenario.ticks.entries()) {
         if (tick === scenario.stopAt) {
@@ -85,32 +84,16 @@ function play(scenario: Scenario) {
         }
         ms += wait;
         const position = positionAt(scenario, ms);
-        if (tick === scenario.reloadAt && !jumped) {
+        if (tick === scenario.reloadAt) {
             reloaded = position;
             runs.push({ emitted: 0, timeline: new SongTimeline(true) });
         }
         const run = runs.at(-1)!;
         const turn = (i: number) =>
             i === 0 ||
-            position >= cues[i - 1].at + cues[i - 1].bars! - EMIT_AHEAD;
-        if (!jumped) {
-            while (run.emitted < cues.length && turn(run.emitted)) {
-                run.timeline.add(cues[run.emitted++]);
-            }
-        }
-        if (tick === scenario.jumpAt && !jumped) {
-            // `queue` jumps from the run's time, the end of its last cue.
-            const last = run.emitted > 0 ? cues[run.emitted - 1] : null;
-            const from = last ? last.at + last.bars! : 0;
-            const jumpAt = Math.max(Math.ceil(from), nextWholeBar(position));
-            jumped = { at: jumpAt, position };
-            run.timeline.jump({
-                at: jumpAt,
-                bars: null,
-                index: cues.length,
-                line: 99,
-                ref: 'jump',
-            });
+            position >= cues[i - 1].at + cues[i - 1].bars - EMIT_AHEAD;
+        while (run.emitted < cues.length && turn(run.emitted)) {
+            run.timeline.add(cues[run.emitted++]);
         }
         for (const due of run.timeline.due(position)) {
             submitted.push({ ...due, position, run: runs.length - 1 });
@@ -120,7 +103,6 @@ function play(scenario: Scenario) {
         cues,
         emitted: runs.at(-1)!.emitted,
         final: positionAt(scenario, ms),
-        jumped,
         reloaded,
         submitted,
     };
@@ -130,7 +112,7 @@ describe('the song timeline', () => {
     test('submits each cue once, a bar ahead, never before the one before it starts', async () => {
         await fc.assert(
             fc.property(scenarioArb, (scenario) => {
-                const { cues, emitted, final, jumped, reloaded, submitted } =
+                const { cues, emitted, final, reloaded, submitted } =
                     play(scenario);
                 for (const run of [0, 1]) {
                     const ofRun = submitted.filter((s) => s.run === run);
@@ -168,22 +150,6 @@ describe('the song timeline', () => {
                                 : s.cue.at,
                         );
                         lastStart = s.start;
-                    }
-                }
-                if (jumped) {
-                    // The jump plays after every cue before it, from its bar.
-                    const jumps = submitted.filter((s) => s.cue.ref === 'jump');
-                    expect(jumps.length).toBeLessThanOrEqual(1);
-                    for (const jump of jumps) {
-                        expect(jump.start).toBe(
-                            startOf(jumped.at, jump.position),
-                        );
-                        const others = submitted.filter(
-                            (s) => s.run === jump.run && s !== jump,
-                        );
-                        for (const other of others) {
-                            expect(other.start).toBeLessThanOrEqual(jump.start);
-                        }
                     }
                 }
                 if (reloaded !== null) {

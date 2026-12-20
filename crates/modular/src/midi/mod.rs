@@ -8,13 +8,16 @@
 
 mod devices;
 mod parse;
+mod song_ports;
+mod song_tap;
 
 pub(crate) use devices::wanted_devices;
-use devices::{plan_deferrals, plan_prunes, plan_reconnects};
+use devices::{SongWants, plan_deferrals, plan_prunes, plan_reconnects};
 use midir::{MidiInput, MidiInputConnection};
 use modular_core::types::{DeviceName, Message, MidiNoteOff};
 use parking_lot::Mutex;
 use parse::{MidiParseState, parse_midi_message};
+pub(crate) use song_tap::{SongMidiEvent, SongMidiKind, SongTap, TapBinding};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,6 +35,9 @@ const OPENS_EVERY_PORT: bool = !cfg!(target_os = "windows");
 /// The device the computer keyboard plays as. It has no port: the main thread
 /// pushes its messages, so a patch naming it never opens or closes anything.
 pub(crate) const KEYBOARD_DEVICE: &str = "Computer Keyboard";
+
+/// `KEYBOARD_DEVICE` in lowercase, as song bindings match it.
+const KEYBOARD_DEVICE_LOWER: &str = "computer keyboard";
 
 /// A MIDI message with its timestamp (microseconds from midir)
 #[derive(Debug, Clone)]
@@ -71,6 +77,10 @@ pub(crate) struct MidiInputManager {
     /// to every device, so every available port is opened where
     /// `OPENS_EVERY_PORT` allows.
     wants_all_devices: AtomicBool,
+    /// Hands the song script the events its bindings listen to.
+    song_tap: Arc<SongTap>,
+    /// The ports the song's bindings keep open beside the patch's.
+    song_wants: Mutex<SongWants>,
 }
 
 impl MidiInputManager {
@@ -82,6 +92,8 @@ impl MidiInputManager {
             desired_devices: Mutex::new(HashSet::new()),
             deferred_disconnects: Mutex::new(HashMap::new()),
             wants_all_devices: AtomicBool::new(false),
+            song_tap: Arc::new(SongTap::new()),
+            song_wants: Mutex::new(SongWants::default()),
         }
     }
 
@@ -135,15 +147,20 @@ impl MidiInputManager {
             .ok_or_else(|| format!("MIDI port '{}' not found", port_name))?;
 
         let parse_state = self.parse_state.clone();
+        let song_tap = self.song_tap.clone();
         // Interned once per connection; per-message clones are refcount-only,
         // so dropping dispatched messages on the audio thread never frees heap.
         let device_name = DeviceName::intern(port_name);
+        let device_lower = port_name.to_lowercase();
 
         let connection = midi_in
             .connect(
                 &port,
                 "modular-input",
                 move |timestamp_us, data, _| {
+                    // Before the buffer cap, so the song hears its controller
+                    // even while no audio callback drains the buffer.
+                    song_tap.offer(&device_lower, device_name.as_str(), data);
                     let mut state = parse_state.lock();
                     if state.messages.len() < MIDI_BUFFER_SIZE {
                         parse_midi_message(data, &device_name, timestamp_us, &mut state);
@@ -183,30 +200,38 @@ impl MidiInputManager {
     /// the pending-message queue — the same path real device messages take —
     /// so a closed device cannot leave notes latched in modules. Timestamped
     /// at the newest pending message so the offs sort after anything the
-    /// device already queued.
+    /// device already queued. The song hears them too, as releases.
     fn push_note_offs_for_device(&self, device: &str) {
-        let mut state = self.parse_state.lock();
-        let Some(held) = state.held_notes.remove(device) else {
-            return;
+        let held = {
+            let mut state = self.parse_state.lock();
+            let Some(held) = state.held_notes.remove(device) else {
+                return;
+            };
+            if held.is_empty() {
+                return;
+            }
+            let timestamp_us = state.newest_timestamp();
+            let device_name = DeviceName::intern(device);
+            for &(channel, note) in &held {
+                // The held-notes entry is already consumed, so these offs get
+                // no retry: they go past the capacity cap even when a stalled
+                // consumer has the buffer full.
+                state.push_unchecked(
+                    timestamp_us,
+                    Message::MidiNoteOff(MidiNoteOff {
+                        device: Some(device_name.clone()),
+                        channel,
+                        note,
+                        velocity: 0,
+                    }),
+                );
+            }
+            held
         };
-        if held.is_empty() {
-            return;
-        }
-        let timestamp_us = state.newest_timestamp();
-        let device_name = DeviceName::intern(device);
+        let device_lower = device.to_lowercase();
         for (channel, note) in held {
-            // The held-notes entry is already consumed, so these offs get no
-            // retry: deliver past the capacity cap rather than dropping them
-            // when a stalled consumer has the buffer full.
-            state.push_unchecked(
-                timestamp_us,
-                Message::MidiNoteOff(MidiNoteOff {
-                    device: Some(device_name.clone()),
-                    channel,
-                    note,
-                    velocity: 0,
-                }),
-            );
+            self.song_tap
+                .offer(&device_lower, device, &[0x80 | channel, note, 0]);
         }
     }
 
@@ -261,39 +286,40 @@ impl MidiInputManager {
 
     /// Close devices whose deferred disconnect is now safe: the update that
     /// stopped referencing them has been applied (`uid <= applied_update_id`) and
-    /// they are not wanted by the current patch. Runs on the main thread.
-    /// Handles are removed under the `connections` lock but dropped after it is
-    /// released — dropping a `MidiInputConnection` tears down the port and can
-    /// block, so it must not happen while holding the lock.
+    /// neither the current patch nor the song wants them. Runs on the main thread.
     pub(crate) fn prune_disconnects(&self, applied_update_id: u64) {
         let to_close = {
             let mut deferred = self.deferred_disconnects.lock();
             let desired = self.desired_devices.lock();
-            plan_prunes(&mut deferred, &desired, applied_update_id)
+            let song = self.song_wants.lock();
+            plan_prunes(&mut deferred, &desired, applied_update_id, &song)
         };
-        if to_close.is_empty() {
+        self.close_ports(&to_close, "deferred close applied");
+    }
+
+    /// Close `names` and release their held notes, including those of a
+    /// device whose connection had already vanished (unplugged before the
+    /// close). Handles are removed under the `connections` lock but dropped
+    /// after it is released: dropping a `MidiInputConnection` tears down the
+    /// port and can block, so it must not happen while holding the lock.
+    fn close_ports(&self, names: &[String], reason: &str) {
+        if names.is_empty() {
             return;
         }
-
-        let mut doomed: Vec<(String, MidiInputConnection<()>)> = Vec::new();
+        let mut doomed: Vec<(&String, MidiInputConnection<()>)> = Vec::new();
         {
             let mut connections = self.connections.lock();
-            for name in &to_close {
+            for name in names {
                 if let Some(conn) = connections.remove(name) {
-                    doomed.push((name.clone(), conn));
+                    doomed.push((name, conn));
                 }
             }
         }
         // Connections drop here, with no manager lock held.
         for (name, _conn) in doomed {
-            println!(
-                "[MIDI] Disconnected from: {} (deferred close applied)",
-                name
-            );
+            println!("[MIDI] Disconnected from: {name} ({reason})");
         }
-        // Clear held notes for every pruned device, including ones whose
-        // connection had already vanished (e.g. unplugged before the prune).
-        for name in &to_close {
+        for name in names {
             self.push_note_offs_for_device(name);
         }
     }
@@ -301,26 +327,30 @@ impl MidiInputManager {
     /// Queue raw MIDI bytes played on the computer keyboard. They take the
     /// newest pending timestamp, so they sort after anything already queued.
     pub(crate) fn push_keyboard(&self, data: &[u8]) {
+        self.song_tap
+            .offer(KEYBOARD_DEVICE_LOWER, KEYBOARD_DEVICE, data);
         let device = DeviceName::intern(KEYBOARD_DEVICE);
         let mut state = self.parse_state.lock();
         let timestamp_us = state.newest_timestamp();
         parse_midi_message(data, &device, timestamp_us, &mut state);
     }
 
-    /// Open available ports the patch wants that aren't connected: the
-    /// devices it names, or every port while it has a deviceless module. A
-    /// port that fails to open is tried again on the next call, silently. Call
-    /// this periodically to pick up hot-plugged devices.
+    /// Open available ports the patch or the song wants that aren't
+    /// connected: the devices the patch names, or every port while it has a
+    /// deviceless module, and those the song's bindings match. A port that
+    /// fails to open is tried again on the next call, silently. Call this
+    /// periodically to pick up hot-plugged devices.
     pub(crate) fn try_reconnect(&self) {
         let wants_all_devices = OPENS_EVERY_PORT && self.wants_all_devices.load(Ordering::Relaxed);
-        if !wants_all_devices && self.desired_devices.lock().is_empty() {
+        let song = self.song_wants.lock().clone();
+        if !wants_all_devices && song.is_empty() && self.desired_devices.lock().is_empty() {
             return;
         }
         let available: Vec<String> = Self::list_ports().into_iter().map(|p| p.name).collect();
         let to_open = {
             let connected: HashSet<String> = self.connections.lock().keys().cloned().collect();
             let desired = self.desired_devices.lock();
-            plan_reconnects(&available, &connected, &desired, wants_all_devices)
+            plan_reconnects(&available, &connected, &desired, wants_all_devices, &song)
         };
 
         for name in to_open {

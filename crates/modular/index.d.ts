@@ -20,6 +20,16 @@ export declare class Synthesizer {
    */
   updateOutcomes(updateIds: Array<number>): Array<UpdateOutcome>
   /**
+   * Call `callback` with every MIDI event the song's bindings listen to,
+   * replacing any earlier callback. It does not keep the process alive.
+   */
+  listenSongMidi(callback: (arg: SongMidiEvent) => void): void
+  /**
+   * Listen for exactly `bindings`, opening the inputs they name and
+   * closing those only an earlier set of bindings kept open.
+   */
+  setSongMidiBindings(bindings: Array<SongMidiBinding>): void
+  /**
    * Phase 1 of 2-phase session patch commit (off-thread): validates,
    * constructs modules, and runs `prepare_resources` (FFT mipmaps,
    * convolution IRs) on a background worker thread so the Electron main
@@ -712,6 +722,56 @@ export interface SessionClockConfig {
    */
   restartEpoch?: number
 }
+
+/** The most notes and controllers a song script listens to at once. */
+export const SONG_MIDI_MAX_BINDINGS: number
+
+/** A note or controller a song script listens to. */
+export interface SongMidiBinding {
+  kind: SongMidiKind
+  /** The note or controller number, 0–127. */
+  number: number
+  /** 1–16; left out, every channel. */
+  channel?: number
+  /**
+   * Matches any input whose name contains it, ignoring case; left out,
+   * every input and the computer keyboard.
+   */
+  device?: string
+}
+
+/** A MIDI event a song binding listens to. */
+export interface SongMidiEvent {
+  kind: SongMidiEventKind
+  /** The note or controller number, 0–127. */
+  number: number
+  /** The MIDI channel, 1–16. */
+  channel: number
+  /** The velocity of a press or release, or the controller's value. */
+  value: number
+  /** The input it came from, as the system names it. */
+  device: string
+  /**
+   * The engine's bar when it arrived: the session bar under a session
+   * clock, else completed bars plus the phase of the current one. Left
+   * out while no engine runs, so the song stamps it when it arrives.
+   */
+  bar?: number
+}
+
+/** What happened on a bound note or controller. */
+export type SongMidiEventKind = /** A note on with a velocity above 0. */
+'press'|
+/** A note off or a note on of velocity 0. */
+'release'|
+/** A control change. */
+'change';
+
+/** What a song binding listens to. */
+export type SongMidiKind = /** A note's presses and releases. */
+'note'|
+/** A 7-bit controller's changes. */
+'cc';
 
 /** What replacing the streams did to the engine. */
 export interface StreamsChange {

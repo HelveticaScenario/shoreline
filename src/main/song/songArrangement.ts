@@ -1,15 +1,61 @@
 import type { SongScript } from '@shoreline/lang';
 import { cueLabel } from '../../shared/song/songCues';
+import type { SongMidiBinding } from '../../shared/song/songMidi';
 import type { SongCue } from '../../shared/song/songTypes';
 import type { SongToMainMessage } from '../../song/protocol';
 import { refNames } from './composeCue';
-import { nextBeat, nextWholeBar, SongTimeline } from './songTimeline';
+import { SAME_BAR } from './songPlan';
+import {
+    nextBeat,
+    nextWholeBar,
+    SongTimeline,
+    type TimelineCue,
+} from './songTimeline';
+
+/**
+ * The bar or beat a launch `on` plays from: the first at or after song bar
+ * `from` that is at least the lead past the playhead, unless `replayed` by
+ * a reload catching up, which keeps it where the song had it.
+ */
+export function launchBar(
+    on: 'nextBar' | 'nextBeat',
+    from: number,
+    { beatsPerBar, lead, position }: Standing,
+    replayed = false,
+): number {
+    // A `from` a rounding error past its bar or beat stays on it.
+    const reach = replayed ? -Infinity : position;
+    return on === 'nextBar'
+        ? Math.max(Math.ceil(from - SAME_BAR), nextWholeBar(reach, lead))
+        : Math.max(
+              Math.ceil(from * beatsPerBar - SAME_BAR) / beatsPerBar,
+              nextBeat(reach, beatsPerBar, lead),
+          );
+}
+
+const refusalOf = ({
+    line,
+    message,
+}: {
+    message: string;
+    line?: number;
+}): { message: string; line?: number } => ({
+    message,
+    ...(line === undefined ? {} : { line }),
+});
 
 /** A message of a run that the arrangement follows. */
 export type RunMessage = Exclude<
     SongToMainMessage,
     { type: 'pong' | 'started' }
 >;
+
+/** Where the song stands: the playhead, the beats per bar and the lead a cue needs. */
+export interface Standing {
+    position: number;
+    beatsPerBar: number;
+    lead: number;
+}
 
 /** How the arrangement of one song run goes, as the song's state shows it. */
 export type ArrangementStatus = 'playing' | 'ended' | 'error';
@@ -23,8 +69,10 @@ export class Arrangement {
     readonly timeline: SongTimeline;
     status: ArrangementStatus = 'playing';
     error: { message: string; line?: number } | null = null;
-    /** Why each cue's run was refused, by cue index. */
-    readonly cueErrors = new Map<number, string>();
+    /** The notes and controllers the run's handlers and loops listen to. */
+    bindings: SongMidiBinding[] = [];
+    /** Why each cue's or launch's run was refused. */
+    readonly cueErrors = new Map<TimelineCue, string>();
     private readonly nodes = new Map<string, string | null>();
     private intake: Promise<void> = Promise.resolve();
     private nextIndex = 0;
@@ -49,14 +97,10 @@ export class Arrangement {
 
     /**
      * Takes a message of this run, after every one before it; `now` gives
-     * the playhead, the beats per bar and the lead a jump needs. Calls
-     * `changed` once the message took effect.
+     * where the song stands, for a launch. Calls `changed` once the message
+     * took effect.
      */
-    take(
-        msg: RunMessage,
-        now: () => { position: number; beatsPerBar: number; lead: number },
-        changed: () => void,
-    ): void {
+    take(msg: RunMessage, now: () => Standing, changed: () => void): void {
         this.intake = this.intake.then(async () => {
             switch (msg.type) {
                 case 'cue':
@@ -64,42 +108,47 @@ export class Arrangement {
                     this.timeline.add(msg);
                     this.nextIndex = Math.max(this.nextIndex, msg.index + 1);
                     break;
-                case 'jump': {
+                case 'launch': {
                     await this.prefetch(refNames(msg.ref));
-                    const { beatsPerBar, lead, position } = now();
-                    const at =
-                        msg.on === 'nextBar'
-                            ? Math.max(
-                                  Math.ceil(msg.from),
-                                  nextWholeBar(position, lead),
-                              )
-                            : Math.max(
-                                  Math.ceil(msg.from * beatsPerBar) /
-                                      beatsPerBar,
-                                  nextBeat(position, beatsPerBar, lead),
-                              );
-                    const { line, ref } = msg;
-                    this.timeline.jump({
-                        at,
-                        bars: null,
+                    const { from, line, on, ref } = msg;
+                    const standing = now();
+                    this.timeline.launch({
+                        at: launchBar(
+                            on,
+                            from,
+                            standing,
+                            msg.replayed === true && this.timeline.catchingUp,
+                        ),
+                        bars: msg.bars ?? null,
+                        from,
+                        grid: on === 'nextBar' ? 1 : standing.beatsPerBar,
                         index: this.nextIndex++,
                         line,
                         ref,
                     });
-                    this.status = 'ended';
                     break;
                 }
                 case 'ended':
                     if (this.status === 'playing') {
                         this.status = 'ended';
                     }
+                    this.timeline.finish();
+                    break;
+                case 'listen':
+                    this.bindings = msg.bindings;
+                    break;
+                case 'handlerError':
+                    this.error = refusalOf(msg);
+                    break;
+                case 'handlersRecovered':
+                    if (this.status !== 'error') {
+                        this.error = null;
+                    }
                     break;
                 case 'error':
                     this.status = 'error';
-                    this.error = {
-                        message: msg.message,
-                        ...(msg.line === undefined ? {} : { line: msg.line }),
-                    };
+                    this.error = refusalOf(msg);
+                    this.timeline.finish();
                     break;
                 case 'scope':
                     return;
@@ -115,7 +164,7 @@ export class Arrangement {
             return null;
         }
         const { cue, start } = current;
-        const error = this.cueErrors.get(cue.index);
+        const error = this.cueErrors.get(cue);
         return {
             at: start,
             bars: cue.bars,

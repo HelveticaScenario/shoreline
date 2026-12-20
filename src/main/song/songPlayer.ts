@@ -1,6 +1,10 @@
 import type { QueuedTrigger } from '@modular/core';
 import { readSongScript } from '@shoreline/lang';
 import type { DslExecuteRequest } from '../../shared/ipcTypes';
+import type {
+    SongMidiBinding,
+    SongMidiEvent,
+} from '../../shared/song/songMidi';
 import type { SongStartRefusal } from '../../shared/song/songTypes';
 import { STOPPED_SONG, type SongState } from '../../shared/song/songTypes';
 import { movedFile } from '../history/historyRenames';
@@ -13,6 +17,8 @@ import {
     type SongPlayerHost,
 } from './songActive';
 import { Arrangement } from './songArrangement';
+import { routeMidi } from './songMidiRoute';
+import { overlayRequest } from './songOverlay';
 import { PendingRuns, type ConductorMessage } from './songPending';
 import type { SongReturn } from './songReturn';
 import {
@@ -66,6 +72,7 @@ export class SongPlayer {
             cue: run.cueAt(positionOf(active, this.host.clock.now())),
             detached: ownership.detached,
             error: run.error,
+            midi: this.listening(),
             owned: ownership.owned,
             patchPath,
             problems: active.validation?.problems ?? [],
@@ -232,36 +239,29 @@ export class SongPlayer {
         }
     }
 
-    /**
-     * A buffer run of the song's patch as the song lets it play: each attached
-     * slot it leaves as the song took it plays the song's text. `landed`
-     * detaches the slots the run changed once it played.
-     */
-    overlay(request: DslExecuteRequest): {
-        request: DslExecuteRequest;
-        landed: () => void;
-    } {
-        const active = this.active;
-        if (
-            !active ||
-            request.filePath !== active.patchPath ||
-            request.song ||
-            request.audition
-        ) {
-            return { landed: () => {}, request };
-        }
-        const overlaid = active.ownership.overlay(
-            request.source,
-            active.latest ?? request.source,
+    /** A buffer run of the song's patch as the song lets it play (`overlayRequest`). */
+    overlay(request: DslExecuteRequest): ReturnType<typeof overlayRequest> {
+        return overlayRequest(this.active, request, (path, names) =>
+            this.detach(path, names),
         );
-        return {
-            landed: () => this.detach(active.patchPath, overlaid.detaching),
-            request: {
-                ...request,
-                editorSource: request.editorSource ?? request.source,
-                source: overlaid.source,
-            },
-        };
+    }
+
+    /** Hands a MIDI event of the song's bindings to the run that plays. */
+    midi(event: SongMidiEvent): void {
+        const { active } = this;
+        routeMidi(
+            active,
+            active ? this.pending.of(active) : [],
+            event,
+            () => this.host.clock.now().bar,
+            (msg) => this.host.conductor.post(msg),
+        );
+    }
+
+    /** The notes and controllers the song listens to: none once it failed. */
+    listening(): SongMidiBinding[] {
+        const run = this.active?.run;
+        return run && run.status !== 'error' ? run.bindings : [];
     }
 
     /** The return point of the song's slots, for live control edits to revise. */
@@ -331,6 +331,10 @@ export class SongPlayer {
             ),
         );
         active.ownership.own(evaluated.scopes);
+        if (previous) {
+            const position = positionOf(active, this.host.clock.now());
+            run.timeline.carry(previous.run.timeline.launchesFrom(position));
+        }
         active.run = run;
         this.active = active;
         active.validation?.dispose();

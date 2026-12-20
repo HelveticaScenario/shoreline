@@ -5,10 +5,12 @@ import {
     type CompletionList,
 } from 'vscode-languageserver-protocol';
 import {
+    dotMember,
     isIdentifier,
     nodesAt,
     parseShoreline,
     propertyKey,
+    propertyName,
     stringAt,
     type ShorelineNode,
     type SourceSpan,
@@ -23,6 +25,8 @@ import type { SongDocument } from './songDocuments';
 /** The song API calls whose first argument names a scene or a node. */
 const CUE_CALLS: ReadonlySet<string> = new Set(['cue', 'queue']);
 const SCOPE_CALLS: ReadonlySet<string> = new Set(['scope']);
+/** The `midi` functions whose options name an input. */
+const MIDI_CALLS: ReadonlySet<string> = new Set(['note', 'cc']);
 
 const byName = new Intl.Collator(undefined, { numeric: true });
 
@@ -36,6 +40,38 @@ const isCueRef = (node: ShorelineNode, call: ShorelineNode | undefined) =>
     calls(call, CUE_CALLS) &&
     call?.type === 'CallExpression' &&
     call.arguments[0] === node;
+
+/** Whether `call` is `midi.note(...)` or `midi.cc(...)` with `options` as its options. */
+function isMidiOptions(
+    options: ShorelineNode | undefined,
+    call: ShorelineNode | undefined,
+): boolean {
+    if (call?.type !== 'CallExpression' || call.arguments[1] !== options) {
+        return false;
+    }
+    const member = dotMember(call.callee);
+    return (
+        member !== null &&
+        MIDI_CALLS.has(member.name) &&
+        isIdentifier(member.object) &&
+        member.object.name === 'midi'
+    );
+}
+
+/** The MIDI inputs, for the `device` string of a `midi` function's options. */
+function deviceItems(
+    doc: SongDocument,
+    string: StringAtCursor,
+    inputs: readonly string[],
+): CompletionItem[] {
+    return inputs.map((name, index) =>
+        stringItem(doc, string, name, {
+            detail: `MIDI input #${index}`,
+            kind: CompletionItemKind.Value,
+            sortText: String(index).padStart(3, '0'),
+        }),
+    );
+}
 
 /** What a scene's completion shows: its time, then what its node changed. */
 function sceneDocs({ nodeId, summary, ts }: SongScene): string {
@@ -82,10 +118,22 @@ function slotStringItems(
 function stringCompletions(
     doc: SongDocument,
     string: StringAtCursor,
-    context: SongContext,
+    context: SongContext | undefined,
+    inputs: readonly string[],
 ): CompletionItem[] | null {
     const { ancestors, value } = string;
     const parent = ancestors.at(-1);
+    if (
+        parent?.type === 'Property' &&
+        parent.value === value &&
+        propertyName(parent) === 'device' &&
+        isMidiOptions(ancestors.at(-2), ancestors.at(-3))
+    ) {
+        return deviceItems(doc, string, inputs);
+    }
+    if (!context) {
+        return null;
+    }
     if (isCueRef(value, parent)) {
         return sceneItems(doc, string, context.scenes);
     }
@@ -167,21 +215,22 @@ function keyCompletions(
 
 /**
  * Scene names inside a `cue(...)` or `queue(...)` string, as the whole ref
- * or a slot's in a per-slot map, and slot names for that map's keys and for
- * `scope(...)`. Null where these don't go, or before Main told what the
- * patch has, leaving the place to tsc.
+ * or a slot's in a per-slot map, slot names for that map's keys and for
+ * `scope(...)`, and the MIDI `inputs` in a `midi.note`'s or `midi.cc`'s
+ * `device`. Null where these don't go, or, for scenes and slots, before
+ * Main told what the patch has, leaving the place to tsc.
  */
 export function songCompletions(
     doc: SongDocument,
     context: SongContext | undefined,
+    inputs: readonly string[],
     offset: number,
 ): CompletionList | null {
-    if (!context) {
-        return null;
-    }
     const string = stringAt(parseShoreline(doc.text), offset);
     const items = string
-        ? stringCompletions(doc, string, context)
-        : keyCompletions(doc, offset, context.slots);
+        ? stringCompletions(doc, string, context, inputs)
+        : context
+          ? keyCompletions(doc, offset, context.slots)
+          : null;
     return items === null ? null : { isIncomplete: false, items };
 }

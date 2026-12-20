@@ -2,15 +2,18 @@ import { readSongScript } from '@shoreline/lang';
 import { describe, expect, test } from 'vitest';
 import { allExamples, functionName } from '../../dsl/referenceDocs';
 import {
+    ALL_SONG_TYPES,
+    NAMED_FUNCTIONS,
     SONG_API,
     SONG_ARRANGE,
     SONG_NAMES,
-    SONG_TYPES,
     songDocsText,
 } from '../songApi';
 import { songDeclarationAt, songDeclarations } from '../songDeclarations';
+import { SONG_MIDI_API } from '../songMidiApi';
 
-const FUNCTIONS = [SONG_ARRANGE, ...SONG_API];
+const FUNCTIONS = [SONG_ARRANGE, ...SONG_API, ...SONG_MIDI_API];
+const TYPES = ALL_SONG_TYPES;
 
 describe('the song API’s docs', () => {
     test.each(FUNCTIONS.map((fn) => [functionName(fn), fn] as const))(
@@ -32,7 +35,7 @@ describe('the song API’s docs', () => {
     );
 
     test('documents each param its declarations name', () => {
-        for (const fn of SONG_API) {
+        for (const fn of [...SONG_API, ...SONG_MIDI_API]) {
             for (const declaration of fn.declarations) {
                 const list = /\((.*)\)/.exec(declaration)![1];
                 const names = [...list.matchAll(/(?:\.\.\.)?(\w+)\??:/g)].map(
@@ -58,7 +61,7 @@ describe('the song API’s docs', () => {
     });
 
     test('every type has a description beside its declaration', () => {
-        for (const { declaration, description, name } of SONG_TYPES) {
+        for (const { declaration, description, name } of TYPES) {
             expect(declaration).toMatch(
                 new RegExp(`^(type|interface) ${name}\\b`),
             );
@@ -82,19 +85,32 @@ describe('song.d.ts', () => {
         const names = declared.declarations.map(({ name }) => name);
         expect(names.sort()).toEqual(
             [
-                ...SONG_API.map(functionName),
-                ...SONG_TYPES.map((t) => t.name),
+                ...NAMED_FUNCTIONS.filter(({ fn }) => fn !== SONG_ARRANGE).map(
+                    ({ name }) => name,
+                ),
+                ...TYPES.map((t) => t.name),
             ].sort(),
         );
         for (const { end, name, start } of declared.declarations) {
-            const text = declared.text.slice(start, end);
+            const text = declared.text.slice(start, end).trimStart();
+            const own = name.replace(/^midi\./, '');
             expect(text.startsWith('/**')).toBe(true);
             expect(text).toMatch(
                 new RegExp(
-                    `(declare function ${name}\\(|type ${name} |interface ${name} )`,
+                    `(declare function ${own}\\(|^ +function ${own}\\(|type ${own} |interface ${own} )`,
+                    'm',
                 ),
             );
         }
+    });
+
+    test('declares the midi functions inside their namespace', () => {
+        expect(declared.text).toMatch(
+            /declare namespace midi \{\n(?: {4}.*\n|\n)+\}\n$/,
+        );
+        expect(declared.text).toMatch(
+            /@param note .*\n {5}\* @param options .*\n[^]*function note\(/,
+        );
     });
 
     test('documents params in the order they are declared', () => {

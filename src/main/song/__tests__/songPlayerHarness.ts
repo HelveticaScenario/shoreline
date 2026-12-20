@@ -7,6 +7,7 @@ import type {
 } from '../../../shared/ipcTypes';
 import type { SongState } from '../../../shared/song/songTypes';
 import { Conductor } from '../../../song/conductor';
+import type { MainToSongMessage } from '../../../song/protocol';
 import {
     ledgerWithEngine,
     recordWhole,
@@ -41,7 +42,8 @@ export async function settle(): Promise<void> {
 
 /**
  * A song player over a fake engine: a real `UpdateLedger` records each run,
- * the conductor runs in process, and the test moves the transport.
+ * the conductor runs in process, each of its messages reaching the player
+ * as a task of its own, as over the port, and the test moves the transport.
  */
 export function songHarness(options: {
     file: string;
@@ -74,6 +76,8 @@ export function songHarness(options: {
     /** Every run that reached the engine, in order. */
     const runs: DslExecuteRequest[] = [];
     const states: SongState[] = [];
+    /** Every message the player sent the conductor. */
+    const posted: MainToSongMessage[] = [];
     const execute = async (
         request: DslExecuteRequest,
     ): Promise<DSLExecuteResult> => {
@@ -94,14 +98,17 @@ export function songHarness(options: {
     }
     const conductor = new Conductor((msg) => {
         if (msg.type !== 'pong') {
-            queueMicrotask(() => player.handle(msg));
+            setImmediate(() => player.handle(msg));
         }
     }, 200);
     const player: SongPlayer = new SongPlayer({
         clock,
         compile: compileSong,
         conductor: {
-            post: (msg) => conductor.handle(msg),
+            post: (msg) => {
+                posted.push(msg);
+                conductor.handle(msg);
+            },
             unavailable: () => null,
         },
         execute,
@@ -123,6 +130,7 @@ export function songHarness(options: {
 
     return {
         player,
+        posted,
         runs,
         states,
         reading,

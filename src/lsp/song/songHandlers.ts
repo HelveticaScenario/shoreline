@@ -130,6 +130,7 @@ async function answer(
         const own = songCompletions(
             doc,
             ctx.songs.contextOf(doc.uri),
+            ctx.songs.midiInputs,
             doc.lines.offsetAt(position.line, position.character),
         );
         if (own) {

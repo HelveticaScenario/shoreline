@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { HISTORY_NAME_MAX } from '../historyTypes';
 import { queuedTriggerSchema } from '../queuedTrigger';
+import { songMidiBindingsSchema, songMidiEventSchema } from './songMidi';
 
 /**
  * Marks a run as the song's: cue `cue` of song run `runId`, or, without a
@@ -31,7 +32,10 @@ export const songCueSchema = z.object({
     label: z.string().max(4 * HISTORY_NAME_MAX),
     line: z.number().int().positive(),
     at: z.number(),
-    /** Null for a cue `queue` jumped to, which plays until the song stops. */
+    /**
+     * How long it plays; null for a scene `queue` launched without `bars`,
+     * which plays until the arrangement's next cue.
+     */
     bars: z.number().positive().nullable(),
     /** Why its run was refused; its slots hold what played before it. */
     error: z.string().optional(),
@@ -49,9 +53,9 @@ export const songRefusalSchema = z.object({
 export type SongStartRefusal = z.infer<typeof songRefusalSchema>;
 
 /**
- * `playing` runs the arrangement; `ended` once `arrange()` returned or
- * `queue` jumped, the last cue playing on and the song keeping its slots
- * until Stop; `error` once the script threw, likewise.
+ * `playing` runs the arrangement; `ended` once `arrange()` returned, the
+ * last cue playing on, launches still playing and the song keeping its
+ * slots until Stop; `error` once the script threw, its last cue playing on.
  */
 export const songStatusSchema = z.enum([
     'stopped',
@@ -72,6 +76,11 @@ export const songStateSchema = z.object({
     detached: z.array(z.string()),
     problems: z.array(songProblemSchema),
     error: songRefusalSchema.nullable(),
+    /**
+     * The notes and controllers the song's handlers listen to, which every
+     * peer's MIDI inputs pass on to it; none once it stopped or failed.
+     */
+    midi: songMidiBindingsSchema,
 });
 
 export type SongState = z.infer<typeof songStateSchema>;
@@ -82,7 +91,11 @@ export type SongState = z.infer<typeof songStateSchema>;
  */
 export const SONG_PEER_ID = 'shoreline:song';
 
-/** What a peer asks of the host's song: play or reload it, stop it, or re-attach a slot. */
+/**
+ * What a peer asks of the host's song: play or reload it, stop it,
+ * re-attach a slot, or hear a MIDI event of the song's bindings, stamped
+ * with the session bar.
+ */
 export const songControlSchema = z.discriminatedUnion('action', [
     z.object({ action: z.literal('run'), path: z.string().min(1).max(1024) }),
     z.object({
@@ -98,6 +111,7 @@ export const songControlSchema = z.discriminatedUnion('action', [
             .min(1)
             .max(4 * HISTORY_NAME_MAX),
     }),
+    z.object({ action: z.literal('midi'), event: songMidiEventSchema }),
 ]);
 
 export type SongControl = z.infer<typeof songControlSchema>;
@@ -113,6 +127,7 @@ export const STOPPED_SONG: SongState = {
     cue: null,
     detached: [],
     error: null,
+    midi: [],
     owned: [],
     patchPath: null,
     problems: [],

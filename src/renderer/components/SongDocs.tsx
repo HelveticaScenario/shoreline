@@ -1,11 +1,30 @@
 import React from 'react';
-import { functionToReferenceEntry } from '../../shared/dsl/referenceDocs';
+import {
+    functionToReferenceEntry,
+    type FunctionDoc,
+    type ReferenceEntry,
+} from '../../shared/dsl/referenceDocs';
 import type { DslTypeName } from '../../shared/dsl/typeDocs';
-import { SONG_API, SONG_ARRANGE, SONG_TYPES } from '../../shared/song/songApi';
+import {
+    ALL_SONG_TYPES,
+    NAMED_FUNCTIONS,
+    SONG_SECTIONS,
+    type NamedSongFunction,
+} from '../../shared/song/songApi';
 import { InlineDoc, ReferenceCard } from './ReferenceCard';
 
 /** The anchor of a song API name on the Song scripts page. */
 export const songDocsId = (name: string) => `song-${name}`;
+
+/** `fn`'s card entry, named as a script calls it: `midi.note` under `midi`. */
+function entryOf({ fn, name, prefix }: NamedSongFunction): ReferenceEntry {
+    const entry = functionToReferenceEntry(fn);
+    return { ...entry, name, signature: prefix + entry.signature };
+}
+
+/** The song API's functions of `fns`, as a script calls them. */
+const namedOf = (fns: readonly FunctionDoc[]) =>
+    NAMED_FUNCTIONS.filter(({ fn }) => fns.includes(fn));
 
 /** The Docs panel's Song scripts page: every name a song script can use. */
 export const SongDocs: React.FC<{
@@ -20,14 +39,11 @@ export const SongDocs: React.FC<{
             of the History tab; the guide's Song scripts chapter walks through
             one.
         </p>
-        {[
-            { fns: [SONG_ARRANGE], title: 'The song' },
-            { fns: SONG_API, title: 'Functions' },
-        ].map(({ fns, title }) => (
+        {SONG_SECTIONS.map(({ fns, title }) => (
             <React.Fragment key={title}>
                 <h3>{title}</h3>
-                {fns.map((fn) => {
-                    const entry = functionToReferenceEntry(fn);
+                {namedOf(fns).map((named) => {
+                    const entry = entryOf(named);
                     return (
                         <div key={entry.name} id={songDocsId(entry.name)}>
                             <ReferenceCard
@@ -40,7 +56,7 @@ export const SongDocs: React.FC<{
             </React.Fragment>
         ))}
         <h3>Types</h3>
-        {SONG_TYPES.map((type) => (
+        {ALL_SONG_TYPES.map((type) => (
             <div
                 key={type.name}
                 id={songDocsId(type.name)}

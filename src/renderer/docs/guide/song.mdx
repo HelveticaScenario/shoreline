@@ -29,10 +29,15 @@ export async function arrange() {
 - **`cue(scene, { bars })`** plays a scene, or any History node by its id, for
   that many bars, in whole beats (`0.5` is two beats in 4/4). A map such as `{ bass: 'drop', drums: 'verse' }` plays each
   of those tracks from its own scene and leaves the rest as they are.
-- **`queue(scene, { on })`** jumps to a scene at the next bar or beat after
-  the cues before it and holds it there until you stop the song.
-- **`loopUntil(until, body)`** repeats `body` until `until()` says stop, and
-  **`bar()`** says which bar of the song the next cue starts on.
+- **`queue(scene, { on, bars })`** launches a scene like a clip, at the next
+  bar or beat after the cues before it. A cue that starts on that bar yields
+  to it. With `bars` it plays that long and the arrangement comes back where
+  it stands; without, it plays until the arrangement's next cue, or, once
+  `arrange()` has returned, until the next launch or Stop.
+- **`loopUntil(until, body)`** repeats `body` until `until()` says stop. It
+  asks a bar before each pass would begin, so a pass always finishes and the
+  cue after the loop lands on its bar. **`bar()`** says which bar of the song
+  the next cue starts on.
 
 The editor checks the script as you type and completes the song's functions;
 the Docs panel's **Song scripts** page lists them all. Inside the quotes of a
@@ -62,6 +67,68 @@ When `arrange()` finishes, the last scene plays on until **Stop**. Stop hands
 every track back to your buffer at the next bar, or at the next beat with
 Shift. Stopping the transport, playing another patch, or hosting or joining a
 session stops the song at once.
+
+## MIDI controllers
+
+A song script can listen to your MIDI controllers: a pad launches a scene, a
+note ends a loop, a knob or pedal changes what comes next.
+
+```ts
+midi.note('c2').onPress(() => queue('drop', { on: 'nextBar' }));
+midi.note('d2', { device: 'launchpad' }).onPress(() => {
+    queue('break', { bars: 2, on: 'nextBeat' });
+});
+midi.cc(64).onChange((value) => {
+    if (value >= 64) {
+        queue('fill', { bars: 1, on: 'nextBar' });
+    }
+});
+
+export async function arrange() {
+    await cue('intro', { bars: 8 });
+    await loopUntil(midi.note(36), async () => {
+        await cue('verse', { bars: 8 });
+    });
+    await cue('outro', { bars: 8 });
+}
+```
+
+- **`midi.note(note, { channel, device })`** takes a note number, 0–127, or a
+  name, `'c4'` being 60. A name without an octave is in octave 4, as in
+  `$saw('c')`. **`.onPress(fn)`** calls `fn(velocity)` when the note
+  is pressed, **`.onRelease(fn)`** when it is let go, and both chain.
+  **`midi.cc(number, { channel, device }).onChange(fn)`** calls `fn(value)`
+  with each new value of a knob, fader or pedal, 0–127.
+- **`channel`** is 1–16; without it the song hears every channel.
+  **`device`** is part of an input's name, ignoring case, and the editor
+  completes your inputs inside its quotes. Naming one opens it, as a
+  `$midiCV` naming it would. Without `device` the song hears every input and
+  the computer keyboard in MIDI mode.
+- **A handler launches scenes with `queue`**, counted from the moment you
+  pressed: `on: 'nextBar'` plays at the bar after the press, like launching a
+  clip, however late the handler runs. The launched scene plays until the
+  arrangement's next cue starts, or for its `bars`, and then the arrangement
+  carries on where it stands, its bars never moving. `cue` and `loopUntil`
+  belong to `arrange()`, so a handler can't call them.
+- **`loopUntil(midi.note(36), body)`** repeats `body` until you press the note
+  after the loop began, so its first pass always plays. The loop decides each
+  pass a bar before it begins: a press before that bar ends the loop once the
+  pass playing finishes, and a press within that last bar lets one more pass
+  play. A pass is never cut short. The press counts from the moment you
+  pressed, however late it reaches the song, and a reload keeps the loops
+  your presses already ended.
+
+Handlers keep listening after `arrange()` returns, until **Stop**. Reloading
+the song swaps every handler for the new script's, and a scene a pad launched
+plays on through the reload. A handler that throws shows its error and line
+in the song pane while the song plays on, until it next runs cleanly; one
+that runs for more than half a second stops the song's script, as a runaway
+`arrange()` does.
+
+In a session the host's song listens to everyone's controllers. Each peer's
+app sends the host the notes and knobs the script listens to, and the host
+launches at the bar after the press, or at the next bar it can still reach
+when the press arrives late. A `device` matches each peer's own inputs.
 
 ## Playing along
 

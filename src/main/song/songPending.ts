@@ -53,11 +53,19 @@ export class PendingRuns {
                 beatsPerBar: reading.beatsPerBar,
                 code: compiled.jsCode,
                 position: positionOf(active, reading),
+                presses: [...active.presses],
                 runId: run.runId,
                 sourceMap: compiled.sourceMapText,
                 type: 'run',
             });
         });
+    }
+
+    /** The runs of song `active` still catching up. */
+    of(active: Active): Arrangement[] {
+        return [...this.runs.values()].flatMap((pending) =>
+            pending.active === active ? [pending.run] : [],
+        );
     }
 
     /** The pending run `runId` and its song, or null. */

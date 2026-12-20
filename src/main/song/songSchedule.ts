@@ -7,6 +7,7 @@ import {
     type Active,
     type SongPlayerHost,
 } from './songActive';
+import type { Standing } from './songArrangement';
 import type { ClockReading } from './songClock';
 import type { DueCue } from './songTimeline';
 
@@ -77,12 +78,9 @@ export async function submitCue(
         attached,
     );
     if (failures.length > 0) {
-        run.cueErrors.set(
-            cue.index,
-            failures.map(({ error }) => error).join('; '),
-        );
+        run.cueErrors.set(cue, failures.map(({ error }) => error).join('; '));
     } else {
-        run.cueErrors.delete(cue.index);
+        run.cueErrors.delete(cue);
     }
     const opening = active.startBar === null && active.latest === null;
     if (source === base && !opening && (due.covering || failures.length > 0)) {
@@ -109,7 +107,7 @@ export async function submitCue(
         active.latest = source;
     } else {
         run.cueErrors.set(
-            cue.index,
+            cue,
             result.errorMessage ?? "The cue's patch was refused.",
         );
     }
@@ -121,7 +119,7 @@ export function standing(
     host: SongPlayerHost,
     active: Active,
     reading: ClockReading,
-): { position: number; beatsPerBar: number; lead: number } {
+): Standing {
     return {
         beatsPerBar: reading.beatsPerBar,
         lead: leadOf(host, reading),

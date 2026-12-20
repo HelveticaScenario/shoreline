@@ -28,6 +28,7 @@ export class Conductor {
                     msg.beatsPerBar,
                     this.send,
                     msg.sourceMap,
+                    msg.presses,
                     this.timeoutMs,
                 );
                 this.runs.set(msg.runId, run);
@@ -41,6 +42,9 @@ export class Conductor {
                 this.runs
                     .get(msg.runId)
                     ?.advance(msg.position, msg.beatsPerBar);
+                return;
+            case 'midi':
+                this.runs.get(msg.runId)?.deliver(msg.event, msg.position);
                 return;
             case 'abort':
                 this.runs.get(msg.runId)?.close();

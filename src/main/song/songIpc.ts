@@ -5,10 +5,13 @@ import { queuedTriggerSchema } from '../../shared/queuedTrigger';
 import { songPathFor } from '../../shared/song/songPaths';
 import type { SongPlayer } from './songPlayer';
 
-/** Plays, stops and follows a patch's song: the app's own, or a session's. */
+/**
+ * Plays, stops and follows a patch's song, the app's own or a session's,
+ * and hands it the MIDI events it listens to.
+ */
 export type SongControls = Pick<
     SongPlayer,
-    'start' | 'stop' | 'reattach' | 'state'
+    'start' | 'stop' | 'reattach' | 'state' | 'midi'
 >;
 
 type SongChannel = Exclude<keyof typeof SONG_CHANNELS, 'SONG_ON_STATE'>;

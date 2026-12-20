@@ -237,9 +237,13 @@ fn new_engine(
         garbage_rx,
         sample_rate as f32,
         channels,
-        midi_manager,
+        midi_manager.clone(),
         block_size,
     ));
+    // The song stamps MIDI events with the bars of the engine that plays.
+    midi_manager
+        .song_tap()
+        .set_meter(state.transport_meter.clone());
     let engine = Engine::new(
         command_rx,
         error_tx,

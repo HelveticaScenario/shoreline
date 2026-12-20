@@ -4,6 +4,7 @@ import type {
     SemanticControlIntent,
     SessionClockState,
 } from '../../shared/sessionTypes';
+import type { SongMidiEvent } from '../../shared/song/songMidi';
 import type { SongStartRefusal } from '../../shared/song/songTypes';
 import { songSlotsOf } from '../../shared/song/songSlots';
 import { SONG_PEER_ID, type SongState } from '../../shared/song/songTypes';
@@ -187,6 +188,15 @@ export class HostSong {
 
     stop(path: string, trigger: QueuedTrigger): Promise<void> {
         return this.player.stop(path, trigger);
+    }
+
+    /**
+     * Hands a MIDI event, the host's or a guest's, to the song at the
+     * session bar it carries; the song drops one none of its bindings
+     * match.
+     */
+    midi(event: SongMidiEvent): void {
+        this.player.midi(event);
     }
 
     /** Gives slot `name` back to the song, taking its claim from whoever holds it. */
