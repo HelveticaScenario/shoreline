@@ -3,13 +3,14 @@ import type {
     DslExecuteRequest,
     DSLExecuteResult,
 } from '../../shared/ipcTypes';
+import type { SongMidiBinding } from '../../shared/song/songMidi';
 import type { SongState } from '../../shared/song/songTypes';
 import type { MainToSongMessage, SongPress } from '../../song/protocol';
 import type { Arrangement } from './songArrangement';
 import type { ClockReading, SongClock } from './songClock';
 import { SongOwnership } from './songOwnership';
 import { runOfSource, SongReturn, type ReturnRun } from './songReturn';
-import { MIN_LEAD, nextWholeBar, SUBMIT_AHEAD } from './songTimeline';
+import { MIN_LEAD, nextWholeBar, SUBMIT_AHEAD } from './songGrid';
 import { SongValidation, type CueValidator } from './songValidation';
 
 /** A run of the song: a cue, or the hand back of its slots. */
@@ -131,6 +132,32 @@ export function followStart(active: Active, reading: ClockReading): void {
     } else {
         active.restartPeak = reading.bar;
     }
+}
+
+/** The state of the song `active` at `reading`, listening to `midi`. */
+export function stateOf(
+    active: Active,
+    reading: ClockReading,
+    midi: SongMidiBinding[],
+): SongState {
+    const { ownership, patchPath, run, startBar } = active;
+    const position = positionOf(active, reading);
+    return {
+        cue: run.cueAt(position),
+        detached: ownership.detached,
+        error: run.error,
+        held: run.time.standing(position).held,
+        lines: run.lines,
+        midi,
+        next: run.nextAt(position),
+        owned: ownership.owned,
+        patchPath,
+        problems: active.validation?.problems ?? [],
+        runId: run.runId,
+        startBar,
+        status: run.status,
+        time: run.time.segments(position),
+    };
 }
 
 /** The buffer as it plays, which cues compose over. */

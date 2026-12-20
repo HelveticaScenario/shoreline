@@ -6,6 +6,7 @@ import type {
 import type { SessionSnapshot } from '../../../shared/sessionTypes';
 import type { SongMidiEvent } from '../../../shared/song/songMidi';
 import { STOPPED_SONG } from '../../../shared/song/songTypes';
+import type { HistoryReader } from '../../history/historyAccess';
 import type { SongControls } from '../songIpc';
 import type { SongPlayerHost } from '../songActive';
 
@@ -61,6 +62,7 @@ class FakeLsp {
 function wiring(
     lsp: FakeLsp | null = null,
     session: () => SongControls | null = () => null,
+    shown: HistoryReader = { source: vi.fn(), view: vi.fn(async () => null) },
 ) {
     fake.patchPath = SONG_PATCH;
     fake.landed.mockClear();
@@ -86,8 +88,7 @@ function wiring(
         readPatch: vi.fn(async () => ''),
         returns: { returnPoint: () => null },
         session,
-        shownHistory: () =>
-            ({ source: vi.fn(), view: vi.fn(async () => null) }) as never,
+        shownHistory: () => shown,
         synth,
         validate: vi.fn(),
     });
@@ -183,6 +184,36 @@ describe('the song wiring of the language server', () => {
         await vi.waitFor(() => expect(lsp.contexts.size).toBe(1));
         await handlers.get('SONG_SHOW')!(SONG_PATCH, false);
         expect(lsp.contexts.size).toBe(0);
+    });
+});
+
+describe('the song wiring of cue previews', () => {
+    test("composes a guest's preview from the host's history and song", async () => {
+        const shown: HistoryReader = {
+            source: async (_path, id) =>
+                id === 'node-1' ? "bass: $saw('g1')\n" : null,
+            view: async () =>
+                ({ rows: [{ id: 'node-1', scenes: ['drop'] }] }) as never,
+        };
+        const session = {
+            state: () => ({
+                ...STOPPED_SONG,
+                owned: ['bass'],
+                patchPath: SONG_PATCH,
+                status: 'playing',
+            }),
+        } as unknown as SongControls;
+        const { songs } = wiring(null, () => session, shown);
+        const handlers = new Map<string, (...args: unknown[]) => unknown>();
+        songs.registerIpc(((channel: string, handler: never) =>
+            handlers.set(channel, handler)) as never);
+        const preview = handlers.get('SONG_PREVIEW')!;
+        expect(await preview(SONG_PATCH, 'drop', '')).toEqual({
+            against: '',
+            failures: [],
+            text: expect.stringContaining("$saw('g1')"),
+        });
+        await expect(preview(SONG_PATCH, 3, '')).rejects.toThrow();
     });
 });
 

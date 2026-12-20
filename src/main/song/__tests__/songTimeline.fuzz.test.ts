@@ -1,14 +1,8 @@
 import * as fc from 'fast-check';
 import { describe, expect, test } from 'vitest';
 import { EMIT_AHEAD } from '../../../song/protocol';
-import {
-    MIN_LEAD,
-    SUBMIT_AHEAD,
-    SongTimeline,
-    nextWholeBar,
-    startOf,
-    type TimelineCue,
-} from '../songTimeline';
+import { MIN_LEAD, SUBMIT_AHEAD, nextWholeBar, startOf } from '../songGrid';
+import { SongTimeline, type TimelineCue } from '../songTimeline';
 import type { ArrangedCue } from '../songPlan';
 import { fuzzOptions } from './fuzzRuns';
 

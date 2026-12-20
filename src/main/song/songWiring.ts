@@ -29,6 +29,7 @@ import type { SongPlayerHost } from './songActive';
 import { SongMidiInput } from './songMidiInput';
 import type { ConductorMessage } from './songPending';
 import { SongPlayer } from './songPlayer';
+import { cueRefSchema, previewCue } from './songPreview';
 import { SongSupervisor } from './songSupervisor';
 import { candidateValidator } from './songValidation';
 
@@ -137,19 +138,17 @@ export function createSongWiring(deps: SongWiringDeps) {
     });
     listeners.add(player);
     const controls = (): SongControls => deps.session() ?? player;
+    /** What of `patchPath` plays, or its file while none of it does. */
+    const playingText = async (patchPath: string) =>
+        latestBufferRun(deps.ledger, sourceIdOf(patchPath), deps.returns)
+            ?.source ?? (await deps.readPatch(patchPath));
     const contexts: SongContexts = new SongContexts({
         forget: (songUri) => deps.lsp.forgetSongContext(songUri),
         history: deps.shownHistory,
         push: (context) => deps.lsp.updateSongContext(context),
-        slots: async (patchPath) => {
-            const text =
-                latestBufferRun(
-                    deps.ledger,
-                    sourceIdOf(patchPath),
-                    deps.returns,
-                )?.source ?? (await deps.readPatch(patchPath));
-            return [...songSlotsOf(text).keys()];
-        },
+        slots: async (patchPath) => [
+            ...songSlotsOf(await playingText(patchPath)).keys(),
+        ],
         state: () => controls().state(),
     });
 
@@ -243,6 +242,19 @@ export function createSongWiring(deps: SongWiringDeps) {
                     z.boolean().parse(shown),
                 );
             });
+            register('SONG_PREVIEW', async (patchPath, ref, text) =>
+                previewCue(
+                    {
+                        nodeText: (path, name) =>
+                            nodeTextOf(deps.shownHistory(), path, name),
+                        playing: playingText,
+                        state: () => controls().state(),
+                    },
+                    z.string().min(1).parse(patchPath),
+                    cueRefSchema.parse(ref),
+                    z.string().parse(text),
+                ),
+            );
         },
 
         shutdown(): void {

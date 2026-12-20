@@ -113,16 +113,14 @@ vi.mock('../../app/moduleSchemasStore', () => ({
 }));
 vi.mock('../HistoryPanel.css', () => ({}));
 vi.mock('../HistoryPreview.css', () => ({}));
+vi.mock('../ReadOnlyDiffOverlay.css', () => ({}));
 vi.mock('../../components/patchEditor/slotDiffHighlights.css', () => ({}));
 
 import { registerAuditionHandlers } from '../../audition/auditionActions';
 import { runSurfaceCommand } from '../../keybindings/surfaceCommands';
 import { setSessionSnapshot } from '../../session/sessionBridge';
 import { HistoryPreview } from '../HistoryPreview';
-import {
-    closeHistoryPreview,
-    openHistoryPreview,
-} from '../historyPreviewStore';
+import { closePatchPreview, openHistoryPreview } from '../patchPreviewStore';
 
 const ROW: HistoryRow = {
     bar: 9,
@@ -192,14 +190,14 @@ const pullZones = () =>
         }),
     );
 
-const banner = () => document.querySelector('.history-preview-banner');
+const banner = () => document.querySelector('.patch-preview-banner');
 const button = (name: string) =>
     [...document.querySelectorAll('button')].find(
         (b) => b.textContent === name || b.getAttribute('aria-label') === name,
     );
 
 afterEach(() => {
-    act(closeHistoryPreview);
+    act(closePatchPreview);
     fakes.created.length = 0;
     vi.clearAllMocks();
 });

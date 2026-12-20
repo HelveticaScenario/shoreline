@@ -1,10 +1,10 @@
-import { Play, RotateCw, Square } from 'lucide-react';
+import { Pause, Play, RotateCw, Square, StepForward } from 'lucide-react';
 import type { QueuedTrigger } from '@modular/core';
 import type { SongStartRefusal, SongState } from '../../shared/song/songTypes';
 import { clickTrigger } from '../audition/auditionActions';
 import { useTransport } from '../app/transportStore';
 import { fileName } from '../utils/fileName';
-import { cueProgress } from './songProgress';
+import { cueProgress, holding } from './songProgress';
 
 const STATUS_TEXT: Record<SongState['status'], string> = {
     ended: 'Ended',
@@ -26,6 +26,62 @@ function CueProgress({ state }: { state: SongState }) {
     );
 }
 
+/**
+ * Whether Step has a cue to go to: not once `arrange()` has returned or
+ * thrown and nothing waits after the cue that plays.
+ */
+export const canStep = (state: SongState): boolean =>
+    state.status === 'playing' || state.next !== null;
+
+/**
+ * Hold, or Resume while held or a hold waits, and Step: each at the next
+ * bar, Shift at the next beat.
+ */
+function DebugButtons({
+    state,
+    enabled,
+    onHold,
+    onResume,
+    onStep,
+}: {
+    state: SongState;
+    enabled: boolean;
+    onHold: (trigger: QueuedTrigger) => void;
+    onResume: (trigger: QueuedTrigger) => void;
+    onStep: (trigger: QueuedTrigger) => void;
+}) {
+    const held = holding(state);
+    return (
+        <>
+            <button
+                className="song-hold"
+                disabled={!enabled}
+                aria-pressed={enabled && held}
+                onClick={(event) =>
+                    (held ? onResume : onHold)(clickTrigger(event))
+                }
+                title={
+                    held
+                        ? 'Carry the arrangement on from where it stands at the next bar (Shift: next beat)'
+                        : 'Loop what plays from the next bar, the arrangement standing still (Shift: next beat)'
+                }
+            >
+                {held ? <Play size={12} /> : <Pause size={12} />}
+                {held ? 'Resume' : 'Hold'}
+            </button>
+            <button
+                className="song-step"
+                disabled={!enabled || !canStep(state)}
+                onClick={(event) => onStep(clickTrigger(event))}
+                title="Play the next cue from the next bar and hold on it (Shift: next beat)"
+            >
+                <StepForward size={12} />
+                Step
+            </button>
+        </>
+    );
+}
+
 /** A line of the script, which puts the cursor there when clicked. */
 function LineLink({
     line,
@@ -43,8 +99,8 @@ function LineLink({
 
 /**
  * The song pane's header: Play (Reload while the song plays this patch),
- * Stop (Shift: at the next beat), what plays, and what keeps the script or
- * a cue from playing.
+ * Stop, Hold or Resume and Step (each with Shift: at the next beat), what
+ * plays, and what keeps the script or a cue from playing.
  */
 export function SongTransport({
     state,
@@ -52,14 +108,20 @@ export function SongTransport({
     refusal,
     onPlay,
     onStop,
+    onHold,
+    onResume,
+    onStep,
     onReveal,
 }: {
     state: SongState;
     patchPath: string;
-    /** Why the last Play or Reload did not run, if it didn't. */
+    /** Why the last Play, Reload, Step or Run from Cursor did not run, if it didn't. */
     refusal: SongStartRefusal | null;
     onPlay: () => void;
     onStop: (trigger: QueuedTrigger) => void;
+    onHold: (trigger: QueuedTrigger) => void;
+    onResume: (trigger: QueuedTrigger) => void;
+    onStep: (trigger: QueuedTrigger) => void;
     onReveal: (line: number) => void;
 }) {
     const ours = state.patchPath === patchPath && state.status !== 'stopped';
@@ -90,10 +152,19 @@ export function SongTransport({
                     <Square size={12} />
                     Stop
                 </button>
+                <DebugButtons
+                    state={state}
+                    enabled={ours}
+                    onHold={onHold}
+                    onResume={onResume}
+                    onStep={onStep}
+                />
                 <span className="song-status" role="status">
                     {elsewhere
                         ? `Playing ${fileName(state.patchPath ?? '')}`
-                        : STATUS_TEXT[ours ? state.status : 'stopped']}
+                        : ours && state.held && state.status !== 'error'
+                          ? 'Held'
+                          : STATUS_TEXT[ours ? state.status : 'stopped']}
                 </span>
                 {ours && <CueProgress state={state} />}
             </div>

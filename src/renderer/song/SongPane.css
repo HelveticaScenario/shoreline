@@ -61,13 +61,16 @@
 
 .song-transport-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
     min-width: 0;
 }
 
 .song-transport button.song-play,
-.song-transport button.song-stop {
+.song-transport button.song-stop,
+.song-transport button.song-hold,
+.song-transport button.song-step {
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
@@ -83,6 +86,11 @@
 .song-transport button.song-play {
     color: var(--palette-mauve);
     border-color: color-mix(in srgb, var(--palette-mauve) 45%, transparent);
+}
+
+.song-transport button.song-hold[aria-pressed='true'] {
+    color: var(--palette-mauve);
+    background: var(--bg-tertiary);
 }
 
 .song-transport button:hover:not(:disabled) {
@@ -140,4 +148,63 @@
 .song-editor {
     flex: 1;
     min-height: 0;
+}
+
+/* The script line that sounds, with its bar progress at its end. */
+.song-editor .song-active-line {
+    background: var(--song-active-line);
+}
+
+.song-editor .song-line-progress {
+    color: var(--palette-mauve);
+    font-style: italic;
+}
+
+/* One line tall over the line that sounds; the fill runs along its bottom. */
+/* Monaco positions the widget and sets its display, so the fill is placed absolutely. */
+.song-progress-meter {
+    pointer-events: none;
+}
+
+.song-progress-fill {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    height: 2px;
+    background: color-mix(in srgb, var(--palette-mauve) 55%, transparent);
+    transform-origin: left;
+}
+
+/* The line that plays next. */
+.song-editor .song-next-marker {
+    margin-left: 2px;
+    border: 1px dashed var(--song-next-marker);
+    border-radius: var(--radius-xs);
+}
+
+.song-editor .song-line-next {
+    color: var(--song-next-marker);
+    font-style: italic;
+}
+
+/* Previews what a literal cue plays. */
+.song-editor .song-preview-glyph {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.song-editor .song-preview-glyph::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    border: 1px solid var(--text-muted);
+    border-radius: var(--radius-full);
+}
+
+.song-editor .song-preview-glyph:hover::before {
+    border-color: var(--palette-sky);
+    background: color-mix(in srgb, var(--palette-sky) 35%, transparent);
 }

@@ -5,13 +5,20 @@ import type { TransportSnapshot } from '../../../shared/ipcTypes';
 import { STOPPED_SONG, type SongState } from '../../../shared/song/songTypes';
 import { setTransport } from '../../app/transportStore';
 import { mount } from '../../__tests__/mount';
-import { SongTransport } from '../SongTransport';
+import { canStep, SongTransport } from '../SongTransport';
 
 const PATCH = '/ws/live.sl';
 
+const NEXT = { at: 12, bars: 8, label: 'drop-b', line: 4, launch: false };
+
+const shiftClick = (element: Element) =>
+    element.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, shiftKey: true }),
+    );
+
 const playing = (state: Partial<SongState> = {}): SongState => ({
     ...STOPPED_SONG,
-    cue: { at: 4, bars: 8, label: 'drop-a', line: 3 },
+    cue: { at: 4, bars: 8, label: 'drop-a', line: 3, launch: false },
     owned: ['bass'],
     patchPath: PATCH,
     startBar: 10,
@@ -23,7 +30,14 @@ function show(
     state: SongState,
     refusal: Parameters<typeof SongTransport>[0]['refusal'] = null,
 ) {
-    const handlers = { onPlay: vi.fn(), onReveal: vi.fn(), onStop: vi.fn() };
+    const handlers = {
+        onHold: vi.fn(),
+        onPlay: vi.fn(),
+        onResume: vi.fn(),
+        onReveal: vi.fn(),
+        onStep: vi.fn(),
+        onStop: vi.fn(),
+    };
     const root = mount(
         <SongTransport
             {...handlers}
@@ -114,6 +128,7 @@ describe('SongTransport', () => {
                     bars: 4,
                     error: 'Track bass is missing',
                     label: 'intro',
+                    launch: false,
                     line: 2,
                 },
                 problems: [
@@ -127,5 +142,85 @@ describe('SongTransport', () => {
         const lines = [...root.querySelectorAll<HTMLElement>('.song-line')];
         lines.forEach((line) => line.click());
         expect(handlers.onReveal.mock.calls).toEqual([[2], [5]]);
+    });
+
+    test('a stopped song, or one of another patch, cannot be held or stepped', () => {
+        for (const state of [
+            STOPPED_SONG,
+            playing({ patchPath: '/ws/other.sl' }),
+        ]) {
+            const { q } = show(state);
+            expect(q<HTMLButtonElement>('.song-hold')!.disabled).toBe(true);
+            expect(q<HTMLButtonElement>('.song-step')!.disabled).toBe(true);
+        }
+    });
+
+    test('Hold holds at the next bar or beat, and reads Resume while held', () => {
+        const { handlers, q } = show(playing());
+        const hold = q<HTMLButtonElement>('.song-hold')!;
+        expect(hold.textContent).toBe('Hold');
+        expect(hold.getAttribute('aria-pressed')).toBe('false');
+        hold.click();
+        shiftClick(hold);
+        expect(handlers.onHold.mock.calls).toEqual([['NextBar'], ['NextBeat']]);
+        expect(handlers.onResume).not.toHaveBeenCalled();
+
+        const held = show(playing({ held: true }));
+        const resume = held.q<HTMLButtonElement>('.song-hold')!;
+        expect(resume.textContent).toBe('Resume');
+        expect(resume.getAttribute('aria-pressed')).toBe('true');
+        expect(held.q('.song-status')!.textContent).toBe('Held');
+        resume.click();
+        shiftClick(resume);
+        expect(held.handlers.onResume.mock.calls).toEqual([
+            ['NextBar'],
+            ['NextBeat'],
+        ]);
+        expect(held.handlers.onHold).not.toHaveBeenCalled();
+    });
+
+    test('reads Resume while a hold waits for its bar, so a second click takes it back, the status still Playing', () => {
+        const { handlers, q } = show(
+            playing({
+                time: {
+                    next: { arranged: 4, holds: 'before', rate: 0, song: 4 },
+                    now: { arranged: 0, rate: 1, song: 0 },
+                },
+            }),
+        );
+        const hold = q<HTMLButtonElement>('.song-hold')!;
+        expect(hold.textContent).toBe('Resume');
+        expect(q('.song-status')!.textContent).toBe('Playing');
+        hold.click();
+        expect(handlers.onResume.mock.calls).toEqual([['NextBar']]);
+        expect(handlers.onHold).not.toHaveBeenCalled();
+    });
+
+    test('Step steps at the next bar or beat', () => {
+        const { handlers, q } = show(playing({ held: true, next: NEXT }));
+        const step = q<HTMLButtonElement>('.song-step')!;
+        expect(step.disabled).toBe(false);
+        step.click();
+        shiftClick(step);
+        expect(handlers.onStep.mock.calls).toEqual([['NextBar'], ['NextBeat']]);
+    });
+
+    test('Step is disabled once the arrangement has nothing after the cue that plays', () => {
+        expect(canStep(playing())).toBe(true);
+        expect(canStep(playing({ next: NEXT, status: 'ended' }))).toBe(true);
+        expect(canStep(playing({ status: 'ended' }))).toBe(false);
+        expect(canStep(playing({ status: 'error' }))).toBe(false);
+        const { q } = show(playing({ held: true, status: 'ended' }));
+        expect(q<HTMLButtonElement>('.song-step')!.disabled).toBe(true);
+        expect(q('.song-status')!.textContent).toBe('Held');
+    });
+
+    test('a refused Step shows why', () => {
+        const { q } = show(playing(), {
+            message: 'The song has no cue after this one.',
+        });
+        expect(q('.song-message')!.textContent).toBe(
+            'The song has no cue after this one.',
+        );
     });
 });

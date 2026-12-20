@@ -3,99 +3,15 @@ import { act } from 'react';
 import type { editor } from 'monaco-editor';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { STOPPED_SONG } from '../../../shared/song/songTypes';
-import { realTextModel } from '../../app/__tests__/textModel';
 import { formatPath } from '../../components/monaco/monacoHelpers';
 import { mount, unmount } from '../../__tests__/mount';
 
-const PATCH = '/ws/live.sl';
-const SONG = '/ws/live.song.ts';
-
-const fakes = vi.hoisted(() => {
-    type Listener = () => void;
-    const listeners = () => {
-        const set = new Set<Listener>();
-        return {
-            fire: () => set.forEach((l) => l()),
-            on: (l: Listener) => {
-                set.add(l);
-                return { dispose: () => set.delete(l) };
-            },
-        };
-    };
-    const editors: {
-        focus: ReturnType<typeof listeners>;
-        blur: ReturnType<typeof listeners>;
-        setPosition: ReturnType<typeof vi.fn>;
-        dispose: ReturnType<typeof vi.fn>;
-        model: unknown;
-    }[] = [];
-    const models = new Map<string, { dispose(): void }>();
-    const fileChanges = new Set<
-        (change: { filePath: string; content: string }) => void
-    >();
-    const monaco = {
-        editor: {
-            create: (_host: HTMLElement, options: { model: unknown }) => {
-                const made = {
-                    blur: listeners(),
-                    dispose: vi.fn(),
-                    focus: listeners(),
-                    model: options.model,
-                    setPosition: vi.fn(),
-                };
-                editors.push(made);
-                return {
-                    dispose: made.dispose,
-                    focus: () => {},
-                    onDidBlurEditorText: made.blur.on,
-                    onDidFocusEditorText: made.focus.on,
-                    revealLineInCenter: () => {},
-                    setPosition: made.setPosition,
-                    updateOptions: () => {},
-                };
-            },
-            createModel: (text: string, _language: string, uri: string) => {
-                const model = fakes.makeModel(text, uri);
-                models.set(uri, model);
-                return model;
-            },
-            getModel: (uri: string) => models.get(uri) ?? null,
-        },
-        Uri: { parse: (uri: string) => uri },
-    };
+const { fakes, marks, session } = await vi.hoisted(async () => {
+    const made = await import('./songPaneFakes');
     return {
-        api: {
-            filesystem: {
-                onFileChanged: (
-                    listener: (change: {
-                        filePath: string;
-                        content: string;
-                    }) => void,
-                ) => {
-                    fileChanges.add(listener);
-                    return () => fileChanges.delete(listener);
-                },
-                readFile: vi.fn(),
-                writeFile: vi.fn(),
-            },
-            song: {
-                onState: vi.fn(() => () => {}),
-                show: vi.fn(async () => {}),
-                start: vi.fn(),
-                state: vi.fn(),
-                stop: vi.fn(),
-            },
-        },
-        editors,
-        fileChanges,
-        makeModel: null as unknown as (
-            text: string,
-            uri: string,
-        ) => {
-            dispose(): void;
-        },
-        models,
-        monaco,
+        fakes: made.songPaneFakes(),
+        marks: made.songLineMarksFake(),
+        session: made.sessionFake(),
     };
 });
 vi.mock('../../electronAPI', () => ({ default: fakes.api }));
@@ -114,9 +30,9 @@ vi.mock('../../keybindings/contextKeyBootstrap', () => ({
     bindEditorFocus: () => () => {},
 }));
 vi.mock('../SongPane.css', () => ({}));
-const session = vi.hoisted(() => ({
-    flush: vi.fn(async () => true),
-    inSession: false,
+vi.mock('../songLineMarks', async (actual) => ({
+    ...(await actual<typeof import('../songLineMarks')>()),
+    SongLineMarks: marks.SongLineMarks,
 }));
 vi.mock('../../session/sessionBridge', async (actual) => ({
     ...(await actual<typeof import('../../session/sessionBridge')>()),
@@ -134,30 +50,19 @@ import { SongPane } from '../SongPane';
 import { RUN_SONG_COMMAND, SAVE_SONG_COMMAND } from '../songCommands';
 import { setSongPaneOpen, useSongPaneOpen } from '../songPaneStore';
 import { SONG_TEMPLATE } from '../songTemplate';
+import {
+    PATCH,
+    resetPane,
+    settle,
+    showPane as showPaneOf,
+    SONG,
+    makeRealModels,
+} from './songPaneHarness';
 
-fakes.makeModel = (text, uri) => realTextModel(text, uri).model;
+makeRealModels(fakes);
+afterEach(() => resetPane(fakes, marks));
 
-afterEach(() => {
-    fakes.models.forEach((model) => model.dispose());
-    fakes.models.clear();
-    fakes.editors.length = 0;
-    vi.clearAllMocks();
-    localStorage.clear();
-});
-
-const settle = () => act(async () => {});
-
-async function showPane(read: () => Promise<string>) {
-    fakes.api.filesystem.readFile.mockImplementation(read);
-    fakes.api.filesystem.writeFile.mockResolvedValue({ success: true });
-    fakes.api.song.state.mockResolvedValue(STOPPED_SONG);
-    const root = mount(
-        <SongPane patchEditor={null} patchPath={PATCH} songPath={SONG} />,
-    );
-    await settle();
-    const model = fakes.editors.at(-1)!.model as editor.ITextModel;
-    return { model, root };
-}
+const showPane = (read: () => Promise<string>) => showPaneOf(fakes, read);
 
 describe('SongPane', () => {
     test('a patch without a song gets one from the template', async () => {

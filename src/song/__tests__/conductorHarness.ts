@@ -41,16 +41,25 @@ export const midiEvent = (
 
 /**
  * A conductor and what it sent, running `script` as run 1 from `position`
- * with a sync timeout of `timeoutMs`, after the song heard `presses`.
+ * with a sync timeout of `timeoutMs`, after the song heard `presses`, or
+ * seeking the first cue on line `seek` past at most `seekMaxCues` cues;
+ * `landed`, replaying a song a seek started at that arrangement bar.
  */
 export function conduct(
     script: string,
     position = -0.5,
     timeoutMs = 100,
     presses: SongPress[] = [],
+    seek?: number,
+    landed?: number,
+    seekMaxCues?: number,
 ) {
     const sent: SongToMainMessage[] = [];
-    const conductor = new Conductor((msg) => sent.push(msg), timeoutMs);
+    const conductor = new Conductor(
+        (msg) => sent.push(msg),
+        timeoutMs,
+        seekMaxCues,
+    );
     conductor.handle({
         beatsPerBar: 4,
         position,
@@ -58,6 +67,8 @@ export function conduct(
         runId: 1,
         type: 'run',
         ...compile(script),
+        ...(seek === undefined ? {} : { seek: { line: seek } }),
+        ...(landed === undefined ? {} : { landed }),
     });
     const clock = (to: number) =>
         conductor.handle({
@@ -66,9 +77,9 @@ export function conduct(
             runId: 1,
             type: 'clock',
         });
-    /** Delivers `event` as pressed or turned at song bar `at`. */
-    const midi = (event: SongMidiEvent, at: number) =>
-        conductor.handle({ event, position: at, runId: 1, type: 'midi' });
+    /** Delivers `event` as pressed or turned at `at`, song bar `song`. */
+    const midi = (event: SongMidiEvent, at: number, song = at) =>
+        conductor.handle({ event, position: at, runId: 1, song, type: 'midi' });
     const cues = () =>
         sent.flatMap((msg) =>
             msg.type === 'cue' ? [[msg.ref, msg.at, msg.bars, msg.line]] : [],

@@ -114,7 +114,7 @@ function perform(scenario: Scenario, ticks: number[], reloadAt: number | null) {
             const position = stampOf(event, ticks);
             run.midi(midi, position);
             if (midi.kind === 'press') {
-                heard.push({ event: midi, position });
+                heard.push({ event: midi, position, song: position });
             }
         }
     };

@@ -60,7 +60,13 @@ describe('songZonesFor', () => {
         const zones = songZonesFor(
             TEXT,
             state({
-                cue: { at: 0, bars: 8, label: 'drop-a', line: 2 },
+                cue: {
+                    at: 0,
+                    bars: 8,
+                    label: 'drop-a',
+                    line: 2,
+                    launch: false,
+                },
                 detached: ['lead'],
                 owned: ['lead', 'pads', 'bass'],
             }),

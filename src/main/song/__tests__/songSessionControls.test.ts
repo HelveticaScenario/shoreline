@@ -38,11 +38,38 @@ describe("a session's song as this app plays it", () => {
         expect(await song.start(`${ROOT}/acid.sl`, 'ignored')).toBeNull();
         await song.stop(`${ROOT}/acid.sl`, 'NextBeat');
         await song.reattach(`${ROOT}/acid.sl`, 'bass');
+        await song.hold(`${ROOT}/acid.sl`, 'NextBar');
+        await song.resume(`${ROOT}/acid.sl`, 'NextBeat');
+        expect(await song.step(`${ROOT}/acid.sl`, 'NextBar')).toBeNull();
+        const script =
+            "export async function arrange() {\n    await cue('a');\n}";
+        expect(await song.seek(`${ROOT}/acid.sl`, script, 2)).toBeNull();
         expect(songControl.mock.calls.map(([control]) => control)).toEqual([
             { action: 'run', path: 'acid.sl' },
             { action: 'stop', path: 'acid.sl', trigger: 'NextBeat' },
             { action: 'reattach', path: 'acid.sl', slot: 'bass' },
+            { action: 'hold', path: 'acid.sl', trigger: 'NextBar' },
+            { action: 'resume', path: 'acid.sl', trigger: 'NextBeat' },
+            { action: 'step', path: 'acid.sl', trigger: 'NextBar' },
+            {
+                action: 'seek',
+                line: 2,
+                lines: [{ hash: expect.any(String), line: 2 }],
+                path: 'acid.sl',
+            },
         ]);
+    });
+
+    it("answers Hold and Resume with the host's refusal", async () => {
+        const { controls, songControl } = controlsIn({ connected: true });
+        const refusal = { message: 'This session plays no songs.' };
+        songControl.mockResolvedValue({ refusal } as never);
+        expect(await controls()!.hold(`${ROOT}/acid.sl`, 'NextBar')).toEqual(
+            refusal,
+        );
+        expect(await controls()!.resume(`${ROOT}/acid.sl`, 'NextBar')).toEqual(
+            refusal,
+        );
     });
 
     it('refuses a patch outside the workspace without asking', async () => {
@@ -50,6 +77,15 @@ describe("a session's song as this app plays it", () => {
         expect(await controls()!.start('/elsewhere/acid.sl', '')).toEqual({
             message: "This patch is not in the session's workspace.",
         });
+        expect(await controls()!.seek('/elsewhere/acid.sl', '', 3)).toEqual({
+            message: "This patch is not in the session's workspace.",
+        });
+        expect(await controls()!.hold('/elsewhere/acid.sl', 'NextBar')).toEqual(
+            { message: "This patch is not in the session's workspace." },
+        );
+        expect(
+            await controls()!.resume('/elsewhere/acid.sl', 'NextBar'),
+        ).toEqual({ message: "This patch is not in the session's workspace." });
         expect(songControl).not.toHaveBeenCalled();
     });
 

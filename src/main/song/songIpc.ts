@@ -11,7 +11,15 @@ import type { SongPlayer } from './songPlayer';
  */
 export type SongControls = Pick<
     SongPlayer,
-    'start' | 'stop' | 'reattach' | 'state' | 'midi'
+    | 'start'
+    | 'stop'
+    | 'reattach'
+    | 'state'
+    | 'midi'
+    | 'hold'
+    | 'resume'
+    | 'step'
+    | 'seek'
 >;
 
 type SongChannel = Exclude<keyof typeof SONG_CHANNELS, 'SONG_ON_STATE'>;
@@ -52,6 +60,31 @@ export function registerSongIpc(
         controls().reattach(
             patchPathSchema.parse(patchPath),
             z.string().min(1).parse(slotName),
+        ),
+    );
+    register('SONG_HOLD', (patchPath, trigger) =>
+        controls().hold(
+            patchPathSchema.parse(patchPath),
+            queuedTriggerSchema.parse(trigger),
+        ),
+    );
+    register('SONG_RESUME', (patchPath, trigger) =>
+        controls().resume(
+            patchPathSchema.parse(patchPath),
+            queuedTriggerSchema.parse(trigger),
+        ),
+    );
+    register('SONG_STEP', (patchPath, trigger) =>
+        controls().step(
+            patchPathSchema.parse(patchPath),
+            queuedTriggerSchema.parse(trigger),
+        ),
+    );
+    register('SONG_SEEK', (patchPath, text, line) =>
+        controls().seek(
+            patchPathSchema.parse(patchPath),
+            z.string().parse(text),
+            z.number().int().positive().parse(line),
         ),
     );
     register('SONG_STATE', async () => controls().state());

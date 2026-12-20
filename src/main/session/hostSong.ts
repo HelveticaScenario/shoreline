@@ -204,6 +204,11 @@ export class HostSong {
         return this.player.stop(path, trigger);
     }
 
+    /** Hold, Resume, Step and Run from Cursor of the song, as the player does them. */
+    get stepping(): Pick<SongPlayer, 'hold' | 'resume' | 'step' | 'seek'> {
+        return this.player;
+    }
+
     /**
      * Hands a MIDI event, the host's or a guest's, to the song at the
      * session bar it carries; the song drops one none of its bindings

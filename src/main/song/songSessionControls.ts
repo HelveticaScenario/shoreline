@@ -1,3 +1,4 @@
+import { songLines } from '../../shared/song/songLines';
 import type { SongMidiEvent } from '../../shared/song/songMidi';
 import {
     STOPPED_SONG,
@@ -81,7 +82,19 @@ export function sessionSongControls(
     deps: SessionSongDeps,
 ): () => SongControls | null {
     const { relPath, session } = deps;
+    /** Asks the host for `control` of the song of `patchPath`; refused outside the workspace. */
+    const ask = async (
+        patchPath: string,
+        control: (path: string) => SongControl,
+    ): Promise<SongStartRefusal | null> => {
+        const path = relPath(patchPath);
+        return path === null
+            ? OUTSIDE
+            : (await session.songControl(control(path))).refusal;
+    };
     const controls: SongControls = {
+        hold: (patchPath, trigger) =>
+            ask(patchPath, (path) => ({ action: 'hold', path, trigger })),
         midi: midiForwarder((event) => {
             session.songControl({ action: 'midi', event }).catch(() => {});
         }),
@@ -91,12 +104,19 @@ export function sessionSongControls(
                 await session.songControl({ action: 'reattach', path, slot });
             }
         },
-        start: async (patchPath) => {
-            const path = relPath(patchPath);
-            return path === null
-                ? OUTSIDE
-                : (await session.songControl({ action: 'run', path })).refusal;
-        },
+        resume: (patchPath, trigger) =>
+            ask(patchPath, (path) => ({ action: 'resume', path, trigger })),
+        // The host plays the script as its doc holds it, finding the line
+        // there by the cue lines of this app's text.
+        seek: (patchPath, text, line) =>
+            ask(patchPath, (path) => ({
+                action: 'seek',
+                line,
+                lines: songLines(text),
+                path,
+            })),
+        start: (patchPath) =>
+            ask(patchPath, (path) => ({ action: 'run', path })),
         state: () => {
             const song = session.getSnapshot().song ?? STOPPED_SONG;
             const patchPath =
@@ -105,6 +125,8 @@ export function sessionSongControls(
                 ? STOPPED_SONG
                 : { ...song, patchPath };
         },
+        step: (patchPath, trigger) =>
+            ask(patchPath, (path) => ({ action: 'step', path, trigger })),
         stop: async (patchPath, trigger) => {
             const path = relPath(patchPath);
             if (path !== null) {

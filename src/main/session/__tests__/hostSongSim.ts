@@ -1,5 +1,6 @@
 import type { ModuleSchema } from '@modular/core';
-import { vi } from 'vitest';
+import { expect, vi } from 'vitest';
+import * as Y from 'yjs';
 import type { HistoryView } from '../../../shared/historyTypes';
 import type { SongState } from '../../../shared/song/songTypes';
 import type { SongToMainMessage } from '../../../song/protocol';
@@ -9,6 +10,7 @@ import { compileSong, settle } from '../../song/__tests__/songPlayerHarness';
 import type { ClockTimers } from '../../song/songClock';
 import type { SongPlayer } from '../../song/songPlayer';
 import { HostSong } from '../hostSong';
+import { WorkspaceDocStore } from '../workspaceDoc';
 import { createSessionSim } from './sessionSim';
 
 export const START_MS = 1_000_000;
@@ -18,6 +20,8 @@ const BAR_MS = 2_000;
 export const atBarMs = (bar: number) => ORIGIN_MS + bar * BAR_MS;
 
 export const FILE = 'song.sl';
+/** The song script of `FILE`. */
+export const SONG_SCRIPT = 'song.song.ts';
 
 /** A history whose nodes are `scenes`, each tagged with its own name. */
 function historyOf(scenes: Readonly<Record<string, string>>): HistoryReader {
@@ -145,3 +149,48 @@ export function hostSongSim(options: {
 }
 
 export type HostSongSim = ReturnType<typeof hostSongSim>;
+
+/**
+ * A guest of the host in `s` with the song script open, holding `script`:
+ * its edits go to the host only when the test delivers them.
+ */
+export function guestWithScript(s: HostSongSim, script: string) {
+    const host = s.sim.host.docs;
+    host.ensureDoc(SONG_SCRIPT, script);
+    const outbox: Uint8Array[] = [];
+    const docs = new WorkspaceDocStore({
+        onNetworkUpdate: (_path, update) => outbox.push(update),
+        onRendererUpdate: () => {},
+    });
+    docs.applyRemoteUpdate(SONG_SCRIPT, host.encodeState(SONG_SCRIPT)!, true);
+    const pane = new Y.Doc();
+    Y.applyUpdate(pane, docs.encodeState(SONG_SCRIPT)!);
+    pane.on('update', (update: Uint8Array) =>
+        docs.applyLocalRendererUpdate(SONG_SCRIPT, update),
+    );
+    return {
+        docs,
+        /** The song script as the guest's pane holds it. */
+        text: () => pane.getText('content').toJSON(),
+        /** Replaces `search` with `text` in the guest's pane. */
+        edit(search: string, text: string) {
+            const content = pane.getText('content');
+            const at = content.toJSON().indexOf(search);
+            expect(at).toBeGreaterThanOrEqual(0);
+            pane.transact(() => {
+                content.delete(at, search.length);
+                content.insert(at, text);
+            });
+        },
+        /** Hands the host every edit on its way. */
+        deliver() {
+            for (const update of outbox.splice(0)) {
+                host.applyRemoteUpdate(SONG_SCRIPT, update, false, 'ana');
+            }
+        },
+        dispose() {
+            pane.destroy();
+            docs.dispose();
+        },
+    };
+}

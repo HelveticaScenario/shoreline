@@ -7,7 +7,7 @@ import { isTextEntry } from '../keybindings/surfaceCommands';
 import { AuditionButton } from './AuditionButton';
 import { formatTime } from '../../shared/historyFormat';
 import { HistoryRowMenu } from './HistoryRowMenu';
-import { openHistoryPreview, useHistoryPreview } from './historyPreviewStore';
+import { openHistoryPreview, usePatchPreview } from './patchPreviewStore';
 import {
     HISTORY_VIEW_KINDS,
     type HistoryViewKind,
@@ -177,7 +177,8 @@ export function HistoryPanel({
     guest: boolean;
 }) {
     const { state, tag } = useHistory(target, guest);
-    const preview = useHistoryPreview();
+    const opened = usePatchPreview();
+    const preview = opened?.kind === 'node' ? opened : null;
     const filePath = target.kind === 'file' ? target.filePath : null;
     const open = (row: HistoryRow) => {
         if (filePath !== null) {

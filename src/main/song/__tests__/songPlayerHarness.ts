@@ -35,10 +35,13 @@ export const BUFFER = 'buffer-1';
 
 /** Lets the conductor's messages and the player's async work settle. */
 export async function settle(): Promise<void> {
-    for (let i = 0; i < 10; i++) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
+    for (let i = 0; i < SETTLE_TURNS; i++) {
+        await turn();
     }
 }
+
+const SETTLE_TURNS = 10;
+const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 /**
  * A song player over a fake engine: a real `UpdateLedger` records each run,
@@ -55,6 +58,8 @@ export function songHarness(options: {
     refuse?: string;
     /** The background check's run of a cue's patch; none runs no check. */
     validate?: CueValidator;
+    /** How long before its bar a run must be sent (`SongPlayerHost.leadMs`). */
+    leadMs?: number;
 }) {
     const { ledger } = ledgerWithEngine();
     const reading: ClockReading = {
@@ -64,13 +69,22 @@ export function songHarness(options: {
         playing: options.playing !== undefined,
     };
     let timer: (() => void) | null = null;
+    /** How long the song last asked to sleep before its next tick. */
+    let wakeMs = 0;
+    let wakes = 0;
+    /** Conductor messages on their way to the player. */
+    let delivering = 0;
     const clock = new SongClock(() => ({ ...reading }), {
         clearTimeout: (handle) => {
             if (timer === handle) {
                 timer = null;
             }
         },
-        setTimeout: (run) => (timer = run),
+        setTimeout: (run, ms) => {
+            wakeMs = ms;
+            wakes++;
+            return (timer = run);
+        },
     });
     let nextId = 1;
     /** Every run that reached the engine, in order. */
@@ -98,7 +112,11 @@ export function songHarness(options: {
     }
     const conductor = new Conductor((msg) => {
         if (msg.type !== 'pong') {
-            setImmediate(() => player.handle(msg));
+            delivering++;
+            setImmediate(() => {
+                delivering--;
+                player.handle(msg);
+            });
         }
     }, 200);
     const player: SongPlayer = new SongPlayer({
@@ -118,6 +136,7 @@ export function songHarness(options: {
         publish: (state) => states.push(state),
         readPatch: async () => options.playing ?? '',
         sourceIdOf: () => BUFFER,
+        ...(options.leadMs === undefined ? {} : { leadMs: options.leadMs }),
         ...(options.validate
             ? {
                   validate: (
@@ -128,21 +147,39 @@ export function songHarness(options: {
             : {}),
     });
 
+    const progress = () =>
+        `${posted.length} ${runs.length} ${states.length} ${wakes} ${delivering}`;
+    /**
+     * `settle`, ending early once two turns in a row leave nothing on its
+     * way to the player and change nothing the player shows.
+     */
+    const settleQuiet = async (): Promise<void> => {
+        let quiet = 0;
+        for (let i = 0; i < SETTLE_TURNS && quiet < 2; i++) {
+            const before = progress();
+            await turn();
+            quiet = delivering === 0 && progress() === before ? quiet + 1 : 0;
+        }
+    };
+
     return {
         player,
         posted,
         runs,
         states,
         reading,
+        /** The engine bar the song asked to tick at next, at the tempo now. */
+        wakeBar: () => reading.bar + wakeMs * reading.barsPerMs,
         /** Moves the transport to `bar` and wakes the song. */
         async advance(bar: number): Promise<void> {
             reading.bar = bar;
-            await settle();
+            await settleQuiet();
             const run = timer;
             timer = null;
             run?.();
-            await settle();
+            await settleQuiet();
         },
+        settle: settleQuiet,
         /** Runs `source` from the buffer as the app does while the song plays. */
         async userRun(source: string): Promise<DslExecuteRequest> {
             const overlaid = player.overlay({

@@ -130,4 +130,15 @@ export const CONTEXT_KEY_INFO: readonly ContextKeyInfo[] = [
         type: 'boolean',
         description: "The song script's editor has text focus.",
     },
+    {
+        key: 'songPlaying',
+        type: 'boolean',
+        description: 'A song script plays, in this window or the session.',
+    },
+    {
+        key: 'songHeld',
+        type: 'boolean',
+        description:
+            "The song's arrangement stands still, or a Hold or Step waits to hold it, and no Resume waits.",
+    },
 ];

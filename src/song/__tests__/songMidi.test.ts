@@ -63,6 +63,16 @@ ${HOLD}`);
         expect(launched(run)).toEqual([['drop', 2.7]]);
     });
 
+    test('a handler launches from its press in both clocks: the arrangement bar, and the song bar Main places it at', () => {
+        const run = conduct(`
+midi.note(36).onPress(() => queue('drop', { on: 'nextBar' }));
+${HOLD}`);
+        run.midi(midiEvent('press', 36), 2, 6.5);
+        expect(run.ofType('launch')).toMatchObject([
+            { from: 2, pressed: 6.5, ref: 'drop' },
+        ]);
+    });
+
     test('arrange’s own queue keeps the song’s time while handlers run', () => {
         const run = conduct(`
 midi.note(36).onPress(() => queue('pad', { on: 'nextBar' }));
@@ -271,7 +281,7 @@ export async function arrange() {
 `,
             22,
             100,
-            [{ event: midiEvent('press', 36), position: 14 }],
+            [{ event: midiEvent('press', 36), position: 14, song: 14 }],
         );
         expect(run.cues().map(([ref, at]) => [ref, at])).toEqual([
             ['intro', 0],

@@ -31,10 +31,18 @@ interface Handler {
     failing: boolean;
 }
 
-/** A note `loopUntil` waits on, from song bar `since`, where the loop begins. */
+/** A note `loopUntil` waits on, from arrangement bar `since`, where the loop begins. */
 interface Armed {
     binding: SongMidiBinding;
     since: number;
+    /** How many of the loop's decisions read it up to `seeks`. */
+    decisions: number;
+}
+
+/** The press or turn whose handler runs, at arrangement bar `position` and song bar `song`. */
+export interface Handled {
+    position: number;
+    song: number;
 }
 
 /** What a run's MIDI side tells the run and reads of it. */
@@ -45,7 +53,7 @@ export interface RunMidiHost {
     failed: (error: unknown) => void;
     /** Every handler that threw has since run without an error. */
     recovered: () => void;
-    /** The song bar the run's next cue starts at. */
+    /** The arrangement bar the run's next cue starts at. */
     time: () => number;
 }
 
@@ -108,7 +116,10 @@ function bindingOf(
  * come. A handler runs in an async context of its own that holds the song
  * bar of its event, so the song API knows a handler's call from
  * `arrange()`'s. Every press it hears stays in `presses`, by its stamp, for
- * the loops to read.
+ * the loops to read. A loop over a note that decides while the run's next
+ * cue starts at or before `seeks` reads no press and ends after one pass:
+ * every one during a seek, and for a run replaying a song a seek started,
+ * those that decided on the way to the cue it landed on.
  */
 export class RunMidi {
     private handlers: Handler[] = [];
@@ -119,7 +130,8 @@ export class RunMidi {
     private nextArm = 0;
     private listened = '[]';
     private later: Later | null = null;
-    private readonly handling = new AsyncLocalStorage<{ position: number }>();
+    private readonly handling = new AsyncLocalStorage<Handled>();
+    seeks = -Infinity;
 
     /** `presses`: those the song heard before the run started. */
     constructor(
@@ -132,19 +144,19 @@ export class RunMidi {
         this.later = later;
     }
 
-    /** The song bar of the event whose handler is running, or null in `arrange()`. */
-    position(): number | null {
-        return this.handling.getStore()?.position ?? null;
+    /** The event whose handler is running, or null in `arrange()`. */
+    handled(): Handled | null {
+        return this.handling.getStore() ?? null;
     }
 
     /**
-     * Calls the handlers `event` matches, as of song bar `position`, and
-     * keeps a press for the loops. Returns whether a handler waits to run:
-     * the context runs it once it next evaluates.
+     * Calls the handlers `event` matches, as of arrangement bar `position`
+     * and song bar `song`, and keeps a press for the loops. Returns whether
+     * a handler waits to run: the context runs it once it next evaluates.
      */
-    deliver(event: SongMidiEvent, position: number): boolean {
+    deliver(event: SongMidiEvent, position: number, song: number): boolean {
         if (event.kind === 'press') {
-            this.presses.push({ event, position });
+            this.presses.push({ event, position, song });
         }
         const { later } = this;
         const due = this.handlers.filter(
@@ -156,7 +168,7 @@ export class RunMidi {
         }
         const arg = event.kind === 'release' ? undefined : event.value;
         for (const handler of due) {
-            this.handling.run({ position }, () =>
+            this.handling.run({ position, song }, () =>
                 later(
                     handler.fn,
                     arg,
@@ -173,7 +185,7 @@ export class RunMidi {
 
     /** Throws when a MIDI handler calls `name`, which belongs to `arrange()`. */
     arranging(name: string): void {
-        if (this.position() !== null) {
+        if (this.handled() !== null) {
             throw new Error(
                 `${name}() belongs to arrange(); a MIDI handler launches scenes with queue()`,
             );
@@ -220,17 +232,26 @@ export class RunMidi {
                 const binding = this.bindingAt(handle);
                 this.checkRoom(binding);
                 const id = this.nextArm++;
-                this.armed.set(id, { binding, since: this.run.time() });
+                this.armed.set(id, {
+                    binding,
+                    decisions: 0,
+                    since: this.run.time(),
+                });
                 this.post();
                 return id;
             },
             /**
              * Whether the note was pressed after its loop began and before
-             * the bar the loop decides at now, by the press's stamp.
+             * the bar the loop decides at now, by the press's stamp; up to
+             * `seeks`, whether the loop played a pass.
              */
             pressed: (id: number) => {
                 const armed = this.armed.get(id);
-                const before = this.run.time() - DECIDE_AHEAD;
+                const time = this.run.time();
+                const before = time - DECIDE_AHEAD;
+                if (armed && time <= this.seeks) {
+                    return armed.decisions++ > 0;
+                }
                 return (
                     armed !== undefined &&
                     this.presses.some(

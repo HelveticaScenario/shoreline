@@ -5,12 +5,20 @@ import {
     DECIDE_AHEAD,
     DECIDE_GRACE,
     EMIT_AHEAD,
-    type CueRef,
+    SEEK_MAX_CUES,
     type SongPress,
     type SongToMainMessage,
 } from './protocol';
 import { API_SOURCE } from './songApiSource';
+import {
+    checkBars,
+    checkRef,
+    deepError,
+    fieldOf,
+    queueOptions,
+} from './songArgs';
 import { RunMidi, type Later } from './songMidi';
+import { seekLine } from './songSeek';
 
 /** How long the script may run between two awaits. */
 const SYNC_TIMEOUT_MS = 500;
@@ -24,53 +32,9 @@ interface Waiter {
     reject: (error: unknown) => void;
 }
 
-const isRef = (ref: unknown): ref is CueRef =>
-    typeof ref === 'string' ||
-    (typeof ref === 'object' &&
-        ref !== null &&
-        !Array.isArray(ref) &&
-        Object.values(ref).every((name) => typeof name === 'string'));
-
-const plainRef = (ref: CueRef): CueRef =>
-    typeof ref === 'string' ? ref : { ...ref };
-
-/** `value[key]`, for a value thrown in the script's own realm too. */
-const fieldOf = (value: unknown, key: 'message' | 'stack'): unknown =>
-    typeof value === 'object' && value !== null && key in value
-        ? (value as Record<string, unknown>)[key]
-        : undefined;
-
-/** Whether `bars` is a whole number of beats, `beatsPerBar` to a bar. */
-const onBeat = (bars: number, beatsPerBar: number): boolean => {
-    const beats = bars * beatsPerBar;
-    return Math.abs(beats - Math.round(beats)) < 1e-9;
-};
-
-/** Checks `bars`, an option of `fn`: a length above 0 in whole beats. */
-function checkBars(fn: string, bars: unknown, beatsPerBar: number): number {
-    if (typeof bars !== 'number' || !(bars > 0) || !Number.isFinite(bars)) {
-        throw new TypeError(`${fn}() takes { bars }, a number above 0`);
-    }
-    if (!onBeat(bars, beatsPerBar)) {
-        throw new TypeError(
-            `${fn}() takes { bars } in whole beats: a multiple of 1/${beatsPerBar} in ${beatsPerBar} beats to the bar`,
-        );
-    }
-    return bars;
-}
-
-/** An error whose stack reaches past the song API's frames into the script. */
-function deepError(): Error {
-    const limit = Error.stackTraceLimit;
-    Error.stackTraceLimit = 50;
-    const error = new Error();
-    Error.stackTraceLimit = limit;
-    return error;
-}
-
 /**
  * One evaluation of a song script in a context of its own. It keeps the
- * script's virtual time, the song bar its next cue starts at, and resolves
+ * script's virtual time, the arrangement bar its next cue starts at, and resolves
  * each `await cue(...)` once the playhead is within `EMIT_AHEAD` bars of the
  * cue's end, so the next cue is named two bars early, and each `loopUntil`
  * decision `DECIDE_AHEAD` bars before the pass it decides, read
@@ -90,6 +54,8 @@ export class SongRun {
     /** While `start` catches up with the playhead. */
     private replaying = false;
     private errored = false;
+    /** The line a seek plays to, and the bar of the cue it reached there. */
+    private seeking: { line: number; at: number | null } | null = null;
     private readonly midi: RunMidi;
 
     constructor(
@@ -100,6 +66,7 @@ export class SongRun {
         sourceMap: string,
         presses: SongPress[],
         private readonly timeoutMs = SYNC_TIMEOUT_MS,
+        private readonly seekMaxCues = SEEK_MAX_CUES,
     ) {
         this.lines = sourceMap ? new TraceMap(sourceMap) : null;
         this.context = vm.createContext(
@@ -139,8 +106,21 @@ export class SongRun {
         return this.errored;
     }
 
-    /** Evaluates `code` and starts `arrange()`. */
-    start(code: string): void {
+    /** Where the cue a seek reached starts, or null when the run did not seek. */
+    get landed(): number | null {
+        return this.seeking?.at ?? null;
+    }
+
+    /**
+     * Evaluates `code` and starts `arrange()`, which catches up with the
+     * playhead, or with `seek` plays until it reaches a cue on its line.
+     * `landed`: where the seek that started the song it replays landed.
+     */
+    start(
+        code: string,
+        seek: { line: number } | null = null,
+        landed: number | null = null,
+    ): void {
         const install = this.evaluate(API_SOURCE, 'song-api.js') as
             | ((host: unknown) => { begin: () => void; later: Later })
             | undefined;
@@ -155,14 +135,19 @@ export class SongRun {
         }
         this.arranging = true;
         this.replaying = true;
-        this.guard(api.begin);
-        this.flush();
+        this.midi.seeks = landed ?? -Infinity;
+        if (seek) {
+            this.seek(seek.line, api.begin);
+        } else {
+            this.guard(api.begin);
+            this.flush();
+        }
         this.replaying = false;
     }
 
-    /** Runs the handlers of `event`, pressed or turned at song bar `position`. */
-    deliver(event: SongMidiEvent, position: number): void {
-        if (!this.closed && this.midi.deliver(event, position)) {
+    /** Runs the handlers of `event`, pressed or turned at `position`, song bar `song`. */
+    deliver(event: SongMidiEvent, position: number, song: number): void {
+        if (!this.closed && this.midi.deliver(event, position, song)) {
             this.flush();
         }
     }
@@ -182,6 +167,36 @@ export class SongRun {
      */
     close(): void {
         this.abort.abort();
+    }
+
+    /**
+     * Plays `arrange()`, started by `begin`, from await to await until it
+     * emits a cue or launch on `line`, failing when it cannot reach it.
+     */
+    private seek(line: number, begin: () => void): void {
+        this.position = -Infinity;
+        this.seeking = { at: null, line };
+        this.midi.seeks = Infinity;
+        this.guard(begin);
+        this.flush();
+        const refusal = seekLine(
+            {
+                advance: (position) => this.advance(position, this.beatsPerBar),
+                closed: () => this.closed,
+                cues: () => this.cueCount,
+                landed: () => this.landed,
+                nextWait: () =>
+                    this.waiters.length > 0
+                        ? Math.min(...this.waiters.map(({ at }) => at))
+                        : null,
+            },
+            line,
+            this.seekMaxCues,
+        );
+        this.midi.seeks = this.landed ?? -Infinity;
+        if (refusal !== null) {
+            this.fail(new Error(refusal));
+        }
     }
 
     /** Resolves the cues the playhead reached; whether there were any. */
@@ -317,28 +332,33 @@ export class SongRun {
             return;
         }
         this.midi.arranging('cue');
-        if (!isRef(ref)) {
-            throw new TypeError(
-                'cue() takes a scene name, a node id or a map of slots to them',
-            );
-        }
+        const plain = checkRef('cue', ref);
         const bars = checkBars(
             'cue',
             (options as { bars?: unknown } | null)?.bars,
             this.beatsPerBar,
         );
         const at = this.time;
+        const line = this.lineOf() ?? 1;
         this.time += bars;
         this.post({
             at,
             bars,
             index: this.cueCount++,
-            line: this.lineOf() ?? 1,
-            ref: plainRef(ref),
+            line,
+            ref: plain,
             runId: this.runId,
             type: 'cue',
         });
+        this.reached(line, at);
         this.wait(at + bars - EMIT_AHEAD, resolve, reject);
+    }
+
+    /** A seek for `line` lands on what `arrange()` plays there from `at`. */
+    private reached(line: number, at: number): void {
+        if (this.seeking?.at === null && this.seeking.line === line) {
+            this.seeking.at = at;
+        }
     }
 
     /** Resolves once the playhead reaches `at`, or rejects on an abort. */
@@ -357,32 +377,22 @@ export class SongRun {
     }
 
     private queue(ref: unknown, options: unknown): void {
-        if (!isRef(ref)) {
-            throw new TypeError(
-                'queue() takes a scene name, a node id or a map of slots to them',
-            );
+        const plain = checkRef('queue', ref);
+        const launch = queueOptions(options, this.beatsPerBar);
+        const handled = this.midi.handled();
+        const line = this.lineOf() ?? 1;
+        if (!handled) {
+            this.reached(line, this.time);
         }
-        const { bars, on } = (options ?? {}) as {
-            bars?: unknown;
-            on?: unknown;
-        };
-        if (on !== 'nextBar' && on !== 'nextBeat') {
-            throw new TypeError("queue() takes { on: 'nextBar' | 'nextBeat' }");
-        }
-        const position = this.midi.position();
         this.post({
-            from: position ?? this.time,
-            line: this.lineOf() ?? 1,
-            on,
-            ref: plainRef(ref),
+            ...launch,
+            from: handled?.position ?? this.time,
+            line,
+            ref: plain,
             runId: this.runId,
             type: 'launch',
-            ...(bars === undefined
-                ? {}
-                : { bars: checkBars('queue', bars, this.beatsPerBar) }),
-            ...(this.replaying && position === null
-                ? { replayed: true as const }
-                : {}),
+            ...(handled ? { pressed: handled.song } : {}),
+            ...(this.replaying && !handled ? { replayed: true as const } : {}),
         });
     }
 }

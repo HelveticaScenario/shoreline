@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { HISTORY_NAME_MAX } from '../historyTypes';
 import { queuedTriggerSchema } from '../queuedTrigger';
+import { songLinesSchema } from './songLines';
 import { songMidiBindingsSchema, songMidiEventSchema } from './songMidi';
 
 /**
@@ -26,12 +27,18 @@ export const songProblemSchema = z.object({
 
 export type SongProblem = z.infer<typeof songProblemSchema>;
 
-/** The cue that plays, in song bars from the bar the song started on. */
+/** The cue or launch that plays. */
 export const songCueSchema = z.object({
     /** The scene or node it plays, or its slots and theirs for a map. */
     label: z.string().max(4 * HISTORY_NAME_MAX),
     line: z.number().int().positive(),
+    /**
+     * Where it starts: in arrangement bars for a cue of the arrangement, in
+     * song bars from the bar the song started on for a launch.
+     */
     at: z.number(),
+    /** Whether `queue` launched it. */
+    launch: z.boolean(),
     /**
      * How long it plays; null for a scene `queue` launched without `bars`,
      * which plays until the arrangement's next cue.
@@ -64,13 +71,49 @@ export const songStatusSchema = z.enum([
     'error',
 ]);
 
+/**
+ * From song bar `song` the arrangement stands at arrangement bar
+ * `arranged` and moves at `rate` arrangement bars a song bar; standing
+ * still, it holds the cue playing just `'before'` its bar, or the one
+ * playing `'at'` it.
+ */
+export const songBreakpointSchema = z.object({
+    song: z.number(),
+    arranged: z.number(),
+    rate: z.union([z.literal(0), z.literal(1)]),
+    holds: z.enum(['before', 'at']).optional(),
+});
+
 export const songStateSchema = z.object({
     status: songStatusSchema,
     /** The patch file the song plays; null while stopped. */
     patchPath: z.string().nullable(),
     /** The engine bar song bar 0 is, once known. */
     startBar: z.number().nullable(),
+    /** The song's run: a reload or Run from Cursor starts another. */
+    runId: z.number().int().nonnegative().nullable(),
+    /**
+     * The `cue(`/`queue(` lines of the script as the run read it, which
+     * every line this state names is one of, so a peer finds them in its
+     * text after edits; none while stopped.
+     */
+    lines: songLinesSchema,
     cue: songCueSchema.nullable(),
+    /** What plays next: the item that waits in the engine, or the next the song decided. */
+    next: songCueSchema.nullable(),
+    /**
+     * How song bars map to the arrangement's around the song's position:
+     * the breakpoint in force, or its first before any is, and the one
+     * after it; null while stopped.
+     */
+    time: z
+        .object({
+            now: songBreakpointSchema,
+            next: songBreakpointSchema.nullable(),
+        })
+        .nullable(),
+    /** Whether the arrangement stands still: Hold or Step holds it. */
+    held: z.boolean(),
     /** The slots the song owns, by name; `detached` are those a run took back. */
     owned: z.array(z.string()),
     detached: z.array(z.string()),
@@ -93,8 +136,8 @@ export const SONG_PEER_ID = 'shoreline:song';
 
 /**
  * What a peer asks of the host's song: play or reload it, stop it,
- * re-attach a slot, or hear a MIDI event of the song's bindings, stamped
- * with the session bar.
+ * re-attach a slot, hear a MIDI event of the song's bindings, stamped with
+ * the session bar, or step through it.
  */
 export const songControlSchema = z.discriminatedUnion('action', [
     z.object({
@@ -123,6 +166,27 @@ export const songControlSchema = z.discriminatedUnion('action', [
             .max(4 * HISTORY_NAME_MAX),
     }),
     z.object({ action: z.literal('midi'), event: songMidiEventSchema }),
+    /** Holds the arrangement, resumes it or steps to its next cue on `trigger`. */
+    z.object({
+        action: z.enum(['hold', 'resume', 'step']),
+        path: z.string().min(1).max(1024),
+        trigger: queuedTriggerSchema,
+    }),
+    /**
+     * Plays the song script from its cue on `line`, as `run` plays it once
+     * the host's doc holds `seen`. `lines` are the asking peer's cue lines
+     * (`songLines`), which find `line` in the host's text.
+     */
+    z.object({
+        action: z.literal('seek'),
+        path: z.string().min(1).max(1024),
+        line: z.number().int().positive(),
+        lines: songLinesSchema,
+        seen: z
+            .string()
+            .max(64 * 1024)
+            .optional(),
+    }),
 ]);
 
 export type SongControl = z.infer<typeof songControlSchema>;
@@ -138,10 +202,15 @@ export const STOPPED_SONG: SongState = {
     cue: null,
     detached: [],
     error: null,
+    held: false,
+    lines: [],
     midi: [],
+    next: null,
     owned: [],
     patchPath: null,
     problems: [],
+    runId: null,
     startBar: null,
     status: 'stopped',
+    time: null,
 };

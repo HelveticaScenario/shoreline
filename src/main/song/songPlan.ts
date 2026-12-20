@@ -1,12 +1,7 @@
 import type { CueRef } from '../../song/protocol';
+import { JUST_BEFORE, SAME_BAR, SongTimeMap } from './songTimeMap';
 
-/**
- * Bars this close are the same bar: lengths add up in floating point, so a
- * launch's end and the cue that starts there may differ by a rounding error.
- */
-export const SAME_BAR = 1e-9;
-
-/** A cue of the arrangement or a launch, in song bars. */
+/** A cue of the arrangement, in arrangement bars, or a launch, in song bars. */
 export interface TimelineCue {
     index: number;
     at: number;
@@ -20,16 +15,22 @@ export interface TimelineCue {
 export type ArrangedCue = TimelineCue & { bars: number };
 
 /**
- * A scene `queue` launched, for the song's moment `from`, on one of `grid`
- * boundaries a bar: 1 for `nextBar`, the beats per bar for `nextBeat`.
+ * A scene `queue` launched, for the song bar `from` it was made for, on one
+ * of `grid` boundaries a bar: 1 for `nextBar`, the beats per bar for
+ * `nextBeat`.
  */
-export type Launch = TimelineCue & { from: number; grid: number };
+export type Launch = TimelineCue & {
+    from: number;
+    grid: number;
+    /** For a launch `arrange()` made: the arrangement bar it was made for. */
+    moment?: number;
+};
 
 /** What plays at a bar: a cue of the arrangement, or a launch. */
 export type Playing =
     { item: ArrangedCue; launch: false } | { item: Launch; launch: true };
 
-/** `item` plays from `start`, where what plays changes. */
+/** `item` plays from song bar `start`, where what plays changes. */
 export type Segment = Playing & {
     start: number;
     /** An arrangement cue that comes back once a launch with `bars` ends. */
@@ -37,13 +38,16 @@ export type Segment = Playing & {
 };
 
 /**
- * What a song plays, bar by bar: its arrangement's cues, one after another,
- * and the launches `queue` made over them. At any bar the newest launch
- * that started by then rules, newest by the moment it was made for: one
- * with `bars` plays that long, hiding every cue that starts meanwhile, and
- * one without plays until the next cue that starts after it. A launch
- * claims its bar, so a cue starting on that bar yields to it. Anything else
- * plays the arrangement's cue.
+ * What a song plays, bar by bar: its arrangement's cues, one after another
+ * in arrangement time, which `time` maps song bars to, and the launches
+ * `queue` made over them in song time. At any bar the newest launch that
+ * started by then rules, newest by the moment it was made for: one with
+ * `bars` plays that long, hiding every cue that starts meanwhile, and one
+ * without plays until the next cue that starts after it. A launch claims
+ * its bar, so a cue starting on that bar yields to it. Anything else plays
+ * the arrangement's cue: while the arrangement moves, the one at its bar;
+ * while it stands still, the one its hold names. A cue arrangement time
+ * jumps over never plays, nor one before the bar its map begins at.
  */
 export class SongPlan {
     readonly cues: ArrangedCue[] = [];
@@ -55,6 +59,8 @@ export class SongPlan {
     /** Whether `arrange()` named its last cue, which then plays on. */
     finished = false;
 
+    constructor(readonly time = new SongTimeMap()) {}
+
     /**
      * Adds `launch` after every launch made for its moment or before, or,
      * when it is `carried` over from another run, before those made for its
@@ -65,6 +71,17 @@ export class SongPlan {
             carried ? from < launch.from : from <= launch.from,
         );
         this.launches.splice(after + 1, 0, launch);
+    }
+
+    /** Takes out every launch `arrange()` made that starts at song bar `bar` or later. */
+    withdraw(bar: number): Launch[] {
+        const withdrawn = this.launches.filter(
+            ({ at, moment }) => moment !== undefined && at >= bar - SAME_BAR,
+        );
+        for (const launch of withdrawn) {
+            this.launches.splice(this.launches.indexOf(launch), 1);
+        }
+        return withdrawn;
     }
 
     /**
@@ -97,16 +114,44 @@ export class SongPlan {
         ) {
             return { item: launch, launch: true };
         }
-        const last = this.cues.at(-1);
-        const named = last ? last.at + last.bars : 0;
-        if (!this.finished && bar >= named - SAME_BAR) {
+        const cue = this.arrangedAt(bar);
+        if (cue === undefined) {
             return undefined;
         }
-        const cue = this.cueAt(bar);
-        if (launch?.bars === null && (!cue || cue.at <= launch.at + SAME_BAR)) {
+        if (
+            launch?.bars === null &&
+            (!cue || this.startOf(cue) <= launch.at + SAME_BAR)
+        ) {
             return { item: launch, launch: true };
         }
         return cue ? { item: cue, launch: false } : null;
+    }
+
+    /**
+     * The arrangement's cue at song bar `bar`: null before its first or
+     * before the bar its map begins at, undefined when that waits on a cue
+     * it has not named yet.
+     */
+    arrangedAt(bar: number): ArrangedCue | null | undefined {
+        const begins = this.time.begins;
+        if (begins !== null && bar < begins - SAME_BAR) {
+            return null;
+        }
+        const { arranged, before } = this.time.standing(bar);
+        const last = this.cues.at(-1);
+        const named = last ? last.at + last.bars : 0;
+        const unknown = before
+            ? arranged > named + SAME_BAR
+            : arranged >= named - SAME_BAR;
+        if (!this.finished && unknown) {
+            return undefined;
+        }
+        return this.cueAt(before ? arranged - JUST_BEFORE : arranged);
+    }
+
+    /** The song bar from which arrangement cue `cue` plays. */
+    startOf(cue: ArrangedCue): number {
+        return this.time.placed(cue.at) ?? Infinity;
     }
 
     /**
@@ -119,8 +164,20 @@ export class SongPlan {
             return [];
         }
         const bars = new Set<number>();
-        for (let i = this.firstAfter(from); i < this.cues.length; i++) {
-            bars.add(this.cues[i].at);
+        const arranged = this.time.arranged(from) - JUST_BEFORE;
+        for (let i = this.firstAfter(arranged); i < this.cues.length; i++) {
+            const start = this.time.placed(this.cues[i].at);
+            if (start === null) {
+                break;
+            }
+            if (start > from) {
+                bars.add(start);
+            }
+        }
+        for (const { song } of this.time.breakpoints) {
+            if (song > from) {
+                bars.add(song);
+            }
         }
         for (const { at, bars: length } of this.launches) {
             for (const bar of length === null ? [at] : [at, at + length]) {
@@ -144,7 +201,8 @@ export class SongPlan {
             if (now && now.item !== playing) {
                 segments.push({
                     ...now,
-                    resumes: !now.launch && now.item.at < bar - SAME_BAR,
+                    resumes:
+                        !now.launch && this.startOf(now.item) < bar - SAME_BAR,
                     start: bar,
                 });
             }
@@ -153,19 +211,19 @@ export class SongPlan {
         return segments;
     }
 
-    /** The arrangement's cue at `bar`, the last one starting at or before it. */
-    private cueAt(bar: number): ArrangedCue | null {
-        const index = this.firstAfter(bar) - 1;
+    /** The arrangement's cue at arrangement bar `arranged`, the last one starting at or before it. */
+    private cueAt(arranged: number): ArrangedCue | null {
+        const index = this.firstAfter(arranged) - 1;
         return index >= 0 ? this.cues[index] : null;
     }
 
-    /** The index of the first cue starting after `bar`. */
-    private firstAfter(bar: number): number {
+    /** The index of the first cue starting after arrangement bar `arranged`. */
+    private firstAfter(arranged: number): number {
         let low = 0;
         let high = this.cues.length;
         while (low < high) {
             const mid = (low + high) >> 1;
-            if (this.cues[mid].at <= bar + SAME_BAR) {
+            if (this.cues[mid].at <= arranged + SAME_BAR) {
                 low = mid + 1;
             } else {
                 high = mid;

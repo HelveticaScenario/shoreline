@@ -50,6 +50,39 @@ export const DEFAULT_KEYMAP: readonly DefaultKeybinding[] = [
         command: 'shoreline.runSong',
         when: 'songEditorFocus',
     },
+    // Stepping through the song, as VS Code's debugger keys: F6 holds the
+    // song or resumes it, F10 steps, and Shift takes the next beat. Each
+    // Shift entry comes before its plain one, which the palette shows.
+    {
+        key: 'Shift+F6',
+        command: 'shoreline.holdSong',
+        when: 'songPlaying && !songHeld',
+        args: { trigger: 'NextBeat' },
+    },
+    {
+        key: 'Shift+F6',
+        command: 'shoreline.resumeSong',
+        when: 'songHeld',
+        args: { trigger: 'NextBeat' },
+    },
+    {
+        key: 'F6',
+        command: 'shoreline.holdSong',
+        when: 'songPlaying && !songHeld',
+    },
+    { key: 'F6', command: 'shoreline.resumeSong', when: 'songHeld' },
+    {
+        key: 'Shift+F10',
+        command: 'shoreline.stepSong',
+        when: 'songPlaying',
+        args: { trigger: 'NextBeat' },
+    },
+    { key: 'F10', command: 'shoreline.stepSong', when: 'songPlaying' },
+    {
+        key: 'Control+F10',
+        command: 'shoreline.runSongFromCursor',
+        when: 'songEditorFocus',
+    },
     // Matched by physical key (`event.code`), so it fires on layouts where
     // typing `\` itself needs extra modifiers.
     { key: 'Control+(Backslash)', command: 'shoreline.cancelQueuedUpdate' },

@@ -1,0 +1,3 @@
+kind: New
+body: 'Step through a song like a debugger: the song pane lights the line of the cue that plays with its bar, `bar 5 / 8`, and marks the next, while **Hold** (F6) loops what plays with your MIDI pads still launching, **Step** (F10) plays the next cue and holds on it, **Run from Cursor** (Ctrl+F10) starts at the cue or `queue` on the cursor''s line, and a cue''s margin button previews the patch it would play without a sound. In a session any peer can hold, step or run from the cursor, the host''s song doing it for everyone, and every peer sees the same lit line.'
+time: 2026-12-19T21:10:46.812378-05:00

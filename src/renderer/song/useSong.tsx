@@ -14,6 +14,7 @@ import {
     songTargetOf,
     useSongCommands,
 } from './songCommands';
+import { useSongDebugCommands } from './songDebugControls';
 import { SongPane } from './SongPane';
 import { setSongPaneOpen, useSongPaneOpen } from './songPaneStore';
 import { withSongOwnedControls } from './songControls';
@@ -102,8 +103,8 @@ function useSongSlotZones(ed: editor.IStandaloneCodeEditor | null): void {
 /**
  * The song of the active patch, as the app shows it: its pane beside the
  * patch editor, the Song button over that editor, the zones of its slots,
- * and the song's commands. A song script opened from the file tree opens
- * its patch with the pane.
+ * and the song's commands, Hold and Step among them. A song script opened
+ * from the file tree opens its patch with the pane.
  */
 export function useSong({
     activeBufferId,
@@ -132,6 +133,7 @@ export function useSong({
     const open = useSongPaneOpen(target.patchPath);
     const state = useSongState();
     useSongSlotZones(patchEditor);
+    useSongDebugCommands(state);
     useSongCommands({
         [OPEN_SONG_COMMAND]: () => {
             if (target.patchPath !== null) {

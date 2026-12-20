@@ -15,6 +15,11 @@ export interface SongAPI {
     start: Handler<'SONG_START'>;
     stop: Handler<'SONG_STOP'>;
     reattach: Handler<'SONG_REATTACH'>;
+    hold: Handler<'SONG_HOLD'>;
+    resume: Handler<'SONG_RESUME'>;
+    step: Handler<'SONG_STEP'>;
+    seek: Handler<'SONG_SEEK'>;
+    preview: Handler<'SONG_PREVIEW'>;
     state: Handler<'SONG_STATE'>;
     show: Handler<'SONG_SHOW'>;
     /** Calls back with the song's state each time it changes. */
@@ -26,10 +31,20 @@ export function songApi(
     onState: SongAPI['onState'],
 ): SongAPI {
     return {
+        hold: (patchPath, trigger) =>
+            invokeIPC('SONG_HOLD', patchPath, trigger),
         onState,
+        preview: (patchPath, ref, text) =>
+            invokeIPC('SONG_PREVIEW', patchPath, ref, text),
         reattach: (patchPath, slotName) =>
             invokeIPC('SONG_REATTACH', patchPath, slotName),
+        resume: (patchPath, trigger) =>
+            invokeIPC('SONG_RESUME', patchPath, trigger),
+        seek: (patchPath, text, line) =>
+            invokeIPC('SONG_SEEK', patchPath, text, line),
         start: (patchPath, text) => invokeIPC('SONG_START', patchPath, text),
+        step: (patchPath, trigger) =>
+            invokeIPC('SONG_STEP', patchPath, trigger),
         show: (patchPath, shown) => invokeIPC('SONG_SHOW', patchPath, shown),
         state: () => invokeIPC('SONG_STATE'),
         stop: (patchPath, trigger) =>

@@ -1,68 +1,27 @@
 import { DECIDE_AHEAD, DECIDE_GRACE, EMIT_AHEAD } from '../../song/protocol';
 import {
-    SAME_BAR,
     SongPlan,
     type ArrangedCue,
     type Launch,
     type Segment,
     type TimelineCue,
 } from './songPlan';
+import {
+    MIN_LEAD,
+    nextBeat,
+    nextWholeBar,
+    startOf,
+    SUBMIT_AHEAD,
+} from './songGrid';
+import {
+    itemOf,
+    type Decided,
+    type DueCue,
+    type TimelineItem,
+} from './songDue';
+import { SAME_BAR, SongTimeMap } from './songTimeMap';
 
 export type { TimelineCue } from './songPlan';
-
-/** A cue is submitted once the playhead is this many bars from its start. */
-export const SUBMIT_AHEAD = 1;
-
-/** A cue whose start is closer than this when submitted moves to the next bar. */
-export const MIN_LEAD = 0.1;
-
-/** A cue to submit now, to start at song bar `start`. */
-export interface DueCue {
-    cue: TimelineCue;
-    start: number;
-    /**
-     * A reload found the cue playing: it is submitted for the next bar only
-     * when it differs from what plays.
-     */
-    covering: boolean;
-}
-
-/** A cue or launch decided so far. */
-interface Decided {
-    item: TimelineCue;
-    /** Where it shows as starting: its own bar, unless it comes back after a launch. */
-    at: number;
-    /** From when it plays, as `current` reports it. */
-    start: number;
-    /** Its start in the plan. */
-    planned: number;
-}
-
-/** The first whole bar at least `lead` bars after `position`. */
-export function nextWholeBar(position: number, lead = MIN_LEAD): number {
-    return Math.floor(position + lead) + 1;
-}
-
-/** Where a cue meant for `target` starts when submitted at `position`. */
-export function startOf(
-    target: number,
-    position: number,
-    lead = MIN_LEAD,
-): number {
-    return target - position < lead - SAME_BAR
-        ? nextWholeBar(position, lead)
-        : target;
-}
-
-/** The next beat boundary at least `lead` bars after `position`. */
-export function nextBeat(
-    position: number,
-    beatsPerBar: number,
-    lead = MIN_LEAD,
-): number {
-    const beats = Math.floor((position + lead) * beatsPerBar) + 1;
-    return beats / beatsPerBar;
-}
 
 /**
  * The cues a song run emitted and the launches it made, and which to submit
@@ -77,17 +36,29 @@ export function nextBeat(
  * waits replaces it in the engine, so what waits is decided again after the
  * launch. A timeline made at a reload skips what started too close to the
  * playhead to submit and offers what plays at the first bar it can reach as
- * covering.
+ * covering. When the plan changes from a bar on (`replan`), what was
+ * decided for it is decided again, and an item that plays on where
+ * something else waits is submitted again over it.
  */
 export class SongTimeline {
-    private readonly plan = new SongPlan();
+    readonly plan: SongPlan;
     private decided: Decided[] = [];
     /** The plan start of the change decided last. */
     private planned = -Infinity;
     private lastStart: number | null = null;
+    /** The bar `replan` undecided an item that waits in the engine from. */
+    private replanned: number | null = null;
 
-    /** `reloading`: a reload made the timeline over a song that plays. */
-    constructor(private reloading = false) {}
+    /**
+     * `reloading`: a reload made the timeline over a song that plays;
+     * `time`: how song bars map to the arrangement's.
+     */
+    constructor(
+        private reloading = false,
+        time = new SongTimeMap(),
+    ) {
+        this.plan = new SongPlan(time);
+    }
 
     add(cue: ArrangedCue): void {
         this.plan.cues.push(cue);
@@ -109,12 +80,43 @@ export class SongTimeline {
      */
     launch(launch: Launch): void {
         this.plan.addLaunch(launch);
+        this.replan(launch.at);
+    }
+
+    /**
+     * The plan changed from song bar `bar` on: every item decided for it
+     * or later is decided again. When something waits in the engine for
+     * that bar or later and the plan plays an item decided before there,
+     * the next `due` submits that item again, `replacing` what waits.
+     */
+    replan(bar: number): void {
         const kept = this.decided.filter(
-            ({ planned }) => planned < launch.at - SAME_BAR,
+            ({ planned }) => planned < bar - SAME_BAR,
         );
-        const replaces =
-            this.lastStart !== null && launch.at <= this.lastStart + SAME_BAR;
-        if (kept.length < this.decided.length || replaces) {
+        const dropped = this.decided.filter(
+            (decided) => !kept.includes(decided),
+        );
+        // What the plan still plays as decided stays decided.
+        const segments =
+            dropped.length > 0
+                ? this.plan.after(
+                      Math.max(...kept.map(({ planned }) => planned)),
+                  )
+                : [];
+        let same = 0;
+        while (
+            same < dropped.length &&
+            segments[same]?.item === dropped[same].item &&
+            Math.abs(segments[same].start - dropped[same].planned) <= SAME_BAR
+        ) {
+            kept.push(dropped[same++]);
+        }
+        const waiting = this.lastStart;
+        const waits =
+            waiting !== null &&
+            bar <= waiting + SAME_BAR &&
+            !kept.some(({ start }) => Math.abs(start - waiting) <= SAME_BAR);
+        if (kept.length < this.decided.length || waits) {
             this.decided = kept;
             this.planned = -Infinity;
             this.lastStart = null;
@@ -122,6 +124,17 @@ export class SongTimeline {
                 this.planned = Math.max(this.planned, planned);
                 this.lastStart = Math.max(this.lastStart ?? start, start);
             }
+            if (waits) {
+                this.replanned = bar;
+            }
+        }
+    }
+
+    /** `cue`, decided last, was submitted as `source`. */
+    composed(cue: TimelineCue, source: string): void {
+        const decided = this.decided.findLast(({ item }) => item === cue);
+        if (decided) {
+            decided.source = source;
         }
     }
 
@@ -164,6 +177,10 @@ export class SongTimeline {
                 due.push(covering);
             }
         }
+        const replacing = this.replacing(position, lead);
+        if (replacing) {
+            due.push(replacing);
+        }
         while (true) {
             const next: Segment | undefined = this.plan.after(this.planned)[0];
             if (
@@ -195,9 +212,10 @@ export class SongTimeline {
             this.planned = next.start;
             this.lastStart = start;
             this.decided.push({
-                at: next.resumes ? next.item.at : start,
                 item: next.item,
+                launch: next.launch,
                 planned: next.start,
+                source: null,
                 start,
             });
             due.push({ covering: next.resumes, cue: next.item, start });
@@ -206,7 +224,7 @@ export class SongTimeline {
     }
 
     /** The cue or launch that plays at `position`, as decided so far. */
-    current(position: number): { cue: TimelineCue; start: number } | null {
+    current(position: number): TimelineItem | null {
         let playing: Decided | null = null;
         for (const decided of this.decided) {
             if (
@@ -216,7 +234,39 @@ export class SongTimeline {
                 playing = decided;
             }
         }
-        return playing && { cue: playing.item, start: playing.at };
+        return playing && itemOf(playing);
+    }
+
+    /**
+     * The next item to play after what plays at `position`: the one that
+     * waits in the engine, or else the next the plan names; null when the
+     * plan names none yet.
+     */
+    upcoming(position: number): TimelineItem | null {
+        const playing = this.current(position)?.cue;
+        let next: Decided | null = null;
+        for (const decided of this.decided) {
+            if (
+                decided.start > position &&
+                decided.item !== playing &&
+                (!next || decided.start < next.start)
+            ) {
+                next = decided;
+            }
+        }
+        if (next) {
+            return itemOf(next);
+        }
+        const segment = this.reloading
+            ? undefined
+            : this.plan.after(this.planned)[0];
+        return segment
+            ? {
+                  cue: segment.item,
+                  launch: segment.launch,
+                  start: segment.start,
+              }
+            : null;
     }
 
     /**
@@ -237,11 +287,52 @@ export class SongTimeline {
         }
         const last = this.plan.cues.at(-1);
         if (last && !this.plan.finished) {
+            // The conductor names the next cue, or decides a loop, once its
+            // playhead reaches these arrangement bars.
             const end = last.at + last.bars;
-            bars.push(end - EMIT_AHEAD, end - DECIDE_AHEAD + DECIDE_GRACE);
+            for (const at of [
+                end - EMIT_AHEAD,
+                end - DECIDE_AHEAD + DECIDE_GRACE,
+            ]) {
+                const song = this.plan.time.playheadReaches(at);
+                if (song !== null) {
+                    bars.push(song);
+                }
+            }
         }
         const ahead = bars.filter((bar) => bar > position);
         return ahead.length > 0 ? Math.min(...ahead) : null;
+    }
+
+    /**
+     * The item decided before the bar `replan` undecided what waits from,
+     * when the plan plays it there: submitted again for that bar, or the
+     * next the lead reaches. Waits while the plan does not know.
+     */
+    private replacing(position: number, lead: number): DueCue | null {
+        const bar = this.replanned;
+        const playing = bar === null ? null : this.plan.at(bar);
+        if (bar === null || playing === undefined) {
+            return null;
+        }
+        this.replanned = null;
+        const prior =
+            playing &&
+            this.decided.findLast(({ item }) => item === playing.item);
+        // An item still to start is what waits, and plays on past the bar.
+        if (!prior || prior.start > position) {
+            return null;
+        }
+        const start = startOf(bar, position, lead);
+        this.planned = Math.max(this.planned, bar);
+        this.lastStart = start;
+        this.decided.push({ ...prior, planned: bar, start });
+        return {
+            covering: false,
+            cue: prior.item,
+            replacing: { source: prior.source },
+            start,
+        };
     }
 
     /**
@@ -260,9 +351,10 @@ export class SongTimeline {
         for (const [i, segment] of past.entries()) {
             if ((segments[i + 1]?.start ?? Infinity) > position) {
                 this.decided.push({
-                    at: segment.item.at,
                     item: segment.item,
+                    launch: segment.launch,
                     planned: segment.start,
+                    source: null,
                     start: segment.start,
                 });
             }

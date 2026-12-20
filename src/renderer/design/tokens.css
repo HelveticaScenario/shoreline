@@ -103,6 +103,10 @@
     --overlay-scrim-md: rgba(0, 0, 0, 0.55);
     --overlay-scrim-strong: rgba(0, 0, 0, 0.6);
 
+    /* Song script lines: the one that sounds (a mauve wash), the one next */
+    --song-active-line: rgba(180, 142, 173, 0.14);
+    --song-next-marker: var(--palette-sky);
+
     /* Visualization accents */
     --viz-scope-trigger: #e5b567;
     --viz-scope-lane-r: #f0a45d;

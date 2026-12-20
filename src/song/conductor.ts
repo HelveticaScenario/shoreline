@@ -10,10 +10,14 @@ import { SongRun } from './songRun';
 export class Conductor {
     private readonly runs = new Map<number, SongRun>();
 
-    /** `timeoutMs` bounds how long a script runs between awaits. */
+    /**
+     * `timeoutMs` bounds how long a script runs between awaits, and
+     * `seekMaxCues` how many cues a seek plays on the way to its line.
+     */
     constructor(
         private readonly send: (msg: SongToMainMessage) => void,
         private readonly timeoutMs?: number,
+        private readonly seekMaxCues?: number,
     ) {}
 
     handle(msg: MainToSongMessage): void {
@@ -30,11 +34,17 @@ export class Conductor {
                     msg.sourceMap,
                     msg.presses,
                     this.timeoutMs,
+                    this.seekMaxCues,
                 );
                 this.runs.set(msg.runId, run);
-                run.start(msg.code);
+                run.start(msg.code, msg.seek ?? null, msg.landed ?? null);
+                const at = run.landed;
                 if (!run.failed) {
-                    this.send({ runId: msg.runId, type: 'started' });
+                    this.send({
+                        runId: msg.runId,
+                        type: 'started',
+                        ...(at === null ? {} : { at }),
+                    });
                 }
                 return;
             }
@@ -44,7 +54,9 @@ export class Conductor {
                     ?.advance(msg.position, msg.beatsPerBar);
                 return;
             case 'midi':
-                this.runs.get(msg.runId)?.deliver(msg.event, msg.position);
+                this.runs
+                    .get(msg.runId)
+                    ?.deliver(msg.event, msg.position, msg.song);
                 return;
             case 'abort':
                 this.runs.get(msg.runId)?.close();

@@ -7,9 +7,9 @@ import {
     type Active,
     type SongPlayerHost,
 } from './songActive';
-import type { Standing } from './songArrangement';
+import type { PlayheadReading } from './songLaunches';
 import type { ClockReading } from './songClock';
-import type { DueCue } from './songTimeline';
+import type { DueCue } from './songDue';
 
 /** What following the transport and submitting cues needs of the player. */
 export interface SongScheduler {
@@ -41,7 +41,7 @@ export function tickSong(
     const { run } = active;
     host.conductor.post({
         beatsPerBar: reading.beatsPerBar,
-        position,
+        position: run.playhead(position),
         runId: run.runId,
         type: 'clock',
     });
@@ -49,17 +49,22 @@ export function tickSong(
         void submitCue(scheduler, active, due);
     }
     scheduler.publish();
-    const wake = run.timeline.nextWake(position);
-    return wake === null || active.startBar === null
+    // The song's state shows where the arrangement stands still or moves.
+    const turn = run.time.segments(position).next?.song ?? null;
+    const wakes = [run.timeline.nextWake(position), turn].filter(
+        (bar): bar is number => bar !== null && bar > position,
+    );
+    return wakes.length === 0 || active.startBar === null
         ? null
-        : wake + active.startBar;
+        : Math.min(...wakes) + active.startBar;
 }
 
 /**
  * Submits cue `due` as a run of the song's patch on its bar. The parts of
  * the cue that can't play hold what played before them; a cue that changes
  * nothing then submits nothing, unless it is the first, whose run starts
- * the song.
+ * the song, or it replaces what waits. A cue `replacing` what waits plays
+ * as it was submitted before, when known.
  */
 export async function submitCue(
     scheduler: SongScheduler,
@@ -71,19 +76,24 @@ export async function submitCue(
     const { run } = active;
     const base = baseOf(host, active);
     const attached = active.ownership.attached();
-    const { failures, source } = composeCue(
-        base,
-        cue.ref,
-        (name) => run.nodeText(name),
-        attached,
-    );
-    if (failures.length > 0) {
+    const known = due.replacing?.source ?? null;
+    const { failures, source } =
+        known === null
+            ? composeCue(base, cue.ref, (name) => run.nodeText(name), attached)
+            : { failures: [], source: known };
+    if (known === null && failures.length > 0) {
         run.cueErrors.set(cue, failures.map(({ error }) => error).join('; '));
-    } else {
+    } else if (known === null) {
         run.cueErrors.delete(cue);
     }
+    run.timeline.composed(cue, source);
     const opening = active.startBar === null && active.latest === null;
-    if (source === base && !opening && (due.covering || failures.length > 0)) {
+    if (
+        source === base &&
+        !opening &&
+        !due.replacing &&
+        (due.covering || failures.length > 0)
+    ) {
         scheduler.publish();
         return;
     }
@@ -114,12 +124,12 @@ export async function submitCue(
     scheduler.publish();
 }
 
-/** Where the song `active` stands at `reading`, and the lead a cue needs there. */
-export function standing(
+/** Where the playhead of the song `active` stands at `reading`, and the lead a cue needs there. */
+export function readPlayhead(
     host: SongPlayerHost,
     active: Active,
     reading: ClockReading,
-): Standing {
+): PlayheadReading {
     return {
         beatsPerBar: reading.beatsPerBar,
         lead: leadOf(host, reading),

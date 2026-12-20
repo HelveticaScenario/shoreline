@@ -32,7 +32,7 @@ vi.mock('../HistoryPanel.css', () => ({}));
 
 import { registerAuditionHandlers } from '../../audition/auditionActions';
 import { HistoryPanel } from '../HistoryPanel';
-import { closeHistoryPreview } from '../historyPreviewStore';
+import { closePatchPreview } from '../patchPreviewStore';
 import type { HistoryTarget } from '../useHistory';
 
 const FILE = '/ws/song.sl';
@@ -118,7 +118,7 @@ beforeEach(() => {
     api.default.history.source
         .mockReset()
         .mockImplementation(async (_file: string, id: string) => `// ${id}\n`);
-    act(closeHistoryPreview);
+    act(closePatchPreview);
 });
 
 describe('views', () => {

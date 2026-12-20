@@ -11,6 +11,8 @@ import {
     SONG_SECTIONS,
     type NamedSongFunction,
 } from '../../shared/song/songApi';
+import { SONG_DEBUG_COMMANDS } from '../song/songCommands';
+import { CommandKeyChips } from './KeyChips';
 import { InlineDoc, ReferenceCard } from './ReferenceCard';
 
 /** The anchor of a song API name on the Song scripts page. */
@@ -54,6 +56,21 @@ export const SongDocs: React.FC<{
                     );
                 })}
             </React.Fragment>
+        ))}
+        <h3>Debugging</h3>
+        <p className="types-intro">
+            While a song plays, the song pane lights the line of the cue that
+            sounds with its bar, and marks the next. These commands, in the
+            command palette and on their keys, hold and step through it. In a
+            session the host's song does them for everyone.
+        </p>
+        {SONG_DEBUG_COMMANDS.map(({ description, id, label }) => (
+            <div key={id} id={songDocsId(id)} className="module-card">
+                <h4>
+                    {label} <CommandKeyChips command={id} />
+                </h4>
+                <p>{description}</p>
+            </div>
         ))}
         <h3>Types</h3>
         {ALL_SONG_TYPES.map((type) => (

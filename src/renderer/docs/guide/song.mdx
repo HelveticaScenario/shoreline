@@ -68,6 +68,60 @@ every track back to your buffer at the next bar, or at the next beat with
 Shift. Stopping the transport, playing another patch, or hosting or joining a
 session stops the song at once.
 
+## Debugging a song
+
+While the song plays, the pane lights the line of the cue that sounds, with
+how far into it the song is at the line's end, `bar 5 / 8`, and a thin bar
+along it filling with each bar. The next cue the song has decided on has a
+dashed mark in the margin and the bar it starts on, `next · bar 9`. The lines
+follow your edits.
+
+```ts
+export async function arrange() {
+    await cue('intro', { bars: 8 });
+    await loopUntil(
+        () => bar() >= 40,
+        async () => {
+            await cue('verse', { bars: 8 });
+            await cue('chorus', { bars: 8 });
+        },
+    );
+    await cue('outro', { bars: 8 });
+}
+```
+
+- **Hold** (<Key command="shoreline.holdSong" />) stands the arrangement
+  still from the next bar, or the next beat with Shift: the cue that plays
+  loops on, and `bar()` and every `loopUntil` wait with it. **Resume**, the
+  same key while held, carries on from where it stood, the cue finishing its
+  bars. Pressed again before its bar, either key takes itself back. Your
+  MIDI pads still launch while the song holds, and a press counts for a
+  `loopUntil` at the bar the arrangement stands on.
+- **Step** (<Key command="shoreline.stepSong" />, with Shift at the next
+  beat) plays the cue after the one that sounds from the next bar and holds
+  on it, like a debugger's step. Step again to move on cue by cue. After the
+  last cue it says there is nothing to step to. A `loopUntil` decides the
+  pass Step lands on as soon as you press it, so a note played after that
+  counts from its next pass, even if you take the Step back.
+- **Run from Cursor** (<Key command="shoreline.runSongFromCursor" /> with the
+  script focused) plays the script as it is now from the cue, or the
+  `queue` in `arrange()`, on the cursor's line, at the next bar, starting
+  the song if it is stopped. Step before it lands to hold on that cue. The
+  song plays `arrange()` through from the start without a sound, as a reload
+  catches up, until it reaches that line, so in the example above, with the cursor
+  on `outro`, it runs the loop until `bar()` reaches 40 and lands on the
+  outro. A `loopUntil` waiting for a MIDI note ends after one pass on the
+  way. A held song lands held, and a line the script can't reach leaves the
+  song playing as it was.
+- **Preview a cue**: the button in the margin of a `cue` or `queue` line, or
+  **Preview Cue at Cursor** in the command palette, shows the patch that cue
+  would play in the patch editor, read-only and marked against what plays
+  now. Nothing sounds. Esc returns to your buffer.
+
+The Docs panel's **Song scripts** page lists each of these with its keys. In
+a session the host's song holds and steps for everyone, every peer sees the
+same lit line, and Run from Cursor plays the script with your latest edits.
+
 ## MIDI controllers
 
 A song script can listen to your MIDI controllers: a pad launches a scene, a

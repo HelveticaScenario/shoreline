@@ -53,6 +53,7 @@ import { useKeymap } from './keybindings/useKeymap';
 import { useReservedCtrlEnter } from './keybindings/useReservedCtrlEnter';
 import { useMixerJump } from './mixer/useMixerJump';
 import { useSettings } from './settings/SettingsContext';
+import { SongCuePreview } from './song/SongCuePreview';
 import { useSong } from './song/useSong';
 
 function App() {
@@ -345,6 +346,7 @@ function App() {
                                     liveEditor={editorInstance}
                                     buffers={buffers}
                                 />
+                                <SongCuePreview liveEditor={editorInstance} />
                             </div>
                             {song.pane}
                         </div>
