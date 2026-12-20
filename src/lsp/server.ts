@@ -1,47 +1,20 @@
 import type { ModuleSchema } from '@modular/core';
 import {
     ErrorCodes,
-    LSPErrorCodes,
     ResponseError,
     type DidChangeTextDocumentParams,
     type DidCloseTextDocumentParams,
     type DidOpenTextDocumentParams,
-    type InitializeResult,
 } from 'vscode-languageserver-protocol';
 import type { TranspileResult } from '@shoreline/lang';
 import type { DocsIndex } from '../shared/dsl/docsIndex';
-import {
-    FORMAT_STATEMENT_REQUEST,
-    type TypeCheckerState,
-} from '../shared/languageTooling';
+import type { TypeCheckerState } from '../shared/languageTooling';
 import { createCheckerAccess } from './checker';
 import { ClientSession, type LspTransport } from './clientSession';
-import { CODE_ACTION_CAPABILITIES, handleCodeAction } from './codeActions';
 import { readExpectedTypes } from './expectedTypeReader';
-import {
-    COMPLETION_CAPABILITIES,
-    handleCompletion,
-    handleCompletionResolve,
-} from './completions';
-import { handleDiagnostic } from './diagnostics';
 import { DocRewriter } from './docRewriter';
 import { DocumentStore } from './documentStore';
-import { handleFormatStatement, handleFormatting } from './formatting';
-import { handleHover, handleSignatureHelp } from './hover';
-import { handleInlayHint } from './inlayHints';
-import {
-    NAVIGATION_CAPABILITIES,
-    handleDefinition,
-    handleDocumentHighlight,
-    handleImplementation,
-    handleReferences,
-    handleTypeDefinition,
-} from './navigation';
-import {
-    handleDocumentSymbol,
-    handleFoldingRange,
-    handleSelectionRange,
-} from './outline';
+import { runOnOneText } from './oneTextRequest';
 import type {
     CompileForRuntimeRequest,
     RunRecords,
@@ -52,14 +25,13 @@ import {
     resolvePrettierOptions,
     type ResolvedPrettierOptions,
 } from '../shared/dsl/prettierOptions';
-import {
-    RENAME_CAPABILITIES,
-    handlePrepareRename,
-    handleRename,
-} from './rename';
 import { compilePatchForRuntime } from './runtimeCompiler';
-import type { RequestContext, ServerServices } from './serverServices';
-import { untilAborted } from './responseError';
+import {
+    INITIALIZE_RESULT,
+    REQUEST_HANDLERS,
+    TEXT_METHODS,
+} from './serverMethods';
+import type { ServerServices } from './serverServices';
 import { SessionDirectory } from './sessionDir';
 import { SongDocuments } from './song/songDocuments';
 import { handleSongRequest } from './song/songHandlers';
@@ -73,60 +45,8 @@ export interface ShorelineLspServerOptions {
     onExit?: (afterShutdown: boolean) => void;
 }
 
-/** A handler of one LSP method, whose params the method fixes. */
-type RequestHandler = (ctx: RequestContext, params: any) => Promise<unknown>;
-
-const REQUEST_HANDLERS: Readonly<Record<string, RequestHandler>> = {
-    'completionItem/resolve': handleCompletionResolve,
-    [FORMAT_STATEMENT_REQUEST]: handleFormatStatement,
-    'textDocument/codeAction': handleCodeAction,
-    'textDocument/completion': handleCompletion,
-    'textDocument/definition': handleDefinition,
-    'textDocument/diagnostic': handleDiagnostic,
-    'textDocument/documentHighlight': handleDocumentHighlight,
-    'textDocument/documentSymbol': handleDocumentSymbol,
-    'textDocument/foldingRange': handleFoldingRange,
-    'textDocument/formatting': handleFormatting,
-    'textDocument/hover': handleHover,
-    'textDocument/implementation': handleImplementation,
-    'textDocument/inlayHint': handleInlayHint,
-    'textDocument/prepareRename': handlePrepareRename,
-    'textDocument/references': handleReferences,
-    'textDocument/rename': handleRename,
-    'textDocument/selectionRange': handleSelectionRange,
-    'textDocument/signatureHelp': handleSignatureHelp,
-    'textDocument/typeDefinition': handleTypeDefinition,
-};
-
-/** Methods that read only a patch's text, never the code tsc checks. */
-const TEXT_METHODS: ReadonlySet<string> = new Set([
-    FORMAT_STATEMENT_REQUEST,
-    'textDocument/documentSymbol',
-    'textDocument/foldingRange',
-    'textDocument/formatting',
-    'textDocument/selectionRange',
-]);
-
 /** Longer than reading them takes; an edit cancels it, so nothing waits long. */
 const EXPECTED_TYPES_TIMEOUT_MS = 10_000;
-
-const INITIALIZE_RESULT: InitializeResult = {
-    capabilities: {
-        ...CODE_ACTION_CAPABILITIES,
-        ...COMPLETION_CAPABILITIES,
-        ...NAVIGATION_CAPABILITIES,
-        ...RENAME_CAPABILITIES,
-        diagnosticProvider: {
-            interFileDependencies: false,
-            workspaceDiagnostics: false,
-        },
-        documentFormattingProvider: true,
-        inlayHintProvider: true,
-        positionEncoding: 'utf-16',
-        textDocumentSync: { change: 2, openClose: true },
-    },
-    serverInfo: { name: 'shoreline-lsp', version: '1.0.0' },
-};
 
 /**
  * Shoreline Language Server (`shoreline-lsp`): speaks standard LSP 3.17 to the
@@ -351,55 +271,13 @@ export class ShorelineLspServer {
         if (uri === undefined) {
             return run();
         }
-        return this.runOnOneText(uri, run, signal, !TEXT_METHODS.has(method));
-    }
-
-    /**
-     * What `run` answers about `uri`. The answer's positions are in the text
-     * `run` began with, so it rejects with ContentModified when that changed.
-     * Where it reads checked code, it answers about the text once its `:=`
-     * names have their expected types, so it runs again when they settle
-     * while it runs.
-     */
-    private async runOnOneText(
-        uri: string,
-        run: () => Promise<unknown>,
-        signal: AbortSignal,
-        isChecked: boolean,
-    ): Promise<unknown> {
-        const settled = () =>
-            isChecked
-                ? untilAborted(this.docs.settled(uri), signal)
-                : Promise.resolve();
-        const asked = this.docs.get(uri);
-        const isAsked = () => {
-            const now = this.docs.get(uri);
-            return (
-                now?.opening === asked?.opening &&
-                now?.version === asked?.version
-            );
-        };
-        const changed = () =>
-            new ResponseError(LSPErrorCodes.ContentModified, `${uri} changed`);
-        while (true) {
-            await settled();
-            const doc = this.docs.get(uri);
-            if (!isAsked()) {
-                throw changed();
-            }
-            const [answer] = await Promise.allSettled([run()]);
-            await settled();
-            if (!isAsked()) {
-                throw changed();
-            }
-            if (isChecked && this.docs.get(uri) !== doc) {
-                continue;
-            }
-            if (answer.status === 'rejected') {
-                throw answer.reason;
-            }
-            return answer.value;
-        }
+        return runOnOneText(
+            this.docs,
+            uri,
+            run,
+            signal,
+            !TEXT_METHODS.has(method),
+        );
     }
 
     async dispose(): Promise<void> {

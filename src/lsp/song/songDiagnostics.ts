@@ -55,7 +55,7 @@ function cueDiagnostics(
 ): Diagnostic[] {
     const known = new Set([
         ...context.scenes.map(({ name }) => name),
-        ...context.nodeIds,
+        ...context.nodes.map(({ id }) => id),
     ]);
     const labels = refs.map((ref) => {
         const cue = writtenCue(ref);

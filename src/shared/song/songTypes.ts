@@ -97,7 +97,18 @@ export const SONG_PEER_ID = 'shoreline:song';
  * with the session bar.
  */
 export const songControlSchema = z.discriminatedUnion('action', [
-    z.object({ action: z.literal('run'), path: z.string().min(1).max(1024) }),
+    z.object({
+        action: z.literal('run'),
+        path: z.string().min(1).max(1024),
+        /**
+         * The Yjs state vector, base64, of the song script as the asking
+         * peer holds it: the host plays it once its doc holds that much.
+         */
+        seen: z
+            .string()
+            .max(64 * 1024)
+            .optional(),
+    }),
     z.object({
         action: z.literal('stop'),
         path: z.string().min(1).max(1024),

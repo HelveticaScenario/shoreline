@@ -23,7 +23,11 @@ function songUris() {
 }
 
 const CONTEXT: Omit<SongContext, 'songUri'> = {
-    nodeIds: ['n1', 'n2', 'n3'],
+    nodes: [
+        { id: 'n1', labels: [], summary: 'Saved', ts: 1_000 },
+        { id: 'n2', labels: [], summary: ['bass', '+pad'], ts: 3_000 },
+        { id: 'n3', labels: ['groove'], summary: ['drums'], ts: 2_000 },
+    ],
     problems: [],
     scenes: [
         { name: 'drop-10', nodeId: 'n2', summary: ['bass', '+pad'], ts: 0 },
@@ -68,7 +72,14 @@ describe('song script completions', () => {
         const { items, labels, take } = await complete(
             inArrange("await cue('dr|', { bars: 8 });"),
         );
-        expect(labels).toEqual(['drop-9', 'drop-10', 'intro']);
+        expect(labels).toEqual([
+            'drop-9',
+            'drop-10',
+            'intro',
+            'n2',
+            'n3',
+            'n1',
+        ]);
         expect(items[0]).toMatchObject({
             detail: expect.stringContaining('Scene'),
             documentation: {
@@ -78,6 +89,34 @@ describe('song script completions', () => {
         expect(take('intro')).toBe(
             inArrange("await cue('intro', { bars: 8 });"),
         );
+    });
+
+    test('the history’s nodes follow the scenes, newest first, each by its label or changes and time', async () => {
+        const { items, take } = await complete(inArrange("await cue('|');"));
+        const ranked = [...items].sort((a, b) =>
+            a.sortText!.localeCompare(b.sortText!),
+        );
+        expect(ranked.map(({ label }) => label)).toEqual([
+            'drop-9',
+            'drop-10',
+            'intro',
+            'n2',
+            'n3',
+            'n1',
+        ]);
+        const node = (id: string) => items.find(({ label }) => label === id);
+        expect(node('n3')).toMatchObject({
+            detail: expect.stringMatching(/^groove · /),
+            documentation: { value: expect.stringContaining('groove') },
+        });
+        expect(node('n2')).toMatchObject({
+            detail: expect.stringMatching(/^bass · \+pad · /),
+        });
+        expect(node('n1')?.detail).toMatch(/^Saved · /);
+        expect(take('n3')).toBe(inArrange("await cue('n3');"));
+        expect(
+            (await complete(inArrange("await cue({ bass: '|' });"))).labels,
+        ).toContain('n2');
     });
 
     test('an unclosed string is completed too, and queue takes scenes', async () => {

@@ -1,3 +1,3 @@
 kind: New
-body: The song pane warns of a cue that won't play, such as a missing scene or a broken `const`, before the song gets there, and the track keeps playing what it had. In a session the song plays for everyone at the same bars, any peer can start or stop it, and the session panel shows its tracks held by **Song**.
+body: The song pane warns of a cue that won't play, such as a missing scene or a broken `const`, before the song gets there, and the track keeps playing what it had. In a session the song plays for everyone at the same bars, any peer can start, reload or stop it, always playing the script with that peer's latest edits, and the session panel shows its tracks held by **Song**.
 time: 2026-12-19T17:11:43.992063-05:00

@@ -114,6 +114,18 @@ vi.mock('../../keybindings/contextKeyBootstrap', () => ({
     bindEditorFocus: () => () => {},
 }));
 vi.mock('../SongPane.css', () => ({}));
+const session = vi.hoisted(() => ({
+    flush: vi.fn(async () => true),
+    inSession: false,
+}));
+vi.mock('../../session/sessionBridge', async (actual) => ({
+    ...(await actual<typeof import('../../session/sessionBridge')>()),
+    isInMultiplayerSession: () => session.inSession,
+}));
+vi.mock('../../session/sessionControlDrag', async (actual) => ({
+    ...(await actual<typeof import('../../session/sessionControlDrag')>()),
+    flushPendingAutoClaims: session.flush,
+}));
 
 import { contextKeys } from '../../keybindings/contextKey';
 import { executeCommand } from '../../keybindings/commands';
@@ -204,6 +216,26 @@ describe('SongPane', () => {
             [PATCH, 'y\n'],
             [PATCH, 'y\n'],
         ]);
+    });
+
+    test('in a session, Play waits for the edits on their way and is refused when they do not arrive', async () => {
+        session.inSession = true;
+        try {
+            const { root } = await showPane(() => Promise.resolve('x\n'));
+            fakes.api.song.start.mockResolvedValue(null);
+            await act(async () => void executeCommand(RUN_SONG_COMMAND));
+            expect(session.flush).toHaveBeenCalledTimes(1);
+            expect(fakes.api.song.start).toHaveBeenCalledTimes(1);
+
+            session.flush.mockResolvedValueOnce(false);
+            await act(async () => void executeCommand(RUN_SONG_COMMAND));
+            expect(fakes.api.song.start).toHaveBeenCalledTimes(1);
+            expect(root.querySelector('.song-message')!.textContent).toBe(
+                'Your latest edits have not reached the session yet; play again.',
+            );
+        } finally {
+            session.inSession = false;
+        }
     });
 
     test('a refused Play shows why, and its line moves the cursor there', async () => {

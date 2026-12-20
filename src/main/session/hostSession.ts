@@ -174,7 +174,6 @@ export class HostSession implements HostRpcTarget {
                 });
             },
             onPathRenamed: (oldNorm, newNorm) => {
-                this.song?.pathGone(oldNorm);
                 this.runner.cancelRunOn(oldNorm);
                 this.peerRegistry.remapPaths(oldNorm, newNorm);
                 this.playback.remapPath(oldNorm, newNorm);
@@ -182,6 +181,7 @@ export class HostSession implements HostRpcTarget {
                 this.controlQueue.remapPaths(oldNorm, newNorm);
                 const editorsChanged = this.editors.remapPath(oldNorm, newNorm);
                 this.slotClaims.remapClaimsAndLocks(oldNorm, newNorm);
+                this.song?.pathMoved(oldNorm, newNorm);
                 if (editorsChanged) {
                     this.editors.publish();
                 }

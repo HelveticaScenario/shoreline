@@ -11,6 +11,8 @@ import { useStoredSize } from '../hooks/useStoredSize';
 import { bindEditorFocus } from '../keybindings/contextKeyBootstrap';
 import { contextKeys } from '../keybindings/contextKey';
 import { getActiveEditor, setActiveEditor } from '../keybindings/dispatch';
+import { isInMultiplayerSession } from '../session/sessionBridge';
+import { flushPendingAutoClaims } from '../session/sessionControlDrag';
 import { useSettings } from '../settings/SettingsContext';
 import { getErrorMessage } from '../utils/errorUtils';
 import { fileName } from '../utils/fileName';
@@ -27,6 +29,8 @@ import { useSongState } from './useSongState';
 import './SongPane.css';
 
 const PANE_ID = 'song-pane';
+const UNSENT_EDITS =
+    'Your latest edits have not reached the session yet; play again.';
 const MIN_WIDTH = 240;
 const maxWidth = () => Math.max(MIN_WIDTH, window.innerWidth * 0.6);
 const clampWidth = (width: number) =>
@@ -125,6 +129,14 @@ export function SongPane({
 
     const play = async () => {
         if (!model) {
+            return;
+        }
+        // A session plays the song as its shared doc holds it, so this
+        // pane's edits must reach it first.
+        const sent =
+            !isInMultiplayerSession() || (await flushPendingAutoClaims());
+        if (!sent) {
+            setRefusal({ message: UNSENT_EDITS });
             return;
         }
         try {

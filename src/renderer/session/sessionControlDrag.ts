@@ -25,14 +25,22 @@ export function trackPendingAutoClaim(promise: Promise<unknown>): void {
     });
 }
 
-export async function flushPendingAutoClaims(timeoutMs = 500): Promise<void> {
+/**
+ * Waits for the local edits on their way to the session, up to `timeoutMs`;
+ * resolves whether they all arrived in time.
+ */
+export async function flushPendingAutoClaims(
+    timeoutMs = 500,
+): Promise<boolean> {
     if (pendingAutoClaims.size === 0) {
-        return;
+        return true;
     }
     const snapshot = [...pendingAutoClaims];
-    await Promise.race([
-        Promise.allSettled(snapshot),
-        new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+    return Promise.race([
+        Promise.allSettled(snapshot).then(() => true),
+        new Promise<boolean>((resolve) =>
+            setTimeout(() => resolve(false), timeoutMs),
+        ),
     ]);
 }
 

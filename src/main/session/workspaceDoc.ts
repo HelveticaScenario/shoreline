@@ -5,6 +5,7 @@ import * as syncProtocol from 'y-protocols/sync';
 import * as Y from 'yjs';
 import { normalizeLf } from '../../shared/sessionPaths';
 import { seedDocFromYjsState } from './docInitialState';
+import { stateVectorOf, whenDocHolds } from './docStateVector';
 import {
     isHostControlOrigin,
     mutationAuthor,
@@ -165,6 +166,27 @@ export class WorkspaceDocStore {
     encodeState(filePath: string): Uint8Array | null {
         const entry = this.docs.get(filePath);
         return entry ? Y.encodeStateAsUpdate(entry.doc) : null;
+    }
+
+    /** The state vector of `filePath`'s doc, base64, or null when none is tracked. */
+    stateVector(filePath: string): string | null {
+        const entry = this.docs.get(filePath);
+        return entry ? stateVectorOf(entry.doc) : null;
+    }
+
+    /**
+     * Resolves true once `filePath`'s doc holds every update `stateVector`
+     * names, false after `timeoutMs` or when no doc of it is tracked.
+     */
+    whenHolds(
+        filePath: string,
+        stateVector: string,
+        timeoutMs: number,
+    ): Promise<boolean> {
+        const entry = this.docs.get(filePath);
+        return entry
+            ? whenDocHolds(entry.doc, stateVector, timeoutMs)
+            : Promise.resolve(false);
     }
 
     /** Encode a `y-protocols/sync` SyncStep1 message for `filePath`. */

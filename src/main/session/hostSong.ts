@@ -31,7 +31,7 @@ import type { WorkspaceDocStore } from './workspaceDoc';
 
 export interface HostSongDeps {
     bridge: Pick<SessionHostBridge, 'history' | 'validatePlaybackCandidate'>;
-    docs: Pick<WorkspaceDocStore, 'getContent'>;
+    docs: Pick<WorkspaceDocStore, 'getContent' | 'whenHolds'>;
     files: Pick<HostFileStore, 'loadFile'>;
     playback: Pick<
         HostPlaybackController,
@@ -44,7 +44,12 @@ export interface HostSongDeps {
     >;
     /** Shares the song's state with every peer. */
     publish: (state: SongState) => void;
+    /** How long Play waits for a peer's edits to its script; `EDITS_WAIT_MS` by default. */
+    editsWaitMs?: number;
 }
+
+/** How long Play waits for the asking peer's edits to the song script to arrive. */
+export const EDITS_WAIT_MS = 5_000;
 
 /**
  * The song of a hosted session, when the app plays songs; `share` sends its
@@ -181,6 +186,15 @@ export class HostSong {
         return docs.getContent(path) ?? (await files.loadFile(path)).content;
     }
 
+    /**
+     * Whether the shared doc of `path` holds every edit state vector `seen`
+     * names, waiting up to `editsWaitMs` for those still on their way.
+     */
+    holds(path: string, seen: string): Promise<boolean> {
+        const { docs, editsWaitMs } = this.deps;
+        return docs.whenHolds(path, seen, editsWaitMs ?? EDITS_WAIT_MS);
+    }
+
     /** Plays `text` over patch `path`, or reloads it while it plays. */
     start(path: string, text: string): Promise<SongStartRefusal | null> {
         return this.player.start(path, text);
@@ -227,12 +241,20 @@ export class HostSong {
         this.player.stopNow();
     }
 
-    /** Ends the song when `path`, removed or renamed, holds its patch. */
+    /** Ends the song when `path`, removed, holds its patch. */
     pathGone(path: string): void {
         const playing = this.player.patchPath;
         if (playing !== null && matchesOrUnder(playing, path)) {
             this.player.stopNow();
         }
+    }
+
+    /**
+     * The file or folder `from` was renamed to `to`, its claims and playback
+     * already following it: a song of a patch in it follows too.
+     */
+    pathMoved(from: string, to: string): void {
+        this.player.moved(from, to);
     }
 
     /** Commits a live control edit into the song's return point. */

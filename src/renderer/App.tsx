@@ -2,14 +2,20 @@ import { useEffect, useEffectEvent, useLayoutEffect, useState } from 'react';
 import type { editor } from 'monaco-editor';
 import './App.css';
 import { codeStyleFromPrettier } from '@shoreline/lang';
-import { formatBufferLabel, getBufferId } from './app/buffers';
+import { AppSidebar } from './app/AppSidebar';
+import { getBufferId } from './app/buffers';
 import { useAppCommands } from './app/hooks/useAppCommands';
+import { useAppSession } from './app/hooks/useAppSession';
 import { useAuditionActions } from './audition/useAuditionActions';
 import { useControlActions, useControlViews } from './app/hooks/useControls';
 import { useEditorBuffers } from './app/hooks/useEditorBuffers';
 import { type EngineFrame, useEngineFrames } from './app/hooks/useEngineFrames';
 import { useFileActions } from './app/hooks/useFileActions';
 import { useLatestCode } from './app/hooks/useLatestCode';
+import {
+    usePanelControllers,
+    usePanelControllerSync,
+} from './app/hooks/usePanelControllers';
 import { usePatchErrors } from './app/hooks/usePatchErrors';
 import { usePatchRunner } from './app/hooks/usePatchRunner';
 import { usePerformanceWindow } from './app/hooks/usePerformanceWindow';
@@ -17,9 +23,6 @@ import { useRecording } from './app/hooks/useRecording';
 import { useTestApi } from './app/hooks/useTestApi';
 import { useWorkspace } from './app/hooks/useWorkspace';
 import { ScopeCanvases } from './app/scopeCanvases';
-import { applyRemoteControl } from './app/remoteControlApply';
-import { RemotePlaybackQueue } from './app/remotePlaybackQueue';
-import { updateTransport } from './app/transportStore';
 import { PerformancePreview } from './app/video/PerformancePreview';
 import { VideoBackdrop } from './app/video/VideoBackdrop';
 import { AppUpdates } from './components/AppUpdates';
@@ -30,74 +33,27 @@ import { AudioPanicDialog } from './components/AudioPanicDialog';
 import { BottomBar } from './components/BottomBar';
 import { BottomPanel } from './components/BottomPanel';
 import { CommandPalette } from './components/CommandPalette';
-import { ControlPanel } from './components/ControlPanel';
 import { EngineHealth } from './components/EngineHealth';
 import { ErrorDisplay } from './components/ErrorDisplay';
-import { FileExplorer } from './components/FileExplorer';
 import { LanguageStatusPill } from './components/LanguageStatusPill';
 import { ModuleProfile } from './components/ModuleProfile';
 import { MonacoPatchEditor as PatchEditor } from './components/MonacoPatchEditor';
-import { PerformancePanel } from './components/PerformancePanel';
 import { SaveConflicts } from './components/SaveConflicts';
 import { SessionAssetSyncBanner } from './components/SessionAssetSyncBanner';
-import { SessionControls } from './components/SessionControls';
-import { Sidebar } from './components/Sidebar';
 import { TransportDisplay } from './components/TransportDisplay';
 import { HistoryPreview } from './history/HistoryPreview';
-import { HistoryContent } from './history/HistoryContent';
 import { useKeyboardMidi } from './keyboardMidi/useKeyboardMidi';
 import { VuMeterPanel } from './components/VuMeterPanel';
 import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
 import electronAPI from './electronAPI';
-import { EqPanelController } from './eq/eqPanelController';
-import { KeyframesPanelController } from './keyframes/keyframesPanelController';
 import { useBottomPanel } from './hooks/useBottomPanel';
 import { useEditableConfig } from './hooks/useEditableConfig';
 import { useKeybindingsFile } from './keybindings/useKeybindingsFile';
 import { useKeymap } from './keybindings/useKeymap';
 import { useReservedCtrlEnter } from './keybindings/useReservedCtrlEnter';
-import { MixerController } from './mixer/MixerController';
-import { fetchModuleStates } from './app/moduleStates';
 import { useMixerJump } from './mixer/useMixerJump';
-import {
-    isInMultiplayerSession,
-    toSessionBufferPath,
-} from './session/sessionBridge';
-import { useSession } from './session/useSession';
 import { useSettings } from './settings/SettingsContext';
 import { useSong } from './song/useSong';
-import type { EditorBuffer } from './types/editor';
-
-const createEqController = () =>
-    new EqPanelController({
-        getModuleStates: fetchModuleStates,
-        getModuleParams: electronAPI.synthesizer.getModuleParams,
-        getSampleRate: () => electronAPI.synthesizer.getSampleRate(),
-        setModuleParam: electronAPI.synthesizer.setModuleParam,
-    });
-
-const createKeyframesController = () =>
-    new KeyframesPanelController({
-        getModuleStates: fetchModuleStates,
-        getModuleParams: electronAPI.synthesizer.getModuleParams,
-        setModuleParam: electronAPI.synthesizer.setModuleParam,
-    });
-
-const createMixer = () =>
-    new MixerController({
-        setMixerMuteSolo: electronAPI.synthesizer.setMixerMuteSolo,
-        setModuleParam: electronAPI.synthesizer.setModuleParam,
-    });
-
-const toggleLink = (enabled: boolean) => {
-    void electronAPI.synthesizer.enableLink(enabled);
-    // The transport is only polled while playing, so show the change now.
-    updateTransport((prev) => ({
-        ...prev,
-        linkEnabled: enabled,
-        linkPeers: enabled ? prev.linkPeers : 0,
-    }));
-};
 
 function App() {
     const { codeBackdropOpacity, performanceScale, prettierConfig } =
@@ -107,11 +63,8 @@ function App() {
 
     const [editorInstance, setEditorInstance] =
         useState<editor.IStandaloneCodeEditor | null>(null);
-    /** Inline EQ panels of the running patch. */
-    const [eqController] = useState(createEqController);
-    /** Inline keyframe editors of the running patch. */
-    const [keyframesController] = useState(createKeyframesController);
-    const [mixer] = useState(createMixer);
+    const controllers = usePanelControllers();
+    const { eqController, keyframesController, mixer } = controllers;
     const [scopeCanvases] = useState(() => new ScopeCanvases());
     const [isEngineHealthOpen, setIsEngineHealthOpen] = useState(false);
     const [isModuleProfileOpen, setIsModuleProfileOpen] = useState(false);
@@ -173,113 +126,28 @@ function App() {
     });
     useAuditionActions({ activeBufferId, buffers, runner: patch });
     const { isClockRunning, patchUi } = patch;
-    const [remotePlayback] = useState(() => new RemotePlaybackQueue());
-    type PlaybackCommand = Parameters<typeof patch.applySessionPlayback>[0];
-    const applyRemotePlayback = useEffectEvent((command: PlaybackCommand) => {
-        if (isInMultiplayerSession()) {
-            patch.applySessionPlayback(command);
-        }
-    });
-    const session = useSession({
+    const appSession = useAppSession({
         activeBufferId,
         buffers,
-        running: patch.running,
-        onError: errors.show,
-        onGuestSessionEnter: () => {
-            remotePlayback.reset();
-            files.enterGuestSession();
-        },
-        onGuestSessionLeave: () => {
-            remotePlayback.reset();
-            files.leaveGuestSession();
-            void patch.stopLocal();
-        },
-        onRemoteBufferClosed: (bufferId) => {
-            files.closeRemoteBuffer(bufferId);
-        },
-        onRemoteFileOpened: (absPath, content, savedContent, activate) => {
-            files.openRemoteFile(absPath, content, savedContent, activate);
-        },
-        onRemoteUntitledOpened: (id, content, activate) => {
-            files.openRemoteUntitled(id, content, activate);
-        },
-        onRemoteControlApply: (event) =>
-            applyRemoteControl(event, {
-                codeStyle,
-                eq: eqController,
-                keyframes: keyframesController,
-                mixer,
-                patchUi,
-                setButtonValue: patch.setButtonValue,
-                setModuleParam: electronAPI.synthesizer.setModuleParam,
-                setSliderValue: patch.setSliderValue,
-                shownBufferId: patch.shownBufferId,
-            }),
-        onRemoteFileSaved: (absPath, content) => {
-            files.markRemoteFileSaved(absPath, content);
-        },
-        onRemotePathDeleted: (absPath) => {
-            files.applyRemotePathDeleted(absPath);
-        },
-        onRemotePathRenamed: (oldAbsPath, newAbsPath) => {
-            patch.renameRunningBuffer(oldAbsPath, newAbsPath);
-            files.applyRemotePathRenamed(oldAbsPath, newAbsPath);
-        },
-        onRemotePlayback: (command) => {
-            remotePlayback.push(
-                () => openForPlayback(command),
-                () => applyRemotePlayback(command),
-            );
-        },
+        codeStyle,
+        controllers,
+        errors,
+        fileActions,
+        files,
+        patch,
         workspaceRoot: workspace.root,
     });
-    const openForPlayback = useEffectEvent((command: PlaybackCommand) =>
-        command.kind === 'run' &&
-        (!activeBufferId || toSessionBufferPath(activeBufferId) === null)
-            ? session.openSessionPath(command.bufferPath, true)
-            : null,
-    );
-    const joinSession = async (options: Parameters<typeof session.join>[0]) => {
-        if (!(await fileActions.settleDirtyFiles())) {
-            return null;
-        }
-        return session.join(options);
-    };
-    const inSession = session.snapshot.status !== 'disconnected';
+    const { inSession, session } = appSession;
     // `FS_SELECT_WORKSPACE` leaves any active session only after the user
     // actually chooses a new folder, so cancelling Cmd+O keeps the session alive.
     const switchWorkspace = async () => {
         await fileActions.switchWorkspace();
     };
-    useEffect(() => {
-        if (!inSession) {
-            return;
-        }
-        void electronAPI.synthesizer.enableLink(false);
-        updateTransport((prev) =>
-            prev.linkEnabled || prev.linkPeers > 0 || prev.linkPendingStart
-                ? {
-                      ...prev,
-                      linkEnabled: false,
-                      linkPeers: 0,
-                      linkPendingStart: false,
-                  }
-                : prev,
-        );
-    }, [inSession]);
 
     useLayoutEffect(() => {
         scopeCanvases.setViews(patchUi.scopeViews);
     }, [scopeCanvases, patchUi.scopeViews]);
     const recording = useRecording();
-    const historyContent = (
-        <HistoryContent
-            activeBufferId={activeBufferId}
-            buffers={buffers}
-            session={session.snapshot}
-            workspaceRoot={workspace.root}
-        />
-    );
 
     const controls = useControlViews(activeSourceId, patchCode, patchUi);
     const controlViews = song.ownControls(controls.views);
@@ -301,25 +169,12 @@ function App() {
         views: controlViews,
     });
 
-    useEffect(() => {
-        eqController.attachEditor(editorInstance);
-        keyframesController.attachEditor(editorInstance);
-        mixer.edits.attachEditor(editorInstance);
-    }, [eqController, keyframesController, mixer, editorInstance]);
-    useEffect(() => {
-        eqController.setCodeStyle(codeStyle);
-        keyframesController.setCodeStyle(codeStyle);
-        mixer.edits.setCodeStyle(codeStyle);
-    }, [eqController, keyframesController, mixer, codeStyle]);
-    useEffect(() => {
-        keyframesController.setPlaying(isClockRunning);
-        if (!isClockRunning) {
-            eqController.onStopped();
-            mixer.meters.silence();
-        }
-    }, [eqController, keyframesController, mixer, isClockRunning]);
-    useEffect(() => () => eqController.dispose(), [eqController]);
-    useEffect(() => () => keyframesController.dispose(), [keyframesController]);
+    usePanelControllerSync(
+        controllers,
+        editorInstance,
+        codeStyle,
+        isClockRunning,
+    );
 
     const jumpToTrack = useMixerJump({
         buffers,
@@ -394,19 +249,12 @@ function App() {
         submit: () => patch.submit(),
     });
 
-    const fileName = (buffer: EditorBuffer) =>
-        formatBufferLabel(buffer).split(/[/\\]/).at(-1)!;
-
     return (
         <div className="app">
             <header className="app-header">
                 <TransportDisplay
                     linkDisabled={inSession}
-                    onToggleLink={(enabled) => {
-                        if (!inSession) {
-                            toggleLink(enabled);
-                        }
-                    }}
+                    onToggleLink={appSession.toggleLink}
                 />
                 <AudioControls
                     isRunning={isClockRunning}
@@ -508,80 +356,28 @@ function App() {
                         }
                     />
                 </div>
-                <Sidebar
-                    docs={bottomPanel.docs}
+                <AppSidebar
+                    activeBufferId={activeBufferId}
                     config={appConfig}
-                    onConfigChange={changeAppConfig}
                     configLoaded={appConfigLoaded}
-                    sessionPeerCount={
-                        session.snapshot.status === 'connected'
-                            ? session.snapshot.peers.length
-                            : 0
+                    controlActions={controlActions}
+                    controls={controls}
+                    controlViews={controlViews}
+                    docs={bottomPanel.docs}
+                    files={files}
+                    onConfigChange={changeAppConfig}
+                    onOpenFile={song.openFile}
+                    onRenameCommit={fileActions.commitRename}
+                    onSyncUpdate={() =>
+                        void patch.submit(
+                            undefined,
+                            patch.runningBufferId ?? activeBufferId,
+                        )
                     }
-                    sessionPendingCount={
-                        session.snapshot.status === 'connected'
-                            ? (session.snapshot.pendingJoinRequests?.length ??
-                              0)
-                            : 0
-                    }
-                    sessionContent={
-                        <SessionControls
-                            snapshot={session.snapshot}
-                            diverged={session.diverged}
-                            hasWorkspace={workspace.root !== null}
-                            activeBufferId={activeBufferId}
-                            activeCode={patchCode}
-                            onHost={session.host}
-                            onJoin={joinSession}
-                            onLeave={session.leave}
-                            onUpdateName={session.updateName}
-                            onApproveJoin={session.approveJoin}
-                            onDenyJoin={session.denyJoin}
-                            onSyncUpdate={() =>
-                                void patch.submit(
-                                    undefined,
-                                    patch.runningBufferId ?? activeBufferId,
-                                )
-                            }
-                        />
-                    }
-                    explorerContent={
-                        <FileExplorer
-                            workspaceRoot={workspace.root}
-                            fileTree={workspace.fileTree}
-                            buffers={buffers}
-                            activeBufferId={activeBufferId}
-                            runningBufferId={patch.runningBufferId}
-                            renamingPath={files.renamingPath}
-                            formatLabel={fileName}
-                            onSelectBuffer={files.setActiveBufferId}
-                            onOpenFile={song.openFile}
-                            onCreateFile={files.createUntitledFile}
-                            onCloseBuffer={files.closeBuffer}
-                            onRefreshTree={workspace.refreshFileTree}
-                            onRenameCommit={fileActions.commitRename}
-                            onRenameCancel={() => files.setRenamingPath(null)}
-                            onKeepBuffer={files.keepBuffer}
-                        />
-                    }
-                    historyContent={historyContent}
-                    performContent={<PerformancePanel />}
-                    controlContent={
-                        <ControlPanel
-                            sliders={controlViews.sliders}
-                            buttons={controlViews.buttons}
-                            groups={controls.groups}
-                            sessionBufferPath={toSessionBufferPath(
-                                activeBufferId,
-                            )}
-                            onGroupToggle={controlActions.toggleGroup}
-                            onHistory={controlActions.runHistory}
-                            onSliderChange={controlActions.changeSlider}
-                            onSliderLockChange={controlActions.setSliderLock}
-                            onButtonChange={controlActions.changeButton}
-                            onJump={controlActions.jumpTo}
-                        />
-                    }
+                    patchCode={patchCode}
+                    runningBufferId={patch.runningBufferId}
+                    session={appSession}
+                    workspace={workspace}
                 />
             </main>
             <BottomBar

@@ -35,12 +35,22 @@ export interface SongScene {
     summary: string[] | string;
 }
 
+/** A node of a patch's history, which a song script's cues can name by id. */
+export interface SongNode {
+    id: string;
+    ts: number;
+    /** The labels the node carries. */
+    labels: string[];
+    /** What the node changed: its facets, or a word for saves and roots. */
+    summary: string[] | string;
+}
+
 /** What the cues of the song script at `songUri` can name, and what keeps them from playing. */
 export interface SongContext {
     songUri: string;
     scenes: SongScene[];
     /** Every node of the patch's history, which a cue can name by id. */
-    nodeIds: string[];
+    nodes: SongNode[];
     /** The named slots of the patch as it plays, else as saved. */
     slots: string[];
     /** The background check's problems while the song plays this patch. */

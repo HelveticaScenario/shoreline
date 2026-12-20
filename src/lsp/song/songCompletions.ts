@@ -18,7 +18,7 @@ import {
 } from '@shoreline/lang';
 import { formatTime } from '../../shared/historyFormat';
 import { rangeFromOffsets } from '../lspHelpers';
-import type { SongContext, SongScene } from '../protocol';
+import type { SongContext, SongNode, SongScene } from '../protocol';
 import { stringItem } from '../stringCompletions';
 import type { SongDocument } from './songDocuments';
 
@@ -73,18 +73,30 @@ function deviceItems(
     );
 }
 
+const changesOf = (summary: SongNode['summary']) =>
+    typeof summary === 'string' ? summary : summary.join(' · ');
+
 /** What a scene's completion shows: its time, then what its node changed. */
 function sceneDocs({ nodeId, summary, ts }: SongScene): string {
-    const changes = typeof summary === 'string' ? summary : summary.join(' · ');
-    return `${formatTime(ts)} · ${changes}\n\nNode \`${nodeId}\``;
+    return `${formatTime(ts)} · ${changesOf(summary)}\n\nNode \`${nodeId}\``;
 }
 
-function sceneItems(
+/** What a node's completion shows: its labels, then its time and what it changed. */
+function nodeDocs({ labels, summary, ts }: SongNode): string {
+    const changes = `${formatTime(ts)} · ${changesOf(summary)}`;
+    return labels.length > 0 ? `${labels.join(', ')}\n\n${changes}` : changes;
+}
+
+/**
+ * What a cue can name: the scenes by name, then the history's nodes by id,
+ * newest first, each shown by its first label or what it changed.
+ */
+function refItems(
     doc: SongDocument,
     string: StringAtCursor,
-    scenes: readonly SongScene[],
+    { nodes, scenes }: SongContext,
 ): CompletionItem[] {
-    return [...scenes]
+    const sceneItems = [...scenes]
         .sort((a, b) => byName.compare(a.name, b.name))
         .map((scene, index) =>
             stringItem(doc, string, scene.name, {
@@ -94,9 +106,23 @@ function sceneItems(
                     value: sceneDocs(scene),
                 },
                 kind: CompletionItemKind.Value,
-                sortText: String(index).padStart(5, '0'),
+                sortText: `0${String(index).padStart(5, '0')}`,
             }),
         );
+    const nodeItems = [...nodes]
+        .sort((a, b) => b.ts - a.ts)
+        .map((node, index) =>
+            stringItem(doc, string, node.id, {
+                detail: `${node.labels[0] ?? changesOf(node.summary)} · ${formatTime(node.ts)}`,
+                documentation: {
+                    kind: MarkupKind.Markdown,
+                    value: nodeDocs(node),
+                },
+                kind: CompletionItemKind.Reference,
+                sortText: `1${String(index).padStart(5, '0')}`,
+            }),
+        );
+    return [...sceneItems, ...nodeItems];
 }
 
 const slotDetail = 'Slot of the patch';
@@ -135,7 +161,7 @@ function stringCompletions(
         return null;
     }
     if (isCueRef(value, parent)) {
-        return sceneItems(doc, string, context.scenes);
+        return refItems(doc, string, context);
     }
     if (calls(parent, SCOPE_CALLS)) {
         return slotStringItems(doc, string, context.slots);
@@ -150,7 +176,7 @@ function stringCompletions(
         return null;
     }
     if (property.value === value) {
-        return sceneItems(doc, string, context.scenes);
+        return refItems(doc, string, context);
     }
     return property.key === value
         ? slotStringItems(doc, string, context.slots)
@@ -214,8 +240,8 @@ function keyCompletions(
 }
 
 /**
- * Scene names inside a `cue(...)` or `queue(...)` string, as the whole ref
- * or a slot's in a per-slot map, slot names for that map's keys and for
+ * Scene names, then node ids, inside a `cue(...)` or `queue(...)` string,
+ * as the whole ref or a slot's in a per-slot map, slot names for that map's keys and for
  * `scope(...)`, and the MIDI `inputs` in a `midi.note`'s or `midi.cc`'s
  * `device`. Null where these don't go, or, for scenes and slots, before
  * Main told what the patch has, leaving the place to tsc.

@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import { isSessionUntitledPath, normalizeLf } from '../../shared/sessionPaths';
+import { songPathFor } from '../../shared/song/songPaths';
 import {
     deleteWorkspacePath,
     normalizeRelativePath,
@@ -289,14 +290,46 @@ export class HostFileStore {
         );
         this.fsMutationGen++;
         await renameWorkspacePath(absOld, absNew);
+        this.renamed(oldNorm, newNorm);
+        await this.moveSongWith(oldNorm, newNorm);
+        await this.refreshWorkspace();
+        return { newPath: newNorm, oldPath: oldNorm };
+    }
+
+    /**
+     * Moves the song script of the patch just moved from `oldNorm` to
+     * `newNorm` along with it, unless the patch has none or a file already
+     * holds the script's new place.
+     */
+    private async moveSongWith(oldNorm: string, newNorm: string) {
+        const oldSong = songPathFor(oldNorm);
+        const newSong = songPathFor(newNorm);
+        if (oldSong === null || newSong === null || oldSong === newSong) {
+            return;
+        }
+        const { workspaceRoot } = this.hooks;
+        const absOld = resolveInsideWorkspace(workspaceRoot, oldSong);
+        const absNew = resolveInsideWorkspace(workspaceRoot, newSong);
+        if (!fs.existsSync(absOld) || fs.existsSync(absNew)) {
+            return;
+        }
+        try {
+            await renameWorkspacePath(absOld, absNew);
+        } catch (error) {
+            console.error('The song script stayed behind its patch:', error);
+            return;
+        }
+        this.renamed(oldSong, newSong);
+    }
+
+    /** Moves the docs and per-path state of `oldNorm`, just renamed, to `newNorm`. */
+    private renamed(oldNorm: string, newNorm: string): void {
         this.hooks.docs.rename(oldNorm, newNorm);
         this.hooks.bridge.onPathRenamed?.({
             newPath: newNorm,
             oldPath: oldNorm,
         });
         this.hooks.onPathRenamed(oldNorm, newNorm);
-        await this.refreshWorkspace();
-        return { newPath: newNorm, oldPath: oldNorm };
     }
 
     async deletePath(relativePath: string): Promise<void> {

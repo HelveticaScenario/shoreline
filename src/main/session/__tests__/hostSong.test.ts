@@ -296,3 +296,26 @@ describe('the song as peers follow it', () => {
         expect(s.song.state().status).toBe('stopped');
     });
 });
+
+describe('the song as its patch is renamed', () => {
+    it('follows the patch, keeping its claims and playing its next cue there', async () => {
+        const s = await playing();
+        const to = 'beats/song.sl';
+        const { docs, playback, slotClaims } = s.sim.host;
+        docs.rename(FILE, to);
+        playback.remapPath(FILE, to);
+        slotClaims.remapClaimsAndLocks(FILE, to);
+        s.song.pathMoved(FILE, to);
+        expect(s.song.state()).toMatchObject({
+            patchPath: to,
+            status: 'playing',
+        });
+        expect(slotClaims.getClaimsSnapshot()[to]).toMatchObject({
+            'track:bass': { peerId: SONG_PEER_ID },
+        });
+        await s.at(6.2);
+        const next = songRuns(s).at(-1)!;
+        expect(next).toMatchObject({ atBar: 7, song: { cue: 1 } });
+        expect(next.bufferPath).toBe(to);
+    });
+});

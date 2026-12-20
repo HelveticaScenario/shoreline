@@ -14,8 +14,9 @@ const UNAVAILABLE: SongControlResult = {
 
 /**
  * Does what a peer asks of the host's song. Play runs the song script as
- * the session's shared doc of it holds it, so every peer's edits play; a
- * MIDI event plays as the host's own controller would.
+ * the session's shared doc holds it once that holds the asking peer's
+ * edits, and is refused when they do not arrive in time. A MIDI event plays
+ * as the host's own controller would.
  */
 export async function handleSongControl(
     song: HostSong | null,
@@ -35,6 +36,16 @@ export async function handleSongControl(
             if (songPath === null) {
                 return {
                     refusal: { message: 'Only a saved patch has a song.' },
+                };
+            }
+            if (
+                control.seen !== undefined &&
+                !(await song.holds(songPath, control.seen))
+            ) {
+                return {
+                    refusal: {
+                        message: `Your latest edits to ${songPath} have not reached the host; play again.`,
+                    },
                 };
             }
             const text = await song.readText(songPath).catch(() => null);

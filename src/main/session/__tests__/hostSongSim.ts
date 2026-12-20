@@ -47,6 +47,8 @@ export function hostSongSim(options: {
     schemas: readonly ModuleSchema[];
     /** Workspace files the shared docs do not hold, by path. */
     files?: Readonly<Record<string, string>>;
+    /** How long Play waits for a peer's edits to the song script. */
+    editsWaitMs?: number;
 }) {
     const files = options.files ?? {};
     vi.useFakeTimers({ toFake: ['Date'] });
@@ -80,6 +82,7 @@ export function hostSongSim(options: {
         {
             bridge: { history: historyOf(options.scenes) },
             docs: sim.host.docs,
+            editsWaitMs: options.editsWaitMs,
             files: {
                 loadFile: async (path) => {
                     const content = files[path];

@@ -20,7 +20,12 @@ const context = (
     songUri: string,
     over: Partial<SongContext> = {},
 ): SongContext => ({
-    nodeIds: ['n1', 'n7'],
+    nodes: ['n1', 'n7'].map((id) => ({
+        id,
+        labels: [],
+        summary: [],
+        ts: 0,
+    })),
     problems: [],
     scenes: [
         { name: 'intro', nodeId: 'n1', summary: [], ts: 0 },

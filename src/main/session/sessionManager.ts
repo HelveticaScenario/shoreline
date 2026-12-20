@@ -21,6 +21,7 @@ import {
     type SongControlResult,
 } from '../../shared/song/songTypes';
 import { GuestSession } from './guestSession';
+import { guestSongControl } from './guestSongControl';
 import { HostSession } from './hostSession';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import type { SessionHostBridge } from './sessionTypesInternal';
@@ -477,7 +478,10 @@ export class SessionManager {
             return active instanceof HostSession
                 ? active.songControl(control)
                 : songControlResultSchema.parse(
-                      await active.transport.sendRpc('songControl', control),
+                      await active.transport.sendRpc(
+                          'songControl',
+                          guestSongControl(active.docs, control),
+                      ),
                   );
         });
     }

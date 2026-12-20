@@ -73,7 +73,7 @@ describe('state', () => {
 
     test('a restart replays what song scripts shown can name, and no other', () => {
         const song = (n: number) => ({
-            nodeIds: [],
+            nodes: [],
             problems: [],
             scenes: [],
             slots: ['bass'],

@@ -20,7 +20,7 @@ export interface SongContextDeps {
 /** What the history and the slots give a song script's cues; problems come from the state. */
 type Named = Omit<SongContext, 'problems'>;
 
-/** The scenes and node ids of `view`, by the script at `songUri`. */
+/** The scenes and nodes of `view`, by the script at `songUri`. */
 function namedIn(
     songUri: string,
     view: HistoryView | null,
@@ -28,7 +28,12 @@ function namedIn(
 ): Named {
     const rows = view?.rows ?? [];
     return {
-        nodeIds: rows.map(({ id }) => id),
+        nodes: rows.map((row) => ({
+            id: row.id,
+            labels: row.labels,
+            summary: changeSummary(row),
+            ts: row.ts,
+        })),
         scenes: rows.flatMap((row) =>
             row.scenes.map((name) => ({
                 name,

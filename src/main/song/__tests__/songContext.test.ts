@@ -61,7 +61,7 @@ describe('SongContexts', () => {
             views: async () =>
                 view(
                     row('a', { scenes: ['intro', 'verse'] }),
-                    row('b'),
+                    row('b', { labels: ['groove'] }),
                     row('s', { kind: 'save' }),
                     row('c', { scenes: ['drop'], ts: 2_000 }),
                 ),
@@ -70,7 +70,17 @@ describe('SongContexts', () => {
         await settle();
         expect(pushed).toEqual([
             {
-                nodeIds: ['a', 'b', 's', 'c'],
+                nodes: [
+                    { id: 'a', labels: [], summary: ['bass'], ts: 1_000 },
+                    {
+                        id: 'b',
+                        labels: ['groove'],
+                        summary: ['bass'],
+                        ts: 1_000,
+                    },
+                    { id: 's', labels: [], summary: 'Saved', ts: 1_000 },
+                    { id: 'c', labels: [], summary: ['bass'], ts: 2_000 },
+                ],
                 problems: [],
                 scenes: [
                     {
@@ -97,7 +107,7 @@ describe('SongContexts', () => {
         const { contexts, pushed } = contextsOf({ views: async () => null });
         contexts.show(PATCH, true);
         await settle();
-        expect(pushed[0]).toMatchObject({ nodeIds: [], scenes: [] });
+        expect(pushed[0]).toMatchObject({ nodes: [], scenes: [] });
     });
 
     test('a change rebuilds only a shown script, and hiding it forgets it', async () => {
@@ -182,10 +192,12 @@ describe('SongContexts', () => {
                         answer.resolve(view(row(`n${n}`)));
                         await settle();
                     }
-                    expect(pushed.at(-1)?.nodeIds).toEqual([`n${changes - 1}`]);
+                    expect(pushed.at(-1)?.nodes.map(({ id }) => id)).toEqual([
+                        `n${changes - 1}`,
+                    ]);
                     expect(
                         pushed.every(
-                            ({ nodeIds }) => nodeIds[0] === `n${changes - 1}`,
+                            ({ nodes }) => nodes[0]?.id === `n${changes - 1}`,
                         ),
                     ).toBe(true);
                 },
