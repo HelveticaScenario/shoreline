@@ -69,10 +69,10 @@ describe('parseVersion / compareVersions', () => {
     it('orders canaries by stamp, before their own release', () => {
         const ordered = [
             '0.4.9',
-            '0.5.0-canary261220153000',
-            '0.5.0-canary261221090000',
+            '0.5.0-canary1797780600',
+            '0.5.0-canary1797843600',
             '0.5.0',
-            '0.5.1-canary261222090000',
+            '0.5.1-canary1797930000',
         ];
         expect([...ordered].reverse().sort(compareVersions)).toEqual(ordered);
         expect(compareVersions('0.5.0', '0.5.0')).toBe(0);

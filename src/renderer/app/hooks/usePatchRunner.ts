@@ -12,8 +12,8 @@ import {
     isInMultiplayerSession,
     toSessionBufferPath,
 } from '../../session/sessionBridge';
+import { modelShowsBuffer } from '../../components/monaco/monacoHelpers';
 import { flushActiveSliderDrag } from '../../session/sessionControlDrag';
-import { unformatPath } from '../../components/monaco/monacoHelpers';
 import { setInterpolationResolutions } from '../../components/monaco/moduleStateTracking';
 import electronAPI from '../../electronAPI';
 import { getActiveEditor } from '../../keybindings/dispatch';
@@ -56,29 +56,12 @@ const NO_CHANGES: PatchUpdateDiff = {
     updatedSlots: [],
 };
 
-function modelMatchesBuffer(
-    model: editor.ITextModel | null | undefined,
-    bufferId: string,
-): boolean {
-    if (!model) {
-        return false;
-    }
-    const raw = model.uri.fsPath ?? model.uri.path;
-    const unformatted = unformatPath(raw).replace(/\\/g, '/');
-    const target = bufferId.replace(/\\/g, '/');
-    return (
-        unformatted === target ||
-        unformatted === `/${target}` ||
-        `/${unformatted}` === target
-    );
-}
-
 /** The active editor, when it shows buffer `bufferId`. */
 export function editorShowing(
     bufferId: string,
 ): editor.IStandaloneCodeEditor | null {
     const active = getActiveEditor();
-    return modelMatchesBuffer(active?.getModel(), bufferId) ? active : null;
+    return modelShowsBuffer(active?.getModel(), bufferId) ? active : null;
 }
 
 /** `controls`, with `value` on the one module `moduleId` runs. */
