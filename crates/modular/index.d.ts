@@ -156,14 +156,6 @@ export declare class Synthesizer {
    */
   getModuleParams(moduleIds: Array<string>): Record<string, any>
   /**
-   * Try to apply an isolated per-slot update on the audio thread with its
-   * own quantization trigger (`Immediate`, `NextBeat`, `NextBar`, or `atBar`).
-   * Returns `true` if applied via the isolated audio-thread slot path, or
-   * `false` when the slot's topology/boundary changed and the caller should
-   * fall back to `update_patch`.
-   */
-  updateSlot(slotId: string, modules: Array<ModuleSpec>, trigger?: QueuedTrigger | undefined | null, atBar?: number | undefined | null): boolean
-  /**
    * Set mixer strip `key`'s mute and solo (each left out keeps its value)
    * in the playing patch and any queued one, and in a patch update still
    * compiling once it arrives, and send the mute modules whose gates

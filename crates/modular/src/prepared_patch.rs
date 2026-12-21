@@ -56,8 +56,8 @@ impl CommitTiming {
 /// The patch's structure, when it fits the modules, with each strip's mute
 /// module in `modules` set to the gate its mute and solo give it, so the
 /// patch's first block already plays it. Structure that does not fit leaves
-/// the modules as written and the patch playing without one, so slot updates
-/// fall back to full patch updates and mixer clicks are refused.
+/// the modules as written and the patch playing without one, so mixer
+/// clicks are refused.
 pub(super) fn settle_structure(
     slots: Option<Vec<PatchSlotSpec>>,
     mixer: Option<PatchMixerSpec>,

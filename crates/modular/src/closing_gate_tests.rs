@@ -110,7 +110,7 @@ fn mute_on(trigger: QueuedTrigger, then: Then, samples: usize) -> (Vec<f32>, Opt
                 .queued_update
                 .as_ref()
                 .and_then(|(update, trigger)| {
-                    processor.scan_for_swap(trigger, update.at_bar, pos, BLOCK, 0, true)
+                    processor.scan_for_swap(trigger, update.at_bar, pos, BLOCK, 0)
                 });
             let end = found.unwrap_or(BLOCK);
             processor.announce_closing_gates(pos, found, BLOCK, 0);

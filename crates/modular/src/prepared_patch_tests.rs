@@ -8,7 +8,6 @@ use super::super::*;
 #[test]
 fn prepare_patch_is_side_effect_free_until_commit() {
     let state = create_test_audio_state();
-    assert!(state.get_patch_structure().is_none());
 
     let graph = PatchGraph {
         modules: vec![
@@ -46,8 +45,7 @@ fn prepare_patch_is_side_effect_free_until_commit() {
         .map_err(|e| e.message)
         .expect("build_prepared_patch should succeed");
 
-    // Before commit: live patch structure and patch_edits must be untouched.
-    assert!(state.get_patch_structure().is_none());
+    // Before commit: patch_edits must be untouched.
     assert!(state.patch_edits.lock().patches.is_empty());
 
     // Commit installs the prepared patch into patch_edits and enqueues the
@@ -63,8 +61,9 @@ fn prepare_patch_is_side_effect_free_until_commit() {
         )
         .map_err(|e| e.message)
         .expect("commit_prepared_patch should succeed");
-    assert!(state.get_patch_structure().is_some());
-    assert_eq!(state.patch_edits.lock().patches.len(), 1);
+    let edits = state.patch_edits.lock();
+    assert_eq!(edits.patches.len(), 1);
+    assert!(edits.patches[0].structure.is_some());
 }
 
 #[test]

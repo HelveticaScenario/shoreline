@@ -132,7 +132,11 @@ fn a_click_rebuilds_only_the_mutes_whose_gate_changes() {
     assert_eq!(ids, ["__vuMute_bass"]);
     assert_eq!(rebuilt[0].params["value"], json!(0.0));
     assert_eq!(mute_value(&state, "bass"), 0.0);
-    assert!(state.get_patch_structure().unwrap().mixer.unwrap().strips[1].solo);
+    let strip_soloed = {
+        let edits = state.patch_edits.lock();
+        super::mixer_of(&edits.patches[0]).unwrap().strips[1].solo
+    };
+    assert!(strip_soloed);
 
     assert!(
         state
@@ -179,6 +183,32 @@ fn a_click_reaches_a_queued_patch_by_that_patchs_own_gates() {
     let queued = state.mixer_gates(2).unwrap();
     assert!(!queued["pad"]);
     assert!(queued["lead"]);
+}
+
+#[test]
+fn the_playing_mixer_outlasts_a_cancelled_queued_patch_until_a_stop() {
+    let state = create_test_audio_state();
+    apply(
+        &state,
+        mixed(&[("bass", false, false)]),
+        1,
+        QueuedTrigger::Immediate,
+    );
+    apply(
+        &state,
+        mixed(&[("lead", false, false)]),
+        2,
+        QueuedTrigger::NextBar,
+    );
+    state.mark_queued_cancel();
+    let (gates, rebuilt) = state
+        .edit_mixer_mute_solo("bass", Some(true), None, SR)
+        .unwrap();
+    assert_eq!(gates, HashMap::from([("bass".to_string(), false)]));
+    assert_eq!(rebuilt.len(), 1);
+
+    state.request_stop();
+    assert!(state.mixer_gates(1).is_none());
 }
 
 #[test]
@@ -237,36 +267,6 @@ fn a_staged_patch_takes_the_clicks_made_while_it_waited() {
 }
 
 #[test]
-fn a_slot_update_keeps_each_mute_module_at_its_gate() {
-    let state = create_test_audio_state();
-    let mut graph = mixed(&[("bass", true, false)]);
-    graph.slots = Some(vec![modular_core::types::PatchSlotSpec {
-        id: "track:bass".into(),
-        kind: modular_core::types::SlotKind::Track,
-        name: Some("bass".into()),
-        module_ids: vec!["__vuMute_bass".into()],
-        hard_deps: vec![],
-        symbolic_deps: vec![],
-    }]);
-    apply(&state, graph, 1, QueuedTrigger::Immediate);
-    let open = module_spec(
-        "__vuMute_bass",
-        "$signal",
-        json!({ "value": 5.0, "min": 0.0, "max": 5.0 }),
-    );
-    let applied = state.try_apply_slot_update(
-        "track:bass",
-        &[open],
-        SR,
-        &HashMap::new(),
-        QueuedTrigger::Immediate,
-        None,
-    );
-    assert_eq!(applied, Ok(true));
-    assert_eq!(mute_value(&state, "bass"), 0.0);
-}
-
-#[test]
 fn a_mixer_that_does_not_fit_its_modules_leaves_every_mute_as_written() {
     let state = create_test_audio_state();
     let mut graph = mixed(&[("bass", false, false), ("lead", false, true)]);
@@ -278,7 +278,7 @@ fn a_mixer_that_does_not_fit_its_modules_leaves_every_mute_as_written() {
         5.0,
         "no solo applies without a mixer that clicks can reach"
     );
-    assert!(state.get_patch_structure().is_none());
+    assert!(state.mixer_gates(1).is_none());
     assert!(
         state
             .edit_mixer_mute_solo("lead", None, Some(false), SR)

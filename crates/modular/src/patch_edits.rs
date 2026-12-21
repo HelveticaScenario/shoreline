@@ -33,7 +33,7 @@ pub(crate) struct SettledPatch {
     /// Id renames from the patch that was playing when this one was compiled
     /// to this patch's ids.
     pub(crate) remaps: Vec<ModuleIdRemap>,
-    /// First-class slot, mixer, and control-group structure for this patch.
+    /// This patch's mixer, when its structure fits its modules.
     pub(crate) structure: Option<crate::patch_slots::PatchStructureState>,
 }
 
