@@ -69,7 +69,7 @@ import {
     outputSetOf,
 } from './outputResolution';
 import { isPatternPayload, patternSignal } from './patterns';
-import { MixerSpecBuilder } from './mixerSpec';
+import { mixerSpecOf } from './mixerSpec';
 import { isPlainObject } from './plainObject';
 import {
     type PatchLocation,
@@ -1131,6 +1131,11 @@ export class GraphBuilder implements ChainHost {
         return this.internalIdDepth > 0;
     }
 
+    /** Makes `binding` the active top-level binding name, or none. */
+    enterBinding(binding: string | null): void {
+        this.activeBinding = binding;
+    }
+
     /** Run `fn` with `binding` as the active top-level binding name. */
     withBinding<T>(binding: string | null, fn: () => T): T {
         const prev = this.activeBinding;
@@ -1698,7 +1703,6 @@ export class GraphBuilder implements ChainHost {
         // VU meter entries, one per out group, collected in compile order and
         // sorted into source order before emission.
         const vuMeters: (VuMeterDef & { ordinal: number })[] = [];
-        const mixer = new MixerSpecBuilder();
 
         /**
          * A track's mixer stage: its mixdown, pan and gain, then its mute/solo
@@ -1959,7 +1963,6 @@ export class GraphBuilder implements ChainHost {
                         sourceLocation: group.sourceLocation,
                     };
                     vuMeters.push(meter);
-                    mixer.addStrip(meter, `__vuGate_${sk}`);
                     if (!group.isBus) {
                         sending.push({
                             label: group.label,
@@ -2065,7 +2068,6 @@ export class GraphBuilder implements ChainHost {
                     // The same object, which its live tap is keyed by.
                     return Object.assign(control, { bus: busName });
                 });
-                mixer.setSends(label, meter.sends);
             }
             for (const bus of this.busses) {
                 bus.finalize();
@@ -2086,7 +2088,6 @@ export class GraphBuilder implements ChainHost {
                 OUT_GAIN_RANGE,
                 '__vuGain_main',
             );
-            mixer.setMainGain(mainGain.control.moduleId);
             const gainedMix = gainFactory(
                 this.withBinding(this.endOfChainBinding, () =>
                     this.endOfChainCb(finalMix),
@@ -2234,7 +2235,7 @@ export class GraphBuilder implements ChainHost {
         }
 
         const ret: PatchGraph = {
-            mixer: mixer.build(),
+            mixer: mixerSpecOf(vuMeters),
             modules: Array.from(this.modules.values()).map((m) => {
                 // First replace signals (ModuleOutput -> cable objects)
                 const replacedParams = replaceDeferred(

@@ -7,8 +7,6 @@ import {
     type ChainStep,
     type TailStep,
 } from './chain';
-import type { DiffContext } from './context';
-import { hasDirectDotAt } from './syntax';
 
 /** A step that stands alone in a gap on both sides, replaced in place. */
 export interface StepSwap {
@@ -55,15 +53,14 @@ function gapOf(
 }
 
 /**
- * Lines up two fluent chains, or returns null when they do not line up: a
- * step after a parenthesized receiver, or steps that changed order, change
- * the signal's routing, so the whole expression changes as one facet.
+ * Lines up two fluent chains, or returns null when they do not line up:
+ * steps that changed order change the signal's routing, so the whole
+ * expression changes as one facet.
  */
 export function planChain(
     cUn: ShorelineNode,
     lUn: ShorelineNode,
     prefix: string,
-    ctx: DiffContext,
 ): ChainPlan | null {
     const cSteps = unwindChain(cUn);
     const lSteps = unwindChain(lUn);
@@ -80,16 +77,6 @@ export function planChain(
     const [c0, l0] = [cSteps[0], lSteps[0]];
     const cTail = cSteps.slice(1).filter(isTailStep);
     const lTail = lSteps.slice(1).filter(isTailStep);
-    const directDotsOnly =
-        cTail.every((s) =>
-            hasDirectDotAt(ctx.committedSource, s.dotStart, s.node.end),
-        ) &&
-        lTail.every((s) =>
-            hasDirectDotAt(ctx.liveSource, s.dotStart, s.node.end),
-        );
-    if (!directDotsOnly) {
-        return null;
-    }
     const headAligned = headsAlign(c0, l0);
     const paired = pairChainTails(cTail, lTail);
     const isMonotonic = paired.every(

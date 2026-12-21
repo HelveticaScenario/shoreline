@@ -43,11 +43,7 @@ describe('what a patch cannot hold at its top level', () => {
             imports,
         ],
         ["kick: $saw((() => import('y'))())", "import('y')", imports],
-        [
-            "const x: import('y').X<number> = 1",
-            "import('y').X<number>",
-            imports,
-        ],
+        ["let x: import('y').X<number>", "import('y').X<number>", imports],
         ["type X = typeof import('y')", "import('y')", imports],
         [
             'const f = () => import.meta.url',
@@ -95,7 +91,7 @@ describe('what a patch cannot hold at its top level', () => {
         'const o = { get x() { return 1 } }',
         'namespace N { export const q = 1 }',
         'namespace N { export namespace M { export enum E { A } } }',
-        'namespace N { import z = M.q }',
+        'import z = N.q',
         'namespace N { export import z = M.q }',
         'const f = function () { return new.target }',
         'enum E { A }\nconst enum F { B }',
@@ -148,8 +144,8 @@ describe('a name that lowered code keeps for itself', () => {
 describe('a name written before an argument', () => {
     test.each([
         ['$sine(v: 5)', 'v: 5', '5'],
-        ['out: $sine(freq: 220).amp(1)', 'freq: 220', '220'],
-        ['out: $sine(220).amp(level: x)', 'level: x', 'x'],
+        ['$sine(freq: 220).amp(1)', 'freq: 220', '220'],
+        ['$sine(220).amp(level: x)', 'level: x', 'x'],
         ['$sine((v: 5))', 'v: 5', '5'],
         ['const f = () => $sine(v: 5)', 'v: 5', '5'],
     ])('%s', (source, text, value) => {
@@ -190,7 +186,7 @@ describe('a name bound with :=', () => {
         ['{ $saw(n := 1)\nfor (n in {}) {} }', ['n']],
         ['{ $saw(n := 1)\nconst f = () => { n = 2 } }', ['n']],
         ['const f = (x) => [n := x, n = 2]', ['n']],
-        ['const _ = c ? [n := 1, n++] : 0', ['n']],
+        ['c ? [n := 1, n++] : 0', ['n']],
     ])('gets no new value: %s', (source, names) => {
         expect(errorsIn(source)).toEqual(
             names.map((name) => [
@@ -239,7 +235,7 @@ describe('a name bound with :=', () => {
         'const x = c ? (n := 1) : (n := 2)',
         '$saw(n := 1, () => (n := 2))',
         'const f = (n) => c ? (n := 1) : 0',
-        'const f = () => { $saw(n := 1) }\nconst n = 2',
+        'function f() { $saw(n := 1) }\nconst n = 2',
         'const a = $saw(n := 1)\nconst b = $saw(n := 2)',
     ])('is a new n in a block of its own: %s', (source) => {
         expect(errorsIn(source)).toEqual([]);
@@ -263,7 +259,7 @@ describe('a name bound with :=', () => {
         'out: $sine(a := [1, ...a])',
         'const x = [a, a := 1]',
         'const f = (n) => $sine(a).amp(a := n)',
-        'const _ = c ? $sine(a).amp(a := 1) : 0',
+        'c ? $sine(a).amp(a := 1) : 0',
         'o[a] = (a := 1)',
         'out: $sine(`${a} c`).amp(a := 1)',
         'if (c) $sine(a).amp(a := 1)',
@@ -352,7 +348,7 @@ describe('where := cannot go', () => {
         ]);
     });
 
-    test.each(['f(a?: number := 1)', 'const _ = (a?: number := 1)'])(
+    test.each(['f(a?: number := 1)', '(a?: number := 1)'])(
         'a name that may be left out: %s',
         (source) => {
             expect(errorsIn(source)).toEqual([
@@ -407,7 +403,7 @@ describe('a := names a value inside a larger expression', () => {
             '`:=` names a value inside a larger expression, not a whole statement. Write `const x = 1`.',
         ],
         [
-            'const f = () => {\n  x: number := 1\n}',
+            'function f() {\n  x: number := 1\n}',
             'x: number :=',
             '`:=` names a value inside a larger expression, not a whole statement. Write `const x: number = 1`.',
         ],
@@ -475,6 +471,6 @@ test('text that does not parse has only its syntax error', () => {
 
 test('errors are in the order of their places', () => {
     expect(
-        errorsIn("a$b: $group()\nconst p = $'c'\nreturn").map(([text]) => text),
+        errorsIn("a$b: $group()\n$'c'\nreturn").map(([text]) => text),
     ).toEqual(['b', "$'c'", 'return']);
 });

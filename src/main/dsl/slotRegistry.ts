@@ -1,11 +1,13 @@
 import type { PatchDocumentTree, PatchSlotKind } from '@shoreline/lang';
-import {
-    symbolicDepsOf,
-    type PatchUpdateDiff,
-} from '../../shared/dsl/slotTypes';
-import { reindexAbsentSlots, topoOrderCommitted } from './slots/slotOrder';
+import type { PatchUpdateDiff } from '../../shared/dsl/slotTypes';
+import { placeSlots, topoOrderCommitted } from './slots/slotOrder';
 
 export type { PatchUpdateDiff };
+export {
+    assembleCommittedSource,
+    assembledSlotRanges,
+    type AssembledSlotRange,
+} from '../../shared/dsl/slotAssembly';
 
 export interface CommittedSlot {
     readonly id: string;
@@ -17,10 +19,6 @@ export interface CommittedSlot {
     readonly hoisted?: boolean;
     /** Hard upstream `const` slot IDs this committed snapshot depends on. */
     readonly hardDeps: readonly string[];
-    /** Upstream `const`/declaration slot IDs mutated by this snapshot (if any). */
-    readonly mutatedConsts?: readonly string[];
-    /** Symbolic mixer slot IDs (`trackTaps`, `groupParent`, `busSends`) this snapshot references. */
-    readonly symbolicDeps: readonly string[];
     /** Tie-breaker source index from when the slot was last seen in the document. */
     readonly order: number;
 }
@@ -61,15 +59,13 @@ export class SlotRegistry {
      * Plans the merge of `tree` onto the committed snapshots without changing
      * them. With `targetSlotIds`, only those slots and the uncommitted
      * `const`s they read come from `tree`; every other slot keeps its
-     * committed snapshot, and committed slots `tree` lacks stay.
+     * committed snapshot and place, and committed slots `tree` lacks stay.
      */
     planMerge(
         tree: PatchDocumentTree,
         targetSlotIds?: ReadonlySet<string>,
     ): SlotMergePlan {
         const runtimeSlots = tree.slots.filter((s) => s.kind !== 'type');
-        const orderById = new Map<string, number>();
-        runtimeSlots.forEach((slot, idx) => orderById.set(slot.id, idx));
 
         let allowed: ReadonlySet<string> | null = null;
         if (targetSlotIds) {
@@ -92,10 +88,9 @@ export class SlotRegistry {
 
         for (const slot of runtimeSlots) {
             const prev = this.committed.get(slot.id);
-            const order = orderById.get(slot.id) ?? 0;
             if (allowed && !allowed.has(slot.id)) {
                 if (prev) {
-                    nextCommitted.set(slot.id, { ...prev, order });
+                    nextCommitted.set(slot.id, prev);
                     unchangedSlots.push(slot.id);
                 }
                 if (prev?.sourceText !== slot.sourceText) {
@@ -108,13 +103,9 @@ export class SlotRegistry {
                 ...(slot.hoisted ? { hoisted: true } : {}),
                 id: slot.id,
                 kind: slot.kind,
-                ...(slot.mutatedConsts && slot.mutatedConsts.length > 0
-                    ? { mutatedConsts: [...slot.mutatedConsts] }
-                    : {}),
                 name: slot.name,
-                order,
+                order: 0,
                 sourceText: slot.sourceText,
-                symbolicDeps: symbolicDepsOf(slot),
             });
             if (!prev) {
                 addedSlots.push(slot.id);
@@ -134,11 +125,12 @@ export class SlotRegistry {
                 }
             }
         }
-        reindexAbsentSlots(
+        const documentIds = runtimeSlots.map(({ id }) => id);
+        placeSlots(
             nextCommitted,
             this.committed,
-            orderById,
-            runtimeSlots,
+            documentIds,
+            allowed ?? new Set(documentIds),
         );
 
         const removedSlots = [...this.committed.keys()].filter(
@@ -152,47 +144,4 @@ export class SlotRegistry {
             orderedCommitted: topoOrderCommitted(nextCommitted),
         };
     }
-}
-
-/**
- * Separates slots in an assembled program. The `;` ends a slot written
- * without one, so a following slot that starts with `(`, `[` or a template
- * never continues it, whichever slots hold or drop out between them.
- */
-const SLOT_SEPARATOR = '\n;\n';
-
-/** Where one slot's text sits in an assembled program. */
-export interface AssembledSlotRange {
-    readonly id: string;
-    readonly start: number;
-    readonly end: number;
-}
-
-/** The range of every slot of `slots` in `assembleCommittedSource(slots)`. */
-export function assembledSlotRanges(
-    slots: readonly Pick<CommittedSlot, 'id' | 'sourceText'>[],
-): AssembledSlotRange[] {
-    const ranges: AssembledSlotRange[] = [];
-    let cursor = 0;
-    for (const slot of slots) {
-        if (ranges.length > 0) {
-            cursor += SLOT_SEPARATOR.length;
-        }
-        ranges.push({
-            end: cursor + slot.sourceText.length,
-            id: slot.id,
-            start: cursor,
-        });
-        cursor += slot.sourceText.length;
-    }
-    return ranges;
-}
-
-/**
- * Joins `orderedCommitted` into a canonical runnable patch string.
- */
-export function assembleCommittedSource(
-    orderedCommitted: readonly Pick<CommittedSlot, 'sourceText'>[],
-): string {
-    return orderedCommitted.map((slot) => slot.sourceText).join(SLOT_SEPARATOR);
 }

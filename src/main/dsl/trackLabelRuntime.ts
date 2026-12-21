@@ -7,13 +7,13 @@
  */
 import vm from 'node:vm';
 import {
+    SL_ENTER_FN,
     SL_IN_FN,
+    SL_LEAVE_FN,
     SL_MIXER_FN,
-    SL_SLOT_FN,
     SL_TRACK_FN,
     unwrittenMixerMessage,
     type PatchPositions,
-    type PatchSlotKind,
     type TrackCallSpan,
 } from '@shoreline/lang';
 import { RECEIVER_SLOT } from '../../shared/dsl/outputResolutionRule';
@@ -27,7 +27,7 @@ import {
 } from './GraphBuilder';
 import { createTrackTap } from './trackTap';
 
-/** Defines `__sl_track`, `__sl_slot`, and the track names on the patch's global. */
+/** Defines the functions lowered code calls, and the track names on the patch's global. */
 export function installTracks(
     sandbox: vm.Context,
     builder: GraphBuilder,
@@ -108,24 +108,19 @@ export function installTracks(
             writable: false,
         });
     }
-    Object.defineProperty(sandbox, SL_IN_FN, {
-        configurable: false,
-        enumerable: false,
-        value: <T>(name: string, fn: () => T): T =>
-            builder.withBinding(name, fn),
-        writable: false,
-    });
-    Object.defineProperty(sandbox, SL_SLOT_FN, {
-        configurable: false,
-        enumerable: false,
-        value: (
-            _slotId: string,
-            _kind: PatchSlotKind,
-            _hardDeps: readonly string[],
-            fn: () => void,
-        ): void => fn(),
-        writable: false,
-    });
+    for (const [fn, value] of Object.entries({
+        [SL_ENTER_FN]: (name: string): void => builder.enterBinding(name),
+        [SL_IN_FN]: <T>(name: string, run: () => T): T =>
+            builder.withBinding(name, run),
+        [SL_LEAVE_FN]: (): void => builder.enterBinding(null),
+    })) {
+        Object.defineProperty(sandbox, fn, {
+            configurable: false,
+            enumerable: false,
+            value,
+            writable: false,
+        });
+    }
 }
 
 /** Whether `value` is a bus or a group, or the `.track()` of one. */

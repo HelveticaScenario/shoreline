@@ -47,11 +47,17 @@ ValidationResult (diagnostics, valid tracks, := bindings)
   │    → language server: tsc 7 checks it; answers map back through the SpanMap
   └─ buildPatchDocumentTree → lowerSlotsForRuntime   slotTree.ts, slotLowering.ts
        → language server: transpileModule
-       → main process: executor runs each valid slot; PatchPositions maps V8 positions back
+       → main process: executor runs the patch as a whole; PatchPositions maps V8 positions back
 ```
 
 Beside that line:
 
+- `analysePatch` and `compiledPatch` (`patchRun.ts`) are the steps around
+  `lowerSlotsForRuntime` that every run and the tests share: the errors that
+  refuse a patch, and its compiled form.
+- A **slot** (`slotTree.ts`, `slots/`) is one top-level statement, with an ID
+  that survives edits. A session's update takes the sender's slots from the
+  editor and every other as it plays (`src/main/dsl/slotRegistry.ts`).
 - `buildRunTable` (`runTable/`) reads every call's span and literal arguments,
   so the executor and the panels can name the code a module came from.
 - The edit tools (`edits/`, `controls/`, `extract/`, `inline/`, `rename/`) and
@@ -66,8 +72,9 @@ Beside that line:
 | AST types and queries         | `ast.ts`, `estreeNodes.ts`, `statementNodes.ts`, `typescriptNodes.ts`, `nodeBase.ts`, `astLiterals.ts`, `nodeQueries.ts`, `walk.ts`                                                                                                                |
 | Scopes and `:=` hoisting      | `scope.ts`, `scopeBuilder.ts`, `oncePer.ts`, `scopeNames.ts`, `hoistAnalysis.ts`, `bindingUses.ts`, `bindingNames.ts`, `runOrder.ts`                                                                                                               |
 | Checks                        | `validator.ts`, `diagnostics.ts`, `patchSyntax.ts`, `unrunnableForms.ts`, `trackLabels.ts`                                                                                                                                                         |
-| Lowering and positions        | `lower.ts`, `spanEmitter.ts`, `trackTypes.ts`, `sourceMap.ts`, `spans.ts`, `lineIndex.ts`, `compiledPatch.ts`                                                                                                                                      |
+| Lowering and positions        | `lower.ts`, `spanEmitter.ts`, `trackTypes.ts`, `sourceMap.ts`, `spans.ts`, `lineIndex.ts`, `slotLowering.ts`, `patchRun.ts`, `compiledPatch.ts`                                                                                                    |
 | Facts for the language server | `runTable/`, `effects/`, `moduleNames.ts`, `takenNames.ts`, `sends.ts`, `wrongSends.ts`, `trackPlays.ts`, `tsDeclaration.ts`                                                                                                                       |
+| Slots                         | `slotTree.ts`, `slots/`, `semanticFacets.ts`, `facets/`                                                                                                                                                                                            |
 | Edits                         | `textEdit.ts`, `edits/`, `controls/`, `extract/`, `inline/`, `rename/`, `cursor.ts`, `slotPath.ts`                                                                                                                                                 |
 | Formatting                    | `prettierPlugin.ts`, `prettierTree.ts`, `prettierShoreline.ts`, `prettierNodes.ts`, `prettierLocations.ts`, `prettierWetChain.ts`, `prettierQuotes.ts`, `requote.ts`, `quoteText.ts`, `statementFormat.ts`, `sameProgram.ts`, `replaceChildren.ts` |
 
@@ -264,9 +271,12 @@ __SlExpectedN`: it is checked as its place expects while its name keeps the
 - **Broken text** is closed off (`brokenText.ts`) so the rest of the patch
   still checks; its tracks still get their calls and its `:=` names their
   declarations. Text too deep to read is left out.
-- **The run** (`lowerSlotsForRuntime`) writes each valid slot the same way
-  inside its own `__sl_slot(...)`, without the check-only parts:
-  `__sl_bind`, `void` group uses, `export {}` and the `declare` lines.
+- **The run** (`lowerSlotsForRuntime`) writes the patch's statements in order,
+  as they are, without its types and the check-only parts: `__sl_bind`, `void`
+  group uses, `export {}` and the `declare` lines. What gives a module its ID
+  is the name it is made under, so a value goes in `__sl_in(name, () => value)`,
+  and a statement that is not one value, like an `if` or a destructuring
+  `const`, between `__sl_enter(name)` and `__sl_leave()`.
 
 ### Track names never wait on inference
 

@@ -1,4 +1,3 @@
-import type { PatchDocumentTree } from '@shoreline/lang';
 import type { CommittedSlot } from '../slotRegistry';
 
 /**
@@ -68,59 +67,61 @@ export function topoOrderCommitted(
 }
 
 /**
- * Re-indexes `order` when any retained slot is absent from the
- * document, so relative order is preserved with zero `order` collisions.
+ * Numbers the `order` of every slot of `next`. Slots kept from `committed`
+ * stay in their committed order, wherever the document has them, so no one
+ * else's move changes what the kept ones play. Each slot in `fromDocument`
+ * comes after the one before it in `documentIds`, and a kept slot the
+ * document lacks after the one it followed.
  */
-export function reindexAbsentSlots(
-    nextCommitted: Map<string, CommittedSlot>,
+export function placeSlots(
+    next: Map<string, CommittedSlot>,
     committed: ReadonlyMap<string, CommittedSlot>,
-    orderById: ReadonlyMap<string, number>,
-    runtimeSlots: readonly PatchDocumentTree['slots'][number][],
+    documentIds: readonly string[],
+    fromDocument: ReadonlySet<string>,
 ): void {
-    const hasAbsentSlots = [...nextCommitted.keys()].some(
-        (id) => !orderById.has(id),
+    const inDocument = new Set(documentIds);
+    const inCommittedOrder = [...committed.values()]
+        .filter(({ id }) => next.has(id))
+        .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
+        .map(({ id }) => id);
+    const isKept = (id: string) => !fromDocument.has(id);
+    const placed = inCommittedOrder.filter(
+        (id) => isKept(id) && inDocument.has(id),
     );
-    if (hasAbsentSlots) {
-        const prevOrdered = [...committed.values()].sort(
-            (a, b) => a.order - b.order || a.id.localeCompare(b.id),
-        );
-        const leading: CommittedSlot[] = [];
-        const afterBySurvivor = new Map<string, CommittedSlot[]>();
-        let lastSurvivorId: string | null = null;
-        for (const prev of prevOrdered) {
-            if (!nextCommitted.has(prev.id)) {
-                continue;
-            }
-            if (orderById.has(prev.id)) {
-                lastSurvivorId = prev.id;
-            } else {
-                const snap = nextCommitted.get(prev.id)!;
-                if (lastSurvivorId === null) {
-                    leading.push(snap);
-                } else {
-                    let bucket = afterBySurvivor.get(lastSurvivorId);
-                    if (!bucket) {
-                        bucket = [];
-                        afterBySurvivor.set(lastSurvivorId, bucket);
-                    }
-                    bucket.push(snap);
-                }
-            }
+
+    let before: string | null = null;
+    for (const id of documentIds) {
+        if (!next.has(id)) {
+            continue;
         }
-        const merged: CommittedSlot[] = [...leading];
-        for (const slot of runtimeSlots) {
-            const snap = nextCommitted.get(slot.id);
-            if (!snap) {
-                continue;
-            }
-            merged.push(snap);
-            const trailing = afterBySurvivor.get(slot.id);
-            if (trailing) {
-                merged.push(...trailing);
-            }
+        if (fromDocument.has(id)) {
+            placed.splice(
+                before === null ? 0 : placed.indexOf(before) + 1,
+                0,
+                id,
+            );
         }
-        merged.forEach((snap, idx) => {
-            nextCommitted.set(snap.id, { ...snap, order: idx });
-        });
+        before = id;
     }
+
+    let previous: string | null = null;
+    let previousKept: string | null = null;
+    for (const id of inCommittedOrder) {
+        if (isKept(id) && !inDocument.has(id)) {
+            const earliest =
+                previousKept === null ? 0 : placed.indexOf(previousKept) + 1;
+            const nextKept = placed.findIndex(
+                (other, at) => at >= earliest && isKept(other),
+            );
+            const latest = nextKept === -1 ? placed.length : nextKept;
+            const wanted = previous === null ? 0 : placed.indexOf(previous) + 1;
+            placed.splice(Math.min(Math.max(wanted, earliest), latest), 0, id);
+        }
+        previous = id;
+        previousKept = isKept(id) ? id : previousKept;
+    }
+
+    placed.forEach((id, order) => {
+        next.set(id, { ...next.get(id)!, order });
+    });
 }

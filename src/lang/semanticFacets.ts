@@ -4,7 +4,6 @@
  * can claim and apply its own edits to a shared slot.
  */
 export {
-    belongsToSlot,
     FACET_SEPARATOR,
     facetCovers,
     facetsConflict,
@@ -15,7 +14,6 @@ export {
     type DirtySlotFacet,
     type ParsedFacetId,
     type SlotFacet,
-    type SlotFacetDiff,
     type SplicedSlotResult,
 } from './facets/ids';
 export {

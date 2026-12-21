@@ -36,7 +36,6 @@ export function refusedResult(
  */
 export function succeededResult(
     run: {
-        diagnostics: readonly ShorelineDiagnostic[];
         options: SlotSubprogramOptions;
         registry: SlotRegistry;
         tree: PatchDocumentTree;
@@ -62,7 +61,6 @@ export function succeededResult(
         remapForEditor(options.editorSource);
     }
     return {
-        diagnostics: run.diagnostics,
         diff: plan.diff,
         execution,
         plan,

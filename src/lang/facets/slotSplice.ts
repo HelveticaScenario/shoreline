@@ -1,8 +1,8 @@
 import { isTrackStatement, type Statement } from '../ast';
 import { parseShoreline } from '../parser';
-import { committedText, committedWith, type DiffContext } from './context';
-import { diffAndSpliceExpr } from './expressions';
-import type { SlotFacetDiff, SplicedSlotResult } from './ids';
+import { committedWith, type DiffContext } from './context';
+import { diffAndSpliceExpr, diffAndSpliceRoot } from './expressions';
+import type { DirtySlotFacet, SplicedSlotResult } from './ids';
 import { resolveBuiltinParamName, type FacetParamResolver } from './params';
 import { canonicalEqual, statementRootExpressions } from './syntax';
 import { diffAndSpliceTrack } from './tracks';
@@ -37,20 +37,57 @@ function parseSingleStatement(source: string): Statement | null {
     return statement;
 }
 
-interface SlotStatementOutcome {
-    ctx: DiffContext;
-    synthesized: string;
-    wholeSlotStructural: boolean;
+/**
+ * Diffs the two statements and returns the committed one with the selected
+ * facets spliced in. Statements with nothing to line up are one facet, the
+ * whole slot.
+ */
+function diffAndSplice(
+    ctx: DiffContext,
+    cStmt: Statement | null,
+    lStmt: Statement | null,
+): string {
+    const whole = (): string => {
+        ctx.facets.push({
+            facetId: ctx.slotId,
+            facetKey: null,
+            kind: 'structural',
+            label: 'slot',
+            slotId: ctx.slotId,
+            span: {
+                end: ctx.liveSource.length + ctx.liveOffset,
+                start: ctx.liveOffset,
+            },
+        });
+        return ctx.committedSource;
+    };
+    if (!cStmt || !lStmt || cStmt.type !== lStmt.type) {
+        return whole();
+    }
+    if (isTrackStatement(cStmt) && isTrackStatement(lStmt)) {
+        return diffAndSpliceTrack(cStmt, lStmt, ctx);
+    }
+    const exprs = statementRootExpressions(cStmt, lStmt);
+    if (!exprs) {
+        return canonicalEqual(cStmt, lStmt) ? ctx.committedSource : whole();
+    }
+    const { cExpr, lExpr } = exprs;
+    const text = diffAndSpliceRoot(cExpr, lExpr, 'value', ctx);
+    return ctx.selected
+        ? committedWith(ctx, { end: ctx.committedSource.length, start: 0 }, [
+              { end: cExpr.end, start: cExpr.start, text },
+          ])
+        : ctx.committedSource;
 }
 
-function runSlotStatementDiffOrSplice(
+function runDiff(
     committedSource: string,
     liveSource: string,
     slotId: string,
     liveOffset: number,
     selected: ReadonlySet<string> | null,
     resolveParamName: FacetParamResolver = resolveBuiltinParamName,
-): SlotStatementOutcome {
+): { ctx: DiffContext; text: string } {
     const ctx: DiffContext = {
         applied: new Set(),
         committedSource,
@@ -62,168 +99,62 @@ function runSlotStatementDiffOrSplice(
         resolveParamName,
         selected,
         slotId,
-        structural: false,
     };
-    const unchanged = (): SlotStatementOutcome => ({
+    const text = diffAndSplice(
         ctx,
-        synthesized: committedSource,
-        wholeSlotStructural: false,
-    });
-    const structuralFallback = (): SlotStatementOutcome => {
-        ctx.structural = true;
-        ctx.facets.push({
-            facetId: slotId,
-            facetKey: null,
-            kind: 'structural',
-            label: 'slot',
-            slotId,
-            span: { end: liveSource.length + liveOffset, start: liveOffset },
-        });
-        return { ...unchanged(), wholeSlotStructural: true };
-    };
-
-    const cStmt = parseSingleStatement(committedSource);
-    const lStmt = parseSingleStatement(liveSource);
-    if (!cStmt || !lStmt || cStmt.type !== lStmt.type) {
-        return structuralFallback();
-    }
-    if (isTrackStatement(cStmt) && isTrackStatement(lStmt)) {
-        return {
-            ...unchanged(),
-            synthesized: diffAndSpliceTrack(cStmt, lStmt, ctx),
-        };
-    }
-    const exprs = statementRootExpressions(cStmt, lStmt);
-    if (!exprs) {
-        return canonicalEqual(cStmt, lStmt)
-            ? unchanged()
-            : structuralFallback();
-    }
-    const nextExpr = diffAndSpliceExpr(
-        exprs.cExpr,
-        exprs.lExpr,
-        '',
-        'value',
-        ctx,
+        parseSingleStatement(committedSource),
+        parseSingleStatement(liveSource),
     );
-    if (!selected || nextExpr === committedText(ctx, exprs.cExpr)) {
-        return unchanged();
-    }
-    return {
-        ...unchanged(),
-        synthesized: committedWith(
-            ctx,
-            { end: committedSource.length, start: 0 },
-            [
-                {
-                    end: exprs.cExpr.end,
-                    start: exprs.cExpr.start,
-                    text: nextExpr,
-                },
-            ],
-        ),
-    };
+    return { ctx, text };
 }
 
-/**
- * Computes the granular semantic diff between a slot's committed running
- * source and its live editor source.
- */
+/** What of a slot's live source differs from its committed running source. */
 export function diffSlotFacets(
     committedSource: string,
     liveSource: string,
     slotId: string,
     liveSlotOffset = 0,
     resolveParamName?: FacetParamResolver,
-): SlotFacetDiff {
-    if (committedSource === liveSource) {
-        return { facets: [], structural: false };
-    }
-    const { ctx } = runSlotStatementDiffOrSplice(
-        committedSource,
-        liveSource,
-        slotId,
-        liveSlotOffset,
-        null,
-        resolveParamName,
-    );
-    return { facets: ctx.facets, structural: ctx.structural };
+): readonly DirtySlotFacet[] {
+    return committedSource === liveSource
+        ? []
+        : runDiff(
+              committedSource,
+              liveSource,
+              slotId,
+              liveSlotOffset,
+              null,
+              resolveParamName,
+          ).ctx.facets;
 }
 
 /**
- * Overlays ONLY the dirty semantic facets covered by `allowedClaimIds` from
- * `liveSource` onto `committedSource`, leaving every other dirty facet
- * untouched. A splice that would not parse leaves the committed source as it is.
+ * Overlays the dirty facets `selected` covers from `liveSource` onto
+ * `committedSource`, leaving every other dirty facet as it was committed. A
+ * splice that would not parse leaves the committed source as it is.
  */
 export function spliceSlotFacets(
     committedSource: string,
     liveSource: string,
     slotId: string,
-    allowedClaimIds: ReadonlySet<string>,
+    selected: ReadonlySet<string>,
     resolveParamName?: FacetParamResolver,
 ): SplicedSlotResult {
-    const keep = (
-        remainingFacetIds: readonly string[],
-        fullyApplied: boolean,
-    ): SplicedSlotResult => ({
-        appliedFacetIds: [],
-        changed: false,
-        fullyApplied,
-        remainingFacetIds,
-        sourceText: committedSource,
-    });
-    if (committedSource === liveSource) {
-        return keep([], true);
+    const { ctx, text } = runDiff(
+        committedSource,
+        liveSource,
+        slotId,
+        0,
+        selected,
+        resolveParamName,
+    );
+    if (
+        ctx.applied.size === 0 ||
+        text === committedSource ||
+        !parseSingleStatement(text)
+    ) {
+        return { changed: false, sourceText: committedSource };
     }
-
-    // Whole-slot ownership applies `liveSource` directly.
-    if (allowedClaimIds.has(slotId)) {
-        const diff = diffSlotFacets(
-            committedSource,
-            liveSource,
-            slotId,
-            0,
-            resolveParamName,
-        );
-        return {
-            appliedFacetIds: [slotId, ...diff.facets.map((f) => f.facetId)],
-            changed: true,
-            fullyApplied: true,
-            remainingFacetIds: [],
-            sourceText: liveSource,
-        };
-    }
-
-    const { ctx, synthesized, wholeSlotStructural } =
-        runSlotStatementDiffOrSplice(
-            committedSource,
-            liveSource,
-            slotId,
-            0,
-            allowedClaimIds,
-            resolveParamName,
-        );
-    if (wholeSlotStructural) {
-        return keep([slotId], false);
-    }
-    const remainingFacetIds = ctx.facets
-        .filter((f) => !ctx.applied.has(f.facetId))
-        .map((f) => f.facetId);
-    if (ctx.applied.size === 0 || synthesized === committedSource) {
-        return keep(remainingFacetIds, remainingFacetIds.length === 0);
-    }
-    if (!parseSingleStatement(synthesized)) {
-        return keep(
-            ctx.facets.map((f) => f.facetId),
-            false,
-        );
-    }
-    const fullyApplied = remainingFacetIds.length === 0;
-    return {
-        appliedFacetIds: [...ctx.applied],
-        changed: true,
-        fullyApplied,
-        remainingFacetIds,
-        sourceText: fullyApplied ? liveSource : synthesized,
-    };
+    const isWhole = ctx.facets.every((f) => ctx.applied.has(f.facetId));
+    return { changed: true, sourceText: isWhole ? liveSource : text };
 }

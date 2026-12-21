@@ -1,13 +1,10 @@
-import { isTrackStatement, type SourceSpan, type Statement } from '../ast';
-import { collapsedCommentSpan } from '../controls/bindingGroups';
+import type { SourceSpan, Statement } from '../ast';
 import { oncePer } from '../oncePer';
 import type { BrokenStatement, ParseResult } from '../parser';
 import { buildScopes } from '../scope';
-import { collectSlotDeps, type SlotNames } from './deps';
-import { statementEffects } from './effects';
-import { resolveEffects } from './resolveEffects';
+import { readSlots, type SlotNames } from './deps';
 import { recoverBrokenIdentity, SlotIds, slotIdentity } from './identity';
-import { isTrackSlotKind, NO_DEPENDENCIES, type SlotShape } from './types';
+import type { PatchSlotNode } from './types';
 
 /** A top-level statement, or a stretch of text that does not parse. */
 export interface SlotPiece extends SourceSpan {
@@ -42,164 +39,58 @@ export const slotPieces = oncePer(
         ].sort((a, b) => a.start - b.start),
 );
 
-type MutableShape = {
-    -readonly [K in keyof SlotShape]: SlotShape[K];
-};
-
-function slotNames(shapes: readonly SlotShape[]): SlotNames {
-    const consts = new Map<string, string[]>();
-    const tracks = new Map<string, string>();
-    const types = new Map<string, string>();
-    const claim = (into: Map<string, string>, name: string, id: string) => {
-        if (!into.has(name)) {
-            into.set(name, id);
-        }
-    };
-    for (const shape of shapes) {
-        if (shape.kind === 'const' || shape.kind === 'statement') {
-            for (const name of shape.declaredNames) {
-                const declarers = consts.get(name) ?? [];
-                if (!declarers.includes(shape.id)) {
-                    declarers.push(shape.id);
-                }
-                consts.set(name, declarers);
-            }
-        } else if (shape.name && isTrackSlotKind(shape.kind)) {
-            claim(tracks, shape.name, shape.id);
-        } else if (shape.name && shape.kind === 'type') {
-            claim(types, shape.name, shape.id);
+/** The slots that declare each value name, in source order. */
+function declarersByName(
+    slots: readonly Omit<PatchSlotNode, 'deps'>[],
+): SlotNames {
+    const declarers = new Map<string, string[]>();
+    for (const { declaredNames, id } of slots) {
+        for (const name of declaredNames) {
+            const ids = declarers.get(name) ?? [];
+            ids.push(id);
+            declarers.set(name, ids);
         }
     }
-    return { consts, tracks, types };
+    return declarers;
 }
 
-/**
- * Adds the dependencies that follow from mutation: a slot that reads a
- * binding depends on every earlier slot that writes it, and each non-track
- * slot lists the declaration slots it writes into.
- */
-function addMutationEdges(
-    shapes: MutableShape[],
-    parsed: ParseResult,
-    names: SlotNames,
-): void {
-    const scopes = buildScopes(parsed.program);
-    const running = shapes.filter(
-        (shape): shape is MutableShape & { node: Statement } =>
-            shape.node !== null && shape.kind !== 'type',
-    );
-    const resolved = resolveEffects(
-        running.map((shape) => ({
-            declaredNames: shape.declaredNames,
-            direct: statementEffects(shape.node, scopes),
-            node: shape.node,
-        })),
-        scopes,
-    );
-    const writersOf = new Map<string, string[]>();
-    running.forEach((shape, index) => {
-        const { reads, writes } = resolved[index];
-        const consts = new Set(shape.deps.consts);
-        for (const name of reads) {
-            for (const writer of writersOf.get(name) ?? []) {
-                if (writer !== shape.id) {
-                    consts.add(writer);
-                }
-            }
-        }
-        if (consts.size !== shape.deps.consts.length) {
-            shape.deps = { ...shape.deps, consts: [...consts] };
-        }
-        if (isTrackStatement(shape.node)) {
-            return;
-        }
-        const written = new Set(writes);
-        if (shape.kind === 'statement') {
-            shape.declaredNames.forEach((name) => written.add(name));
-        }
-        const mutated = new Set<string>();
-        for (const name of written) {
-            const owners = names.consts.get(name) ?? [];
-            if (owners.includes(shape.id)) {
-                continue;
-            }
-            owners.forEach((owner) => mutated.add(owner));
-            const writers = writersOf.get(name) ?? [];
-            if (!writers.includes(shape.id)) {
-                writers.push(shape.id);
-            }
-            writersOf.set(name, writers);
-        }
-        shape.mutatedConsts = [...mutated];
-    });
-}
-
-/**
- * The slots of `parsed` with everything that follows from its text alone:
- * IDs, kinds, spans, and the dependencies between them.
- */
-export const slotShapes = oncePer(
-    (parsed: ParseResult): readonly SlotShape[] => {
-        const { comments, program, source } = parsed;
+/** The slots of `parsed`, in source order, and the names each one reads. */
+export const patchSlots = oncePer(
+    (parsed: ParseResult): readonly PatchSlotNode[] => {
+        const { program, source } = parsed;
         const scopes = buildScopes(program);
         const ids = new SlotIds();
-        const shapes = slotPieces(parsed).map((piece): MutableShape => {
-            const span: SourceSpan = { end: piece.end, start: piece.start };
-            const sourceText = source.slice(span.start, span.end);
-            const shared = {
-                broken: piece.broken,
-                deps: NO_DEPENDENCIES,
-                mutatedConsts: [] as readonly string[],
-                node: piece.node,
-                sourceText,
-                span,
-            };
-            if (!piece.node) {
-                const loose = program.body.filter(
-                    (stmt) => stmt.start >= span.start && stmt.start < span.end,
-                );
-                const found = recoverBrokenIdentity(sourceText, loose, scopes);
-                return {
-                    ...shared,
-                    declaredNames: found?.declaredNames ?? [],
-                    fullSpan: span,
-                    hoisted: false,
-                    id: found ? ids.take(found.key) : ids.takeBroken(),
-                    kind: found?.kind ?? 'broken',
-                    name: found?.name ?? null,
-                };
-            }
-            const found = slotIdentity(piece.node, scopes);
-            const collapsed =
-                found.collapsible &&
-                collapsedCommentSpan(source, comments, found.collapsible);
+        const slots = slotPieces(parsed).map(({ broken, end, node, start }) => {
+            const sourceText = source.slice(start, end);
+            const found = node
+                ? slotIdentity(node, scopes)
+                : recoverBrokenIdentity(
+                      sourceText,
+                      program.body.filter(
+                          (stmt) => stmt.start >= start && stmt.start < end,
+                      ),
+                      scopes,
+                  );
             return {
-                ...shared,
-                declaredNames: found.declaredNames,
-                fullSpan: collapsed
-                    ? {
-                          end: span.end,
-                          start: Math.min(collapsed.start, span.start),
-                      }
-                    : span,
-                hoisted: found.hoisted,
-                id: ids.take(found.key),
-                kind: found.kind,
-                name: found.name,
+                broken,
+                declaredNames: found?.declaredNames ?? [],
+                hoisted: node !== null && found !== null && found.hoisted,
+                id: found ? ids.take(found.key) : ids.takeBroken(),
+                kind: found?.kind ?? ('broken' as const),
+                name: found?.name ?? null,
+                node,
+                sourceText,
+                span: { end, start },
             };
         });
-        const names = slotNames(shapes);
-        for (const shape of shapes) {
-            if (shape.node) {
-                shape.deps = collectSlotDeps(
-                    shape.id,
-                    shape.node,
-                    scopes,
-                    names,
-                );
-            }
-        }
-        addMutationEdges(shapes, parsed, names);
-        return shapes;
+        const names = declarersByName(slots);
+        return slots.map((slot) => ({
+            ...slot,
+            deps: {
+                consts: slot.node
+                    ? readSlots(slot.id, slot.node, scopes, names)
+                    : [],
+            },
+        }));
     },
 );

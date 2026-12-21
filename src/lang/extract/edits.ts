@@ -127,8 +127,6 @@ interface FunctionParts {
     returnType: string;
     /** What stands where its code was. */
     call: string;
-    /** Emit a top-level `const name = (...) => ...` instead of `function`. */
-    constArrow?: boolean;
 }
 
 function functionAt(
@@ -155,18 +153,6 @@ export function functionEdits(
     parts: FunctionParts,
 ): SourceEdit[] {
     const at = insertionOffset(parsed, statement);
-    if (parts.constArrow) {
-        const { name, params, returnType, typeParameters } = parts;
-        return [
-            declarationAt(
-                parsed.source,
-                at,
-                () =>
-                    `const ${name} = ${typeParameters}(${params})${returnType} => (${text});`,
-            ),
-            replacement(parsed.source, value, parts.call),
-        ];
-    }
     return [
         functionAt(parsed.source, at, parts, [`return ${text};`]),
         replacement(parsed.source, value, parts.call),

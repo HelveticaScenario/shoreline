@@ -75,7 +75,7 @@ describe('a patch', () => {
     test('a pattern used twice keeps one span', () => {
         const source = lines(
             '/* pad */ const seq = $`c e g`',
-            'a: seq.fast(2)',
+            'a: $cycle(seq.fast(2))',
             'b: $saw(seq)',
             'c: $sine(seq)',
         );
@@ -156,17 +156,15 @@ describe('a patch', () => {
     });
 
     test('a name declared twice is refused at the second', () => {
-        expect(runFailure('const a = 1\n\nconst a = 3\n')).toMatch(
+        expect(runFailure('const a = 1\n\nlet b = 2, a = 3\n')).toMatch(
             /'a' has already been declared \(line 3\)$/,
         );
     });
 
     test("a message with a line of the patch's own making is left alone", () => {
-        expect(
-            runFailure(
-                'a: 1\n\nconst _ = (() => { throw new Error("see (line 40)") })()',
-            ),
-        ).toBe('DSL execution error: see (line 40)');
+        expect(runFailure('a: 1\n\nthrow new Error("see (line 40)")')).toBe(
+            'DSL execution error: see (line 40)',
+        );
     });
 });
 

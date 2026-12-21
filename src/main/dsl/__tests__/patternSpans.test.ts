@@ -283,11 +283,9 @@ describe('pattern highlight spans', () => {
         // variable's runtime (last-assigned) value.
         const source =
             "const key = 'c(maj)'\n" +
-            'out: (() => {\n' +
-            "  let pat = '<0 2 4>*16'\n" +
-            "  pat = '<0 2 <4!2 5>>*16'\n" +
-            '  return $(pat).scale(key)\n' +
-            '})()';
+            "let pat = '<0 2 4>*16'\n" +
+            "pat = '<0 2 <4!2 5>>*16'\n" +
+            'out: $(pat).scale(key)';
         const patch = execPatch(source);
         const cycles = findModules(patch, '$cycle');
         expect(cycles.length).toBe(1);

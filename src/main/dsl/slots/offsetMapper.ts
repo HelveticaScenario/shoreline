@@ -200,7 +200,7 @@ export function buildOffsetMapper(
         }
         const live = tree.byId.get(snap.id);
         const synced = Boolean(live && live.sourceText === snap.sourceText);
-        const alignable = Boolean(!synced && live && live.validity === 'valid');
+        const alignable = Boolean(!synced && live && !live.broken);
         ranges.push({
             assembledEnd: range.end,
             assembledStart: range.start,

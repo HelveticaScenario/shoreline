@@ -79,29 +79,6 @@ extracts('Statements', [
         },
     ],
     [
-        'inside a function',
-        [
-            'const setup = () => {',
-            '  «const a = $saw(1)',
-            '  const b = a.lpf(800)»',
-            '  return b',
-            '}',
-        ],
-        {
-            function: [
-                'const setup = () => {',
-                '  function extractedFn() {',
-                '    const a = $saw(1)',
-                '    const b = a.lpf(800)',
-                '    return b',
-                '  }',
-                '  const b = extractedFn()',
-                '  return b',
-                '}',
-            ],
-        },
-    ],
-    [
         'that change a name around them',
         [
             'function f() {',

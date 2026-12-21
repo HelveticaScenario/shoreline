@@ -6,12 +6,12 @@ import type {
     Range,
     TextEdit,
 } from 'vscode-languageserver-protocol';
-import { LineIndex, type CompileResult } from '@shoreline/lang';
+import { compiledPatch, LineIndex, type CompileResult } from '@shoreline/lang';
 import schemasJson from '../../../crates/modular/schemas.json';
 import { buildDeclarations } from '../../main/dsl/typescriptLibGen';
 import type { JsonRpcMessage } from '../framedJsonRpc';
 import { ShorelineLspServer, type ShorelineLspServerOptions } from '../server';
-import { compiledRun, lowerForRun } from './tscCompiler';
+import { lowerForRun } from './tscCompiler';
 
 const schemas = schemasJson as unknown as ModuleSchema[];
 let declarations: ReturnType<typeof buildDeclarations> | null = null;
@@ -230,8 +230,9 @@ export async function createLspTestClient(
             const run = lowerForRun(source);
             return 'status' in run
                 ? run
-                : compiledRun(
-                      run,
+                : compiledPatch(
+                      run.lowered,
+                      run.runTable,
                       await server.compileForRuntime({
                           requestId: 'test',
                           source: run.lowered.code,

@@ -398,7 +398,6 @@ describe('gate chain compilation', () => {
         // Tap = the gain stage; the gate stage reads from it.
         expect(moduleById(patch, '__vuTap_lead').moduleType).toBe('$gain');
         expect(patch.mixer?.strips[0]).toMatchObject({
-            gainModuleId: '__vuGain_lead',
             mute: true,
             muteModuleId: '__vuMute_lead',
         });

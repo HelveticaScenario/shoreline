@@ -16,13 +16,9 @@ export function run(
 ): unknown[] {
     const logged: unknown[] = [];
     const context = vm.createContext({
-        __sl_slot: (
-            _id: string,
-            _kind: string,
-            _deps: string[],
-            fn: () => void,
-        ) => fn(),
+        __sl_enter: () => {},
         __sl_in: (_name: string, fn: () => unknown) => fn(),
+        __sl_leave: () => {},
         __sl_track: (...args: unknown[]) => {
             logged.push(args);
             return args[1];
@@ -33,7 +29,7 @@ export function run(
         },
         ...globals,
     });
-    new vm.Script(`'use strict'; {\n${js}\n}`, {
+    new vm.Script(`'use strict'; (function () {\n${js}\n})();`, {
         filename: 'patch.js',
     }).runInContext(context);
     return logged;

@@ -209,7 +209,9 @@ extracts('Changes to names it can see', [
             ],
             function: [
                 'let n = 2',
-                'const extractedFn = () => [n++].concat(1)',
+                'function extractedFn() {',
+                '  return [n++].concat(1)',
+                '}',
                 'const o = extractedFn()',
             ],
         },

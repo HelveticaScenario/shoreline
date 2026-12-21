@@ -99,82 +99,80 @@ describe('a class member is refused', () => {
             'An optional chain cannot contain private identifiers.',
         ],
     ])('%j', (member, text, message) => {
-        expect(refusals(`const _ = () => { class A { ${member} } }`)).toEqual([
-            [text, message],
-        ]);
+        expect(refusals(`class A { ${member} }`)).toEqual([[text, message]]);
     });
 });
 
 describe('a form is refused', () => {
     test.each([
         [
-            'const _ = () => { abstract class A { abstract m() {} } }',
+            'abstract class A { abstract m() {} }',
             'abstract',
             "Method 'm' cannot have an implementation because it is marked abstract.",
         ],
         [
-            'const _ = () => { abstract class A { abstract private m(): void } }',
+            'abstract class A { abstract private m(): void }',
             'private',
             "'private' modifier must precede 'abstract' modifier.",
         ],
         [
-            'const _ = () => { abstract class A { abstract /* c */ private x: number } }',
+            'abstract class A { abstract /* c */ private x: number }',
             'private',
             "'private' modifier must precede 'abstract' modifier.",
         ],
         [
-            'const _ = () => { class B {} class A extends B { override constructor() {} } }',
+            'class B {} class A extends B { override constructor() {} }',
             'override constructor',
             'A constructor cannot be `override`.',
         ],
         [
-            'const _ = () => { class A { async m() { class B { declare x() {} } } } }',
+            'class A { async m() { class B { declare x() {} } } }',
             'declare',
             "Class methods cannot have the 'declare' modifier.",
         ],
         [
-            'const _ = () => { module Foo { const a = 1 } }',
+            'module Foo { const a = 1 }',
             'module',
             'Write `namespace` in place of `module`.',
         ],
         [
-            'const _ = () => { declare /* c */ module Foo { } }',
+            'declare /* c */ module Foo { }',
             'module',
             'Write `namespace` in place of `module`.',
         ],
         [
-            'const _ = () => { declare class A { m() {} } }',
+            'declare class A { m() {} }',
             'm',
             'A method of a declared class cannot have a body.',
         ],
         [
-            'const _ = () => { module "foo" {} }',
+            'module "foo" {}',
             'module',
             'A module with a name in quotes needs `declare`.',
         ],
         ['abstract interface I {}', 'I', 'An interface cannot be `abstract`.'],
         [
-            'const _ = () => { namespace N { const a = 1; export { a } } }',
+            'namespace N { const a = 1; export { a } }',
             'export { a }',
             'A namespace can only export names it declares.',
         ],
         [
-            'const _ = () => { function f(a? = 1) {} }',
+            'function f(a? = 1) {}',
             'a? = 1',
             'A parameter with a default is optional without its `?`.',
         ],
         [
-            'const _ = () => { function f(...a?) {} }',
+            'function f(...a?) {}',
             '...a?',
             'A rest parameter cannot be optional.',
         ],
         [
-            'const _ = () => { function f(a, this) {} }',
+            'function f(a, this) {}',
             'this',
             '`this` has to be the first parameter.',
         ],
         [
-            'const _ = () => { for (const x: number of []) {} }',
+            'for (const x: number of []) {}',
             'number',
             'The variable of a `for` loop cannot have a type.',
         ],
@@ -183,14 +181,14 @@ describe('a form is refused', () => {
             'new.target',
             "'new.target' can only be used in functions and class static block",
         ],
-        ['const _ = () => { let x\nx as any = 1 }', '=', "';' expected."],
+        ['let x\nx as any = 1', '=', "';' expected."],
         [
-            'const _ = 010',
+            '010',
             '010',
             "Octal literals are not allowed. Use the syntax '0o10'.",
         ],
         [
-            'const _ = <any>1 ** 2',
+            '<any>1 ** 2',
             '<any>1',
             expect.stringContaining('Consider enclosing'),
         ],

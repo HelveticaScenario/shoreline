@@ -60,7 +60,7 @@ describe('arithmetic methods', () => {
     });
 
     test('a collection keeps its width', () => {
-        const muls = run(`out: $c('c3', 'e3', 'g3').mul(2).scope()`).filter(
+        const muls = run(`$c('c3', 'e3', 'g3').mul(2).scope()`).filter(
             (m) => m.moduleType === '$mul',
         );
         expect(muls).toHaveLength(1);
@@ -68,7 +68,7 @@ describe('arithmetic methods', () => {
     });
 
     test('an empty collection builds nothing', () => {
-        const types = run(`const _ = $c().add(1).mul(2).round()`).map(
+        const types = run(`$c().add(1).mul(2).round()`).map(
             (m) => m.moduleType,
         );
         expect(types).not.toContain('$add');

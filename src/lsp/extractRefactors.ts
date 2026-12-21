@@ -147,8 +147,7 @@ class Extractor {
         if (!captures) {
             return null;
         }
-        const { list: statementList, statement } = listedStatement(value);
-        const isTopLevel = statementList.type === 'Program';
+        const { statement } = listedStatement(value);
         const name = unusedName('extractedFn', this.taken, '', 1);
         const uses = captures.params.map(({ use }) => use);
         return {
@@ -183,7 +182,6 @@ class Extractor {
                     ),
                     {
                         call: `${name}${list(own.map((param) => param.name))}(${args.join(', ')})`,
-                        constArrow: isTopLevel,
                         name,
                         params: params.join(', '),
                         returnType,

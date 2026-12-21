@@ -5,7 +5,6 @@ import { run } from './loweringRunner';
 
 describe('an error in a lowered patch is at its place in the patch', () => {
     const helpers = {
-        __sl_in: (_name: string, fn: () => unknown) => fn(),
         boom: () => {
             throw new Error('kaboom');
         },

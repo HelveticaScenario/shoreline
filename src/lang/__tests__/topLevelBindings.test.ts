@@ -28,11 +28,13 @@ import {
     SHORELINE_PRETTIER_PLUGINS,
 } from '../prettierPlugin';
 
-const parseV2 = (source: string) => parseShoreline(source, { cache: false });
+const parseSource = (source: string) =>
+    parseShoreline(source, { cache: false });
 
-const validateV2 = (source: string) => validateShorelineAst(parseV2(source));
+const validateSource = (source: string) =>
+    validateShorelineAst(parseSource(source));
 
-const formatV2 = (source: string) =>
+const formatSource = (source: string) =>
     prettier.format(source, {
         parser: SHORELINE_PARSER,
         plugins: SHORELINE_PRETTIER_PLUGINS,
@@ -54,7 +56,7 @@ describe('top-level const bindings and void global calls', () => {
             'const melody = $`c4 e4 g4`',
             'lead: $saw(melody).lpf(opts.cutoff)',
         ].join('\n');
-        const parsed = parseV2(src);
+        const parsed = parseSource(src);
         expect(parsed.recovered).toBe(false);
         const validation = validateShorelineAst(parsed);
         expect(validation.diagnostics).toEqual([]);
@@ -77,7 +79,7 @@ describe('top-level const bindings and void global calls', () => {
     });
 
     it('lowers top-level const bindings and global calls properly in check and runtime modes', () => {
-        const parsed = parseV2(
+        const parsed = parseSource(
             [
                 '$setTempo(120)',
                 'console.log("ok")',
@@ -98,7 +100,9 @@ describe('top-level const bindings and void global calls', () => {
         expect(runtime.code).toContain(
             '__sl_in("console.log", () => (console.log("ok")));',
         );
-        expect(runtime.code).toContain('x = __sl_in("x", () => (1 + 2));');
+        expect(runtime.code).toContain(
+            'const x: number = __sl_in("x", () => (1 + 2));',
+        );
         expect(runtime.code).toContain(
             'const __sl_t0 = __sl_track(0, __sl_in("bass", () => ($saw(x))));',
         );
@@ -125,19 +129,19 @@ describe('top-level const bindings and void global calls', () => {
             '42',
             '$setTempo(120).toString()',
         ]) {
-            const res = validateV2(good);
+            const res = validateSource(good);
             expect(res.diagnostics, good).toEqual([]);
         }
     });
 
     it('rejects track labels colliding with top-level const bindings', () => {
-        const res = validateV2('const bass = 1\nbass: $saw("c2")');
+        const res = validateSource('const bass = 1\nbass: $saw("c2")');
         expect(res.diagnostics).toHaveLength(1);
         expect(res.diagnostics[0].code).toBe('SL1002');
     });
 
     it('never hoists := into the top-level scope from tracks, top-level consts, or top-level global calls', () => {
-        const parsed = parseV2(
+        const parsed = parseSource(
             [
                 '$setTempo(bpm := 120)',
                 'const s = $saw(f := "c2").lpf(f)',
@@ -169,15 +173,15 @@ describe('top-level const bindings and void global calls', () => {
             'bass: $saw(seq).lpf(800)',
             '',
         ].join('\n');
-        const once = await formatV2(src);
+        const once = await formatSource(src);
         expect(once).toContain('$setTempo(128)');
         expect(once).toContain(
             'const seq = $`c4 e4 g4`.groove(g).velocity(g._velocity)',
         );
         expect(once).toContain('bass: $saw(seq).lpf(800)');
-        const twice = await formatV2(once);
+        const twice = await formatSource(once);
         expect(twice).toBe(once);
-        expect(sameProgram(parseV2(src), parseV2(once))).toBe(true);
+        expect(sameProgram(parseSource(src), parseSource(once))).toBe(true);
     });
 });
 
@@ -188,7 +192,7 @@ describe('top-level syntax edge cases', () => {
             'const g = [1].map(({ a = 1 }) => a)',
             'const h = true ? ({ a = 1 }) => a : ({ b = 2 }) => b',
         ].join('\n');
-        const parsed = parseV2(src);
+        const parsed = parseSource(src);
         expect(parsed.recovered).toBe(false);
         expect(validateShorelineAst(parsed).diagnostics).toEqual([]);
     });
@@ -203,7 +207,7 @@ describe('top-level syntax edge cases', () => {
             '}',
             'lead: $saw("c3")',
         ].join('\n');
-        const parsed = parseV2(src);
+        const parsed = parseSource(src);
         expect(parsed.recovered).toBe(false);
         const fnBinding = topLevelConstBinding(parsed.program.body[0]);
         if (!fnBinding) {
@@ -223,7 +227,7 @@ describe('top-level syntax edge cases', () => {
 
     it('tracks isPlayedMono through const bindings', () => {
         const src = ['const osc = $saw("c2")', 'lead$0m: osc'].join('\n');
-        const parsed = parseV2(src);
+        const parsed = parseSource(src);
         const scopes = buildScopes(parsed.program);
         const oscBinding = topLevelConstBinding(parsed.program.body[0]);
         if (!oscBinding) {
@@ -249,11 +253,11 @@ describe('top-level syntax edge cases', () => {
             "bass: (function () { return $saw('c2') })",
             'bass: (class {})',
         ]) {
-            const formatted = await formatV2(src);
-            const reparsed = parseV2(formatted);
+            const formatted = await formatSource(src);
+            const reparsed = parseSource(formatted);
             expect(reparsed.recovered, src).toBe(false);
-            expect(sameProgram(parseV2(src), reparsed), src).toBe(true);
-            expect(await formatV2(formatted), src).toBe(formatted);
+            expect(sameProgram(parseSource(src), reparsed), src).toBe(true);
+            expect(await formatSource(formatted), src).toBe(formatted);
         }
     });
 
@@ -268,7 +272,7 @@ describe('top-level syntax edge cases', () => {
             'const r = ({ a = 1 }, b = /[)]/) => a',
             'const tpl = ({ a = 1 }, b = `${`)`}`) => a',
         ]) {
-            const parsed = parseV2(src);
+            const parsed = parseSource(src);
             expect(parsed.recovered, src).toBe(false);
             expect(validateShorelineAst(parsed).diagnostics, src).toEqual([]);
         }
@@ -291,7 +295,7 @@ describe('top-level syntax edge cases', () => {
             'import x = require("y")',
             'await 1',
         ]) {
-            const diags = validateV2(bad).diagnostics;
+            const diags = validateSource(bad).diagnostics;
             expect(diags, bad).toHaveLength(1);
         }
     });
@@ -303,7 +307,7 @@ describe('top-level syntax edge cases', () => {
             'const f = (x: number) => x + 1',
             'bass: $lpf(s, f(n))',
         ].join('\n');
-        const effParsed = parseV2(effSrc);
+        const effParsed = parseSource(effSrc);
         const effScopes = buildScopes(effParsed.program);
         const bindingN = effScopes.root.bindings.get('n')!;
         const bassStmt = effParsed.program.body[3];
@@ -325,7 +329,7 @@ describe('top-level syntax edge cases', () => {
 
         // takenNames follows m -> Math
         const tnSrc = 'Math: $saw("c2")\nconst m = Math\nlead: m.abs(1)';
-        const tnParsed = parseV2(tnSrc);
+        const tnParsed = parseSource(tnSrc);
         const mStart = tnSrc.lastIndexOf('m.abs');
         expect(
             new TakenNames(['Math'], tnParsed.program).isUsedAt({
@@ -336,7 +340,7 @@ describe('top-level syntax edge cases', () => {
 
         // renameProblem rejects __sl_x
         const renSrc = 'const a = 1\nlead: $saw(a)';
-        const renParsed = parseV2(renSrc);
+        const renParsed = parseSource(renSrc);
         const renVal = validateShorelineAst(renParsed);
         const problem = renameProblem(
             { parsed: renParsed, validation: renVal },
@@ -350,13 +354,13 @@ describe('top-level syntax edge cases', () => {
         expect(problem).toContain('cannot be used here');
 
         // inlineTarget refuses duplicate declarations
-        const dupParsed = parseV2('const a = 1\nconst a = 2\nbass: a');
+        const dupParsed = parseSource('const a = 1\nconst a = 2\nbass: a');
         const firstA = topLevelConstBinding(dupParsed.program.body[0])!.id;
         expect(inlineTarget(dupParsed, firstA)).toBeNull();
     });
 
     it('parses keyword track names', () => {
-        const kwTrack = parseV2("type: $saw('c2')");
+        const kwTrack = parseSource("type: $saw('c2')");
         expect(kwTrack.recovered).toBe(false);
         expect(validateShorelineAst(kwTrack).diagnostics).toEqual([]);
         expect(isTrackStatement(kwTrack.program.body[0])).toBe(true);
@@ -369,7 +373,7 @@ describe('top-level syntax edge cases', () => {
             'import("foo")',
             'import.meta',
         ]) {
-            const diags = validateV2(bad).diagnostics;
+            const diags = validateSource(bad).diagnostics;
             expect(diags, bad).toHaveLength(1);
             expect(diags[0].code, bad).toBe('SL1004');
         }
@@ -381,7 +385,7 @@ describe('top-level syntax edge cases', () => {
             "const cut = $slider('cut', 800, 100, 4000)",
             "lead: $saw('c4').lpf(cut)",
         ].join('\n');
-        const autoParsed = parseV2(autoSrc);
+        const autoParsed = parseSource(autoSrc);
         const autoScopes = buildScopes(autoParsed.program);
         const cutId = topLevelConstBinding(autoParsed.program.body[0])!.id;
         const autoTarget = inlineTarget(autoParsed, cutId)!;
@@ -396,7 +400,7 @@ describe('top-level syntax edge cases', () => {
             "const freq = 'c4'",
             'lead: $saw(freq)',
         ].join('\n');
-        const colParsed = parseV2(colSrc);
+        const colParsed = parseSource(colSrc);
         const colScopes = buildScopes(colParsed.program);
         const freqId = topLevelConstBinding(colParsed.program.body[0])!.id;
         const colTarget = inlineTarget(colParsed, freqId)!;
@@ -408,7 +412,7 @@ describe('top-level syntax edge cases', () => {
             '// @collapsed',
             "kick: $tr808.kick($`x`, { decay: $slider('decay', 3, 0, 5) })",
         ].join('\n');
-        const firstColParsed = parseV2(firstColSrc);
+        const firstColParsed = parseSource(firstColSrc);
         expect(
             insertionOffset(firstColParsed, firstColParsed.program.body[0]),
         ).toBe(0);

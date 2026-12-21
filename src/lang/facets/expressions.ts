@@ -1,4 +1,4 @@
-import type { ShorelineNode } from '../ast';
+import { outerRange, type ShorelineNode } from '../ast';
 import { isPatternTag } from '../astLiterals';
 import { unwrapAssertions } from '../nodeQueries';
 import { diffAndSpliceArray } from './arrays';
@@ -17,6 +17,7 @@ import {
     isBinaryExpression,
     isSimpleArray,
     isSimpleObject,
+    sameMeaning,
 } from './syntax';
 
 /** The committed `node` with `inner`, a node inside it, replaced by `text`. */
@@ -92,23 +93,48 @@ export function diffAndSpliceExpr(
         return ctx.selected ? committedAround(ctx, cNode, cUn, chain) : '';
     }
 
-    // Structural fallback at this expression level (or leaf value replacement).
-    const isTopLevelBody = !cleanPrefix;
-    if (isTopLevelBody) {
-        ctx.structural = true;
-    }
     const isPattern =
         lUn.type === 'TaggedTemplateExpression' && isPatternTag(lUn);
     if (
-        takeFacet(
-            ctx,
-            isTopLevelBody ? 'body' : cleanPrefix,
-            isTopLevelBody ? 'structural' : 'modified',
-            isPattern ? 'pattern' : fallbackLabel,
-            lNode,
-        )
+        cleanPrefix
+            ? takeFacet(
+                  ctx,
+                  cleanPrefix,
+                  'modified',
+                  isPattern ? 'pattern' : fallbackLabel,
+                  lNode,
+              )
+            : takeBody(ctx, lNode, isPattern ? 'pattern' : fallbackLabel)
     ) {
-        return liveText(ctx, lNode);
+        return liveText(ctx, outerRange(lNode));
     }
     return ctx.selected ? committedText(ctx, cNode) : '';
+}
+
+function takeBody(
+    ctx: DiffContext,
+    lNode: ShorelineNode,
+    label: string,
+): boolean {
+    return takeFacet(ctx, 'body', 'structural', label, lNode);
+}
+
+/**
+ * Diffs a statement's root expression as `diffAndSpliceExpr` does. A change
+ * no facet stands for, such as `$delay` to `delay`, changes it whole.
+ */
+export function diffAndSpliceRoot(
+    cNode: ShorelineNode,
+    lNode: ShorelineNode,
+    label: string,
+    ctx: DiffContext,
+): string {
+    const reported = ctx.facets.length;
+    const text = diffAndSpliceExpr(cNode, lNode, '', label, ctx);
+    if (ctx.facets.length > reported || sameMeaning(cNode, lNode)) {
+        return text;
+    }
+    return takeBody(ctx, lNode, label)
+        ? liveText(ctx, outerRange(lNode))
+        : text;
 }

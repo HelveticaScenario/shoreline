@@ -1,9 +1,18 @@
-import { isIdentifier, type ShorelineNode } from '../ast';
+import {
+    isIdentifier,
+    outerRange,
+    type ShorelineNode,
+    type SourceSpan,
+} from '../ast';
 import { isPatternTag } from '../astLiterals';
 import { dotMember, unwrapAssertions } from '../nodeQueries';
 import { canonicalEqual } from './syntax';
 
-/** One link of a fluent chain, keyed by name and by repeats of that name. */
+/**
+ * One link of a fluent chain, keyed by name and by repeats of that name. A
+ * head's `outer` is its text with any cast or parentheses the steps after it
+ * apply to.
+ */
 export type ChainStep =
     | {
           kind: 'call';
@@ -13,6 +22,7 @@ export type ChainStep =
               type: 'CallExpression';
               arguments: ShorelineNode[];
           };
+          outer: SourceSpan;
       }
     | {
           kind: 'method';
@@ -38,6 +48,7 @@ export type ChainStep =
           name: string;
           key: string;
           node: ShorelineNode;
+          outer: SourceSpan;
       };
 
 /** Extracts a dotted `$namespace.fn` base callee name (e.g. `$tr808.kick` -> `tr808.kick`), or null. */
@@ -79,6 +90,7 @@ function assignChainKeys(rawSteps: RawChainStep[]): ChainStep[] {
 export function unwindChain(expr: ShorelineNode): ChainStep[] {
     const raw: RawChainStep[] = [];
     let cur: ShorelineNode = unwrapAssertions(expr);
+    let outer: SourceSpan = cur;
     while (true) {
         if (cur.type === 'CallExpression') {
             const call = cur as ShorelineNode & {
@@ -88,18 +100,19 @@ export function unwindChain(expr: ShorelineNode): ChainStep[] {
             };
             const ns = namespaceCalleeName(call.callee);
             if (ns !== null) {
-                raw.push({ kind: 'call', name: ns, node: call });
+                raw.push({ kind: 'call', name: ns, node: call, outer });
                 break;
             }
             const member = dotMember(call.callee);
             if (member) {
                 raw.push({
-                    dotStart: member.object.end,
+                    dotStart: outerRange(member.object).end,
                     kind: 'method',
                     name: member.name,
                     node: call,
                     object: member.object,
                 });
+                outer = outerRange(member.object);
                 cur = unwrapAssertions(member.object);
                 continue;
             }
@@ -108,29 +121,31 @@ export function unwindChain(expr: ShorelineNode): ChainStep[] {
                     kind: 'call',
                     name: call.callee.name.replace(/^\$/, '') || '$',
                     node: call,
+                    outer,
                 });
                 break;
             }
-            raw.push({ kind: 'base', name: call.type, node: call });
+            raw.push({ kind: 'base', name: call.type, node: call, outer });
             break;
         }
         const member = dotMember(cur);
         if (member) {
             raw.push({
-                dotStart: member.object.end,
+                dotStart: outerRange(member.object).end,
                 kind: 'member',
                 name: member.name,
                 node: cur,
                 object: member.object,
             });
+            outer = outerRange(member.object);
             cur = unwrapAssertions(member.object);
             continue;
         }
         if (cur.type === 'TaggedTemplateExpression' && isPatternTag(cur)) {
-            raw.push({ kind: 'base', name: 'pattern', node: cur });
+            raw.push({ kind: 'base', name: 'pattern', node: cur, outer });
             break;
         }
-        raw.push({ kind: 'base', name: cur.type, node: cur });
+        raw.push({ kind: 'base', name: cur.type, node: cur, outer });
         break;
     }
     raw.reverse();

@@ -9,7 +9,7 @@ import {
 } from '../ast';
 import { isPatternTag, stringLiteral } from '../astLiterals';
 import { openNode } from '../nodeBase';
-import { unwrapAssertions } from '../nodeQueries';
+import { unwrapAssertions, VALUE_WRAPPERS } from '../nodeQueries';
 import { canonical } from '../sameProgram';
 import { formatFacetLabel } from './ids';
 
@@ -32,6 +32,46 @@ export function canonicalFingerprint(node: ShorelineNode): string | null {
 export function canonicalEqual(a: ShorelineNode, b: ShorelineNode): boolean {
     const fa = canonicalFingerprint(a);
     return fa !== null && fa === canonicalFingerprint(b);
+}
+
+/** `value`, canonical data of a node, without casts, types and option order. */
+function meaning(value: unknown): unknown {
+    if (Array.isArray(value)) {
+        return value.map(meaning);
+    }
+    if (typeof value !== 'object' || value === null) {
+        return value;
+    }
+    const node = value as Record<string, unknown>;
+    if (VALUE_WRAPPERS.has(String(node.type)) && 'expression' in node) {
+        return meaning(node.expression);
+    }
+    const out: Record<string, unknown> = {};
+    for (const [key, child] of Object.entries(node)) {
+        if (key !== 'typeArguments') {
+            out[key] = meaning(child);
+        }
+    }
+    if (node.type === 'ObjectExpression' && Array.isArray(out.properties)) {
+        out.properties = out.properties
+            .map((property) => JSON.stringify(property))
+            .sort();
+    }
+    return out;
+}
+
+/** Whether two expressions run alike: casts and option order aside. */
+export function sameMeaning(a: ShorelineNode, b: ShorelineNode): boolean {
+    if (canonicalEqual(a, b)) {
+        return true;
+    }
+    const [ca, cb] = [canonicalFingerprint(a), canonicalFingerprint(b)];
+    return (
+        ca !== null &&
+        cb !== null &&
+        JSON.stringify(meaning(JSON.parse(ca))) ===
+            JSON.stringify(meaning(JSON.parse(cb)))
+    );
 }
 
 /**
@@ -63,23 +103,6 @@ export function skipTrivia(
         break;
     }
     return i;
-}
-
-/**
- * Returns true if the first non-trivia token starting at `offset` is `.`
- * (or `?.`), and false when a closing `)` precedes the dot (parenthesized receiver).
- */
-export function hasDirectDotAt(
-    source: string,
-    offset: number,
-    limit: number,
-): boolean {
-    const i = skipTrivia(source, offset, limit);
-    if (i >= limit) {
-        return false;
-    }
-    const ch = source[i];
-    return ch === '.' || (ch === '?' && source[i + 1] === '.');
 }
 
 /**

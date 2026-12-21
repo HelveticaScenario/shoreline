@@ -27,7 +27,7 @@ test('a chain of 5000 calls has no errors', () => {
 test('a chain of 5000 calls runs as it is written', () => {
     const { code } = lowerSlotsForRuntime(buildPatchDocumentTree(parse(PATCH)));
     expect(code).toBe(
-        `let a;\n__sl_slot("const:a", "const", [], () => { a = __sl_in("a", () => ((() => { let seq; return $sine((seq = 1))${CHAIN}.gain(seq); })())); });\n__sl_slot("track:lead", "track", ["const:a"], () => { const __sl_t0 = __sl_track(0, __sl_in("lead", () => (a.gain($slider('level', 1, 0, 2))))); });`,
+        `const a = __sl_in("a", () => ((() => { let seq; return $sine((seq = 1))${CHAIN}.gain(seq); })()));\nconst __sl_t0 = __sl_track(0, __sl_in("lead", () => (a.gain($slider('level', 1, 0, 2)))));`,
     );
 });
 

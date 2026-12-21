@@ -11,6 +11,16 @@ import {
 } from './context';
 import { canonicalEqual, skipTrivia } from './syntax';
 
+/** Expressions a `.` after them would bind into. */
+const NEEDS_PARENS: ReadonlySet<string> = new Set([
+    'ArrowFunctionExpression',
+    'AwaitExpression',
+    'BinaryExpression',
+    'ConditionalExpression',
+    'LogicalExpression',
+    'UnaryExpression',
+]);
+
 /** The text of a tail step from its `.` to its end. */
 function stepText(
     source: string,
@@ -33,19 +43,26 @@ function liveStepSpan(
 /** Diffs the chain's head step and returns its spliced committed text. */
 function spliceHead(plan: ChainPlan, ctx: DiffContext): string {
     const { c0, l0, joinStep } = plan;
-    const committed = () => (ctx.selected ? committedText(ctx, c0.node) : '');
+    if (c0.kind === 'method' || c0.kind === 'member') {
+        return '';
+    }
+    if (l0.kind === 'method' || l0.kind === 'member') {
+        return '';
+    }
+    const around = (text: string) =>
+        committedWith(ctx, c0.outer, [
+            { end: c0.node.end, start: c0.node.start, text },
+        ]);
+    const committed = () => (ctx.selected ? committedText(ctx, c0.outer) : '');
     if (!plan.headAligned) {
         return takeFacet(ctx, joinStep('base'), 'modified', l0.name, l0.node)
-            ? liveText(ctx, l0.node)
+            ? liveText(ctx, l0.outer)
             : committed();
     }
     if (c0.kind === 'call' && l0.kind === 'call') {
         const replacements: TextReplace[] = [];
         diffAndSpliceCallArgs(c0, l0, joinStep(c0.key), ctx, replacements);
-        return ctx.selected ? committedWith(ctx, c0.node, replacements) : '';
-    }
-    if (c0.kind !== 'base' || l0.kind !== 'base') {
-        return '';
+        return ctx.selected ? committedWith(ctx, c0.outer, replacements) : '';
     }
     if (canonicalEqual(c0.node, l0.node)) {
         return committed();
@@ -58,10 +75,11 @@ function spliceHead(plan: ChainPlan, ctx: DiffContext): string {
             'pattern',
             l0.node,
         )
-            ? liveText(ctx, l0.node)
+            ? liveText(ctx, l0.outer)
             : committed();
     }
-    return ctx.diffExpr(c0.node, l0.node, joinStep('base'), 'base');
+    const text = ctx.diffExpr(c0.node, l0.node, joinStep('base'), 'base');
+    return ctx.selected ? around(text) : '';
 }
 
 /** The spliced text of each committed tail step that pairs with a live one. */
@@ -145,6 +163,7 @@ function takeRemovedSteps(
     lEnd: number,
 ): Set<number> {
     const taken = new Set<number>();
+    const headEnd = 'outer' in plan.l0 ? plan.l0.outer.end : plan.l0.node.end;
     plan.cTail.forEach((cStep, ci) => {
         if (plan.pairedByC.has(ci) || plan.swapByC.has(ci)) {
             return;
@@ -157,8 +176,7 @@ function takeRemovedSteps(
                 break;
             }
         }
-        const anchor =
-            prevLi >= 0 ? plan.lTail[prevLi].node.end : plan.l0.node.end;
+        const anchor = prevLi >= 0 ? plan.lTail[prevLi].node.end : headEnd;
         const next = plan.lTail[prevLi + 1];
         const gapEnd = next ? liveStepSpan(ctx, next).start : lEnd;
         const span = { end: Math.max(anchor, gapEnd), start: anchor };
@@ -188,7 +206,7 @@ export function diffAndSpliceChain(
     prefix: string,
     ctx: DiffContext,
 ): string | null {
-    const plan = planChain(cUn, lUn, prefix, ctx);
+    const plan = planChain(cUn, lUn, prefix);
     if (!plan) {
         return null;
     }
@@ -226,5 +244,12 @@ export function diffAndSpliceChain(
             text: stepText(ctx.liveSource, plan.lTail[li]),
         });
     }
-    return headText + pieces.map((p) => p.text).join('');
+    // A bare committed head takes the parentheses its first step needs.
+    const head =
+        pieces.length > 0 &&
+        plan.cTail.length === 0 &&
+        NEEDS_PARENS.has(plan.c0.node.type)
+            ? `(${headText})`
+            : headText;
+    return head + pieces.map((p) => p.text).join('');
 }

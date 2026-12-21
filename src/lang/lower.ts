@@ -7,6 +7,7 @@ import {
     type InlineBindingExpression,
     type ShorelineNode,
     type SourceSpan,
+    type Statement,
     type TrackStatement,
 } from './ast';
 import { readBrokenText, writeBrokenText } from './brokenText';
@@ -15,9 +16,7 @@ import type { AnalyzedBinding, HoistTarget } from './hoistAnalysis';
 import type { BrokenStatement, ParseResult } from './parser';
 import { buildScopes, type ScopeIndex } from './scope';
 import {
-    topLevelConstBinding,
     topLevelGlobalCall,
-    type TopLevelConstBinding,
     type TopLevelGlobalCall,
 } from './topLevelStatements';
 import {
@@ -48,16 +47,17 @@ import {
 export {
     SHORELINE_PRELUDE_DTS,
     SL_BIND_FN,
+    SL_ENTER_FN,
     SL_IN_FN,
+    SL_LEAVE_FN,
     SL_MIXER_FN,
-    SL_SLOT_FN,
     SL_TRACK_FN,
     projectOriginalPosition,
 } from './spanEmitter';
 import { resultsOf } from './nodeQueries';
 import { walkAst } from './walk';
 
-/** For the checker, as a whole module, or to run, one slot at a time. */
+/** For the checker, as a whole module, or to run. */
 type LowerMode = 'check' | 'runtime';
 
 export type { LoweredSlotsResult } from './slotLowering';
@@ -158,8 +158,6 @@ class PatchLowerer implements SlotLoweringHost {
     private readonly source: string;
     private readonly scopes: ScopeIndex;
     private readonly trackIndexes: ReadonlyMap<TrackStatement, number>;
-    readonly topLevelConst: ReadonlyMap<ShorelineNode, TopLevelConstBinding>;
-    readonly topLevelCalls: ReadonlyMap<ShorelineNode, TopLevelGlobalCall>;
     private readonly bindings: ReadonlyMap<ShorelineNode, AnalyzedBinding>;
     private readonly hoists: ReadonlyMap<ShorelineNode, AnalyzedBinding[]>;
     readonly expectedTypeNames = new Map<string, string>();
@@ -181,24 +179,13 @@ class PatchLowerer implements SlotLoweringHost {
         this.trackIndexes = new Map(
             validation.validTracks.map((track, index) => [track, index]),
         );
-        const topLevelConst = new Map<ShorelineNode, TopLevelConstBinding>();
-        const topLevelCalls = new Map<ShorelineNode, TopLevelGlobalCall>();
-        for (const stmt of parsed.program.body) {
-            const binding = topLevelConstBinding(stmt);
-            if (binding) {
-                topLevelConst.set(stmt, binding);
-                continue;
-            }
-            const call = topLevelGlobalCall(stmt, this.scopes);
-            if (call) {
-                topLevelCalls.set(stmt, call);
-            }
-        }
-        this.topLevelConst = topLevelConst;
-        this.topLevelCalls = topLevelCalls;
         const { bindings } = validation;
         this.bindings = new Map(bindings.map((b) => [b.node, b]));
         this.hoists = Map.groupBy(bindings, ({ hoist }) => hoist.node);
+    }
+
+    globalCallOf(node: Statement): TopLevelGlobalCall | null {
+        return topLevelGlobalCall(node, this.scopes);
     }
 
     /** Writes the whole patch for the checker. */
@@ -534,9 +521,8 @@ export function lowerShoreline(
 }
 
 /**
- * Lowers the valid top-level slots of `tree` for isolated runtime execution,
- * skipping broken and errored slots while preserving exact `SpanMap`
- * positions back to `tree.source`.
+ * Lowers the slots of `tree` to the code the app runs. Text that does not
+ * parse and statements that run nothing are left out.
  */
 export function lowerSlotsForRuntime(
     tree: PatchDocumentTree,

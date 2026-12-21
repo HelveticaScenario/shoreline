@@ -156,7 +156,7 @@ describe('`:=` in a top-level destructuring default', () => {
         const tree = buildPatchDocumentTree(parsed);
         expect(tree.validation.diagnostics).toEqual([]);
         expect(lowerSlotsForRuntime(tree).code).toContain(
-            '({ a = (() => { let f; return $sine((f = 1)); })() } = ({}));',
+            'const { a = (() => { let f; return $sine((f = 1)); })() } = {};',
         );
     });
 });

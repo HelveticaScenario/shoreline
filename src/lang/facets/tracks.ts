@@ -7,7 +7,7 @@ import {
     type DiffContext,
     type TextReplace,
 } from './context';
-import { diffAndSpliceExpr } from './expressions';
+import { diffAndSpliceRoot } from './expressions';
 
 /**
  * Diffs two track statements: mute/solo (`state`), the `$group`/`$bus`
@@ -62,13 +62,7 @@ export function diffAndSpliceTrack(
         }
     }
 
-    const nextBody = diffAndSpliceExpr(
-        cTrack.body,
-        lTrack.body,
-        '',
-        'body',
-        ctx,
-    );
+    const nextBody = diffAndSpliceRoot(cTrack.body, lTrack.body, 'body', ctx);
     if (!ctx.selected) {
         return '';
     }

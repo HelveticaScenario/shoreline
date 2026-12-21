@@ -31,7 +31,6 @@ export interface DiffContext {
     readonly selected: ReadonlySet<string> | null;
     /** Facet IDs applied so far. */
     readonly applied: Set<string>;
-    structural: boolean;
 }
 
 export interface TextReplace {

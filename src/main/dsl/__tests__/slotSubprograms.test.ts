@@ -2,7 +2,7 @@ import { validatePatchGraph, type PatchGraph } from '@modular/core';
 import schemas from '@modular/core/schemas.json';
 import { buildPatchDocumentTree, parseShoreline } from '@shoreline/lang';
 import { describe, expect, it } from 'vitest';
-import { transpile } from '../../../lsp/__tests__/tscCompiler';
+import { slotTranspiler } from '../../../lsp/__tests__/tscCompiler';
 import { reconcilePatchBySimilarity } from '../../patchSimilarityRemap';
 import {
     executeSlotSubprograms,
@@ -16,28 +16,12 @@ import {
 } from '../slotRegistry';
 import { loadWav } from './runPatch';
 
-const SOURCE_MAP_COMMENT = /(?:^|\n)\/\/# sourceMappingURL=\S*\s*$/;
-const STRICT_DIRECTIVE = /^"use strict";/;
-
-const testTranspiler: SlotSubprogramTranspiler = {
-    async transpile(loweredCode: string) {
-        const output = transpile(loweredCode);
-        return {
-            jsCode: output.outputText
-                .replace(SOURCE_MAP_COMMENT, '\n')
-                .replace(STRICT_DIRECTIVE, ''),
-            sourceMapText: output.sourceMapText ?? '',
-            status: 'ok' as const,
-        };
-    },
-};
-
 function runSubprograms(
     source: string,
     registry: SlotRegistry,
     targetSlotIds?: ReadonlySet<string>,
 ) {
-    return executeSlotSubprograms(source, schemas, registry, testTranspiler, {
+    return executeSlotSubprograms(source, schemas, registry, slotTranspiler, {
         sampleRate: 48_000,
         targetSlotIds,
         validatePatch: validatePatchGraph,
@@ -290,11 +274,6 @@ describe('slot sub-program execution & SlotRegistry', () => {
         expect(init.status).toBe('ok');
         if (init.status !== 'ok') return;
         expect(validatePatchGraph(init.execution.patch)).toEqual([]);
-        // Modules created inside `voice("c2")` must belong to `track:bass`, NOT `const:voice`!
-        const bassSlot = init.execution.patch.slots?.find(
-            (s) => s.id === 'track:bass',
-        );
-        expect(bassSlot?.moduleIds.length).toBeGreaterThan(0);
         // `inc()` mutated the SAME outer `count` binding (`1 -> 2`), so `amp` received 2!
         const ampMod = init.execution.patch.modules.find((m) =>
             m.id.startsWith('bass/$amp'),
@@ -465,6 +444,36 @@ describe('slot sub-program execution & SlotRegistry', () => {
         expect(renamed.moduleIdRemap['lead/$saw-1']).toBe('pad/$saw-1');
     });
 
+    it('keeps the state of a module moved between a track and a new const', async () => {
+        const run = async (source: string) => {
+            const res = await runSubprograms(source, new SlotRegistry());
+            if (res.status !== 'ok') throw new Error(res.status);
+            return res.execution.patch;
+        };
+        const inline = await run('pad: $lpf($saw("c2"), "500hz")');
+        const extracted = await run(
+            'const s = $saw("c2")\npad: $lpf(s, "500hz")',
+        );
+        expect(
+            reconcilePatchBySimilarity(extracted, inline).moduleIdRemap,
+        ).toEqual({ 'pad/$saw-1': 's/$saw-1' });
+        expect(
+            reconcilePatchBySimilarity(inline, extracted).moduleIdRemap,
+        ).toEqual({ 's/$saw-1': 'pad/$saw-1' });
+
+        const shared = await run(
+            'const s = $saw("c2")\npad: $lpf(s, "500hz")\nlead: $hpf(s, "500hz")',
+        );
+        expect(
+            reconcilePatchBySimilarity(
+                shared,
+                await run(
+                    'pad: $lpf($saw("c2"), "500hz")\nlead: $hpf($sine("c4"), "500hz")',
+                ),
+            ).moduleIdRemap,
+        ).toMatchObject({ 'pad/$saw-1': 's/$saw-1' });
+    });
+
     it('clears every track when the buffer becomes empty', async () => {
         const registry = new SlotRegistry();
         await runSubprograms('bass: $saw("c2")', registry);
@@ -529,120 +538,78 @@ describe('slot sub-program execution & SlotRegistry', () => {
         expect(endLines).toContain(4);
     });
 
-    it('emits first-class PatchMixerSpec, PatchSlotSpec[], and ControlGroupSpec[] passing Rust validation', async () => {
-        const registry = new SlotRegistry();
+    it('sends the engine one mixer strip per track, group and bus', async () => {
         const res = await runSubprograms(
             [
-                '$setMainGain(4.2)',
-                'const root = "c2"',
                 'drums: $group()',
                 'verb: $bus((sig) => sig)',
-                '_kick$drums: $saw(root).lpf($slider("cutoff", 3, 0, 5)).track({ sends: [verb, 2.5] })',
+                '_kick$drums: $saw("c2").track({ sends: [verb, 2.5] })',
                 's_lead: $sine("e4")',
             ].join('\n'),
-            registry,
+            new SlotRegistry(),
         );
         expect(res.status).toBe('ok');
         if (res.status !== 'ok') return;
-
         const { patch } = res.execution;
         expect(validatePatchGraph(patch)).toEqual([]);
-
-        // First-class mixer structure
-        expect(patch.mixer).toBeDefined();
-        expect(patch.mixer?.outputModuleId).toBe('ROOT_OUTPUT');
-        expect(patch.mixer?.mainGainModuleId).toBe('__vuGain_main');
-        const byKey = new Map(
-            (patch.mixer?.strips ?? []).map((s) => [s.key, s]),
-        );
-        expect(byKey.get('drums')?.kind).toBe('group');
-        expect(byKey.get('verb')?.kind).toBe('bus');
-        expect(byKey.get('kick')?.group).toBe('drums');
-        expect(byKey.get('kick')?.mute).toBe(true);
-        expect(byKey.get('kick')?.sends).toEqual([
-            expect.objectContaining({ busKey: 'verb', level: 2.5 }),
-        ]);
-        expect(byKey.get('lead')?.solo).toBe(true);
-
-        // First-class slot ownership
-        const slotById = new Map((patch.slots ?? []).map((s) => [s.id, s]));
-        expect(slotById.get('track:drums')?.kind).toBe('group');
-        expect(slotById.get('track:verb')?.kind).toBe('bus');
-        expect(slotById.get('track:kick')?.hardDeps).toEqual(['const:root']);
-        expect(slotById.get('track:kick')?.symbolicDeps).toEqual(
-            expect.arrayContaining(['track:drums', 'track:verb']),
-        );
-        expect(slotById.get('track:kick')?.moduleIds).toContain('kick/$saw-1');
-        expect(slotById.get('track:lead')?.moduleIds).toContain('lead/$sine-1');
-
-        // First-class control groups linked to owning slot
-        expect(patch.controlGroups).toEqual([
-            expect.objectContaining({
-                controlModuleIds: [expect.stringContaining('cutoff')],
-                path: ['drums', 'kick'],
-                slotId: 'track:kick',
-            }),
+        const strip = (key: string, kind: string, rest: object = {}) => ({
+            key,
+            kind,
+            mute: false,
+            muteModuleId: `__vuMute_${key}`,
+            solo: false,
+            ...rest,
+        });
+        expect(patch.mixer?.strips).toEqual([
+            strip('drums', 'group'),
+            strip('verb', 'bus'),
+            strip('kick', 'track', { group: 'drums', mute: true }),
+            strip('lead', 'track', { solo: true }),
         ]);
     });
 
-    it('Rust validatePatchGraph accepts an audio-valid patch whatever its slot metadata says', async () => {
-        const registry = new SlotRegistry();
-        const res = await runSubprograms(
-            ['bass: $saw("c2")', 'lead: $sine("e4")'].join('\n'),
-            registry,
+    it('refuses a patch whose mixer the engine cannot gate, as an ordinary error', async () => {
+        const res = await executeSlotSubprograms(
+            'bass: $saw("c2")',
+            schemas,
+            new SlotRegistry(),
+            slotTranspiler,
+            {
+                validatePatch: (patch) => {
+                    patch.mixer!.strips[0].muteModuleId = '__vuMute_gone';
+                    return validatePatchGraph(patch);
+                },
+            },
         );
-        expect(res.status).toBe('ok');
-        if (res.status !== 'ok') return;
-
-        const corrupted = structuredClone(res.execution.patch);
-        const bassSlot = corrupted.slots?.find((s) => s.id === 'track:bass');
-        const leadSlot = corrupted.slots?.find((s) => s.id === 'track:lead');
-        expect(bassSlot && leadSlot).toBeTruthy();
-        leadSlot!.moduleIds.push(bassSlot!.moduleIds[0]);
-
-        expect(validatePatchGraph(corrupted)).toEqual([]);
+        expect(res.status).toBe('refused');
+        if (res.status !== 'refused') return;
+        expect(res.errors).toEqual([
+            expect.stringContaining("missing mute module '__vuMute_gone'"),
+        ]);
     });
 
-    it('attributes nested/empty $cGroup, $setEndOfChainCb, and signal-modulated mixer controls cleanly', async () => {
-        const registry = new SlotRegistry();
-        const res = await runSubprograms(
-            [
-                '$setEndOfChainCb((sig) => sig.lpf("4000hz"))',
-                'const lfo = $sine("1hz")',
-                'const unnamed = $cGroup("")',
-                'const custom = $cGroup("lead")',
-                'bass: $saw("c2").lpf($slider("cut", 2, 0, 5, custom)).gain($slider("g", 4, 0, 5, unnamed)).track({ gain: lfo })',
-                'lead: $sine("e4")',
-            ].join('\n'),
-            registry,
-        );
-        expect(res.status).toBe('ok');
-        if (res.status !== 'ok') return;
-        expect(validatePatchGraph(res.execution.patch)).toEqual([]);
-
-        const eocSlot = res.execution.patch.slots?.find(
-            (s) => s.id === 'setting:$setEndOfChainCb',
-        );
-        expect(eocSlot?.moduleIds.length).toBeGreaterThan(0);
-
-        // Explicit $cGroup("lead") used inside track:bass attributes to track:bass via control offset
-        const customGroup = res.execution.patch.controlGroups?.find(
-            (g) => g.path.length === 1 && g.path[0] === 'lead',
-        );
-        expect(customGroup?.slotId).toBe('track:bass');
-
-        // Empty-label $cGroup("") passes Rust validation
-        const emptyGroup = res.execution.patch.controlGroups?.find(
-            (g) => g.path.length === 1 && g.path[0] === '',
-        );
-        expect(emptyGroup?.slotId).toBe('track:bass');
-
-        // Signal-modulated track gain leaves gainModuleId unset (locked)
-        const bassStrip = res.execution.patch.mixer?.strips.find(
-            (s) => s.key === 'bass',
-        );
-        expect(bassStrip?.gainModuleId).toBeUndefined();
-    });
+    it.each([
+        ['track', 'echo: $saw("c2").add(echo.amp(2))'],
+        ['group', 'drums: $group((sig) => sig.amp(drums.level))'],
+        ['bus', 'verb: $bus((sig) => sig.amp(verb.level))'],
+    ])(
+        'runs a %s that reads its own tap with the whole mixer',
+        async (kind, reader) => {
+            const res = await runSubprograms(
+                [reader, '_lead: $sine("e4")'].join('\n'),
+                new SlotRegistry(),
+            );
+            expect(res.status).toBe('ok');
+            if (res.status !== 'ok') return;
+            expect(validatePatchGraph(res.execution.patch)).toEqual([]);
+            expect(
+                res.execution.patch.mixer?.strips.map((s) => [s.kind, s.mute]),
+            ).toEqual([
+                [kind, false],
+                ['track', true],
+            ]);
+        },
+    );
 
     it('remaps __argument_spans on scoped runs and keeps inline UI aligned on valid partially-spliced slots', async () => {
         const registry = new SlotRegistry();
@@ -693,7 +660,7 @@ describe('slot sub-program execution & SlotRegistry', () => {
             committedSnap,
             schemas,
             peerReg,
-            testTranspiler,
+            slotTranspiler,
             {
                 editorSource: editorLive,
                 sampleRate: 48_000,
@@ -744,7 +711,7 @@ describe('slot sub-program execution & SlotRegistry', () => {
             committedSnap,
             schemas,
             new SlotRegistry(),
-            testTranspiler,
+            slotTranspiler,
             {
                 editorSource: editorChangedPat,
                 sampleRate: 48_000,
@@ -802,7 +769,7 @@ describe('slot sub-program execution & SlotRegistry', () => {
         expect(res.diff.updatedSlots).toEqual(['track:c']);
         expect(validatePatchGraph(res.execution.patch)).toEqual([]);
     });
-    it('attributes hoisted nested var modules and refuses enum, namespace and reassigned-function errors', async () => {
+    it('runs hoisted nested vars and refuses enum, namespace and reassigned-function errors', async () => {
         const registry = new SlotRegistry();
         const v1 = [
             'const cfg = { cutoff: 800 }',
@@ -820,12 +787,6 @@ describe('slot sub-program execution & SlotRegistry', () => {
         expect(init.status).toBe('ok');
         if (init.status !== 'ok') return;
         expect(validatePatchGraph(init.execution.patch)).toEqual([]);
-
-        // Module created inside `if (true) { var lfo = $sine(0.5) }` is attributed to `stmt:leadNote,lfo`
-        const ifSlot = init.execution.patch.slots?.find(
-            (s) => s.id === 'stmt:leadNote,lfo',
-        );
-        expect(ifSlot?.moduleIds.length).toBeGreaterThan(0);
 
         const refusal = async (source: string) => {
             const res = await runSubprograms(
@@ -928,7 +889,7 @@ describe('slot sub-program execution & SlotRegistry', () => {
         const registry = new SlotRegistry();
         let kickExists = true;
         const run = (source: string) =>
-            executeSlotSubprograms(source, schemas, registry, testTranspiler, {
+            executeSlotSubprograms(source, schemas, registry, slotTranspiler, {
                 loadWav: (path: string) => {
                     if (!kickExists) {
                         throw new Error(`No such file ${path}`);
@@ -965,7 +926,6 @@ describe('slot sub-program execution & SlotRegistry', () => {
             name: null,
             order: 0,
             sourceText,
-            symbolicDeps: [],
         });
         const assembled = assembleCommittedSource([
             slot('const:a', 'const a = [1]'),
@@ -1007,7 +967,7 @@ describe('slot sub-program execution & SlotRegistry', () => {
             source,
             schemas,
             registry,
-            testTranspiler,
+            slotTranspiler,
             {
                 autoCommit: false,
                 sampleRate: 48_000,
@@ -1046,7 +1006,7 @@ describe('slot sub-program execution & SlotRegistry', () => {
             committed,
             schemas,
             new SlotRegistry(),
-            testTranspiler,
+            slotTranspiler,
             { editorSource: editor, sampleRate: 48_000 },
         );
         expect(res.status).toBe('ok');
@@ -1061,7 +1021,7 @@ describe('slot sub-program execution & SlotRegistry', () => {
             async transpile(loweredCode: string) {
                 const at = loweredCode.indexOf(marker);
                 if (at === -1) {
-                    return testTranspiler.transpile(loweredCode);
+                    return slotTranspiler.transpile(loweredCode);
                 }
                 return {
                     diagnostics: [
@@ -1133,7 +1093,7 @@ describe('slot sub-program execution & SlotRegistry', () => {
                   ]
                 : validatePatchGraph(patch);
         const run = (source: string) =>
-            executeSlotSubprograms(source, schemas, registry, testTranspiler, {
+            executeSlotSubprograms(source, schemas, registry, slotTranspiler, {
                 sampleRate: 48_000,
                 validatePatch,
             });

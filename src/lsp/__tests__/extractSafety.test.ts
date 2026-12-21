@@ -265,7 +265,9 @@ extracts('Guarded code that cannot throw', [
                 '}',
             ],
             function: [
-                'const extractedFn = (x: number) => x * 2',
+                'function extractedFn(x: number) {',
+                '  return x * 2',
+                '}',
                 'const f = (x: number) => (x > 0 ? extractedFn(x) : 0)',
             ],
         },
@@ -289,7 +291,9 @@ extracts('Guarded code that cannot throw', [
             function: [
                 'const rate = 3',
                 'let on = false',
-                'const extractedFn = () => rate * 2',
+                'function extractedFn() {',
+                '  return rate * 2',
+                '}',
                 'const f = () => (on ? extractedFn() : 0)',
             ],
         },
@@ -302,7 +306,9 @@ extracts('Order', [
         'const a = [$setTempo(120), «$setTempo(90)»]',
         {
             function: [
-                'const extractedFn = () => $setTempo(90)',
+                'function extractedFn() {',
+                '  return $setTempo(90)',
+                '}',
                 'const a = [$setTempo(120), extractedFn()]',
             ],
         },
@@ -313,7 +319,9 @@ extracts('Order', [
         {
             function: [
                 'const set = $setTempo',
-                'const extractedFn = () => set(90)',
+                'function extractedFn() {',
+                '  return set(90)',
+                '}',
                 'const a = [set(120), extractedFn()]',
             ],
         },
@@ -323,7 +331,9 @@ extracts('Order', [
         'const a = [Math.random(), «Math.random() * 2»]',
         {
             function: [
-                'const extractedFn = () => Math.random() * 2',
+                'function extractedFn() {',
+                '  return Math.random() * 2',
+                '}',
                 'const a = [Math.random(), extractedFn()]',
             ],
         },
@@ -338,7 +348,9 @@ extracts('Order', [
         {
             function: [
                 'let c = 0',
-                'const extractedFn = () => c + 1',
+                'function extractedFn() {',
+                '  return c + 1',
+                '}',
                 'const f = (cb: any) => [$super(1, cb), extractedFn()]',
                 'f((v: any) => (c++, $saw(v)))',
             ],
@@ -355,7 +367,9 @@ extracts('Order', [
                 '}',
             ],
             function: [
-                'const extractedFn = (o) => $saw(o.b)',
+                'function extractedFn(o) {',
+                '  return $saw(o.b)',
+                '}',
                 'const f = (o: any) => [$sine(o.a), extractedFn(o)]',
             ],
         },
@@ -374,7 +388,9 @@ extracts('Order', [
             ],
             function: [
                 'const notes = [0, 7]',
-                'const extractedFn = () => notes.length * 100',
+                'function extractedFn() {',
+                '  return notes.length * 100',
+                '}',
                 'kick: $mix(notes.map((n) => $saw(n))).lpf(extractedFn())',
             ],
         },

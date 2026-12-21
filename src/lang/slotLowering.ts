@@ -5,24 +5,20 @@ import {
     outerRange,
     type ShorelineNode,
     type SourceSpan,
+    type Statement,
     type TrackStatement,
+    type VariableDeclaration,
 } from './ast';
 import type { TrackCallSpan } from './lower';
-import {
-    isTrackSlotKind,
-    type PatchDocumentTree,
-    type PatchSlotNode,
-} from './slotTree';
+import type { PatchDocumentTree, PatchSlotNode } from './slotTree';
 import {
     PatchSpanMap,
+    SL_ENTER_FN,
     SL_IN_FN,
-    SL_SLOT_FN,
+    SL_LEAVE_FN,
     type SpanEmitter,
 } from './spanEmitter';
-import type {
-    TopLevelConstBinding,
-    TopLevelGlobalCall,
-} from './topLevelStatements';
+import type { TopLevelGlobalCall } from './topLevelStatements';
 
 export interface LoweredSlotsResult {
     code: string;
@@ -36,8 +32,7 @@ export interface LoweredSlotsResult {
 export interface SlotLoweringHost {
     readonly emitter: SpanEmitter;
     readonly trackCallSpans: TrackCallSpan[];
-    readonly topLevelConst: ReadonlyMap<ShorelineNode, TopLevelConstBinding>;
-    readonly topLevelCalls: ReadonlyMap<ShorelineNode, TopLevelGlobalCall>;
+    globalCallOf(node: Statement): TopLevelGlobalCall | null;
     emitRange(root: ShorelineNode, range: SourceSpan): void;
     emitTrackCall(
         track: TrackStatement,
@@ -46,214 +41,137 @@ export interface SlotLoweringHost {
     ): void;
 }
 
-/** Writes each valid slot as its own `__sl_slot(...)` call. */
+/**
+ * Writes each statement as the patch has it, naming the binding whose modules
+ * it builds: around a value with `__sl_in(name, () => (value))`, and around a
+ * statement that is no single value with `__sl_enter(name)` and
+ * `__sl_leave()`, which keep its declarations in the patch's own scope.
+ */
 class SlotLowerer {
     constructor(private readonly host: SlotLoweringHost) {}
 
-    /**
-     * Emits the valid slots wrapped in `__sl_slot(...)`, skipping broken and
-     * errored slots while preserving exact `SpanMap` segments back to the
-     * original patch text.
-     */
-    emitValidSlots(tree: PatchDocumentTree): void {
-        let emitted = 0;
-        let trackCursor = 0;
-        for (const slot of tree.slots) {
-            if (
-                slot.validity !== 'valid' ||
-                slot.kind === 'type' ||
-                !slot.node
-            ) {
-                continue;
-            }
-            if (emitted > 0) {
-                this.host.emitter.writeSynthetic('\n');
-            }
-            if (this.emitSlotRuntime(slot, trackCursor)) {
-                emitted += 1;
-                if (isTrackSlotKind(slot.kind)) {
-                    trackCursor += 1;
-                }
+    emitSlots(slots: readonly PatchSlotNode[]): void {
+        let separator = '';
+        for (const slot of slots) {
+            if (slot.node && slot.kind !== 'type') {
+                this.host.emitter.writeSynthetic(separator);
+                this.emitSlot(slot, slot.node);
+                separator = '\n';
             }
         }
     }
 
-    private bindingCaptureCounter = 0;
-    private hoistedRuntimeBindings = new Set<string>();
-
-    private emitHoistedBindings(names: readonly string[]): void {
-        const fresh = names.filter((n) => !this.hoistedRuntimeBindings.has(n));
-        if (fresh.length === 0) {
+    private emitSlot(slot: PatchSlotNode, node: Statement): void {
+        if (isTrackStatement(node)) {
+            this.emitTrack(node);
             return;
         }
-        for (const n of fresh) {
-            this.hoistedRuntimeBindings.add(n);
+        if (node.type === 'VariableDeclaration') {
+            this.emitVariables(node, slot.name ?? slot.id);
+            return;
         }
-        this.host.emitter.writeSynthetic(`let ${fresh.join(', ')};\n`);
+        const globalCall = this.host.globalCallOf(node);
+        if (globalCall) {
+            this.emitValueIn(globalCall.calleeName, globalCall.call);
+            this.host.emitter.writeSynthetic(';');
+            return;
+        }
+        const writeStatement = () => {
+            this.host.emitRange(node, node);
+            this.endStatement(node);
+        };
+        if (slot.kind === 'statement') {
+            this.emitBetween(slot.id, writeStatement);
+        } else if (
+            slot.name !== null &&
+            (node.type === 'TSEnumDeclaration' ||
+                node.type === 'TSModuleDeclaration')
+        ) {
+            this.emitBetween(slot.name, writeStatement);
+        } else {
+            writeStatement();
+        }
     }
 
-    /** Writes `pattern` as an assignment target, without its type. */
-    private emitPatternWithoutTypeAnnotation(pattern: ShorelineNode): void {
-        const { typeAnnotation } = pattern as ShorelineNode & {
-            typeAnnotation?: SourceSpan | null;
+    /** Writes `value` with the modules it builds named after `binding`. */
+    private emitValueIn(binding: string, value: ShorelineNode): void {
+        const { emitter } = this.host;
+        emitter.writeSynthetic(
+            `${SL_IN_FN}(${JSON.stringify(binding)}, () => (`,
+        );
+        this.host.emitRange(value, outerRange(value));
+        emitter.writeSynthetic('))');
+    }
+
+    /** Writes a statement with the modules it builds named after `binding`. */
+    private emitBetween(binding: string, writeStatement: () => void): void {
+        const { emitter } = this.host;
+        emitter.writeSynthetic(`${SL_ENTER_FN}(${JSON.stringify(binding)});\n`);
+        writeStatement();
+        emitter.writeSynthetic(`\n${SL_LEAVE_FN}();`);
+    }
+
+    /**
+     * Writes a declaration with each name's modules named after it, so their
+     * IDs do not depend on the names declared beside it. The defaults of a
+     * destructuring pattern can build modules too, so `patternBinding` holds
+     * around the whole declaration.
+     */
+    private emitVariables(
+        node: VariableDeclaration,
+        patternBinding: string,
+    ): void {
+        const { emitter } = this.host;
+        const writeDeclaration = () => {
+            let cursor = node.start;
+            for (const { id, init } of node.declarations) {
+                if (!init) {
+                    continue;
+                }
+                const value = outerRange(init);
+                emitter.writeVerbatim(cursor, id.start);
+                this.host.emitRange(id, { end: value.start, start: id.start });
+                if (isIdentifier(id)) {
+                    this.emitValueIn(id.name, init);
+                } else {
+                    this.host.emitRange(init, value);
+                }
+                cursor = value.end;
+            }
+            emitter.writeVerbatim(cursor, node.end);
+            this.endStatement(node);
         };
-        this.host.emitRange(pattern, {
-            end: typeAnnotation?.start ?? pattern.end,
-            start: pattern.start,
+        if (node.declarations.every(({ id }) => isIdentifier(id))) {
+            writeDeclaration();
+        } else {
+            this.emitBetween(patternBinding, writeDeclaration);
+        }
+    }
+
+    private emitTrack(node: TrackStatement): void {
+        const { host } = this;
+        host.emitTrackCall(node, host.trackCallSpans.length, () => {
+            host.emitter.writeSynthetic(' ');
+            this.emitValueIn(node.label.parsed.name, node.body);
+            host.emitter.writeSynthetic(');');
         });
     }
 
-    private emitSlotRuntime(slot: PatchSlotNode, trackIndex: number): boolean {
+    /** Ends a statement the patch gives no `;`, so the next never continues it. */
+    private endStatement({ end }: Statement): void {
         const { emitter } = this.host;
-        const depsJson = JSON.stringify(slot.deps.consts);
-        const node = slot.node!;
-        const constBinding = this.host.topLevelConst.get(node);
-        if (constBinding) {
-            const { init, name } = constBinding;
-            const initRange = outerRange(init);
-            this.emitHoistedBindings([name]);
-            emitter.writeSynthetic(
-                `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, "const", ${depsJson}, () => { ${name} = ${SL_IN_FN}(${JSON.stringify(name)}, () => (`,
-            );
-            this.host.emitRange(init, initRange);
-            emitter.writeSynthetic(')); });');
-            return true;
+        if (emitter.source[end - 1] !== ';') {
+            emitter.writeSynthetic(';');
         }
-        if (node.type === 'FunctionDeclaration') {
-            // The declaration stays bare so JavaScript hoists it; the empty
-            // slot after it fails when its upstream does, so slots that call
-            // it are held too.
-            this.host.emitRange(node, node);
-            emitter.writeSynthetic(
-                `\n${SL_SLOT_FN}(${JSON.stringify(slot.id)}, "const", ${depsJson}, () => {});`,
-            );
-            return true;
-        }
-        if (
-            node.type === 'TSEnumDeclaration' ||
-            node.type === 'TSModuleDeclaration'
-        ) {
-            const { declaredNames } = slot;
-            if (declaredNames.length === 1) {
-                const name = declaredNames[0];
-                const captureVar = `__sl_b_${this.bindingCaptureCounter++}`;
-                this.emitHoistedBindings([name]);
-                emitter.writeSynthetic(`let ${captureVar};\n`);
-                emitter.writeSynthetic(
-                    `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, "const", ${depsJson}, () => { ${SL_IN_FN}(${JSON.stringify(name)}, () => {\n`,
-                );
-                this.host.emitRange(node, node);
-                emitter.writeSynthetic(
-                    `\n${captureVar} = ${name};\n}); });\nif (${captureVar} !== undefined) { ${name} = ${name} && typeof ${name} === "object" && typeof ${captureVar} === "object" ? Object.assign(${name}, ${captureVar}) : ${captureVar}; }`,
-                );
-                return true;
-            }
-            this.host.emitRange(node, node);
-            return true;
-        }
-        if (node.type === 'VariableDeclaration') {
-            const { declaredNames } = slot;
-            if (declaredNames.length > 0) {
-                this.emitHoistedBindings(declaredNames);
-                const patternScope = slot.name ?? slot.id;
-                emitter.writeSynthetic(
-                    `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, "const", ${depsJson}, () => {\n`,
-                );
-                // Each name builds its modules in its own scope, so their IDs
-                // do not depend on the names declared beside it.
-                for (const decl of node.declarations) {
-                    if (!decl.init) {
-                        continue;
-                    }
-                    const scope = isIdentifier(decl.id)
-                        ? decl.id.name
-                        : patternScope;
-                    emitter.writeSynthetic(
-                        `${SL_IN_FN}(${JSON.stringify(scope)}, () => { (`,
-                    );
-                    this.emitPatternWithoutTypeAnnotation(decl.id);
-                    emitter.writeSynthetic(' = (');
-                    this.host.emitRange(decl.init, outerRange(decl.init));
-                    emitter.writeSynthetic(')); });\n');
-                }
-                emitter.writeSynthetic('});');
-                return true;
-            }
-        }
-        const declaredNames = slot.kind === 'const' ? slot.declaredNames : [];
-        if (declaredNames.length > 0) {
-            const captureVar = `__sl_b_${this.bindingCaptureCounter++}`;
-            const namesList = declaredNames.join(', ');
-            this.emitHoistedBindings(declaredNames);
-            emitter.writeSynthetic(`let ${captureVar};\n`);
-            emitter.writeSynthetic(
-                `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, "const", ${depsJson}, () => {\n`,
-            );
-            this.host.emitRange(node, node);
-            emitter.writeSynthetic(
-                `\n${captureVar} = [${namesList}];\n});\nif (${captureVar}) { [${namesList}] = ${captureVar}; }`,
-            );
-            return true;
-        }
-        const globalCall = this.host.topLevelCalls.get(node);
-        if (globalCall) {
-            const { call, calleeName } = globalCall;
-            const callRange = outerRange(call);
-            emitter.writeSynthetic(
-                `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, ${JSON.stringify(slot.kind)}, ${depsJson}, () => { ${SL_IN_FN}(${JSON.stringify(calleeName)}, () => (`,
-            );
-            this.host.emitRange(call, callRange);
-            emitter.writeSynthetic(')); });');
-            return true;
-        }
-        if (isTrackStatement(node)) {
-            const body = outerRange(node.body);
-            emitter.writeSynthetic(
-                `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, ${JSON.stringify(slot.kind)}, ${depsJson}, () => { `,
-            );
-            this.host.emitTrackCall(node, trackIndex, () => {
-                emitter.writeSynthetic(
-                    ` ${SL_IN_FN}(${JSON.stringify(node.label.parsed.name)}, () => (`,
-                );
-                this.host.emitRange(node.body, body);
-                emitter.writeSynthetic(')));');
-            });
-            emitter.writeSynthetic(' });');
-            return true;
-        }
-        if (slot.kind === 'statement') {
-            const nestedVars = slot.declaredNames;
-            if (nestedVars.length > 0) {
-                const captureVar = `__sl_b_${this.bindingCaptureCounter++}`;
-                const namesList = nestedVars.join(', ');
-                this.emitHoistedBindings(nestedVars);
-                emitter.writeSynthetic(`let ${captureVar};\n`);
-                emitter.writeSynthetic(
-                    `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, "statement", ${depsJson}, () => { ${SL_IN_FN}(${JSON.stringify(slot.id)}, () => {\n`,
-                );
-                this.host.emitRange(node, node);
-                emitter.writeSynthetic(
-                    `\n${captureVar} = [${namesList}];\n}); });\nif (${captureVar}) { [${namesList}] = ${captureVar}; }`,
-                );
-                return true;
-            }
-            emitter.writeSynthetic(
-                `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, "statement", ${depsJson}, () => { ${SL_IN_FN}(${JSON.stringify(slot.id)}, () => {\n`,
-            );
-            this.host.emitRange(node, node);
-            emitter.writeSynthetic('\n}); });');
-            return true;
-        }
-        return false;
     }
 }
 
-/** Lowers the valid slots of `tree` through `host`, a runtime lowerer of `tree.parsed`. */
+/** Lowers the slots of `tree` through `host`, a runtime lowerer of `tree.parsed`. */
 export function lowerSlots(
     tree: PatchDocumentTree,
     host: SlotLoweringHost,
 ): LoweredSlotsResult {
-    new SlotLowerer(host).emitValidSlots(tree);
+    new SlotLowerer(host).emitSlots(tree.slots);
     const { emitter, trackCallSpans } = host;
     return {
         code: emitter.code,

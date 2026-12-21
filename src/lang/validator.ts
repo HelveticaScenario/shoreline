@@ -93,11 +93,7 @@ function leavesNameFree(binding: Binding, scopes: ScopeIndex): boolean {
 }
 
 /** Names the patch declares where its tracks are, beside the tracks' own. */
-function declaredNames(
-    program: Program,
-    bindings: readonly AnalyzedBinding[],
-    scopes: ScopeIndex,
-): Set<string> {
+function declaredNames(scopes: ScopeIndex): Set<string> {
     const names = new Set<string>();
     for (const binding of scopes.root.bindings.values()) {
         const { kind, name } = binding;
@@ -106,12 +102,6 @@ function declaredNames(
             kind !== 'inline' &&
             !leavesNameFree(binding, scopes)
         ) {
-            names.add(name);
-        }
-    }
-    const statements = new Set<ShorelineNode>(program.body);
-    for (const { hoist, name } of bindings) {
-        if (hoist.kind === 'statement' && statements.has(hoist.node)) {
             names.add(name);
         }
     }
@@ -422,7 +412,7 @@ export function validateShorelineAst({
     }
     const validTrackByName = readTopLevelTracks(
         program,
-        declaredNames(program, bindings, scopes),
+        declaredNames(scopes),
         report,
     );
     checkGroups(validTrackByName, report);

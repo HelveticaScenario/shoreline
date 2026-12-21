@@ -307,8 +307,8 @@ describe('sequencing', () => {
         expect(() => execPatch('out: $("m60")')).toThrow(
             /`m60` names a kit hit/,
         );
-        expect(() => execPatch('const _ = $("module(osc1:out:0)")')).toThrow();
-        expect(() => execPatch('const _ = $("2v")')).toThrow();
+        expect(() => execPatch('$("module(osc1:out:0)")')).toThrow();
+        expect(() => execPatch('$("2v")')).toThrow();
     });
 
     test('.scale rejects non-integer atoms at patch-graph validation', () => {

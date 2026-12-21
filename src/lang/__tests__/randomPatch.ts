@@ -45,30 +45,21 @@ class PatchWriter {
             () => this.track(groups),
             () => this.track(groups),
             () => `const ${this.name('c')} = ${this.value(2)}${this.semi()}`,
-            () => `{ ${this.blockBody()} }`,
+            () => `${this.call(2)}${this.semi()}`,
+            () => `let ${this.name('l')}: Signal | number = ${this.value(2)}`,
             () =>
                 `const ${this.name('f')} = (n: number) => ${this.body(2)}${this.semi()}`,
-            () => `$setTempo(${this.value(1)})${this.semi()}`,
+            () =>
+                `function ${this.name('g')}<T>(x: T): T { ${this.call(1)}; return x }`,
+            () =>
+                `if (${this.value(1)}) ${this.call(1)};\nelse { ${this.call(1)} }`,
+            () => `for (const v of [${this.value(1)}]) ${this.call(1)}`,
             () => `interface ${this.name('I')} { a: number; b?: string }`,
             () => `type ${this.name('T')} = (n: number) => string`,
-            () => `$setMainGain(${this.value(1)}) // ${this.value(0)}`,
-        ])();
-    }
-
-    private blockBody(): string {
-        return this.pick([
+            () => `{ enum ${this.name('E')} { A = ${this.value(1)}, B = 2 } }`,
             () =>
-                `let ${this.name('l')}: Signal | number = ${this.value(2)}; ${this.call(1)}`,
-            () =>
-                `function ${this.name('g')}<T>(x: T): T { ${this.call(1)}; return x } ${this.call(1)}`,
-            () =>
-                `if (${this.value(1)}) ${this.call(1)};\nelse { ${this.call(1)} }\n${this.call(1)}`,
-            () =>
-                `for (const v of [${this.value(1)}]) ${this.call(1)}; ${this.call(1)}`,
-            () => `enum ${this.name('E')} { A = ${this.value(1)}, B = 2 } 1`,
-            () =>
-                `namespace ${this.name('N')} { export const q = ${this.value(1)} } 1`,
-            () => this.call(2),
+                `namespace ${this.name('N')} { export const q = ${this.value(1)} }`,
+            () => `${this.call(1)} // ${this.value(0)}`,
         ])();
     }
 

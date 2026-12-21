@@ -20,10 +20,8 @@ describe('sliders', () => {
     test('$slider duplicate label throws', () => {
         expect(() =>
             execPatch(`
-                out: $c(
-                    $slider("Freq", 440, 20, 20000),
-                    $slider("Freq", 880, 20, 20000),
-                )
+                $slider("Freq", 440, 20, 20000)
+                $slider("Freq", 880, 20, 20000)
             `),
         ).toThrow('unique');
     });
@@ -45,10 +43,10 @@ describe('sliders', () => {
     });
 
     test('$slider records its call site', () => {
-        const result = runPatch('const a = 1\nout:\n  $slider("x", 1, 0, 2)');
+        const result = runPatch('const a = 1\n  $slider("x", 1, 0, 2)');
         expect(result.sliders[0].sourceLocation).toMatchObject({
             column: 3,
-            line: 3,
+            line: 2,
         });
     });
 
@@ -232,16 +230,14 @@ describe('buttons', () => {
     });
 
     test('duplicate labels throw across sliders and buttons', () => {
+        expect(() => execPatch('$slider("a", 0, -1, 1)\n$btn("a")')).toThrow(
+            'already used by a $slider()',
+        );
+        expect(() => execPatch('$btn("a")\n$toggleBtn("a", false)')).toThrow(
+            'unique',
+        );
         expect(() =>
-            execPatch('out: $c($slider("a", 0, -1, 1), $btn("a"))'),
-        ).toThrow('already used by a $slider()');
-        expect(() =>
-            execPatch('out: $c($btn("a"), $toggleBtn("a", false))'),
-        ).toThrow('unique');
-        expect(() =>
-            execPatch(
-                'out: $c($toggleBtn("a", false), $slider("a", 0, -1, 1))',
-            ),
+            execPatch('$toggleBtn("a", false)\n$slider("a", 0, -1, 1)'),
         ).toThrow('already used by a button');
     });
 

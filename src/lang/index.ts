@@ -39,6 +39,7 @@ export { isGlobal, rootOf } from './effects/values';
 export { callAnchor } from './runTable/callAnchor';
 export { namesIn, unusedName } from './scopeNames';
 export * from './compiledPatch';
+export * from './patchRun';
 export * from './textEdit';
 export * from './edits';
 export * from './controls';

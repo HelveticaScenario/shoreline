@@ -1,31 +1,23 @@
 import type { PatchGraph, ValidationError } from '@modular/core';
-import type { PatchDocumentTree, ShorelineDiagnostic } from '@shoreline/lang';
+import type {
+    PatchDocumentTree,
+    ShorelineDiagnostic,
+    TranspileResult,
+} from '@shoreline/lang';
 import type { DSLExecutionOptions, DSLExecutionResult } from '../executor';
 import type { PatchUpdateDiff, SlotMergePlan } from '../slotRegistry';
 
-export interface SlotTranspileResult {
-    status: 'ok';
-    jsCode: string;
-    sourceMapText: string;
-}
-
 export interface SlotSubprogramTranspiler {
-    transpile(
-        loweredCode: string,
-    ): Promise<
-        | SlotTranspileResult
-        | { status: 'refused'; diagnostics: ShorelineDiagnostic[] }
-        | { status: 'unavailable'; reason: string }
-    >;
+    transpile(loweredCode: string): Promise<TranspileResult>;
 }
 
 export interface SlotSubprogramOptions extends DSLExecutionOptions {
     /** Optional slot subset to commit (e.g. multiplayer user's claimed slots). */
     targetSlotIds?: ReadonlySet<string>;
     /**
-     * Optional live editor text when `source` is a Host-assembled committed
-     * multiplayer snapshot that differs from the local editor buffer; remaps
-     * returned UI/LSP coordinates onto `editorSource`.
+     * Optional live editor text when `source` is a text the Host made for a
+     * multiplayer run, which differs from the editor buffer; remaps
+     * returned UI/LSP coordinates and the lines errors name onto `editorSource`.
      */
     editorSource?: string;
     /** Optional graph validator (e.g. Rust `validatePatchGraph`); its errors refuse the patch. */
@@ -43,7 +35,6 @@ export type SlotSubprogramResult =
           status: 'ok';
           execution: DSLExecutionResult;
           diff: PatchUpdateDiff;
-          diagnostics: readonly ShorelineDiagnostic[];
           /** The validated merge; committing `plan.nextCommitted` records what `execution` plays. */
           plan: SlotMergePlan;
           tree: PatchDocumentTree;
@@ -54,7 +45,7 @@ export type SlotSubprogramResult =
           status: 'refused';
           /** Diagnostics that caused the refusal, in `source` coordinates; empty when `errors` say why. */
           diagnostics: readonly ShorelineDiagnostic[];
-          /** Errors that caused the refusal, their lines in `source`. */
+          /** Errors that caused the refusal, their lines in `editorSource`. */
           errors: readonly string[];
           /** The patch the graph validator refused, and why, when it did. */
           rejected?: {

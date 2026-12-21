@@ -114,10 +114,8 @@ function expectRenameAtDeclaration(
     const [target, line, character] = command!.arguments!;
     expect(target).toBe(uri);
     const at = new LineIndex(text).offsetAt(line, character);
-    const keywords = kind === 'constant' ? ['const '] : ['const ', 'function '];
-    expect(keywords.some((kw) => text.slice(at - kw.length, at) === kw)).toBe(
-        true,
-    );
+    const keyword = kind === 'constant' ? 'const ' : 'function ';
+    expect(text.slice(at - keyword.length, at)).toBe(keyword);
     expect(/^\w+/.exec(text.slice(at))![0]).toMatch(
         new RegExp(`^${NEW_NAME[kind]}\\d*$`),
     );

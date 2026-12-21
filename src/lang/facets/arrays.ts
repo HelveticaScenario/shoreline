@@ -1,4 +1,4 @@
-import type { ShorelineNode } from '../ast';
+import { outerRange, type ShorelineNode } from '../ast';
 import { lcsPairs } from '../lcs';
 import { unwrapAssertions } from '../nodeQueries';
 import { unwindChain } from './chain';
@@ -93,8 +93,8 @@ function isPureReorder(
 }
 
 /**
- * Diffs two array literals: element by element when their lengths match,
- * as one `order` facet when the elements only moved, and otherwise by LCS
+ * Diffs two array literals: element by element when every
+ * unchanged one kept its place, as one `order` facet when the elements only moved, and otherwise by LCS
  * anchors with the elements between them paired by shape.
  */
 export function diffAndSpliceArray(
@@ -110,8 +110,11 @@ export function diffAndSpliceArray(
     const cEls = cArr.elements as ShorelineNode[];
     const lEls = lArr.elements as ShorelineNode[];
     const reordered = isPureReorder(cEls, lEls);
+    const exact = computeArrayLcsByKey(cEls, lEls, canonicalFingerprint);
+    const inPlace =
+        cEls.length === lEls.length && exact.every(({ ci, li }) => ci === li);
 
-    if (cEls.length === lEls.length && !reordered) {
+    if (inPlace && !reordered) {
         const replacements: TextReplace[] = [];
         cEls.forEach((cEl, i) => {
             const lEl = lEls[i];
@@ -153,7 +156,12 @@ export function diffAndSpliceArray(
             formatFacetLabel(itemKey),
         );
         if (ctx.selected) {
-            out.push(text);
+            const { end, start } = outerRange(cEls[ci]);
+            out.push(
+                committedWith(ctx, { end, start }, [
+                    { end: cEls[ci].end, start: cEls[ci].start, text },
+                ]),
+            );
         }
     };
     const emitGap = (
@@ -172,7 +180,7 @@ export function diffAndSpliceArray(
             if (
                 takeFacet(ctx, itemKey, 'added', formatFacetLabel(itemKey), lEl)
             ) {
-                out.push(liveText(ctx, lEl));
+                out.push(liveText(ctx, outerRange(lEl)));
             }
         }
         const prevLive = lStart + paired > 0 ? lEls[lStart + paired - 1] : null;
@@ -193,15 +201,12 @@ export function diffAndSpliceArray(
             if (isSelected(ctx, facetId)) {
                 ctx.applied.add(facetId);
             } else if (ctx.selected) {
-                out.push(committedText(ctx, cEls[ci]));
+                out.push(committedText(ctx, outerRange(cEls[ci])));
             }
         }
     };
 
-    const anchors = [
-        ...computeArrayLcsByKey(cEls, lEls, canonicalFingerprint),
-        { ci: cEls.length, li: lEls.length },
-    ];
+    const anchors = [...exact, { ci: cEls.length, li: lEls.length }];
     let cCursor = 0;
     let lCursor = 0;
     for (const anchor of anchors) {
@@ -226,7 +231,7 @@ export function diffAndSpliceArray(
             emitGap(cCursor, anchor.ci, lCursor, anchor.li);
         }
         if (anchor.ci < cEls.length && ctx.selected) {
-            out.push(committedText(ctx, cEls[anchor.ci]));
+            out.push(committedText(ctx, outerRange(cEls[anchor.ci])));
         }
         cCursor = anchor.ci + 1;
         lCursor = anchor.li + 1;

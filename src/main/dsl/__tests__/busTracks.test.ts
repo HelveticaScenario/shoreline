@@ -82,7 +82,7 @@ describe('$bus tracks', () => {
         ],
         [
             'returned by a function',
-            'const mk = function () { return $bus() }\nverb: mk()',
+            'function mk() { return $bus() }\nverb: mk()',
         ],
         ['returned by an arrow', 'const mk = () => $bus()\nverb: mk()'],
         ['chosen by a condition', 'verb: true ? $bus() : $bus()'],
@@ -95,10 +95,7 @@ describe('$bus tracks', () => {
 
     test.each([
         ['made under another name', 'const make = $bus\nverb: make()'],
-        [
-            'held in an object property',
-            'const box = { b: $bus() }\nverb: box.b',
-        ],
+        ['held in a let', 'let b = $bus()\nverb: b'],
         ['passed through a function', 'const id = (x) => x\nverb: id($bus())'],
         ['chosen against a signal', "verb: true ? $bus() : $saw('c3')"],
     ])('a bus %s is refused', (_, source) => {
@@ -226,23 +223,23 @@ describe('no track reads a bus', () => {
     test.each([
         [
             'a mix kept from its function',
-            `const box: { mix?: any } = {}
-             verb: $bus((m) => (box.mix = m))
-             wet: $saw('c3').lpf(box.mix)`,
+            `let mix
+             verb: $bus((m) => (mix = m))
+             wet: $saw('c3').lpf(mix)`,
             /track wet uses the audio of bus verb \(line 3\)/,
         ],
         [
             "a mix driving a track's gain",
-            `const box: { mix?: any } = {}
-             verb: $bus((m) => (box.mix = m))
-             duck: $saw('c3').track({ gain: $motionFollower(box.mix) })`,
+            `let mix
+             verb: $bus((m) => (mix = m))
+             duck: $saw('c3').track({ gain: $motionFollower(mix) })`,
             /track duck uses the audio of bus verb/,
         ],
         [
             "a group's function",
-            `const box: { mix?: any } = {}
-             verb: $bus((m) => (box.mix = m))
-             drums: $group((sum) => sum.amp($motionFollower(box.mix)))
+            `let mix
+             verb: $bus((m) => (mix = m))
+             drums: $group((sum) => sum.amp($motionFollower(mix)))
              kick$drums: $sine('c1')`,
             /track drums uses the audio of bus verb/,
         ],
@@ -251,9 +248,9 @@ describe('no track reads a bus', () => {
     });
 
     test("a bus's own function and another bus may read its mix", () => {
-        const { patch } = runPatch(`const box: { mix?: any } = {}
-                 verb: $bus((m) => (box.mix = m).plate().lpf(m))
-                 echo: $bus((m) => m.amp($motionFollower(box.mix)))
+        const { patch } = runPatch(`let mix
+                 verb: $bus((m) => (mix = m).plate().lpf(m))
+                 echo: $bus((m) => m.amp($motionFollower(mix)))
                  lead: $saw('c3').track({ sends: [verb, echo] })`);
         const verbMix = params(patch, '$plate').input;
         expect(params(patch, '$lpf').cutoff).toEqual(verbMix);

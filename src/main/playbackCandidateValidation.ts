@@ -25,6 +25,7 @@ export function createPlaybackCandidateValidator(
         source: string,
         committedRegistry: SlotRegistry,
         targetSlotIds?: ReadonlySet<string>,
+        editorSource?: string,
     ): Promise<PlaybackValidationResult> {
         const uri = sessionBufferUri(activeWorkspaceRoot(), bufferPath);
         const signal = new AbortController().signal;
@@ -49,6 +50,7 @@ export function createPlaybackCandidateValidator(
                     {
                         ...baseOptions,
                         autoCommit: false,
+                        editorSource,
                         loadDrawing: (drawingPath, blend) => {
                             trackAsset(drawingPath);
                             return baseOptions.loadDrawing(drawingPath, blend);

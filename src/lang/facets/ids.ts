@@ -27,23 +27,11 @@ export interface DirtySlotFacet extends SlotFacet {
     readonly kind: DirtyFacetKind;
 }
 
-export interface SlotFacetDiff {
-    /** True when the whole slot (or its body expression) could not be aligned structurally. */
-    readonly structural: boolean;
-    readonly facets: readonly DirtySlotFacet[];
-}
-
 export interface SplicedSlotResult {
     /** True when at least one selected dirty facet was spliced onto `committedSource`. */
     readonly changed: boolean;
-    /** Resulting `.sl` source for this slot (equals `committedSource` if `!changed`). */
+    /** The slot's resulting source: `committedSource` when nothing changed. */
     readonly sourceText: string;
-    /** Facet IDs applied in this splice (may include whole `slotId` when fully applied). */
-    readonly appliedFacetIds: readonly string[];
-    /** Dirty facet IDs that remained unapplied after this splice. */
-    readonly remainingFacetIds: readonly string[];
-    /** True when the synthesized slot matches `liveSource` completely. */
-    readonly fullyApplied: boolean;
 }
 
 /** Splits a claim ID into its top-level slot ID and optional sub-slot facet key. */
@@ -61,13 +49,6 @@ export function parseFacetId(claimId: string): ParsedFacetId {
 /** Combines a top-level slot ID and facet key into a canonical facet claim ID. */
 export function makeFacetId(slotId: string, facetKey: string): string {
     return `${slotId}${FACET_SEPARATOR}${facetKey}`;
-}
-
-/** True when `claimId` is a sub-slot facet under `slotId` (or equals `slotId`). */
-export function belongsToSlot(claimId: string, slotId: string): boolean {
-    return (
-        claimId === slotId || claimId.startsWith(`${slotId}${FACET_SEPARATOR}`)
-    );
 }
 
 /**

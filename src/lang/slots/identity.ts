@@ -3,8 +3,8 @@ import {
     isTrackStatement,
     type ShorelineNode,
     type Statement,
+    type TSImportEqualsDeclaration,
 } from '../ast';
-import type { TopLevelBinding } from '../controls/bindingGroups';
 import type { ScopeIndex } from '../scope';
 import { patternNames } from '../scopeNames';
 import {
@@ -32,15 +32,44 @@ export interface SlotIdentity {
     readonly name: string | null;
     readonly declaredNames: readonly string[];
     readonly hoisted: boolean;
-    /** The declaration `// @collapsed` comments above it fold with, if any. */
-    readonly collapsible: TopLevelBinding | null;
+}
+
+/**
+ * Whether the name `alias` stands for has a value at run time. An alias of a
+ * namespace that holds only types is erased with it.
+ */
+function aliasesValue(
+    alias: TSImportEqualsDeclaration,
+    scopes: ScopeIndex,
+    seen: ReadonlySet<ShorelineNode> = new Set(),
+): boolean {
+    let root: ShorelineNode = alias.moduleReference;
+    while (root.type === 'TSQualifiedName') {
+        root = root.left;
+    }
+    if (!isIdentifier(root) || seen.has(alias)) {
+        return false;
+    }
+    const binding = scopes.root.bindings.get(root.name);
+    return (
+        !binding ||
+        scopes.declarationsOf(binding).some((name) => {
+            const declaration = scopes.parentOf(name);
+            return declaration?.type === 'TSImportEqualsDeclaration'
+                ? aliasesValue(declaration, scopes, new Set([...seen, alias]))
+                : !declaresTypesOnly(declaration);
+        })
+    );
 }
 
 /**
  * Whether `stmt` runs nothing: type declarations, ambient declarations, and
  * empty statements (a stray `;`).
  */
-export function isTypeOnlyTopLevel(stmt: Statement): boolean {
+function isTypeOnlyTopLevel(stmt: Statement, scopes: ScopeIndex): boolean {
+    if (stmt.type === 'TSImportEqualsDeclaration') {
+        return !aliasesValue(stmt, scopes);
+    }
     return (
         declaresTypesOnly(stmt) ||
         stmt.type === 'TSDeclareFunction' ||
@@ -49,11 +78,8 @@ export function isTypeOnlyTopLevel(stmt: Statement): boolean {
     );
 }
 
-/** Extracts all top-level runtime value binding names declared by `stmt`. */
-export function extractTopLevelDeclaredNames(stmt: Statement): string[] {
-    if (isTypeOnlyTopLevel(stmt)) {
-        return [];
-    }
+/** The names of the values that `stmt`, which runs, declares at the top level. */
+function topLevelDeclaredNames(stmt: Statement): string[] {
     let names: string[] = [];
     if (stmt.type === 'VariableDeclaration') {
         names = stmt.declarations.flatMap((decl) =>
@@ -63,6 +89,7 @@ export function extractTopLevelDeclaredNames(stmt: Statement): string[] {
         (stmt.type === 'FunctionDeclaration' ||
             stmt.type === 'ClassDeclaration' ||
             stmt.type === 'TSEnumDeclaration' ||
+            stmt.type === 'TSImportEqualsDeclaration' ||
             stmt.type === 'TSModuleDeclaration') &&
         stmt.id &&
         isIdentifier(stmt.id)
@@ -73,10 +100,7 @@ export function extractTopLevelDeclaredNames(stmt: Statement): string[] {
 }
 
 /** Root `var` bindings declared inside `node` (`if (x) { var y = 1 }`). */
-export function nestedRootVarsIn(
-    node: ShorelineNode,
-    scopes: ScopeIndex,
-): string[] {
+function nestedRootVarsIn(node: ShorelineNode, scopes: ScopeIndex): string[] {
     const out: string[] = [];
     for (const [name, binding] of scopes.root.bindings) {
         if (
@@ -136,7 +160,6 @@ function identity(
     fields: Pick<SlotIdentity, 'kind' | 'key'> & Partial<SlotIdentity>,
 ): SlotIdentity {
     return {
-        collapsible: null,
         declaredNames: [],
         hoisted: false,
         name: null,
@@ -153,13 +176,12 @@ export function slotIdentity(
         const name = stmt.label.parsed.name;
         const mixer = trackMixerOf(stmt.body, scopes);
         return identity({
-            collapsible: stmt,
             key: `track:${name}`,
             kind: mixer === 'bus' || mixer === 'group' ? mixer : 'track',
             name,
         });
     }
-    if (isTypeOnlyTopLevel(stmt)) {
+    if (isTypeOnlyTopLevel(stmt, scopes)) {
         const named =
             (stmt.type === 'TSTypeAliasDeclaration' ||
                 stmt.type === 'TSInterfaceDeclaration') &&
@@ -173,17 +195,15 @@ export function slotIdentity(
     const constBinding = topLevelConstBinding(stmt);
     if (constBinding) {
         return identity({
-            collapsible: constBinding.declaration,
             declaredNames: [constBinding.name],
             key: `const:${constBinding.name}`,
             kind: 'const',
             name: constBinding.name,
         });
     }
-    const declaredNames = extractTopLevelDeclaredNames(stmt);
+    const declaredNames = topLevelDeclaredNames(stmt);
     if (declaredNames.length > 0) {
         return identity({
-            collapsible: stmt.type === 'VariableDeclaration' ? stmt : null,
             declaredNames,
             hoisted: stmt.type === 'FunctionDeclaration',
             key: `const:${declaredNames.join(',')}`,
@@ -221,8 +241,8 @@ function hasMissingName(found: SlotIdentity): boolean {
 
 /**
  * The identity text that does not parse would have once it does, read from
- * the statements recovered from it, or else from how its text starts. Types
- * are not recovered: a slot that runs nothing cannot hold the patch back.
+ * the statements recovered from it, or else from how its text starts. A type
+ * gives none: its slot runs nothing.
  */
 export function recoverBrokenIdentity(
     text: string,

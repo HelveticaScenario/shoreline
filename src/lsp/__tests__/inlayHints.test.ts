@@ -26,7 +26,7 @@ describe('before a run', () => {
         ],
         [
             'a module',
-            `const seq = $midiCV()\nout: $adsr(seq‹._gate›, { attack: 1 })\nout2: $perc($clock‹._barTrigger›)`,
+            `const seq = $cycle($('c e g'))\nout: $adsr(seq‹._gate›, { attack: 1 })\nout2: $perc($clock‹._barTrigger›)`,
         ],
         [
             '$bars shows _freq into pitch/frequency inputs and _seconds into time inputs',
@@ -155,7 +155,7 @@ describe('cost', () => {
         Array.from(
             { length: lines / 3 },
             (_, i) =>
-                `const seq${i} = $\`c e g${i % 5}\`\n` +
+                `const seq${i} = $cycle($\`c e g${i % 5}\`)\n` +
                 `const env${i} = $adsr(seq${i}, { attack: 1 })\n` +
                 `t${i}: $saw(seq${i}).lpf('c5').amp(env${i})`,
         ).join('\n');

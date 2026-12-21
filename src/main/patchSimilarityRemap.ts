@@ -681,9 +681,26 @@ export function reconcilePatchBySimilarity(
     const desiredCtx = buildGraphContext(desiredGraph);
     const currentCtx = buildGraphContext(currentGraph);
 
-    // 2) Optimal assignment for the remaining modules, per binding and type:
-    // a module's `<binding>/` prefix keeps state from crossing between
-    // bindings that both patches have.
+    const desiredBindings = new Set(
+        desiredGraph.modules.map((m) => bindingOf(m.id)),
+    );
+    const currentBindings = new Set(
+        currentGraph.modules.map((m) => bindingOf(m.id)),
+    );
+    /** Whether state would cross between two bindings that both patches have. */
+    const crossesBindings = (
+        desired: ModuleSpec,
+        current: ModuleSpec,
+    ): boolean => {
+        const to = bindingOf(desired.id);
+        const from = bindingOf(current.id);
+        return (
+            to !== from && currentBindings.has(to) && desiredBindings.has(from)
+        );
+    };
+
+    // 2) Optimal assignment for the remaining modules, first per binding (a
+    // module id's `<binding>/` prefix) and type.
     const matchedDesiredIds = new Set<string>();
     const assignBucket = (
         moduleType: string,
@@ -709,16 +726,18 @@ export function reconcilePatchBySimilarity(
 
         for (let i = 0; i < m; i++) {
             for (let j = 0; j < n; j++) {
-                const score = moduleSimilarity(
-                    desiredGraph,
-                    desiredList[i],
-                    currentGraph,
-                    currentList[j],
-                    desiredDownstream,
-                    currentDownstream,
-                    desiredCtx,
-                    currentCtx,
-                );
+                const score = crossesBindings(desiredList[i], currentList[j])
+                    ? 0
+                    : moduleSimilarity(
+                          desiredGraph,
+                          desiredList[i],
+                          currentGraph,
+                          currentList[j],
+                          desiredDownstream,
+                          currentDownstream,
+                          desiredCtx,
+                          currentCtx,
+                      );
                 scoreMatrix[i][j] = score;
                 cost[i][j] = 1 - score;
             }
@@ -861,40 +880,29 @@ export function reconcilePatchBySimilarity(
         }
     }
 
-    // 3) A binding only one of the patches has (a renamed track or const)
-    // matches by type alone against the bindings only the other has, so a
-    // rename keeps its modules' state.
-    const desiredBindings = new Set(
-        desiredGraph.modules.map((m) => bindingOf(m.id)),
-    );
-    const currentBindings = new Set(
-        currentGraph.modules.map((m) => bindingOf(m.id)),
-    );
-    const renamedDesired = new Map<string, ModuleSpec[]>();
-    const renamedCurrent = new Map<string, ModuleSpec[]>();
+    // 3) What is left matches by type alone across bindings, so state follows
+    // a renamed track and a module moved into a new const or back out of one.
+    const leftoverDesired = new Map<string, ModuleSpec[]>();
+    const leftoverCurrent = new Map<string, ModuleSpec[]>();
     for (const desired of desiredLeft) {
-        const binding = bindingOf(desired.id);
         if (
-            binding !== null &&
-            !currentBindings.has(binding) &&
+            bindingOf(desired.id) !== null &&
             !matchedDesiredIds.has(desired.id)
         ) {
-            push(renamedDesired, desired.moduleType, desired);
+            push(leftoverDesired, desired.moduleType, desired);
         }
     }
     for (const current of currentGraph.modules) {
-        const binding = bindingOf(current.id);
         if (
-            binding !== null &&
-            !desiredBindings.has(binding) &&
+            bindingOf(current.id) !== null &&
             !usedCurrentIds.has(current.id) &&
             !RESERVED_MODULE_IDS.has(current.id)
         ) {
-            push(renamedCurrent, current.moduleType, current);
+            push(leftoverCurrent, current.moduleType, current);
         }
     }
-    for (const [moduleType, desiredList] of renamedDesired) {
-        const currentList = renamedCurrent.get(moduleType);
+    for (const [moduleType, desiredList] of leftoverDesired) {
+        const currentList = leftoverCurrent.get(moduleType);
         if (currentList) {
             assignBucket(moduleType, desiredList, currentList);
         }

@@ -14,6 +14,8 @@ import { walkAst, type AncestorStep } from './walk';
 
 export const BINDING_MESSAGES = {
     NOT_A_NAME: '`:=` binds a name: write `name := value`.',
+    UNSUPPORTED_IN_DECLARATION:
+        'Inline bindings (`:=`) are not supported in a top-level `enum`, or in a top-level `class` outside its methods. Name the value with a `const` before it.',
     UNSUPPORTED_IN_LOOP_HEAD:
         "Inline bindings (`:=`) are not supported in a loop's condition or update yet.",
     UNSUPPORTED_IN_SIGNATURE:
@@ -21,6 +23,16 @@ export const BINDING_MESSAGES = {
     UNSUPPORTED_IN_SUSPENDING_BRANCH:
         'Inline bindings (`:=`) are not supported in a branch of `?:`, `&&`, `||`, `??` or `?.` that uses `await` or `yield` yet.',
 } as const;
+
+/** Statements that braces can go around: any `let` or `const` in them is their own. */
+const DECLARES_NOTHING: ReadonlySet<string> = new Set([
+    'ForInStatement',
+    'ForOfStatement',
+    'ForStatement',
+    'IfStatement',
+    'SwitchStatement',
+    'ThrowStatement',
+]);
 
 /** The code a `:=` name's declaration goes before or around. */
 export interface HoistTarget {
@@ -130,8 +142,9 @@ export function resolveHoistTarget(
 
         // `:=` never hoists into the top-level scope: an inline binding inside
         // a track body, top-level `const` initializer or destructuring
-        // default, or top-level void call stays scoped to that expression via
-        // an IIFE. Extract-constant callers pass `allowTopLevel = true` so
+        // default, or top-level call stays scoped to that expression via an
+        // IIFE, and one in the head of an `if`, loop or `switch` to that
+        // statement. Extract-constant callers pass `allowTopLevel = true` so
         // extracted constants can hoist to Program.
         if (!allowTopLevel) {
             if (childKey === 'body' && isTrackStatement(parent)) {
@@ -162,9 +175,9 @@ export function resolveHoistTarget(
 
         if (isListed(ancestors[i])) {
             if (!allowTopLevel && parent.type === 'Program') {
-                return {
-                    error: 'Inline bindings (`:=`) cannot hoist into the top-level scope; place them inside a `const`, track, or block.',
-                };
+                return DECLARES_NOTHING.has(child.type)
+                    ? { target: targetOf('braceless', child) }
+                    : { error: BINDING_MESSAGES.UNSUPPORTED_IN_DECLARATION };
             }
             return { target: targetOf('statement', child) };
         }

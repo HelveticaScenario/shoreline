@@ -33,9 +33,7 @@ export function treeFrame(tree: PatchDocumentTree): LocationFrame {
 }
 
 export function editorTreeOf(source: string): PatchDocumentTree {
-    return buildPatchDocumentTree(
-        parseShoreline(source, { cache: false, recover: true }),
-    );
+    return buildPatchDocumentTree(parseShoreline(source));
 }
 
 /**

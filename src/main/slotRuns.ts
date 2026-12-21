@@ -12,7 +12,6 @@ export function createSlotRuns(host: SlotRunHost) {
     return {
         ...createSlotRunCommit(host, execution, submission),
         ...createSessionPatchStaging(host, execution, submission),
-        prewarmAsset: execution.prewarmAsset,
         validatePlaybackCandidate: createPlaybackCandidateValidator(
             host,
             execution,

@@ -1,4 +1,4 @@
-import type { Property, ShorelineNode } from '../ast';
+import { outerRange, type Property, type ShorelineNode } from '../ast';
 import { unwrapAssertions } from '../nodeQueries';
 import type { ChainStep } from './chain';
 import {
@@ -166,7 +166,7 @@ export function diffAndSpliceCallArgs(
         addable &&= isSelected(ctx, facetId);
         if (addable) {
             ctx.applied.add(facetId);
-            added.push(liveText(ctx, lArg));
+            added.push(liveText(ctx, outerRange(lArg)));
         }
     }
 
@@ -211,7 +211,7 @@ export function diffAndSpliceCallArgs(
             listEdits({
                 added,
                 inside: { end: call.end - 1, start: call.start + 1 },
-                items: cArgs,
+                items: cArgs.map(outerRange),
                 pad: '',
                 removed,
                 replaced,

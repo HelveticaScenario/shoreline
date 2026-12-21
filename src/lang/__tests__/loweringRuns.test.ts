@@ -1,34 +1,7 @@
-import * as vm from 'node:vm';
 import { describe, expect, test } from 'vitest';
 import type { TrackLabel } from '@shoreline/lang';
 import { transpile } from '../../lsp/__tests__/tscCompiler';
-import { lower } from './loweringRunner';
-
-/** Runs lowered JavaScript with unified `.sl` runtime stubs, returning what it logged. */
-function run(js: string, globals: Record<string, unknown> = {}): unknown[] {
-    const logged: unknown[] = [];
-    const context = vm.createContext({
-        __sl_slot: (
-            _id: string,
-            _kind: string,
-            _deps: string[],
-            fn: () => void,
-        ) => fn(),
-        __sl_in: (_name: string, fn: () => unknown) => fn(),
-        __sl_track: (...args: unknown[]) => {
-            logged.push(args);
-            return args[1];
-        },
-        log: (...values: unknown[]) => {
-            logged.push(...values);
-        },
-        ...globals,
-    });
-    new vm.Script(`'use strict'; {\n${js}\n}`, {
-        filename: 'patch.js',
-    }).runInContext(context);
-    return logged;
-}
+import { lower, run } from './loweringRunner';
 
 /** A track that ran with `label` and `value`. */
 const track = (name: string, label: Partial<TrackLabel>, value: unknown) => [
@@ -120,18 +93,14 @@ describe('a lowered patch runs with the values it means', () => {
             'if (true) log(a := 1); else log(a := 2);',
             [1],
         ],
-        ['an else if', '{ if (false) log(1)\nelse if (a := 2) log(a) }', [2]],
-        ['an if condition', '{ if (a := 2) log(a)\nlog(a) }', [2, 2]],
+        ['an else if', 'if (false) log(1)\nelse if (a := 2) log(a)', [2]],
         [
-            'a for start',
-            '{ for (let i = (n := 2); i > 0; i--) log(n) }',
-            [2, 2],
+            'an if condition',
+            'if (a := 2) log(a)\nlog(typeof a)',
+            [2, 'undefined'],
         ],
-        [
-            'a for-of value',
-            '{ for (const x of (a := [1])) log(a.length) }',
-            [1],
-        ],
+        ['a for start', 'for (let i = (n := 2); i > 0; i--) log(n)', [2, 2]],
+        ['a for-of value', 'for (const x of (a := [1])) log(a.length)', [1]],
         ['a for without braces', 'for (const n of [1, 2]) log(v := n)', [1, 2]],
         [
             'a while without braces',
@@ -143,7 +112,7 @@ describe('a lowered patch runs with the values it means', () => {
             'let i = 0\ndo log(v := i++); while (i < 2)',
             [0, 1],
         ],
-        ['a switch value', '{ switch (a := 1) { case 1: log(a) } }', [1]],
+        ['a switch value', 'switch (a := 1) { case 1: log(a) }', [1]],
         [
             'a switch case',
             'switch (1) { case 1: log(a := 1); case 2: log(a) }',
@@ -154,11 +123,7 @@ describe('a lowered patch runs with the values it means', () => {
             'try { log(a := 1); throw 0 } catch { log(a := 2) } finally { log(a := 3) }',
             [1, 2, 3],
         ],
-        [
-            'an arrow body',
-            'const f = (n) => log(v := n, v)\nconst _ = f(1)',
-            [1, 1],
-        ],
+        ['an arrow body', 'const f = (n) => log(v := n, v)\nf(1)', [1, 1]],
         ['an arrow body in parentheses', 'log(((s) => (y := s + 1))(1))', [2]],
         [
             'an arrow body over lines',
@@ -213,7 +178,7 @@ describe('a lowered patch runs with the values it means', () => {
         ],
         [
             'an import alias',
-            'namespace N { export const q = 3 }\nnamespace M { import z = N.q; log(z) }',
+            'namespace N { export const q = 3 }\nimport z = N.q\nlog(z)',
             [3],
         ],
         [
@@ -295,6 +260,87 @@ describe('a lowered patch runs with the values it means', () => {
     });
 });
 
+describe('top-level declarations keep the meaning JavaScript gives them', () => {
+    test.each<[string, string, unknown[]]>([
+        [
+            'a function in an `if` shares the `var` it changes',
+            'if (true) { var n = 0; var inc = () => { n++ } }\ninc(); inc()\nlog(n)',
+            [2],
+        ],
+        [
+            'a function in a loop sees a later write to its `var`',
+            'for (const x of [1]) { var get = () => cur; var cur = x }\ncur = 9\nlog(get())',
+            [9],
+        ],
+        [
+            'a `var` read above its line',
+            'log(typeof v)\nvar v = 1',
+            ['undefined'],
+        ],
+        ['a `var` declared twice', 'var v = 1\nvar v = 2\nlog(v)', [2]],
+        [
+            'a class and a namespace',
+            'class C { v = 2 }\nnamespace C { export const x = 5 }\nlog(new C().v, C.x)',
+            [2, 5],
+        ],
+        [
+            'a function and a namespace',
+            'function f() { return 1 }\nnamespace f { export const x = 5 }\nlog(f(), f.x)',
+            [1, 5],
+        ],
+        [
+            'a function and a `var`',
+            'function f() { return 1 }\nvar f = (() => 2) as any\nlog(f())',
+            [2],
+        ],
+        [
+            'an enum in two parts',
+            'enum E { A = 1 }\nenum E { B = 2 }\nlog(E.A, E.B, E[2])',
+            [1, 2, 'B'],
+        ],
+        [
+            'an alias of an enum',
+            'enum E { A = 1 }\nimport F = E\nlog(F.A)',
+            [1],
+        ],
+        [
+            'an alias of an alias',
+            'namespace A.B { export const c = 3 }\nimport B = A.B\nimport c = B.c\nlog(c)',
+            [3],
+        ],
+        [
+            'an alias of a type',
+            'namespace N { export type T = number }\nimport T = N.T\nconst x: T = 1\nlog(x)',
+            [1],
+        ],
+        [
+            'several names in one declaration',
+            'let a = 1, b: number, { c = a + 1, ...rest } = { d: 4 } as any\nb = 3\nlog(a, b, c, rest.d)',
+            [1, 3, 2, 4],
+        ],
+        [
+            'a line that could go on from a declaration',
+            'let a = 1\ntype T = 1\n;[a] = [2]\nlog(a)',
+            [2],
+        ],
+    ])('%s', (_name, source, expected) => {
+        const { code } = lower(source);
+        expect(run(transpile(code).outputText)).toEqual(expected);
+    });
+
+    test.each([
+        ['a name', 'const x = 1\nx = 2'],
+        ['a destructured name', 'const { x } = { x: 1 }\nx = 2'],
+        [
+            'a function',
+            'const f = () => 1\nconst g = () => { f = () => 2 }\ng()',
+        ],
+    ])('assigning to a `const` throws: %s', (_name, source) => {
+        const js = transpile(lower(source).code).outputText;
+        expect(() => run(js)).toThrow('Assignment to constant variable');
+    });
+});
+
 describe('a lowered track runs as its label says', () => {
     test.each<[string, string, unknown[]]>([
         ['a plain label', 'kick: 1', [track('kick', {}, 1)]],
@@ -337,6 +383,11 @@ describe('a lowered track runs as its label says', () => {
             [track('kick', {}, 1), 2],
         ],
         ['a colon on its own line', 'kick\n:\n1', [track('kick', {}, 1)]],
+        [
+            'a line that could go on',
+            'kick: 1\n++log.n\nlog(2)',
+            [track('kick', {}, 1), 2],
+        ],
     ])('%s', (_name, source, expected) => {
         expect(runTracks(source)).toEqual(expected);
     });

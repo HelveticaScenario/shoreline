@@ -165,7 +165,7 @@ describe('top-level bindings in shoreline-lsp', () => {
         expect(afterInline).toContain("$saw('c4').lpf(cut)");
     });
 
-    it('extracts top-level constants as const and top-level functions as const arrow functions', async () => {
+    it('extracts top-level constants as const and functions as declarations', async () => {
         const uri = 'file:///workspace/extract.sl.mts';
         const text = "lead: $saw('c4').lpf(800)\n";
         client.open(uri, text);
@@ -199,7 +199,9 @@ describe('top-level bindings in shoreline-lsp', () => {
         );
         expect(extractFn).toBeDefined();
         const afterFn = applyEdits(text, editsOf(extractFn!.edit));
-        expect(afterFn).toContain("const extractedFn = () => $saw('c4')");
+        expect(afterFn).toContain(
+            "function extractedFn() {\n  return $saw('c4')\n}",
+        );
         expect(afterFn).toContain('lead: extractedFn().lpf(800)');
     });
 

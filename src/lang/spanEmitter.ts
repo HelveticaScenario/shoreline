@@ -13,8 +13,9 @@ export const SL_MIXER_FN = '__sl_mixer';
 export const SL_BIND_FN = '__sl_bind';
 /** Evaluates a top-level binding or global call under its name for module IDs and patterns. */
 export const SL_IN_FN = '__sl_in';
-/** Runs a single top-level slot with isolated error/dependency handling. */
-export const SL_SLOT_FN = '__sl_slot';
+/** Names the binding whose modules the statements up to `__sl_leave()` build. */
+export const SL_ENTER_FN = '__sl_enter';
+export const SL_LEAVE_FN = '__sl_leave';
 /** Starts the name of each type lowered code expects a `:=` value to have. */
 export const SL_EXPECTED_TYPE = '__SlExpected';
 /** The type of the name of each kind of track, whatever a patch declares. */
@@ -38,7 +39,8 @@ export const GENERATED_WORDS: ReadonlyMap<string, string> = new Map([
     [SL_UNMIXED_TYPE, 'Collection'],
     [SL_BIND_FN, ':='],
     [SL_IN_FN, 'binding'],
-    [SL_SLOT_FN, 'slot'],
+    [SL_ENTER_FN, 'binding'],
+    [SL_LEAVE_FN, 'binding'],
     [SL_MIXER_FN, 'track'],
     [SL_TRACK_FN, 'track'],
 ]);

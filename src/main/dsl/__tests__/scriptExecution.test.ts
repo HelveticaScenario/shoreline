@@ -7,7 +7,7 @@ import { execPatch, findModules, heard, liftedSignals } from './patchQueries';
 describe('TypeScript syntax', () => {
     test('a patch with types runs as its JavaScript', () => {
         const patch = execPatch(
-            'const level: number = 0.5\nconst voice = <T>(note: string): any => {\n    return $sine(note as any)\n}\nout: voice<string>("C4").amp(level!)',
+            'const level: number = 0.5\nfunction voice<T>(note: string): any {\n    return $sine(note as any)\n}\nout: voice<string>("C4").amp(level!)',
         );
         expect(findModules(patch, '$sine')).toHaveLength(1);
     });
@@ -25,12 +25,12 @@ describe('TypeScript syntax', () => {
     test('syntax that is no JavaScript at all runs', () => {
         const patch = execPatch(
             [
-                'type Note = "c4"',
-                'interface Freqs { a: number }',
-                'const freqs: Freqs = { a: 440 }',
-                'const Voice = class { constructor(readonly hz: Note) {} }',
-                'out: $sine(new Voice("c4").hz).scope()',
-                'high: $saw(<any>$hzToV(freqs.a)).scope()',
+                'enum Note { C = "c4" }',
+                'namespace Freqs { export const a = 440 }',
+                'import a = Freqs.a',
+                'class Voice { constructor(readonly hz: string) {} }',
+                'out: $sine(new Voice(Note.C).hz).scope()',
+                'high: $saw(<any>$hzToV(a)).scope()',
             ].join('\n'),
         );
         expect(findModules(patch, '$sine')[0].params.freq).toBe('c4');
@@ -75,11 +75,9 @@ describe('error handling', () => {
 
     test('a module call whose error is caught leaves no module behind', () => {
         const patch = execPatch(`
-            const _ = (() => {
-                try {
-                    $signal('foo');
-                } catch (_) {}
-            })();
+            try {
+                $signal('foo');
+            } catch (_) {}
             out: $signal(1);
         `);
         const signals = liftedSignals(patch);
@@ -89,11 +87,9 @@ describe('error handling', () => {
 
     test('a $buffer call whose error is caught leaves no module behind', () => {
         const patch = execPatch(`
-            const _ = (() => {
-                try {
-                    $buffer('foo', 1);
-                } catch (_) {}
-            })();
+            try {
+                $buffer('foo', 1);
+            } catch (_) {}
         `);
         expect(findModules(patch, '$buffer')).toEqual([]);
     });
@@ -107,22 +103,22 @@ describe('error handling', () => {
 
 describe('script execution environment', () => {
     test('a non-terminating script raises a timeout error instead of hanging', () => {
-        expect(() =>
-            execPatch('const _ = (() => { while (true) {} })()'),
-        ).toThrow(/timed out after 5s — check for infinite loops/);
+        expect(() => execPatch('while (true) {}')).toThrow(
+            /timed out after 5s — check for infinite loops/,
+        );
     }, 15_000);
 
     test.each([
-        ["const $input = $sine('c')\nout: $input", '$sine'],
-        ['const $sine = $saw\nout: $sine("c4")', '$saw'],
-    ])("a top-level const is the patch's own: %j", (source, played) => {
+        ["var $input = $sine('c')\nout: $input", '$sine'],
+        ['var $sine = $saw\nout: $sine("c4")', '$saw'],
+    ])("a top-level var is the patch's own: %j", (source, played) => {
         expect(heard(runPatch(source).patch, 'out')).toContain(played);
     });
 
     test('a patch runs in strict mode', () => {
-        expect(() =>
-            runPatch('const _ = (() => { undeclared = 1 })()'),
-        ).toThrow('undeclared is not defined (line 1)');
+        expect(() => runPatch('undeclared = 1')).toThrow(
+            'undeclared is not defined (line 1)',
+        );
     });
 
     test('a timeout spent mostly loading wavs blames the disk, not a loop', () => {
@@ -163,8 +159,8 @@ describe('script execution environment', () => {
         const calls: Array<{ path: string; blend: boolean | undefined }> = [];
         runPatch(
             [
-                "const a = $scopeXY($svg('/drawings/a.svg', $ramp('20hz')))",
-                "const b = $svg('/drawings/b.svg', $ramp('20hz'), { blend: true })",
+                "$scopeXY($svg('/drawings/a.svg', $ramp('20hz')))",
+                "$svg('/drawings/b.svg', $ramp('20hz'), { blend: true })",
             ].join('\n'),
             {
                 loadDrawing: (path: string, blend?: boolean) => {
@@ -271,7 +267,7 @@ describe('error lines', () => {
         ['const x: = 3', 'Unexpected token `=` (line 1)'],
         ["out: $sine('c'))", 'Unexpected token `)` (line 1)'],
         [
-            "const voice = (note: string): any => {\n  return $saw(note as any)\n}\nlead: voice('c3')\nout$2: $sine('c3'))",
+            "function voice(note: string): any {\n  return $saw(note as any)\n}\nlead: voice('c3')\nout$2: $sine('c3'))",
             'Unexpected token `)` (line 5)',
         ],
         [
@@ -306,8 +302,8 @@ describe('error lines', () => {
     });
 
     test('an error on the first line names line 1', () => {
-        expect(() =>
-            runPatch('const _ = (() => { throw new Error("boom"); })()'),
-        ).toThrow(/boom \(line 1\)$/);
+        expect(() => runPatch('throw new Error("boom");')).toThrow(
+            /boom \(line 1\)$/,
+        );
     });
 });

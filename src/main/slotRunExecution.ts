@@ -4,10 +4,8 @@ import type {
     SlotSubprogramResult,
     SlotSubprogramTranspiler,
 } from './dsl/slotExecutor';
-import {
-    extractPreloadAssetTargets,
-    mapConcurrent,
-} from './session/assetHelpers';
+import { mapConcurrent } from './session/assetHelpers';
+import { extractPreloadAssetTargets } from './session/preloadAssetTargets';
 import { reportRunActivity } from './runActivity';
 import type { SlotRunExecutionOptions, SlotRunHost } from './slotRunHost';
 
@@ -77,17 +75,19 @@ export function createSlotRunExecution({
     }
 
     /**
-     * Pre-decode static WAV, media-audio, and SVG asset references off the main
-     * thread via libuv's worker pool before `node:vm` runs. Prevents both the 5s
-     * VM timeout and main-thread event-loop stalls (which can drop Hyperswarm
-     * session connections during slow cold-disk decodes).
+     * Pre-decode the WAVs, video sound and SVGs `source` names, and those of
+     * `accessed`, off the main thread via libuv's worker pool before `node:vm`
+     * runs. Prevents both the 5s VM timeout and main-thread event-loop stalls
+     * (which can drop Hyperswarm session connections during slow cold-disk
+     * decodes).
      */
     async function preloadAssetsForSource(
         source: string,
-        signal?: AbortSignal,
+        signal: AbortSignal,
+        accessed: readonly AssetManifestEntry[],
     ): Promise<void> {
-        const targets = extractPreloadAssetTargets(source);
-        if (targets.length === 0 || signal?.aborted) {
+        const targets = extractPreloadAssetTargets(source, accessed);
+        if (targets.length === 0 || signal.aborted) {
             return;
         }
         const root = activeWorkspaceRoot();
@@ -98,7 +98,7 @@ export function createSlotRunExecution({
         let done = 0;
         reportRunActivity({ done, kind: 'loadingSamples', total });
         await mapConcurrent(targets, 2, async (target) => {
-            if (signal?.aborted) {
+            if (signal.aborted) {
                 return;
             }
             try {
@@ -118,13 +118,15 @@ export function createSlotRunExecution({
         });
     }
 
+    /** Runs `runOnce` once the assets of `source` and `accessed` are decoded. */
     async function executeSlotsWithAssetPreload(
         source: string,
         uri: string | undefined,
         signal: AbortSignal,
         runOnce: () => Promise<SlotSubprogramResult>,
+        accessed: readonly AssetManifestEntry[] = [],
     ): Promise<SlotSubprogramResult> {
-        await preloadAssetsForSource(source, signal);
+        await preloadAssetsForSource(source, signal, accessed);
         if (signal.aborted) {
             throw new Error('Cancelled');
         }
@@ -147,34 +149,10 @@ export function createSlotRunExecution({
         }
     }
 
-    /** Decodes a mirrored session asset into the engine's cache ahead of a run. */
-    async function prewarmAsset(entry: AssetManifestEntry): Promise<void> {
-        const rel = entry.path.replace(/^\/+/, '');
-        const rooted = `/${rel}`;
-        const root = activeWorkspaceRoot();
-        if (root) {
-            synth.setWavWorkspace(root);
-        }
-        try {
-            if (entry.kind === 'wav') {
-                await synth.preloadWav(rooted);
-            } else if (entry.kind === 'drawing') {
-                // Loading the source that plays it adds its in-betweens if it
-                // is blended.
-                await synth.preloadDrawing(rooted, false);
-            } else if (entry.kind === 'video' && root) {
-                await synth.preloadMediaAudio(rel);
-            }
-        } catch {
-            // Best-effort pre-warm; actual DSL execution surfaces decode errors.
-        }
-    }
-
     return {
         executeSlotsWithAssetPreload,
         executionOptions,
         lspSubprogramTranspiler,
-        prewarmAsset,
     };
 }
 

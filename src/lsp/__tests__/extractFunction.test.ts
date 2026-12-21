@@ -19,7 +19,9 @@ extracts('Parameters are the names it cannot see', [
                 ')',
             ],
             function: [
-                'const extractedFn = (v: number) => v + 1',
+                'function extractedFn(v: number) {',
+                '  return v + 1',
+                '}',
                 'kick: $saw([0, 7].map((v) => extractedFn(v)))',
             ],
         },
@@ -35,7 +37,9 @@ extracts('Parameters are the names it cannot see', [
             ],
             function: [
                 'const freq = 220',
-                'const extractedFn = () => freq * 2',
+                'function extractedFn() {',
+                '  return freq * 2',
+                '}',
                 'kick: $saw(extractedFn())',
             ],
         },
@@ -51,7 +55,9 @@ extracts('Parameters are the names it cannot see', [
                 '}',
             ],
             function: [
-                'const extractedFn = ($x: number) => $x * 2',
+                'function extractedFn($x: number) {',
+                '  return $x * 2',
+                '}',
                 'const f = ($x: number) => extractedFn($x)',
             ],
         },
@@ -68,7 +74,9 @@ extracts('Parameters are the names it cannot see', [
                 'kick: $saw(1)',
             ],
             function: [
-                'const extractedFn = (kick: Collection) => kick.amp(2)',
+                'function extractedFn(kick: Collection) {',
+                '  return kick.amp(2)',
+                '}',
                 'const g = (kick: Collection) => extractedFn(kick)',
                 'kick: $saw(1)',
             ],
@@ -85,8 +93,9 @@ extracts('Parameters are the names it cannot see', [
                 '}',
             ],
             function: [
-                'const extractedFn = (n: number) =>',
-                '  [1].map((n) => n).concat(n)',
+                'function extractedFn(n: number) {',
+                '  return [1].map((n) => n).concat(n)',
+                '}',
                 'const f = (n: number) => extractedFn(n)',
             ],
         },
@@ -102,7 +111,9 @@ extracts('Parameters are the names it cannot see', [
                 '}',
             ],
             function: [
-                'const extractedFn = (a: number) => a + 1',
+                'function extractedFn(a: number) {',
+                '  return a + 1',
+                '}',
                 'const q = ({ a }: { a: number }) => extractedFn(a)',
             ],
         },
@@ -118,7 +129,9 @@ extracts('Parameters are the names it cannot see', [
                 '}',
             ],
             function: [
-                'const extractedFn = (x) => x * 2',
+                'function extractedFn(x) {',
+                '  return x * 2',
+                '}',
                 'const f = (x) => extractedFn(x)',
             ],
         },
@@ -128,7 +141,9 @@ extracts('Parameters are the names it cannot see', [
         'const f = (a: number, b = «a * 2») => b',
         {
             function: [
-                'const extractedFn = (a: number) => a * 2',
+                'function extractedFn(a: number) {',
+                '  return a * 2',
+                '}',
                 'const f = (a: number, b = extractedFn(a)) => b',
             ],
         },
@@ -199,8 +214,30 @@ extracts('Parameters are the names it cannot see', [
         ['kick: $saw(a := 2).lpf(«$saw(a)»)'],
         {
             function: [
-                'const extractedFn = (a: 2) => $saw(a)',
+                'function extractedFn(a: 2) {',
+                '  return $saw(a)',
+                '}',
                 'kick: $saw(a := 2).lpf(extractedFn(a))',
+            ],
+        },
+    ],
+    [
+        'from the default of a function that code above it calls',
+        [
+            'kick: voice()',
+            'function voice(n = «1 + 1») {',
+            '  return $saw(n)',
+            '}',
+        ],
+        {
+            function: [
+                'kick: voice()',
+                'function extractedFn() {',
+                '  return 1 + 1',
+                '}',
+                'function voice(n = extractedFn()) {',
+                '  return $saw(n)',
+                '}',
             ],
         },
     ],
@@ -218,7 +255,8 @@ test('right after an edit, its parameters are the names the edit made', async ()
         const [action] = await extractActions(uri, range, 'function');
         const { text } = await applyCodeAction(client, uri, action);
         expect(text).toBe(
-            `const extractedFn = (v${version}) => v${version} * 2\n` +
+            `function extractedFn(v${version}) {\n` +
+                `  return v${version} * 2\n}\n` +
                 `const f = (v${version}) => extractedFn(v${version})`,
         );
     }

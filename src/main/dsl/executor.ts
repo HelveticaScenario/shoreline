@@ -2,7 +2,6 @@ import vm from 'node:vm';
 import type { ModuleSchema, PatchGraph } from '@modular/core';
 import {
     PatchPositions,
-    resolveTrackGroupPath,
     type CompiledPatch,
     type PatchLocation,
     type ResolvedInterpolation,
@@ -76,7 +75,6 @@ import { enoscScalePresets } from '../../shared/dsl/enoscScales';
 import { assetPath } from './assetPath';
 import { selectVoice, splitVoice, type SyxVoice } from '../../shared/dx7Voice';
 import { installTracks } from './trackLabelRuntime';
-import { attachControlGroups } from './controlGroupSpecs';
 
 // Augment Array.prototype with pipe() for TypeScript
 declare global {
@@ -741,28 +739,14 @@ export function executePatchScript(
 
     // Control factories; their collectors fill as the patch calls them.
     const controlFactories = { $signal: signal, _smoothControl };
-    const trackParentByName = new Map<string, string | null>();
-    for (const { label } of trackCallSpans) {
-        if (!trackParentByName.has(label.name)) {
-            trackParentByName.set(label.name, label.group);
-        }
-    }
     const defaultBindingGroup = (location?: PatchLocation): string[] => {
-        if (runTable.bindings) {
-            if (!location) {
-                return [];
-            }
-            const lexical = runTable.bindings.find(
+        const lexical =
+            location &&
+            runTable.bindings?.find(
                 ({ end, start }) =>
                     start <= location.offset && location.offset <= end,
             );
-            return lexical ? [...lexical.path] : [];
-        }
-        const binding = builder.currentBinding;
-        if (binding === null) {
-            return [];
-        }
-        return resolveTrackGroupPath(binding, (t) => trackParentByName.get(t));
+        return lexical ? [...lexical.path] : [];
     };
     const controls = createControls({
         defaultGroup: defaultBindingGroup,
@@ -1168,7 +1152,6 @@ ${jsCode}
             ...controls.buttons,
             ...controls.groups,
         ]);
-        attachControlGroups(patch, controls);
         const sourceLocationMap = resultBuilder.getSourceLocationMap();
 
         return {

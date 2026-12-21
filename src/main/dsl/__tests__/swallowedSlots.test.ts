@@ -44,11 +44,11 @@ describe('SlotRegistry and broken text', () => {
         ]);
         const plan = registryOf(committed).planMerge(tree);
 
-        expect(tree.slots.map((s) => [s.id, s.validity])).toEqual([
-            ['track:bass', 'valid'],
-            ['track:lead', 'syntax_error'],
-            ['track:pad', 'syntax_error'],
-            ['track:end', 'valid'],
+        expect(tree.slots.map((s) => [s.id, s.broken === null])).toEqual([
+            ['track:bass', true],
+            ['track:lead', false],
+            ['track:pad', false],
+            ['track:end', true],
         ]);
         expect(plan.diff.removedSlots).toEqual([]);
         expect(plan.diff.updatedSlots).toEqual(['track:lead', 'track:pad']);
