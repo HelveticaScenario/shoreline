@@ -12,6 +12,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { execFileSync } from 'child_process';
 import packageJson from './package.json' with { type: 'json' };
+import { setMachoUuid } from './scripts/release/machoUuid.mjs';
 
 const { productName } = packageJson;
 
@@ -344,6 +345,15 @@ const config: ForgeConfig = {
                         path.join(targetDir, `${nodeFile}.pdb`),
                     );
                 }
+            }
+
+            // buildPath is Contents/Resources/app, and the executable is still
+            // named Electron at this hook.
+            if (platform === 'darwin') {
+                setMachoUuid(
+                    path.resolve(buildPath, '../../MacOS/Electron'),
+                    productName,
+                );
             }
 
             // macOS: stage the headless Syphon companion into the app bundle.
