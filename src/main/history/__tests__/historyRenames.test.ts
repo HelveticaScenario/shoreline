@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { playedRunsWithEngine } from '../../__tests__/playedRunsFixture';
 import { foldHistory } from '../historyFold';
 import { HistoryRecorder } from '../historyRecorder';
@@ -114,6 +114,15 @@ describe('renames inside the app', () => {
         await store.flush();
         const reopened = await new HistoryStore(root).open(patch('songs/b.sl'));
         expect(reopened!.rootId).toBe(moved!.rootId);
+    });
+
+    it('stamps a path after every history that named it, within one millisecond', () => {
+        vi.useFakeTimers();
+        const contents = new HistoryContents();
+        const deleted = contents.pathRecord('deleted', 'songs/b.sl');
+        const moved = contents.pathRecord('moved', 'songs/b.sl');
+        vi.useRealTimers();
+        expect(moved.ts).toBeGreaterThan(deleted.ts);
     });
 
     it('moves every history under a moved folder, loaded or not', async () => {

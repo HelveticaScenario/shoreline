@@ -81,10 +81,16 @@ export class HistoryContents {
 
     /**
      * A record naming `rel` as history `rootId`'s path, stamped after the
-     * path it names now, so it wins even when both fall in one millisecond.
+     * path it names now and after every other history naming `rel`, so it
+     * wins even when they fall in one millisecond.
      */
     pathRecord(rootId: string, rel: string): PathRecord {
-        const last = this.byRoot.get(rootId)?.path?.ts ?? -Infinity;
+        let last = this.byRoot.get(rootId)?.path?.ts ?? -Infinity;
+        for (const { path: named } of this.byRoot.values()) {
+            if (named?.path === rel) {
+                last = Math.max(last, named.ts);
+            }
+        }
         const record: PathRecord = {
             id: newId(),
             path: rel,
