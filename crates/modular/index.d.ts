@@ -32,11 +32,10 @@ export declare class Synthesizer {
    */
   commitPreparedPatch(updateId: number, trigger?: QueuedTrigger | undefined | null, resetClock?: boolean | undefined | null, atBar?: number | undefined | null): boolean
   /**
-   * Drop the patch `prepare_patch_async` staged or is still preparing
-   * (only when it prepares `update_id`, if given) without touching the
-   * running audio engine.
+   * Drop the patch `prepare_patch_async` staged as update `update_id`, if
+   * it is still staged, without touching the running audio engine.
    */
-  discardPreparedPatch(updateId?: number | undefined | null): void
+  discardPreparedPatch(updateId: number): void
   /**
    * Create a new Synthesizer with optional audio configuration.
    * If config is provided but invalid (device not found, sample rate unsupported),
@@ -922,16 +921,6 @@ export type BoundsKind = /** Never bounded. */
  */
 'input';
 
-/** First-class control group hierarchy and control membership inside a [`PatchGraph`]. */
-export interface ControlGroupSpec {
-  /** Hierarchy path segments, outermost first (e.g. `["drums", "kick"]`). */
-  path: Array<string>
-  /** Owning top-level slot ID (`"track:kick"`, `"const:lfo"`), when bound to a slot. */
-  slotId?: string
-  /** Backing module IDs (`__slider_*`, `__button_*`) belonging to this group. */
-  controlModuleIds: Array<string>
-}
-
 export interface DocExampleSchema {
   title: string
   code: string
@@ -949,29 +938,16 @@ export interface DocTableSchema {
   rows: Array<Array<string>>
 }
 
-/** One outgoing bus send on a [`MixerStripSpec`]. */
-export interface MixerSendSpec {
-  busKey: string
-  levelModuleId?: string
-  level: number
-}
-
 /** One track, group, or bus channel strip in [`PatchMixerSpec`]. */
 export interface MixerStripSpec {
   key: string
   kind: string
-  baseChannel: number
-  /** 1 (mono) or 2 (stereo). */
-  channels: number
+  /** The key of the group this strip plays into. */
   group?: string
   mute: boolean
   solo: boolean
-  tapModuleId: string
-  gateModuleId?: string
-  muteModuleId?: string
-  gainModuleId?: string
-  panModuleId?: string
-  sends: Array<MixerSendSpec>
+  /** The `$signal` whose value is this strip's gate. */
+  muteModuleId: string
 }
 
 export interface ModuleDocsSchema {
@@ -1114,31 +1090,12 @@ export interface PatchGraph {
   moduleIdRemaps?: Array<ModuleIdRemap>
   scopes: Array<Scope>
   vuMeters: Array<VuMeterSpec>
-  slots?: Array<PatchSlotSpec>
   mixer?: PatchMixerSpec
-  controlGroups?: Array<ControlGroupSpec>
 }
 
-/** First-class patch mixer, group, bus, and final-mix routing specification. */
+/** Every strip of a patch's mixer, in source order. */
 export interface PatchMixerSpec {
   strips: Array<MixerStripSpec>
-  mainGainModuleId?: string
-  outputModuleId: string
-}
-
-/** The modules one top-level patch statement owns, inside a [`PatchGraph`]. */
-export interface PatchSlotSpec {
-  /** Canonical slot ID (`"const:lfo"`, `"track:bass"`, `"setting:$setTempo"`). */
-  id: string
-  kind: string
-  /** Top-level binding name, when this slot declares one. */
-  name?: string
-  /** Module IDs owned exclusively by this slot. */
-  moduleIds: Array<string>
-  /** Hard upstream `const` slot IDs this slot depends on. */
-  hardDeps: Array<string>
-  /** Symbolic mixer slot IDs (`TrackTap` / `$group` / `$bus`) referenced. */
-  symbolicDeps: Array<string>
 }
 
 export interface PositionalArg {
@@ -1380,15 +1337,6 @@ export interface SignalParamSchema {
    */
   gateFrom?: string
 }
-
-/** What a top-level patch statement declares, as a [`PatchSlotSpec`] records it. */
-export type SlotKind =  'const'|
-'statement'|
-'track'|
-'group'|
-'bus'|
-'globalSetting'|
-'globalCall';
 
 /** How a module's lanes carry stereo, from `#[module(stereo = …)]`. */
 export type StereoMode = /**

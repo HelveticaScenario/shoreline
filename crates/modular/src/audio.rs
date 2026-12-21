@@ -101,7 +101,7 @@ use crate::commands::{
     TransferSourceIds, TransportMeta,
 };
 use crate::midi::MidiInputManager;
-use crate::patch_edits::PatchEditState;
+use crate::patch_edits::{PatchEditState, SettledPatch};
 use crate::recording::{RecordingFeed, RecordingSession};
 use crate::tap::Tap;
 
@@ -1605,61 +1605,50 @@ impl AudioState {
             return Ok(Vec::new());
         }
         let mut rebuilt = Vec::new();
-        self.rebuild_targets(
-            state,
-            constructor,
-            id,
-            module_type,
-            ops,
-            sample_rate,
-            &mut rebuilt,
-        )?;
+        for target in state.targets(id) {
+            rebuilt.extend(self.rebuild_in(constructor, target, module_type, ops, sample_rate)?);
+        }
         state.commit(&rebuilt);
         Ok(rebuilt)
     }
 
-    /// Append to `rebuilt` module `id` rebuilt with `ops` applied for each
-    /// patch the edit reaches, without storing the edited params in any
-    /// patch. Call after `prune_patches` returned true. Main thread.
-    #[expect(clippy::too_many_arguments)]
-    fn rebuild_targets(
+    /// Rebuild a module with `ops` applied to its params in one patch, given
+    /// as the patch, the module's id there and whether the patch is queued.
+    /// `None` when the patch has no module of `module_type` at that id, when
+    /// `ops` change nothing in it, or when a queued patch cannot build the
+    /// edited module and so keeps the one it has. The caller stores the
+    /// params with [`PatchEditState::commit`]. Main thread.
+    fn rebuild_in(
         &self,
-        state: &PatchEditState,
         constructor: &modular_core::types::SampleableConstructor,
-        id: &str,
+        (patch, id, queued): (&SettledPatch, &str, bool),
         module_type: &str,
         ops: &[crate::param_edits::ParamOp],
         sample_rate: f32,
-        rebuilt: &mut Vec<RebuiltModule>,
-    ) -> std::result::Result<(), String> {
-        for (patch, target_id, queued) in state.targets(id) {
-            let Some((target_id, params)) = patch.edited(target_id, module_type, ops) else {
-                continue;
-            };
-            // A queued patch that cannot build the edited module keeps the
-            // module it has; only a failure in the playing patch is an error.
-            let module = match self.build_rebuilt(
-                constructor,
-                &patch.settlement,
-                target_id,
-                module_type,
-                params.clone(),
-                sample_rate,
-            ) {
-                Ok(module) => module,
-                Err(_) if queued => continue,
-                Err(e) => return Err(e),
-            };
-            patch.settlement.settle_rebuilt(target_id, module.as_ref());
-            rebuilt.push(RebuiltModule {
-                id: target_id.clone(),
-                module,
-                update_id: patch.update_id,
-                queued,
-                params,
-            });
-        }
-        Ok(())
+    ) -> std::result::Result<Option<RebuiltModule>, String> {
+        let Some((id, params)) = patch.edited(id, module_type, ops) else {
+            return Ok(None);
+        };
+        let module = match self.build_rebuilt(
+            constructor,
+            &patch.settlement,
+            id,
+            module_type,
+            params.clone(),
+            sample_rate,
+        ) {
+            Ok(module) => module,
+            Err(_) if queued => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        patch.settlement.settle_rebuilt(id, module.as_ref());
+        Ok(Some(RebuiltModule {
+            id: id.to_string(),
+            module,
+            update_id: patch.update_id,
+            queued,
+            params,
+        }))
     }
 
     /// Build module `id` of `module_type` from `params`, prepared as
@@ -1771,7 +1760,7 @@ impl AudioState {
     }
 
     /// Drain deferred deallocations from the audio thread.
-    /// Items are simply dropped on the main thread where allocation/deallocation is safe.
+    /// Items are simply dropped off the audio thread, where deallocation is safe.
     /// Also drains the error queue: an error's payload can carry a garbage item
     /// that overflowed the garbage queue, so dropping it here (with a log line)
     /// is part of the same off-audio-thread deallocation contract.
@@ -2256,9 +2245,7 @@ impl AudioState {
             module_id_remaps,
             scopes,
             vu_meters,
-            slots,
             mixer,
-            control_groups,
         } = desired_graph;
 
         // Build PatchUpdate with all the info needed
@@ -2272,8 +2259,14 @@ impl AudioState {
         let remaps = module_id_remaps.unwrap_or_default();
         update.set_remaps(&remaps);
 
-        let next_structure =
-            prepared_patch::settle_structure(slots, mixer, control_groups, &mut modules);
+        // Each strip's mute module starts at the gate its mute and solo give
+        // it, so the patch's first block already plays the mix.
+        if let Some(ref mixer) = mixer {
+            crate::mixer_gates::set_mute_values(
+                &crate::mixer_gates::mute_values(mixer),
+                &mut modules,
+            );
+        }
         update.closing_gates = crate::track_gates::gates_closed_by(&modules);
 
         // Runs after `set_remaps` so the forced `None` wins over any remap
@@ -2571,7 +2564,7 @@ impl AudioState {
             settlement,
             modules: settled_modules,
             remaps,
-            structure: next_structure,
+            mixer,
             state_metas,
             state_live,
         })

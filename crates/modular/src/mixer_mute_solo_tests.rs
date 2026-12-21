@@ -40,40 +40,33 @@ fn mixed(tracks: &[(&str, bool, bool)]) -> PatchGraph {
         strips.push(MixerStripSpec {
             key: key.to_string(),
             kind: StripKind::Track,
-            base_channel: 0,
-            channels: 2,
             group: None,
             mute,
             solo,
-            tap_module_id: format!("__vuTap_{key}"),
-            gate_module_id: Some(format!("__vuGate_{key}")),
-            mute_module_id: Some(mute_id),
-            gain_module_id: None,
-            pan_module_id: None,
-            sends: vec![],
+            mute_module_id: mute_id,
         });
     }
     PatchGraph {
         modules,
-        mixer: Some(PatchMixerSpec {
-            strips,
-            main_gain_module_id: None,
-            output_module_id: "ROOT_OUTPUT".to_string(),
-        }),
+        mixer: Some(PatchMixerSpec { strips }),
         ..Default::default()
+    }
+}
+
+fn submission(graph: PatchGraph, update_id: u64) -> PatchSubmission {
+    PatchSubmission {
+        graph,
+        sample_rate: SR,
+        update_id,
+        wav_data: HashMap::new(),
+        drawing_data: HashMap::new(),
+        transport_meta: None,
     }
 }
 
 fn apply(state: &AudioState, graph: PatchGraph, update_id: u64, trigger: QueuedTrigger) {
     let applied = state.apply_patch(
-        PatchSubmission {
-            graph,
-            sample_rate: SR,
-            update_id,
-            wav_data: HashMap::new(),
-            drawing_data: HashMap::new(),
-            transport_meta: None,
-        },
+        submission(graph, update_id),
         CommitTiming::on(trigger),
         None,
     );
@@ -134,7 +127,7 @@ fn a_click_rebuilds_only_the_mutes_whose_gate_changes() {
     assert_eq!(mute_value(&state, "bass"), 0.0);
     let strip_soloed = {
         let edits = state.patch_edits.lock();
-        super::mixer_of(&edits.patches[0]).unwrap().strips[1].solo
+        edits.patches[0].mixer.as_ref().unwrap().strips[1].solo
     };
     assert!(strip_soloed);
 
@@ -267,21 +260,57 @@ fn a_staged_patch_takes_the_clicks_made_while_it_waited() {
 }
 
 #[test]
-fn a_mixer_that_does_not_fit_its_modules_leaves_every_mute_as_written() {
+fn strips_that_read_their_own_tap_keep_the_mixer() {
     let state = create_test_audio_state();
-    let mut graph = mixed(&[("bass", false, false), ("lead", false, true)]);
-    graph.mixer.as_mut().unwrap().strips[0].tap_module_id = "__vuTap_missing".to_string();
-    apply(&state, graph, 1, QueuedTrigger::Immediate);
+    let mut graph = mixed(&[
+        ("echo", false, false),
+        ("drums", false, false),
+        ("verb", false, false),
+        ("lead", true, false),
+    ]);
+    for key in ["echo", "drums", "verb"] {
+        let id = format!("__vuTap_{key}");
+        let tap = graph.modules.iter_mut().find(|m| m.id == id).unwrap();
+        tap.params["input"] =
+            json!([{ "type": "cable", "module": id, "port": "output", "lane": 0 }]);
+    }
+    let strips = &mut graph.mixer.as_mut().unwrap().strips;
+    strips[1].kind = StripKind::Group;
+    strips[2].kind = StripKind::Bus;
 
-    assert_eq!(
-        mute_value(&state, "bass"),
-        5.0,
-        "no solo applies without a mixer that clicks can reach"
-    );
-    assert!(state.mixer_gates(1).is_none());
-    assert!(
-        state
-            .edit_mixer_mute_solo("lead", None, Some(false), SR)
-            .is_err()
-    );
+    let prepared = state
+        .prepare_patch(submission(graph, 1))
+        .map_err(|e| e.message)
+        .unwrap();
+    state
+        .commit_prepared_patch(prepared, CommitTiming::on(QueuedTrigger::Immediate))
+        .map_err(|e| e.message)
+        .unwrap();
+    assert_eq!(mute_value(&state, "lead"), 0.0, "muted from the start");
+    assert_eq!(mute_value(&state, "echo"), 5.0);
+
+    let (gates, _) = state
+        .edit_mixer_mute_solo("lead", Some(false), None, SR)
+        .unwrap();
+    assert!(gates["lead"]);
+    assert_eq!(mute_value(&state, "lead"), 5.0);
+    state
+        .edit_mixer_mute_solo("lead", None, Some(true), SR)
+        .unwrap();
+    assert_eq!(mute_value(&state, "echo"), 0.0, "closed by the solo");
+    assert_eq!(mute_value(&state, "verb"), 5.0, "a bus plays through solos");
+}
+
+#[test]
+fn a_strip_whose_mute_module_is_missing_refuses_the_patch() {
+    let state = create_test_audio_state();
+    let mut graph = mixed(&[("bass", false, false), ("lead", true, false)]);
+    graph
+        .modules
+        .retain(|module| module.id != "__vuMute_bass" && module.id != "__vuGate_bass");
+    let refused = state
+        .prepare_patch(submission(graph, 1))
+        .err()
+        .expect("the patch is refused");
+    assert!(refused.errors.unwrap()[0].message.contains("__vuMute_bass"));
 }

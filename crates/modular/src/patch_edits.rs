@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use modular_core::patch::Settlement;
-use modular_core::types::ModuleIdRemap;
+use modular_core::types::{ModuleIdRemap, PatchMixerSpec};
 use serde_json::Value;
 
 use crate::audio::RebuiltModule;
@@ -33,8 +33,8 @@ pub(crate) struct SettledPatch {
     /// Id renames from the patch that was playing when this one was compiled
     /// to this patch's ids.
     pub(crate) remaps: Vec<ModuleIdRemap>,
-    /// This patch's mixer, when its structure fits its modules.
-    pub(crate) structure: Option<crate::patch_slots::PatchStructureState>,
+    /// This patch's mixer, with every mute and solo click since applied.
+    pub(crate) mixer: Option<PatchMixerSpec>,
 }
 
 impl SettledPatch {
@@ -191,7 +191,7 @@ mod tests {
                 .map(|id| (id.to_string(), ("$signal".into(), json!({ "value": 1.0 }))))
                 .collect(),
             remaps: Vec::new(),
-            structure: None,
+            mixer: None,
         }
     }
 

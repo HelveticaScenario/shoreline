@@ -7,6 +7,9 @@ use std::collections::{HashMap, HashSet};
 use modular_core::dsp::utils::{GATE_HIGH_VOLTAGE, GATE_LOW_VOLTAGE};
 use modular_core::types::{MixerStripSpec, ModuleSpec, PatchMixerSpec, StripKind};
 
+/// The module type of a strip's mute module, whose value is the strip's gate.
+pub(crate) const MUTE_TYPE: &str = "$signal";
+
 /// Whether each strip, by key, is heard. With no solo anywhere a strip plays
 /// unless muted. Once any strip is soloed, a track or group plays if it is
 /// soloed itself, or is unmuted and either plays into a soloed group or
@@ -81,13 +84,7 @@ pub(crate) fn mute_values(mixer: &PatchMixerSpec) -> HashMap<String, f64> {
     mixer
         .strips
         .iter()
-        .filter_map(|strip| {
-            let id = strip.mute_module_id.clone()?;
-            Some((
-                id,
-                gate_volts(gates.get(&strip.key).copied().unwrap_or(true)),
-            ))
-        })
+        .map(|strip| (strip.mute_module_id.clone(), gate_volts(gates[&strip.key])))
         .collect()
 }
 

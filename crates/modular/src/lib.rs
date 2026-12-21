@@ -27,8 +27,6 @@ mod panic_log;
 mod param_edits;
 mod params_cache;
 mod patch_edits;
-mod patch_mixer;
-mod patch_slots;
 mod patch_submission;
 mod recording;
 mod scope_buffer;
@@ -693,9 +691,6 @@ pub struct Synthesizer {
     session_clock_config: Option<crate::session_clock::SessionClockConfig>,
     staged_patch: Arc<Mutex<Option<StagedPatch>>>,
     staged_prepare_gen: Arc<AtomicU64>,
-    /// The update id of the latest `prepare_patch_async`, the one prepare
-    /// that can still stage a patch.
-    preparing_update_id: u64,
 }
 
 #[napi]
@@ -761,7 +756,6 @@ impl Synthesizer {
             session_clock_config: None,
             staged_patch: Arc::new(Mutex::new(None)),
             staged_prepare_gen: Arc::new(AtomicU64::new(0)),
-            preparing_update_id: 0,
         })
     }
 

@@ -40,31 +40,19 @@ impl AudioState {
             } else {
                 crate::param_edits::successor(&patch.remaps, id)
             };
-            let Some(((target_id, params), constructor)) = id
-                .and_then(|id| patch.edited(id, module_type, &ops))
-                .zip(constructors.get(module_type))
-            else {
+            let Some((id, constructor)) = id.zip(constructors.get(module_type)) else {
                 continue;
             };
-            let Ok(module) = self.build_rebuilt(
+            if let Ok(Some(module)) = self.rebuild_in(
                 constructor,
-                &patch.settlement,
-                target_id,
+                (patch, id, index > 0),
                 module_type,
-                params.clone(),
+                &ops,
                 sample_rate,
-            ) else {
-                continue;
-            };
-            patch.settlement.settle_rebuilt(target_id, module.as_ref());
-            types.push(module_type.to_string());
-            rebuilt.push(RebuiltModule {
-                id: target_id.clone(),
-                module,
-                update_id,
-                queued: index > 0,
-                params,
-            });
+            ) {
+                types.push(module_type.to_string());
+                rebuilt.push(module);
+            }
         }
         state.commit(&rebuilt);
         types.into_iter().zip(rebuilt).collect()

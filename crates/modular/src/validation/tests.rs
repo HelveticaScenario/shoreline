@@ -677,34 +677,63 @@ fn test_null_params_is_tolerated() {
 }
 
 #[test]
-fn inconsistent_slot_and_mixer_metadata_never_rejects_the_patch() {
-    use modular_core::types::{PatchMixerSpec, PatchSlotSpec, SlotKind};
+fn mixer_strips_that_cannot_be_gated_are_refused() {
+    use modular_core::types::{MixerStripSpec, PatchMixerSpec, StripKind};
 
-    let schemas = schemas();
-    let claim = |id: &str| PatchSlotSpec {
+    let strip = |key: &str, kind, solo, group: Option<&str>, mute_module_id: &str| MixerStripSpec {
+        key: key.to_string(),
+        kind,
+        group: group.map(ToString::to_string),
+        mute: false,
+        solo,
+        mute_module_id: mute_module_id.to_string(),
+    };
+    let module = |id: &str, module_type: &str| ModuleSpec {
         id: id.to_string(),
-        kind: SlotKind::Track,
-        name: None,
-        module_ids: vec!["noise-1".to_string(), "missing".to_string()],
-        hard_deps: vec![],
-        symbolic_deps: vec![],
+        module_type: module_type.to_string(),
+        id_is_explicit: None,
+        skip_state_transfer: None,
+        params: json!({}),
     };
-    let patch = PatchGraph {
-        modules: vec![ModuleSpec {
-            id: "noise-1".to_string(),
-            module_type: "$noise".to_string(),
-            id_is_explicit: None,
-            skip_state_transfer: None,
-            params: json!({}),
-        }],
-        slots: Some(vec![claim("track:a"), claim("track:b")]),
-        mixer: Some(PatchMixerSpec {
-            strips: vec![],
-            main_gain_module_id: None,
-            output_module_id: "missing".to_string(),
-        }),
-        ..Default::default()
+    let errors_of = |strips: Vec<MixerStripSpec>| -> Vec<String> {
+        let patch = PatchGraph {
+            modules: vec![module("mute", "$signal"), module("noise", "$noise")],
+            mixer: Some(PatchMixerSpec { strips }),
+            ..Default::default()
+        };
+        validate_patch(&patch, &schemas())
+            .err()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| e.message)
+            .collect()
     };
 
-    assert!(validate_patch(&patch, &schemas).is_ok());
+    let drums = strip("drums", StripKind::Group, false, None, "mute");
+    let kick = strip("kick", StripKind::Track, true, Some("drums"), "mute");
+    assert!(errors_of(vec![kick.clone(), drums]).is_empty());
+
+    for (strips, expected) in [
+        (vec![kick.clone()], "not a group"),
+        (
+            vec![strip("verb", StripKind::Bus, true, None, "mute")],
+            "cannot be soloed",
+        ),
+        (
+            vec![strip("a", StripKind::Track, false, None, "gone")],
+            "missing mute module 'gone'",
+        ),
+        (
+            vec![strip("a", StripKind::Track, false, None, "noise")],
+            "must be a $signal",
+        ),
+        (
+            vec![strip("a", StripKind::Track, false, None, "mute"); 2],
+            "Duplicate",
+        ),
+    ] {
+        let errors = errors_of(strips);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains(expected), "{errors:?}");
+    }
 }

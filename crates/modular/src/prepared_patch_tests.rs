@@ -18,19 +18,7 @@ fn prepare_patch_is_side_effect_free_until_commit() {
                 serde_json::json!({ "value": 0.0 }),
             ),
         ],
-        slots: Some(vec![modular_core::types::PatchSlotSpec {
-            id: "track:bass".into(),
-            kind: modular_core::types::SlotKind::Track,
-            name: Some("bass".into()),
-            module_ids: vec!["bass/saw".into()],
-            hard_deps: vec![],
-            symbolic_deps: vec![],
-        }]),
-        module_id_remaps: None,
-        scopes: vec![],
-        vu_meters: vec![],
-        mixer: None,
-        control_groups: None,
+        ..Default::default()
     };
 
     let prepared = state
@@ -63,7 +51,6 @@ fn prepare_patch_is_side_effect_free_until_commit() {
         .expect("commit_prepared_patch should succeed");
     let edits = state.patch_edits.lock();
     assert_eq!(edits.patches.len(), 1);
-    assert!(edits.patches[0].structure.is_some());
 }
 
 #[test]

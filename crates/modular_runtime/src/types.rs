@@ -3796,10 +3796,7 @@ pub struct VuMeterSpec {
     pub control_sources: Option<Vec<ScopeLane>>,
 }
 
-pub use crate::patch_structure::{
-    ControlGroupSpec, MixerSendSpec, MixerStripSpec, PatchMixerSpec, PatchSlotSpec, SlotKind,
-    StripKind,
-};
+pub use crate::mixer_spec::{MixerStripSpec, PatchMixerSpec, StripKind};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 // #[serde(rename_all = "camelCase")]
@@ -3810,9 +3807,7 @@ pub struct PatchGraph {
     // #[serde(default)]
     pub scopes: Vec<Scope>,
     pub vu_meters: Vec<VuMeterSpec>,
-    pub slots: Option<Vec<PatchSlotSpec>>,
     pub mixer: Option<PatchMixerSpec>,
-    pub control_groups: Option<Vec<ControlGroupSpec>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

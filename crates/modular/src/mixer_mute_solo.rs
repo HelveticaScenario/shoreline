@@ -8,10 +8,9 @@ use std::collections::HashMap;
 use modular_core::types::{PatchGraph, PatchMixerSpec};
 
 use super::{AudioState, RebuiltModule};
-use crate::mixer_gates::{effective_strip_gates, mute_values, set_strip_flags};
+use crate::mixer_gates::{MUTE_TYPE, effective_strip_gates, mute_values, set_strip_flags};
 use crate::param_edits::{ParamOp, PathKey};
 use crate::patch_edits::SettledPatch;
-use crate::patch_mixer::MUTE_TYPE;
 
 impl AudioState {
     /// Set strip `key`'s mute and solo (each `None` left as it is) in the
@@ -30,7 +29,7 @@ impl AudioState {
         if !self.prune_patches(&mut state) {
             return Err("No active patch mixer".to_string());
         }
-        let Some(mut live) = mixer_of(&state.patches[0]) else {
+        let Some(mut live) = state.patches[0].mixer.clone() else {
             return Err("No active patch mixer".to_string());
         };
         set_strip_flags(&mut live, key, mute, solo)?;
@@ -39,7 +38,7 @@ impl AudioState {
 
         let queued_index = state.patches.len() - 1;
         let queued = (queued_index > 0 && !state.patches[queued_index].cancel_requested)
-            .then(|| mixer_of(&state.patches[queued_index]))
+            .then(|| state.patches[queued_index].mixer.clone())
             .flatten()
             .and_then(|mut mixer| {
                 set_strip_flags(&mut mixer, key, mute, solo).ok()?;
@@ -57,9 +56,9 @@ impl AudioState {
 
         state.commit(&rebuilt);
         let gates = effective_strip_gates(&live.strips);
-        set_mixer(&mut state.patches[0], live);
+        state.patches[0].mixer = Some(live);
         if let Some(mixer) = queued {
-            set_mixer(&mut state.patches[queued_index], mixer);
+            state.patches[queued_index].mixer = Some(mixer);
         }
         let stamp = state.edits.next_stamp();
         state.mixer_edits.record(stamp, key, mute, solo);
@@ -97,7 +96,7 @@ impl AudioState {
         else {
             return Vec::new();
         };
-        let Some(mut mixer) = mixer_of(&state.patches[index]) else {
+        let Some(mut mixer) = state.patches[index].mixer.clone() else {
             return Vec::new();
         };
         state.mixer_edits.apply_newer(&mut mixer, stamp);
@@ -115,7 +114,7 @@ impl AudioState {
             return Vec::new();
         }
         state.commit(&rebuilt);
-        set_mixer(&mut state.patches[index], mixer);
+        state.patches[index].mixer = Some(mixer);
         rebuilt
     }
 
@@ -131,7 +130,7 @@ impl AudioState {
             .patches
             .iter()
             .find(|patch| patch.update_id == update_id)?;
-        let mixer = patch.structure.as_ref()?.mixer.as_ref()?;
+        let mixer = patch.mixer.as_ref()?;
         Some(effective_strip_gates(&mixer.strips))
     }
 
@@ -151,51 +150,26 @@ impl AudioState {
             .get(MUTE_TYPE)
             .ok_or_else(|| format!("Unknown module type: {MUTE_TYPE}"))?;
         for (id, volts) in mute_values(mixer) {
-            let Some((target_id, (module_type, params))) = patch.modules.get_key_value(&id) else {
-                continue;
-            };
-            if module_type != MUTE_TYPE || params["value"].as_f64() == Some(volts) {
+            if patch
+                .modules
+                .get(&id)
+                .is_some_and(|(_, params)| params["value"].as_f64() == Some(volts))
+            {
                 continue;
             }
             let ops = [ParamOp::Set {
                 path: vec![PathKey::Key("value".to_string())],
                 value: serde_json::json!(volts),
             }];
-            let Some((_, params)) = patch.edited(target_id, MUTE_TYPE, &ops) else {
-                continue;
-            };
-            let module = match self.build_rebuilt(
+            rebuilt.extend(self.rebuild_in(
                 constructor,
-                &patch.settlement,
-                target_id,
+                (patch, &id, queued),
                 MUTE_TYPE,
-                params.clone(),
+                &ops,
                 sample_rate,
-            ) {
-                Ok(module) => module,
-                Err(_) if queued => continue,
-                Err(e) => return Err(e),
-            };
-            patch.settlement.settle_rebuilt(target_id, module.as_ref());
-            rebuilt.push(RebuiltModule {
-                id: target_id.clone(),
-                module,
-                update_id: patch.update_id,
-                queued,
-                params,
-            });
+            )?);
         }
         Ok(())
-    }
-}
-
-fn mixer_of(patch: &SettledPatch) -> Option<PatchMixerSpec> {
-    patch.structure.as_ref()?.mixer.clone()
-}
-
-fn set_mixer(patch: &mut SettledPatch, mixer: PatchMixerSpec) {
-    if let Some(ref mut structure) = patch.structure {
-        structure.mixer = Some(mixer);
     }
 }
 

@@ -1,4 +1,4 @@
-//! Patches prepared on the main thread ahead of their commit, so module
+//! Patches prepared off the audio thread ahead of their commit, so module
 //! construction and resource preparation never hold up the swap.
 
 use std::collections::HashMap;
@@ -6,21 +6,18 @@ use std::collections::HashMap;
 use modular_core::dsp::schema;
 use modular_core::patch::Patch;
 use modular_core::patch::Settlement;
-use modular_core::types::{
-    ControlGroupSpec, ModuleIdRemap, ModuleSpec, PatchMixerSpec, PatchSlotSpec, PreviousIds,
-};
+use modular_core::types::{ModuleIdRemap, PatchMixerSpec, PreviousIds};
 use serde_json::Value;
 
 use super::{ApplyPatchError, AudioState, ModuleLiveState, ModuleStateMetas, PatchSubmission};
 use crate::commands::{GraphCommand, PatchUpdate, QueuedTrigger, TransferSourceIds};
 use crate::patch_edits::SettledPatch;
-use crate::patch_slots::PatchStructureState;
 use crate::validation::validate_patch;
 
-/// A fully constructed, resource-prepared patch staged on the main thread,
+/// A fully constructed, resource-prepared patch staged off the audio thread,
 /// ready to be committed to the audio thread in sub-millisecond time.
-/// Dropping a `PreparedPatch` without committing frees everything on the main
-/// thread with zero side effects on the running audio engine.
+/// Dropping a `PreparedPatch` without committing leaves the running audio engine
+/// untouched.
 pub(crate) struct PreparedPatch {
     /// The update to send, its swap timing left for the commit to set.
     pub(crate) update: PatchUpdate,
@@ -28,7 +25,7 @@ pub(crate) struct PreparedPatch {
     /// Each module's type and params, by id, as [`SettledPatch::modules`].
     pub(crate) modules: HashMap<String, (String, Value)>,
     pub(crate) remaps: Vec<ModuleIdRemap>,
-    pub(crate) structure: Option<PatchStructureState>,
+    pub(crate) mixer: Option<PatchMixerSpec>,
     pub(crate) state_metas: ModuleStateMetas,
     pub(crate) state_live: HashMap<String, Box<dyn ModuleLiveState>>,
 }
@@ -53,33 +50,9 @@ impl CommitTiming {
     }
 }
 
-/// The patch's structure, when it fits the modules, with each strip's mute
-/// module in `modules` set to the gate its mute and solo give it, so the
-/// patch's first block already plays it. Structure that does not fit leaves
-/// the modules as written and the patch playing without one, so mixer
-/// clicks are refused.
-pub(super) fn settle_structure(
-    slots: Option<Vec<PatchSlotSpec>>,
-    mixer: Option<PatchMixerSpec>,
-    control_groups: Option<Vec<ControlGroupSpec>>,
-    modules: &mut [ModuleSpec],
-) -> Option<PatchStructureState> {
-    let structure = PatchStructureState::from_graph(slots, mixer, control_groups, modules)
-        .unwrap_or_else(|errors| {
-            for error in errors {
-                eprintln!("[patch] structure ignored: {}", error.message);
-            }
-            None
-        })?;
-    if let Some(ref mixer) = structure.mixer {
-        crate::mixer_gates::set_mute_values(&crate::mixer_gates::mute_values(mixer), modules);
-    }
-    Some(structure)
-}
-
 impl AudioState {
-    /// Validate a patch graph and prepare all modules and resources on the
-    /// main thread without applying it to the audio engine yet.
+    /// Validate a patch graph and prepare all modules and resources
+    /// without applying it to the audio engine yet.
     pub(crate) fn prepare_patch(
         &self,
         submission: PatchSubmission,
@@ -138,7 +111,7 @@ impl AudioState {
             settlement,
             modules,
             remaps,
-            structure,
+            mixer,
             state_metas,
             state_live,
         } = prepared;
@@ -157,7 +130,7 @@ impl AudioState {
             settlement,
             modules,
             remaps,
-            structure,
+            mixer,
         };
 
         // Carry over running VU levels from any current entry metering the same

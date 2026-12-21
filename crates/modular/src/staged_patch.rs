@@ -116,7 +116,6 @@ impl Synthesizer {
 
         let submission = self.submission(patch, stamp);
         let update_id = submission.update_id;
-        self.preparing_update_id = update_id;
         let (midi_devices, wants_all_midi) = Self::wanted_midi_devices(&submission.graph);
 
         AsyncTask::new(PreparePatchTask {
@@ -193,13 +192,16 @@ impl Synthesizer {
         Ok(true)
     }
 
-    /// Drop the patch `prepare_patch_async` staged or is still preparing
-    /// (only when it prepares `update_id`, if given) without touching the
-    /// running audio engine.
+    /// Drop the patch `prepare_patch_async` staged as update `update_id`, if
+    /// it is still staged, without touching the running audio engine.
     #[napi]
-    pub fn discard_prepared_patch(&mut self, update_id: Option<f64>) {
-        if update_id.is_none_or(|id| id as u64 == self.preparing_update_id) {
-            self.clear_staged_patch();
+    pub fn discard_prepared_patch(&self, update_id: f64) {
+        let staged = self
+            .staged_patch
+            .lock()
+            .take_if(|staged| staged.update_id == update_id as u64);
+        if let Some(staged) = staged {
+            self.state.recycle_prepared_patch(staged.prepared);
         }
     }
 }

@@ -11,17 +11,10 @@ fn strip(
     MixerStripSpec {
         key: key.to_string(),
         kind,
-        base_channel: 0,
-        channels: 2,
         group: group.map(ToString::to_string),
         mute,
         solo,
-        tap_module_id: format!("__vuTap_{key}"),
-        gate_module_id: Some(format!("__vuGate_{key}")),
-        mute_module_id: Some(format!("__vuMute_{key}")),
-        gain_module_id: None,
-        pan_module_id: None,
-        sends: vec![],
+        mute_module_id: format!("__vuMute_{key}"),
     }
 }
 
@@ -51,11 +44,7 @@ fn open(strips: &[MixerStripSpec]) -> Vec<&str> {
 }
 
 fn mixer(strips: Vec<MixerStripSpec>) -> PatchMixerSpec {
-    PatchMixerSpec {
-        strips,
-        main_gain_module_id: None,
-        output_module_id: "ROOT_OUTPUT".to_string(),
-    }
+    PatchMixerSpec { strips }
 }
 
 #[test]
