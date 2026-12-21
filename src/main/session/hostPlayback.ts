@@ -33,7 +33,13 @@ import {
     remapMapKeys,
     remapPath,
 } from './sessionPathMaps';
-import type { SessionHostBridge } from './sessionTypesInternal';
+import type {
+    PlaybackValidationResult,
+    SessionHostBridge,
+} from './sessionTypesInternal';
+
+/** What a patch that sets no tempo or time signature plays at. */
+const DEFAULT_TRANSPORT = { denominator: 4, numerator: 4, tempo: 120 };
 
 /**
  * Authoritative Host clock timeline and playback sequencer.
@@ -44,8 +50,11 @@ export class HostPlaybackController {
     private lastPlayback: SessionPlaybackCommand | null = null;
     private activeBufferPath: string | null = null;
     private readonly committedRegistries = new Map<string, SlotRegistry>();
-    /** The merge each prepared run's validation ran and passed. */
-    private readonly validatedPlans = new WeakMap<PreparedRun, SlotMergePlan>();
+    /** What the validation of each prepared run that passed it gave. */
+    private readonly validations = new WeakMap<
+        PreparedRun,
+        PlaybackValidationResult
+    >();
     /**
      * Control edits committed into the latest prepared run's buffer since it
      * was prepared, which its commit replays over its own merge so a run that
@@ -302,7 +311,7 @@ export class HostPlaybackController {
     } {
         const { effectiveTargetSet, registry, tree } = prepared;
         const plan =
-            this.validatedPlans.get(prepared) ??
+            this.validations.get(prepared)?.plan ??
             registry.planMerge(tree, effectiveTargetSet);
         return { effectiveSource: mergedRunSource(prepared, plan), plan };
     }
@@ -348,7 +357,7 @@ export class HostPlaybackController {
             settled,
             now,
             trigger,
-            effectiveSource,
+            this.validations.get(prepared)?.transport ?? DEFAULT_TRANSPORT,
             this.isSwitchingTo(settled, normalizedPath),
         );
         this.clock = scheduled.clock;
@@ -379,17 +388,15 @@ export class HostPlaybackController {
         if (!this.bridge.validatePlaybackCandidate) {
             return { accessedAssets: [] };
         }
-        const raw = await this.bridge.validatePlaybackCandidate(
+        const validation = await this.bridge.validatePlaybackCandidate(
             normalizedPath,
             prepared.runSource,
             prepared.registry,
             prepared.effectiveTargetSet,
             editorSource,
         );
-        if (raw.plan) {
-            this.validatedPlans.set(prepared, raw.plan);
-        }
-        return { accessedAssets: raw.accessedAssets ?? [] };
+        this.validations.set(prepared, validation);
+        return { accessedAssets: validation.accessedAssets ?? [] };
     }
 
     stop(senderId: string): SessionPlaybackCommand {

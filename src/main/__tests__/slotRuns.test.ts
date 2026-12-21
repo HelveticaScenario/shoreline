@@ -298,6 +298,22 @@ describe('slot runs against the engine', () => {
         expect(compiledUris.at(-1)).toBe(pathToFileURL('/ws/song.sl').href);
     });
 
+    it('reports the tempo and time signature a validated patch works out', async () => {
+        const { runs } = harness();
+        const { transport } = await runs.validatePlaybackCandidate(
+            'song.sl',
+            [
+                'const bpm = 45',
+                'const beats = [3, 8]',
+                '$setTempo(bpm * 2)',
+                '$setTimeSignature(beats[0], beats[1])',
+                'bass: $saw("c2")',
+            ].join('\n'),
+            new SlotRegistry(),
+        );
+        expect(transport).toEqual({ denominator: 8, numerator: 3, tempo: 90 });
+    });
+
     it('names a line of the live buffer when the run it validates was made from it', async () => {
         const { runs } = harness();
         const made = 'const k = -3\nlead: $sine($hzToV(k))';

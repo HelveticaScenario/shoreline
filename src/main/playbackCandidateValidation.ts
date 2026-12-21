@@ -1,16 +1,29 @@
-import { validatePatchGraph } from '@modular/core';
+import { type PatchGraph, validatePatchGraph } from '@modular/core';
 import schemas from '@modular/core/schemas.json';
 import { executeSlotSubprograms } from './dsl/slotExecutor';
 import type { SlotRegistry } from './dsl/slotRegistry';
-import type { PlaybackValidationResult } from './session/sessionTypesInternal';
+import type {
+    PatchTransport,
+    PlaybackValidationResult,
+} from './session/sessionTypesInternal';
 import { sessionBufferUri } from './sessionPatchStaging';
 import { slotsRunError, type SlotRunExecution } from './slotRunExecution';
 import type { SlotRunHost } from './slotRunHost';
 
+/** The tempo and time signature `patch` gives its clock. */
+function transportOf(patch: PatchGraph): PatchTransport | undefined {
+    const clock = patch.modules.find(({ id }) => id === 'ROOT_CLOCK');
+    if (!clock) {
+        return undefined;
+    }
+    const { denominator, numerator, tempo } = clock.params;
+    return { denominator, numerator, tempo };
+}
+
 /**
  * The Host's run of a candidate playback merge before it commits and
- * broadcasts it: the merge it ran and the workspace assets it reads. A
- * candidate that fails anywhere throws.
+ * broadcasts it: the merge it ran, the workspace assets it reads and the
+ * transport it sets. A candidate that fails anywhere throws.
  */
 export function createPlaybackCandidateValidator(
     { activeWorkspaceRoot }: SlotRunHost,
@@ -79,6 +92,10 @@ export function createPlaybackCandidateValidator(
         if (sub.status !== 'ok') {
             throw slotsRunError(source, sub);
         }
-        return { accessedAssets: [...accessedAssets], plan: sub.plan };
+        return {
+            accessedAssets: [...accessedAssets],
+            plan: sub.plan,
+            transport: transportOf(sub.execution.patch),
+        };
     };
 }

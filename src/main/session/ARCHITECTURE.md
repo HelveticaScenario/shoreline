@@ -99,11 +99,19 @@ A newer update or a stop takes the place of one still being prepared.
 ## One clock
 
 The host's clock says which bar plays at which moment, at what tempo
-(`hostRunClock.ts`). Guests measure how far their computer's time is from the
-host's by exchanging pings, trusting the quickest replies most
-(`guestClockSync.ts`, `clockSync.ts`). The engine turns that into a position in
-the bar (`crates/modular/src/session_clock.rs`). Ableton Link is off during a
-session, as both would set the tempo.
+(`hostRunClock.ts`).
+
+Any peer can change the tempo or time signature by editing `$setTempo` or
+`$setTimeSignature` and pressing Update. The host runs the patch to check it
+before it plays, and sets the clock to the values that run gives, so they can
+come from a variable or a calculation. A patch that sets neither plays at 120 BPM
+in 4/4.
+
+Guests measure how far their computer's time is from the host's by exchanging
+pings, trusting the quickest replies most (`guestClockSync.ts`, `clockSync.ts`).
+The engine turns that into a position in the bar
+(`crates/modular/src/session_clock.rs`). Ableton Link is off during a session, as
+both would set the tempo.
 
 ## Control moves
 
