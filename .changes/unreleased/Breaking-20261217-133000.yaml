@@ -14,6 +14,4 @@ body: |-
   bass: $saw(seq).amp($perc(seq))
   lead: $sine(seq)
   ```
-
-  `:=` cannot go in the values of an `enum` or in a `class` outside its methods when either is at the top level of a patch. As before, it cannot go in a loop's condition or update, a parameter's default, a class field, or a side of `? :`, `&&`, `||` or `??` that uses `await` or `yield`. Name the value with a `const` line there.
 time: 2026-12-17T13:30:00.000000-05:00

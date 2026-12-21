@@ -49,6 +49,7 @@ import type {
     SessionSnapshot,
     SessionYjsUpdateEvent,
 } from '../shared/sessionTypes';
+import { rethrowInvokeError } from './invokeError';
 import { sessionEditingApi, type SessionEditingAPI } from './sessionEditingApi';
 
 /**
@@ -59,7 +60,9 @@ function invokeIPC<T extends keyof typeof IPC_CHANNELS>(
     ...args: IPCRequest<(typeof IPC_CHANNELS)[T]>
 ): IPCResponse<(typeof IPC_CHANNELS)[T]> {
     // @ts-expect-error - TypeScript is having trouble inferring the return type here
-    return ipcRenderer.invoke(IPC_CHANNELS[channel], ...args);
+    return ipcRenderer
+        .invoke(IPC_CHANNELS[channel], ...args)
+        .catch(rethrowInvokeError);
 }
 
 /**
@@ -661,9 +664,9 @@ const electronAPI: ElectronAPI = {
 
     // Update operations
     update: {
-        check: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_CHECK),
-        download: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_DOWNLOAD),
-        install: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_INSTALL),
+        check: () => invokeIPC('UPDATE_CHECK'),
+        download: () => invokeIPC('UPDATE_DOWNLOAD'),
+        install: () => invokeIPC('UPDATE_INSTALL'),
         onAvailable: menuEventHandler<[UpdateAvailableInfo]>(
             IPC_CHANNELS.UPDATE_AVAILABLE,
         ),

@@ -26,16 +26,11 @@ interface SessionControlsProps {
     onDenyJoin: (requestId: string) => Promise<void>;
 }
 
-const IPC_ERROR_PREFIX_RE =
-    /^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/;
-
-function formatSessionError(err: unknown): string {
-    const raw = err instanceof Error ? err.message : String(err);
-    return raw.replace(IPC_ERROR_PREFIX_RE, '');
-}
+const messageOf = (err: unknown): string =>
+    err instanceof Error ? err.message : String(err);
 
 function isCancelledError(err: unknown): boolean {
-    return /Session cancelled/.test(formatSessionError(err));
+    return /Session cancelled/.test(messageOf(err));
 }
 
 export function SessionControls({
@@ -113,7 +108,7 @@ export function SessionControls({
         };
         const res = await onHost(options).catch((err: unknown) => {
             if (!isCancelledError(err)) {
-                setError(formatSessionError(err));
+                setError(messageOf(err));
             }
             return null;
         });
@@ -144,7 +139,7 @@ export function SessionControls({
         };
         await onJoin(options).catch((err: unknown) => {
             if (!isCancelledError(err)) {
-                setError(formatSessionError(err));
+                setError(messageOf(err));
             }
             return null;
         });
