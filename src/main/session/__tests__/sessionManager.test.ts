@@ -50,9 +50,12 @@ async function waitFor(
 function countNonClockStates(states: SessionSnapshot[], from: number): number {
     let count = 0;
     for (let i = Math.max(from, 1); i < states.length; i++) {
-        const { clockOffsetMs: _prev, ...prev } = states[i - 1];
-        const { clockOffsetMs: _next, ...next } = states[i];
-        if (JSON.stringify(prev) !== JSON.stringify(next) || _prev === _next) {
+        const { clockOffsetMs: prevOffset, ...prev } = states[i - 1];
+        const { clockOffsetMs: nextOffset, ...next } = states[i];
+        if (
+            prevOffset === nextOffset ||
+            JSON.stringify(prev) !== JSON.stringify(next)
+        ) {
             count++;
         }
     }
