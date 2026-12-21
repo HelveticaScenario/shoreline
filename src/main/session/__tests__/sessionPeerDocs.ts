@@ -5,6 +5,17 @@ import type { DocTextMutation } from '../docTextMutation';
 import type { SessionHostBridge } from '../sessionTypesInternal';
 import { WorkspaceDocStore } from '../workspaceDoc';
 
+/** The transport a patch sets with plain numbers, without running it. */
+function literalTransport(source: string) {
+    const tempo = /\$setTempo\((\d+)\)/.exec(source);
+    const meter = /\$setTimeSignature\((\d+), (\d+)\)/.exec(source);
+    return {
+        denominator: Number(meter?.[2] ?? 4),
+        numerator: Number(meter?.[1] ?? 4),
+        tempo: Number(tempo?.[1] ?? 120),
+    };
+}
+
 export function makeBridge(
     overrides: Partial<SessionHostBridge> = {},
 ): SessionHostBridge {
@@ -29,6 +40,9 @@ export function makeBridge(
         onStateChange: vi.fn(),
         onYjsUpdate: vi.fn(),
         prepareSessionPatch: async () => {},
+        validatePlaybackCandidate: async (_path, source) => ({
+            transport: literalTransport(source),
+        }),
         ...overrides,
     };
 }

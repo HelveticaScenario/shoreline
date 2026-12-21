@@ -4,7 +4,7 @@ import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
 import { barAtHostMs } from '../clockSync';
 import { HostPlaybackController } from '../hostPlayback';
 import type { SessionHostBridge } from '../sessionTypesInternal';
-import { runPlayback } from './playbackRun';
+import { runPlaybackValidated } from './playbackRun';
 import { makeBridge } from './sessionPeerDocs';
 
 const PATCH_A = 'kick: $tr808.kick($`x ~ x ~`).track({ gain: 4 })';
@@ -40,14 +40,14 @@ function recordingBridge(): {
     };
 }
 
-function runAt(
+async function runAt(
     playback: HostPlaybackController,
     hostMs: number,
     path: string,
     source: string,
-): SessionPlaybackCommand {
+): Promise<SessionPlaybackCommand> {
     vi.setSystemTime(hostMs);
-    return runPlayback(playback, path, source, 'NextBar', 'host');
+    return runPlaybackValidated(playback, path, source, 'NextBar', 'host');
 }
 
 afterEach(() => {
@@ -61,13 +61,13 @@ afterEach(() => {
  * configs and `atBar` pinned here.
  */
 describe('a quantized update queued right after a reset buffer switch', () => {
-    it('ships its atBar in the coordinates of the settled config installed just before it', () => {
+    it('ships its atBar in the coordinates of the settled config installed just before it', async () => {
         vi.useFakeTimers({ toFake: ['Date'] });
         const { bridge, calls } = recordingBridge();
         const playback = new HostPlaybackController(bridge, vi.fn());
 
-        runAt(playback, A_ORIGIN_MS - 220, 'a.sl', PATCH_A);
-        const toB = runAt(playback, A_ORIGIN_MS + 7_000, 'b.sl', PATCH_B);
+        await runAt(playback, A_ORIGIN_MS - 220, 'a.sl', PATCH_A);
+        const toB = await runAt(playback, A_ORIGIN_MS + 7_000, 'b.sl', PATCH_B);
         expect(toB.kind === 'run' && toB.atBar).toBe(4);
         expect(calls.at(-2)).toEqual({
             config: {
@@ -87,7 +87,12 @@ describe('a quantized update queued right after a reset buffer switch', () => {
         });
 
         calls.length = 0;
-        const edit = runAt(playback, SWITCH_MS + 100, 'b.sl', PATCH_B_EDIT);
+        const edit = await runAt(
+            playback,
+            SWITCH_MS + 100,
+            'b.sl',
+            PATCH_B_EDIT,
+        );
         if (edit.kind !== 'run') {
             throw new Error('expected a run command');
         }

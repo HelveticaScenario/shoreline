@@ -25,7 +25,7 @@ describe('the restart epoch of a run', () => {
                 clock,
                 5_000,
                 trigger,
-                `$setTempo(${tempo})`,
+                { denominator: 4, numerator: 4, tempo },
                 switchingBuffer,
             ).clock.restartEpoch;
 

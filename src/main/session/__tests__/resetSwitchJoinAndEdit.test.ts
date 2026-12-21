@@ -5,7 +5,7 @@ import type {
 } from '../../../shared/sessionTypes';
 import { barAtHostMs } from '../clockSync';
 import { HostPlaybackController } from '../hostPlayback';
-import { runPlayback } from './playbackRun';
+import { runPlaybackValidated } from './playbackRun';
 import { makeBridge } from './sessionPeerDocs';
 
 const PATCH_A = 'kick: $tr808.kick($`x ~ x ~`).track({ gain: 4 })';
@@ -23,14 +23,20 @@ function controller(): HostPlaybackController {
     return new HostPlaybackController(makeBridge(), vi.fn());
 }
 
-function runAt(
+async function runAt(
     playback: HostPlaybackController,
     hostMs: number,
     path: string,
     source: string,
-): SessionPlaybackCommand & { kind: 'run' } {
+): Promise<SessionPlaybackCommand & { kind: 'run' }> {
     vi.setSystemTime(hostMs);
-    const command = runPlayback(playback, path, source, 'NextBar', 'host');
+    const command = await runPlaybackValidated(
+        playback,
+        path,
+        source,
+        'NextBar',
+        'host',
+    );
     if (command.kind !== 'run') {
         throw new Error('expected a run command');
     }
@@ -38,10 +44,10 @@ function runAt(
 }
 
 /** A playing controller with a quantized switch from A to B pending at bar 4. */
-function switchPending(): HostPlaybackController {
+async function switchPending(): Promise<HostPlaybackController> {
     const playback = controller();
-    runAt(playback, A_ORIGIN_MS - 220, 'a.sl', PATCH_A);
-    runAt(playback, A_ORIGIN_MS + 7_000, 'b.sl', PATCH_B);
+    await runAt(playback, A_ORIGIN_MS - 220, 'a.sl', PATCH_A);
+    await runAt(playback, A_ORIGIN_MS + 7_000, 'b.sl', PATCH_B);
     return playback;
 }
 
@@ -57,9 +63,9 @@ afterEach(() => {
 });
 
 describe('a peer joining around a reset buffer switch', () => {
-    it('gets the last run at the bar it lands on in the clock it is sent', () => {
+    it('gets the last run at the bar it lands on in the clock it is sent', async () => {
         vi.useFakeTimers({ toFake: ['Date'] });
-        const playback = switchPending();
+        const playback = await switchPending();
 
         vi.setSystemTime(A_ORIGIN_MS + 7_500);
         const before = playback.getJoinState();
@@ -91,11 +97,16 @@ describe('a peer joining around a reset buffer switch', () => {
 });
 
 describe('an edit to the incoming buffer committed before a reset switch lands', () => {
-    it('lands with the switch and leaves the pending reset where it was', () => {
+    it('lands with the switch and leaves the pending reset where it was', async () => {
         vi.useFakeTimers({ toFake: ['Date'] });
-        const playback = switchPending();
+        const playback = await switchPending();
 
-        const edit = runAt(playback, SWITCH_MS - 3_000, 'b.sl', PATCH_B_EDIT);
+        const edit = await runAt(
+            playback,
+            SWITCH_MS - 3_000,
+            'b.sl',
+            PATCH_B_EDIT,
+        );
         expect(edit.atBar).toBe(4);
         expect(pendingResetOf(edit.clock)).toEqual({
             nextOriginBar: 4,
@@ -104,9 +115,9 @@ describe('an edit to the incoming buffer committed before a reset switch lands',
         expect(playback.resetSwitchLandingMs('b.sl', 'NextBar')).toBeNull();
     });
 
-    it('waits for the switch when it is too close to land with it, then lands in the restarted bars', () => {
+    it('waits for the switch when it is too close to land with it, then lands in the restarted bars', async () => {
         vi.useFakeTimers({ toFake: ['Date'] });
-        const playback = switchPending();
+        const playback = await switchPending();
 
         vi.setSystemTime(SWITCH_MS - 100);
         expect(playback.resetSwitchLandingMs('b.sl', 'NextBar')).toBe(
@@ -116,7 +127,7 @@ describe('an edit to the incoming buffer committed before a reset switch lands',
         expect(playback.resetSwitchLandingMs('c.sl', 'NextBar')).toBeNull();
         expect(playback.resetSwitchLandingMs('b.sl', 'Immediate')).toBeNull();
 
-        const edit = runAt(playback, SWITCH_MS, 'b.sl', PATCH_B_EDIT);
+        const edit = await runAt(playback, SWITCH_MS, 'b.sl', PATCH_B_EDIT);
         expect(edit.clock.originHostMs).toBe(SWITCH_MS);
         expect(edit.clock.originBar).toBe(0);
         expect(edit.clock.nextOriginBar).toBeUndefined();

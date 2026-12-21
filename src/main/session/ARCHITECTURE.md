@@ -99,7 +99,8 @@ A newer update or a stop takes the place of one still being prepared.
 ## One clock
 
 The host's clock says which bar plays at which moment, at what tempo
-(`hostRunClock.ts`). Guests measure how far their computer's time is from the
+(`hostRunClock.ts`). A run's tempo and time signature are the ones the patch set
+when the host checked it. Guests measure how far their computer's time is from the
 host's by exchanging pings, trusting the quickest replies most
 (`guestClockSync.ts`, `clockSync.ts`). The engine turns that into a position in
 the bar (`crates/modular/src/session_clock.rs`). Ableton Link is off during a
