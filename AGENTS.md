@@ -49,12 +49,16 @@ Always set `MODULAR_BACKGROUND_LAUNCH=1` when launching the app (`pnpm start`, P
 
 ## Architecture
 
+`ARCHITECTURE.md` is the map of the whole app: its processes and threads, what happens when you press Update, and where each part lives. It links to a page for each larger area, kept beside that area's code. Read the map and the area's page before changing how something works.
+
+**Keep the pages true.** A change that alters what a page describes (a step in a flow, a boundary between parts, a rule, a file it names) updates that page in the same PR. An area that grows its own flows and rules gets an `ARCHITECTURE.md` beside its code, linked from the map. `src/shared/__tests__/architectureDocs.test.ts` fails when a page names a file that doesn't exist or the map misses a page. Pages stay short: how the parts fit together and why, never a tour of the code.
+
 ### Data Flow
 
 1. **DSL execution** — A patch is Shoreline: TypeScript plus track labels (`bass$2: $saw('c2')`, which declare mixer tracks) and inline bindings (`$sine(seq := $`c e`)`). `@shoreline/lang` (`src/lang/`) is the single pure-ESM parser, validator, and lowering engine (`parseShoreline`, `lowerShoreline`) producing a TypeScript 7 `SpanMap` back to the patch; new syntax goes there. `shoreline-lsp` is the only compiler (`src/lsp/runtimeCompiler.ts`, TS 7 `transpileModule`): a run waits for a server that starts or restarts, for up to 30 s, and is retried once when the server stops under it (`src/main/languageService/compileRequests.ts`). Tests compile with the same code through `runPatch` (`src/main/dsl/__tests__/runPatch.ts`). `src/main/dsl/executor.ts` runs the compiled JavaScript in a `node:vm` context with an execution timeout, producing a `PatchGraph` JSON structure, and maps every position back to `.sl` via `PatchPositions` (`src/lang/sourceMap.ts`). The Live UI panels (`extractControls.ts`, `trackSourceEdit.ts`, `eqSourceEdit.ts`, `keyframesSourceEdit.ts`) parse directly with `@shoreline/lang`.
-2. **IPC transport** — PatchGraph sent from renderer to main process over Electron IPC (channels defined in `src/shared/ipcTypes.ts`), which calls `synthesizer.updatePatch(graph)`.
-3. **Validation** — Rust validates the graph on the main thread (`crates/modular/src/validation.rs`).
-4. **Audio thread** — Applied via lock-free command queue (rtrb SPSC) to the audio thread (`crates/modular/src/audio.rs`). Modules instantiated and processed here.
+2. **IPC transport** — The renderer sends the patch's source to the main process over Electron IPC (channels defined in `src/shared/ipcTypes.ts`), which compiles and executes it there.
+3. **Validation and building** — `synthesizer.preparePatchAsync(graph)` validates the graph (`crates/modular/src/validation/`) and builds its modules (`crates/modular/src/prepared_patch.rs`) on a worker thread.
+4. **Audio thread** — The finished patch crosses a lock-free command queue (rtrb SPSC) to the audio thread (`crates/modular/src/audio.rs`), which swaps it in and processes it. What it replaces returns through a garbage queue and is freed on the main thread.
 5. **Scope data** — Audio thread writes to ring buffer; renderer polls via `get_scopes()` N-API call; Monaco editor draws oscilloscope overlays.
 
 ### Crate Structure
