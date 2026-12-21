@@ -58,7 +58,7 @@ Always set `MODULAR_BACKGROUND_LAUNCH=1` when launching the app (`pnpm start`, P
 1. **DSL execution** — A patch is Shoreline: TypeScript plus track labels (`bass$2: $saw('c2')`, which declare mixer tracks) and inline bindings (`$sine(seq := $`c e`)`). `@shoreline/lang` (`src/lang/`) is the single pure-ESM parser, validator, and lowering engine (`parseShoreline`, `lowerShoreline`) producing a TypeScript 7 `SpanMap` back to the patch; new syntax goes there. `shoreline-lsp` is the only compiler (`src/lsp/runtimeCompiler.ts`, TS 7 `transpileModule`): a run waits for a server that starts or restarts, for up to 30 s, and is retried once when the server stops under it (`src/main/languageService/compileRequests.ts`). Tests compile with the same code through `runPatch` (`src/main/dsl/__tests__/runPatch.ts`). `src/main/dsl/executor.ts` runs the compiled JavaScript in a `node:vm` context with an execution timeout, producing a `PatchGraph` JSON structure, and maps every position back to `.sl` via `PatchPositions` (`src/lang/sourceMap.ts`). The Live UI panels (`extractControls.ts`, `trackSourceEdit.ts`, `eqSourceEdit.ts`, `keyframesSourceEdit.ts`) parse directly with `@shoreline/lang`.
 2. **IPC transport** — The renderer sends the patch's source to the main process over Electron IPC (channels defined in `src/shared/ipcTypes.ts`), which compiles and executes it there.
 3. **Validation and building** — `synthesizer.preparePatchAsync(graph)` validates the graph (`crates/modular/src/validation/`) and builds its modules (`crates/modular/src/prepared_patch.rs`) on a worker thread.
-4. **Audio thread** — The finished patch crosses a lock-free command queue (rtrb SPSC) to the audio thread (`crates/modular/src/audio.rs`), which swaps it in and processes it. What it replaces returns through a garbage queue and is freed on the main thread.
+4. **Audio thread** — The finished patch crosses a lock-free command queue (rtrb SPSC) to the audio thread (`crates/modular/src/audio.rs`), which swaps it in and processes it. What it replaces returns through a garbage queue and is freed off the audio thread.
 5. **Scope data** — Audio thread writes to ring buffer; renderer polls via `get_scopes()` N-API call; Monaco editor draws oscilloscope overlays.
 
 ### Crate Structure
@@ -66,13 +66,13 @@ Always set `MODULAR_BACKGROUND_LAUNCH=1` when launching the app (`pnpm start`, P
 - **Layer 0 — Pure DSP & Patterns** (no `modular_derive` or `modular_runtime` dependency): `crates/modular_dsp_common/` (shared utilities, LUTs, scales/chords, unison), `crates/modular_pattern/` (mini-notation & pattern system), `crates/modular_drums_dsp/` (TR-808/909 circuit & SIMD DSP), `crates/modular_mi_dsp/` (Mutable Instruments DSP engines), `crates/modular_filters_fx_dsp/` (SVF, analog filters, APF, multimode core, Beads DSP).
 - **Layer 1 — Runtime & Proc-Macros**: `crates/modular_runtime/` (`Sampleable`, `types.rs`, `poly`, `block_port`, `block_input`, `bounds`, `params`, `patch.rs`, `module_docs.rs`) and `crates/modular_derive/` (proc macros for modules and outputs).
 - **Layer 2 — Shoreline Module Crates**: `crates/modular_mod_core/`, `crates/modular_mod_drums/`, `crates/modular_mod_filters/`, `crates/modular_mod_fx/`, `crates/modular_mod_mi/`, `crates/modular_mod_utilities/`.
-- **Layer 3 — Facade & Bindings**: `crates/modular_core/` (thin re-export facade, schema registration, benches, cross-category integration tests) and `crates/modular/` (N-API bindings `lib.rs`, audio callback `audio.rs`, validation `validation.rs`, MIDI `midi.rs`, command queue `commands.rs`).
+- **Layer 3 — Facade & Bindings**: `crates/modular_core/` (thin re-export facade, schema registration, benches, cross-category integration tests) and `crates/modular/` (N-API bindings `lib.rs`, audio callback `audio.rs`, validation `validation/`, MIDI `midi/`, command queue `commands.rs`).
 
 ### Frontend Structure
 
 - **`src/main/`** — Electron main process (`main.ts` checks the CPU can run the addon, then loads `app.ts`), DSL runtime (`dsl/executor.ts`, `dsl/factories.ts`, `dsl/GraphBuilder.ts`).
 - **`src/renderer/`** — React app (`App.tsx`), Monaco editor (`components/MonacoPatchEditor.tsx`, `components/monaco/`), UI components.
-- **Editor language features** — `shoreline-lsp` (`src/lsp/`, forked as an Electron `utilityProcess` by `src/main/languageService/supervisor.ts`) speaks standard LSP 3.17 directly to Monaco (`components/monaco/languageServer/languageClient.ts`) over a transferred `MessagePort`. Internally it wraps native TypeScript 7 (`tsc --lsp --stdio` + `API.fromLSPConnection`), `@shoreline/lang`, `@shoreline/prettier-plugin`, and `docs-index.json`, with zero TypeScript 5.9 or Prettier in the renderer. Tests run against the real server through `src/lsp/__tests__/lspTestHarness.ts` and `src/main/languageService/__tests__/languageServerHarness.ts`.
+- **Editor language features** — `shoreline-lsp` (`src/lsp/`, forked as an Electron `utilityProcess` by `src/main/languageService/supervisor.ts`) speaks standard LSP 3.17 directly to Monaco (`components/monaco/languageServer/languageClient.ts`) over a transferred `MessagePort`. Internally it wraps native TypeScript 7 (`tsc --lsp --stdio` + an API session attached to it), `@shoreline/lang`, `@shoreline/prettier-plugin`, and a docs index that main builds from the module schemas, with zero TypeScript 5.9 or Prettier in the renderer. Tests run against the real server through `src/lsp/__tests__/lspTestHarness.ts` and `src/main/languageService/__tests__/supervisorHarness.ts`.
 - **`src/preload/`** — Electron context isolation bridge.
 - **`src/shared/`** — Shared IPC types.
 
@@ -80,7 +80,7 @@ Always set `MODULAR_BACKGROUND_LAUNCH=1` when launching the app (`pnpm start`, P
 
 ### Thread Safety (violating these causes UB or crashes)
 
-- **NEVER** call `Sampleable` trait methods from the main thread.
+- **NEVER** call `Sampleable` trait methods on a module once it has been sent to the audio thread.
 - **NEVER** clone module `Arc`s and send them across threads.
 - **NEVER** access `Patch::sampleables` from outside `AudioProcessor`.
 - **ALWAYS** use the command queue for main-to-audio communication.
@@ -88,7 +88,7 @@ Always set `MODULAR_BACKGROUND_LAUNCH=1` when launching the app (`pnpm start`, P
 ### Real-Time Audio Thread
 
 - **No heap allocation on the audio thread.** No `Vec::new`, `Box::new`, `String`, `HashMap`, `.clone()` of heap types in `process` or anything it calls.
-- **Allocate in `init` or param deserialization** (both run on the main thread). `process` should only operate on pre-allocated memory.
+- **Allocate in `init` or param deserialization** (both run off the audio thread, usually on a worker). `process` should only operate on pre-allocated memory.
 - Store initialized data on the params struct with `#[serde(skip)] #[schemars(skip)]` for fields hidden from serialization.
 - Once deserialization is complete, treat the params object as immutable — `process` reads but never mutates it.
 
@@ -97,12 +97,12 @@ Always set `MODULAR_BACKGROUND_LAUNCH=1` when launching the app (`pnpm start`, P
 A module has three places to put logic. Pick by **how often the inputs change** and **what's resolved yet**. Lifecycle order on every patch update is:
 
 ```
-init (construct, main thread) → transfer_state_from → connect → on_patch_update → … → update (per sample)
+init (construct, off the audio thread) → transfer_state_from → connect → on_patch_update → … → update (per sample)
 ```
 
 | Hook                                     | Opt-in                                          | When/thread                                                                          | Put here                                                                                                                                                                                             |
 | ---------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fn init(&mut self, sample_rate: f32)`   | `has_init` flag                                 | Once at construction, main thread, **may allocate**                                  | Heap allocation; one-time seeding of runtime state (phases, RNG); **sample-rate-only** derived constants.                                                                                            |
+| `fn init(&mut self, sample_rate: f32)`   | `has_init` flag                                 | Once at construction, off the audio thread, **may allocate**                         | Heap allocation; one-time seeding of runtime state (phases, RNG); **sample-rate-only** derived constants.                                                                                            |
 | `fn on_patch_update(&mut self)`          | `patch_update` flag + `impl PatchUpdateHandler` | After every patch update, once all modules are connected, audio thread, **no alloc** | **Param-derived** constant caches; anything needing the resolved graph (connected modules, `Wav::sample_rate()` — resolves in `connect()`). No `sample_rate` arg, so capture it in `init` if needed. |
 | `fn update(&mut self, sample_rate: f32)` | —                                               | Every sample, audio thread, hot path, **no alloc**                                   | Only work that reads a live signal (`PolySignal::get_value`/`value_or` — may be a cable varying per sample) or evolving state. Never recompute lifetime-constant work here — hoist it.               |
 
@@ -183,7 +183,7 @@ Monaco shows the description, sections and first example; the Docs panel's Modul
 
 ### Reserved Member Names
 
-When adding methods to `BaseCollection`, `Collection`, `CollectionWithRange`, `DeferredCollection`, or patterns (`PATTERN_METHODS` in `src/main/dsl/miniNotation/index.ts`), add the method name to `RESERVED_MEMBER_NAMES` in `crates/reserved_member_names.rs`. This is the single source of truth shared by the Rust proc-macro and, via NAPI, the TypeScript tests that check the list against the classes.
+When adding methods to `BaseCollection`, `Collection`, `CollectionWithRange`, `DeferredCollection`, or patterns (`PATTERN_METHODS` in `src/main/dsl/miniNotation/index.ts`), add the method name to `RESERVED_MEMBER_NAMES` in `crates/reserved_member_names.rs` (the pattern methods `groove`, `lanes` and `velocity` are exempt). This is the single source of truth shared by the Rust proc-macro and, via NAPI, the TypeScript tests that check the list against the classes.
 
 The list limits module names. Every module whose first argument is a signal is a chain method of collections (`$lpf` as `sig.lpf(...)`, `$mi.chorus` as `sig.mi.chorus(...)`), so the first segment of a module's name after its `$` cannot be reserved: `#[module]` rejects `$track` and `$track.soft`. A pattern is the `$cycle` that plays it and has every collection member beside its own methods, so those names are reserved too; `$cycle` itself is exempt, as the module a pattern's `.cycle(...)` calls. A module's outputs sit behind an underscore (`seq._gate`), so an output may take any name. A module the DSL exposes starts with `$`, an internal one with `_`.
 

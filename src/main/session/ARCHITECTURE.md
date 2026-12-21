@@ -6,6 +6,8 @@ everyone shares; the rest are **guests**. Every computer compiles the patch and
 makes the sound itself. Text, control moves and samples cross the network,
 never audio.
 
+**Covers:** `src/main/session/`, `src/renderer/session/`, `src/shared/sessionTypes.ts`, `src/shared/sessionClaimTypes.ts`, `src/shared/sessionAssetSyncTypes.ts`, `src/shared/sessionEditingIpc.ts`, `src/shared/sessionPaths.ts`, `src/shared/controlCommit.ts`, `src/shared/liveControlSlotSync.ts`
+
 The code is split by role, and the file names say which: `host*.ts` runs on the
 host, `guest*.ts` on a guest, and the rest on both. `sessionManager.ts` is the
 door for the rest of the app, and holds one `hostSession.ts` or one

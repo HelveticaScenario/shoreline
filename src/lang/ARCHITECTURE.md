@@ -6,6 +6,8 @@ patch, and the tools that rewrite patch text. Every other part of the app that
 needs to understand a patch asks this package; new syntax and new rules about
 syntax go here and nowhere else.
 
+**Covers:** `src/lang/`
+
 Shoreline is TypeScript plus three things:
 
 - **Track labels**: `bass$2: $saw('c2')` declares a mixer track named `bass`
@@ -206,8 +208,8 @@ first track of each name), and the `:=` bindings.
 | SL1008        | `TRACK_CALL`     | a `.track(…)` call that is not a track's whole value, or the call its `.scope(…)` calls are made on             |
 | SL2000–SL2004 |                  | raised by the language server, which has types                                                                  |
 
-`unrunnableForms` is separate from the validator: the language server calls it
-only when compiling a patch to run, since those forms still type-check.
+`unrunnableForms` is separate from the validator: only a run checks for
+it (`patchRun.ts`), since those forms still type-check.
 
 ## Lowering
 

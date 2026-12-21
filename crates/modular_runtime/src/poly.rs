@@ -1,7 +1,7 @@
 //! Polyphonic signal support for multilane cables.
 //!
 //! This module provides VCV Rack-style polyphonic signal handling,
-//! allowing a single cable to carry up to 16 independent audio lanes.
+//! allowing a single cable to carry up to `PORT_MAX_LANES` independent audio lanes.
 //!
 //! - `PolyOutput`: A fixed-capacity output buffer with lane count metadata (for module outputs)
 //! - `PolySignal`: A fixed-capacity input buffer containing Signal values (for polyphonic module inputs)
@@ -20,10 +20,10 @@ pub use modular_dsp_common::PORT_MAX_LANES;
 
 /// A polyphonic output buffer holding one voltage per active lane.
 ///
-/// The backing slice is sized to the module's lane count (1..=16) on the
-/// main thread at construction (`set_lanes`), never on the audio thread.
+/// The backing slice is sized to the module's lane count (`1..=PORT_MAX_LANES`)
+/// at construction (`set_lanes`), never on the audio thread.
 /// `voltages.len()` is the active lane count: 0 = disconnected, 1 = mono,
-/// 2-16 = polyphonic.
+/// more = polyphonic.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PolyOutput {
     /// One voltage per active lane. Length is the lane count.
@@ -269,7 +269,7 @@ impl JsonSchema for PolyOutput {
 /// Each lane is a separate Signal (Volts or Cable).
 /// A PolySignal always has at least 1 lane:
 /// - 1 = monophonic (single signal)
-/// - 2-16 = polyphonic (multiple signals)
+/// - 2 or more = polyphonic (multiple signals)
 ///
 /// Disconnected inputs are represented as `Option<PolySignal>` at the param level.
 #[derive(Clone, Debug)]

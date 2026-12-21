@@ -1,0 +1,163 @@
+# Patch run architecture
+
+A run turns the text of a patch into a playing update. The main process has the
+text compiled, runs the result as JavaScript, and collects a **patch graph**:
+plain data listing modules, their parameters and the cables between them. It then
+matches that graph to the one playing and hands it to the engine.
+
+**Covers:** `src/main/dsl/`, `src/main/appliedPatchState.ts`, `src/main/bufferSwitch.ts`, `src/main/committedSlots.ts`, `src/main/enginePlacement.ts`, `src/main/executeResult.ts`, `src/main/patchSimilarityRemap.ts`, `src/main/patchSubmission.ts`, `src/main/patchUpdateRetry.ts`, `src/main/playbackCandidateValidation.ts`, `src/main/playingPatch.ts`, `src/main/runActivity.ts`, `src/main/sessionPatchStaging.ts`, `src/main/slotRunCommit.ts`, `src/main/slotRunExecution.ts`, `src/main/slotRunHost.ts`, `src/main/slotRuns.ts`, `src/main/standingRuns.ts`
+
+Four neighbours have their own page: [the language](../../lang/ARCHITECTURE.md)
+(parsing, lowering, slots), [patterns](../../../crates/modular_pattern/ARCHITECTURE.md)
+(`miniNotation/`), [video](../../renderer/video/ARCHITECTURE.md) (`video/`) and
+[sessions](../session/ARCHITECTURE.md).
+
+## From text to a committed update
+
+The `DSL_EXECUTE` handler in `src/main/app.ts` starts a run, and
+`src/main/slotRuns.ts` wires its steps together:
+
+1. **Stamp.** The engine gives the run a number. Control moves made after it are
+   applied over the new patch, so it must come before the compile.
+2. **Decode.** Samples, drawings and video sound the text names load on worker
+   threads (`src/main/slotRunExecution.ts`).
+3. **Check and compile.** `slotExecutor.ts` has `@shoreline/lang` check and lower
+   the patch. The language server strips the types
+   (`src/main/languageService/compileRequests.ts`).
+4. **Run.** `executor.ts` runs the JavaScript and builds the graph.
+5. **Validate.** The engine checks the graph. An error names the line its module
+   came from.
+6. **Place.** `src/main/enginePlacement.ts` matches the graph to the playing patch.
+7. **Prepare.** The engine builds the modules on a worker thread. If another update
+   starts playing meanwhile, state would come from the wrong modules, so the run
+   places and prepares again, up to a limit (`src/main/slotRunCommit.ts`).
+8. **Commit.** The prepared patch goes to the audio thread, to play at once or on
+   the next bar or beat.
+
+`patchRuns.ts` lets one run wait at a time. A newer run, a stop or a change of
+workspace ends the waiting one.
+
+In a session, the host first checks a run without playing it
+(`src/main/playbackCandidateValidation.ts`). Every computer then does steps 1 to 7,
+and waits for the host to set the bar (`src/main/sessionPatchStaging.ts`).
+
+## The sandbox
+
+`executor.ts` runs the patch in a `node:vm` context on the main thread, with a
+time limit so that an endless loop cannot freeze the app. Loading a file counts
+toward the limit, which is why files are decoded first.
+
+The context has its own **realm**: its own `Array`, `Object` and `Error`.
+
+## Building the graph
+
+- **Factories.** `factories.ts` makes one function per module from the engine's
+  schemas. A call reads its parameters, loads the files they name, asks the engine how
+  many lanes the module has, and adds it to the `GraphBuilder`.
+- **Collections.** A factory returns a collection, an ordered set of lanes, which
+  writes cables when passed to another module (`GraphBuilder.ts`).
+- **Chain methods.** Every module whose first input is a signal is also a method:
+  `sig.lpf(…)` is `$lpf(sig, …)` (`chainModules.ts`).
+- **Contextual outputs.** A module with several outputs stands for whichever fits the
+  input it is plugged into: a gate input takes the gate. `outputResolution.ts` picks
+  it and records the choice for the editor's hints.
+- **Deferred outputs.** A track may read one declared later. Until `toPatch()`
+  finishes the graph, such an output is a placeholder.
+
+## Module IDs and carried state
+
+An ID is made of the top-level name the call runs under, the module's type, and a
+count: `bass/$saw-1`. The lowered code tells the builder which name is active, so an
+edit to one track does not renumber another's modules. Patches cannot choose IDs.
+
+The engine gives each new module the state of the old one with the same ID, such as
+its phase, unless told that the ID changed. `src/main/patchSimilarityRemap.ts`
+works out those changes:
+
+1. It compares modules of the same name and type by their parameters and by what
+   reads them, and picks the best set of pairs.
+2. Named modules left over are compared across names, so a renamed track keeps
+   its state. State never moves between two names that both patches have.
+3. A weak match, or one barely better than the next, is dropped.
+
+The graph keeps its new IDs and carries the old-to-new pairs beside them. Matching
+happens only within one buffer. Playing a different buffer skips it and restarts
+the clock (`src/main/bufferSwitch.ts`).
+
+## Finding the code behind a module
+
+Each factory call reads the JavaScript stack to find the patch's own frame
+(`captureSourceLocation.ts`). `PatchPositions` in `src/lang/sourceMap.ts` turns that
+into an offset in the patch. The offset gives an error its line, and places scopes
+and panels beside their code. It also finds the call's literals in the run table.
+Their spans travel in the module's parameters, so that notes can light up as they
+play.
+
+A session run plays merged text that may differ from the text in the editor, so
+`slots/locationRemap.ts` moves every location onto what the editor holds.
+
+## Tracks, buses and groups
+
+A label hands its value to the builder (`trackLabelRuntime.ts`). `toPatch()` in
+`GraphBuilder.ts` then builds the mixer:
+
+```
+track signal → pan and gain → mute gate ─┬→ its group's mix, or the output channels
+                                         └→ every bus, through a send level
+output channels → $setEndOfChainCb → main gain → ROOT_OUTPUT
+```
+
+- Every track but a bus sends to every bus, at zero where the patch names no send,
+  so a send dial works from its first move.
+- A track built from a bus's audio would feed the bus into itself, so
+  `busFeedback.ts` refuses it.
+- The graph lists each strip's mute and solo (`mixerSpec.ts`), and the engine
+  decides from them which gates open.
+
+## Controls
+
+`$slider`, `$btn` and `$toggleBtn` (`controls.ts`) each make a module whose ID comes
+from the control's label and group. A move reaches a patch in two ways:
+
+- The engine rebuilds that one module, with no run.
+- The renderer rewrites a slider's or toggle's literal in the text, so the next run
+  starts from the new value.
+
+The Control panel reads the text alone, so `controlPlacement.ts` refuses a control
+whose group the text does not show.
+
+## What is remembered about the playing patch
+
+Main keeps the last few updates it sent. Some may be waiting or cancelled, so the
+IDs the engine reports decide which is playing.
+
+| Record                          | Holds                                                 | Used for                                                                                                                                              |
+| ------------------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/main/appliedPatchState.ts` | The graph and its buffer                              | Matching modules; noticing a change of buffer                                                                                                         |
+| `src/main/committedSlots.ts`    | The run's result, and its text statement by statement | Telling which statements a run changed; hosting what plays (`src/main/playingPatch.ts`); showing it in a reloaded window (`src/main/standingRuns.ts`) |
+
+Control moves are written into the committed text too, so it says what is heard.
+
+## The editor's type library
+
+`typescriptLibGen.ts` writes the TypeScript declarations the language server checks
+patches against, and an index from each name to its Docs page. Module signatures and
+chain methods come from the engine's schemas. The types of collections, tracks and
+buses are written by hand in `libGen/`, so a new method on a class in
+`GraphBuilder.ts` needs its declaration there.
+
+## Rules
+
+- **Record an update only once the engine has accepted it.** Otherwise the next run
+  is matched against a patch that never played.
+- **IDs must not depend on unrelated code**, or an edit elsewhere could cost a
+  module its state.
+- **Never test a patch's value with `instanceof` a built-in class.** It comes from
+  another realm, so the test fails. Use `Array.isArray`, or `isPlainObject` from
+  `plainObject.ts`.
+- **Give every new record with a location to `slots/locationRemap.ts`.** Otherwise it
+  points at the wrong code in a session.
+- **Add modules through `buildModule`.** It removes the module if the call throws,
+  since a patch may catch the error and play on.
+- **A module's name and a collection's method cannot clash.** List a new method in
+  `crates/reserved_member_names.rs`, where the module macro checks names.
