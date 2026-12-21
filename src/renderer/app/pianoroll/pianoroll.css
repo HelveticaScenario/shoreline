@@ -7,7 +7,7 @@
 
 .pianoroll {
     display: grid;
-    grid-template-columns: 34px minmax(0, 1fr) 132px;
+    grid-template-columns: 34px minmax(0, 1fr) 148px;
     grid-template-rows: var(--pianoroll-ruler) var(--pianoroll-chords) minmax(
             0,
             1fr
@@ -21,7 +21,7 @@
     user-select: none;
 }
 
-@container (max-width: 359px) {
+@container (max-width: 375px) {
     .pianoroll {
         grid-template-columns: 34px minmax(0, 1fr) 0;
     }
@@ -48,7 +48,7 @@
 
 .pianoroll-ruler {
     grid-row: 1;
-    font-size: var(--text-xs);
+    font-size: var(--text-sm);
     line-height: calc(var(--pianoroll-ruler) - 1px);
 }
 
@@ -138,7 +138,7 @@
     right: var(--space-1);
     display: flex;
     align-items: center;
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
     line-height: 1;
 }
 

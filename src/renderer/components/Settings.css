@@ -79,7 +79,7 @@
 }
 
 .settings-range-value {
-    min-width: 48px;
+    min-width: 52px;
     text-align: right;
     font-size: var(--text-base);
     color: var(--text-primary);
@@ -87,7 +87,7 @@
 }
 
 .settings-number-input {
-    width: 80px;
+    width: 88px;
 }
 
 .settings-hint {

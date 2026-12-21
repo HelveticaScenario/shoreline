@@ -2,7 +2,7 @@
  * Shoreline Phosphor Chalk CSS design tokens.
  *
  * Dark, soft, and inviting: restrained chroma (OKLCH C ≈ 0.05–0.145,
- * L ≈ 0.67–0.83) on pure achromatic dark grounds, 13px UI chrome scale,
+ * L ≈ 0.67–0.83) on pure achromatic dark grounds, 14px UI chrome scale,
  * soft 4px corners, and muted crimson for critical alerts.
  *
  * Mirrored from `tokens.ts` and verified in lockstep by `tokens.test.ts`.
@@ -10,13 +10,12 @@
 :root {
     /* Typography */
     --font-mono: 'Fira Code', 'SF Mono', 'Monaco', 'Inconsolata', monospace;
-    --text-2xs: 9px;
-    --text-xs: 10px;
-    --text-sm: 11px;
-    --text-md: 12px;
-    --text-base: 13px;
-    --text-lg: 15px;
-    --text-xl: 18px;
+    --text-xs: 11px;
+    --text-sm: 12px;
+    --text-md: 13px;
+    --text-base: 14px;
+    --text-lg: 16px;
+    --text-xl: 20px;
     --leading-none: 1;
     --leading-tight: 1.25;
     --leading-normal: 1.5;
@@ -32,6 +31,11 @@
     --space-4: 16px;
     --space-5: 20px;
     --space-6: 24px;
+
+    /* Control heights: dense, standard and roomy */
+    --control-sm: 22px;
+    --control-md: 28px;
+    --control-lg: 32px;
 
     /* Surfaces */
     --bg-canvas: #000000;

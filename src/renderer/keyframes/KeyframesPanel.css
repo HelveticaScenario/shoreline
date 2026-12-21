@@ -16,8 +16,8 @@
 }
 
 .keyframes-lane {
-    min-width: 20px;
-    height: 20px;
+    min-width: var(--control-sm);
+    height: var(--control-sm);
     padding: 0 var(--space-1);
 }
 
@@ -34,7 +34,7 @@
 }
 
 .keyframes-field select {
-    height: 20px;
+    height: var(--control-sm);
     padding: 0 var(--space-0-5);
 }
 
@@ -57,7 +57,7 @@
 .keyframes-button {
     display: inline-flex;
     align-items: center;
-    height: 20px;
+    height: var(--control-sm);
     padding: 0 var(--space-1-5);
 }
 

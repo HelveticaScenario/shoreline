@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   App Layout — Phosphor Chalk studio chrome (13px base, soft 4px corners)
+   App Layout — Phosphor Chalk studio chrome (14px base, soft 4px corners)
    ═══════════════════════════════════════════════════════════════════════════ */
 
 .app {
@@ -19,7 +19,7 @@
     padding-left: 80px; /* Space for macOS traffic lights */
     background-color: var(--bg-secondary);
     border-bottom: 1px solid var(--border-subtle);
-    min-height: 38px;
+    min-height: 42px;
     -webkit-app-region: drag;
 }
 
@@ -293,7 +293,7 @@
     color: var(--status-warning);
     background: var(--tint-warning-bg);
     font-weight: 600;
-    font-size: var(--text-xs);
+    font-size: var(--text-sm);
     padding: var(--space-0-5) var(--space-1-5);
     border: 1px solid var(--tint-warning-border);
     border-radius: var(--radius-sm);
@@ -304,7 +304,7 @@
     color: var(--accent-secondary);
     background: var(--tint-info-bg);
     font-weight: 600;
-    font-size: var(--text-xs);
+    font-size: var(--text-sm);
     padding: var(--space-0-5) var(--space-1-5);
     border: 1px solid var(--tint-info-border);
     border-radius: var(--radius-sm);
@@ -323,8 +323,9 @@
 }
 
 .transport-link {
-    font-size: var(--text-xs);
-    padding: var(--space-0-5) var(--space-1-5);
+    font-size: var(--text-md);
+    min-height: var(--control-md);
+    padding: 0 var(--space-2);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-sm);
     background: transparent;
@@ -388,7 +389,7 @@
 
 .transport-link-peers {
     margin-left: var(--space-1);
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
     opacity: 0.85;
 }
 
@@ -396,8 +397,9 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
-    font-size: var(--text-xs);
-    padding: var(--space-0-5) var(--space-1-5);
+    font-size: var(--text-md);
+    min-height: var(--control-md);
+    padding: 0 var(--space-2);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-sm);
     background: transparent;
@@ -418,5 +420,5 @@
 }
 
 .transport-keyboard-midi-octave {
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
 }

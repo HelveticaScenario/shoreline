@@ -29,7 +29,7 @@
 }
 
 .trace-controls {
-    width: 330px;
+    width: 360px;
     flex-shrink: 0;
     overflow-x: hidden;
     overflow-y: auto;
@@ -52,7 +52,7 @@
 
 .trace-field {
     display: grid;
-    grid-template-columns: 110px minmax(0, 1fr) 56px;
+    grid-template-columns: 120px minmax(0, 1fr) 62px;
     align-items: center;
     gap: var(--space-2);
     margin: var(--space-1-5) 0;

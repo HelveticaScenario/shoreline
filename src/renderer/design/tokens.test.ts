@@ -18,7 +18,6 @@ const COMMAND_PALETTE_CSS_PATH = path.resolve(
 /** Tokens mirrored between `tokens.ts` and `tokens.css`. */
 const SHARED_CSS_TOKENS: Readonly<Record<string, string>> = {
     '--font-mono': tokens.font.mono,
-    '--text-2xs': tokens.text['2xs'],
     '--text-xs': tokens.text.xs,
     '--text-sm': tokens.text.sm,
     '--text-md': tokens.text.md,
@@ -39,6 +38,10 @@ const SHARED_CSS_TOKENS: Readonly<Record<string, string>> = {
     '--space-4': tokens.space['4'],
     '--space-5': tokens.space['5'],
     '--space-6': tokens.space['6'],
+
+    '--control-sm': tokens.control.sm,
+    '--control-md': tokens.control.md,
+    '--control-lg': tokens.control.lg,
 
     '--bg-canvas': tokens.color.bg.canvas,
     '--bg-primary': tokens.color.bg.primary,

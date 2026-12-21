@@ -177,13 +177,12 @@ export const tokens = {
         mono: "'Fira Code', 'SF Mono', 'Monaco', 'Inconsolata', monospace",
     },
     text: {
-        '2xs': '9px',
-        xs: '10px',
-        sm: '11px',
-        md: '12px',
-        base: '13px',
-        lg: '15px',
-        xl: '18px',
+        xs: '11px',
+        sm: '12px',
+        md: '13px',
+        base: '14px',
+        lg: '16px',
+        xl: '20px',
     },
     leading: {
         none: '1',
@@ -201,6 +200,11 @@ export const tokens = {
         '4': '16px',
         '5': '20px',
         '6': '24px',
+    },
+    control: {
+        sm: '22px',
+        md: '28px',
+        lg: '32px',
     },
     radius: {
         xs: '2px',

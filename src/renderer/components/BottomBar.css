@@ -3,7 +3,7 @@
 .app-bottom-bar {
     display: flex;
     flex-shrink: 0;
-    height: 34px;
+    height: 36px;
     background: var(--bg-tertiary);
 }
 
@@ -16,7 +16,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 40px;
+    width: 44px;
     padding: 0;
     background: transparent;
     border: none;

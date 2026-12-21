@@ -21,7 +21,7 @@
 .engine-health-label {
     font-size: var(--text-base);
     color: var(--text-secondary);
-    min-width: 70px;
+    min-width: 76px;
 }
 
 .engine-health-values {
@@ -34,7 +34,7 @@
     font-size: var(--text-lg);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
-    min-width: 52px;
+    min-width: 58px;
     text-align: right;
     color: var(--text-primary);
 }
@@ -51,7 +51,7 @@
     font-size: var(--text-md);
     color: var(--text-tertiary);
     font-variant-numeric: tabular-nums;
-    min-width: 90px;
+    min-width: 100px;
     text-align: right;
 }
 

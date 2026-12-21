@@ -10,7 +10,7 @@
     cursor: grabbing;
 }
 
-.eq-channels,
+.eq-lanes,
 .eq-chips,
 .eq-types {
     display: flex;
@@ -27,8 +27,8 @@
 }
 
 .eq-chip {
-    width: 20px;
-    height: 20px;
+    width: var(--control-sm);
+    height: var(--control-sm);
     color: var(--chip-color, var(--text-muted)) !important;
     border-color: var(--chip-color, var(--border-subtle)) !important;
     font-weight: bold;
@@ -45,8 +45,8 @@
 }
 
 .eq-type {
-    width: 28px;
-    height: 20px;
+    width: 30px;
+    height: var(--control-sm);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -77,8 +77,8 @@
 }
 
 .eq-remove {
-    width: 20px;
-    height: 20px;
+    width: var(--control-sm);
+    height: var(--control-sm);
     margin-left: auto;
 }
 
@@ -89,13 +89,13 @@
     text-overflow: ellipsis;
 }
 
-.eq-channel {
-    min-width: 20px;
-    height: 20px;
+.eq-lane {
+    min-width: var(--control-sm);
+    height: var(--control-sm);
     padding: 0 var(--space-1) !important;
 }
 
-.eq-channel-active {
+.eq-lane-active {
     color: var(--text-primary) !important;
     background: var(--bg-secondary) !important;
     border-color: var(--text-muted) !important;
@@ -111,7 +111,7 @@
 }
 
 .eq-value-input {
-    width: 48px;
+    width: 56px;
     font: inherit;
     color: var(--text-primary);
     background: var(--bg-secondary);
@@ -135,10 +135,10 @@
     position: absolute;
     top: -6px;
     right: -6px;
-    width: 13px;
-    height: 13px;
+    width: 14px;
+    height: 14px;
     font-size: var(--text-xs);
-    line-height: 11px;
+    line-height: 12px;
     border-radius: var(--radius-pill);
     background: var(--bg-secondary);
     color: var(--text-primary);

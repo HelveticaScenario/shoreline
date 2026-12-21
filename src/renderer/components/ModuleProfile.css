@@ -44,14 +44,14 @@
     width: auto;
 }
 .module-profile-table col.col-mode {
-    width: 84px;
+    width: 92px;
 }
 .module-profile-table col.col-self {
-    width: 200px;
+    width: 214px;
 }
 .module-profile-table col.col-params,
 .module-profile-table col.col-total {
-    width: 110px;
+    width: 120px;
 }
 
 .module-profile-mode {
@@ -97,7 +97,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
-    width: 170px;
+    width: 184px;
 }
 
 .module-profile-cell > span:last-child {
