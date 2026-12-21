@@ -7,10 +7,24 @@ away, without a click. A patch can also draw video, and several people can play
 one patch together over the internet.
 
 This page is the map: what the parts are, how they talk, and the rules that
-hold everywhere. Two areas have a page of their own, beside their code:
+hold everywhere. Each area has a page of its own, beside its code:
 
 - [The language](src/lang/ARCHITECTURE.md): parsing, checking and lowering a
   patch.
+- [Patch runs](src/main/dsl/ARCHITECTURE.md): from a patch's text to an update
+  that plays.
+- [Patterns](crates/modular_pattern/ARCHITECTURE.md): from pattern text to
+  notes.
+- [The audio engine](crates/modular/ARCHITECTURE.md): swapping patches, the
+  clock, devices and recording.
+- [Modules](crates/modular_runtime/ARCHITECTURE.md): what a module is, and how
+  signals flow between them.
+- [The interface](src/renderer/ARCHITECTURE.md): the editor, the mixer and the
+  panels.
+- [The language server](src/lsp/ARCHITECTURE.md): errors, completions, refactors
+  and compiling.
+- [Video](src/renderer/video/ARCHITECTURE.md): from a patch to a picture in time
+  with the sound.
 - [Sessions](src/main/session/ARCHITECTURE.md): playing one patch together.
 
 ## Processes and threads
@@ -79,7 +93,7 @@ carries on.
 ### …you drag a slider
 
 The new value goes straight to the engine, without a run: the engine rebuilds
-the modules that read it, and they glide to it. The code changes too, so the
+the one module that holds it, which glides to it. The code changes too, so the
 next run starts from what you hear. An update that was still compiling when you
 moved the slider takes the move on when it lands
 (`crates/modular/src/edit_replay.rs`).
@@ -141,15 +155,15 @@ in the editor are all generated from that one definition
 
 ## Rules that hold everywhere
 
-- **The audio thread never allocates, frees, locks or waits.** Memory is made
+- **The audio thread never allocates, frees or waits.** Memory is made
   before a patch reaches it, and freed after the patch has come back.
 - **Only the audio thread touches a playing patch.** Everyone else sends it
   commands.
 - **What you hear is decided in Rust.** TypeScript asks and shows the answer.
 - **An update lands whole or not at all.**
 - **One place knows the syntax.** New syntax goes in `src/lang/`.
-- **The code is the truth.** Every panel, fader and slider ends up as an edit to
-  the patch's text; nothing about a patch is saved anywhere else.
+- **The code is the truth.** Panels, faders and sliders edit the patch's text;
+  nothing about a patch is saved anywhere else.
 
 `AGENTS.md` has the working rules: commands, module lifecycle, conventions and
 releases.
