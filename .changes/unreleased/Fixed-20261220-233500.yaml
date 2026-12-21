@@ -1,3 +1,0 @@
-kind: Fixed
-body: Joining a session works when the host's workspace holds thousands of files, and a guest whose first connection attempt drops keeps trying until the host answers. Everyone in the session needs this version.
-time: 2026-12-20T23:35:00.000000-05:00
