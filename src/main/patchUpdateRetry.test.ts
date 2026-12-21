@@ -1,6 +1,11 @@
 import type { PatchGraph } from '@modular/core';
 import { describe, expect, it, vi } from 'vitest';
-import { isQueued, prepareRetry, waitsForBar } from './patchUpdateRetry';
+import {
+    isQueued,
+    prepareRetry,
+    stampToSend,
+    waitsForBar,
+} from './patchUpdateRetry';
 
 const patchOf = (): PatchGraph => ({
     modules: [
@@ -83,5 +88,17 @@ describe('prepareRetry', () => {
         expect(engine.getModuleParams).not.toHaveBeenCalled();
         expect(engine.beginPatchUpdate).not.toHaveBeenCalled();
         expect(patch).toEqual(patchOf());
+    });
+});
+
+describe('stampToSend', () => {
+    const engine = { beginPatchUpdate: () => 9 };
+
+    it('applies the edits made while a patch of the playing buffer compiled', () => {
+        expect(stampToSend(engine, false, 4)).toBe(4);
+    });
+
+    it('applies none of them to a patch of another buffer', () => {
+        expect(stampToSend(engine, true, 4)).toBe(9);
     });
 });

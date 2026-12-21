@@ -35,7 +35,7 @@ export interface RunTable {
     interpolations: { span: SourceSpan; parts: ResolvedInterpolation[] }[];
     controls: { anchor: number; group: string[] }[];
     controlErrors: ShorelineDiagnostic[];
-    /** Top-level `.sl2` binding spans with their automatic cGroup paths. */
+    /** Top-level binding spans with their automatic cGroup paths. */
     bindings?: { start: number; end: number; path: string[] }[];
 }
 
@@ -76,7 +76,7 @@ export function buildRunTable(
             start: node.start,
         }));
     return {
-        ...(program.dialect === 'sl2' ? { bindings } : {}),
+        bindings,
         calls,
         controlErrors: allControlCalls(program)
             .filter(runs)

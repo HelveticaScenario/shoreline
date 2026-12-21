@@ -102,7 +102,7 @@ test('no extract is offered while the checker is not ready', async () => {
 });
 
 test('quick fixes are offered while the checker is not ready', async () => {
-    const marked = "kick: $saw(1).gain($b¦tn('go'))";
+    const marked = "const g = $cGroup('G')\nkick: $saw(1).gain($b¦tn('go', g))";
     expect(await kindsAt(marked)).toEqual(
         expect.arrayContaining(['quickfix', CONSTANT]),
     );

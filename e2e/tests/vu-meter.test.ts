@@ -97,6 +97,22 @@ async function mainRms(window: import('playwright').Page): Promise<number> {
     return rmsFor(window, main.moduleId);
 }
 
+/** What `read` gives once a sounding meter has stopped rising. */
+async function steadyRms(read: () => Promise<number>): Promise<number> {
+    let last = 0;
+    await expect
+        .poll(
+            async () => {
+                const previous = last;
+                last = await read();
+                return last > 0.01 && Math.abs(last - previous) < last * 0.01;
+            },
+            { intervals: [200], timeout: 10_000 },
+        )
+        .toBe(true);
+    return last;
+}
+
 /** How far the audio clock has played, in bars. */
 function barsPlayed(window: import('playwright').Page): Promise<number> {
     return window.evaluate(async () => {
@@ -171,11 +187,10 @@ test.describe('vu meter panel', () => {
         window,
     }) => {
         await setupTwoOutPatch(window);
-        await expect
-            .poll(() => rmsFor(window, '__vuTap_lead'))
-            .toBeGreaterThan(0.01);
-        const leadBefore = await rmsFor(window, '__vuTap_lead');
-        const mainBefore = await mainRms(window);
+        const leadBefore = await steadyRms(() =>
+            rmsFor(window, '__vuTap_lead'),
+        );
+        const mainBefore = await steadyRms(() => mainRms(window));
 
         await window
             .locator('.vu-meter[data-vu-key="lead"] .vu-btn-mute')

@@ -42,7 +42,6 @@ export function rewrittenDocs(
             markdownOf(content),
             services.paths.libUri,
             services.getSettings().quotes,
-            services.paths.libUriV2,
         ),
     };
 }

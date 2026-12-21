@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { editor } from 'monaco-editor';
 import type { ButtonDefinition } from '../../../shared/dsl/buttonTypes';
 import { formatPath } from '../../components/monaco/monacoHelpers';
+import { useCustomMonaco } from '../../hooks/useCustomMonaco';
 import { usePerformanceCode } from '../../performance/usePerformanceCode';
 import { useSettings } from '../../settings/SettingsContext';
 import type { EditorBuffer } from '../../types/editor';
@@ -9,6 +10,11 @@ import { performanceOutput } from '../../video/PerformanceOutput';
 import { getBufferId } from '../buffers';
 import type { bindControls } from '../controlBinding';
 import { performanceControls } from '../performanceControls';
+import {
+    changedSlotsIn,
+    getSlotRunState,
+    subscribeSlotRunState,
+} from '../slotRunState';
 
 type ControlViews = ReturnType<typeof bindControls>;
 
@@ -44,6 +50,7 @@ export function usePerformanceWindow({
     editorInstance: editor.IStandaloneCodeEditor | null;
 }): (offset: number) => void {
     const { performanceView } = useSettings();
+    const monaco = useCustomMonaco();
     const [source, setSource] = useState<{
         id: string | null;
         closed: boolean;
@@ -92,6 +99,31 @@ export function usePerformanceWindow({
         performanceView,
         performanceControls(views.sliders, views.buttons, buttonDefs),
     );
+
+    const slotRun = useSyncExternalStore(
+        subscribeSlotRunState,
+        getSlotRunState,
+    );
+    const lastRevealedSeqRef = useRef(0);
+    useEffect(() => {
+        if (slotRun.runSeq <= lastRevealedSeqRef.current) {
+            return;
+        }
+        lastRevealedSeqRef.current = slotRun.runSeq;
+        if (!performanceOutput.isOpen || !slotRun.bufferId) {
+            return;
+        }
+        const displayedPath =
+            bufferPath ?? (activeBufferId ? formatPath(activeBufferId) : null);
+        if (!displayedPath || formatPath(slotRun.bufferId) !== displayedPath) {
+            return;
+        }
+        const model = monaco?.editor.getModel(monaco.Uri.parse(displayedPath));
+        const first = model && changedSlotsIn(model.getValue()).at(0);
+        if (first) {
+            reveal(first.span.start);
+        }
+    }, [slotRun, bufferPath, activeBufferId, monaco, reveal]);
 
     return (offset: number) => {
         if (performanceOutput.isOpen && showsVisible) {

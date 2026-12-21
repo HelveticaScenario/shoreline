@@ -46,7 +46,7 @@ export function constantPlace(value: PlacedNode): Place | null {
     let conditional = false;
     let perInstance = false;
     while (true) {
-        const resolved = resolveHoistTarget(node, path);
+        const resolved = resolveHoistTarget(node, path, true);
         const chain = [...path.map((step) => step.node), node];
         if ('target' in resolved && resolved.target.kind !== 'branch') {
             const { kind, node: target } = resolved.target;
@@ -71,8 +71,7 @@ export function constantPlace(value: PlacedNode): Place | null {
                 (step) =>
                     step.node.type === 'PropertyDefinition' ||
                     step.childKey === 'params' ||
-                    step.node.type === 'BlockStatement' ||
-                    step.node.type === 'BlockExpression',
+                    step.node.type === 'BlockStatement',
             );
             if (path[outer]?.node.type !== 'PropertyDefinition') {
                 return null;

@@ -1,7 +1,7 @@
 /**
- * Automatic control groups for `.sl2` top-level bindings.
+ * Automatic control groups for top-level bindings.
  *
- * Every top-level `.sl2` binding (`kick:`, `const map = ...`, `kick$drums:`)
+ * Every top-level binding (`kick:`, `const map = ...`, `kick$drums:`)
  * owns an implicit control group named after the binding. When a track is
  * routed to a group track (`kick$drums:`), its automatic group nests under the
  * parent group's automatic group (`['drums', 'kick']`). Collapsed state
@@ -16,7 +16,7 @@ import {
     type VariableDeclaration,
 } from '../ast';
 import { oncePer } from '../oncePer';
-import { sl2ConstBinding } from '../sl2TopLevel';
+import { topLevelConstBinding } from '../topLevelStatements';
 import type { SourceEdit } from '../textEdit';
 
 export type TopLevelBinding = TrackStatement | VariableDeclaration;
@@ -72,12 +72,9 @@ export function resolveTrackGroupPath(
     return [...parents, name];
 }
 
-/** All top-level `.sl2` bindings with their resolved automatic group paths. */
+/** All top-level bindings with their resolved automatic group paths. */
 export const bindingGroups = oncePer(
     (program: Program): readonly BindingGroupInfo[] => {
-        if (program.dialect !== 'sl2') {
-            return [];
-        }
         const tracksByName = new Map<string, TrackStatement>();
         for (const stmt of program.body) {
             if (isTrackStatement(stmt)) {
@@ -101,7 +98,7 @@ export const bindingGroups = oncePer(
                     path: resolveTrackGroupPath(name, parentOf, group),
                 });
             } else {
-                const constBinding = sl2ConstBinding(stmt);
+                const constBinding = topLevelConstBinding(stmt);
                 if (constBinding) {
                     result.push({
                         name: constBinding.name,
@@ -115,7 +112,7 @@ export const bindingGroups = oncePer(
     },
 );
 
-/** The top-level `.sl2` binding enclosing `offset`, or undefined. */
+/** The top-level binding enclosing `offset`, or undefined. */
 export function bindingAtOffset(
     program: Program,
     offset: number,

@@ -36,10 +36,10 @@ describe('TypeScript the patch parser adds to its library', () => {
         ['const x = await y', 'AwaitExpression'],
     ])('%s', (source, type) => {
         expect(nodeTypes(source)).toContain(type);
-        // The same text between tracks, and as it runs.
+        // The same text between tracks, and as the checker reads it.
         strictParse(`kick: $saw(1)\n${source}\nbass: $sine(2)`);
-        expect(lowerShoreline(parseShoreline(source), 'runtime').code).toBe(
-            source,
+        expect(lowerShoreline(parseShoreline(source)).code).toBe(
+            `${source}\nexport {};\n`,
         );
     });
 });

@@ -250,8 +250,8 @@ export class DSLContext {
         throw new Error(`${module}: .syx loading is not available`);
     };
 
-    constructor(schemas: ModuleSchema[], dialect: 'sl' | 'sl2' = 'sl') {
-        this.builder = new GraphBuilder(schemas, dialect);
+    constructor(schemas: ModuleSchema[]) {
+        this.builder = new GraphBuilder(schemas);
 
         const factories = new Map(
             schemas.map((schema) => [schema.name, this.createFactory(schema)]),
@@ -403,13 +403,9 @@ export class DSLContext {
             }
             if (config) {
                 const { id: configId, ...restConfig } = config;
-                if (
-                    configId !== undefined &&
-                    this.builder.dialect === 'sl2' &&
-                    !this.builder.allowsInternalId
-                ) {
+                if (configId !== undefined && !this.builder.allowsInternalId) {
                     throw new Error(
-                        `${schema.name}: explicit \`id\` is not allowed in .sl2; module IDs are derived from their binding`,
+                        `${schema.name}: explicit \`id\` is not allowed; module IDs are derived from their binding`,
                     );
                 }
                 id = configId;

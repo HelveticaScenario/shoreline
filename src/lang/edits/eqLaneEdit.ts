@@ -3,7 +3,6 @@
  * list into per-lane copies, adding a copy of a lane's list, and
  * removing one (two remaining lists collapse back to the shared form).
  */
-import type { PatchDialect } from '../dialect';
 import { spanOf } from '../spans';
 import { addConfigProperty } from './callEdits';
 import {
@@ -40,9 +39,8 @@ export function computeEqLaneEdit(
     listCount: number,
     op: EqLaneOp,
     layout: CodeStyle,
-    dialect?: PatchDialect,
 ): SourceEditResult {
-    const found = locateSections(source, anchor, dialect);
+    const found = locateSections(source, anchor);
     if (!found.ok) {
         return found;
     }

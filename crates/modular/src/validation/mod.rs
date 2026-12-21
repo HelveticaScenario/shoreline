@@ -1,3 +1,4 @@
+mod mixer;
 mod module_ids;
 mod signal_refs;
 
@@ -71,6 +72,7 @@ impl std::fmt::Display for ValidationError {
 /// - All module types exist in the schema
 /// - Signal params with Cable references point to existing modules/ports
 /// - Scopes reference existing module outputs
+/// - Mixer strips can be gated
 ///
 /// Note: Param-level validation (unknown fields, type checking) is handled by
 /// deserr during deserialization. This validator focuses on graph-level concerns.
@@ -104,6 +106,9 @@ pub(crate) fn validate_patch(
         patch.modules.iter().map(|m| (m.id.as_str(), m)).collect();
 
     module_ids::validate_module_ids(patch, &mut errors);
+    if let Some(mixer) = &patch.mixer {
+        mixer::validate_mixer(mixer, &module_by_id, &mut errors);
+    }
 
     // === Module validation ===
     // Validate each module instance in the patch.

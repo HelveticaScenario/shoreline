@@ -35,7 +35,8 @@ export function patchEditorOptions({
         // sticky-scroll feature is disabled here.
         stickyScroll: { enabled: false },
         lineNumbers: renderLineNumber,
-        folding: false,
+        folding: true,
+        showFoldingControls: 'mouseover',
         matchBrackets: 'always',
         automaticLayout: true,
         // Monaco's built-in menu hosts a "Command Palette" entry that invokes

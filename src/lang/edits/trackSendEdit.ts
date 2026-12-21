@@ -4,7 +4,6 @@
  * bus's name (full level), a `[name, level]` pair, or an array of them.
  */
 import { isIdentifier, outerRange, type ShorelineNode } from '../ast';
-import type { PatchDialect } from '../dialect';
 import { SEND_LEVEL_RANGE } from '../../shared/dsl/controlRanges';
 import { sendEntries } from '../sends';
 import { appendArrayElement, type CodeStyle } from './listEdits';
@@ -170,7 +169,6 @@ export function computeTrackSendEdit(
     fromTrack: boolean,
     buses: ReadonlySet<string>,
     style: CodeStyle,
-    dialect?: PatchDialect,
 ): TrackSourceEdit | null {
     const levelText = level === null ? null : formatControlValue(level);
     return computeTrackOptionsEdit(
@@ -181,6 +179,5 @@ export function computeTrackSendEdit(
         (call) => sendsEdit(call, bus, levelText, buses, style),
         levelText === null ? null : `sends: [${bus}, ${levelText}]`,
         style,
-        dialect,
     );
 }

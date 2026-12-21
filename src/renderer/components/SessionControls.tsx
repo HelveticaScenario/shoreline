@@ -17,7 +17,6 @@ import './SessionControls.css';
 
 interface SessionControlsProps {
     snapshot: SessionSnapshot;
-    diverged: boolean;
     hasWorkspace: boolean;
     onHost: (options: HostSessionOptions) => Promise<SessionSnapshot>;
     onJoin: (options: JoinSessionOptions) => Promise<SessionSnapshot | null>;
@@ -25,24 +24,17 @@ interface SessionControlsProps {
     onUpdateName: (name: string) => Promise<void>;
     onApproveJoin: (requestId: string) => Promise<void>;
     onDenyJoin: (requestId: string) => Promise<void>;
-    onSyncUpdate: () => void;
 }
 
-const IPC_ERROR_PREFIX_RE =
-    /^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/;
-
-function formatSessionError(err: unknown): string {
-    const raw = err instanceof Error ? err.message : String(err);
-    return raw.replace(IPC_ERROR_PREFIX_RE, '');
-}
+const messageOf = (err: unknown): string =>
+    err instanceof Error ? err.message : String(err);
 
 function isCancelledError(err: unknown): boolean {
-    return /Session cancelled/.test(formatSessionError(err));
+    return /Session cancelled/.test(messageOf(err));
 }
 
 export function SessionControls({
     snapshot,
-    diverged,
     hasWorkspace,
     onHost,
     onJoin,
@@ -50,7 +42,6 @@ export function SessionControls({
     onUpdateName,
     onApproveJoin,
     onDenyJoin,
-    onSyncUpdate,
 }: SessionControlsProps) {
     const [mode, setMode] = useState<'host' | 'join'>('host');
     const [displayName, setDisplayName] = useState(loadDisplayName);
@@ -117,7 +108,7 @@ export function SessionControls({
         };
         const res = await onHost(options).catch((err: unknown) => {
             if (!isCancelledError(err)) {
-                setError(formatSessionError(err));
+                setError(messageOf(err));
             }
             return null;
         });
@@ -148,7 +139,7 @@ export function SessionControls({
         };
         await onJoin(options).catch((err: unknown) => {
             if (!isCancelledError(err)) {
-                setError(formatSessionError(err));
+                setError(messageOf(err));
             }
             return null;
         });
@@ -203,7 +194,6 @@ export function SessionControls({
                 <ExperimentalBanner />
                 <SessionActiveView
                     snapshot={snapshot}
-                    diverged={diverged}
                     displayName={displayName}
                     copied={copied}
                     leaving={leaving}
@@ -213,7 +203,6 @@ export function SessionControls({
                     onRerollName={() => commitLiveName(generateDisplayName())}
                     onApproveJoin={onApproveJoin}
                     onDenyJoin={onDenyJoin}
-                    onSyncUpdate={onSyncUpdate}
                     onLeave={() => void handleLeave()}
                 />
             </div>

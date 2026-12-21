@@ -71,10 +71,6 @@ fn mute_on(trigger: QueuedTrigger, then: Then, samples: usize) -> (Vec<f32>, Opt
         .dispatch_message(&Message::Clock(ClockMessages::Start))
         .unwrap();
 
-    let port = match trigger {
-        QueuedTrigger::NextBeat => "beatTrigger",
-        _ => "barTrigger",
-    };
     let mut out = Vec::with_capacity(samples);
     let mut swapped_at = None;
     let mut trigger = Some(trigger);
@@ -110,10 +106,12 @@ fn mute_on(trigger: QueuedTrigger, then: Then, samples: usize) -> (Vec<f32>, Opt
                 }
                 processor.process_commands();
             }
-            let found = match processor.queued_update {
-                Some(_) => processor.fill_and_scan_trigger(port, pos, BLOCK, 0),
-                None => None,
-            };
+            let found = processor
+                .queued_update
+                .as_ref()
+                .and_then(|(update, trigger)| {
+                    processor.scan_for_swap(trigger, update.at_bar, pos, BLOCK, 0)
+                });
             let end = found.unwrap_or(BLOCK);
             processor.announce_closing_gates(pos, found, BLOCK, 0);
             processor.process_all_modules_to(end);

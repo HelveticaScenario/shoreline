@@ -1,6 +1,17 @@
 import * as Y from 'yjs';
 import { normalizeLf } from '../../shared/sessionPaths';
 import {
+    createDocEntry,
+    encodeEntryState,
+    LOCAL_ORIGIN,
+    REMOTE_ORIGIN,
+    replaceDocParts,
+    seedSoloEntry,
+    wireEntryObservers,
+    type RendererDocEntry,
+} from './yjsDocEntry';
+import { mergeHydrateState } from './yjsHydrateMerge';
+import {
     applyLocalChangesToYText,
     applyYDeltaToModel,
     encodeRelPosFromText,
@@ -8,47 +19,18 @@ import {
     replaceModelText,
     resolveRelPosInDoc,
     setModelLfQuietly,
+    yDeltaToEditOps,
     type BindableTextModel,
     type LocalContentChange,
 } from './yjsModelOps';
+import { applyLocalChangesToEntry } from './yjsPreview';
+import { composePreview, type TextEdit } from './yjsPreviewRegions';
+import { YjsDocPreviews, type PreviewOptions } from './yjsPreviewOps';
+import { YjsSessionAttach } from './yjsSessionAttach';
+import { UndoGestures } from './yjsUndoGestures';
+import type { YjsModelBindingHost } from './yjsModelBindingHost';
 
-const CONTENT_KEY = 'content';
-const LOCAL_ORIGIN = 'monaco-local';
-const REMOTE_ORIGIN = 'session-remote';
-const HYDRATE_ORIGIN = 'session-hydrate';
-
-export interface YjsModelBindingHost {
-    /** Monaco `EndOfLineSequence.LF` numeric value (always `0`). */
-    readonly eolLf: number;
-    isConnected: () => boolean;
-    getModel: (relPath: string) => BindableTextModel | null;
-    isActiveModel: (model: BindableTextModel) => boolean;
-    getDocState: (relPath: string) => Promise<Uint8Array | null>;
-    openFile: (
-        relPath: string,
-    ) => Promise<{ content: string; savedContent: string; state: Uint8Array }>;
-    closeFile: (relPath: string) => void;
-    sendUpdate: (relPath: string, update: Uint8Array) => void;
-    onRemoteContent: (relPath: string, content: string) => void;
-    onModelSynced: (content: string) => void;
-    /** Called after `entry.doc` mutates (local edit, remote delta, or initial hydration). */
-    onDocChanged?: (relPath: string, hydratedNow?: boolean) => void;
-    /** Called whenever `applyingRemote` transitions so model listeners can ignore remote edits. */
-    onApplyingRemoteChange?: (applying: boolean) => void;
-}
-
-interface RendererDocEntry {
-    path: string;
-    doc: Y.Doc;
-    text: Y.Text;
-    undoManager: Y.UndoManager;
-    hydrated: boolean;
-    failed: boolean;
-    preHydrateText: string | null;
-    pendingLocal: Array<readonly LocalContentChange[]>;
-    pendingRemote: Uint8Array[];
-    disposed: boolean;
-}
+export type { YjsModelBindingHost } from './yjsModelBindingHost';
 
 /**
  * Pure-TypeScript binding between per-file Yjs documents and Monaco models.
@@ -63,15 +45,20 @@ interface RendererDocEntry {
 export class YjsModelBinding {
     private readonly docs = new Map<string, RendererDocEntry>();
     private applyingRemote = false;
+    private readonly gestures = new UndoGestures();
 
-    constructor(private readonly host: YjsModelBindingHost) {}
+    private readonly previews: YjsDocPreviews;
+    private readonly session: YjsSessionAttach;
 
-    get isApplyingRemote(): boolean {
-        return this.applyingRemote;
-    }
-
-    hasDoc(relPath: string): boolean {
-        return this.docs.has(relPath);
+    constructor(private readonly host: YjsModelBindingHost) {
+        this.previews = new YjsDocPreviews(
+            this.docs,
+            host,
+            this.withApplyingRemote,
+        );
+        this.session = new YjsSessionAttach(this.docs, host, (entry) => {
+            void this.hydrateDoc(entry);
+        });
     }
 
     getText(relPath: string): string | null {
@@ -81,64 +68,111 @@ export class YjsModelBinding {
             : null;
     }
 
-    /** Ensure a renderer Y.Doc exists for `relPath` and hydrate it from Main. */
+    /** Current Monaco model text (including any uncommitted live control preview), or Yjs doc text. */
+    getModelText(relPath: string): string | null {
+        return this.previews.getModelText(relPath);
+    }
+
+    /** See `YjsDocPreviews.applyCodePreviewEdits`. */
+    applyCodePreviewEdits(
+        relPath: string,
+        edits: readonly TextEdit[],
+        options?: PreviewOptions,
+    ): boolean {
+        return this.previews.applyCodePreviewEdits(relPath, edits, options);
+    }
+
+    /** See `YjsDocPreviews.revertPreview`. */
+    revertPreview(relPath: string, owner: string): void {
+        this.previews.revertPreview(relPath, owner);
+    }
+
+    /** Ensure a renderer Y.Doc exists for `relPath` and seed/hydrate it. */
     ensureDoc(relPath: string): void {
+        const shouldUseSession = this.session.shouldBindToSession(relPath);
         const existing = this.docs.get(relPath);
         if (existing && !existing.disposed) {
-            if (existing.failed) {
-                existing.failed = false;
-                void this.hydrateDoc(existing);
+            if (
+                shouldUseSession &&
+                !existing.sessionBound &&
+                !existing.hydrating
+            ) {
+                this.session.rehydrateExistingForSession(existing);
             }
             return;
         }
-        const doc = new Y.Doc();
-        const text = doc.getText(CONTENT_KEY);
-        const undoManager = new Y.UndoManager(text, {
-            trackedOrigins: new Set([LOCAL_ORIGIN]),
-        });
         const initialModel = this.host.getModel(relPath);
         const preHydrateText =
             initialModel && !initialModel.isDisposed()
                 ? normalizeLf(initialModel.getValue())
                 : null;
-        const entry: RendererDocEntry = {
-            disposed: false,
-            doc,
-            failed: false,
-            hydrated: false,
-            path: relPath,
-            pendingLocal: [],
-            pendingRemote: [],
-            preHydrateText,
-            text,
-            undoManager,
-        };
+        // A background tab outside the session gets its Y.Doc with its Monaco
+        // model: a doc seeded empty would overwrite the tab's content on
+        // activation.
+        if (!shouldUseSession && preHydrateText === null) {
+            return;
+        }
+        const entry = createDocEntry(relPath, preHydrateText);
 
-        doc.on('update', (update: Uint8Array, origin: unknown) => {
-            if (
-                (origin === LOCAL_ORIGIN || origin === undoManager) &&
-                this.host.isConnected()
-            ) {
-                this.host.sendUpdate(entry.path, update);
-            }
-        });
-
-        text.observe((yEvent, tx) => {
-            if (tx.origin === LOCAL_ORIGIN || tx.origin === HYDRATE_ORIGIN) {
-                return;
-            }
-            this.handleObservedDelta(entry.path, yEvent.delta, text.toJSON());
-        });
+        this.wireEntryObservers(entry);
 
         this.docs.set(relPath, entry);
-        void this.hydrateDoc(entry);
+        if (shouldUseSession) {
+            void this.hydrateDoc(entry);
+        } else {
+            seedSoloEntry(entry, preHydrateText);
+        }
+    }
+
+    /**
+     * Transition existing solo docs into a live multiplayer session
+     * without destroying their `Y.Doc` or `Y.UndoManager` stack.
+     */
+    attachSession(): void {
+        this.session.attachSession();
+    }
+
+    /**
+     * Transition back to solo mode on session disconnect, keeping local `Y.Doc`
+     * buffers and `Y.UndoManager` history intact.
+     */
+    detachSession(): void {
+        this.session.detachSession();
+    }
+
+    /**
+     * Encode full Yjs state of a hydrated buffer (used when seeding a new Host
+     * session). When `expectedContent` is supplied, returns `null` if the local
+     * doc is out of sync (e.g. a background buffer changed on disk).
+     */
+    encodeState(relPath: string, expectedContent?: string): Uint8Array | null {
+        return encodeEntryState(this.docs.get(relPath), expectedContent);
+    }
+
+    /** Close the current `Y.UndoManager` capture group for `relPath`. */
+    stopUndoCapturing(relPath: string): void {
+        const entry = this.docs.get(relPath);
+        if (entry && !entry.disposed) {
+            entry.undoManager.stopCapturing();
+            entry.lastEditKind = null;
+        }
+    }
+
+    /** Run `fn` as part of a continuous UI gesture on `relPath`; see `UndoGestures.run`. */
+    runInGesture(
+        relPath: string,
+        isContinuation: boolean,
+        fn: () => void,
+    ): void {
+        this.gestures.run(this.docs.get(relPath), isContinuation, fn);
     }
 
     /** Re-key a tracked doc in place on file/folder rename without destroying its Y.Doc or UndoManager. */
     rename(oldRel: string, newRel: string): void {
-        renameDocEntries(this.docs, oldRel, newRel, (entry) =>
+        const moved = renameDocEntries(this.docs, oldRel, newRel, (entry) =>
             this.disposeEntry(entry),
         );
+        this.session.resendRenamed(moved);
     }
 
     /** Synchronize tracked docs against the currently open session files, closing dropped tabs. */
@@ -148,30 +182,46 @@ export class YjsModelBinding {
         }
         for (const [rel, entry] of [...this.docs]) {
             if (!openRelPaths.has(rel)) {
+                const wasSessionBound = entry.sessionBound;
                 this.disposeEntry(entry);
                 this.docs.delete(rel);
-                this.host.closeFile(rel);
+                if (this.host.isConnected() && wasSessionBound) {
+                    this.host.closeFile(rel);
+                }
             }
         }
     }
 
-    /**
-     * Prepare a Monaco model for collaborative editing: force LF EOL, ensure its
-     * Yjs doc exists, and reconcile the model if the doc is already hydrated.
-     */
+    /** See `YjsDocPreviews.syncLocalPreviewToYjs`. */
+    syncLocalPreviewToYjs(relPath: string): boolean {
+        return this.previews.syncLocalPreviewToYjs(relPath);
+    }
+
+    /** Reconcile a model back to its authoritative `Y.Doc` text (e.g. after a rejected local drag preview). */
+    resyncModel(relPath: string): void {
+        this.previews.resyncModel(relPath);
+    }
+
+    /** Force a Monaco model to match its Yjs doc and previews if already hydrated. */
     attachModel(relPath: string, model: BindableTextModel): void {
+        if (model.isDisposed()) {
+            return;
+        }
         setModelLfQuietly(model, this.host.eolLf, this.withApplyingRemote);
         this.ensureDoc(relPath);
         const entry = this.docs.get(relPath);
         if (entry && !entry.disposed) {
             if (entry.hydrated) {
-                const text = entry.text.toJSON();
+                const docText = entry.text.toJSON();
+                const text = composePreview(docText, entry.previewRegions);
                 if (normalizeLf(model.getValue()) !== text) {
                     replaceModelText(model, text, this.withApplyingRemote);
                     if (this.host.isActiveModel(model)) {
                         this.host.onModelSynced(text);
                     }
                 }
+            } else if (!entry.hydrating) {
+                this.session.settleFromModel(entry);
             } else if (
                 entry.preHydrateText === null &&
                 entry.pendingLocal.length === 0
@@ -186,11 +236,7 @@ export class YjsModelBinding {
         relPath: string,
         changes: readonly LocalContentChange[],
     ): void {
-        if (
-            this.applyingRemote ||
-            !this.host.isConnected() ||
-            changes.length === 0
-        ) {
+        if (this.applyingRemote || changes.length === 0) {
             return;
         }
         this.ensureDoc(relPath);
@@ -199,13 +245,12 @@ export class YjsModelBinding {
             return;
         }
         if (!entry.hydrated) {
-            if (!entry.failed) {
-                entry.pendingLocal.push(changes);
-            }
+            entry.pendingLocal.push(changes);
             return;
         }
-        applyLocalChangesToYText(entry.doc, entry.text, changes, LOCAL_ORIGIN);
-        this.host.onDocChanged?.(entry.path);
+        this.gestures.noteLocalEdit(entry);
+        applyLocalChangesToEntry(entry, changes);
+        this.host.onDocChanged(entry.path);
     }
 
     /** Apply an incoming remote Yjs update only if `relPath` is currently tracked. */
@@ -216,19 +261,20 @@ export class YjsModelBinding {
         }
         const bytes =
             update instanceof Uint8Array ? update : new Uint8Array(update);
-        if (!entry.hydrated) {
+        if (!entry.hydrated || entry.hydrating) {
             entry.pendingRemote.push(bytes);
             return;
         }
         Y.applyUpdate(entry.doc, bytes, REMOTE_ORIGIN);
     }
 
-    /** Undo only the local user's last edit batch on `relPath`. */
+    /** Undo only the local user's last edit batch on `relPath`, which is the drag they are in while one shows. */
     undo(relPath: string): boolean {
         const entry = this.docs.get(relPath);
         if (!entry || entry.disposed || !entry.hydrated) {
             return false;
         }
+        this.syncLocalPreviewToYjs(relPath);
         if (entry.undoManager.undoStack.length === 0) {
             return false;
         }
@@ -279,16 +325,20 @@ export class YjsModelBinding {
 
     private disposeEntry(entry: RendererDocEntry): void {
         entry.disposed = true;
+        entry.hydrateGen += 1;
         entry.undoManager.destroy();
         entry.doc.destroy();
     }
 
     private async hydrateDoc(entry: RendererDocEntry): Promise<void> {
+        const gen = ++entry.hydrateGen;
+        entry.hydrating = true;
         try {
             let state = await this.host.getDocState(entry.path);
             if (
                 (!state || state.byteLength === 0) &&
                 !entry.disposed &&
+                entry.hydrateGen === gen &&
                 this.host.isConnected()
             ) {
                 const opened = await this.host.openFile(entry.path);
@@ -296,15 +346,24 @@ export class YjsModelBinding {
             }
             if (
                 entry.disposed ||
+                entry.hydrateGen !== gen ||
                 !this.host.isConnected() ||
                 this.docs.get(entry.path) !== entry
             ) {
                 return;
             }
+            let localDiffToPush: Uint8Array | null = null;
             if (state && state.byteLength > 0) {
-                Y.applyUpdate(entry.doc, state, HYDRATE_ORIGIN);
+                localDiffToPush = mergeHydrateState(entry, state, () =>
+                    this.replaceEntryDoc(entry),
+                );
             }
             entry.hydrated = true;
+            entry.hydrating = false;
+            entry.sessionBound = true;
+            if (localDiffToPush && this.host.isConnected()) {
+                this.host.sendUpdate(entry.path, localDiffToPush);
+            }
 
             const hydratedText = entry.text.toJSON();
             const queuedLocal = entry.pendingLocal.splice(0);
@@ -325,6 +384,7 @@ export class YjsModelBinding {
             }
 
             if (state && state.byteLength > 0) {
+                entry.previewRegions = [];
                 const currentDocText = entry.text.toJSON();
                 const model = this.host.getModel(entry.path);
                 if (model && !model.isDisposed()) {
@@ -353,12 +413,16 @@ export class YjsModelBinding {
                     Y.applyUpdate(entry.doc, update, REMOTE_ORIGIN);
                 }
             }
-            this.host.onDocChanged?.(entry.path, true);
+            this.host.onDocChanged(entry.path, true);
         } catch {
-            if (!entry.disposed) {
-                entry.failed = true;
+            if (!entry.disposed && entry.hydrateGen === gen) {
+                entry.sessionBound = false;
+                this.session.settleFromModel(entry);
                 entry.preHydrateText = null;
-                entry.pendingLocal.length = 0;
+            }
+        } finally {
+            if (entry.hydrateGen === gen) {
+                entry.hydrating = false;
             }
         }
     }
@@ -368,31 +432,62 @@ export class YjsModelBinding {
         delta: Y.YTextEvent['delta'],
         fullText: string,
     ): void {
-        const model = this.host.getModel(relPath);
-        if (model && !model.isDisposed()) {
-            applyYDeltaToModel(
-                model,
-                delta,
-                fullText,
-                this.host.eolLf,
-                this.withApplyingRemote,
-            );
-            if (this.host.isActiveModel(model)) {
-                this.host.onModelSynced(fullText);
-            }
+        const entry = this.docs.get(relPath);
+        if (!entry) {
+            return;
         }
-        this.host.onRemoteContent(relPath, fullText);
-        this.host.onDocChanged?.(relPath);
+        const model = this.host.getModel(relPath);
+        let shown = fullText;
+        if (model && !model.isDisposed()) {
+            if (entry.previewRegions.length > 0) {
+                shown = this.previews.applyDocEditsAroundPreviews(
+                    entry,
+                    model,
+                    yDeltaToEditOps(delta),
+                    fullText,
+                );
+            } else {
+                applyYDeltaToModel(
+                    model,
+                    delta,
+                    fullText,
+                    this.host.eolLf,
+                    this.withApplyingRemote,
+                );
+            }
+            if (this.host.isActiveModel(model)) {
+                this.host.onModelSynced(shown);
+            }
+        } else {
+            entry.previewRegions = [];
+        }
+        this.host.onRemoteContent(relPath, shown);
+        this.host.onDocChanged(relPath);
+    }
+
+    private wireEntryObservers(entry: RendererDocEntry): void {
+        wireEntryObservers(entry, {
+            onRemoteDelta: (relPath, delta, fullText) =>
+                this.handleObservedDelta(relPath, delta, fullText),
+            sendUpdate: (relPath, update) =>
+                this.host.sendUpdate(relPath, update),
+            shouldSend: () => this.host.isConnected() && entry.sessionBound,
+        });
+    }
+
+    private replaceEntryDoc(entry: RendererDocEntry): void {
+        replaceDocParts(entry);
+        this.wireEntryObservers(entry);
     }
 
     private readonly withApplyingRemote = (fn: () => void): void => {
         this.applyingRemote = true;
-        this.host.onApplyingRemoteChange?.(true);
+        this.host.onApplyingRemoteChange(true);
         try {
             fn();
         } finally {
             this.applyingRemote = false;
-            this.host.onApplyingRemoteChange?.(false);
+            this.host.onApplyingRemoteChange(false);
         }
     };
 }

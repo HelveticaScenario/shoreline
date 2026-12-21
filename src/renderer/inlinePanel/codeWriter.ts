@@ -6,9 +6,7 @@
 import type { editor } from 'monaco-editor';
 
 import {
-    dialectForPath,
     type CodeStyle,
-    type PatchDialect,
     type SourceEditResult,
     type SourceSpan,
 } from '@shoreline/lang';
@@ -19,19 +17,26 @@ import {
     type LiteralWrite,
 } from '../app/editGesture';
 import { cancelFrame, scheduleFrame } from '../app/frameTask';
+import { syncCommittedControlIntent } from '../app/slotRunState';
 import { applyParamOps, paramOps } from '../../shared/paramOps';
 import type { SemanticControlIntent } from '../../shared/sessionTypes';
 import type { SetModuleParam } from '../electronAPI';
 import {
-    clearLocalControlsDiverged,
     commitSessionControl,
-    encodeSessionRelPos,
     isInMultiplayerSession,
-    markLocalControlsDiverged,
     modelUriToSessionBufferPath,
     sendSessionLiveControl,
 } from '../session/sessionBridge';
+import { finishSessionControlDrag } from '../session/sessionControlDrag';
+
 import type { ChangePhase } from './gestures';
+import { callAnchor, sessionAnchor } from './panelAnchor';
+import {
+    asInlinePreviewIntent,
+    PanelLiveBroadcasts,
+    type InlinePanelPreviewIntent,
+} from './panelLiveBroadcasts';
+import { PanelPreviews } from './panelPreviews';
 import type { PanelDef } from './panelSetup';
 import type { AnchoredSetup, ZonedPanel } from './zoneHost';
 
@@ -78,7 +83,6 @@ export type ComputeEdit = (
     source: string,
     anchor: number,
     layout: CodeStyle,
-    dialect: PatchDialect,
 ) => SourceEditResult;
 
 export interface SessionPanelAnchor {
@@ -88,7 +92,7 @@ export interface SessionPanelAnchor {
 }
 
 /** How one kind of panel writes. */
-interface PanelKind<P, W extends LiteralWrite> {
+export interface PanelKind<P, W extends LiteralWrite> {
     moduleType: string;
     /** The notice for code the panel cannot write. */
     unsupported: string;
@@ -100,7 +104,6 @@ interface PanelKind<P, W extends LiteralWrite> {
         writes: readonly W[],
         source: string,
         anchor: number,
-        dialect: PatchDialect,
     ): ReadonlyMap<string, SourceSpan>;
     /** Writes a value the call does not hold as a literal. */
     insert(panel: P, write: W): ComputeEdit;
@@ -108,11 +111,12 @@ interface PanelKind<P, W extends LiteralWrite> {
     finish?(ctx: PanelContext<P>, panel: P): void;
     /** The panel's list has another shape. */
     restructured?(ctx: PanelContext<P>, panel: P): void;
-    /** Build a host-serialized semantic commit for mouse-up in multiplayer. */
-    toSessionCommit?(
+    /** The control intent `writes` make, for peers and the slot run state. */
+    toSessionCommit(
         panel: P,
         writes: readonly W[],
         anchor: SessionPanelAnchor,
+        isPreview: boolean,
     ): SemanticControlIntent | null;
 }
 
@@ -160,28 +164,22 @@ function gestureOf<P extends WritablePanel>(
     return panel.gesture;
 }
 
-/** The offset of the panel's call, or null when its anchor is gone. */
-function callAnchor<P extends WritablePanel>(
-    ctx: PanelContext<P>,
-    panel: P,
-    model: editor.ITextModel,
-): number | null {
-    const range = ctx.setup?.decorations?.getRange(panel.index);
-    return range && !range.isEmpty()
-        ? model.getOffsetAt(range.getStartPosition())
-        : null;
-}
-
 /** How the panels of one kind reach the running module and the code. */
 export class PanelWriter<
     P extends WritablePanel,
     W extends LiteralWrite = LiteralWrite,
 > {
     readonly notices;
-    /** Tracks panels whose live audio moved during an active session drag. */
-    private readonly liveDirtyPanels = new WeakSet<WritablePanel>();
+    /**
+     * Panels whose pending code the engine plays. A code-only change leaves
+     * its panel out, so the code reads as not applied yet.
+     */
+    private readonly heardPanels = new WeakSet<WritablePanel>();
+    private readonly previews: PanelPreviews<P, W>;
+    private readonly liveBroadcasts = new PanelLiveBroadcasts();
 
     constructor(private readonly kind: PanelKind<P, W>) {
+        this.previews = new PanelPreviews(kind);
         this.notices = {
             missing: 'call not found in the code — run to resync',
             skipped: 'non-literal values stay live only',
@@ -221,50 +219,20 @@ export class PanelWriter<
     /** Discard any buffered session drag state without committing or broadcasting. */
     discardPending(panel: P): void {
         cancelFrame(panel, 'codeFrame');
+        this.liveBroadcasts.clear(panel);
         panel.pendingCode.clear();
-        this.liveDirtyPanels.delete(panel);
+        this.heardPanels.delete(panel);
+        this.previews.discard(panel);
     }
 
     /** Write pending code now; `end` closes the undo step. */
     flush(ctx: PanelContext<P>, panel: P, end: boolean): void {
         cancelFrame(panel, 'codeFrame');
         const sessionBuf = this.sessionBufferPath(ctx);
+        const soloTarget = this.previews.soloBufferId(ctx);
         if (sessionBuf !== null) {
-            if (!end) {
-                return;
-            }
-            const writes = this.kind.pendingWrites(panel);
-            panel.pendingCode.clear();
-            const hadLiveDrag = this.liveDirtyPanels.delete(panel);
-            if (hadLiveDrag) {
-                this.sendEngineNow(ctx, panel);
-                this.broadcastPanelParams(sessionBuf, panel);
-                clearLocalControlsDiverged();
-            }
-            if (writes.length === 0 || !this.kind.toSessionCommit) {
-                return;
-            }
-            const target = this.sessionAnchor(ctx, panel, sessionBuf);
-            if (!target) {
-                panel.notice = this.notices.missing;
-                ctx.render(panel);
-                return;
-            }
-            const intent = this.kind.toSessionCommit(panel, writes, target);
-            if (intent) {
-                void commitSessionControl(intent).then((res) => {
-                    if (
-                        !res.applied &&
-                        res.reason &&
-                        res.reason !== 'no-change'
-                    ) {
-                        panel.notice =
-                            res.reason === 'missing'
-                                ? this.notices.missing
-                                : this.notices.stale;
-                        ctx.render(panel);
-                    }
-                });
+            if (end) {
+                this.endSessionGesture(ctx, panel, sessionBuf, soloTarget);
             }
             return;
         }
@@ -277,13 +245,7 @@ export class PanelWriter<
                 const anchor = callAnchor(ctx, panel, gesture.model);
                 return anchor === null
                     ? new Map()
-                    : this.kind.locate(
-                          panel,
-                          writes,
-                          source,
-                          anchor,
-                          dialectForPath(gesture.model.uri?.toString()),
-                      );
+                    : this.kind.locate(panel, writes, source, anchor);
             },
             (write) =>
                 this.applyEdit(
@@ -297,6 +259,63 @@ export class PanelWriter<
             this.kind.finish?.(ctx, panel);
             endGesture(panel);
         }
+        if (this.heardPanels.delete(panel)) {
+            this.previews.syncSolo(ctx, panel, soloTarget, writes, end);
+        }
+    }
+
+    /** End a session gesture: land its preview or commit its intent through the Host. */
+    private endSessionGesture(
+        ctx: PanelContext<P>,
+        panel: P,
+        sessionBuf: string,
+        soloTarget: string | null,
+    ): void {
+        // The buffer may have joined the session under a solo drag.
+        endGesture(panel);
+        this.liveBroadcasts.clear(panel);
+        const hadPreview = this.previews.discard(panel);
+        const writes = this.kind.pendingWrites(panel);
+        panel.pendingCode.clear();
+        const heard = this.heardPanels.delete(panel);
+        const { anchorMissing, intent, previewApplied } =
+            this.previews.sessionCommit(ctx, panel, sessionBuf, writes);
+        if (anchorMissing) {
+            panel.notice = this.notices.missing;
+            ctx.render(panel);
+        }
+        if (heard) {
+            this.sendEngineNow(ctx, panel);
+            this.broadcastPanelParams(
+                sessionBuf,
+                panel,
+                false,
+                asInlinePreviewIntent(intent),
+            );
+        }
+        if (!intent) {
+            return;
+        }
+        if (heard) {
+            syncCommittedControlIntent(
+                soloTarget,
+                intent,
+                ctx.codeStyle ?? undefined,
+                this.previews.liveAnchor(ctx, panel),
+            );
+        }
+        finishSessionControlDrag({
+            bufferPath: sessionBuf,
+            intent,
+            onRejected: (res) => {
+                panel.notice =
+                    res.reason === 'missing'
+                        ? this.notices.missing
+                        : this.notices.stale;
+                ctx.render(panel);
+            },
+            previewed: previewApplied || hadPreview,
+        });
     }
 
     /**
@@ -316,7 +335,7 @@ export class PanelWriter<
     ): boolean {
         const sessionBuf = this.sessionBufferPath(ctx);
         if (sessionBuf !== null) {
-            const target = this.sessionAnchor(ctx, panel, sessionBuf);
+            const target = sessionAnchor(ctx, panel, sessionBuf);
             if (!target) {
                 panel.notice = this.notices.missing;
                 return false;
@@ -330,7 +349,6 @@ export class PanelWriter<
                     model.getValue(),
                     target.anchorOffset,
                     ctx.codeStyle,
-                    dialectForPath(model.uri?.toString()),
                 );
                 if (!check.ok) {
                     panel.notice = this.notices[check.reason];
@@ -339,6 +357,12 @@ export class PanelWriter<
             }
             const intent = sessionIntent(target);
             if (intent) {
+                syncCommittedControlIntent(
+                    this.previews.soloBufferId(ctx),
+                    intent,
+                    ctx.codeStyle ?? undefined,
+                    this.previews.liveAnchor(ctx, panel),
+                );
                 void commitSessionControl(intent).then((res) => {
                     if (
                         !res.applied &&
@@ -365,12 +389,7 @@ export class PanelWriter<
             panel.notice = this.notices.missing;
             return false;
         }
-        const result = compute(
-            gesture.model.getValue(),
-            anchor,
-            ctx.codeStyle,
-            dialectForPath(gesture.model.uri?.toString()),
-        );
+        const result = compute(gesture.model.getValue(), anchor, ctx.codeStyle);
         if (!result.ok) {
             panel.notice = this.notices[result.reason];
             return false;
@@ -398,9 +417,14 @@ export class PanelWriter<
         ) => SemanticControlIntent | null,
     ): void {
         const sessionBuf = this.sessionBufferPath(ctx);
+        const soloTarget = this.previews.soloBufferId(ctx);
         if (sessionBuf !== null) {
             this.flush(ctx, panel, true);
+            let builtIntent: SemanticControlIntent | null = null;
             if (editable(ctx, panel)) {
+                const target = sessionAnchor(ctx, panel, sessionBuf);
+                builtIntent =
+                    target && sessionIntent ? sessionIntent(target) : null;
                 const ok = this.applyEdit(
                     ctx,
                     panel,
@@ -416,15 +440,35 @@ export class PanelWriter<
             apply();
             this.kind.restructured?.(ctx, panel);
             this.sendEngineNow(ctx, panel);
-            this.broadcastPanelParams(sessionBuf, panel);
+            this.broadcastPanelParams(
+                sessionBuf,
+                panel,
+                false,
+                asInlinePreviewIntent(builtIntent),
+            );
             ctx.render(panel);
             return;
         }
         this.flush(ctx, panel, true);
+        const soloIntent =
+            soloTarget && sessionIntent && editable(ctx, panel)
+                ? (() => {
+                      const anchor = sessionAnchor(ctx, panel, soloTarget);
+                      return anchor ? sessionIntent(anchor) : null;
+                  })()
+                : null;
         if (!editable(ctx, panel) || this.applyEdit(ctx, panel, compute)) {
             apply();
             this.kind.restructured?.(ctx, panel);
             this.sendEngineNow(ctx, panel);
+            if (soloIntent) {
+                syncCommittedControlIntent(
+                    soloTarget,
+                    soloIntent,
+                    ctx.codeStyle ?? undefined,
+                    this.previews.liveAnchor(ctx, panel),
+                );
+            }
         }
         ctx.render(panel);
     }
@@ -440,24 +484,48 @@ export class PanelWriter<
         changed: boolean,
     ): void {
         if (changed) {
+            this.heardPanels.add(panel);
             this.scheduleEngine(ctx, panel);
         }
-        if (this.sessionBufferPath(ctx) !== null) {
-            if (changed) {
-                this.liveDirtyPanels.add(panel);
-                markLocalControlsDiverged();
-            }
+        const sessionBuf = this.sessionBufferPath(ctx);
+        if (sessionBuf !== null) {
             if (phase === 'commit') {
+                this.liveBroadcasts.clear(panel);
                 if (editable(ctx, panel)) {
                     this.flush(ctx, panel, true);
-                } else if (this.liveDirtyPanels.delete(panel)) {
+                } else if (this.heardPanels.delete(panel)) {
                     this.sendEngineNow(ctx, panel);
-                    const sessionBuf = this.sessionBufferPath(ctx);
-                    if (sessionBuf !== null) {
-                        this.broadcastPanelParams(sessionBuf, panel);
-                    }
-                    clearLocalControlsDiverged();
+                    this.broadcastPanelParams(sessionBuf, panel, false);
                 }
+            } else {
+                scheduleFrame(panel, 'codeFrame', () => {
+                    const activeBuf = this.sessionBufferPath(ctx);
+                    if (activeBuf === null) {
+                        return;
+                    }
+                    const previewIntent = editable(ctx, panel)
+                        ? this.previews.previewSessionStep(
+                              ctx,
+                              panel,
+                              activeBuf,
+                              this.heardPanels.has(panel),
+                          )
+                        : null;
+                    if (this.heardPanels.has(panel)) {
+                        this.liveBroadcasts.queue(
+                            activeBuf,
+                            panel,
+                            asInlinePreviewIntent(previewIntent),
+                            (bufferPath, intent) =>
+                                this.broadcastPanelParams(
+                                    bufferPath,
+                                    panel,
+                                    true,
+                                    intent,
+                                ),
+                        );
+                    }
+                });
             }
             ctx.render(panel);
             return;
@@ -474,7 +542,12 @@ export class PanelWriter<
         ctx.render(panel);
     }
 
-    private broadcastPanelParams(bufferPath: string, panel: P): void {
+    private broadcastPanelParams(
+        bufferPath: string,
+        panel: P,
+        live = false,
+        previewIntent?: InlinePanelPreviewIntent,
+    ): void {
         const raw = panel.params as Record<string, unknown>;
         if (this.kind.moduleType === '$eq') {
             if (!Array.isArray(raw.sections)) {
@@ -483,9 +556,11 @@ export class PanelWriter<
             sendSessionLiveControl({
                 bufferPath,
                 kind: 'inlinePanel',
+                live: live || undefined,
                 panelIndex: panel.index,
                 panelKind: 'eq',
                 params: { sections: structuredClone(raw.sections) },
+                previewIntent,
             });
             return;
         }
@@ -502,9 +577,11 @@ export class PanelWriter<
             sendSessionLiveControl({
                 bufferPath,
                 kind: 'inlinePanel',
+                live: live || undefined,
                 panelIndex: panel.index,
                 panelKind: 'keyframes',
                 params,
+                previewIntent,
             });
         }
     }
@@ -518,25 +595,5 @@ export class PanelWriter<
             return null;
         }
         return modelUriToSessionBufferPath(model.uri);
-    }
-
-    private sessionAnchor(
-        ctx: PanelContext<P>,
-        panel: P,
-        bufferPath: string,
-    ): SessionPanelAnchor | null {
-        const model = ctx.setup?.model;
-        if (!model || model.isDisposed()) {
-            return null;
-        }
-        const anchorOffset = callAnchor(ctx, panel, model);
-        if (anchorOffset === null) {
-            return null;
-        }
-        return {
-            anchorOffset,
-            anchorRelPos: encodeSessionRelPos(bufferPath, anchorOffset),
-            bufferPath,
-        };
     }
 }

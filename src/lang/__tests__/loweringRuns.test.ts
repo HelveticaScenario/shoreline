@@ -38,7 +38,7 @@ describe('a lowered patch runs with the values it means', () => {
             "log('a := b', `x ${1} := y`, /a:=b/.source) /* a := b */",
             ['a := b', 'x 1 := y', 'a:=b'],
         ],
-        ['a later statement', 'log(a := 2)\nlog(a)', [2, 2]],
+        ['a later statement', '{ log(a := 2)\nlog(a) }', [2, 2]],
         ['a typed name', 'log(a: number := 2, a)', [2, 2]],
         ['a generic type', 'log((a: Array<number> := [2])[0], a[0])', [2, 2]],
         ['one inside another', 'log(a := (b := 1) + 1, b)', [2, 1]],
@@ -53,10 +53,10 @@ describe('a lowered patch runs with the values it means', () => {
         ['a computed key', 'log({ [k := "x"]: 1 }.x, k)', [1, 'x']],
         ['a spread', 'log(...(a := [1, 2]), a.length)', [1, 2, 2]],
         ['a tag', 'log(((s: any) => s[0])`${a := 1}`, a)', ['', 1]],
-        ['a declaration', 'const x = (a := 1) + 1\nlog(x, a)', [2, 1]],
+        ['a declaration', '{ const x = (a := 1) + 1\nlog(x, a) }', [2, 1]],
         [
             'a pattern default',
-            'const { x = (a := 1) } = {} as any\nlog(a)',
+            '{ const { x = (a := 1) } = {} as any\nlog(a) }',
             [1],
         ],
         ['the start of a statement', '(a := 1) && log(a)', [1]],
@@ -94,7 +94,11 @@ describe('a lowered patch runs with the values it means', () => {
             [1],
         ],
         ['an else if', 'if (false) log(1)\nelse if (a := 2) log(a)', [2]],
-        ['an if condition', 'if (a := 2) log(a)\nlog(a)', [2, 2]],
+        [
+            'an if condition',
+            'if (a := 2) log(a)\nlog(typeof a)',
+            [2, 'undefined'],
+        ],
         ['a for start', 'for (let i = (n := 2); i > 0; i--) log(n)', [2, 2]],
         ['a for-of value', 'for (const x of (a := [1])) log(a.length)', [1]],
         ['a for without braces', 'for (const n of [1, 2]) log(v := n)', [1, 2]],
@@ -154,7 +158,7 @@ describe('a lowered patch runs with the values it means', () => {
         ['a typed arrow', 'log(((n: number): number => (a := n))(2))', [2]],
         [
             'a class heritage',
-            'class A { x = 1 }\nclass B extends (K := A) {}\nlog(new B().x, K === A)',
+            '{ class A { x = 1 }\nclass B extends (K := A) {}\nlog(new B().x, K === A) }',
             [1, true],
         ],
         [
@@ -169,7 +173,7 @@ describe('a lowered patch runs with the values it means', () => {
         ],
         [
             'an enum',
-            'enum E { A = (x := 3), B = x + 1 }\nlog(E.A, E.B, x)',
+            '{ enum E { A = (x := 3), B = x + 1 }\nlog(E.A, E.B, x) }',
             [3, 4, 3],
         ],
         [
@@ -235,13 +239,17 @@ describe('a lowered patch runs with the values it means', () => {
         ],
         [
             'what comes before the ?. is not in the branch',
-            'id(x := 1)?.toFixed()\nlog(x)',
+            '{ id(x := 1)?.toFixed()\nlog(x) }',
             [1],
         ],
-        ['parentheses end an optional chain', '(o?.id)(x := 1)\nlog(x)', [1]],
-        ['a condition is not a branch', '(x := 1) ? 2 : 3\nlog(x)', [1]],
-        ['a left side is not a branch', '(x := 0) || 3\nlog(x)', [0]],
-        ['= is not a branch', 'let z = 0\nz = (x := 2)\nlog(x)', [2]],
+        [
+            'parentheses end an optional chain',
+            '{ (o?.id)(x := 1)\nlog(x) }',
+            [1],
+        ],
+        ['a condition is not a branch', '{ (x := 1) ? 2 : 3\nlog(x) }', [1]],
+        ['a left side is not a branch', '{ (x := 0) || 3\nlog(x) }', [0]],
+        ['= is not a branch', '{ let z = 0\nz = (x := 2)\nlog(x) }', [2]],
     ])('%s', (_name, source, expected) => {
         const helpers = {
             id: (v: unknown) => v,
@@ -249,6 +257,87 @@ describe('a lowered patch runs with the values it means', () => {
         };
         const { outputText } = transpile(lower(source).code);
         expect(run(outputText, helpers)).toEqual(expected);
+    });
+});
+
+describe('top-level declarations keep the meaning JavaScript gives them', () => {
+    test.each<[string, string, unknown[]]>([
+        [
+            'a function in an `if` shares the `var` it changes',
+            'if (true) { var n = 0; var inc = () => { n++ } }\ninc(); inc()\nlog(n)',
+            [2],
+        ],
+        [
+            'a function in a loop sees a later write to its `var`',
+            'for (const x of [1]) { var get = () => cur; var cur = x }\ncur = 9\nlog(get())',
+            [9],
+        ],
+        [
+            'a `var` read above its line',
+            'log(typeof v)\nvar v = 1',
+            ['undefined'],
+        ],
+        ['a `var` declared twice', 'var v = 1\nvar v = 2\nlog(v)', [2]],
+        [
+            'a class and a namespace',
+            'class C { v = 2 }\nnamespace C { export const x = 5 }\nlog(new C().v, C.x)',
+            [2, 5],
+        ],
+        [
+            'a function and a namespace',
+            'function f() { return 1 }\nnamespace f { export const x = 5 }\nlog(f(), f.x)',
+            [1, 5],
+        ],
+        [
+            'a function and a `var`',
+            'function f() { return 1 }\nvar f = (() => 2) as any\nlog(f())',
+            [2],
+        ],
+        [
+            'an enum in two parts',
+            'enum E { A = 1 }\nenum E { B = 2 }\nlog(E.A, E.B, E[2])',
+            [1, 2, 'B'],
+        ],
+        [
+            'an alias of an enum',
+            'enum E { A = 1 }\nimport F = E\nlog(F.A)',
+            [1],
+        ],
+        [
+            'an alias of an alias',
+            'namespace A.B { export const c = 3 }\nimport B = A.B\nimport c = B.c\nlog(c)',
+            [3],
+        ],
+        [
+            'an alias of a type',
+            'namespace N { export type T = number }\nimport T = N.T\nconst x: T = 1\nlog(x)',
+            [1],
+        ],
+        [
+            'several names in one declaration',
+            'let a = 1, b: number, { c = a + 1, ...rest } = { d: 4 } as any\nb = 3\nlog(a, b, c, rest.d)',
+            [1, 3, 2, 4],
+        ],
+        [
+            'a line that could go on from a declaration',
+            'let a = 1\ntype T = 1\n;[a] = [2]\nlog(a)',
+            [2],
+        ],
+    ])('%s', (_name, source, expected) => {
+        const { code } = lower(source);
+        expect(run(transpile(code).outputText)).toEqual(expected);
+    });
+
+    test.each([
+        ['a name', 'const x = 1\nx = 2'],
+        ['a destructured name', 'const { x } = { x: 1 }\nx = 2'],
+        [
+            'a function',
+            'const f = () => 1\nconst g = () => { f = () => 2 }\ng()',
+        ],
+    ])('assigning to a `const` throws: %s', (_name, source) => {
+        const js = transpile(lower(source).code).outputText;
+        expect(() => run(js)).toThrow('Assignment to constant variable');
     });
 });
 
@@ -281,7 +370,11 @@ describe('a lowered track runs as its label says', () => {
             'kick$sc: 1\nsc: 2',
             [track('kick', { group: 'sc' }, 1), track('sc', {}, 2)],
         ],
-        ['a binding', 'kick: (a := 1) + 1\nlog(a)', [track('kick', {}, 2), 1]],
+        [
+            'a binding stays scoped to its track',
+            'kick: (a := 1) + a\nlog(typeof a)',
+            [track('kick', {}, 2), 'undefined'],
+        ],
         ['a value in parentheses', 'kick: (1)', [track('kick', {}, 1)]],
         ['a semicolon', 'kick: 1;\nlog(2)', [track('kick', {}, 1), 2]],
         [

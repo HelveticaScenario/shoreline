@@ -3796,7 +3796,9 @@ pub struct VuMeterSpec {
     pub control_sources: Option<Vec<ScopeLane>>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+pub use crate::mixer_spec::{MixerStripSpec, PatchMixerSpec, StripKind};
+
+#[derive(Debug, Clone, Default, PartialEq)]
 // #[serde(rename_all = "camelCase")]
 #[napi(object)]
 pub struct PatchGraph {
@@ -3805,6 +3807,7 @@ pub struct PatchGraph {
     // #[serde(default)]
     pub scopes: Vec<Scope>,
     pub vu_meters: Vec<VuMeterSpec>,
+    pub mixer: Option<PatchMixerSpec>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

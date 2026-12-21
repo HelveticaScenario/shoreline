@@ -1,6 +1,5 @@
 import { useId } from 'react';
 import { DiffEditor } from '@monaco-editor/react';
-import { dialectForPath } from '@shoreline/lang';
 
 import { fontFamilyWithFallback } from '../../shared/fonts';
 import { useOverlayPanel } from '../hooks/useOverlayPanel';
@@ -80,11 +79,7 @@ export function SaveConflictDiff({
     const { font, fontLigatures, fontSize } = useSettings();
     const diffId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
     const isJson = filePath.endsWith('.json');
-    const diffExt = isJson
-        ? '.json'
-        : dialectForPath(filePath) === 'sl2'
-          ? '.sl2.mts'
-          : '.sl.mts';
+    const diffExt = isJson ? '.json' : '.sl.mts';
     const name = baseName(filePath);
 
     return (

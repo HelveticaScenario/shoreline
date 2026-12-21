@@ -22,7 +22,11 @@ melody: $saw(seq).lpf('c5', 1).amp($adsr(seq))
 
 That is enough to get going. The `$cycle` page on the Modules tab covers the
 full syntax, including chord symbols, scales and tunings, and parts that drift
-against each other.
+against each other; the `Pattern` page on the Types tab lists everything you can do to a
+pattern, such as speeding it up with `.fast` or setting its key with `.scale`.
+
+To play one pattern on several tracks, give it a `const` line. The tracks stay
+in step, and changing the pattern changes them all.
 
 ## Envelopes
 

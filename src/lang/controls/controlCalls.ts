@@ -31,7 +31,7 @@ export interface ControlCall {
 
 interface PlacedControlCall extends ControlCall {
     group: string[];
-    /** Owning `.sl2` top-level binding when the control uses its automatic cGroup. */
+    /** Owning top-level binding when the control uses its automatic cGroup. */
     autoBinding?: BindingGroupInfo;
 }
 
@@ -145,9 +145,9 @@ function samePath(a: readonly string[], b: readonly string[]): boolean {
 
 /**
  * Labels of every control in the default group for a newly generated control at
- * `atOffset`: ungrouped controls in `.sl`, or controls in the enclosing binding's
- * automatic cGroup in `.sl2`. Sliders and buttons share one label namespace per
- * group.
+ * `atOffset`: every control in the enclosing top-level binding's automatic
+ * cGroup, or the ungrouped controls outside any binding. Sliders and buttons
+ * share one label namespace per group.
  */
 export function ungroupedLabels(
     program: Program,

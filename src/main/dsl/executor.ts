@@ -2,7 +2,6 @@ import vm from 'node:vm';
 import type { ModuleSchema, PatchGraph } from '@modular/core';
 import {
     PatchPositions,
-    resolveTrackGroupPath,
     type CompiledPatch,
     type PatchLocation,
     type ResolvedInterpolation,
@@ -207,6 +206,8 @@ export interface DSLExecutionOptions {
     ) => { path: string; mtime: number; aspect?: number };
     /** The DX7 voices of a `.syx` file named by a workspace or builtin path. */
     loadSyx?: (path: string) => SyxVoice[];
+    /** The longest the patch script may run, 5000 ms unless given. */
+    executionTimeoutMs?: number;
 }
 
 // Install pipe() on Array.prototype so arrays in the DSL can use it.
@@ -239,12 +240,11 @@ export function executePatchScript(
     options: DSLExecutionOptions = {},
 ): DSLExecutionResult {
     const { jsCode, runTable, trackCallSpans } = compiled;
-    const dialect = compiled.dialect ?? 'sl';
     const positions = new PatchPositions(compiled);
 
     // Create DSL context
     // Console.log('Executing DSL script with schemas:', schemas);
-    const context = new DSLContext(schemas, dialect);
+    const context = new DSLContext(schemas);
     const builder = context.getBuilder();
     const sampleRate = options.sampleRate ?? 48_000;
 
@@ -445,9 +445,9 @@ export function executePatchScript(
             );
         }
 
-        if (dialect === 'sl2' && config?.id !== undefined) {
+        if (config?.id !== undefined) {
             throw new Error(
-                '$buffer: explicit `id` is not allowed in .sl2; module IDs are derived from their binding',
+                '$buffer: explicit `id` is not allowed; module IDs are derived from their binding',
             );
         }
 
@@ -739,33 +739,17 @@ export function executePatchScript(
 
     // Control factories; their collectors fill as the patch calls them.
     const controlFactories = { $signal: signal, _smoothControl };
-    const trackParentByName = new Map<string, string | null>();
-    if (dialect === 'sl2') {
-        for (const { label } of trackCallSpans) {
-            if (!trackParentByName.has(label.name)) {
-                trackParentByName.set(label.name, label.group);
-            }
-        }
-    }
     const defaultBindingGroup = (location?: PatchLocation): string[] => {
-        if (runTable.bindings) {
-            if (!location) {
-                return [];
-            }
-            const lexical = runTable.bindings.find(
+        const lexical =
+            location &&
+            runTable.bindings?.find(
                 ({ end, start }) =>
                     start <= location.offset && location.offset <= end,
             );
-            return lexical ? [...lexical.path] : [];
-        }
-        const binding = builder.currentBinding;
-        if (binding === null) {
-            return [];
-        }
-        return resolveTrackGroupPath(binding, (t) => trackParentByName.get(t));
+        return lexical ? [...lexical.path] : [];
     };
     const controls = createControls({
-        ...(dialect === 'sl2' ? { defaultGroup: defaultBindingGroup } : {}),
+        defaultGroup: defaultBindingGroup,
         rangedSignal: (moduleType, value, id, range) =>
             builder.withInternalId(
                 () =>
@@ -1037,18 +1021,9 @@ export function executePatchScript(
         });
     }
 
-    const exposedNamespaceTree =
-        dialect === 'sl2'
-            ? Object.fromEntries(
-                  Object.entries(userNamespaceTree).filter(
-                      ([name]) => name !== '$cycle',
-                  ),
-              )
-            : userNamespaceTree;
-
     const dslGlobals = {
-        // Prefixed namespace tree (modules and namespaces, minus _clock and in .sl2 minus $cycle)
-        ...exposedNamespaceTree,
+        // Prefixed namespace tree (modules and namespaces, minus _clock)
+        ...userNamespaceTree,
         // Helper functions with $ prefix
         $hzToV,
         $note: note,
@@ -1115,16 +1090,12 @@ ${jsCode}
     const wrapperLines = 1;
 
     setRunningPatch({ positions, wrapperLines });
-    setActiveCycleFactory($cycle, {
-        currentBinding: () => builder.currentBinding,
-        dialect,
-        withBinding: (name, fn) => builder.withBinding(name, fn),
-    });
+    setActiveCycleFactory($cycle, builder);
 
     // Cap on synchronous script execution. A non-terminating patch script
     // (e.g. an accidental infinite loop) raises a catchable error instead of
     // blocking the Electron main process forever.
-    const executionTimeoutMs = 5000;
+    const executionTimeoutMs = options.executionTimeoutMs ?? 5000;
 
     try {
         // Execute the script in a vm context so the timeout applies. The DSL

@@ -14,6 +14,7 @@ import { outputName } from '../outputNames';
 import { declared, documented, extending, page, type LibText } from './libText';
 import {
     buildSignature,
+    configArg,
     declaredRangeArgs,
     getFactoryReturnType,
     getOutputType,
@@ -83,11 +84,9 @@ export function generateMultiOutputInterface(
 function renderFactoryFunction(
     moduleSchema: Schema,
     indent: string,
-    allowId = true,
-): LibText {
+): LibText[] {
     const functionName = moduleSchema.name.split('.').pop()!;
-    const { args, docLines } = buildSignature(moduleSchema, {
-        allowId,
+    const { args, config, docLines } = buildSignature(moduleSchema, {
         positionalStart: 0,
     });
     const returnType = getFactoryReturnType(moduleSchema);
@@ -97,10 +96,12 @@ function renderFactoryFunction(
         overloadArgs: string[],
         type: string,
         typeParams = '',
+        overloadDoc = doc,
     ) => [
-        ...doc,
+        ...overloadDoc,
         `${indent}export function ${functionName}${typeParams}(${overloadArgs.join(', ')}): ${type};`,
     ];
+    const extra: LibText[] = [];
     const lines: string[] = [];
     const tagged = rangedParams(moduleSchema);
     if (tagged) {
@@ -116,30 +117,58 @@ function renderFactoryFunction(
     if (declaring) {
         lines.push(...overload(declaring, 'CollectionWithRange'));
     }
-    // A kit's `$cycle` reads each symbol's lane by name.
+    // A kit's `$cycle` reads each symbol's lane by name and fixes its lane count from its symbols.
     if (moduleSchema.name === '$cycle') {
+        const kit = buildSignature(moduleSchema, {
+            omitParams: ['lanes'],
+            positionalStart: 0,
+        });
+        const kitArgs = [
+            'pattern: KitPattern<K>',
+            ...args.slice(1, config ? -1 : undefined),
+        ];
+        if (config && kit.config) {
+            extra.push(
+                documented(
+                    'CycleConfig',
+                    page('module', '$cycle'),
+                    `${indent}/** Configuration options for \`$cycle\`. */`,
+                    `${indent}export type CycleConfig = ${config.type};`,
+                ),
+                '',
+                documented(
+                    'KitCycleConfig',
+                    page('module', '$cycle'),
+                    `${indent}/** Configuration options for \`$cycle\` on a kit pattern (without \`lanes\`). */`,
+                    `${indent}export type KitCycleConfig = ${kit.config.type};`,
+                ),
+                '',
+            );
+            args[args.length - 1] = configArg(config, 'CycleConfig');
+            kitArgs.push(configArg(kit.config, 'KitCycleConfig'));
+        }
         lines.push(
             ...overload(
-                ['pattern: KitPattern<K>', ...args.slice(1)],
+                kitArgs,
                 'KitOutputs<K>',
                 '<K extends string>',
+                jsDocComment(kit.docLines, indent),
             ),
         );
     }
     lines.push(...overload(args, returnType));
 
-    return documented(
-        moduleSchema.name,
-        page('module', moduleSchema.name),
-        ...lines,
-    );
+    return [
+        ...extra,
+        documented(
+            moduleSchema.name,
+            page('module', moduleSchema.name),
+            ...lines,
+        ),
+    ];
 }
 
-function renderInterface(
-    classSpec: Schema,
-    indent: string,
-    allowId = true,
-): LibText[] {
+function renderInterface(classSpec: Schema, indent: string): LibText[] {
     const lines: LibText[] = [];
 
     // Generate multi-output interface if needed
@@ -153,7 +182,7 @@ function renderInterface(
     }
 
     // Render the factory function
-    lines.push(renderFactoryFunction(classSpec, indent, allowId));
+    lines.push(...renderFactoryFunction(classSpec, indent));
     return lines;
 }
 
@@ -161,14 +190,13 @@ function renderInterface(
 export function renderTree(
     tree: ModuleTree<Schema>,
     path: readonly string[] = [],
-    allowId = true,
 ): LibText[] {
     const indent = '  '.repeat(path.length);
     const lines: LibText[] = [];
 
     for (const [segment, entry] of tree) {
         if (!(entry instanceof ModuleTree)) {
-            lines.push(...renderInterface(entry, indent, allowId), '');
+            lines.push(...renderInterface(entry, indent), '');
             continue;
         }
         const entryPath = [...path, segment];
@@ -178,7 +206,7 @@ export function renderTree(
                 name,
                 page('namespace', name),
                 `${indent}export namespace ${segment} {`,
-                ...renderTree(entry, entryPath, allowId),
+                ...renderTree(entry, entryPath),
                 `${indent}}`,
             ),
             '',

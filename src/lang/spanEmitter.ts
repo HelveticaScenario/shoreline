@@ -11,10 +11,11 @@ export const SL_TRACK_FN = '__sl_track';
 export const SL_MIXER_FN = '__sl_mixer';
 /** Names the type of an inline binding's value, keeping literal types. */
 export const SL_BIND_FN = '__sl_bind';
-/** Evaluates a top-level `.sl2` binding under its binding name for module IDs and patterns. */
+/** Evaluates a top-level binding or global call under its name for module IDs and patterns. */
 export const SL_IN_FN = '__sl_in';
-/** Evaluates a top-level `.sl2` void global call under its callee name and verifies it returns void. */
-export const SL_VOID_FN = '__sl_void';
+/** Names the binding whose modules the statements up to `__sl_leave()` build. */
+export const SL_ENTER_FN = '__sl_enter';
+export const SL_LEAVE_FN = '__sl_leave';
 /** Starts the name of each type lowered code expects a `:=` value to have. */
 export const SL_EXPECTED_TYPE = '__SlExpected';
 /** The type of the name of each kind of track, whatever a patch declares. */
@@ -38,7 +39,8 @@ export const GENERATED_WORDS: ReadonlyMap<string, string> = new Map([
     [SL_UNMIXED_TYPE, 'Collection'],
     [SL_BIND_FN, ':='],
     [SL_IN_FN, 'binding'],
-    [SL_VOID_FN, 'call'],
+    [SL_ENTER_FN, 'binding'],
+    [SL_LEAVE_FN, 'binding'],
     [SL_MIXER_FN, 'track'],
     [SL_TRACK_FN, 'track'],
 ]);
@@ -98,8 +100,6 @@ declare global {
     >(value: T): T;
     /** @internal */
     function ${SL_BIND_FN}<T>(value: T): T;
-    /** @internal */
-    function ${SL_VOID_FN}(value: void): void;
     /** @internal */
     interface ${SL_UNMIXED_TYPE} extends Collection {}
     /** @internal */

@@ -45,7 +45,7 @@ test('a pattern types as the module that plays it', async () => {
                 `seq[0].scope()`,
                 `out: $('0 2 4').scale('c(maj)').trans.squeeze('0 7').add(1)`,
                 `out: $arrange([2, seq], [1, seq.slow(2)]).mul(2)`,
-                `out: $cycle(seq.struct('x ~ x x'))`,
+                `out: seq.struct('x ~ x x')`,
             ),
         ),
     ).toEqual([]);
@@ -148,7 +148,7 @@ test('a kit types its lanes by symbol', async () => {
                 `out: $perc(drums.k.sd._trig)`,
                 `out: $tr909.snare(drums.fast(2).struct('x x').k.sd)`,
                 `out: $tr909.kick($cycle(drums).k.bd)`,
-                `out: $tr909.kick(drums.cycle({ ribbon: [0, 2] }).k.ch)`,
+                `out: $tr909.kick(drums.ribbon(0, 2).k.ch)`,
                 `out: $tr909.kick($('bd').kit().k.ht)`,
                 `out: $tr909.kick($arrange([1, drums], [1, drums.slow(2)]).k.sd)`,
                 `out: $saw(drums[0]).mul(drums)`,

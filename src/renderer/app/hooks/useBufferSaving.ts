@@ -1,7 +1,12 @@
 import { useState, type Dispatch } from 'react';
-import electronAPI from '../../electronAPI';
-import type { EditorBuffer, FileBuffer } from '../../types/editor';
 import { PATCH_EXTENSION } from '../../../shared/patchFiles';
+import { isSessionUntitledPath } from '../../../shared/sessionPaths';
+import electronAPI from '../../electronAPI';
+import {
+    isInMultiplayerSession,
+    toSessionBufferPath,
+} from '../../session/sessionBridge';
+import type { EditorBuffer, FileBuffer } from '../../types/editor';
 import { fsError } from '../../utils/errorUtils';
 import { findBuffer } from '../bufferList';
 import type { BufferAction } from '../bufferState';
@@ -52,18 +57,31 @@ export function useBufferSaving({
 
         // The save dialog only ever returns workspace-relative paths.
         const filePath = toAbsoluteWorkspacePath(workspaceRoot, normalized);
-        const result = await electronAPI.filesystem.writeFile(
-            filePath,
-            savedContent,
-        );
-        if (!result.success) {
-            throw fsError(result, SAVE_FAILED);
+        let finalSavedContent = savedContent;
+        const untitledRel = isInMultiplayerSession()
+            ? toSessionBufferPath(buffer.id)
+            : null;
+        if (untitledRel && isSessionUntitledPath(untitledRel)) {
+            const promoted = await electronAPI.session.promoteUntitled(
+                untitledRel,
+                normalized,
+                savedContent,
+            );
+            finalSavedContent = promoted.savedContent;
+        } else {
+            const result = await electronAPI.filesystem.writeFile(
+                filePath,
+                savedContent,
+            );
+            if (!result.success) {
+                throw fsError(result, SAVE_FAILED);
+            }
         }
 
         viewStates.move(buffer.id, filePath);
         dispatch({
             filePath,
-            savedContent,
+            savedContent: finalSavedContent,
             type: 'saveUntitledAs',
             untitledId: buffer.id,
         });
@@ -77,13 +95,23 @@ export function useBufferSaving({
         overwrite: boolean | undefined,
     ) => {
         const { filePath, content: savedContent } = buffer;
+        const inSessionFile =
+            isInMultiplayerSession() &&
+            toSessionBufferPath(filePath) !== null &&
+            !overwrite;
         const result = await electronAPI.filesystem.writeFile(
             filePath,
             savedContent,
-            overwrite ? undefined : (buffer.savedContent ?? undefined),
+            overwrite
+                ? undefined
+                : (buffer.savedContent ?? (inSessionFile ? '' : undefined)),
         );
         if (result.success) {
-            dispatch({ filePath, savedContent, type: 'fileSaved' });
+            // For multiplayer session files, Host broadcasts `onRemoteFileSaved`
+            // with the authoritative merged content that reached disk.
+            if (!inSessionFile) {
+                dispatch({ filePath, savedContent, type: 'fileSaved' });
+            }
             onFileSaved?.(filePath);
             return filePath;
         }

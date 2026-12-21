@@ -33,9 +33,9 @@ export interface ControlDeps {
     ): CollectionWithRange;
     /**
      * Default control group path when `$slider`, `$btn`, or `$toggleBtn` omits
-     * its explicit `group` argument (used in `.sl2` for automatic binding cGroups).
+     * its explicit `group` argument (used for automatic binding cGroups).
      */
-    defaultGroup?: (location?: PatchLocation) => string[];
+    defaultGroup: (location?: PatchLocation) => string[];
 }
 
 /**
@@ -136,12 +136,7 @@ export function createControls(deps: ControlDeps): Controls & {
         fn: string,
         group: unknown,
         location?: PatchLocation,
-    ): string[] =>
-        resolveGroup(
-            fn,
-            group,
-            deps.defaultGroup ? () => deps.defaultGroup!(location) : undefined,
-        );
+    ): string[] => resolveGroup(fn, group, () => deps.defaultGroup(location));
 
     const sameGroup = (a: string[], b: string[]) =>
         a.length === b.length && a.every((segment, i) => segment === b[i]);

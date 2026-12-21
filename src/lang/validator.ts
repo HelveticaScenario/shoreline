@@ -1,5 +1,4 @@
 import {
-    isBlockExpression,
     isIdentifier,
     isInlineBindingExpression,
     isInvalidPatternQuote,
@@ -20,7 +19,6 @@ import {
     dotMember,
     type DotMember,
     isFunction,
-    LOOP_TYPES,
     unwrapAssertions,
     VALUE_WRAPPERS,
     writtenType,
@@ -41,7 +39,6 @@ import {
 } from './patchSyntax';
 import { templateBody } from './prettierQuotes';
 import { buildScopes, type Binding, type ScopeIndex } from './scope';
-import { sl2ConstBinding, sl2GlobalCall } from './sl2TopLevel';
 import { labelTargetMessage, parseTrackLabel } from './trackLabels';
 import { walkAst, type AncestorStep } from './walk';
 
@@ -64,7 +61,7 @@ export interface ValidationResult {
 type Report = (code: DiagnosticCode, at: SourceSpan, message: string) => void;
 
 /** Whether `node` declares types alone, whose names a value can have too. */
-function declaresTypesOnly(node: unknown): boolean {
+export function declaresTypesOnly(node: unknown): boolean {
     if (!isNode(node)) {
         return false;
     }
@@ -96,11 +93,7 @@ function leavesNameFree(binding: Binding, scopes: ScopeIndex): boolean {
 }
 
 /** Names the patch declares where its tracks are, beside the tracks' own. */
-function declaredNames(
-    program: Program,
-    bindings: readonly AnalyzedBinding[],
-    scopes: ScopeIndex,
-): Set<string> {
+function declaredNames(scopes: ScopeIndex): Set<string> {
     const names = new Set<string>();
     for (const binding of scopes.root.bindings.values()) {
         const { kind, name } = binding;
@@ -109,12 +102,6 @@ function declaredNames(
             kind !== 'inline' &&
             !leavesNameFree(binding, scopes)
         ) {
-            names.add(name);
-        }
-    }
-    const statements = new Set<ShorelineNode>(program.body);
-    for (const { hoist, name } of bindings) {
-        if (hoist.kind === 'statement' && statements.has(hoist.node)) {
             names.add(name);
         }
     }
@@ -135,44 +122,12 @@ function misplacedLabelMessage({ body, label }: LabeledStatement): string {
         : `\`${name}\`: invalid track statement`;
 }
 
-const SL2_TOP_LEVEL_MESSAGE =
-    'Only `const` bindings, track labels, top-level void global calls, `type`, and `interface` declarations are allowed at the top level of a .sl2 patch.';
-
-const SL2_CONST_SINGLE_NAME_MESSAGE =
-    'Top-level `const` bindings in .sl2 must declare a single named identifier (`const name = ...`).';
-
-function isAlreadyReportedTopLevel(statement: ShorelineNode): boolean {
-    return (
-        statement.type === 'ImportDeclaration' ||
-        statement.type === 'ExportNamedDeclaration' ||
-        statement.type === 'ExportDefaultDeclaration' ||
-        statement.type === 'ExportAllDeclaration' ||
-        statement.type === 'TSExportAssignment' ||
-        statement.type === 'TSNamespaceExportDeclaration' ||
-        (statement.type === 'TSImportEqualsDeclaration' &&
-            (statement.isExport ||
-                statement.moduleReference.type ===
-                    'TSExternalModuleReference')) ||
-        statement.type === 'ReturnStatement' ||
-        (statement.type === 'ForOfStatement' && statement.await) ||
-        (statement.type === 'VariableDeclaration' &&
-            statement.kind === 'await using') ||
-        (statement.type === 'ExpressionStatement' &&
-            (statement.expression.type === 'AwaitExpression' ||
-                statement.expression.type === 'ImportExpression' ||
-                (statement.expression.type === 'MetaProperty' &&
-                    statement.expression.meta.name === 'import')))
-    );
-}
-
 /** The patch's top-level tracks by name, in source order. */
 function readTopLevelTracks(
     program: Program,
     declared: ReadonlySet<string>,
-    scopes: ScopeIndex,
     report: Report,
 ): Map<string, TrackStatement> {
-    const sl2 = program.dialect === 'sl2';
     const tracks = new Map<string, TrackStatement>();
     for (const statement of program.body) {
         if (isTrackStatement(statement)) {
@@ -198,24 +153,6 @@ function readTopLevelTracks(
                 statement.label,
                 misplacedLabelMessage(statement),
             );
-        } else if (sl2) {
-            if (
-                statement.type === 'TSTypeAliasDeclaration' ||
-                statement.type === 'TSInterfaceDeclaration' ||
-                sl2ConstBinding(statement) ||
-                sl2GlobalCall(statement, scopes)
-            ) {
-                continue;
-            }
-            if (
-                statement.type === 'VariableDeclaration' &&
-                statement.kind === 'const' &&
-                !(statement as { declare?: boolean }).declare
-            ) {
-                report('PATCH_SYNTAX', statement, SL2_CONST_SINGLE_NAME_MESSAGE);
-            } else if (!isAlreadyReportedTopLevel(statement)) {
-                report('PATCH_SYNTAX', statement, SL2_TOP_LEVEL_MESSAGE);
-            }
         }
     }
     return tracks;
@@ -389,40 +326,6 @@ function trackValueCalls(program: Program): Set<ShorelineNode> {
     );
 }
 
-/** Whether `node` (a `break`/`continue`) escapes its enclosing `BlockExpression`. */
-function escapesBlockExpression(
-    node: ShorelineNode,
-    path: readonly { node: ShorelineNode }[],
-): boolean {
-    const targetLabel =
-        'label' in node && node.label && isIdentifier(node.label)
-            ? node.label.name
-            : null;
-    for (let i = path.length - 1; i >= 0; i--) {
-        const step = path[i].node;
-        if (isBlockExpression(step)) {
-            return true;
-        }
-        if (isFunction(step)) {
-            return false;
-        }
-        if (targetLabel !== null) {
-            if (
-                step.type === 'LabeledStatement' &&
-                step.label.name === targetLabel
-            ) {
-                return false;
-            }
-        } else if (
-            LOOP_TYPES.has(step.type) ||
-            (node.type === 'BreakStatement' && step.type === 'SwitchStatement')
-        ) {
-            return false;
-        }
-    }
-    return false;
-}
-
 /** Reports what is wrong with single nodes, and returns the `:=` bindings. */
 function checkNodes(
     program: Program,
@@ -443,62 +346,12 @@ function checkNodes(
             report('TRACK_CALL', node.callee.property, TRACK_CALL_MESSAGE);
         }
         const misplaced = functionOnlyError(node, source);
-        const enclosingBoundary = () => {
-            for (let i = path.length - 1; i >= 0; i--) {
-                const step = path[i].node;
-                if (isFunction(step) || isBlockExpression(step)) {
-                    return step;
-                }
-            }
-            return null;
-        };
-        const boundaryError = () => {
-            if (node.type === 'YieldExpression') {
-                const enclosing = enclosingBoundary();
-                if (enclosing && isBlockExpression(enclosing)) {
-                    return {
-                        end: node.end,
-                        message:
-                            '`yield` is not allowed inside a block expression.',
-                        start: node.start,
-                    };
-                }
-            }
-            if (
-                (node.type === 'BreakStatement' ||
-                    node.type === 'ContinueStatement') &&
-                escapesBlockExpression(node, path)
-            ) {
-                const kw =
-                    node.type === 'BreakStatement' ? 'break' : 'continue';
-                return {
-                    end: node.end,
-                    message: `\`${kw}\` cannot jump out of a block expression.`,
-                    start: node.start,
-                };
-            }
-            if (!misplaced) {
-                return null;
-            }
-            const enclosing = enclosingBoundary();
-            if (enclosing === null) {
-                return misplaced;
-            }
-            if (isBlockExpression(enclosing)) {
-                return {
-                    ...misplaced,
-                    message:
-                        node.type === 'ReturnStatement'
-                            ? '`return` is not allowed inside a block expression; the last expression is returned automatically.'
-                            : '`await` is not allowed inside a block expression.',
-                };
-            }
-            return null;
-        };
         const error =
             importError(node, parent) ||
             (parent === program && exportError(node, source)) ||
-            boundaryError() ||
+            (misplaced && !path.some((step) => isFunction(step.node))
+                ? misplaced
+                : null) ||
             namedValueError(node, source);
         if (error) {
             report('PATCH_SYNTAX', error, error.message);
@@ -559,8 +412,7 @@ export function validateShorelineAst({
     }
     const validTrackByName = readTopLevelTracks(
         program,
-        declaredNames(program, bindings, scopes),
-        scopes,
+        declaredNames(scopes),
         report,
     );
     checkGroups(validTrackByName, report);

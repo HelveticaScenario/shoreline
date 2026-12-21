@@ -26,11 +26,25 @@ export interface BufferState {
 }
 
 export type BufferAction =
-    /**
-     * Open a file just read from disk and show it. A path that is already
-     * open keeps its buffer, as `showFile` would.
-     */
+    /** Open a file just read from disk and show it. A path that is already
+     * open keeps its buffer, as `showFile` would. */
     | { type: 'openFile'; buffer: FileBuffer; keep: boolean }
+    /** Open a shared session file tab without overwriting preview tabs or stealing focus unless `activate` is true. */
+    | {
+          type: 'openRemoteFile';
+          buffer: FileBuffer;
+          savedContent: string;
+          activate: boolean;
+      }
+    /** Open a shared session untitled tab with a Host-assigned `id`. */
+    | {
+          type: 'openRemoteUntitled';
+          id: string;
+          content: string;
+          activate: boolean;
+      }
+    /** Replace the entire open buffer list and active buffer (e.g. Guest enter/leave session). */
+    | { type: 'replaceState'; state: BufferState }
     /** Show the buffer open on a path; `keep` ends its preview. */
     | { type: 'showFile'; filePath: string; keep: boolean }
     /** Open and show a new untitled buffer holding `content`. */
@@ -40,6 +54,11 @@ export type BufferAction =
     | { type: 'edit'; bufferId: string | undefined; content: string }
     /** Apply a remote peer's Yjs edit without pinning a preview tab. */
     | { type: 'remoteEdit'; bufferId: string | undefined; content: string }
+    /**
+     * Give a file buffer the stable id its patch was run under, unless
+     * another buffer holds it, so its next run continues that patch.
+     */
+    | { type: 'adoptId'; filePath: string; id: string }
     /** End a buffer's preview so that opening another leaves it open. */
     | { type: 'keep'; bufferId: string }
     | { type: 'close'; bufferId: string }
@@ -73,8 +92,6 @@ export type BufferAction =
     | { type: 'revertToDisk'; bufferId: string; diskContent: string }
     /** Close every file buffer with unsaved changes, dropping the changes. */
     | { type: 'discardUnsavedFiles' }
-    /** Close every workspace file buffer (e.g. entering/leaving a remote session). */
-    | { type: 'closeAllFiles' }
     /** Carry open buffers along when a remote peer renames a file or folder. */
     | { type: 'remotePathRenamed'; oldPath: string; newPath: string }
     /** Close open buffers when a remote peer deletes a file or folder. */
@@ -146,6 +163,51 @@ export const bufferReducer = (
                 buffers: withOpenedBuffer(buffers, action.buffer),
             };
         }
+        case 'openRemoteFile': {
+            const { filePath } = action.buffer;
+            if (findFileBuffer(buffers, filePath)) {
+                return action.activate
+                    ? { ...state, activeBufferId: filePath }
+                    : state;
+            }
+            const nextBuf: FileBuffer = {
+                ...action.buffer,
+                dirty: action.buffer.content !== action.savedContent,
+                isPreview: false,
+                savedContent: action.savedContent,
+            };
+            return {
+                activeBufferId:
+                    action.activate || !activeBufferId
+                        ? filePath
+                        : activeBufferId,
+                buffers: [...buffers, nextBuf],
+            };
+        }
+        case 'openRemoteUntitled': {
+            if (findBuffer(buffers, action.id)) {
+                return action.activate
+                    ? { ...state, activeBufferId: action.id }
+                    : state;
+            }
+            return {
+                activeBufferId:
+                    action.activate || !activeBufferId
+                        ? action.id
+                        : activeBufferId,
+                buffers: [
+                    ...buffers,
+                    {
+                        content: action.content,
+                        dirty: false,
+                        id: action.id,
+                        kind: 'untitled',
+                    },
+                ],
+            };
+        }
+        case 'replaceState':
+            return action.state;
         case 'showFile':
             return showFile(state, action.filePath, action.keep);
         case 'createUntitled': {
@@ -181,6 +243,17 @@ export const bufferReducer = (
                     withBufferContent(b, action.content),
                 ),
             };
+        case 'adoptId':
+            return buffers.some((b) => b.id === action.id)
+                ? state
+                : {
+                      ...state,
+                      buffers: updateFileBuffer(
+                          buffers,
+                          action.filePath,
+                          (b) => ({ ...b, id: action.id }),
+                      ),
+                  };
         case 'keep':
             return {
                 ...state,
@@ -270,9 +343,22 @@ export const bufferReducer = (
             };
         case 'discardUnsavedFiles':
             return withoutBuffers(state, (b) => b.kind === 'file' && b.dirty);
-        case 'closeAllFiles':
-            return withoutBuffers(state, (b) => b.kind === 'file');
         case 'remotePathRenamed': {
+            const untitledSource = findBuffer(buffers, action.oldPath);
+            if (untitledSource && untitledSource.kind === 'untitled') {
+                return {
+                    activeBufferId:
+                        activeBufferId === action.oldPath
+                            ? action.newPath
+                            : activeBufferId,
+                    buffers: withUntitledSavedAs(
+                        buffers,
+                        action.oldPath,
+                        action.newPath,
+                        untitledSource.content,
+                    ),
+                };
+            }
             const prefix = `${action.oldPath}/`;
             const remap = (p: string): string =>
                 p === action.oldPath

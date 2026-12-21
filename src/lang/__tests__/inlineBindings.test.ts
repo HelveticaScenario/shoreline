@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import {
+    buildPatchDocumentTree,
     isIdentifier,
     isInlineBindingExpression,
+    lowerSlotsForRuntime,
     parseShoreline,
     walkAst,
 } from '@shoreline/lang';
@@ -142,6 +144,19 @@ describe('the parser reads `:=` among other colons', () => {
         };
         expect(read(`${source}\nlead: $saw(seq := 1).amp(seq)`)).toEqual(
             read(source),
+        );
+    });
+});
+
+describe('`:=` in a top-level destructuring default', () => {
+    test('is scoped to the default, as in a top-level initializer', () => {
+        const parsed = parseShoreline('const { a = $sine(f := 1) } = {}', {
+            cache: false,
+        });
+        const tree = buildPatchDocumentTree(parsed);
+        expect(tree.validation.diagnostics).toEqual([]);
+        expect(lowerSlotsForRuntime(tree).code).toContain(
+            'const { a = (() => { let f; return $sine((f = 1)); })() } = {};',
         );
     });
 });

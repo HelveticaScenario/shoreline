@@ -1,4 +1,5 @@
-import { realTextModel } from '../../app/__tests__/realTextModel';
+import '../../app/__tests__/realTextModel';
+import { boundTextModel } from '../../session/__tests__/boundTextModel';
 import { createModelRanges } from '../../app/modelAnchors';
 import { rangeOfSpan } from '../../components/monaco/positions';
 import { CODE_STYLE } from '../../../lang/edits/__tests__/codeStyle';
@@ -23,9 +24,13 @@ export function contextOver<P extends WritablePanel>(
     return { ctx, sent };
 }
 
-/** A panel's context over `source` in a real model, anchored on its `call`. */
-export function panelOn<P extends WritablePanel>(source: string, call: string) {
-    const document = realTextModel(source);
+/** A panel's context over `source` in a tab's model, anchored on its `call`. */
+export function panelOn<P extends WritablePanel>(
+    source: string,
+    call: string,
+    uri?: string,
+) {
+    const document = boundTextModel(source, uri);
     const { model } = document;
     const start = source.indexOf(call);
     const decorations = createModelRanges(model, [

@@ -53,7 +53,8 @@ const LEAKS: [string, RegExp][] = [
     ['bold marker', /\*\*/],
     ['backtick outside code', /`/],
     ['raw link tag', /\{@link/],
-    ['undefined', /\bundefined\b/],
+    // A gate input's docs tell the reader to write `undefined` to unpatch it.
+    ['undefined', /\bundefined\b(?! leaves it unpatched)/],
     ['NaN', /\bNaN\b/],
     ['object', /\[object /],
 ];
@@ -178,6 +179,14 @@ function expectedMetas(module: Schema): string[] {
     return metas;
 }
 
+/** Whether a module takes a `config`: only one with non-positional params does. */
+function hasConfig(module: Schema): boolean {
+    const positional = new Set(module.positionalArgs.map(({ name }) => name));
+    return Object.keys(module.paramsSchema.properties ?? {}).some(
+        (name) => !positional.has(name),
+    );
+}
+
 /** Globals with type params, e.g. `$cartesian<A extends unknown[][]>`. */
 const GENERIC = new Set(
     GLOBALS.filter((fn) => /^[^(]*</.test(fn.declarations[0])).map(
@@ -217,6 +226,12 @@ interface EditorSpec {
     signatures: { param: string; meta?: string }[];
 }
 
+/**
+ * Arguments a hover needs to show a module's main form: `$cycle` also has one
+ * for kits, which takes no `lanes`.
+ */
+const HOVER_ARGS: Record<string, string> = { $cycle: '$`c4 e4`' };
+
 const EDITOR_SPECS: EditorSpec[] = [
     ...MODULES.map((module): EditorSpec => {
         const main = module.outputs.find((o) => o.default) ?? module.outputs[0];
@@ -234,7 +249,7 @@ const EDITOR_SPECS: EditorSpec[] = [
                     meta: paramMeta(module, name),
                     param: name,
                 })),
-                { param: 'config' },
+                ...(hasConfig(module) ? [{ param: 'config' }] : []),
             ],
         };
     }),
@@ -310,7 +325,11 @@ test.describe('docs render', () => {
             const shotName = safe(name);
 
             // Hover on the factory.
-            await setCode(window, `${name}()`, name.length);
+            await setCode(
+                window,
+                `${name}(${HOVER_ARGS[name] ?? ''})`,
+                name.length,
+            );
             await triggerUntilVisible(window, 'editor.action.showHover', HOVER);
             const hover = await captureWidget(
                 window,

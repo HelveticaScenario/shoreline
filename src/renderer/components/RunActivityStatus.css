@@ -1,0 +1,35 @@
+.run-activity {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-1);
+    color: var(--text-secondary);
+    font-size: 0.85em;
+    white-space: nowrap;
+    animation: run-activity-in 150ms ease-out;
+    /* The header packs its controls to the right; this one sits on the left. */
+    margin-right: auto;
+}
+
+.run-activity-dot {
+    width: 0.6em;
+    height: 0.6em;
+    border-radius: 50%;
+    background-color: var(--accent-primary);
+    animation: pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes run-activity-in {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .run-activity,
+    .run-activity-dot {
+        animation: none;
+    }
+}

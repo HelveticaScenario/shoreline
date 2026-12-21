@@ -6,18 +6,22 @@ import type {
     SemanticControlIntent,
     SessionControlApplyEvent,
     SessionPlaybackCommand,
+    SessionPlaybackRunResult,
 } from '../../shared/sessionTypes';
 import { sanitizeCursor } from './clockSync';
+import type { AssetProgressUpdate } from './hostAssetBarrier';
 import type { ConnectedGuest, HostPeerRegistry } from './hostPeers';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import type { YjsWireMessage } from './protocol';
 import {
     RpcControlCommitSchema,
-    SessionControlApplySchema,
+    sanitizeControlApplyEvent,
 } from './protocolControlSchemas';
 import {
+    RpcCreateUntitledParamSchema,
     RpcPathParamSchema,
     RpcPlaybackRunParamSchema,
+    RpcPromoteUntitledParamSchema,
     RpcRenamePathParamSchema,
     RpcWriteFileParamSchema,
     type ControlMessage,
@@ -42,21 +46,6 @@ export function handleGuestYjsSync(
     }
 }
 
-export function sanitizeControlApplyEvent(
-    event: SessionControlApplyEvent,
-): SessionControlApplyEvent | null {
-    try {
-        const bufferPath = normalizeRelativePath(event.bufferPath);
-        const parsed = SessionControlApplySchema.safeParse({
-            ...event,
-            bufferPath,
-        });
-        return parsed.success ? parsed.data : null;
-    } catch {
-        return null;
-    }
-}
-
 export interface HostRpcTarget {
     readonly peerRegistry: HostPeerRegistry;
     readonly docs: WorkspaceDocStore;
@@ -67,6 +56,19 @@ export interface HostRpcTarget {
     writeFileContent: (
         relativePath: string,
         content: string,
+        senderId: string,
+    ) => Promise<{ path: string; savedContent: string }>;
+    openSharedEditor: (relativePath: string) => Promise<void>;
+    createUntitledBuffer: (content: string) => { path: string };
+    closeSharedEditor: (relativePath: string) => void;
+    getOpenEditorsState: () => {
+        openEditors: string[];
+        openEditorsRev: number;
+    };
+    promoteUntitled: (
+        untitledPath: string,
+        filePath: string,
+        content: string,
     ) => Promise<{ path: string; savedContent: string }>;
     createFolder: (relativePath: string) => Promise<{ path: string }>;
     renamePath: (
@@ -76,18 +78,24 @@ export interface HostRpcTarget {
     deletePath: (relativePath: string) => Promise<void>;
     commitControlIntent: (
         intent: SemanticControlIntent,
+        senderId?: string,
     ) => Promise<ControlCommitResult>;
     requestPlaybackRun: (
         bufferPath: string,
         trigger: QueuedTrigger,
-        tempoMeta:
-            | { tempo: number; numerator: number; denominator: number }
-            | undefined,
         senderId: string,
-    ) => Promise<SessionPlaybackCommand>;
+    ) => Promise<SessionPlaybackRunResult>;
     requestPlaybackStop: (senderId: string) => SessionPlaybackCommand;
+    cancelAssetSync: () => boolean;
     waitAssetManifest: () => Promise<AssetManifestEntry[]>;
-    onControlApply: (event: SessionControlApplyEvent) => void;
+    onAssetSyncProgress: (peerId: string, update: AssetProgressUpdate) => void;
+    onControlApply: (event: SessionControlApplyEvent, senderId: string) => void;
+    setControlLock: (
+        bufferPath: string,
+        controlId: string,
+        locked: boolean,
+        senderId: string,
+    ) => void;
     onCursor: (peerId: string, cursor: RemoteCursorState | null) => void;
 }
 
@@ -124,6 +132,48 @@ export function registerHostRpcResponders(
         return { ok: true };
     });
 
+    rpc.respond('openSharedEditor', async (params) => {
+        const { path: rawPath } = RpcPathParamSchema.parse(params);
+        await target.openSharedEditor(rawPath);
+        return { ok: true, ...target.getOpenEditorsState() };
+    });
+
+    // The reply carries the new doc's state for the guest to seed from, so
+    // both sides share the host's insertion of the text.
+    rpc.respond('createUntitled', (params) => {
+        const { content } = RpcCreateUntitledParamSchema.parse(params);
+        const res = target.createUntitledBuffer(content);
+        guest.openFiles.add(res.path);
+        const state = target.docs.encodeState(res.path);
+        return {
+            ...res,
+            ...target.getOpenEditorsState(),
+            state: state ? Buffer.from(state).toString('base64') : '',
+        };
+    });
+
+    rpc.respond('closeSharedEditor', (params) => {
+        const { path: rawPath } = RpcPathParamSchema.parse(params);
+        target.closeSharedEditor(rawPath);
+        return { ok: true, ...target.getOpenEditorsState() };
+    });
+
+    rpc.respond('promoteUntitled', async (params) => {
+        const { content, filePath, untitledPath } =
+            RpcPromoteUntitledParamSchema.parse(params);
+        const res = await target.promoteUntitled(
+            untitledPath,
+            filePath,
+            content,
+        );
+        guest.openFiles.add(res.path);
+        const step2 = target.docs.encodeSyncStep2(res.path);
+        if (step2) {
+            guest.channels.sendYjs({ filePath: res.path, payload: step2 });
+        }
+        return res;
+    });
+
     rpc.respond('saveFile', (params) => {
         const { path: rawPath } = RpcPathParamSchema.parse(params);
         return target.saveFile(rawPath);
@@ -133,7 +183,7 @@ export function registerHostRpcResponders(
         const { path: rawPath, content } =
             RpcWriteFileParamSchema.parse(params);
         const normalized = normalizeRelativePath(rawPath);
-        const res = await target.writeFileContent(normalized, content);
+        const res = await target.writeFileContent(normalized, content, peerId);
         guest.openFiles.add(normalized);
         const step2 = target.docs.encodeSyncStep2(normalized);
         if (step2) {
@@ -160,25 +210,28 @@ export function registerHostRpcResponders(
 
     rpc.respond('controlCommit', (params) => {
         const intent = RpcControlCommitSchema.parse(params);
-        return target.commitControlIntent(intent);
+        return target.commitControlIntent(intent, peerId);
     });
 
     rpc.respond('playbackRun', (params) => {
-        const { bufferPath, trigger, tempoMeta } =
-            RpcPlaybackRunParamSchema.parse(params);
+        const { bufferPath, trigger } = RpcPlaybackRunParamSchema.parse(params);
         return target.requestPlaybackRun(
             bufferPath,
             trigger as QueuedTrigger,
-            tempoMeta,
             peerId,
         );
     });
 
     rpc.respond('playbackStop', () => target.requestPlaybackStop(peerId));
 
+    rpc.respond('cancelAssetSync', () => ({ ok: target.cancelAssetSync() }));
+
     rpc.respond('waitManifest', async () => {
         const manifest = await target.waitAssetManifest();
-        return { manifest };
+        // Send over the compressed+chunked control channel ahead of the RPC
+        // reply so large workspaces never hit the RPC message size limit.
+        guest.channels.sendControl({ manifest, type: 'manifest' });
+        return { ready: true };
     });
 }
 
@@ -208,9 +261,14 @@ export function handleGuestControlMessage(
             if (!sanitized) {
                 break;
             }
-            target.onControlApply(sanitized);
-            target.peerRegistry.broadcastControl(
-                { event: sanitized, type: 'controlApply' },
+            target.onControlApply(sanitized, peerId);
+            break;
+        }
+        case 'controlLock': {
+            target.setControlLock(
+                msg.bufferPath,
+                msg.controlId,
+                msg.action === 'acquire',
                 peerId,
             );
             break;
@@ -243,6 +301,9 @@ export function handleGuestControlMessage(
             }
             break;
         }
+        case 'assetSyncProgress':
+            target.onAssetSyncProgress(peerId, msg);
+            break;
         default:
             break;
     }

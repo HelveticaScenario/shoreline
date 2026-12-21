@@ -5,47 +5,37 @@ import { describe, expect, test } from 'vitest';
 import { execPatch, findModules } from './patchQueries';
 
 describe('sequencing', () => {
-    test('$cycle with $() pattern', () => {
-        const patch = execPatch('out: $cycle($("c4 e4 g4 b4"))');
+    test('$() pattern builds a $cycle', () => {
+        const patch = execPatch('out: $("c4 e4 g4 b4")');
         expect(findModules(patch, '$cycle').length).toBe(1);
     });
 
-    test('.cycle() on every pattern kind builds a $cycle', () => {
+    test('every pattern kind builds a $cycle', () => {
         const patch = execPatch(`
-            out: $("c4 e4").cycle();
-            out2: $("0 2 4").scale("C(major)").cycle();
-            out3: $arrange([2, $("c4")], [1, $("e4")]).cycle();
-            out4: $("c4 e4").fast(2).slow(3).struct("x ~").beat("0", 4).cycle();
+            out: $("c4 e4");
+            out2: $("0 2 4").scale("C(major)");
+            out3: $arrange([2, $("c4")], [1, $("e4")]);
+            out4: $("c4 e4").fast(2).slow(3).struct("x ~").beat("0", 4);
         `);
         expect(findModules(patch, '$cycle').length).toBe(4);
     });
 
-    test('.cycle(config) forwards $cycle config', () => {
-        const patch = execPatch('out: $("c4 e4").cycle({ ribbon: [0, 2] })');
+    test('.ribbon() sets ribbon on $cycle', () => {
+        const patch = execPatch('out: $("c4 e4").ribbon(0, 2)');
         const [mod] = findModules(patch, '$cycle');
         expect((mod.params as { ribbon: unknown }).ribbon).toEqual([0, 2]);
     });
 
-    test('.playhead and .ribbon play as the same .cycle config', () => {
-        const stripSpans = (params: unknown) =>
-            JSON.parse(
-                JSON.stringify(params, (k, v) =>
-                    k === 'argument_span' || k === '__argument_spans'
-                        ? undefined
-                        : v,
-                ),
-            );
-        const viaMethods = execPatch(
-            'out: $("c4 e4").playhead($clock._playhead.mul(0.5)).ribbon(1, 2)',
+    test('.playhead, .ribbon, .groove, .velocity, and .lanes set $cycle params', () => {
+        const patch = execPatch(
+            'out: $("c4 e4").playhead($clock._playhead.mul(0.5)).ribbon(1, 2).lanes(3).velocity(2).groove(0)',
         );
-        const viaConfig = execPatch(
-            'out: $("c4 e4").cycle({ playhead: $clock._playhead.mul(0.5), ribbon: [1, 2] })',
-        );
-        const [a] = findModules(viaMethods, '$cycle');
-        const [b] = findModules(viaConfig, '$cycle');
+        const [a] = findModules(patch, '$cycle');
         expect(a.params.ribbon).toEqual([1, 2]);
         expect(a.params.playhead).toBeDefined();
-        expect(stripSpans(a.params)).toEqual(stripSpans(b.params));
+        expect(a.params.lanes).toBe(3);
+        expect(a.params.velocity).toBe(2);
+        expect(a.params.groove).toBe(0);
     });
 
     test('cycle settings carry through pattern methods, latest first', () => {
@@ -57,11 +47,11 @@ describe('sequencing', () => {
         expect(cycle.params.ribbon).toEqual([1, 3]);
     });
 
-    test('cycle settings reach $cycle(pattern) and yield to its config', () => {
+    test('cycle settings override earlier settings on derived patterns', () => {
         const patch = execPatch(`
             const seq = $("c4 e4").ribbon(1, 2);
-            out: $cycle(seq);
-            out2: seq.cycle({ ribbon: [3, 4] });
+            out: seq;
+            out2: seq.ribbon(3, 4);
         `);
         expect(
             findModules(patch, '$cycle').map((m) => m.params.ribbon),
@@ -138,24 +128,22 @@ describe('sequencing', () => {
         expect(findModules(patch, '$keyframes').length).toBe(1);
     });
 
-    test('$cycle($(...).scale(...)) builds a scale-degree pattern', () => {
-        const single = execPatch(
-            'out: $cycle($("0 2 4 5 7").scale("C(major)"))',
-        );
+    test('$(...).scale(...) builds a scale-degree pattern', () => {
+        const single = execPatch('out: $("0 2 4 5 7").scale("C(major)")');
         expect(findModules(single, '$cycle').length).toBe(1);
         // Chained .add folds a second source additively.
         const chained = execPatch(
-            'out: $cycle($("0 2 4").scale("C(major)").trans("0 3"))',
+            'out: $("0 2 4").scale("C(major)").trans("0 3")',
         );
         expect(findModules(chained, '$cycle').length).toBe(1);
     });
 
-    test('$cycle($arrange(...)) builds an arrangement end-to-end', () => {
+    test('$arrange(...) builds an arrangement end-to-end', () => {
         // Round-trips the ArrangePattern wire payload through the native
         // deserializer (via deriveLaneCount) — a clean build proves Rust
         // accepted it through from_arrange_payload.
         const patch = execPatch(
-            'out: $cycle($arrange([2, $("0 2 4").scale("C(major)")], [2, $("0 2 4").scale("A(min)")]))',
+            'out: $arrange([2, $("0 2 4").scale("C(major)")], [2, $("0 2 4").scale("A(min)")])',
         );
         const cycles = findModules(patch, '$cycle');
         expect(cycles.length).toBe(1);
@@ -174,7 +162,7 @@ describe('sequencing', () => {
 
     test('$arrange supports an Infinity tail and nesting', () => {
         const inf = execPatch(
-            'out: $cycle($arrange([2, $("c4")], [Infinity, $("0 2 4").scale("f(lydian)")]))',
+            'out: $arrange([2, $("c4")], [Infinity, $("0 2 4").scale("f(lydian)")])',
         );
         const infPattern = findModules(inf, '$cycle')[0].params.pattern as {
             sections: Array<{ cycles: number | string }>;
@@ -182,7 +170,7 @@ describe('sequencing', () => {
         expect(infPattern.sections[1].cycles).toBe('Infinity');
 
         const nested = execPatch(
-            'out: $cycle($arrange([2, $("c4")], [2, $arrange([1, $("e4")], [1, $("g4")])]))',
+            'out: $arrange([2, $("c4")], [2, $arrange([1, $("e4")], [1, $("g4")])])',
         );
         expect(findModules(nested, '$cycle').length).toBe(1);
     });
@@ -191,15 +179,15 @@ describe('sequencing', () => {
         // A non-integer scale degree inside a section is rejected by the
         // native deserializer (round-tripped via deriveLaneCount).
         expect(() =>
-            execPatch('out: $cycle($arrange([2, $("1.5").scale("C(major)")]))'),
+            execPatch('out: $arrange([2, $("1.5").scale("C(major)")])'),
         ).toThrow(/IntervalValue requires integer scale degrees/);
     });
 
-    test('$cycle($(...).fast(n)) builds end-to-end', () => {
+    test('$(...).fast(n) builds end-to-end', () => {
         // Round-trips the FastPattern wire payload through the native
         // deserializer — a clean build proves Rust accepted it through
         // from_fast_payload.
-        const patch = execPatch('out: $cycle($("c4 e4").fast(2))');
+        const patch = execPatch('out: $("c4 e4").fast(2)');
         const cycles = findModules(patch, '$cycle');
         expect(cycles.length).toBe(1);
         const pattern = cycles[0].params.pattern;
@@ -216,7 +204,7 @@ describe('sequencing', () => {
     test('.fast with a number factor adds no factor highlight span', () => {
         // A bare number is a constant, not a highlightable source: the factor is
         // carried as a raw number and only the wrapped pattern contributes a span.
-        const patch = execPatch('out: $cycle($("c4 e4").fast(2))');
+        const patch = execPatch('out: $("c4 e4").fast(2)');
         const pattern = findModules(patch, '$cycle')[0].params.pattern;
         expect(isKind(pattern, 'FastPattern')).toBe(true);
         if (!isKind(pattern, 'FastPattern')) return;
@@ -227,42 +215,37 @@ describe('sequencing', () => {
     test('.fast / .slow accept a patterned factor and compose', () => {
         // Patterned factor string.
         expect(
-            findModules(
-                execPatch('out: $cycle($("c4 e4").fast("2 4"))'),
-                '$cycle',
-            ).length,
+            findModules(execPatch('out: $("c4 e4").fast("2 4")'), '$cycle')
+                .length,
         ).toBe(1);
         // .slow on a scale-degree pattern.
         expect(
             findModules(
-                execPatch('out: $cycle($("0 2 4").scale("C(major)").slow(2))'),
+                execPatch('out: $("0 2 4").scale("C(major)").slow(2)'),
                 '$cycle',
             ).length,
         ).toBe(1);
         // A .fast wrapping an arrangement.
         expect(
             findModules(
-                execPatch(
-                    'out: $cycle($arrange([2, $("c4")], [2, $("e4")]).fast(2))',
-                ),
+                execPatch('out: $arrange([2, $("c4")], [2, $("e4")]).fast(2)'),
                 '$cycle',
             ).length,
         ).toBe(1);
     });
 
-    test('$cycle($(...).fast(0)) is accepted (lowers to silence)', () => {
+    test('$(...).fast(0) is accepted (lowers to silence)', () => {
         // Lenient edge behavior: factor 0 is not rejected at the wire layer.
         expect(
-            findModules(execPatch('out: $cycle($("c4 e4").fast(0))'), '$cycle')
-                .length,
+            findModules(execPatch('out: $("c4 e4").fast(0)'), '$cycle').length,
         ).toBe(1);
     });
 
-    test('$cycle($(...).struct(s)) builds end-to-end', () => {
+    test('$(...).struct(s) builds end-to-end', () => {
         // Round-trips the StructPattern wire payload through the native
         // deserializer — a clean build proves Rust accepted it through
         // from_struct_payload.
-        const patch = execPatch('out: $cycle($("c4 e4").struct("x ~ x x"))');
+        const patch = execPatch('out: $("c4 e4").struct("x ~ x x")');
         const cycles = findModules(patch, '$cycle');
         expect(cycles.length).toBe(1);
         const pattern = cycles[0].params.pattern;
@@ -272,8 +255,8 @@ describe('sequencing', () => {
         expect(pattern.bool_pattern.source).toBe('x ~ x x');
     });
 
-    test('$cycle($(...).beat(t, div)) builds end-to-end', () => {
-        const patch = execPatch('out: $cycle($("c2").beat("0,7,10", 16))');
+    test('$(...).beat(t, div) builds end-to-end', () => {
+        const patch = execPatch('out: $("c2").beat("0,7,10", 16)');
         const cycles = findModules(patch, '$cycle');
         expect(cycles.length).toBe(1);
         const pattern = cycles[0].params.pattern;
@@ -292,9 +275,7 @@ describe('sequencing', () => {
         // .struct on a scale-degree pattern.
         expect(
             findModules(
-                execPatch(
-                    'out: $cycle($("0 2 4").scale("C(major)").struct("x ~ x"))',
-                ),
+                execPatch('out: $("0 2 4").scale("C(major)").struct("x ~ x")'),
                 '$cycle',
             ).length,
         ).toBe(1);
@@ -302,7 +283,7 @@ describe('sequencing', () => {
         expect(
             findModules(
                 execPatch(
-                    'out: $cycle($arrange([2, $("c4")], [2, $("e4")]).beat(0, 4))',
+                    'out: $arrange([2, $("c4")], [2, $("e4")]).beat(0, 4)',
                 ),
                 '$cycle',
             ).length,
@@ -311,7 +292,7 @@ describe('sequencing', () => {
         expect(
             findModules(
                 execPatch(
-                    'out: $cycle($("c4 e4").fast(2).struct("x ~ x x").beat("0,2", 4))',
+                    'out: $("c4 e4").fast(2).struct("x ~ x x").beat("0,2", 4)',
                 ),
                 '$cycle',
             ).length,
@@ -319,11 +300,11 @@ describe('sequencing', () => {
     });
 
     test('x is a step that plays as 0', () => {
-        expect(() => execPatch('out: $cycle($("x ~ x"))')).not.toThrow();
+        expect(() => execPatch('out: $("x ~ x")')).not.toThrow();
     });
 
     test('$ rejects dropped atom kinds', () => {
-        expect(() => execPatch('out: $cycle($("m60"))')).toThrow(
+        expect(() => execPatch('out: $("m60")')).toThrow(
             /`m60` names a kit hit/,
         );
         expect(() => execPatch('$("module(osc1:out:0)")')).toThrow();
@@ -331,38 +312,32 @@ describe('sequencing', () => {
     });
 
     test('.scale rejects non-integer atoms at patch-graph validation', () => {
-        expect(() =>
-            execPatch('out: $cycle($("1.5").scale("C(major)"))'),
-        ).toThrow(/IntervalValue requires integer scale degrees, got 1\.5/);
-        expect(() =>
-            execPatch('out: $cycle($("c4").scale("C(major)"))'),
-        ).toThrow(
+        expect(() => execPatch('out: $("1.5").scale("C(major)")')).toThrow(
+            /IntervalValue requires integer scale degrees, got 1\.5/,
+        );
+        expect(() => execPatch('out: $("c4").scale("C(major)")')).toThrow(
             /note names, chords and scales are not allowed under \.scale/,
         );
-        expect(() =>
-            execPatch('out: $cycle($("440hz").scale("C(major)"))'),
-        ).toThrow(/Hz atoms are not allowed under \.scale/);
+        expect(() => execPatch('out: $("440hz").scale("C(major)")')).toThrow(
+            /Hz atoms are not allowed under \.scale/,
+        );
     });
 
     test('a chord or scale atom plays in a note pattern and is rejected under .scale', () => {
         expect(
-            findModules(execPatch('out: $cycle($("c3:M7 eb:m7^1%"))'), '$cycle')
-                .length,
+            findModules(execPatch('out: $("c3:M7 eb:m7^1%")'), '$cycle').length,
         ).toBe(1);
-        expect(() =>
-            execPatch('out: $cycle($("c:M").scale("C(major)"))'),
-        ).toThrow(/chords and scales are not allowed under \.scale/);
-        expect(
-            findModules(execPatch('out: $cycle($("d3(dorian) c:m"))'), '$cycle')
-                .length,
-        ).toBe(1);
-        expect(() =>
-            execPatch('out: $cycle($("d(dorian)").scale("C(major)"))'),
-        ).toThrow(/scales are not allowed under \.scale/);
-        expect(() => execPatch('out: $cycle($("c(nope)"))')).toThrow(
-            /unknown scale/,
+        expect(() => execPatch('out: $("c:M").scale("C(major)")')).toThrow(
+            /chords and scales are not allowed under \.scale/,
         );
-        expect(() => execPatch('out: $cycle($("c:maj7"))')).toThrow(
+        expect(
+            findModules(execPatch('out: $("d3(dorian) c:m")'), '$cycle').length,
+        ).toBe(1);
+        expect(() =>
+            execPatch('out: $("d(dorian)").scale("C(major)")'),
+        ).toThrow(/scales are not allowed under \.scale/);
+        expect(() => execPatch('out: $("c(nope)")')).toThrow(/unknown scale/);
+        expect(() => execPatch('out: $("c:maj7")')).toThrow(
             /write `M` for major and `m` for minor/,
         );
     });
@@ -394,8 +369,8 @@ describe('sequencing', () => {
         );
     });
 
-    test('$cycle accepts mixed numeric, note, and hz atoms', () => {
-        const patch = execPatch('out: $cycle($("0.5 c4 440hz -1"))');
+    test('pattern accepts mixed numeric, note, and hz atoms', () => {
+        const patch = execPatch('out: $("0.5 c4 440hz -1")');
         expect(findModules(patch, '$cycle').length).toBe(1);
     });
 });

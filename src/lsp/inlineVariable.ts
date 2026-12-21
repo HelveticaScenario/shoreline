@@ -153,7 +153,6 @@ export async function computeInlineVariableRefactor(
         inlined.text,
         inlined.spans,
         services.getSettings(),
-        parsed.dialect,
     );
     return {
         edit: versionedWorkspaceEdit(doc, minimalTextEdits(doc, formatted)),

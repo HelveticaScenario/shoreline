@@ -81,7 +81,7 @@ describe('error handling', () => {
             out: $signal(1);
         `);
         const signals = liftedSignals(patch);
-        expect(signals.map((m) => m.id)).toEqual(['$signal-1']);
+        expect(signals.map((m) => m.id)).toEqual(['out/$signal-1']);
         expect(signals[0].params.value).toBe(1);
     });
 

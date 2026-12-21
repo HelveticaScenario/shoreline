@@ -31,9 +31,7 @@ import {
     wraps,
 } from './keyframesModel';
 import {
-    clearLocalControlsDiverged,
     isInMultiplayerSession,
-    markLocalControlsDiverged,
     modelUriToSessionBufferPath,
     sendSessionLiveControl,
 } from '../session/sessionBridge';
@@ -52,8 +50,8 @@ import {
 } from './keyframesPen';
 
 function sourceEdit(op: KeyframesSourceOp, count: number): ComputeEdit {
-    return (source, anchor, layout, dialect) =>
-        computeKeyframesSourceEdit(source, anchor, count, op, layout, dialect);
+    return (source, anchor, layout) =>
+        computeKeyframesSourceEdit(source, anchor, count, op, layout);
 }
 
 function keyframeAt(panel: KeyframesPanel, index: number): RawKeyframe | null {
@@ -322,12 +320,8 @@ export function drawStroke(
                 panelKind: 'keyframes',
                 params,
             });
-            clearLocalControlsDiverged();
         }
     } else {
-        if (sessionBuf !== null) {
-            markLocalControlsDiverged();
-        }
         keyframesWriter.scheduleEngine(ctx, panel);
     }
     ctx.render(panel);

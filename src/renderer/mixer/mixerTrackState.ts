@@ -1,11 +1,6 @@
-import { setValue } from '../../shared/paramOps';
-import { trackGates } from '../../shared/dsl/trackGates';
 import { computeTrackStateEdit, type TrackState } from '@shoreline/lang';
 import type { VuMeterDef } from '../../shared/dsl/vuMeterTypes';
 import type { MixerParts } from './mixerParts';
-
-const gatesOf = (outputs: VuMeterDef[]) =>
-    trackGates(outputs.filter((o) => o.muteModuleId != null));
 
 /** The mute and solo buttons of the mixer's tracks. */
 export class MixerTrackState {
@@ -13,16 +8,15 @@ export class MixerTrackState {
 
     /**
      * A click on a track's mute or solo. The two toggle on their own, and a
-     * soloed track plays whether or not it is muted. A plain click
-     * live-updates every mute gate whose effective value changes (solo
-     * reaches across tracks and groups) and rewrites the track's label
-     * prefix, with no patch re-eval. A code-only click edits the source
-     * alone: the audio keeps running and the button's outer (code) section
-     * ghosts until a patch update applies it.
+     * soloed track plays whether or not it is muted. A plain click sets the
+     * track's flags in the engine, which reopens or shuts every gate the
+     * change reaches (solo reaches across tracks and groups), and rewrites
+     * the track's label prefix, with no patch re-eval. A code-only click
+     * edits the source alone: the audio keeps running and the button's outer
+     * (code) section ghosts until a patch update applies it.
      */
     toggle(key: string, prop: 'mute' | 'solo', codeOnly: boolean): void {
-        const { store, edits, engine } = this.parts;
-        const outputs = store.outputs;
+        const { store, edits } = this.parts;
         const audio = store.output(key);
         // A bus has no solo.
         if (!audio || (prop === 'solo' && audio.isBus)) {
@@ -42,8 +36,8 @@ export class MixerTrackState {
         ) =>
             edits.apply(
                 key,
-                (source, anchor, name, _style, dialect) =>
-                    computeTrackStateEdit(source, anchor, name, state, dialect),
+                (source, anchor, name, _style) =>
+                    computeTrackStateEdit(source, anchor, name, state),
                 { prop, type: 'state', value: nextPropValue },
                 liveAudioChanged,
             );
@@ -62,25 +56,7 @@ export class MixerTrackState {
         }
 
         store.markTrackClick(key, prop);
-        const next = outputs.map((o) =>
-            o.key === key ? { ...o, [prop]: !audio[prop] } : o,
-        );
-        const before = gatesOf(outputs);
-        const after = gatesOf(next);
-        for (const output of next) {
-            // The main meter has no gate.
-            const { muteModuleId } = output;
-            if (
-                muteModuleId != null &&
-                before.get(output.key) !== after.get(output.key)
-            ) {
-                void engine.setModuleParam(
-                    muteModuleId,
-                    '$signal',
-                    setValue(after.get(output.key) ? 5 : 0),
-                );
-            }
-        }
+        this.setLive(audio, { [prop]: !audio[prop] });
 
         // The other control keeps what the code says.
         writeState({ ...code, [prop]: !audio[prop] }, !audio[prop], true);
@@ -91,25 +67,40 @@ export class MixerTrackState {
     }
 
     /**
-     * Bring the engine's mute gates into line with `committed` wherever they
-     * differ from `incoming` (the patch that just applied). Needed when a
-     * compile-window click kept a mute or solo whose effective gate depends on
+     * Set `output`'s mute and solo in the engine to `state`, and show the
+     * gates it reports. The main meter has no gate.
+     */
+    setLive(output: VuMeterDef, state: Partial<TrackState>): void {
+        if (output.main || output.muteModuleId == null) {
+            return;
+        }
+        const { engine, store } = this.parts;
+        const commitCount = store.commitCount;
+        engine
+            .setMixerMuteSolo(output.key, state.mute, state.solo)
+            .then((gates) => store.setGates(gates, commitCount))
+            .catch(() => {});
+    }
+
+    /**
+     * Set in the engine the mute and solo of each track in `committed` whose
+     * kept click differs from `incoming` (the patch that just applied). The
+     * engine already applies a click made while a patch compiled or waited,
+     * so this only refreshes the gates the mixer shows, which can depend on
      * another track's mute, solo or presence in the incoming patch.
      */
     reconcileGates(incoming: VuMeterDef[], committed: VuMeterDef[]): void {
-        const from = gatesOf(incoming);
-        const to = gatesOf(committed);
+        const before = new Map(incoming.map((o) => [o.key, o]));
         for (const output of committed) {
-            const { muteModuleId } = output;
+            const from = before.get(output.key);
             if (
-                muteModuleId != null &&
-                from.get(output.key) !== to.get(output.key)
+                from &&
+                (from.mute !== output.mute || from.solo !== output.solo)
             ) {
-                void this.parts.engine.setModuleParam(
-                    muteModuleId,
-                    '$signal',
-                    setValue(to.get(output.key) ? 5 : 0),
-                );
+                this.setLive(output, {
+                    mute: output.mute,
+                    solo: output.isBus ? undefined : output.solo,
+                });
             }
         }
     }

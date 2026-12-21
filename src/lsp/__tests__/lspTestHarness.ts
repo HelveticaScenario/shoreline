@@ -6,11 +6,12 @@ import type {
     Range,
     TextEdit,
 } from 'vscode-languageserver-protocol';
-import { LineIndex, type CompileResult } from '@shoreline/lang';
+import { compiledPatch, LineIndex, type CompileResult } from '@shoreline/lang';
 import schemasJson from '../../../crates/modular/schemas.json';
 import { buildDeclarations } from '../../main/dsl/typescriptLibGen';
 import type { JsonRpcMessage } from '../framedJsonRpc';
 import { ShorelineLspServer, type ShorelineLspServerOptions } from '../server';
+import { lowerForRun } from './tscCompiler';
 
 const schemas = schemasJson as unknown as ModuleSchema[];
 let declarations: ReturnType<typeof buildDeclarations> | null = null;
@@ -206,7 +207,7 @@ export async function initialize(client: RpcTestClient): Promise<void> {
 
 export interface LspTestClient extends RpcTestClient {
     server: ShorelineLspServer;
-    /** Compiles `source` as Main asks for it. */
+    /** Lowers `source` as the app does, and compiles it in this server. */
     compile(source: string, uri?: string): Promise<CompileResult>;
     dispose(): Promise<void>;
 }
@@ -221,17 +222,25 @@ export async function createLspTestClient(
     const server = new ShorelineLspServer(options);
     const client = connectTestClient(server);
     await initialize(client);
-    const { libSource, libSourceV2, docsIndex } = getRealDeclarations();
-    server.updateDeclarations(libSource, docsIndex, schemas, libSourceV2);
+    const { libSource, docsIndex } = getRealDeclarations();
+    server.updateDeclarations(libSource, docsIndex, schemas);
     return {
         ...client,
-        compile: (source, uri) =>
-            server.compileForRuntime({
-                requestId: 'test',
-                source,
-                type: 'compileForRuntime',
-                uri,
-            }),
+        compile: async (source, uri) => {
+            const run = lowerForRun(source);
+            return 'status' in run
+                ? run
+                : compiledPatch(
+                      run.lowered,
+                      run.runTable,
+                      await server.compileForRuntime({
+                          requestId: 'test',
+                          source: run.lowered.code,
+                          type: 'compileForRuntime',
+                          uri,
+                      }),
+                  );
+        },
         dispose: () => server.dispose(),
         server,
     };

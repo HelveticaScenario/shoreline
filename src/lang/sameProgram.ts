@@ -9,7 +9,6 @@ import { walkAst } from './walk';
 /** Where text is, how it is spelled, and what a reader of the tree derives. */
 const IGNORED_KEYS = new Set([
     'comments',
-    'dialect',
     'end',
     'extra',
     'loc',
@@ -88,15 +87,8 @@ function fields(node: OpenNode): Record<string, unknown> {
             continue;
         }
         if (Array.isArray(value)) {
-            const isBlockExprBody =
-                node.type === 'BlockExpression' && key === 'body';
-            const lastIndex = value.length - 1;
             out[key] = value
-                .filter(
-                    (item, i) =>
-                        item?.type !== 'EmptyStatement' ||
-                        (isBlockExprBody && i === lastIndex),
-                )
+                .filter((item) => item?.type !== 'EmptyStatement')
                 .map((item) => (isOpenNode(item) ? canonical(item) : item));
         } else if (isOpenNode(value)) {
             out[key] = isPlainName(node, key)
@@ -110,7 +102,7 @@ function fields(node: OpenNode): Record<string, unknown> {
 }
 
 /** `node` as plain data, alike for every way Prettier may lay it out. */
-function canonical(node: OpenNode): unknown {
+export function canonical(node: OpenNode): unknown {
     if (isTrackStatement(node)) {
         return {
             body: canonical(openNode(node.body)),

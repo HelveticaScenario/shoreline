@@ -1,8 +1,7 @@
 import type { SourceSpan } from './ast';
 import { textEnd } from './brokenLines';
 import { NAME_PART } from './nodeQueries';
-import type { ScopeIndex } from './scope';
-import { LET_DECL_FEATURES, type SpanEmitter } from './spanEmitter';
+import type { SpanEmitter } from './spanEmitter';
 
 /** A `name := value` in text that does not parse. */
 interface WrittenBinding extends SourceSpan {
@@ -51,7 +50,7 @@ function writtenBinding(
 }
 
 /** Reads the text of `source` in `span`, which does not parse. */
-function readBrokenText(
+export function readBrokenText(
     source: string,
     { end, start }: SourceSpan,
 ): BrokenText {
@@ -98,49 +97,6 @@ function readBrokenText(
         i++;
     }
     return { bindings, closers: open.reverse().join(''), end, start };
-}
-
-/** Declares the `:=` names in text that does not parse, each name once. */
-export class BrokenNames {
-    private readonly declared = new Set<string>();
-
-    constructor(
-        private readonly emitter: SpanEmitter,
-        private readonly scopes: ScopeIndex,
-        private readonly sl2 = false,
-    ) {}
-
-    /** Declares the names in `start` to `end` of `broken`, and returns the text. */
-    declare(broken: SourceSpan, start: number, end: number): BrokenText {
-        const text = readBrokenText(this.emitter.source, { end, start });
-        if (this.sl2) {
-            return text;
-        }
-        for (const binding of text.bindings) {
-            if (!this.isDeclared(binding.name, broken)) {
-                this.declared.add(binding.name);
-                this.emitter.writeSynthetic('let ');
-                this.emitter.writeVerbatim(
-                    binding.start,
-                    binding.end,
-                    LET_DECL_FEATURES,
-                );
-                this.emitter.writeSynthetic('; ');
-            }
-        }
-        return text;
-    }
-
-    private isDeclared(name: string, { end, start }: SourceSpan): boolean {
-        const binding = this.scopes.root.bindings.get(name);
-        const isOfThisText =
-            binding?.kind === 'inline' &&
-            start <= binding.node.start &&
-            binding.node.start < end;
-        return (
-            this.declared.has(name) || (binding !== undefined && !isOfThisText)
-        );
-    }
 }
 
 /**

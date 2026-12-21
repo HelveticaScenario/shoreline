@@ -62,24 +62,12 @@ export function givenName(
     node: ShorelineNode,
     scopes: ScopeIndex,
 ): string | null {
-    let current: ShorelineNode = node;
-    let parent = scopes.parentOf(current);
-    while (
-        parent?.type === 'ExpressionStatement' &&
-        parent.expression === current
-    ) {
-        const block = scopes.parentOf(parent);
-        if (block?.type !== 'BlockExpression' || block.body.at(-1) !== parent) {
-            break;
-        }
-        current = block;
-        parent = scopes.parentOf(current);
-    }
+    const parent = scopes.parentOf(node);
     if (!parent) {
         return null;
     }
     if (parent.type === 'TrackStatement') {
-        return parent.body === current ? parent.name.value : null;
+        return parent.body === node ? parent.name.value : null;
     }
     if (
         parent.type === 'VariableDeclarator' ||
@@ -87,7 +75,7 @@ export function givenName(
     ) {
         return isIdentifier(parent.id) ? parent.id.name : null;
     }
-    if (parent.type === 'AssignmentExpression' && parent.right === current) {
+    if (parent.type === 'AssignmentExpression' && parent.right === node) {
         return isIdentifier(parent.left) ? parent.left.name : null;
     }
     return propertyName(parent);

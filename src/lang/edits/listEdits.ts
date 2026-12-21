@@ -266,7 +266,7 @@ function appendTo(
     }
     const strictAt = (text: string, end: number) => {
         const span = { end, start: node.start };
-        const strict = strictNodeAt(text, span, node.type, parsed.dialect);
+        const strict = strictNodeAt(text, span, node.type);
         const found = strict && listOf(strict.node, text);
         return found && { list: found, node: strict.node };
     };

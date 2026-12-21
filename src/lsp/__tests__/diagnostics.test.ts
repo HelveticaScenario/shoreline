@@ -9,8 +9,9 @@ const workedPatch = [
     'const KEY = (octave?: number) => `a${octave}(dorian)`',
     '$setTempo(130)',
     '',
+    'const seq = $`<0 4 9 2>`.scale(KEY(1))',
     'kick: $tr909.kick($`0 0 0 <0!3 [0 0]>`)',
-    'bass$sc: $saw(seq := $`<0 4 9 2>`.scale(KEY(1))).amp($perc(seq))',
+    'bass$sc: $saw(seq).amp($perc(seq))',
     'sc: $group((mix) => mix.comp({ sidechain: kick })).track({ gain: 4.7 })',
     'verb: $bus((mix) => mix.plate())',
     'lead: $sine(seq).track({ sends: [verb, 2] })',
@@ -67,7 +68,7 @@ describe('Shoreline errors', () => {
         ],
         [
             'a label before a declaration',
-            'kick: class Kick {}\nlead: $saw(kick)\nnew Kick()',
+            'kick: class Kick {}\nlead: $saw(kick)\nout: new Kick()',
             [['SL1002', 'kick', `\`kick\`: ${LABEL}`]],
         ],
         [
@@ -114,17 +115,6 @@ describe('Shoreline errors', () => {
             ],
         ],
         [
-            'a track named as an inline binding is',
-            'lead: $saw(kick := 1).amp(kick)\nkick: $saw(2)',
-            [
-                [
-                    'SL1002',
-                    'kick',
-                    '`kick`: kick is already declared, and a track label declares its name too',
-                ],
-            ],
-        ],
-        [
             'a group that no track is',
             'kick$drums: $saw(1)',
             [
@@ -159,7 +149,7 @@ describe('Shoreline errors', () => {
         ],
         [
             'an inline binding of something other than a name',
-            '$saw(3 := 4)',
+            'lead: $saw(3 := 4)',
             [['SL1003', ':=', '`:=` binds a name: write `name := value`.']],
         ],
         [
@@ -186,7 +176,7 @@ describe('Shoreline errors', () => {
         ],
         [
             'a := as a whole track',
-            'lead: n := $saw(1)\nbass: $saw(n)',
+            'lead: n := $saw(1)',
             [
                 [
                     'SL1007',
@@ -197,7 +187,7 @@ describe('Shoreline errors', () => {
         ],
         [
             'a := as a whole statement',
-            'x := 1\nlead: $saw(x)',
+            '{\n  x := 1\n  $saw(x)\n}',
             [
                 [
                     'SL1007',
@@ -208,7 +198,7 @@ describe('Shoreline errors', () => {
         ],
         [
             'a typed := as a whole statement in a function',
-            'function f() {\n  x: number := 1\n  return $saw(x)\n}\nlead: f()',
+            'const f = () => {\n  x: number := 1\n  return $saw(x)\n}\nlead: f()',
             [
                 [
                     'SL1007',
@@ -332,7 +322,7 @@ describe('Shoreline errors', () => {
 
     test.each([
         ['const __sl_t0 = 1\na: $saw(1)', '__sl_t0'],
-        ['function __sl_bind() {}\na: $saw(b := 1).amp(b)', '__sl_bind'],
+        ['const __sl_bind = () => 1\na: $saw(b := 1).amp(b)', '__sl_bind'],
         ['const f = (__sl_x) => __sl_x', '__sl_x'],
         ['a: $saw(__sl_b := 1).amp(__sl_b)', '__sl_b'],
     ])('%j declares a name Shoreline keeps', async (patch, name) => {
@@ -377,11 +367,13 @@ describe('Shoreline errors', () => {
     test('a name that an inline binding clashes with is one error each', async () => {
         const taken =
             '`x` is already a name here: `:=` sets a name once, like `const`.';
-        expect(await errorsIn('const x = 1\nlead: $saw(x := 2)')).toEqual([
+        expect(await errorsIn('{\n  const x = 1\n  $saw(x := 2)\n}')).toEqual([
             ['SL1003', 'x', taken],
             [2451, 'x', "Cannot redeclare block-scoped variable 'x'."],
         ]);
-        expect(await errorsIn('function x() {}\nlead: $saw(x := 2)')).toEqual([
+        expect(
+            await errorsIn('{\n  function x() {}\n  $saw(x := 2)\n}'),
+        ).toEqual([
             ['SL1003', 'x', taken],
             [2300, 'x', "Duplicate identifier 'x'."],
         ]);
@@ -424,7 +416,7 @@ describe('a := value in a place that expects a type', () => {
     test('can expect a type declared where it is', async () => {
         expect(
             await errorsIn(
-                'function f() {\n  type K = { a: number }\n  const g = (k: K) => k\n  return g(x := { a: 1 })\n}\nlead: $saw(f().a)',
+                'const f = () => {\n  type K = { a: number }\n  const g = (k: K) => k\n  return g(x := { a: 1 })\n}\nlead: $saw(f().a)',
             ),
         ).toEqual([]);
     });
@@ -450,7 +442,7 @@ describe('a := value in a place that expects a type', () => {
         ],
         [
             'a type of the same name where it is',
-            'type K = { a: number }\nconst g = (k: K) => 1\nfunction h() {\n  type K = { b: string }\n  return g(x := { a: 1 })\n}\nlead: $saw(h())',
+            'type K = { a: number }\nconst g = (k: K) => 1\nconst h = () => {\n  type K = { b: string }\n  return g(x := { a: 1 })\n}\nlead: $saw(h())',
         ],
     ])('is not checked against %s', async (_, patch) => {
         expect(await errorsIn(patch)).toEqual([]);
@@ -459,7 +451,7 @@ describe('a := value in a place that expects a type', () => {
     test('is checked as before where its type cannot be written', async () => {
         expect(
             await errorsIn(
-                'function mk() {\n  type K = { a?: number }\n  return (k: K) => k\n}\nconst g = mk()\nlead: $saw(g(x := { a: "s" }).a ?? 1)',
+                'const mk = () => {\n  type K = { a?: number }\n  return (k: K) => k\n}\nconst g = mk()\nlead: $saw(g(x := { a: "s" }).a ?? 1)',
             ),
         ).toEqual([
             [expect.any(Number), expect.any(String), expect.any(String)],
@@ -477,7 +469,7 @@ describe('a := value in a place that expects a type', () => {
     test('leaves its name its own type', async () => {
         expect(
             await errorsIn(
-                'a: $saw(seq := $`c e`).amp($perc(seq.fast(2)))\nconst v = $hzToV(f := 220)\nconst n: 220 = f',
+                'a: $saw(seq := $`c e`).amp($perc(seq.fast(2)))\n{\n  const x = $hzToV(f := 220)\n  const n: 220 = f\n  x + n\n}',
             ),
         ).toEqual([]);
     });

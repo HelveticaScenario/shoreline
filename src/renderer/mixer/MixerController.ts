@@ -1,8 +1,11 @@
 import { UNITY_OUT_GAIN, type VuMeterDef } from '../../shared/dsl/vuMeterTypes';
-import { trackGates } from '../../shared/dsl/trackGates';
-import { setValue } from '../../shared/paramOps';
+import { setSmoothValue } from '../../shared/paramOps';
 import type { MixerControlAction } from '../../shared/sessionTypes';
 import type { ModelAnchors } from '../app/modelAnchors';
+import {
+    REMOTE_LIVE_RAMP_S,
+    REMOTE_SETTLE_RAMP_S,
+} from '../app/remoteControlPreview';
 import { MixerGain } from './mixerGain';
 import { MixerKnobs } from './mixerKnobs';
 import { MixerMeters } from './mixerMeters';
@@ -43,33 +46,36 @@ export class MixerController {
     }
 
     /** Show an applied patch's tracks, built from buffer `sourceId` with
-     *  `anchors` on their labels. The anchors are index-aligned with
-     *  `outputs`, so the two always change together, here. Within the same
-     *  buffer, each track's mute or solo clicked after `clickMark` keeps the
-     *  value it shows and reconciles the engine's gates to match. */
+     *  `anchors` on their labels, and `gates`, the engine's for that patch.
+     *  The anchors are index-aligned with `outputs`, so the two always
+     *  change together, here. Within the same buffer, each track's mute or
+     *  solo clicked after `clickMark` keeps the value it shows and refreshes
+     *  the gates from the engine. */
     commit(
         outputs: VuMeterDef[],
         anchors: ModelAnchors | null,
         sourceId: string | null,
         clickMark: number | null = null,
         bufferPath?: string | null,
+        gates: Readonly<Record<string, boolean>> = {},
     ): void {
         const sameSource =
             sourceId === null ||
             this.edits.sourceId === null ||
             sourceId === this.edits.sourceId;
         this.edits.setSource(anchors, sourceId, bufferPath);
-        if (this.store.commit(outputs, sameSource ? clickMark : null)) {
+        if (this.store.commit(outputs, sameSource ? clickMark : null, gates)) {
             this.tracks.reconcileGates(outputs, this.store.outputs);
         }
     }
 
     /** Apply a live mixer change received from a remote multiplayer peer. */
-    applyRemote(key: string, action: MixerControlAction): void {
+    applyRemote(key: string, action: MixerControlAction, live = false): void {
         const output = this.store.output(key);
         if (!output) {
             return;
         }
+        const rampSeconds = live ? REMOTE_LIVE_RAMP_S : REMOTE_SETTLE_RAMP_S;
         if (action.type === 'gain') {
             if (!output.gain.moduleId) {
                 return;
@@ -79,7 +85,7 @@ export class MixerController {
             void this.engine.setModuleParam(
                 output.gain.moduleId,
                 '_smoothControl',
-                setValue(gain),
+                setSmoothValue(gain, rampSeconds),
             );
             this.store.updateOutput(key, (o) => ({
                 ...o,
@@ -97,7 +103,7 @@ export class MixerController {
             void this.engine.setModuleParam(
                 output.pan.moduleId,
                 '_smoothControl',
-                setValue(pan),
+                setSmoothValue(pan, rampSeconds),
             );
             this.store.updateOutput(key, (o) => ({
                 ...o,
@@ -118,7 +124,7 @@ export class MixerController {
             void this.engine.setModuleParam(
                 send.moduleId,
                 '_smoothControl',
-                setValue(value),
+                setSmoothValue(value, rampSeconds),
             );
             this.store.updateOutput(key, (o) => ({
                 ...o,
@@ -138,29 +144,7 @@ export class MixerController {
                 return;
             }
             this.store.markTrackClick(key, action.prop);
-            const prevOutputs = this.store.outputs;
-            const nextOutputs = prevOutputs.map((o) =>
-                o.key === key ? { ...o, [action.prop]: action.value } : o,
-            );
-            const before = trackGates(
-                prevOutputs.filter((o) => o.muteModuleId != null),
-            );
-            const after = trackGates(
-                nextOutputs.filter((o) => o.muteModuleId != null),
-            );
-            for (const o of nextOutputs) {
-                const { muteModuleId } = o;
-                if (
-                    muteModuleId != null &&
-                    before.get(o.key) !== after.get(o.key)
-                ) {
-                    void this.engine.setModuleParam(
-                        muteModuleId,
-                        '$signal',
-                        setValue(after.get(o.key) ? 5 : 0),
-                    );
-                }
-            }
+            this.tracks.setLive(output, { [action.prop]: action.value });
             this.store.setGhostProp(key, action.prop, undefined);
             this.store.updateOutput(key, (o) => ({
                 ...o,

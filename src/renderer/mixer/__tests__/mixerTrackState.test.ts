@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 
 import { mixerOn, track } from './mixerHarness';
 
@@ -6,62 +6,67 @@ const SOURCE = "lead: $sine('c4')\nbass: $saw('c2')\n";
 const tracks = () => [track('lead'), track('bass')];
 
 describe('a plain click', () => {
-    test('mute closes the gate, prefixes the label and shows muted', () => {
-        const { mixer, calls, text } = mixerOn(SOURCE, tracks());
+    test('mute sets the engine, prefixes the label and shows muted', () => {
+        const { mixer, calls, muteSoloCalls, text } = mixerOn(SOURCE, tracks());
         mixer.tracks.toggle('lead', 'mute', false);
-        expect(calls).toEqual([
-            [
-                'mute-lead',
-                '$signal',
-                [{ op: 'set', path: ['value'], value: 0 }],
-            ],
-        ]);
+        expect(muteSoloCalls).toEqual([['lead', true, undefined]]);
+        expect(calls).toEqual([]);
         expect(text()).toBe("_lead: $sine('c4')\nbass: $saw('c2')\n");
         expect(mixer.store.output('lead')?.mute).toBe(true);
         expect(mixer.store.ghost('lead')).toBeUndefined();
     });
 
-    test('unmute opens the gate again', () => {
-        const { mixer, calls, text } = mixerOn(SOURCE, tracks());
+    test('shows the gates the engine reports', async () => {
+        const { engine, mixer } = mixerOn(SOURCE, tracks());
+        engine.gates = { bass: true, lead: false };
+        mixer.tracks.toggle('lead', 'mute', false);
+        await vi.waitFor(() =>
+            expect(mixer.store.getSnapshot().gates.get('lead')).toBe(false),
+        );
+        expect(mixer.store.getSnapshot().gates.get('bass')).toBe(true);
+    });
+
+    test("drops the engine's gates once another patch is shown", async () => {
+        const { engine, mixer } = mixerOn(SOURCE, tracks());
+        engine.gates = { lead: false };
+        mixer.tracks.toggle('lead', 'mute', false);
+        mixer.commit(tracks(), null, null, null, null, { lead: true });
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(mixer.store.getSnapshot().gates.get('lead')).toBe(true);
+    });
+
+    test('unmute sets the engine again', () => {
+        const { mixer, muteSoloCalls, text } = mixerOn(SOURCE, tracks());
         mixer.tracks.toggle('lead', 'mute', false);
         mixer.tracks.toggle('lead', 'mute', false);
-        expect(calls.at(-1)).toEqual([
-            'mute-lead',
-            '$signal',
-            [{ op: 'set', path: ['value'], value: 5 }],
-        ]);
+        expect(muteSoloCalls.at(-1)).toEqual(['lead', false, undefined]);
         expect(text()).toBe(SOURCE);
     });
 
-    test('solo closes only the gates of the other tracks', () => {
-        const { mixer, calls, text } = mixerOn(SOURCE, tracks());
+    test('solo sets only the solo in the engine', () => {
+        const { mixer, muteSoloCalls, text } = mixerOn(SOURCE, tracks());
         mixer.tracks.toggle('bass', 'solo', false);
-        expect(calls).toEqual([
-            [
-                'mute-lead',
-                '$signal',
-                [{ op: 'set', path: ['value'], value: 0 }],
-            ],
-        ]);
+        expect(muteSoloCalls).toEqual([['bass', undefined, true]]);
         expect(text()).toBe("lead: $sine('c4')\nS_bass: $saw('c2')\n");
         expect(mixer.store.output('bass')?.solo).toBe(true);
     });
 
     test('a bus has no solo', () => {
-        const { mixer, calls, text } = mixerOn(SOURCE, [
+        const { mixer, muteSoloCalls, text } = mixerOn(SOURCE, [
             track('lead'),
             track('bass', { isBus: true }),
         ]);
         mixer.tracks.toggle('bass', 'solo', false);
-        expect(calls).toEqual([]);
+        expect(muteSoloCalls).toEqual([]);
         expect(text()).toBe(SOURCE);
     });
 
     test('reaches the audio alone while the editor shows another buffer', () => {
-        const { mixer, calls, text } = mixerOn(SOURCE, tracks());
+        const { mixer, muteSoloCalls, text } = mixerOn(SOURCE, tracks());
         mixer.edits.setVisibleBuffer('another-buffer');
         mixer.tracks.toggle('lead', 'mute', false);
-        expect(calls).toHaveLength(1);
+        expect(muteSoloCalls).toHaveLength(1);
         expect(text()).toBe(SOURCE);
         expect(mixer.store.output('lead')?.mute).toBe(true);
     });
@@ -69,9 +74,10 @@ describe('a plain click', () => {
 
 describe('a code-only click', () => {
     test('edits the source and ghosts, leaving the audio', () => {
-        const { mixer, calls, text } = mixerOn(SOURCE, tracks());
+        const { mixer, calls, muteSoloCalls, text } = mixerOn(SOURCE, tracks());
         mixer.tracks.toggle('lead', 'mute', true);
         expect(calls).toEqual([]);
+        expect(muteSoloCalls).toEqual([]);
         expect(text()).toBe("_lead: $sine('c4')\nbass: $saw('c2')\n");
         expect(mixer.store.output('lead')?.mute).toBe(false);
         expect(mixer.store.ghost('lead')).toEqual({ mute: true });
@@ -127,11 +133,11 @@ describe('a patch run that applies', () => {
         expect(mixer.store.output('lead')?.mute).toBe(false);
     });
 
-    test('keeps only the control clicked while compiling and reconciles gates', () => {
-        const { mixer, calls } = mixerOn(SOURCE, tracks());
+    test('keeps only the control clicked while compiling and refreshes gates', () => {
+        const { mixer, muteSoloCalls } = mixerOn(SOURCE, tracks());
         const clickMark = mixer.store.trackClickMark;
         mixer.tracks.toggle('bass', 'solo', false);
-        calls.length = 0;
+        muteSoloCalls.length = 0;
         // The compiling patch hand-muted bass and added a new track `pad`.
         const incoming = [
             track('lead'),
@@ -143,20 +149,8 @@ describe('a patch run that applies', () => {
             mute: true,
             solo: true,
         });
-        // Solo overrides bass's mute (opening its gate) and silences lead & pad.
-        expect(calls).toEqual([
-            [
-                'mute-lead',
-                '$signal',
-                [{ op: 'set', path: ['value'], value: 0 }],
-            ],
-            [
-                'mute-bass',
-                '$signal',
-                [{ op: 'set', path: ['value'], value: 5 }],
-            ],
-            ['mute-pad', '$signal', [{ op: 'set', path: ['value'], value: 0 }]],
-        ]);
+        // The engine reads back bass's kept solo with the patch's own mute.
+        expect(muteSoloCalls).toEqual([['bass', true, true]]);
     });
 
     test('drops compile-window clicks when switching to another buffer', () => {
@@ -168,5 +162,31 @@ describe('a patch run that applies', () => {
             mute: false,
             solo: false,
         });
+    });
+});
+
+describe("a peer's click", () => {
+    test('sets the engine as a local click does, without editing the source', async () => {
+        const { engine, mixer, muteSoloCalls, text } = mixerOn(
+            SOURCE,
+            tracks(),
+        );
+        engine.gates = { bass: true, lead: false };
+        mixer.applyRemote('bass', { prop: 'solo', type: 'state', value: true });
+        expect(muteSoloCalls).toEqual([['bass', undefined, true]]);
+        expect(text()).toBe(SOURCE);
+        expect(mixer.store.output('bass')?.solo).toBe(true);
+        await vi.waitFor(() =>
+            expect(mixer.store.getSnapshot().gates.get('lead')).toBe(false),
+        );
+    });
+
+    test('never solos a bus', () => {
+        const { mixer, muteSoloCalls } = mixerOn(SOURCE, [
+            track('lead'),
+            track('bass', { isBus: true }),
+        ]);
+        mixer.applyRemote('bass', { prop: 'solo', type: 'state', value: true });
+        expect(muteSoloCalls).toEqual([]);
     });
 });

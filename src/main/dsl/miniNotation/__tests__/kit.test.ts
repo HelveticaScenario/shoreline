@@ -156,38 +156,41 @@ describe('.kit', () => {
     });
 });
 
-describe('a kit in $cycle', () => {
+describe('a kit in a pattern', () => {
     test('reads each symbol’s lane by name through .k', () => {
         execPatch(`
             const d = $("bd sd ch").kit(['bd', 'sd', 'ch'])
-            if (d.k.sd !== d[1]) throw new Error('k.sd is lane 1')
-            if (Object.keys(d.k).join() !== 'bd,sd,ch') throw new Error('order')
-            const c = $cycle(d)
-            if (c.k.ch !== c.k.ch || c.k.ch !== c[2]) throw new Error('one lane each')
-            if (d.fast(2).k.bd === undefined) throw new Error('kept')
-            if ($("c4").k !== undefined) throw new Error('plain')
-            if (d[0].k !== undefined) throw new Error('a lane')
-            if ('k' in $("c4")) throw new Error('has')
-            out: $perc(d.k.sd)
+            out: (() => {
+                if (d.k.sd !== d[1]) throw new Error('k.sd is lane 1')
+                if (Object.keys(d.k).join() !== 'bd,sd,ch') throw new Error('order')
+                if (d.k.ch !== d.k.ch || d.k.ch !== d[2]) throw new Error('one lane each')
+                if (d.fast(2).k.bd === undefined) throw new Error('kept')
+                if ($("c4").k !== undefined) throw new Error('plain')
+                if (d[0].k !== undefined) throw new Error('a lane')
+                if ('k' in $("c4")) throw new Error('has')
+                return $perc(d.k.sd)
+            })()
         `);
     });
 
     test('plays one lane per symbol', () => {
         execPatch(`
             const drums = $("bd").kit(['bd', 'sd', 'ch'])
-            if (drums.length !== 3) throw new Error(String(drums.length))
-            if ($("bd").kit().length !== 8) throw new Error('default kit')
-            out: drums
+            out: (() => {
+                if (drums.length !== 3) throw new Error(String(drums.length))
+                if ($("bd").kit().length !== 8) throw new Error('default kit')
+                return drums
+            })()
         `);
     });
 
-    test('refuses a lanes setting the kit disagrees with', () => {
+    test('refuses .lanes() on a kit', () => {
         expect(() =>
-            execPatch(
-                `out: $cycle($("bd sd").kit(['bd', 'sd']), { lanes: 3 })`,
-            ),
-        ).toThrow(/a kit of 2 symbols plays 2 lanes/);
-        execPatch(`out: $cycle($("bd sd").kit(['bd', 'sd']), { lanes: 2 })`);
+            execPatch(`out: $("bd sd").kit(['bd', 'sd']).lanes(3)`),
+        ).toThrow(/a kit's lane count is fixed by its symbols/);
+        expect(() =>
+            execPatch(`out: $("bd sd").kit(['bd', 'sd']).lanes(2)`),
+        ).toThrow(/a kit's lane count is fixed by its symbols/);
     });
 
     test('a kit hit may not start twice at once', () => {
@@ -196,19 +199,17 @@ describe('a kit in $cycle', () => {
             ['[bd sd], [bd ch]', '[»bd« sd], [»bd« ch]'],
             ['<bd sd>, bd', '<»bd« sd>, »bd«'],
         ]) {
-            expect(() => execPatch(`out: $cycle($("${src}").kit())`)).toThrow(
+            expect(() => execPatch(`out: $("${src}").kit()`)).toThrow(
                 `\`bd\` starts twice at the same moment in \`${marked}\`; keep only one`,
             );
         }
-        expect(() => execPatch('out: $cycle($("[bd,[bd,bd]]").kit())')).toThrow(
+        expect(() => execPatch('out: $("[bd,[bd,bd]]").kit()')).toThrow(
             '`bd` starts 3 times at the same moment in `[»bd«,[»bd«,»bd«]]`; keep only one',
         );
-        expect(() =>
-            execPatch('out: $cycle($("bd").kit().struct("x, x"))'),
-        ).toThrow(
+        expect(() => execPatch('out: $("bd").kit().struct("x, x")')).toThrow(
             '`bd` starts twice at the same moment in `»bd«` and `»x«, »x«`; keep only one',
         );
-        execPatch('out: $cycle($("bd, [~ bd], ch*4, oh*3").kit())');
+        execPatch('out: $("bd, [~ bd], ch*4, oh*3").kit()');
     });
 
     test('default hits outside a kit point at .kit()', () => {
@@ -225,15 +226,15 @@ describe('a kit in $cycle', () => {
 
     test('the kit a word outside one needs covers every section', () => {
         expect(() =>
-            execPatch('out: $cycle($arrange([1, $("bd")], [1, $("kick")]))'),
+            execPatch('out: $arrange([1, $("bd")], [1, $("kick")])'),
         ).toThrow(
             "`bd` names a kit hit: play it in a kit, with .kit(['bd', 'kick'])",
         );
     });
 
     test('a word in an operand pattern is refused without a kit fix', () => {
-        expect(() =>
-            execPatch('out: $cycle($("bd").kit().struct("bd"))'),
-        ).toThrow("`bd` is a word, and only a kit's pattern plays words");
+        expect(() => execPatch('out: $("bd").kit().struct("bd")')).toThrow(
+            "`bd` is a word, and only a kit's pattern plays words",
+        );
     });
 });

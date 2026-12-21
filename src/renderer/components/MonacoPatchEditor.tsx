@@ -15,6 +15,7 @@ import type { EditorViewStates } from '../app/editorViewStates';
 import type { ModelRanges } from '../app/modelAnchors';
 import { patchEditorOptions } from './patchEditor/editorOptions';
 import { useBufferModels } from './patchEditor/useBufferModels';
+import { useSlotDiffHighlights } from './patchEditor/useSlotDiffHighlights';
 import { useCodeDecorations } from './patchEditor/useCodeDecorations';
 import { useEditorContextKeys } from './patchEditor/useEditorContextKeys';
 import { useEditorInstance } from './patchEditor/useEditorInstance';
@@ -122,6 +123,7 @@ export function MonacoPatchEditor({
         onRemoteBufferContent,
         openFiles,
     });
+    useSlotDiffHighlights({ editor, monaco });
     useCodeDecorations({ editor, monaco, runningBufferId });
     useEditorContextKeys(editor);
     useEditorMouseGestures({

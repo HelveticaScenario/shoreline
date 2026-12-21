@@ -1,15 +1,19 @@
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type {
+    SessionAssetSyncState,
     SessionClockState,
+    SessionControlLocks,
     SessionPeer,
+    SessionSlotClaims,
     SessionStatus,
 } from '../../shared/sessionTypes';
 import { sanitizeCursor } from './clockSync';
 import type { GuestAssetCache } from './guestAssetCache';
 import type { GuestClockSync } from './guestClockSync';
+import type { GuestPrepareRequest } from './guestPrepareAssets';
 import type { GuestTransport } from './guestTransport';
 import { normalizeRelativePath } from './hostWorkspaceFs';
-import { SessionControlApplySchema } from './protocolControlSchemas';
+import { sanitizeControlApplyEvent } from './protocolControlSchemas';
 import type { ControlMessage } from './protocolSchemas';
 import type { SessionHostBridge } from './sessionTypesInternal';
 import type { WorkspaceDocStore } from './workspaceDoc';
@@ -26,7 +30,13 @@ export interface GuestMessageContext {
     selfId: string;
     hostName: string | null;
     peers: SessionPeer[];
+    claims: SessionSlotClaims;
+    controlLocks: SessionControlLocks;
+    assetSync: SessionAssetSyncState | null;
     fileTree: FileTreeEntry[];
+    openEditors: string[];
+    openEditorsRev: number;
+    hostActiveEditor: string | null;
     clock: SessionClockState;
     manifestReady: boolean;
     disposed: boolean;
@@ -38,6 +48,10 @@ export interface GuestMessageContext {
     readonly transport: GuestTransport;
     emitState: (treeChanged?: boolean) => void;
     startClockSync: () => void;
+    onPrepareAssets: (request: GuestPrepareRequest) => void;
+    onCancelPrepareAssets: (syncId: string) => void;
+    /** Sends the host everything this guest holds of an open file. */
+    sendDocState: (filePath: string) => void;
     onDisconnect: (reason: string) => void;
 }
 
@@ -87,9 +101,14 @@ export function handleGuestHostMessage(
             ctx.selfId = msg.assignedPeerId;
             ctx.hostName = msg.hostName;
             ctx.peers = msg.peers;
+            ctx.claims = msg.claims;
+            ctx.controlLocks = msg.controlLocks;
             ctx.fileTree = msg.fileTree;
+            ctx.openEditors = [...msg.openEditors];
+            ctx.openEditorsRev = msg.openEditorsRev;
+            ctx.hostActiveEditor = msg.activeEditor;
             ctx.clock = msg.clock;
-            ctx.manifestReady = msg.manifestReady ?? true;
+            ctx.manifestReady = msg.manifestReady;
             ctx.assetCache.updateManifest(msg.manifest);
             // When the Host paused for human join approval, `Date.now() - msg.t0`
             // includes the approval wait time and would skew the offset by +(wait/2).
@@ -122,6 +141,23 @@ export function handleGuestHostMessage(
             ctx.emitState();
             break;
         }
+        case 'claims':
+            ctx.claims = msg.claims;
+            ctx.emitState();
+            break;
+        case 'controlLocks':
+            ctx.controlLocks = msg.controlLocks;
+            ctx.emitState();
+            break;
+        case 'openEditors': {
+            if (msg.openEditorsRev <= ctx.openEditorsRev) {
+                break;
+            }
+            ctx.openEditorsRev = msg.openEditorsRev;
+            ctx.openEditors = [...msg.openEditors];
+            ctx.emitState();
+            break;
+        }
         case 'tree':
             ctx.fileTree = msg.fileTree;
             ctx.emitState(true);
@@ -144,17 +180,11 @@ export function handleGuestHostMessage(
             ctx.bridge.onPlaybackCommand(msg.command);
             break;
         case 'controlApply':
-            try {
-                const bufferPath = normalizeRelativePath(msg.event.bufferPath);
-                const parsed = SessionControlApplySchema.safeParse({
-                    ...msg.event,
-                    bufferPath,
-                });
-                if (parsed.success) {
-                    ctx.bridge.onControlApply?.(parsed.data);
+            {
+                const sanitized = sanitizeControlApplyEvent(msg.event);
+                if (sanitized) {
+                    ctx.bridge.onControlApply?.(sanitized);
                 }
-            } catch {
-                // Ignore invalid path from peer.
             }
             break;
         case 'cursor':
@@ -176,7 +206,12 @@ export function handleGuestHostMessage(
             try {
                 const oldNorm = normalizeRelativePath(msg.oldPath);
                 const newNorm = normalizeRelativePath(msg.newPath);
-                ctx.docs.rename(oldNorm, newNorm);
+                // An edit sent under the old path after the host renamed the
+                // file is lost there, and the host holds back every later edit
+                // until it has that one.
+                for (const moved of ctx.docs.rename(oldNorm, newNorm)) {
+                    ctx.sendDocState(moved);
+                }
                 ctx.bridge.onPathRenamed?.({
                     newPath: newNorm,
                     oldPath: oldNorm,
@@ -196,6 +231,16 @@ export function handleGuestHostMessage(
             break;
         case 'assetEnd':
             ctx.transport.handleAssetEnd(msg.reqId, msg.ok, msg.error);
+            break;
+        case 'prepareAssets':
+            ctx.onPrepareAssets(msg);
+            break;
+        case 'cancelPrepareAssets':
+            ctx.onCancelPrepareAssets(msg.syncId);
+            break;
+        case 'assetSync':
+            ctx.assetSync = msg.state;
+            ctx.emitState();
             break;
         case 'hostLeaving':
             if (!ctx.disposed) {

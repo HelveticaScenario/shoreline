@@ -5,6 +5,12 @@
  * Shared between main and renderer processes.
  */
 
+import {
+    SESSION_EDITING_CHANNELS,
+    type SessionEditingIPCHandlers,
+} from './sessionEditingIpc';
+import type { SlotRunRequest, SlotRunResult } from './slotRunIpcTypes';
+import type { LiveControlAnchor } from './liveControlSlotSync';
 import type { ParamOp } from './paramOps';
 import type { PatchLocation, ResolvedInterpolation } from '@shoreline/lang';
 import type { AssetKind } from './assetFiles';
@@ -12,6 +18,7 @@ import type { CursorStyle } from './cursorStyle';
 import type { LanguageStatus } from './languageTooling';
 import type { MonospaceFont } from './fonts';
 import type { ReleaseNotes } from './releaseNotes';
+import type { RunActivity } from './runActivity';
 import type {
     ControlCommitResult,
     HostSessionOptions,
@@ -23,6 +30,7 @@ import type {
     SessionPathDeletedEvent,
     SessionPathRenamedEvent,
     SessionPlaybackCommand,
+    SessionPlaybackRunResult,
     SessionSnapshot,
     SessionYjsUpdateEvent,
 } from './sessionTypes';
@@ -223,7 +231,7 @@ export interface SourceLocationInfo extends PatchLocation {
     idIsExplicit: boolean;
 }
 
-export interface DslExecuteRequest {
+export interface DslExecuteRequest extends SlotRunRequest {
     source: string;
     sourceId?: string;
     trigger?: QueuedTrigger;
@@ -232,6 +240,19 @@ export interface DslExecuteRequest {
     uri?: string;
     /** The editor model's version. */
     version?: number;
+}
+
+/** The editor a reloaded window shows the playing patch in, if it has one. */
+export interface StandingRunsRequest {
+    editor?: { source: string; sourceId: string; uri: string; version: number };
+}
+
+/** A run the engine plays, or holds until its bar when `result.queued`. */
+export interface StandingRun {
+    result: DSLExecuteResult;
+    /** The source it plays, with the control edits made since. */
+    source: string;
+    sourceId: string | null;
 }
 
 /** Scope entry produced by the DSL with editor metadata attached. */
@@ -255,7 +276,7 @@ export interface ScopeIpcUpdate {
     triggerSource?: ScopeBufferKey | null;
 }
 
-export interface DSLExecuteResult {
+export interface DSLExecuteResult extends SlotRunResult {
     success: boolean;
     /** The run gave way to a newer one, a stop or another workspace. */
     cancelled?: true;
@@ -275,6 +296,9 @@ export interface DSLExecuteResult {
     updateId?: number;
     /** True when the engine holds this update until the next bar or beat. */
     queued?: boolean;
+    /** Whether each mixer track of the update's patch is heard, by key, as
+     *  the engine gates it from every track's mute and solo. */
+    mixerGates?: Record<string, boolean>;
     /** The line each call ends on, by the offset of its `PatchLocation`. */
     callEndLines?: Record<number, number>;
     /** Inline panels of the EQs showing one */
@@ -395,6 +419,8 @@ export const IPC_CHANNELS = {
 
     // DSL operations
     DSL_EXECUTE: 'modular:dsl:execute',
+    DSL_STANDING_RUNS: 'modular:dsl:standing-runs',
+    RUN_ACTIVITY: 'modular:dsl:run-activity',
 
     // Language server
     LANGUAGE_STATUS: 'modular:language:status',
@@ -423,6 +449,8 @@ export const IPC_CHANNELS = {
     SYNTH_CANCEL_QUEUED_UPDATE: 'modular:synth:cancel-queued-update',
     SYNTH_IS_STOPPED: 'modular:synth:is-stopped',
     SYNTH_SET_MODULE_PARAM: 'modular:synth:set-module-param',
+    SYNTH_SET_MIXER_MUTE_SOLO: 'modular:synth:set-mixer-mute-solo',
+    SYNTH_COMMIT_LIVE_CONTROL: 'modular:synth:commit-live-control',
     SYNTH_GET_TRANSPORT_STATE: 'modular:synth:get-transport-state',
     SYNTH_ENABLE_LINK: 'modular:synth:enable-link',
     SYNTH_IS_AUDIO_THREAD_PANICKED: 'modular:synth:is-audio-thread-panicked',
@@ -535,6 +563,7 @@ export const IPC_CHANNELS = {
     SESSION_SEND_LIVE_CONTROL: 'modular:session:send-live-control',
     SESSION_PLAYBACK_RUN: 'modular:session:playback-run',
     SESSION_PLAYBACK_STOP: 'modular:session:playback-stop',
+    ...SESSION_EDITING_CHANNELS,
     SESSION_ON_STATE: 'modular:session:on-state',
     SESSION_ON_YJS_UPDATE: 'modular:session:on-yjs-update',
     SESSION_ON_CURSOR: 'modular:session:on-cursor',
@@ -566,7 +595,7 @@ export const MENU_CHANNELS = {
 /**
  * Type-safe request/response pairs for each IPC channel
  */
-export interface IPCHandlers {
+export interface IPCHandlers extends SessionEditingIPCHandlers {
     // Schema operations
     [IPC_CHANNELS.GET_SCHEMAS]: () => typeof schemas;
 
@@ -574,6 +603,12 @@ export interface IPCHandlers {
     [IPC_CHANNELS.DSL_EXECUTE]: (
         request: DslExecuteRequest,
     ) => Promise<DSLExecuteResult>;
+    /** The run the engine plays, then the one waiting for its bar. */
+    [IPC_CHANNELS.DSL_STANDING_RUNS]: (
+        request: StandingRunsRequest,
+    ) => StandingRun[];
+    /** What the patch run in flight is doing; sent by Main. */
+    [IPC_CHANNELS.RUN_ACTIVITY]: (activity: RunActivity) => void;
     /** Starts the language server or its type checker after either stopped. */
     [IPC_CHANNELS.LANGUAGE_RETRY]: () => void;
     /** The editor model at `uri`, which patches ran from, is gone. */
@@ -626,6 +661,22 @@ export interface IPCHandlers {
         moduleId: string,
         moduleType: string,
         ops: ParamOp[],
+    ) => void;
+
+    /** Sets a mixer track's mute and solo (each left out keeps its value) and
+     *  returns whether each track of the playing patch is heard, by key. */
+    [IPC_CHANNELS.SYNTH_SET_MIXER_MUTE_SOLO]: (
+        key: string,
+        mute?: boolean,
+        solo?: boolean,
+    ) => Record<string, boolean>;
+
+    /** Records a control edit the engine applied live (a mute, a slider,
+     *  a `$toggleBtn`, a panel) as part of the patch it plays. `liveAnchor`
+     *  locates an EQ or keyframes call in the editor's buffer. */
+    [IPC_CHANNELS.SYNTH_COMMIT_LIVE_CONTROL]: (
+        intent: SemanticControlIntent,
+        liveAnchor?: LiveControlAnchor,
     ) => void;
 
     [IPC_CHANNELS.SYNTH_GET_TRANSPORT_STATE]: typeof Synthesizer.prototype.getTransportState;
@@ -815,8 +866,7 @@ export interface IPCHandlers {
     [IPC_CHANNELS.SESSION_PLAYBACK_RUN]: (
         bufferPath: string,
         trigger: QueuedTrigger,
-        tempoMeta?: { tempo: number; numerator: number; denominator: number },
-    ) => Promise<SessionPlaybackCommand>;
+    ) => Promise<SessionPlaybackRunResult>;
     [IPC_CHANNELS.SESSION_PLAYBACK_STOP]: () => Promise<SessionPlaybackCommand>;
     // Multiplayer session (push from main to renderer)
     [IPC_CHANNELS.SESSION_ON_STATE]: (snapshot: SessionSnapshot) => void;

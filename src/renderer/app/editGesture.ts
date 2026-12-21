@@ -18,6 +18,12 @@ import {
 } from './modelAnchors';
 import { rangeOfSpan } from '../components/monaco/positions';
 import { requestStatementFormat } from '../components/monaco/languageServer/formatStatement';
+import {
+    landBufferGesture,
+    previewBufferGesture,
+    runBufferGestureEdit,
+    stopBufferUndoCapturing,
+} from '../session/sessionBufferHooks';
 
 /** How long a gesture's end waits for its statement's formatting. */
 const FORMAT_WAIT_MS = 300;
@@ -60,24 +66,31 @@ async function formatLastStep(
     const version = model.getVersionId();
     const deadline = performance.now() + FORMAT_WAIT_MS;
     const edits = await requestStatementFormat(model, offset);
-    if (
-        !edits ||
-        edits.length === 0 ||
-        performance.now() > deadline ||
-        model.isDisposed() ||
-        model.getVersionId() !== version
-    ) {
-        return;
+    try {
+        if (
+            !edits ||
+            edits.length === 0 ||
+            performance.now() > deadline ||
+            model.isDisposed() ||
+            model.getVersionId() !== version
+        ) {
+            return;
+        }
+        runBufferGestureEdit(model.uri, true, () => {
+            model.popStackElement();
+            model.pushEditOperations(null, edits, () => null);
+            model.pushStackElement();
+        });
+    } finally {
+        stopBufferUndoCapturing(model.uri);
     }
-    model.popStackElement();
-    model.pushEditOperations(null, edits, () => null);
-    model.pushStackElement();
 }
 
 /**
- * One gesture's writes to `model`. Its undo step is closed after every write
- * and reopened by the next, so text typed during a drag, or after a drag that
- * never ended, is a step of its own.
+ * One gesture's writes to `model`. The buffer's doc, and so its peers' code,
+ * takes them once, when the gesture ends. In the model, its undo step is
+ * closed after every write and reopened by the next, so text typed during a
+ * drag, or after a drag that never ended, is a step of its own.
  */
 export class EditGesture {
     private readonly literals = new Map<string, TrackedLiteral>();
@@ -176,9 +189,12 @@ export class EditGesture {
         if (model.isDisposed()) {
             return;
         }
+        landBufferGesture(model.uri);
         const range = reshaped?.getRange(0);
         if (range && this.version === model.getVersionId()) {
             void formatLastStep(model, this.offsetInside(range));
+        } else {
+            stopBufferUndoCapturing(model.uri);
         }
         reshaped?.clear();
         for (const { place } of this.literals.values()) {
@@ -191,7 +207,8 @@ export class EditGesture {
     /** Apply edits to the gesture's undo step; the ranges their text holds. */
     private push(edits: ModelEdit[]): IRange[] {
         const { keepSelections, model } = this;
-        if (this.version === model.getVersionId()) {
+        const isContinuation = this.version === model.getVersionId();
+        if (isContinuation) {
             model.popStackElement();
         } else {
             model.pushStackElement();
@@ -201,9 +218,21 @@ export class EditGesture {
                 ? keepSelections.getSelections()
                 : null;
         let written: IRange[] = [];
-        model.pushEditOperations(selections, edits, (inverse) => {
-            written = inverse.map((edit) => edit.range);
-            return selections;
+        const offsets = edits
+            .map(({ range, text }) => {
+                const start = model.getOffsetAt({
+                    column: range.startColumn,
+                    lineNumber: range.startLineNumber,
+                });
+                const length = model.getValueLengthInRange(range);
+                return { end: start + length, start, text };
+            })
+            .sort((a, b) => b.start - a.start);
+        previewBufferGesture(model.uri, isContinuation, offsets, () => {
+            model.pushEditOperations(selections, edits, (inverse) => {
+                written = inverse.map((edit) => edit.range);
+                return selections;
+            });
         });
         model.pushStackElement();
         this.version = model.getVersionId();

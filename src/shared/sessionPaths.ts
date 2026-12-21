@@ -3,16 +3,39 @@
  * shared across Main and Renderer (free of Node.js / Electron dependencies).
  */
 
-const UNTITLED_BUFFER_RE = /^\/?untitled-\d+$|^untitled:\d+$/i;
+const UNTITLED_BUFFER_RE = /^(?:\/?untitled-|untitled:)(\d+)$/i;
+const SESSION_UNTITLED_RE = /^untitled:(\d+)$/i;
 
 /** Normalize CRLF and lone CR line endings to LF. */
 export function normalizeLf(value: string): string {
     return value.includes('\r') ? value.replace(/\r\n?/g, '\n') : value;
 }
 
-/** Whether `id` is an untitled editor buffer id (`untitled-1`, `/untitled-1`, `untitled:1`). */
-export function isUntitledBufferId(id: string | null | undefined): boolean {
-    return Boolean(id && UNTITLED_BUFFER_RE.test(id));
+/** Whether `p` is a canonical session untitled buffer path (`untitled:1`). */
+export function isSessionUntitledPath(p: string | null | undefined): boolean {
+    return Boolean(p && SESSION_UNTITLED_RE.test(p));
+}
+
+/** Convert any untitled buffer id (`untitled-1`, `/untitled-1`, `untitled:1`) to canonical `untitled:1`, or null. */
+export function toUntitledSessionPath(
+    id: string | null | undefined,
+): string | null {
+    if (!id) {
+        return null;
+    }
+    const match = UNTITLED_BUFFER_RE.exec(id);
+    return match ? `untitled:${match[1]}` : null;
+}
+
+/** Convert canonical session untitled path (`untitled:1`) to renderer buffer id (`untitled-1`), or null. */
+export function fromUntitledSessionPath(
+    sessionPath: string | null | undefined,
+): string | null {
+    if (!sessionPath) {
+        return null;
+    }
+    const match = SESSION_UNTITLED_RE.exec(sessionPath);
+    return match ? `untitled-${match[1]}` : null;
 }
 
 function normalizeSlashesAndDrive(p: string): string {
@@ -26,12 +49,18 @@ function normalizeSlashesAndDrive(p: string): string {
 }
 
 /**
- * Normalize a workspace-relative path to POSIX form, rejecting empty paths,
- * traversal (`..`), drive prefixes, NUL bytes, and hidden dot segments.
+ * Normalize a workspace-relative path (or canonical `untitled:<n>` virtual
+ * buffer path) to POSIX form, rejecting empty paths, traversal (`..`), drive
+ * prefixes, NUL bytes, and hidden dot segments. A file named `untitled-<n>`
+ * stays a file: only `toSessionRelativePath` maps renderer untitled buffer ids.
  */
 export function normalizeSessionRelPath(raw: string): string {
     if (!raw || raw.includes('\0')) {
         throw new Error(`Invalid session path: ${raw}`);
+    }
+    const untitled = SESSION_UNTITLED_RE.exec(raw);
+    if (untitled) {
+        return `untitled:${untitled[1]}`;
     }
     const slashed = raw.replace(/\\/g, '/').replace(/^\/+/, '');
     if (!slashed || /^[a-zA-Z]:/.test(slashed)) {
@@ -55,8 +84,8 @@ export function normalizeSessionRelPath(raw: string): string {
 
 /**
  * Convert an absolute (or already-relative) path inside `workspaceRoot` into a
- * POSIX workspace-relative path, or `null` for untitled buffers or paths
- * outside `workspaceRoot`.
+ * POSIX workspace-relative path, or canonical `untitled:<n>` for untitled
+ * buffers, or `null` for paths outside `workspaceRoot`.
  */
 export function toSessionRelativePath(
     workspaceRoot: string | null | undefined,
@@ -66,8 +95,9 @@ export function toSessionRelativePath(
         return null;
     }
     const normalized = normalizeSlashesAndDrive(filePath);
-    if (isUntitledBufferId(normalized)) {
-        return null;
+    const untitled = toUntitledSessionPath(normalized);
+    if (untitled) {
+        return untitled;
     }
     if (workspaceRoot) {
         const root = normalizeSlashesAndDrive(workspaceRoot).replace(
@@ -86,14 +116,18 @@ export function toSessionRelativePath(
 }
 
 /**
- * Resolve a POSIX workspace-relative path against `workspaceRoot`, preserving
- * `workspaceRoot`'s exact prefix (matching `toAbsoluteWorkspacePath` on Windows
- * and POSIX so `===` buffer identity checks always match).
+ * Resolve a POSIX workspace-relative path against `workspaceRoot` (preserving
+ * `workspaceRoot`'s exact prefix), or resolve a canonical `untitled:<n>` path
+ * back to its renderer untitled buffer id (`untitled-<n>`).
  */
 export function fromSessionRelativePath(
     workspaceRoot: string | null | undefined,
     relativePath: string,
 ): string | null {
+    const untitledId = fromUntitledSessionPath(relativePath);
+    if (untitledId) {
+        return untitledId;
+    }
     if (!workspaceRoot) {
         return null;
     }

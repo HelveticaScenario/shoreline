@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomInt } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt } from 'node:crypto';
 
 const ADJECTIVES = [
     'amber',
@@ -54,7 +54,9 @@ const NOUNS = [
     'tide',
 ];
 
-const TOPIC_NAMESPACE = 'shoreline-session-v1:';
+/** Changes with the session protocol, so only peers that speak the same one meet. */
+const TOPIC_NAMESPACE = 'shoreline-session-v2:';
+const GUEST_KEY_NAMESPACE = 'shoreline-guest-v1:';
 
 /**
  * Generate a human-readable room code with ~41 bits of entropy
@@ -79,4 +81,14 @@ export function topicFromRoomCode(roomCode: string): Buffer {
     return createHash('sha256')
         .update(TOPIC_NAMESPACE + normalized)
         .digest();
+}
+
+/**
+ * The key a guest gives the host so a rejoin gets its old peer id back. It
+ * differs per room, so hosts cannot recognise a guest across sessions.
+ */
+export function guestKeyFor(roomCode: string, installIdentity: string): string {
+    return createHmac('sha256', installIdentity)
+        .update(GUEST_KEY_NAMESPACE + normalizeRoomCode(roomCode))
+        .digest('hex');
 }

@@ -174,10 +174,10 @@ describe('buttons', () => {
         const result = runPatch(source);
         expect(result.buttons.length).toBe(1);
         expect(result.buttons[0]).toEqual({
-            group: [],
+            group: ['out'],
             label: 'play',
             mode: 'gate',
-            moduleId: '__button_play',
+            moduleId: '__button_out/play',
             sourceLocation: {
                 column: source.indexOf('$btn') + 1,
                 line: 1,
@@ -185,7 +185,7 @@ describe('buttons', () => {
             },
             value: false,
         });
-        expect(signalSource(result.patch, '__button_play')).toBe(0);
+        expect(signalSource(result.patch, '__button_out/play')).toBe(0);
     });
 
     test('$btn with extra arguments throws', () => {
@@ -219,14 +219,14 @@ describe('buttons', () => {
             'out: $saw("c2").amp(\n    $toggleBtn("drone", true))',
         );
         expect(result.buttons[0]).toEqual({
-            group: [],
+            group: ['out'],
             label: 'drone',
             mode: 'toggle',
-            moduleId: '__button_drone',
+            moduleId: '__button_out/drone',
             sourceLocation: { column: 5, line: 2, offset: 25 },
             value: true,
         });
-        expect(signalSource(result.patch, '__button_drone')).toBe(5);
+        expect(signalSource(result.patch, '__button_out/drone')).toBe(5);
     });
 
     test('duplicate labels throw across sliders and buttons', () => {
@@ -247,7 +247,9 @@ describe('buttons', () => {
         );
         const holds = findModules(result.patch, '$hold');
         expect(holds.length).toBe(1);
-        expect(JSON.stringify(holds[0].params.input)).toContain('__button_hit');
+        expect(JSON.stringify(holds[0].params.input)).toContain(
+            '__button_out/hit',
+        );
         expect(holds[0].params.time).toBe(0.2);
     });
 

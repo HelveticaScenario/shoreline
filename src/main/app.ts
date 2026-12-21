@@ -11,12 +11,7 @@ import {
     screen,
     shell,
 } from 'electron';
-import type {
-    AudioConfigOptions,
-    CurrentAudioState,
-    PatchGraph,
-    QueuedTrigger,
-} from '@modular/core';
+import type { AudioConfigOptions, CurrentAudioState } from '@modular/core';
 import { KEYBOARD_MIDI_DEVICE, Synthesizer, traceFrame } from '@modular/core';
 import schemas from '@modular/core/schemas.json';
 import { parse as parseJsonc, type ParseError } from 'jsonc-parser';
@@ -25,8 +20,6 @@ import type {
     ContextMenuOptions,
     EditorContextMenuOptions,
     AudioDeviceNotice,
-    DslExecuteRequest,
-    DSLExecuteResult,
     KeybindingOverride,
     MainLogLevel,
     FileTreeEntry,
@@ -49,18 +42,19 @@ import {
     PATCH_EXTENSION,
     PATCH_FILE_FILTER,
 } from '../shared/patchFiles';
-import { reconcilePatchBySimilarity } from './patchSimilarityRemap';
 import { codeStyleFromPrettier } from '@shoreline/lang';
 import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
+import { createPlayingPatchReader } from './playingPatch';
+import { readInstallIdentity } from './session/installIdentity';
 import { SessionManager } from './session/sessionManager';
+import { registerSessionEditingHandlers } from './sessionEditingIpcHandlers';
 import {
+    isSessionUntitledPath,
     normalizeSessionRelPath,
     toSessionRelativePath,
 } from '../shared/sessionPaths';
 import { VideoTapSlots } from './videoTapSlots';
-import type { CompiledVideoShader } from '../shared/video/videoGraph';
 import { AppliedPatchState } from './appliedPatchState';
-import { isBufferSwitch } from './bufferSwitch';
 import { createConfigStore, type AppConfig } from './appConfig';
 import { createFallbackWarningChannel } from './fallbackWarning';
 import {
@@ -98,12 +92,12 @@ import {
     setVideoControl,
     setVideoTapSource,
     setVideoTarget,
-    updateVideoShader,
 } from './videoBridge';
 import { PERFORMANCE_WINDOW_NAME } from '../shared/video/performanceWindowName';
 import { serializeForIPC } from './serializeForIPC';
 import { resolveWorkspacePath } from './workspacePaths';
 import { isIgnoredName, readWorkspaceTree } from './workspaceTree';
+import { confirmHostOverwrite } from './hostOverwriteConfirm';
 import { builtinAssetsDir } from './builtinAssetsDir';
 import {
     closeAllTraceSessions,
@@ -111,6 +105,7 @@ import {
     openTraceSession,
     renderTrace,
 } from './traceTool';
+import { setRunActivityTarget } from './runActivity';
 import { SyphonBridge, type SyphonStatus } from './syphon/SyphonBridge';
 import { syphonAction, type SyphonTarget } from './syphon/syphonTarget';
 import { requestCameraAccess, screenSource } from './liveSources';
@@ -121,11 +116,11 @@ import {
     togglePerformanceWindow,
     trackPerformanceWindow,
 } from './performanceWindow';
-import type { CompileResult } from '@shoreline/lang';
-import { executePatchScript } from './dsl/executor';
-import { patchRefusal } from './dsl/patchRefusal';
+import { CommittedSlots } from './committedSlots';
+import { createSlotRuns } from './slotRuns';
+import { createStandingRunsReader } from './standingRuns';
 import { PatchRuns } from './dsl/patchRuns';
-import { isQueued, prepareRetry, waitsForBar } from './patchUpdateRetry';
+import { isQueued } from './patchUpdateRetry';
 import { editedValue, setValue } from '../shared/paramOps';
 import { buildDeclarations } from './dsl/typescriptLibGen';
 import { LspSupervisor } from './languageService/supervisor';
@@ -981,6 +976,12 @@ function sendLanguageStatus(status: LanguageStatus) {
     }
 }
 
+setRunActivityTarget((activity) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(IPC_CHANNELS.RUN_ACTIVITY, activity);
+    }
+});
+
 const lspSupervisor = new LspSupervisor({
     getDeclarations: () => ({ ...buildDeclarations(schemas), schemas }),
     onStatus: sendLanguageStatus,
@@ -1014,141 +1015,8 @@ const MAX_BASELINE_RETRIES = 2;
 /** Keeps each signal read into video on one tap slot across patch updates. */
 const videoTapSlots = new VideoTapSlots();
 
-/**
- * Reconcile `patch` against the patch the engine is playing and submit it. An
- * update the engine applies while this one is prepared or in flight changes
- * what is playing, so the reconciliation is redone against it.
- */
-function submitPatchUpdate(
-    patch: PatchGraph,
-    sourceId: string | undefined,
-    trigger: QueuedTrigger | undefined,
-    stamp: number,
-    video: CompiledVideoShader | null = null,
-    atBar?: number,
-) {
-    // The DSL's tap slots, which every attempt places afresh.
-    const dslSlots = patch.modules
-        .filter((m) => m.moduleType === '_videoTap')
-        .map((m) => [m, (m.params as { slot: number }).slot] as const);
-    for (let attempt = 0; ; attempt++) {
-        const transport = synth.getTransportState();
-        appliedPatch.resolve(transport.lastCancelledUpdateId);
-        const baseline = appliedPatch.baseline(transport.lastAppliedUpdateId);
-        const lastAppliedSourceId = baseline.sourceId;
-
-        // Requirement: assume a full change when a different file/buffer is evaluated.
-        const shouldReconcile =
-            Boolean(sourceId) && lastAppliedSourceId === sourceId;
-
-        // Switching playback to a different buffer (song) restarts the
-        // transport from the top, applied atomically with the patch swap.
-        const resetClock = isBufferSwitch(lastAppliedSourceId, sourceId);
-
-        if (DEBUG_LOG) {
-            if (!sourceId) {
-                console.log(
-                    '[patch-remap] no sourceId; reconciliation disabled',
-                );
-            } else if (!shouldReconcile) {
-                console.log(
-                    `[patch-remap] source changed (${lastAppliedSourceId ?? 'none'} -> ${sourceId}); reconciliation disabled`,
-                );
-            } else {
-                console.log(
-                    `[patch-remap] reconciling for sourceId=${sourceId}`,
-                );
-            }
-        }
-
-        const { moduleIdRemap } = reconcilePatchBySimilarity(
-            patch,
-            shouldReconcile ? baseline.patchGraph : null,
-            {
-                ambiguityMargin: PATCH_REMAP_MARGIN,
-                debugLog: DEBUG_LOG
-                    ? (message) => console.log(message)
-                    : undefined,
-                matchThreshold: PATCH_REMAP_THRESHOLD,
-            },
-        );
-
-        if (DEBUG_LOG) {
-            const remapCount = Object.keys(moduleIdRemap).length;
-            const thresholdInfo =
-                PATCH_REMAP_THRESHOLD !== undefined
-                    ? PATCH_REMAP_THRESHOLD.toFixed(4)
-                    : 'default';
-            const marginInfo =
-                PATCH_REMAP_MARGIN !== undefined
-                    ? PATCH_REMAP_MARGIN.toFixed(4)
-                    : 'default';
-            console.log(
-                `[patch-remap] summary shouldReconcile=${shouldReconcile} remaps=${remapCount} threshold=${thresholdInfo} margin=${marginInfo}`,
-            );
-        }
-
-        // Send remap hints along with the desired patch; Rust will use them
-        // to preserve module instances while keeping the desired ids.
-        patch.moduleIdRemaps = Object.entries(moduleIdRemap).map(
-            ([from, to]) => ({ from, to }),
-        );
-
-        const staleBeforeSend =
-            synth.getTransportState().lastAppliedUpdateId !==
-            transport.lastAppliedUpdateId;
-        if (staleBeforeSend && attempt < MAX_BASELINE_RETRIES) {
-            continue;
-        }
-
-        for (const [tap, slot] of dslSlots) {
-            tap.params = { ...(tap.params as object), slot };
-        }
-        const placedVideo = videoTapSlots.assign(
-            patch,
-            video,
-            shouldReconcile ? baseline.patchGraph : null,
-            moduleIdRemap,
-        );
-        const { errors, updateId } = synth.updatePatch(
-            patch,
-            trigger,
-            resetClock,
-            stamp,
-            atBar,
-        );
-        if (errors.length > 0) {
-            return {
-                errors,
-                moduleIdRemap,
-                queued: false,
-                updateId,
-                video: placedVideo,
-            };
-        }
-        appliedPatch.record(patch, sourceId ?? null, updateId);
-
-        // Another update applied while this one was sent: it, not the
-        // baseline used above, is what this update replaces. This update's
-        // own application does not count.
-        const after = synth.getTransportState();
-        const applied = after.lastAppliedUpdateId;
-        const waiting = waitsForBar(trigger, resetClock, after.linkEnabled);
-        const staleAfterSend =
-            applied !== transport.lastAppliedUpdateId && applied !== updateId;
-        if (staleAfterSend && attempt < MAX_BASELINE_RETRIES) {
-            stamp = prepareRetry(synth, patch, waiting, stamp);
-            continue;
-        }
-        return {
-            errors,
-            moduleIdRemap,
-            queued: waiting,
-            updateId,
-            video: placedVideo,
-        };
-    }
-}
+/** The slot snapshots of each patch update submitted to the engine. */
+const committedSlots = new CommittedSlots();
 
 function activeWorkspaceRoot(): string | null {
     if (sessionManager.isConnected()) {
@@ -1157,10 +1025,10 @@ function activeWorkspaceRoot(): string | null {
     return currentWorkspaceRoot;
 }
 
-/** Convert an absolute or relative path inside the active workspace into a normalized relative path, or null if outside. */
+/** Convert an absolute or relative path inside the active workspace into a normalized relative path, or null if outside or untitled. */
 function sessionRelPath(filePath: string): string | null {
     const raw = toSessionRelativePath(activeWorkspaceRoot(), filePath);
-    if (!raw) {
+    if (!raw || isSessionUntitledPath(raw)) {
         return null;
     }
     try {
@@ -1168,6 +1036,13 @@ function sessionRelPath(filePath: string): string | null {
     } catch {
         return null;
     }
+}
+
+function isAppManagedFile(filePath: string): boolean {
+    return (
+        path.isAbsolute(filePath) &&
+        path.resolve(filePath) === path.resolve(KEYBINDINGS_FILE)
+    );
 }
 
 /** Route a mutating filesystem IPC handler through the active session when applicable. */
@@ -1191,7 +1066,10 @@ async function runInSessionFs(
             };
         }
     }
-    if (sessionManager.getRole() === 'guest') {
+    if (
+        sessionManager.getRole() === 'guest' &&
+        !paths.every(isAppManagedFile)
+    ) {
         return { error: 'Path outside session workspace', success: false };
     }
     return null;
@@ -1218,78 +1096,59 @@ const syxVoiceNames = createSyxVoiceNames((workspacePath) => {
 
 const patchRuns = new PatchRuns(() => activeWorkspaceRoot());
 
-/**
- * Runs a compiled patch and gives it to the engine. `stamp` is what
- * `beginPatchUpdate` returned when the patch's source was captured; it orders
- * this update against control edits.
- */
-function runPatch(
-    { atBar, source, sourceId, trigger, uri, version }: DslExecuteRequest,
-    stamp: number,
-    compile: CompileResult,
-): DSLExecuteResult {
-    if (compile.status === 'refused') {
-        throw patchRefusal(source, compile.diagnostics);
-    }
-    if (compile.status === 'unavailable') {
-        throw new Error(`Could not compile this patch. ${compile.reason}`);
-    }
+function buildExecutionOptions() {
     const workspaceRoot = activeWorkspaceRoot();
-    const run = executePatchScript(compile.compiled, schemas, {
+    return {
         inputChannels: synth.inputChannels(),
-        mediaExists: (relative) => mediaFileExists(workspaceRoot, relative),
-        sampleRate: synth.sampleRate(),
-        workspaceRoot,
-        loadMediaAudio: inWavWorkspace((mediaPath) =>
-            synth.loadMediaAudio(mediaPath),
-        ),
-        loadWav: inWavWorkspace((wavPath) => synth.loadWav(wavPath)),
         loadDrawing: inWavWorkspace((drawingPath, blend?: boolean) =>
             synth.loadDrawing(drawingPath, blend),
         ),
+        loadMediaAudio: inWavWorkspace((mediaPath) =>
+            synth.loadMediaAudio(mediaPath),
+        ),
         loadSyx,
-    });
-    const { patch } = run;
-    patch.moduleIdRemaps = [];
-    const {
-        errors,
-        moduleIdRemap,
-        queued,
-        updateId,
-        video: placedVideo,
-    } = submitPatchUpdate(patch, sourceId, trigger, stamp, run.video, atBar);
-    if (errors.length === 0) {
-        updateVideoShader(placedVideo, updateId);
-        if (uri !== undefined && version !== undefined) {
-            lspSupervisor.updateRunRecords({
-                mono: run.moduleChannels,
-                outputs: run.outputResolutions,
-                uri,
-                version,
-            });
-        }
-    }
-    return {
-        appliedPatch: patch,
-        buttons: run.buttons,
-        callEndLines: run.callEndLines,
-        eqPanels: run.eqPanels,
-        errors,
-        pianorolls: run.pianorolls,
-        keyframesPanels: run.keyframesPanels,
-        interpolationResolutions: run.interpolationResolutions,
-        moduleIdRemap,
-        queued,
-        sliders: run.sliders,
-        sourceLocationMap: Object.fromEntries(run.sourceLocationMap),
-        success: errors.length === 0,
-        updateId,
-        videoPreviews: run.videoPreviews,
+        loadWav: inWavWorkspace((wavPath) => synth.loadWav(wavPath)),
+        mediaExists: (relative: string) =>
+            mediaFileExists(workspaceRoot, relative),
+        sampleRate: synth.sampleRate(),
+        workspaceRoot,
     };
 }
 
+const {
+    commitPreparedSlotSubprogram,
+    discardPreparedSessionPatch,
+    prepareSessionPatch,
+    prepareSlotRun,
+    tryCommitStagedSessionPatch,
+    validatePlaybackCandidate,
+    withMixerGates,
+} = createSlotRuns({
+    activeWorkspaceRoot,
+    appliedPatch,
+    buildExecutionOptions,
+    committedSlots,
+    lspSupervisor,
+    maxBaselineRetries: MAX_BASELINE_RETRIES,
+    remapOptions: {
+        ambiguityMargin: PATCH_REMAP_MARGIN,
+        debugLog: DEBUG_LOG ? (message) => console.log(message) : undefined,
+        matchThreshold: PATCH_REMAP_THRESHOLD,
+    },
+    synth,
+    videoTapSlots,
+});
+
 registerIPCHandler('DSL_EXECUTE', async (request) => {
-    const { source, trigger, uri } = request;
+    const { source, sourceId, trigger } = request;
+    // Fast path for Phase 2 of a 2-phase session commit: the exact source was
+    // already compiled, decoded, and prepared in Rust during Phase 1, so commit
+    // in sub-millisecond time without re-compiling or blocking the start bar.
+    const stagedCommit = tryCommitStagedSessionPatch(request);
+    if (stagedCommit) {
+        patchRuns.cancel();
+        return withMixerGates(stagedCommit);
+    }
     // Taken before compiling: the engine applies every control edit made after
     // this point over the compiled patch, so a control moved while the patch
     // compiles keeps its new value.
@@ -1302,16 +1161,27 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
                     sessionManager.isConnected() &&
                     sessionManager.getRole() === 'guest'
                 ) {
-                    await sessionManager.ensureAssetsForSource(source, uri);
+                    await sessionManager.ensureAssetsForSource(source);
                     if (signal.aborted) {
                         throw new Error('Cancelled');
                     }
                 }
-                return lspSupervisor.compileForRuntime({ source, uri }, signal);
+                return prepareSlotRun(
+                    request,
+                    committedSlots.registryFor(
+                        sourceId,
+                        synth.getTransportState().lastCancelledUpdateId,
+                    ),
+                    stamp,
+                    signal,
+                );
             },
-            (compile) => runPatch(request, stamp, compile),
+            (prepared) =>
+                commitPreparedSlotSubprogram(request, stamp, prepared),
         );
-        return result ?? { cancelled: true, success: false };
+        return result
+            ? withMixerGates(result)
+            : { cancelled: true, success: false };
     } catch (error) {
         return {
             errorMessage:
@@ -1320,6 +1190,11 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
         };
     }
 });
+
+registerIPCHandler(
+    'DSL_STANDING_RUNS',
+    createStandingRunsReader({ committedSlots, lspSupervisor, synth }),
+);
 
 registerIPCHandler('VIDEO_GET_SHADER', () => getVideoShader());
 setVideoTapSource({
@@ -1446,8 +1321,10 @@ registerIPCHandler('SYNTH_SET_MODULE_PROFILING_SAMPLE_RATE', (rate: number) => {
 
 registerIPCHandler('SYNTH_STOP', () => {
     patchRuns.cancel();
+    discardPreparedSessionPatch();
     synth.stop();
     appliedPatch.clear();
+    committedSlots.clear();
 });
 
 registerIPCHandler('SYNTH_CANCEL_QUEUED_UPDATE', () => {
@@ -1466,6 +1343,26 @@ registerIPCHandler('SYNTH_SET_MODULE_PARAM', (moduleId, moduleType, ops) => {
     if (value !== undefined) {
         patchRuns.change(() => setVideoControl(moduleId, value));
     }
+});
+
+registerIPCHandler('SYNTH_SET_MIXER_MUTE_SOLO', (key, mute, solo) =>
+    synth.setMixerMuteSolo(key, mute, solo),
+);
+
+registerIPCHandler('SYNTH_COMMIT_LIVE_CONTROL', (intent, liveAnchor) => {
+    const { lastAppliedUpdateId, lastCancelledUpdateId } =
+        synth.getTransportState();
+    committedSlots.applyLiveControl(
+        intent,
+        {
+            liveAnchor,
+            style: codeStyleFromPrettier(
+                resolvePrettierOptions(configStore.load().prettier),
+            ),
+        },
+        lastAppliedUpdateId,
+        lastCancelledUpdateId,
+    );
 });
 
 registerIPCHandler('SYNTH_GET_TRANSPORT_STATE', () =>
@@ -1534,6 +1431,7 @@ registerIPCHandler(
         // the patch plays on with everything already sent to it.
         if (change.engineReset) {
             appliedPatch.clear();
+            committedSlots.clear();
             cvSent.values.clear();
         }
         const state = synth.getCurrentAudioState();
@@ -1890,7 +1788,10 @@ registerIPCHandler('FS_READ_FILE', async (relativePath) => {
             const opened = await sessionManager.openFile(rel);
             return opened.content;
         }
-        if (sessionManager.getRole() === 'guest') {
+        if (
+            sessionManager.getRole() === 'guest' &&
+            !isAppManagedFile(relativePath)
+        ) {
             throw new Error(`Path outside session workspace: ${relativePath}`);
         }
     }
@@ -2196,7 +2097,17 @@ registerIPCHandler('FS_SHOW_SAVE_DIALOG', async (defaultPath?: string) => {
             isGuestSession ? undefined : workspaceLinkedFolders,
         );
         if (contained) {
-            return path.relative(saveRoot, contained);
+            const rel = path.relative(saveRoot, contained);
+            if (
+                isGuestSession &&
+                !(await confirmHostOverwrite(
+                    sessionManager.getSnapshot().fileTree,
+                    rel,
+                ))
+            ) {
+                continue;
+            }
+            return rel;
         }
 
         await dialog.showMessageBox({
@@ -3008,11 +2919,15 @@ function sendToMainWindow(channel: string, ...args: unknown[]): void {
 
 const sessionManager = new SessionManager({
     cacheRoot: path.join(app.getPath('userData'), 'session-cache'),
+    getInstallIdentity: () => readInstallIdentity(app.getPath('userData')),
+    discardPreparedSessionPatch,
     getCodeStyle: () =>
         codeStyleFromPrettier(
             resolvePrettierOptions(configStore.load().prettier),
         ),
     getHostWorkspaceRoot: () => currentWorkspaceRoot,
+    getPlayingPatch: createPlayingPatchReader(synth, committedSlots),
+    getSchemas: () => schemas,
     listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
     onClockConfig: (config) => {
         try {
@@ -3061,10 +2976,12 @@ const sessionManager = new SessionManager({
     onYjsUpdate: (event) => {
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_YJS_UPDATE, event);
     },
+    prepareSessionPatch,
     readFileForEditor: async (absPath) => readEditorContent(absPath),
     trashPath: async (absPath) => {
         await shell.trashItem(absPath);
     },
+    validatePlaybackCandidate,
     writeFileFromEditor: async (absPath, content) => {
         const toWrite = isPatchPath(absPath)
             ? stampPatchVersionSource(content, app.getVersion())
@@ -3125,12 +3042,13 @@ registerIPCHandler('SESSION_COMMIT_CONTROL', (intent) =>
 registerIPCHandler('SESSION_SEND_LIVE_CONTROL', (event) => {
     sessionManager.sendLiveControl(event);
 });
-registerIPCHandler('SESSION_PLAYBACK_RUN', (bufferPath, trigger, tempoMeta) =>
-    sessionManager.requestPlaybackRun(bufferPath, trigger, tempoMeta),
+registerIPCHandler('SESSION_PLAYBACK_RUN', (bufferPath, trigger) =>
+    sessionManager.requestPlaybackRun(bufferPath, trigger),
 );
 registerIPCHandler('SESSION_PLAYBACK_STOP', () =>
     sessionManager.requestPlaybackStop(),
 );
+registerSessionEditingHandlers(registerIPCHandler, sessionManager);
 
 app.on('ready', () => {
     handleMediaProtocol(

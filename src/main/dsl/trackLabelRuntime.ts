@@ -7,10 +7,11 @@
  */
 import vm from 'node:vm';
 import {
+    SL_ENTER_FN,
     SL_IN_FN,
+    SL_LEAVE_FN,
     SL_MIXER_FN,
     SL_TRACK_FN,
-    SL_VOID_FN,
     unwrittenMixerMessage,
     type PatchPositions,
     type TrackCallSpan,
@@ -26,7 +27,7 @@ import {
 } from './GraphBuilder';
 import { createTrackTap } from './trackTap';
 
-/** Defines `__sl_track` and the track names on the patch's global. */
+/** Defines the functions lowered code calls, and the track names on the patch's global. */
 export function installTracks(
     sandbox: vm.Context,
     builder: GraphBuilder,
@@ -39,15 +40,20 @@ export function installTracks(
             sandbox,
         ) as string[],
     );
-    for (const {
-        label: { name },
-        labelStart,
-    } of tracks) {
-        if (name in sandbox || builtins.has(name)) {
-            throw new Error(
-                `track ${name} has the name of a DSL global, so it cannot be bound${lineSuffix(positions.at(labelStart))}`,
-            );
+    const installedNames = new Set<string>();
+    const defineTrackGetter = (name: string, labelStart?: number): void => {
+        if (installedNames.has(name)) {
+            return;
         }
+        if (name in sandbox || builtins.has(name)) {
+            if (labelStart !== undefined) {
+                throw new Error(
+                    `track ${name} has the name of a DSL global, so it cannot be bound${lineSuffix(positions.at(labelStart))}`,
+                );
+            }
+            return;
+        }
+        installedNames.add(name);
         Object.defineProperty(sandbox, name, {
             configurable: false,
             enumerable: false,
@@ -62,6 +68,12 @@ export function installTracks(
                 );
             },
         });
+    };
+    for (const {
+        label: { name },
+        labelStart,
+    } of tracks) {
+        defineTrackGetter(name, labelStart);
     }
     // `__sl_mixer` takes the tracks whose value the patch reads as always a
     // bus or a group, and `__sl_track` every other.
@@ -96,26 +108,19 @@ export function installTracks(
             writable: false,
         });
     }
-    Object.defineProperty(sandbox, SL_IN_FN, {
-        configurable: false,
-        enumerable: false,
-        value: <T>(name: string, fn: () => T): T =>
-            builder.withBinding(name, fn),
-        writable: false,
-    });
-    Object.defineProperty(sandbox, SL_VOID_FN, {
-        configurable: false,
-        enumerable: false,
-        value: <T>(name: string, callStart: number, fn: () => T): void => {
-            const result = builder.withBinding(name, fn);
-            if (result !== undefined) {
-                throw new Error(
-                    `Top-level call to ${name} must return void in .sl2; assign it to a track or const${lineSuffix(positions.at(callStart))}`,
-                );
-            }
-        },
-        writable: false,
-    });
+    for (const [fn, value] of Object.entries({
+        [SL_ENTER_FN]: (name: string): void => builder.enterBinding(name),
+        [SL_IN_FN]: <T>(name: string, run: () => T): T =>
+            builder.withBinding(name, run),
+        [SL_LEAVE_FN]: (): void => builder.enterBinding(null),
+    })) {
+        Object.defineProperty(sandbox, fn, {
+            configurable: false,
+            enumerable: false,
+            value,
+            writable: false,
+        });
+    }
 }
 
 /** Whether `value` is a bus or a group, or the `.track()` of one. */

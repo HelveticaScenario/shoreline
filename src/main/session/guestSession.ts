@@ -3,20 +3,26 @@ import type { QueuedTrigger } from '@modular/core';
 import type Hyperswarm from 'hyperswarm';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type {
-    AssetManifestEntry,
     ControlCommitResult,
     JoinSessionOptions,
     RemoteCursorState,
     SemanticControlIntent,
+    SessionAssetSyncState,
     SessionClockState,
     SessionControlApplyEvent,
+    SessionControlLocks,
     SessionPeer,
     SessionPlaybackCommand,
+    SessionPlaybackRunResult,
+    SessionSlotClaims,
     SessionSnapshot,
     SessionStatus,
 } from '../../shared/sessionTypes';
+import { isLiveControlApplyEvent } from '../../shared/liveControlSlotSync';
 import { defaultClock, sanitizeCursor, sanitizeDisplayName } from './clockSync';
+import type { StreamBlobToWriter } from './assetBlobWriter';
 import { GuestAssetCache } from './guestAssetCache';
+import { GuestAssetSync } from './guestAssetSync';
 import { GuestClockSync } from './guestClockSync';
 import { GuestConnection } from './guestConnection';
 import {
@@ -25,10 +31,16 @@ import {
     type GuestWelcomeWaiter,
 } from './guestControlHandler';
 import { GuestFileClient } from './guestFileClient';
+import {
+    requestEditorTabChange,
+    requestPromoteUntitled,
+    requestUntitledBuffer,
+} from './guestOpenEditors';
+import type { GuestPrepareRequest } from './guestPrepareAssets';
 import { GuestTransport } from './guestTransport';
 import { normalizeRelativePath } from './hostWorkspaceFs';
-import { SessionControlApplySchema } from './protocolControlSchemas';
-import { normalizeRoomCode } from './roomCode';
+import { sanitizeControlApplyEvent } from './protocolControlSchemas';
+import { guestKeyFor, normalizeRoomCode } from './roomCode';
 import type { SessionHostBridge } from './sessionTypesInternal';
 import { WorkspaceDocStore } from './workspaceDoc';
 
@@ -46,7 +58,13 @@ export class GuestSession implements GuestMessageContext {
     private selfName: string;
     hostName: string | null = null;
     peers: SessionPeer[] = [];
+    claims: SessionSlotClaims = {};
+    controlLocks: SessionControlLocks = {};
+    assetSync: SessionAssetSyncState | null = null;
     fileTree: FileTreeEntry[] = [];
+    openEditors: string[] = [];
+    openEditorsRev = 0;
+    hostActiveEditor: string | null = null;
     clock: SessionClockState = defaultClock();
     manifestReady = false;
     disposed = false;
@@ -57,6 +75,7 @@ export class GuestSession implements GuestMessageContext {
     readonly transport: GuestTransport;
     private readonly connection: GuestConnection;
     private readonly files: GuestFileClient;
+    private readonly localAssets: GuestAssetSync;
 
     private manifestWaitPromise: Promise<void> | null = null;
     private disposePromise: Promise<void> | null = null;
@@ -66,6 +85,7 @@ export class GuestSession implements GuestMessageContext {
         createSwarm: () => Hyperswarm,
         readonly onDisconnect: (reason: string) => void,
         options: JoinSessionOptions,
+        installIdentity: string,
     ) {
         this.roomCode = normalizeRoomCode(options.roomCode);
         this.selfName = sanitizeDisplayName(options.displayName, 'Guest');
@@ -98,6 +118,7 @@ export class GuestSession implements GuestMessageContext {
             createSwarm,
             docs: this.docs,
             getDisplayName: () => this.selfName,
+            guestKey: guestKeyFor(this.roomCode, installIdentity),
             isAwaitingApproval: () => this.awaitingApproval,
             isConnected: () => this.status === 'connected',
             isDisposed: () => this.disposed,
@@ -106,6 +127,17 @@ export class GuestSession implements GuestMessageContext {
             onControl: (msg) => handleGuestHostMessage(this, msg),
             onDisconnect: (reason) => this.onDisconnect(reason),
             roomCode: this.roomCode,
+        });
+        this.localAssets = new GuestAssetSync({
+            assetCache: this.assetCache,
+            bridge: this.bridge,
+            emitState: () => this.emitState(),
+            getSelf: () => ({ name: this.selfName, peerId: this.selfId }),
+            isDisposed: () => this.disposed,
+            sendControl: (msg) => {
+                this.connection.channels?.sendControl(msg);
+            },
+            streamBlob: this.streamBlob,
         });
     }
 
@@ -119,10 +151,16 @@ export class GuestSession implements GuestMessageContext {
 
     getSnapshot(): SessionSnapshot {
         return {
+            assetSync: this.assetSync ?? this.localAssets.getOwnDownload(),
             awaitingApproval: this.awaitingApproval,
+            claims: this.claims,
             clockOffsetMs: this.clockSync.roundedOffsetMs,
+            controlLocks: this.controlLocks,
             fileTree: this.fileTree,
+            hostActiveEditor: this.hostActiveEditor,
             hostName: this.hostName,
+            openEditors: [...this.openEditors],
+            openEditorsRev: this.openEditorsRev,
             peers: this.peers.map((p) => ({ ...p })),
             role: 'guest',
             roomCode: this.roomCode,
@@ -173,6 +211,24 @@ export class GuestSession implements GuestMessageContext {
         );
     };
 
+    onCancelPrepareAssets = (syncId: string): void => {
+        this.localAssets.onCancelPrepareAssets(syncId);
+    };
+
+    onPrepareAssets = (request: GuestPrepareRequest): void => {
+        this.localAssets.onPrepareAssets(request);
+    };
+
+    sendDocState = (filePath: string): void => {
+        const payload = this.docs.encodeSyncStep2(filePath);
+        if (payload) {
+            this.connection.channels?.sendYjs({ filePath, payload });
+        }
+    };
+
+    private readonly streamBlob: StreamBlobToWriter = (writer, signal) =>
+        this.transport.streamAssetFromHost(writer, signal);
+
     async start(): Promise<SessionSnapshot> {
         this.emitState();
         await this.connection.connect();
@@ -193,6 +249,8 @@ export class GuestSession implements GuestMessageContext {
     }
 
     private async runDispose(): Promise<void> {
+        this.localAssets.dispose();
+        this.bridge.discardPreparedSessionPatch();
         this.clockSync.dispose();
         this.transport.dispose(this.connection.channels);
         this.files.clearPendingOpens();
@@ -261,18 +319,40 @@ export class GuestSession implements GuestMessageContext {
         if (!this.isConnected() || !ch) {
             return;
         }
-        try {
-            const bufferPath = normalizeRelativePath(event.bufferPath);
-            const parsed = SessionControlApplySchema.safeParse({
-                ...event,
-                bufferPath,
-            });
-            if (!parsed.success) {
-                return;
-            }
-            ch.sendControl({
-                event: parsed.data,
+        const sanitized = sanitizeControlApplyEvent(event);
+        if (!sanitized) {
+            return;
+        }
+        if (isLiveControlApplyEvent(sanitized)) {
+            ch.sendControlBestEffort({
+                event: sanitized,
                 type: 'controlApply',
+            });
+        } else {
+            ch.sendControl({ event: sanitized, type: 'controlApply' });
+        }
+    }
+
+    setControlLock(
+        bufferPath: string,
+        controlId: string,
+        locked: boolean,
+    ): void {
+        const ch = this.connection.channels;
+        if (
+            !this.isConnected() ||
+            !ch ||
+            !controlId ||
+            controlId.length > 512
+        ) {
+            return;
+        }
+        try {
+            ch.sendControl({
+                action: locked ? 'acquire' : 'release',
+                bufferPath: normalizeRelativePath(bufferPath),
+                controlId,
+                type: 'controlLock',
             });
         } catch {
             // Ignore invalid buffer paths.
@@ -288,6 +368,26 @@ export class GuestSession implements GuestMessageContext {
         content: string,
     ): Promise<{ path: string; savedContent: string }> {
         return this.files.writeFileContent(relativePath, content);
+    }
+
+    openSharedEditor(relativePath: string): Promise<void> {
+        return requestEditorTabChange(this, 'openSharedEditor', relativePath);
+    }
+
+    createUntitledBuffer(content: string): Promise<{ path: string }> {
+        return requestUntitledBuffer(this, content);
+    }
+
+    closeSharedEditor(relativePath: string): Promise<void> {
+        return requestEditorTabChange(this, 'closeSharedEditor', relativePath);
+    }
+
+    promoteUntitled(
+        untitledPath: string,
+        filePath: string,
+        content: string,
+    ): Promise<{ path: string; savedContent: string }> {
+        return requestPromoteUntitled(this, untitledPath, filePath, content);
     }
 
     createFolder(relativePath: string): Promise<{ path: string }> {
@@ -317,13 +417,17 @@ export class GuestSession implements GuestMessageContext {
     requestPlaybackRun(
         bufferPath: string,
         trigger: QueuedTrigger,
-        tempoMeta?: { tempo: number; numerator: number; denominator: number },
-    ): Promise<SessionPlaybackCommand> {
-        return this.transport.sendRpc('playbackRun', {
-            bufferPath: normalizeRelativePath(bufferPath),
-            tempoMeta,
-            trigger,
-        }) as Promise<SessionPlaybackCommand>;
+    ): Promise<SessionPlaybackRunResult> {
+        return this.transport.sendRpc(
+            'playbackRun',
+            {
+                bufferPath: normalizeRelativePath(bufferPath),
+                trigger,
+            },
+            // Starting from stopped may wait while guests download large assets;
+            // cancellation or disconnect still rejects immediately.
+            0,
+        ) as Promise<SessionPlaybackRunResult>;
     }
 
     requestPlaybackStop(): Promise<SessionPlaybackCommand> {
@@ -333,18 +437,23 @@ export class GuestSession implements GuestMessageContext {
         ) as Promise<SessionPlaybackCommand>;
     }
 
-    async ensureAssetsForSource(
-        source: string,
-        filePath?: string,
-    ): Promise<void> {
+    async cancelAssetSync(): Promise<boolean> {
+        const localCancelled = this.localAssets.cancelLocal();
+        const res = (await this.transport.sendRpc('cancelAssetSync', {})) as {
+            ok?: boolean;
+        } | null;
+        return Boolean(res?.ok) || localCancelled;
+    }
+
+    async ensureAssetsForSource(source: string): Promise<void> {
         if (!this.manifestReady) {
             await this.waitForManifestReady();
         }
-        await this.assetCache.ensureAssetsReferencedInSource(
-            source,
-            (writer) => this.transport.streamAssetFromHost(writer),
-            filePath,
-        );
+        const needed = this.assetCache.findReferencedEntries(source);
+        if (needed.length === 0) {
+            return;
+        }
+        await this.localAssets.ensureEntriesWithLocalBanner(needed);
     }
 
     async ensureAssetPath(relativePath: string): Promise<string | null> {
@@ -356,9 +465,10 @@ export class GuestSession implements GuestMessageContext {
         if (!entry) {
             return null;
         }
-        return this.assetCache.ensureAsset(entry, (writer) =>
-            this.transport.streamAssetFromHost(writer),
-        );
+        if (!this.assetCache.hasBlob(entry.sha256) && !this.assetSync) {
+            await this.localAssets.ensureEntriesWithLocalBanner([entry]);
+        }
+        return this.assetCache.ensureAsset(entry, this.streamBlob);
     }
 
     private async waitForManifestReady(): Promise<void> {
@@ -367,17 +477,13 @@ export class GuestSession implements GuestMessageContext {
         }
         if (!this.manifestWaitPromise) {
             this.manifestWaitPromise = this.transport
-                .sendRpc('waitManifest', {})
-                .then((res) => {
-                    const manifest = (
-                        res as { manifest?: AssetManifestEntry[] }
-                    )?.manifest;
-                    if (Array.isArray(manifest)) {
-                        this.assetCache.updateManifest(manifest);
-                    }
+                .sendRpc('waitManifest', {}, 60_000)
+                .then(() => {
                     this.manifestReady = true;
                 })
-                .catch(() => {})
+                .catch((err) => {
+                    console.warn('[session] waitManifest failed:', err);
+                })
                 .finally(() => {
                     this.manifestWaitPromise = null;
                 });

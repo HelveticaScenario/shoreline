@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
-import { normalizeLf } from '../../shared/sessionPaths';
+import { isSessionUntitledPath, normalizeLf } from '../../shared/sessionPaths';
 import {
     deleteWorkspacePath,
     normalizeRelativePath,
@@ -42,38 +42,44 @@ export class HostFileStore {
         Promise<{ content: string; savedContent: string; state: Uint8Array }>
     >();
     private fsMutationGen = 0;
-    private refreshInFlight = false;
+    private refreshInFlight: Promise<void> | null = null;
     private refreshDirty = false;
 
     constructor(private readonly hooks: HostFileStoreHooks) {}
 
-    async refreshWorkspace(): Promise<void> {
+    /**
+     * Relist the tree and rebuild the manifest. A call made while a refresh
+     * runs joins it, and resolves after a further pass that starts after the call.
+     */
+    refreshWorkspace(): Promise<void> {
         if (this.hooks.isDisposed()) {
-            return;
+            return Promise.resolve();
         }
         if (this.refreshInFlight) {
             this.refreshDirty = true;
-            return;
+            return this.refreshInFlight;
         }
-        this.refreshInFlight = true;
-        try {
-            do {
-                this.refreshDirty = false;
-                if (this.hooks.isDisposed()) {
-                    break;
-                }
-                const tree = await this.hooks.bridge.listWorkspaceTree(
-                    this.hooks.workspaceRoot,
-                );
-                const manifest = await this.hooks.rebuildAssetManifest(tree);
-                if (this.hooks.isDisposed()) {
-                    break;
-                }
-                this.hooks.onWorkspaceRefreshed(tree, manifest);
-            } while (this.refreshDirty);
-        } finally {
-            this.refreshInFlight = false;
-        }
+        this.refreshInFlight = this.runRefresh().finally(() => {
+            this.refreshInFlight = null;
+        });
+        return this.refreshInFlight;
+    }
+
+    private async runRefresh(): Promise<void> {
+        do {
+            this.refreshDirty = false;
+            if (this.hooks.isDisposed()) {
+                break;
+            }
+            const tree = await this.hooks.bridge.listWorkspaceTree(
+                this.hooks.workspaceRoot,
+            );
+            const manifest = await this.hooks.rebuildAssetManifest(tree);
+            if (this.hooks.isDisposed()) {
+                break;
+            }
+            this.hooks.onWorkspaceRefreshed(tree, manifest);
+        } while (this.refreshDirty);
     }
 
     clearPendingOpens(): void {
@@ -85,6 +91,7 @@ export class HostFileStore {
             path: string;
             content: string;
             savedContent: string;
+            yjsState?: Uint8Array;
         }>,
     ): void {
         if (!buffers) {
@@ -93,8 +100,10 @@ export class HostFileStore {
         for (const buf of buffers) {
             try {
                 const norm = normalizeRelativePath(buf.path);
-                this.hooks.docs.ensureDoc(norm, buf.content);
-                this.hooks.docs.markSaved(norm, buf.savedContent);
+                this.hooks.docs.ensureDoc(norm, buf.content, buf.yjsState);
+                if (!isSessionUntitledPath(norm)) {
+                    this.hooks.docs.markSaved(norm, buf.savedContent);
+                }
             } catch {
                 // Skip paths outside the workspace.
             }
@@ -110,9 +119,16 @@ export class HostFileStore {
         if (existing !== null && existingState !== null) {
             return {
                 content: existing,
-                savedContent: docs.getSavedContent(normalizedPath) ?? existing,
+                savedContent: isSessionUntitledPath(normalizedPath)
+                    ? ''
+                    : (docs.getSavedContent(normalizedPath) ?? existing),
                 state: existingState,
             };
+        }
+        if (isSessionUntitledPath(normalizedPath)) {
+            docs.ensureDoc(normalizedPath, '');
+            const state = docs.encodeState(normalizedPath)!;
+            return { content: '', savedContent: '', state };
         }
         const inFlight = this.inFlightOpens.get(normalizedPath);
         if (inFlight) {
@@ -167,9 +183,58 @@ export class HostFileStore {
         return { savedContent: content };
     }
 
+    async promoteUntitledToFile(
+        untitledPath: string,
+        filePath: string,
+        rawContent: string,
+    ): Promise<{ path: string; savedContent: string }> {
+        const untitledNorm = normalizeRelativePath(untitledPath);
+        const fileNorm = normalizeRelativePath(filePath);
+        if (!isSessionUntitledPath(untitledNorm)) {
+            throw new Error(`Not an untitled buffer: ${untitledPath}`);
+        }
+        if (isSessionUntitledPath(fileNorm)) {
+            throw new Error(`Cannot save untitled buffer to untitled path`);
+        }
+        const hasLiveDoc = this.hooks.docs.has(untitledNorm);
+        // Prefer Host's live collaborative Yjs content over the caller's
+        // pre-dialog snapshot so peer edits made while the OS Save dialog was
+        // open are never overwritten.
+        const content = hasLiveDoc
+            ? (this.hooks.docs.getContent(untitledNorm) ??
+              normalizeLf(rawContent))
+            : normalizeLf(rawContent);
+        const absPath = resolveInsideWorkspace(
+            this.hooks.workspaceRoot,
+            fileNorm,
+        );
+        const existedOnDisk = fs.existsSync(absPath);
+        await writeDiskFromEditor(absPath, content, this.hooks.bridge);
+        if (hasLiveDoc) {
+            this.hooks.docs.rename(untitledNorm, fileNorm);
+            this.hooks.docs.markSaved(fileNorm, content);
+        } else {
+            this.hooks.docs.ensureDoc(fileNorm, content);
+            this.hooks.docs.markSaved(fileNorm, content);
+        }
+        this.hooks.bridge.onPathRenamed?.({
+            newPath: fileNorm,
+            oldPath: untitledNorm,
+        });
+        this.hooks.onPathRenamed(untitledNorm, fileNorm);
+        this.hooks.bridge.onFileSaved(fileNorm, content);
+        this.hooks.onFileSaved(fileNorm, content);
+        if (!existedOnDisk) {
+            await this.refreshWorkspace();
+        }
+        return { path: fileNorm, savedContent: content };
+    }
+
+    /** Writes a file for `authorPeerId`, the author of what it changes in an open doc. */
     async writeFileContent(
         relativePath: string,
         rawContent: string,
+        authorPeerId: string,
     ): Promise<{ path: string; savedContent: string }> {
         const normalized = normalizeRelativePath(relativePath);
         const content = normalizeLf(rawContent);
@@ -180,7 +245,7 @@ export class HostFileStore {
         const existedOnDisk = fs.existsSync(absPath);
         await writeDiskFromEditor(absPath, content, this.hooks.bridge);
         if (this.hooks.docs.has(normalized)) {
-            this.hooks.docs.syncFromDisk(normalized, content);
+            this.hooks.docs.syncFromDisk(normalized, content, authorPeerId);
         } else {
             this.hooks.docs.ensureDoc(normalized, content);
             this.hooks.docs.markSaved(normalized, content);

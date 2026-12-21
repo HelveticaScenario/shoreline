@@ -71,12 +71,17 @@ extracts('The expression a cursor is on', [
     ],
     [
         'right after a value',
-        "const a = $btn('go'¦)",
+        ["const g = $cGroup('G')", "const a = $btn('go', g¦)"],
         {
-            constant: ["const extracted = $btn('go')", 'const a = extracted'],
+            constant: [
+                "const g = $cGroup('G')",
+                "const extracted = $btn('go', g)",
+                'const a = extracted',
+            ],
             function: [
+                "const g = $cGroup('G')",
                 'function extractedFn() {',
-                "  return $btn('go')",
+                "  return $btn('go', g)",
                 '}',
                 'const a = extractedFn()',
             ],

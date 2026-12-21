@@ -8,6 +8,24 @@ import type {
 import type { QueuedTrigger } from '@modular/core';
 import type { AssetKind } from './assetFiles';
 import type { FileTreeEntry } from './ipcTypes';
+import type { SessionAssetSyncState } from './sessionAssetSyncTypes';
+import type {
+    SessionControlLocks,
+    SessionSlotClaims,
+} from './sessionClaimTypes';
+
+export type {
+    SessionAssetSyncState,
+    SessionPeerAssetProgress,
+} from './sessionAssetSyncTypes';
+export type {
+    BufferControlLocks,
+    BufferSlotClaims,
+    SessionControlLock,
+    SessionControlLocks,
+    SessionSlotClaims,
+    SlotClaimRecord,
+} from './sessionClaimTypes';
 
 export type SessionRole = 'host' | 'guest';
 
@@ -47,7 +65,7 @@ export interface SessionCursorEvent {
     cursor: RemoteCursorState | null;
 }
 
-/** Shared linear bar-clock timeline anchored in Host wall-clock ms. */
+/** Shared piecewise-linear bar-clock timeline anchored in Host wall-clock ms. */
 export interface SessionClockState {
     originHostMs: number;
     originBar: number;
@@ -55,6 +73,15 @@ export interface SessionClockState {
     numerator: number;
     denominator: number;
     playing: boolean;
+    /** Optional deferred tempo/time-signature transition taking effect at `nextOriginBar`. */
+    nextOriginBar?: number;
+    nextTempo?: number;
+    nextNumerator?: number;
+    nextDenominator?: number;
+    /** When true, crossing `nextOriginBar` also resets bar phase/index to 0 (patch switch). */
+    nextResetBar?: boolean;
+    /** Changes each time the host restarts the transport, and only then. */
+    restartEpoch?: number;
 }
 
 /** Workspace asset entry indexed by the Host for on-demand streaming. */
@@ -86,6 +113,14 @@ export type SessionPlaybackCommand =
           senderId: string;
           seq: number;
       };
+
+/**
+ * What a run request settles to: the command every peer applies, or
+ * `cancelled` when a newer run, a stop or a cancelled asset sync superseded
+ * it. A cancelled run is not a failure; a failure rejects.
+ */
+export type SessionPlaybackRunResult =
+    SessionPlaybackCommand | { kind: 'cancelled' };
 
 export type MixerControlAction =
     | { type: 'state'; prop: 'mute' | 'solo'; value: boolean }
@@ -138,6 +173,8 @@ export type SemanticControlIntent =
           group: string[];
           label: string;
           value: number;
+          /** True for code-only edits that do not change live audio. */
+          codeOnly?: boolean;
       }
     | {
           kind: 'button';
@@ -158,6 +195,8 @@ export type SemanticControlIntent =
           bufferPath: string;
           trackKey: string;
           main?: boolean;
+          /** True for code-only (Ctrl/Cmd) edits that do not change live audio. */
+          codeOnly?: boolean;
           action: MixerControlAction;
       }
     | {
@@ -194,15 +233,21 @@ export type SemanticControlIntent =
 
 export interface ControlCommitResult {
     applied: boolean;
-    reason?: 'missing' | 'stale' | 'syntax-guard' | 'no-change' | 'invalid';
+    reason?:
+        | 'missing'
+        | 'stale'
+        | 'syntax-guard'
+        | 'no-change'
+        | 'invalid'
+        | 'locked';
     /** True when a mixer commit removed the track's `.track(...)` call. */
     dropsTrack?: boolean;
 }
 
 /**
- * Live audio + UI control update broadcast to remote peers on mouse-up (for
- * sliders, toggle buttons, mixer faders/knobs/mute/solo, inline EQs and
- * keyframes) or mouse-down/up (for momentary `$btn` gates).
+ * Live audio + UI control update broadcast to remote peers during drags
+ * (`live: true`, throttled best-effort) and on commit (`live: false`/omitted,
+ * reliable), or on press/release for momentary `$btn` gates.
  */
 export type SessionControlApplyEvent =
     | {
@@ -211,6 +256,8 @@ export type SessionControlApplyEvent =
           group: string[];
           label: string;
           value: number;
+          /** True for throttled mid-drag streaming updates; false/omitted on final commit. */
+          live?: boolean;
       }
     | {
           kind: 'button';
@@ -224,7 +271,10 @@ export type SessionControlApplyEvent =
           kind: 'mixer';
           bufferPath: string;
           trackKey: string;
+          main?: boolean;
           action: MixerControlAction;
+          /** True for throttled mid-drag streaming updates; false/omitted on final commit. */
+          live?: boolean;
       }
     | {
           kind: 'inlinePanel';
@@ -232,6 +282,13 @@ export type SessionControlApplyEvent =
           panelKind: 'eq' | 'keyframes';
           panelIndex: number;
           params: Record<string, unknown>;
+          /** True for throttled mid-drag streaming updates; false/omitted on final commit. */
+          live?: boolean;
+          /** Optional semantic intent used to live-preview code on remote peers without touching undo. */
+          previewIntent?: Extract<
+              SemanticControlIntent,
+              { kind: 'eq' | 'keyframes' }
+          >;
       };
 
 /** Opaque Yjs CRDT update exchanged between Renderer and Main over IPC. */
@@ -257,6 +314,8 @@ export interface InitialHostBuffer {
     path: string;
     content: string;
     savedContent: string;
+    /** Optional pre-existing solo `Y.Doc` state update so hosting preserves CRDT identity and undo history. */
+    yjsState?: Uint8Array;
 }
 
 export interface PendingJoinRequest {
@@ -283,6 +342,18 @@ export interface SessionSnapshot {
     workspaceRoot: string | null;
     /** Currently active synced file tree when in a session. */
     fileTree: FileTreeEntry[];
+    /** Shared open editor buffer paths (workspace-relative files and `untitled:<n>`) synced across all peers. */
+    openEditors?: string[];
+    /** Monotonic Host revision for `openEditors` so RPC replies and control broadcasts never race. */
+    openEditorsRev?: number;
+    /** Host's currently active editor buffer path (used to focus the same tab when joining). */
+    hostActiveEditor?: string | null;
+    /** Live per-buffer slot ownership claims across connected peers. */
+    claims?: SessionSlotClaims;
+    /** Active per-buffer control locks held while a peer drags a slider or mixer control. */
+    controlLocks?: SessionControlLocks;
+    /** Active pre-start asset sync progress while delaying playback from stopped. */
+    assetSync?: SessionAssetSyncState | null;
     /** Last error surfaced to the user, if any. */
     error?: string;
 }
@@ -291,6 +362,15 @@ export interface HostSessionOptions {
     displayName: string;
     roomCode?: string;
     initialBuffers?: InitialHostBuffer[];
+    /** Ordered list of open editor session paths (workspace files & `untitled:<n>`) when hosting starts. */
+    initialOpenEditors?: string[];
+    /** Host's active editor session path when hosting starts. */
+    initialActiveEditor?: string | null;
+    /**
+     * The buffer whose patch the host plays when hosting starts: its session
+     * path and the stable buffer id its run was sent with.
+     */
+    initialPlaying?: { path: string; sourceId: string | null } | null;
 }
 
 export interface JoinSessionOptions {

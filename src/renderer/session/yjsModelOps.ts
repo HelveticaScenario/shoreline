@@ -28,6 +28,22 @@ export interface BindableTextModel {
     ): unknown;
 }
 
+/** The model range between two offsets. */
+export function rangeBetween(
+    model: BindableTextModel,
+    startOffset: number,
+    endOffset: number,
+) {
+    const start = model.getPositionAt(startOffset);
+    const end = model.getPositionAt(endOffset);
+    return {
+        endColumn: end.column,
+        endLineNumber: end.lineNumber,
+        startColumn: start.column,
+        startLineNumber: start.lineNumber,
+    };
+}
+
 export interface LocalContentChange {
     rangeOffset: number;
     rangeLength: number;
@@ -40,7 +56,8 @@ interface RawEditOp {
     text: string;
 }
 
-function yDeltaToEditOps(delta: Y.YTextEvent['delta']): RawEditOp[] {
+/** A `Y.Text` delta as edits in the changed doc's old offsets. */
+export function yDeltaToEditOps(delta: Y.YTextEvent['delta']): RawEditOp[] {
     const ops: RawEditOp[] = [];
     let preOffset = 0;
     for (const item of delta) {
@@ -160,24 +177,19 @@ export function applyYDeltaToModel(
     withApplyingRemote: (fn: () => void) => void,
 ): void {
     setModelLfQuietly(model, eolLf, withApplyingRemote);
+    if (normalizeLf(model.getValue()) === expectedText) {
+        return;
+    }
     const ops = yDeltaToEditOps(delta);
     withApplyingRemote(() => {
         if (ops.length > 0) {
-            const edits = ops.map((op) => {
-                const start = model.getPositionAt(op.startOffset);
-                const end = model.getPositionAt(op.endOffset);
-                return {
+            model.applyEdits(
+                ops.map((op) => ({
                     forceMoveMarkers: false,
-                    range: {
-                        endColumn: end.column,
-                        endLineNumber: end.lineNumber,
-                        startColumn: start.column,
-                        startLineNumber: start.lineNumber,
-                    },
+                    range: rangeBetween(model, op.startOffset, op.endOffset),
                     text: op.text,
-                };
-            });
-            model.applyEdits(edits);
+                })),
+            );
         }
         if (normalizeLf(model.getValue()) !== expectedText) {
             model.applyEdits([
@@ -191,15 +203,17 @@ export function applyYDeltaToModel(
     });
 }
 
+/** Moves the docs at or under `oldRel` to `newRel`, and returns them. */
 export function renameDocEntries<T extends { path: string; disposed: boolean }>(
     docs: Map<string, T>,
     oldRel: string,
     newRel: string,
     disposeEntry: (entry: T) => void,
-): void {
+): T[] {
     if (oldRel === newRel) {
-        return;
+        return [];
     }
+    const moved: T[] = [];
     const moveKey = (fromKey: string, toKey: string, entry: T) => {
         const existingDest = docs.get(toKey);
         if (existingDest && existingDest !== entry) {
@@ -208,6 +222,7 @@ export function renameDocEntries<T extends { path: string; disposed: boolean }>(
         docs.delete(fromKey);
         entry.path = toKey;
         docs.set(toKey, entry);
+        moved.push(entry);
     };
     const direct = docs.get(oldRel);
     if (direct && !direct.disposed) {
@@ -219,4 +234,5 @@ export function renameDocEntries<T extends { path: string; disposed: boolean }>(
             moveKey(key, `${newRel}${key.slice(oldRel.length)}`, entry);
         }
     }
+    return moved;
 }

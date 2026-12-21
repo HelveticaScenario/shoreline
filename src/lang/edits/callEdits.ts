@@ -1,7 +1,6 @@
 /** Finding a module call by its callee's offset, and editing its config. */
 import type { ShorelineNode } from '../ast';
 import { callArguments } from '../astLiterals';
-import type { PatchDialect } from '../dialect';
 import { parseShoreline, type ParseResult } from '../parser';
 import { calledName } from '../runTable/callAnchor';
 import { nodesAround } from '../walk';
@@ -44,9 +43,8 @@ export function locateCall(
     source: string,
     anchor: number,
     name: string,
-    dialect?: PatchDialect,
 ): FoundCall {
-    const patch = parseShoreline(source, { dialect });
+    const patch = parseShoreline(source);
     const found = findCallAt(patch, anchor, name);
     if (!found) {
         return { ok: false, reason: 'stale' };

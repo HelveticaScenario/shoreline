@@ -141,7 +141,7 @@ describe('vuMeters emission', () => {
     });
 
     test('no outs produce an empty vuMeters list', () => {
-        const patch = execPatch(`$sine('c4')`);
+        const patch = execPatch(`const _ = $sine('c4')`);
         expect(vuMeters(patch)).toEqual([]);
         const root = moduleById(patch, 'ROOT_OUTPUT');
         expect(root.moduleType).toBe('$signal');
@@ -397,7 +397,10 @@ describe('gate chain compilation', () => {
         const patch = execPatch(`_lead: $sine('c4').track({ gain: 2 })`);
         // Tap = the gain stage; the gate stage reads from it.
         expect(moduleById(patch, '__vuTap_lead').moduleType).toBe('$gain');
-        expect(moduleById(patch, '__vuMute_lead').params.value).toBe(0);
+        expect(patch.mixer?.strips[0]).toMatchObject({
+            mute: true,
+            muteModuleId: '__vuMute_lead',
+        });
     });
 
     test('a fresh execution resets ordinals and labels', () => {
@@ -413,11 +416,16 @@ describe('gate chain compilation', () => {
 });
 
 describe('$trackTap', () => {
+    /** The `$signal` module created inside binding `name`. */
+    function signalByBinding(patch: PatchGraph, name: string): ModuleSpec {
+        return moduleById(patch, `${name}/$signal-1`);
+    }
+
     /** The cable(s) feeding the `probe` $signal's value. */
     function probe(
         patch: PatchGraph,
     ): { lane: number; module: string; port: string }[] {
-        const source = moduleById(patch, 'probe').params.value;
+        const source = signalByBinding(patch, 'probe').params.value;
         return (Array.isArray(source) ? source : [source]) as {
             lane: number;
             module: string;
@@ -427,7 +435,7 @@ describe('$trackTap', () => {
 
     test('the tap is its post-gate audio, one lane', () => {
         const patch = execPatch(`
-            $signal($trackTap('bass'), { id: 'probe' })
+            const probe = $signal($trackTap('bass'))
             bass: $saw('c2')
         `);
         expect(probe(patch)).toHaveLength(1);
@@ -441,14 +449,14 @@ describe('$trackTap', () => {
     test('a mono out taps one lane', () => {
         const patch = execPatch(`
             bass$0m: $saw('c2')
-            $signal($trackTap('bass'), { id: 'probe' })
+            const probe = $signal($trackTap('bass'))
         `);
         expect(probe(patch)).toHaveLength(1);
     });
 
     test('.active taps the mute/solo gate', () => {
         const patch = execPatch(`
-            $signal($trackTap('bass').active, { id: 'probe' })
+            const probe = $signal($trackTap('bass').active)
             bass: $saw('c2')
             S_lead: $sine('c4')
         `);
@@ -456,18 +464,17 @@ describe('$trackTap', () => {
             module: '__vuMute_bass',
             port: 'output',
         });
-        expect(moduleById(patch, '__vuMute_bass').params.value).toBe(0);
     });
 
     test('.level and .panning tap the lifted controls', () => {
         const patch = execPatch(`
             const tap = $trackTap('bass')
             bass: $saw('c2').track({ gain: 3, pan: -2 })
-            $signal(tap.level, { id: 'probe' })
-            $signal(tap.panning, { id: 'panProbe' })
+            const probe = $signal(tap.level)
+            const panProbe = $signal(tap.panning)
         `);
         expect(probe(patch)[0]).toMatchObject({ module: '__vuGain_bass' });
-        expect(moduleById(patch, 'panProbe').params.value).toMatchObject([
+        expect(signalByBinding(patch, 'panProbe').params.value).toMatchObject([
             { module: '__vuPan_bass' },
         ]);
     });
@@ -488,33 +495,33 @@ describe('$trackTap', () => {
 
     test('other gain and pan signals are tapped through a ranged $signal', () => {
         const patch = execPatch(`
-            const g = $signal(4, { id: 'g' })
-            const p = $signal(1, { id: 'p' })
+            const g = $signal(4)
+            const p = $signal(1)
             bass: $saw('c2').track({ gain: g, pan: p })
-            $signal($trackTap('bass').level, { id: 'probe' })
-            $signal($trackTap('bass').panning, { id: 'panProbe' })
+            const probe = $signal($trackTap('bass').level)
+            const panProbe = $signal($trackTap('bass').panning)
         `);
         expect(wrapped(patch, probe(patch))).toMatchObject({
             max: 10,
             min: 0,
-            value: { module: 'g' },
+            value: { module: 'g/$signal-1' },
         });
         expect(
-            wrapped(patch, moduleById(patch, 'panProbe').params.value),
-        ).toMatchObject({ max: 5, min: -5, value: { module: 'p' } });
+            wrapped(patch, signalByBinding(patch, 'panProbe').params.value),
+        ).toMatchObject({ max: 5, min: -5, value: { module: 'p/$signal-1' } });
     });
 
     test('a mono out pans center', () => {
         const patch = execPatch(`
             bass$0m: $saw('c2')
-            $signal($trackTap('bass').panning, { id: 'probe' })
+            const probe = $signal($trackTap('bass').panning)
         `);
         expect(wrapped(patch, probe(patch)).value).toBe(0);
     });
 
     /** The `$remap` params behind a probe on `x.range(...)`. */
-    function remapParams(patch: PatchGraph, id: string) {
-        const [cable] = moduleById(patch, id).params.value as {
+    function remapParams(patch: PatchGraph, binding: string) {
+        const [cable] = signalByBinding(patch, binding).params.value as {
             module: string;
         }[];
         const remap = moduleById(patch, cable.module);
@@ -525,9 +532,9 @@ describe('$trackTap', () => {
     test('properties map from the ranges their controls declare', () => {
         const patch = execPatch(`
             bass: $saw('c2')
-            $signal(bass.active.range(-1, 1), { id: 'active' })
-            $signal(bass.level.range(-1, 1), { id: 'level' })
-            $signal(bass.panning.range(-1, 1), { id: 'pan' })
+            const active = $signal(bass.active.range(-1, 1))
+            const level = $signal(bass.level.range(-1, 1))
+            const pan = $signal(bass.panning.range(-1, 1))
         `);
         const sources = {
             active: '__vuMute_bass',
@@ -557,7 +564,7 @@ describe('$trackTap', () => {
     test('a ranged gain signal is tapped, lending .level its range', () => {
         const patch = execPatch(`
             bass: $saw('c2').track({ gain: $sine('1hz').range(1, 4) })
-            $signal($trackTap('bass').level.range(-1, 1), { id: 'level' })
+            const level = $signal($trackTap('bass').level.range(-1, 1))
         `);
         const level = remapParams(patch, 'level');
         expect(level).not.toHaveProperty('inMin');
@@ -568,7 +575,7 @@ describe('$trackTap', () => {
     test('a sequenced gain reads its $cycle', () => {
         const patch = execPatch(`
             bass: $saw('c2').track({ gain: $('1 4') })
-            $signal($trackTap('bass').level, { id: 'probe' })
+            const probe = $signal($trackTap('bass').level)
         `);
         const cycles = patch.modules.filter((m) => m.moduleType === '$cycle');
         expect(cycles).toHaveLength(1);
@@ -580,25 +587,26 @@ describe('$trackTap', () => {
     test('several gain lanes read as the first', () => {
         const patch = execPatch(`
             const a = $sine('1hz').range(1, 2)
-            const b = $signal(4, { id: 'b' })
+            const b = $signal(4)
             bass: $saw('c2').track({ gain: [a, b] })
             mid: $saw('c3').track({ gain: $g1([b, a]) })
-            $signal($trackTap('bass').level, { id: 'bassProbe' })
-            $signal($trackTap('mid').level, { id: 'midProbe' })
+            const bassProbe = $signal($trackTap('bass').level)
+            const midProbe = $signal($trackTap('mid').level)
         `);
-        const [first] = moduleById(patch, 'bassProbe').params.value as {
+        const [first] = signalByBinding(patch, 'bassProbe').params.value as {
             module: string;
         }[];
         expect(moduleById(patch, first.module).moduleType).toBe('$remap');
         expect(
-            wrapped(patch, moduleById(patch, 'midProbe').params.value).value,
-        ).toMatchObject({ module: 'b' });
+            wrapped(patch, signalByBinding(patch, 'midProbe').params.value)
+                .value,
+        ).toMatchObject({ module: 'b/$signal-1' });
     });
 
     test('a mono out taps its gain', () => {
         const patch = execPatch(`
             bass$0m: $saw('c2').track({ gain: 2 })
-            $signal($trackTap('bass').level, { id: 'probe' })
+            const probe = $signal($trackTap('bass').level)
         `);
         expect(probe(patch)[0]).toMatchObject({ module: '__vuGain_bass' });
         expect(moduleById(patch, '__vuGain_bass').params.value).toBe(2);
@@ -608,11 +616,12 @@ describe('$trackTap', () => {
         const patch = execPatch(`
             const gain = $deferred()
             bass: $saw('c2').track({ gain })
-            $signal($trackTap('bass').level, { id: 'probe' })
-            gain.set($signal(3, { id: 'g' }))
+            const probe = $signal($trackTap('bass').level)
+            const g = $signal(3)
+            const _ = gain.set(g)
         `);
         expect(wrapped(patch, probe(patch)).value).toMatchObject({
-            module: 'g',
+            module: 'g/$signal-1',
         });
     });
 
@@ -620,8 +629,8 @@ describe('$trackTap', () => {
         const patch = execPatch(`
             const gain = $deferred()
             bass: $saw('c2').track({ gain })
-            $signal($trackTap('bass').level.range(-1, 1), { id: 'level' })
-            gain.set($sine('1hz').range(1, 4))
+            const level = $signal($trackTap('bass').level.range(-1, 1))
+            const _ = gain.set($sine('1hz').range(1, 4))
         `);
         const [cable] = remapParams(patch, 'level').input as {
             module: string;
@@ -641,15 +650,15 @@ describe('$trackTap', () => {
 
     test('taps of one out share its sources', () => {
         const patch = execPatch(`
-            const g = $signal(4, { id: 'g' })
+            const g = $signal(4)
             bass: $saw('c2').track({ gain: g })
             mid: $saw('c3').track({ gain: g })
-            $signal($trackTap('bass').level, { id: 'one' })
-            $signal($trackTap('bass').level, { id: 'two' })
-            $signal($trackTap('mid').level, { id: 'three' })
+            const one = $signal($trackTap('bass').level)
+            const two = $signal($trackTap('bass').level)
+            const three = $signal($trackTap('mid').level)
         `);
         const [one, two, three] = ['one', 'two', 'three'].map(
-            (id) => moduleById(patch, id).params.value,
+            (id) => signalByBinding(patch, id).params.value,
         );
         expect(two).toEqual(one);
         expect(three).not.toEqual(one);
@@ -658,7 +667,7 @@ describe('$trackTap', () => {
     test('a pattern gain plays through its $cycle', () => {
         const patch = execPatch(`
             bass: $saw('c2').track({ gain: $('1 4') })
-            $signal($trackTap('bass').level, { id: 'probe' })
+            const probe = $signal($trackTap('bass').level)
         `);
         expect(
             patch.modules.filter((m) => m.moduleType === '$cycle').length,
@@ -668,12 +677,12 @@ describe('$trackTap', () => {
     test('slices keep the tap properties', () => {
         const patch = execPatch(`
             bass: $saw('c2')
-            const [left] = $trackTap('bass').chunk(1)
-            $signal(left.active, { id: 'probe' })
-            $signal(left, { id: 'audio' })
+            const left = $trackTap('bass').chunk(1)[0]
+            const probe = $signal(left.active)
+            const audio = $signal(left)
         `);
         expect(probe(patch)[0]).toMatchObject({ module: '__vuMute_bass' });
-        expect(moduleById(patch, 'audio').params.value).toHaveLength(1);
+        expect(signalByBinding(patch, 'audio').params.value).toHaveLength(1);
     });
 
     test('a control driven by a tap meters the resolved source', () => {
@@ -693,12 +702,14 @@ describe('$trackTap', () => {
         expect(() =>
             runPatch(`
                 lead: $sine('c4')
-                $signal($trackTap('laed'), { id: 'probe' })
+                const probe = $signal($trackTap('laed'))
             `),
         ).toThrow(/no track is named "laed"/);
     });
 
     test('an empty name throws', () => {
-        expect(() => runPatch(`$trackTap('')`)).toThrow(/non-empty string/);
+        expect(() => runPatch(`const _ = $trackTap('')`)).toThrow(
+            /non-empty string/,
+        );
     });
 });

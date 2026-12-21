@@ -1,5 +1,6 @@
 interface AudioControlsProps {
     isRunning: boolean;
+    isSyncingAssets?: boolean;
     isRecording: boolean;
     onStop: () => void;
     onStartRecording: () => void;
@@ -9,6 +10,7 @@ interface AudioControlsProps {
 
 export function AudioControls({
     isRunning,
+    isSyncingAssets = false,
     isRecording: _isRecording,
     onStop,
     onStartRecording: _onStartRecording,
@@ -20,6 +22,7 @@ export function AudioControls({
             <div className="control-buttons">
                 <button
                     onClick={onUpdatePatch}
+                    disabled={isSyncingAssets}
                     className="btn btn-primary"
                     title="Ctrl+Enter"
                 >
@@ -28,7 +31,7 @@ export function AudioControls({
 
                 <button
                     onClick={onStop}
-                    disabled={!isRunning}
+                    disabled={!isRunning && !isSyncingAssets}
                     className="btn btn-danger"
                     title="Ctrl+."
                 >

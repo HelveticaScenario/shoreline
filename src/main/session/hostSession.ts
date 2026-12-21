@@ -2,6 +2,7 @@ import type { Duplex } from 'node:stream';
 import type { QueuedTrigger } from '@modular/core';
 import type Hyperswarm from 'hyperswarm';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
+import { isSessionUntitledPath } from '../../shared/sessionPaths';
 import type {
     ControlCommitResult,
     HostSessionOptions,
@@ -9,23 +10,32 @@ import type {
     SemanticControlIntent,
     SessionControlApplyEvent,
     SessionPlaybackCommand,
+    SessionPlaybackRunResult,
     SessionSnapshot,
     SessionStatus,
 } from '../../shared/sessionTypes';
 import { sanitizeCursor } from './clockSync';
+import { adoptedRun } from './hostAdoptPlaying';
+import { HostAssetBarrier, type AssetProgressUpdate } from './hostAssetBarrier';
 import { HostAssetStore } from './hostAssetStore';
 import { HostControlCommitQueue } from './hostControlQueue';
 import { HostFileStore } from './hostFileStore';
+import { HostHeldGates } from './hostHeldGates';
+import { applyHostControlEvent, liveAnchorFor } from './hostLiveControl';
+import { HostOpenEditors } from './hostOpenEditors';
 import { HostPeerRegistry } from './hostPeers';
 import { HostPlaybackController } from './hostPlayback';
+import { HostPlaybackRunner } from './hostPlaybackRunner';
+import { HostSlotClaims } from './hostSlotClaims';
+import { matchesOrUnder } from './sessionPathMaps';
 import {
     handleGuestControlMessage,
     handleGuestYjsSync,
     registerHostRpcResponders,
-    sanitizeControlApplyEvent,
     type HostRpcTarget,
 } from './hostRpc';
 import { normalizeRelativePath } from './hostWorkspaceFs';
+import { sanitizeControlApplyEvent } from './protocolControlSchemas';
 import {
     generateRoomCode,
     normalizeRoomCode,
@@ -48,13 +58,19 @@ export class HostSession implements HostRpcTarget {
 
     private swarm: Hyperswarm | null = null;
     private fileTree: FileTreeEntry[] = [];
+    private readonly editors: HostOpenEditors;
 
     private readonly assetStore: HostAssetStore;
+    private readonly assetBarrier: HostAssetBarrier;
     readonly docs: WorkspaceDocStore;
     private readonly files: HostFileStore;
     readonly peerRegistry: HostPeerRegistry;
     private readonly playback: HostPlaybackController;
+    private readonly slotClaims: HostSlotClaims;
+    private readonly runner: HostPlaybackRunner;
     private readonly controlQueue: HostControlCommitQueue;
+    private readonly heldGates = new HostHeldGates();
+    private readonly initialPlaying: HostSessionOptions['initialPlaying'];
 
     private disposed = false;
     private disposePromise: Promise<void> | null = null;
@@ -70,6 +86,10 @@ export class HostSession implements HostRpcTarget {
             ? normalizeRoomCode(options.roomCode)
             : generateRoomCode();
         this.assetStore = new HostAssetStore(workspaceRoot);
+        this.assetBarrier = new HostAssetBarrier((state) => {
+            this.peerRegistry.broadcastControl({ state, type: 'assetSync' });
+            this.emitState();
+        });
         this.docs = new WorkspaceDocStore({
             onNetworkUpdate: (filePath, update, excludePeerId) => {
                 const payload = this.docs.encodeUpdateWire(update);
@@ -82,9 +102,38 @@ export class HostSession implements HostRpcTarget {
             onRendererUpdate: (filePath, update) => {
                 this.bridge.onYjsUpdate({ filePath, update });
             },
+            localPeerId: () => this.peerRegistry.selfId,
+            onTextMutated: (mutation) => {
+                if (
+                    !this.disposed &&
+                    this.playback.isPlayingBuffer(mutation.filePath)
+                ) {
+                    this.slotClaims.handleTextMutation(mutation);
+                }
+            },
+            // Only the playing buffer takes scoped runs, which read its
+            // history; every other buffer runs whole.
+            parsesWhole: (filePath, text) =>
+                !this.playback.isPlayingBuffer(filePath) ||
+                this.slotClaims.parsesWhole(filePath, text),
         });
         this.playback = new HostPlaybackController(bridge, (command) => {
             this.peerRegistry.broadcastControl({ command, type: 'playback' });
+        });
+        this.slotClaims = new HostSlotClaims({
+            broadcastControl: (msg) => this.peerRegistry.broadcastControl(msg),
+            docs: this.docs,
+            emitState: () => this.emitState(),
+            getSchemas: () => this.bridge.getSchemas?.(),
+            isDisposed: () => this.disposed,
+            playback: this.playback,
+        });
+        this.editors = new HostOpenEditors(options, (state) => {
+            this.peerRegistry.broadcastControl({
+                ...state,
+                type: 'openEditors',
+            });
+            this.emitState();
         });
         this.files = new HostFileStore({
             bridge,
@@ -97,18 +146,30 @@ export class HostSession implements HostRpcTarget {
                     type: 'fileSaved',
                 }),
             onPathDeleted: (normalized) => {
-                this.peerRegistry.deletePaths(normalized);
-                this.playback.deletePath(normalized);
-                this.controlQueue.deletePaths(normalized);
+                const playing = this.playback.getActiveBufferPath();
+                const wasPlayingDeleted =
+                    playing !== null && matchesOrUnder(playing, normalized);
+                const editorsChanged = this.editors.deletePath(normalized);
+                this.forgetPath(normalized, wasPlayingDeleted);
+                if (editorsChanged) {
+                    this.editors.publish();
+                }
                 this.peerRegistry.broadcastControl({
                     path: normalized,
                     type: 'pathDeleted',
                 });
             },
             onPathRenamed: (oldNorm, newNorm) => {
+                this.runner.cancelRunOn(oldNorm);
                 this.peerRegistry.remapPaths(oldNorm, newNorm);
                 this.playback.remapPath(oldNorm, newNorm);
+                this.slotClaims.remapFacets(oldNorm, newNorm);
                 this.controlQueue.remapPaths(oldNorm, newNorm);
+                const editorsChanged = this.editors.remapPath(oldNorm, newNorm);
+                this.slotClaims.remapClaimsAndLocks(oldNorm, newNorm);
+                if (editorsChanged) {
+                    this.editors.publish();
+                }
                 this.peerRegistry.broadcastControl({
                     newPath: newNorm,
                     oldPath: oldNorm,
@@ -136,6 +197,17 @@ export class HostSession implements HostRpcTarget {
             getCodeStyle: () => this.bridge.getCodeStyle(),
             isDisposed: () => this.disposed,
             loadFile: (norm) => this.files.loadFile(norm),
+            onBeforeApplyLiveControl: (intent, style, fromTrackOverride) => {
+                this.playback.applyLiveControlToCommitted(
+                    intent.bufferPath,
+                    intent,
+                    {
+                        fromTrackOverride,
+                        liveAnchor: liveAnchorFor(this.docs, intent),
+                        style,
+                    },
+                );
+            },
         });
         this.peerRegistry = new HostPeerRegistry(
             options.displayName,
@@ -143,30 +215,57 @@ export class HostSession implements HostRpcTarget {
             {
                 emitState: () => this.emitState(),
                 getWelcomeState: () => ({
-                    clock: this.playback.getClock(),
+                    activeEditor: this.editors.getActiveEditor(),
+                    claims: this.slotClaims.getClaimsSnapshot(),
+                    controlLocks: this.slotClaims.getControlLocksSnapshot(),
                     fileTree: this.fileTree,
-                    lastPlayback: this.playback.getLastPlayback(),
+                    ...this.playback.getJoinState(),
+                    ...this.editors.getState(),
                 }),
                 isDisposed: () => this.disposed,
                 onGuestAdmitted: (peerId, guest) =>
                     registerHostRpcResponders(this, peerId, guest),
                 onGuestControl: (peerId, msg) =>
                     handleGuestControlMessage(this, peerId, msg),
-                onGuestYjs: (peerId, guest, msg) =>
-                    handleGuestYjsSync(this.docs, peerId, guest, msg),
+                onGuestYjs: (peerId, guest, msg) => {
+                    handleGuestYjsSync(this.docs, peerId, guest, msg);
+                },
                 onPeerDisconnected: (peerId) => {
                     this.bridge.onCursor?.({ cursor: null, peerId });
+                    this.assetBarrier.handlePeerDisconnected(peerId);
+                    this.slotClaims.releaseLocksOf(peerId);
+                    for (const release of this.heldGates.releaseAll(peerId)) {
+                        this.onControlApply(release, peerId);
+                    }
                 },
             },
         );
+        this.runner = new HostPlaybackRunner({
+            assetBarrier: this.assetBarrier,
+            assetStore: this.assetStore,
+            bridge,
+            controlQueue: this.controlQueue,
+            docs: this.docs,
+            files: this.files,
+            isDisposed: () => this.disposed,
+            peerRegistry: this.peerRegistry,
+            playback: this.playback,
+            slotClaims: this.slotClaims,
+        });
         this.files.seedInitialBuffers(options.initialBuffers);
+        this.initialPlaying = options.initialPlaying;
     }
 
     getSnapshot(): SessionSnapshot {
         return {
+            assetSync: this.assetBarrier.getState(),
+            claims: this.slotClaims.getClaimsSnapshot(),
             clockOffsetMs: 0,
+            controlLocks: this.slotClaims.getControlLocksSnapshot(),
             fileTree: this.fileTree,
+            hostActiveEditor: this.editors.getActiveEditor(),
             hostName: this.peerRegistry.selfName,
+            ...this.editors.getState(),
             peers: this.peerRegistry.getPeersSnapshot(),
             pendingJoinRequests: this.peerRegistry.getPendingJoinRequests(),
             role: 'host',
@@ -211,6 +310,16 @@ export class HostSession implements HostRpcTarget {
             throw new Error('Session cancelled');
         }
         this.fileTree = tree;
+        // A host already playing keeps playing: the session starts from its
+        // patch at the bar it has reached, so a guest joins into it.
+        const adopted = adoptedRun(
+            this.initialPlaying,
+            this.bridge.getPlayingPatch?.() ?? null,
+            this.peerRegistry.selfId,
+        );
+        if (adopted) {
+            this.playback.adopt(adopted);
+        }
 
         void this.assetStore
             .rebuildManifest(this.fileTree)
@@ -256,6 +365,9 @@ export class HostSession implements HostRpcTarget {
     }
 
     private async runDispose(): Promise<void> {
+        this.slotClaims.dispose();
+        this.runner.abortHostPrepare();
+        this.assetBarrier.cancel();
         await this.peerRegistry.disposeAll();
         this.files.clearPendingOpens();
 
@@ -301,7 +413,11 @@ export class HostSession implements HostRpcTarget {
     syncHostFileFromDisk(relativePath: string, diskContent: string): void {
         try {
             const normalized = normalizeRelativePath(relativePath);
-            this.docs.syncFromDisk(normalized, diskContent);
+            this.docs.syncFromDisk(
+                normalized,
+                diskContent,
+                this.peerRegistry.selfId,
+            );
         } catch {
             // Ignore paths outside workspace or ignored names.
         }
@@ -319,6 +435,9 @@ export class HostSession implements HostRpcTarget {
             return;
         }
         const normalized = sanitizeCursor(cursor);
+        if (normalized?.filePath) {
+            this.editors.setActiveEditor(normalized.filePath);
+        }
         this.peerRegistry.updatePeerActiveFile(
             this.peerRegistry.selfId,
             normalized?.filePath,
@@ -342,10 +461,25 @@ export class HostSession implements HostRpcTarget {
         if (!sanitized) {
             return;
         }
-        this.peerRegistry.broadcastControl({
-            event: sanitized,
-            type: 'controlApply',
-        });
+        this.onControlApply(sanitized, this.peerRegistry.selfId);
+    }
+
+    setControlLock(
+        bufferPath: string,
+        controlId: string,
+        locked: boolean,
+        senderId = this.peerRegistry.selfId,
+    ): void {
+        if (!this.isConnected() || !controlId || controlId.length > 512) {
+            return;
+        }
+        let normalized: string;
+        try {
+            normalized = normalizeRelativePath(bufferPath);
+        } catch {
+            return;
+        }
+        this.slotClaims.setControlLock(normalized, controlId, locked, senderId);
     }
 
     saveFile(relativePath: string): Promise<{ savedContent: string }> {
@@ -355,8 +489,65 @@ export class HostSession implements HostRpcTarget {
     writeFileContent(
         relativePath: string,
         rawContent: string,
+        senderId = this.peerRegistry.selfId,
     ): Promise<{ path: string; savedContent: string }> {
-        return this.files.writeFileContent(relativePath, rawContent);
+        return this.files.writeFileContent(relativePath, rawContent, senderId);
+    }
+
+    getOpenEditorsState(): { openEditors: string[]; openEditorsRev: number } {
+        return this.editors.getState();
+    }
+
+    async openSharedEditor(relativePath: string): Promise<void> {
+        const normalized = normalizeRelativePath(relativePath);
+        await this.files.loadFile(normalized);
+        this.editors.open(normalized);
+    }
+
+    createUntitledBuffer(content: string): { path: string } {
+        return { path: this.editors.createUntitled(this.docs, content) };
+    }
+
+    closeSharedEditor(relativePath: string): void {
+        const normalized = normalizeRelativePath(relativePath);
+        this.editors.close(normalized, () => {
+            if (!isSessionUntitledPath(normalized)) {
+                return;
+            }
+            const wasPlaying = this.playback.isPlayingBuffer(normalized);
+            this.docs.delete(normalized);
+            this.forgetPath(normalized, wasPlaying);
+        });
+    }
+
+    /**
+     * Drops all per-path state at or under a removed path; removing the
+     * playing buffer stops playback, and a run of a removed buffer is
+     * cancelled.
+     */
+    private forgetPath(normalized: string, wasPlaying: boolean): void {
+        this.runner.cancelRunOn(normalized);
+        this.peerRegistry.deletePaths(normalized);
+        if (wasPlaying) {
+            this.requestPlaybackStop(this.peerRegistry.selfId);
+        } else {
+            this.playback.deletePath(normalized);
+            this.slotClaims.deleteFacets(normalized);
+        }
+        this.controlQueue.deletePaths(normalized);
+        this.slotClaims.deleteClaimsAndLocks(normalized);
+    }
+
+    promoteUntitled(
+        untitledPath: string,
+        filePath: string,
+        rawContent: string,
+    ): Promise<{ path: string; savedContent: string }> {
+        return this.files.promoteUntitledToFile(
+            untitledPath,
+            filePath,
+            rawContent,
+        );
     }
 
     createFolder(relativePath: string): Promise<{ path: string }> {
@@ -376,37 +567,37 @@ export class HostSession implements HostRpcTarget {
 
     commitControlIntent(
         intent: SemanticControlIntent,
+        senderId = this.peerRegistry.selfId,
     ): Promise<ControlCommitResult> {
-        return this.controlQueue.enqueue(intent);
+        if (this.slotClaims.isCommitLocked(intent, senderId)) {
+            return Promise.resolve({ applied: false, reason: 'locked' });
+        }
+        return this.controlQueue.enqueue(intent, senderId);
     }
 
-    async requestPlaybackRun(
+    requestPlaybackRun(
         bufferPath: string,
         trigger: QueuedTrigger,
-        tempoMeta?: { tempo: number; numerator: number; denominator: number },
         senderId = this.peerRegistry.selfId,
-    ): Promise<SessionPlaybackCommand> {
-        await this.controlQueue.drain();
-        const normalized = normalizeRelativePath(bufferPath);
-        let source = this.docs.getContent(normalized);
-        if (source === null) {
-            const loaded = await this.files.loadFile(normalized);
-            source = this.docs.getContent(normalized) ?? loaded.content;
-        }
-        this.controlQueue.clearBuffer(normalized);
-        return this.playback.run(
-            normalized,
-            source,
-            trigger,
-            senderId,
-            tempoMeta,
-        );
+    ): Promise<SessionPlaybackRunResult> {
+        return this.runner.run(bufferPath, trigger, senderId);
+    }
+
+    cancelAssetSync(): boolean {
+        return this.runner.cancelAssetSync();
     }
 
     requestPlaybackStop(
         senderId = this.peerRegistry.selfId,
     ): SessionPlaybackCommand {
+        this.runner.cancelPending();
+        this.assetBarrier.cancel();
+        this.slotClaims.clearForStop();
         return this.playback.stop(senderId);
+    }
+
+    onAssetSyncProgress(peerId: string, update: AssetProgressUpdate): void {
+        this.assetBarrier.handlePeerProgress(peerId, update);
     }
 
     loadFile(
@@ -419,8 +610,19 @@ export class HostSession implements HostRpcTarget {
         return this.assetStore.waitReady();
     }
 
-    onControlApply(event: SessionControlApplyEvent): void {
-        this.bridge.onControlApply?.(event);
+    onControlApply(event: SessionControlApplyEvent, senderId: string): void {
+        applyHostControlEvent(
+            {
+                bridge: this.bridge,
+                docs: this.docs,
+                heldGates: this.heldGates,
+                peerRegistry: this.peerRegistry,
+                playback: this.playback,
+                slotClaims: this.slotClaims,
+            },
+            event,
+            senderId,
+        );
     }
 
     onCursor(peerId: string, cursor: RemoteCursorState | null): void {
@@ -428,6 +630,7 @@ export class HostSession implements HostRpcTarget {
     }
 
     refreshWorkspace(): Promise<void> {
+        this.runner.clearUnindexed();
         return this.files.refreshWorkspace();
     }
 }

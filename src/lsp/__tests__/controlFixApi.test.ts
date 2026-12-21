@@ -311,6 +311,33 @@ describe('what declarations state', () => {
             "$pair([1, $slider('pair', 2, 0, 5)])",
         );
     });
+
+    test('placeholder shoreline.d.ts during startup does not poison LibIndex cache', async () => {
+        const { docsIndex, libSource, schemas } = getRealDeclarations();
+        // Use a fresh schemas reference so this test owns its LibCache entry.
+        const freshSchemas = [...schemas];
+        // Simulate tsc still holding the initial placeholder `export {};\n`
+        // while `this.schemas` is already populated, and a method call on an
+        // unresolved `$` expression triggers `indexOf` before declarations reload.
+        client.server.updateDeclarations(
+            'export {};\n',
+            docsIndex,
+            freshSchemas,
+        );
+        await fixesAt('lead: $saw($`c a g e`.trans(`-24`|), {})');
+
+        // Now declarations finish loading under the same `schemas` reference.
+        client.server.updateDeclarations(libSource, docsIndex, freshSchemas);
+
+        const sawUntitled = await fixesAt("$s|aw('c4')");
+        expect(addTitles(sawUntitled.fixes)).toContain(
+            "Add slider for 'shape'",
+        );
+        const sawLead = await fixesAt(
+            'lead: $saw($`c a g e`.trans(`-24`), {|})',
+        );
+        expect(addTitles(sawLead.fixes)).toContain("Add slider for 'shape'");
+    });
 });
 
 describe('docHints', () => {

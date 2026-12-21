@@ -10,7 +10,6 @@ import { SpanMapFeature } from 'typescript-7/ast';
 import {
     applyEdit,
     diagnostic,
-    dialectForPath,
     LineIndex,
     buildScopes,
     diffEdit,
@@ -23,7 +22,6 @@ import {
     validateShorelineAst,
     type LoweredResult,
     type ParseResult,
-    type PatchDialect,
     type ScopeIndex,
     type SourceEdit,
     type ValidationResult,
@@ -81,18 +79,16 @@ export type ExpectedTypeReader = (
 function readPatch(
     text: string,
     expected: KeyedTypes,
-    dialect: PatchDialect,
 ): {
     parsed: ParseResult;
     lowered: LoweredResult;
 } {
     try {
-        const parsed = parseShoreline(text, { dialect, recover: true });
+        const parsed = parseShoreline(text, { recover: true });
         const validation = validateShorelineAst(parsed);
         return {
             lowered: lowerShoreline(
                 parsed,
-                'check',
                 validation,
                 expectedTypesOf(validation, expected),
             ),
@@ -101,7 +97,7 @@ function readPatch(
     } catch (err) {
         console.error('[shoreline-lsp] A patch could not be read:', err);
         const parsed: ParseResult = {
-            ...parseShoreline('', { cache: false, dialect }),
+            ...parseShoreline('', { cache: false }),
             diagnostics: [
                 diagnostic(
                     'SYNTAX',
@@ -111,7 +107,7 @@ function readPatch(
             ],
             recovered: true,
         };
-        return { lowered: lowerShoreline(parsed, 'check'), parsed };
+        return { lowered: lowerShoreline(parsed), parsed };
     }
 }
 
@@ -169,10 +165,9 @@ export class DocumentStore {
         return this.docs.get(uri);
     }
 
-    private virtualUriOf(uri: string, dialect: PatchDialect): string {
+    private virtualUriOf(uri: string): string {
         return this.sessionDir.virtualUri(
             createHash('sha1').update(uri).digest('hex').slice(0, 16),
-            dialect,
         );
     }
 
@@ -186,8 +181,7 @@ export class DocumentStore {
             types: expected = prev?.expected ?? NO_KEYED_TYPES,
         }: Partial<ReadExpectedTypes> = {},
     ): OpenDocumentState {
-        const dialect = dialectForPath(uri);
-        const { lowered, parsed } = readPatch(text, expected, dialect);
+        const { lowered, parsed } = readPatch(text, expected);
         return {
             expected,
             refused,
@@ -203,7 +197,7 @@ export class DocumentStore {
             validation: lowered.validation,
             version,
             virtualLines: new LineIndex(lowered.code),
-            virtualUri: this.virtualUriOf(uri, dialect),
+            virtualUri: this.virtualUriOf(uri),
             virtualVersion: (prev?.virtualVersion ?? 0) + 1,
         };
     }

@@ -1,7 +1,8 @@
 import type { editor } from 'monaco-editor';
 import { vi } from 'vitest';
 
-import { realTextModel } from '../../app/__tests__/realTextModel';
+import '../../app/__tests__/realTextModel';
+import { boundTextModel } from '../../session/__tests__/boundTextModel';
 import {
     isTrackStatement,
     parseShoreline,
@@ -49,11 +50,12 @@ function labelPosition(model: editor.ITextModel, name: string) {
 
 /**
  * A mixer showing `outputs`, built from `source` in an editor that shows
- * that buffer. `calls` records the engine's `setModuleParam` calls and
- * `text()` reads the editor's document.
+ * that buffer. `calls` records the engine's `setModuleParam` calls,
+ * `muteSoloCalls` its `setMixerMuteSolo` calls, which resolve to
+ * `engine.gates`, and `text()` reads the editor's document.
  */
 export function mixerOn(source: string, outputs: VuMeterDef[]) {
-    const document = realTextModel(source);
+    const document = boundTextModel(source);
     const { model } = document;
     const anchors = createModelAnchors(
         model,
@@ -63,7 +65,12 @@ export function mixerOn(source: string, outputs: VuMeterDef[]) {
         (_moduleId: string, _moduleType: string, _params: object) =>
             Promise.resolve(),
     );
-    const mixer = new MixerController({ setModuleParam });
+    const engine = { gates: {} as Record<string, boolean> };
+    const setMixerMuteSolo = vi.fn(
+        (_key: string, _mute?: boolean, _solo?: boolean) =>
+            Promise.resolve(engine.gates),
+    );
+    const mixer = new MixerController({ setMixerMuteSolo, setModuleParam });
     mixer.edits.attachEditor({
         getModel: () => model,
         getSelections: () => null,
@@ -71,5 +78,11 @@ export function mixerOn(source: string, outputs: VuMeterDef[]) {
     mixer.edits.setCodeStyle(CODE_STYLE);
     mixer.edits.setVisibleBuffer(SOURCE_ID);
     mixer.commit(outputs, anchors, SOURCE_ID);
-    return { ...document, calls: setModuleParam.mock.calls, mixer };
+    return {
+        ...document,
+        calls: setModuleParam.mock.calls,
+        engine,
+        mixer,
+        muteSoloCalls: setMixerMuteSolo.mock.calls,
+    };
 }

@@ -85,6 +85,40 @@ describe('fold sites', () => {
         expect(await folds('out$0m: $saw($`c3 e3`.cycle())')).toEqual([]);
     });
 
+    test('.cycle() folds stereo config inputs like $cycle()', async () => {
+        const setup = `${wide}const g = $groove({ timing: [0, 0.3], grid: 8 })\n`;
+        expect(
+            await folds(
+                `${setup}out: $saw($\`c4 e4\`.cycle({ groove: g, playhead: $clock, velocity: wide }))`,
+            ),
+        ).toEqual(['wide‹.mono()›']);
+        expect(
+            await folds(
+                `${setup}out: $saw($cycle($\`c4 e4\`, { groove: g, playhead: $clock, velocity: wide }))`,
+            ),
+        ).toEqual(['wide‹.mono()›']);
+        expect(
+            await folds(
+                `${setup}out: $saw($\`c4 e4\`.cycle({ groove: wide, playhead: wide }))`,
+            ),
+        ).toEqual(['wide‹.mono()›', 'wide‹.mono()›']);
+    });
+
+    test('kit patterns and kit cycles are mono', async () => {
+        const setup = 'const kit = $`bd sd`.kit()\n';
+        expect(await folds(`${setup}out: $tr808.kick(kit.k.bd)`)).toEqual([]);
+        expect(
+            await folds(`${setup}out: $tr808.kick(kit.cycle().k.bd)`),
+        ).toEqual([]);
+        expect(
+            await folds(`${setup}out: $tr808.kick($cycle(kit).k.bd)`),
+        ).toEqual([]);
+        expect(await folds('out: $tr808.kick($`bd sd`.kit().k.bd)')).toEqual(
+            [],
+        );
+        expect(await folds('out$0m: $`bd sd`.kit().cycle().k.bd')).toEqual([]);
+    });
+
     test('a crossfade lifts with its playhead', async () => {
         expect(
             await folds(`${wide}out$0m: $cross(3, wide.range(0, 1))`),

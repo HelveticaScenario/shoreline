@@ -2,6 +2,41 @@
 /* eslint-disable */
 export declare class Synthesizer {
   /**
+   * Decode a WAV file into the cache on a background worker thread so large
+   * files never block the Electron main process event loop or VM timeout.
+   */
+  preloadWav(path: string): Promise<WavLoadInfo>
+  /**
+   * Decode a workspace media file's audio track into the cache on a
+   * background worker thread.
+   */
+  preloadMediaAudio(path: string): Promise<WavLoadInfo | null>
+  /**
+   * Trace an SVG drawing into the cache on a background worker thread, with
+   * the pairwise morph tables between its frames when `blend` is set.
+   */
+  preloadDrawing(path: string, blend: boolean): Promise<DrawingLoadInfo>
+  /**
+   * Phase 1 of 2-phase session patch commit (off-thread): validates,
+   * constructs modules, and runs `prepare_resources` (FFT mipmaps,
+   * convolution IRs) on a background worker thread so the Electron main
+   * process event loop and network keepalives stay responsive.
+   */
+  preparePatchAsync(patch: PatchGraph, stamp: number): Promise<PatchUpdateResult>
+  /**
+   * Phase 2 of 2-phase session patch commit: install the previously staged
+   * patch matching `update_id` onto the audio thread. Returns `true` if the
+   * staged patch was committed, or `false` if no matching staged patch is
+   * available (e.g. superseded, discarded, or sample rate changed), in which
+   * case the caller should fall back to `update_patch`.
+   */
+  commitPreparedPatch(updateId: number, trigger?: QueuedTrigger | undefined | null, resetClock?: boolean | undefined | null, atBar?: number | undefined | null): boolean
+  /**
+   * Drop the patch `prepare_patch_async` staged as update `update_id`, if
+   * it is still staged, without touching the running audio engine.
+   */
+  discardPreparedPatch(updateId: number): void
+  /**
    * Create a new Synthesizer with optional audio configuration.
    * If config is provided but invalid (device not found, sample rate unsupported),
    * falls back to OS-preferred host and default devices.
@@ -122,6 +157,26 @@ export declare class Synthesizer {
    * made since. Ids the patch has no module for are left out.
    */
   getModuleParams(moduleIds: Array<string>): Record<string, any>
+  /**
+   * Set mixer strip `key`'s mute and solo (each left out keeps its value)
+   * in the playing patch and any queued one, and in a patch update still
+   * compiling once it arrives, and send the mute modules whose gates
+   * change. Returns whether each strip of the playing patch is heard, by
+   * key.
+   */
+  setMixerMuteSolo(key: string, mute?: boolean | undefined | null, solo?: boolean | undefined | null): Record<string, boolean>
+  /**
+   * Whether each mixer strip of update `update_id`'s patch is heard, by
+   * key, with every mute and solo click it has taken. `null` when that
+   * patch has no mixer or has been replaced.
+   */
+  mixerGates(updateId: number): Record<string, boolean> | null
+  /**
+   * The mute and solo of each mixer strip of update `update_id`'s patch,
+   * by key, with every click it has taken. `null` when that patch has no
+   * mixer or has been replaced.
+   */
+  mixerFlags(updateId: number): Record<string, MixerFlags> | null
   startRecording(path?: string | undefined | null): string
   stopRecording(): RecordingResult | null
   isRecording(): boolean
@@ -476,6 +531,12 @@ export interface MidiInputInfo {
 /** Shortest history a piano roll takes, in bars. */
 export const MIN_PIANOROLL_HISTORY: number
 
+/** Whether a mixer strip is muted and whether it is soloed. */
+export interface MixerFlags {
+  mute: boolean
+  solo: boolean
+}
+
 /**
  * Per-module audio-thread profile sample. `self_ns` excludes time spent
  * recursively pulling upstream params; `total_ns - self_ns` is that pull
@@ -608,6 +669,10 @@ export interface ScopeControlUpdate {
  * `origin_ms` is the local wall-clock timestamp (ms since Unix epoch, already
  * shifted by the peer's estimated clock offset to the host) at which the
  * session timeline stood at `origin_bar`.
+ *
+ * Optional `next_*` fields schedule a deferred tempo / time-signature change
+ * that takes effect seamlessly at `next_origin_bar` (e.g. the `at_bar` of a
+ * queued `NextBar` patch update) so tempo never jumps prematurely.
  */
 export interface SessionClockConfig {
   originMs: number
@@ -615,6 +680,21 @@ export interface SessionClockConfig {
   tempo: number
   numerator: number
   denominator: number
+  nextOriginBar?: number
+  nextTempo?: number
+  nextNumerator?: number
+  nextDenominator?: number
+  /**
+   * When `Some(true)`, switching onto the deferred segment at `next_origin_bar`
+   * restarts external bar phase and bar index at 0 (used on quantized buffer switches).
+   */
+  nextResetBar?: boolean
+  /**
+   * Changes each time the host restarts the transport, and only then: a
+   * config with another epoch than the installed one starts a fresh
+   * timeline instead of slewing from the old one.
+   */
+  restartEpoch?: number
 }
 
 /** What replacing the streams did to the engine. */
@@ -870,6 +950,18 @@ export interface DocTableSchema {
   rows: Array<Array<string>>
 }
 
+/** One track, group, or bus channel strip in [`PatchMixerSpec`]. */
+export interface MixerStripSpec {
+  key: string
+  kind: string
+  /** The key of the group this strip plays into. */
+  group?: string
+  mute: boolean
+  solo: boolean
+  /** The `$signal` whose value is this strip's gate. */
+  muteModuleId: string
+}
+
 export interface ModuleDocsSchema {
   summary: string
   description: string
@@ -1010,6 +1102,12 @@ export interface PatchGraph {
   moduleIdRemaps?: Array<ModuleIdRemap>
   scopes: Array<Scope>
   vuMeters: Array<VuMeterSpec>
+  mixer?: PatchMixerSpec
+}
+
+/** Every strip of a patch's mixer, in source order. */
+export interface PatchMixerSpec {
+  strips: Array<MixerStripSpec>
 }
 
 export interface PositionalArg {
@@ -1270,6 +1368,11 @@ export type StereoMode = /**
  * file's sides and every input folds.
  */
 'derived';
+
+/** Which mixer channel a [`MixerStripSpec`] is. */
+export type StripKind =  'track'|
+'group'|
+'bus';
 
 /** One VU meter's loudness snapshot, joined to its `VuMeterSpec` by `module_id`. */
 export interface VuMeterFrame {

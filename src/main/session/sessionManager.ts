@@ -8,6 +8,7 @@ import type {
     SemanticControlIntent,
     SessionControlApplyEvent,
     SessionPlaybackCommand,
+    SessionPlaybackRunResult,
     SessionRole,
     SessionSnapshot,
 } from '../../shared/sessionTypes';
@@ -65,8 +66,11 @@ export class SessionManager {
     private lastError: string | undefined;
     private lifecycleGen = 0;
     private lifecycleQueue: Promise<unknown> = Promise.resolve();
+    private readonly installIdentity: string;
 
-    constructor(private readonly bridge: SessionHostBridge) {}
+    constructor(private readonly bridge: SessionHostBridge) {
+        this.installIdentity = bridge.getInstallIdentity();
+    }
 
     private runLifecycle<T>(fn: () => Promise<T>): Promise<T> {
         const task = this.lifecycleQueue.then(fn, fn);
@@ -195,6 +199,7 @@ export class SessionManager {
                     }
                 },
                 options,
+                this.installIdentity,
             );
             this.active = guest;
             this.pendingGuestCleanup = guest;
@@ -287,6 +292,38 @@ export class SessionManager {
         this.active?.closeFile(relativePath);
     }
 
+    openSharedEditor(relativePath: string): Promise<void> {
+        return Promise.resolve().then(() =>
+            this.requireActive().openSharedEditor(relativePath),
+        );
+    }
+
+    createUntitledBuffer(content: string): Promise<{ path: string }> {
+        return Promise.resolve().then(() =>
+            this.requireActive().createUntitledBuffer(content),
+        );
+    }
+
+    closeSharedEditor(relativePath: string): Promise<void> {
+        return Promise.resolve().then(() =>
+            this.requireActive().closeSharedEditor(relativePath),
+        );
+    }
+
+    promoteUntitled(
+        untitledPath: string,
+        filePath: string,
+        content: string,
+    ): Promise<{ path: string; savedContent: string }> {
+        return Promise.resolve().then(() =>
+            this.requireActive().promoteUntitled(
+                untitledPath,
+                filePath,
+                content,
+            ),
+        );
+    }
+
     applyLocalYjsUpdate(relativePath: string, update: Uint8Array): void {
         this.active?.applyLocalYjsUpdate(relativePath, update);
     }
@@ -353,17 +390,20 @@ export class SessionManager {
         this.active?.sendLiveControl(event);
     }
 
+    setControlLock(
+        bufferPath: string,
+        controlId: string,
+        locked: boolean,
+    ): void {
+        this.active?.setControlLock(bufferPath, controlId, locked);
+    }
+
     requestPlaybackRun(
         bufferPath: string,
         trigger: QueuedTrigger,
-        tempoMeta?: { tempo: number; numerator: number; denominator: number },
-    ): Promise<SessionPlaybackCommand> {
+    ): Promise<SessionPlaybackRunResult> {
         return Promise.resolve().then(() =>
-            this.requireActive().requestPlaybackRun(
-                bufferPath,
-                trigger,
-                tempoMeta,
-            ),
+            this.requireActive().requestPlaybackRun(bufferPath, trigger),
         );
     }
 
@@ -373,12 +413,15 @@ export class SessionManager {
         );
     }
 
-    async ensureAssetsForSource(
-        source: string,
-        filePath?: string,
-    ): Promise<void> {
+    cancelAssetSync(): Promise<boolean> {
+        return Promise.resolve().then(() =>
+            this.active ? this.active.cancelAssetSync() : false,
+        );
+    }
+
+    async ensureAssetsForSource(source: string): Promise<void> {
         if (this.active instanceof GuestSession) {
-            await this.active.ensureAssetsForSource(source, filePath);
+            await this.active.ensureAssetsForSource(source);
         }
     }
 

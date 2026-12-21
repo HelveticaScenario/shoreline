@@ -1,12 +1,13 @@
-import { useEffect, useReducer, useState } from 'react';
-import {
-    isGuestSession,
-    toSessionBufferPath,
-} from '../../session/sessionBridge';
+import { useEffect, useReducer, useRef, useState } from 'react';
+import { isGuestSession } from '../../session/sessionBridge';
 import type { QuoteStyle } from '../../../shared/ipcTypes';
 import { requote } from '../../../lang/requote';
-import { findBuffer } from '../bufferList';
-import { bufferReducer, initialBufferState } from '../bufferState';
+import { findBuffer, newFileBuffer } from '../bufferList';
+import {
+    bufferReducer,
+    initialBufferState,
+    type BufferState,
+} from '../bufferState';
 import {
     DEFAULT_PATCH,
     readUnsavedBuffers,
@@ -44,16 +45,14 @@ export function useEditorBuffers({
     const patchCode =
         findBuffer(buffers, activeBufferId)?.content ?? defaultPatch;
 
+    const preGuestStateRef = useRef<BufferState | null>(null);
+
     useEffect(() => {
-        // Never persist ephemeral Guest session mirror buffers to localStorage.
-        const toPersist = isGuestSession()
-            ? buffers.filter(
-                  (b) =>
-                      b.kind !== 'file' ||
-                      toSessionBufferPath(b.filePath) === null,
-              )
-            : buffers;
-        saveUnsavedBuffers(toPersist);
+        // Never persist ephemeral Guest session tabs (files or shared untitled buffers) to localStorage.
+        if (isGuestSession()) {
+            return;
+        }
+        saveUnsavedBuffers(buffers);
     }, [buffers]);
 
     const [viewStates] = useState(createEditorViewStates);
@@ -90,11 +89,64 @@ export function useEditorBuffers({
     const markRemoteFileSaved = (filePath: string, savedContent: string) =>
         dispatch({ filePath, savedContent, type: 'fileSaved' });
 
-    const closeAllFiles = () => dispatch({ type: 'closeAllFiles' });
+    const enterGuestSession = () => {
+        if (!preGuestStateRef.current) {
+            preGuestStateRef.current = { activeBufferId, buffers };
+        }
+        dispatch({
+            state: { activeBufferId: undefined, buffers: [] },
+            type: 'replaceState',
+        });
+    };
+
+    const leaveGuestSession = () => {
+        const saved = preGuestStateRef.current;
+        preGuestStateRef.current = null;
+        if (saved) {
+            dispatch({ state: saved, type: 'replaceState' });
+        } else {
+            dispatch({
+                state: { activeBufferId: undefined, buffers: [] },
+                type: 'replaceState',
+            });
+        }
+    };
+
+    const openRemoteFile = (
+        filePath: string,
+        content: string,
+        savedContent: string,
+        activate: boolean,
+    ) =>
+        dispatch({
+            activate,
+            buffer: newFileBuffer(filePath, content, false),
+            savedContent,
+            type: 'openRemoteFile',
+        });
+
+    const openRemoteUntitled = (
+        id: string,
+        content: string,
+        activate: boolean,
+    ) =>
+        dispatch({
+            activate,
+            content,
+            id,
+            type: 'openRemoteUntitled',
+        });
+
+    const closeRemoteBuffer = (bufferId: string) =>
+        dispatch({ bufferId, type: 'close' });
 
     const applyRemotePathRenamed = (oldPath: string, newPath: string) => {
         const prefix = `${oldPath}/`;
         for (const buf of buffers) {
+            if (buf.kind === 'untitled' && buf.id === oldPath) {
+                viewStates.move(oldPath, newPath);
+                continue;
+            }
             if (buf.kind !== 'file') {
                 continue;
             }
@@ -110,6 +162,9 @@ export function useEditorBuffers({
         dispatch({ newPath, oldPath, type: 'remotePathRenamed' });
     };
 
+    const adoptBufferId = (filePath: string, id: string) =>
+        dispatch({ filePath, id, type: 'adoptId' });
+
     const applyRemotePathDeleted = (filePath: string) =>
         dispatch({ filePath, type: 'remotePathDeleted' });
 
@@ -118,12 +173,17 @@ export function useEditorBuffers({
         ...files,
         ...tabs,
         activeBufferId,
+        adoptBufferId,
         applyRemoteContent,
         applyRemotePathDeleted,
         applyRemotePathRenamed,
         buffers,
-        closeAllFiles,
+        closeRemoteBuffer,
+        enterGuestSession,
+        leaveGuestSession,
         markRemoteFileSaved,
+        openRemoteFile,
+        openRemoteUntitled,
         patchCode,
         viewStates,
     };

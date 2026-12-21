@@ -609,6 +609,12 @@ export interface ReconcileResult {
     moduleIdRemap: Record<string, string>;
 }
 
+/** The `<binding>/` prefix of a module id, or null for an unprefixed id. */
+function bindingOf(moduleId: string): string | null {
+    const slash = moduleId.indexOf('/');
+    return slash > 0 ? moduleId.slice(0, slash) : null;
+}
+
 export function reconcilePatchBySimilarity(
     desiredGraph: PatchGraph,
     currentGraph: PatchGraph | null,
@@ -675,43 +681,36 @@ export function reconcilePatchBySimilarity(
     const desiredCtx = buildGraphContext(desiredGraph);
     const currentCtx = buildGraphContext(currentGraph);
 
-    // 2) Per-type optimal assignment for remaining modules.
+    const desiredBindings = new Set(
+        desiredGraph.modules.map((m) => bindingOf(m.id)),
+    );
+    const currentBindings = new Set(
+        currentGraph.modules.map((m) => bindingOf(m.id)),
+    );
+    /** Whether state would cross between two bindings that both patches have. */
+    const crossesBindings = (
+        desired: ModuleSpec,
+        current: ModuleSpec,
+    ): boolean => {
+        const to = bindingOf(desired.id);
+        const from = bindingOf(current.id);
+        return (
+            to !== from && currentBindings.has(to) && desiredBindings.has(from)
+        );
+    };
 
-    const desiredByType = new Map<string, ModuleSpec[]>();
-    const currentByType = new Map<string, ModuleSpec[]>();
-
-    for (const desired of desiredGraph.modules) {
-        if (RESERVED_MODULE_IDS.has(desired.id)) {
-            continue;
-        }
-        // Skip desired ids already anchored via explicit exact match.
-        if (anchoredDesiredIds.has(desired.id)) {
-            continue;
-        }
-        const list = desiredByType.get(desired.moduleType) ?? [];
-        list.push(desired);
-        desiredByType.set(desired.moduleType, list);
-    }
-
-    for (const current of currentGraph.modules) {
-        if (usedCurrentIds.has(current.id)) {
-            continue;
-        }
-        if (RESERVED_MODULE_IDS.has(current.id)) {
-            continue;
-        }
-        const list = currentByType.get(current.moduleType) ?? [];
-        list.push(current);
-        currentByType.set(current.moduleType, list);
-    }
-
-    for (const [moduleType, desiredList] of desiredByType.entries()) {
-        const currentList = currentByType.get(moduleType) ?? [];
-
+    // 2) Optimal assignment for the remaining modules, first per binding (a
+    // module id's `<binding>/` prefix) and type.
+    const matchedDesiredIds = new Set<string>();
+    const assignBucket = (
+        moduleType: string,
+        desiredList: readonly ModuleSpec[],
+        currentList: readonly ModuleSpec[],
+    ): void => {
         const m = desiredList.length;
         const n = currentList.length;
         if (m === 0 || n === 0) {
-            continue;
+            return;
         }
 
         // Cost matrix: size x size, where size = n + m (adds one dummy column per desired)
@@ -727,16 +726,18 @@ export function reconcilePatchBySimilarity(
 
         for (let i = 0; i < m; i++) {
             for (let j = 0; j < n; j++) {
-                const score = moduleSimilarity(
-                    desiredGraph,
-                    desiredList[i],
-                    currentGraph,
-                    currentList[j],
-                    desiredDownstream,
-                    currentDownstream,
-                    desiredCtx,
-                    currentCtx,
-                );
+                const score = crossesBindings(desiredList[i], currentList[j])
+                    ? 0
+                    : moduleSimilarity(
+                          desiredGraph,
+                          desiredList[i],
+                          currentGraph,
+                          currentList[j],
+                          desiredDownstream,
+                          currentDownstream,
+                          desiredCtx,
+                          currentCtx,
+                      );
                 scoreMatrix[i][j] = score;
                 cost[i][j] = 1 - score;
             }
@@ -829,6 +830,7 @@ export function reconcilePatchBySimilarity(
 
             idMap.set(currentId, desiredId);
             usedCurrentIds.add(currentId);
+            matchedDesiredIds.add(desiredId);
 
             if (debugLog) {
                 debugLog(
@@ -838,9 +840,75 @@ export function reconcilePatchBySimilarity(
                 );
             }
         }
+    };
+
+    const desiredBuckets = new Map<string, ModuleSpec[]>();
+    const currentBuckets = new Map<string, ModuleSpec[]>();
+    const push = (
+        buckets: Map<string, ModuleSpec[]>,
+        key: string,
+        module: ModuleSpec,
+    ) => {
+        const list = buckets.get(key) ?? [];
+        list.push(module);
+        buckets.set(key, list);
+    };
+    const bucketKey = (module: ModuleSpec): string => {
+        const binding = bindingOf(module.id);
+        return binding === null
+            ? module.moduleType
+            : `${binding}\0${module.moduleType}`;
+    };
+    const desiredLeft = desiredGraph.modules.filter(
+        (m) => !RESERVED_MODULE_IDS.has(m.id) && !anchoredDesiredIds.has(m.id),
+    );
+    for (const desired of desiredLeft) {
+        push(desiredBuckets, bucketKey(desired), desired);
+    }
+    for (const current of currentGraph.modules) {
+        if (
+            !usedCurrentIds.has(current.id) &&
+            !RESERVED_MODULE_IDS.has(current.id)
+        ) {
+            push(currentBuckets, bucketKey(current), current);
+        }
+    }
+    for (const [key, desiredList] of desiredBuckets) {
+        const currentList = currentBuckets.get(key);
+        if (currentList) {
+            assignBucket(key, desiredList, currentList);
+        }
     }
 
-    // 3) Do NOT rewrite ids here. We keep the desired patch's ids so the
+    // 3) What is left matches by type alone across bindings, so state follows
+    // a renamed track and a module moved into a new const or back out of one.
+    const leftoverDesired = new Map<string, ModuleSpec[]>();
+    const leftoverCurrent = new Map<string, ModuleSpec[]>();
+    for (const desired of desiredLeft) {
+        if (
+            bindingOf(desired.id) !== null &&
+            !matchedDesiredIds.has(desired.id)
+        ) {
+            push(leftoverDesired, desired.moduleType, desired);
+        }
+    }
+    for (const current of currentGraph.modules) {
+        if (
+            bindingOf(current.id) !== null &&
+            !usedCurrentIds.has(current.id) &&
+            !RESERVED_MODULE_IDS.has(current.id)
+        ) {
+            push(leftoverCurrent, current.moduleType, current);
+        }
+    }
+    for (const [moduleType, desiredList] of leftoverDesired) {
+        const currentList = leftoverCurrent.get(moduleType);
+        if (currentList) {
+            assignBucket(moduleType, desiredList, currentList);
+        }
+    }
+
+    // 4) Do NOT rewrite ids here. We keep the desired patch's ids so the
     // Renderer/UI stays aligned with the DSL. The Rust engine will consume the
     // Remap hints (moduleIdRemaps) to preserve instances while keeping desired ids.
     const appliedPatch = desiredGraph;

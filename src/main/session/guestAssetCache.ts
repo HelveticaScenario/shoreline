@@ -7,16 +7,24 @@ import type { AssetManifestEntry } from '../../shared/sessionTypes';
 import {
     createAssetBlobWriter,
     evictOldBlobs,
-    type AssetBlobWriter,
     type StreamBlobToWriter,
 } from './assetBlobWriter';
 import {
+    addManifestEntries,
+    ensureEntriesWithProgress,
+    pinManifestEntries,
+} from './guestAssetProgress';
+import {
+    GuestBlobDownloads,
+    type BlobFetchOptions,
+} from './guestBlobDownloads';
+import {
     MAX_ASSET_BYTES,
     MAX_BLOB_CACHE_BYTES,
-    MAX_CONCURRENT_IO,
     cleanupStaleSessionMirrors,
-    extractStringLiterals,
-    mapConcurrent,
+    findReferencedManifestEntries,
+    lookupManifestEntry,
+    type ManifestIndex,
 } from './assetHelpers';
 
 /**
@@ -33,9 +41,14 @@ export class GuestAssetCache {
     readonly sessionWorkspaceDir: string;
     private manifestByPath = new Map<string, AssetManifestEntry>();
     private manifestByLowerPath = new Map<string, AssetManifestEntry>();
+    private readonly pinnedPrepareEntries = new Map<
+        string,
+        AssetManifestEntry
+    >();
     private readonly mirrorShaByPath = new Map<string, string>();
-    private readonly inFlightBlobs = new Map<string, Promise<string>>();
-    private readonly inFlightMirrors = new Map<string, Promise<string>>();
+    private readonly downloads = new GuestBlobDownloads((sha256, maxBytes) =>
+        createAssetBlobWriter(this.blobPath(sha256), sha256, maxBytes),
+    );
     private readonly mirrorOpQueues = new Map<string, Promise<unknown>>();
     private evictInFlight: Promise<void> | null = null;
     private disposed = false;
@@ -73,13 +86,11 @@ export class GuestAssetCache {
     updateManifest(entries: readonly AssetManifestEntry[]): void {
         const next = new Map<string, AssetManifestEntry>();
         const nextLower = new Map<string, AssetManifestEntry>();
-        for (const entry of entries) {
-            try {
-                const clean = normalizeSessionRelPath(entry.path);
-                next.set(clean, { ...entry, path: clean });
-                nextLower.set(clean.toLowerCase(), { ...entry, path: clean });
-            } catch {
-                // Skip unsafe paths.
+        addManifestEntries(next, nextLower, entries);
+        for (const [clean, pinned] of this.pinnedPrepareEntries) {
+            if (!next.has(clean)) {
+                next.set(clean, pinned);
+                nextLower.set(clean.toLowerCase(), pinned);
             }
         }
         // Unlink mirrored files that were deleted, renamed, or replaced with a new SHA-256
@@ -113,14 +124,7 @@ export class GuestAssetCache {
     }
 
     getEntry(relativePath: string): AssetManifestEntry | undefined {
-        const cleaned = relativePath
-            .replace(/\\/g, '/')
-            .replace(/^\.\//, '')
-            .replace(/^\/+/, '');
-        return (
-            this.manifestByPath.get(cleaned) ??
-            this.manifestByLowerPath.get(cleaned.toLowerCase())
-        );
+        return lookupManifestEntry(this.manifestIndex(), relativePath);
     }
 
     blobPath(sha256: string): string {
@@ -138,73 +142,44 @@ export class GuestAssetCache {
         }
     }
 
-    createBlobWriter(
-        sha256: string,
-        maxBytes: number,
-    ): Promise<AssetBlobWriter> {
-        return createAssetBlobWriter(this.blobPath(sha256), sha256, maxBytes);
-    }
-
-    /** Persist verified blob bytes directly to `<blobsDir>/<sha256>` atomically. */
-    async writeBlob(sha256: string, data: Uint8Array): Promise<string> {
-        const writer = await this.createBlobWriter(sha256, data.byteLength);
-        try {
-            await writer.writeChunk(0, data);
-            const dest = await writer.finish();
-            void this.evictBlobsIfNeeded();
-            return dest;
-        } catch (err) {
-            await writer.abort();
-            throw err;
-        }
-    }
-
     /** Ensure `entry.path` exists inside `sessionWorkspaceDir`, streaming on demand. */
     async ensureAsset(
         entry: AssetManifestEntry,
         streamBlob: StreamBlobToWriter,
+        options: BlobFetchOptions = {},
     ): Promise<string> {
         const normalized = normalizeSessionRelPath(entry.path);
         const mirrorPath = path.join(this.sessionWorkspaceDir, normalized);
         const targetSha = entry.sha256.toLowerCase();
-
-        if (
-            this.mirrorShaByPath.get(mirrorPath) === targetSha &&
-            fs.existsSync(mirrorPath)
-        ) {
+        if (this.isMirrored(mirrorPath, targetSha)) {
             return mirrorPath;
         }
+        const blobFile = await this.ensureBlob(
+            entry,
+            targetSha,
+            streamBlob,
+            options,
+        );
+        return this.materializeMirror(
+            normalized,
+            mirrorPath,
+            targetSha,
+            blobFile,
+        );
+    }
 
-        const mirrorKey = `${mirrorPath}\0${targetSha}`;
-        const existingMirror = this.inFlightMirrors.get(mirrorKey);
-        if (existingMirror) {
-            return existingMirror;
-        }
-
-        const task = (async () => {
-            const blobFile = await this.ensureBlob(
-                entry,
-                targetSha,
-                streamBlob,
-            );
-            return this.materializeMirror(
-                normalized,
-                mirrorPath,
-                targetSha,
-                blobFile,
-            );
-        })().finally(() => {
-            this.inFlightMirrors.delete(mirrorKey);
-        });
-
-        this.inFlightMirrors.set(mirrorKey, task);
-        return task;
+    private isMirrored(mirrorPath: string, targetSha: string): boolean {
+        return (
+            this.mirrorShaByPath.get(mirrorPath) === targetSha &&
+            fs.existsSync(mirrorPath)
+        );
     }
 
     private async ensureBlob(
         entry: AssetManifestEntry,
         targetSha: string,
         streamBlob: StreamBlobToWriter,
+        options: BlobFetchOptions,
     ): Promise<string> {
         if (this.hasBlob(targetSha)) {
             const blobFile = this.blobPath(targetSha);
@@ -212,26 +187,14 @@ export class GuestAssetCache {
             await fsp.utimes(blobFile, now, now).catch(() => {});
             return blobFile;
         }
-        let pending = this.inFlightBlobs.get(targetSha);
-        if (!pending) {
-            const maxBytes = Math.min(MAX_ASSET_BYTES, Math.max(entry.size, 0));
-            pending = (async () => {
-                const writer = await this.createBlobWriter(targetSha, maxBytes);
-                try {
-                    await streamBlob(writer);
-                    const dest = await writer.finish();
-                    void this.evictBlobsIfNeeded();
-                    return dest;
-                } catch (err) {
-                    await writer.abort();
-                    throw err;
-                }
-            })().finally(() => {
-                this.inFlightBlobs.delete(targetSha);
-            });
-            this.inFlightBlobs.set(targetSha, pending);
-        }
-        return pending;
+        const blobFile = await this.downloads.fetch(
+            targetSha,
+            Math.min(MAX_ASSET_BYTES, Math.max(entry.size, 0)),
+            streamBlob,
+            options,
+        );
+        void this.evictBlobsIfNeeded();
+        return blobFile;
     }
 
     private materializeMirror(
@@ -253,6 +216,9 @@ export class GuestAssetCache {
                 }
             };
             verifyCurrent();
+            if (this.isMirrored(mirrorPath, targetSha)) {
+                return mirrorPath;
+            }
 
             await fsp.mkdir(path.dirname(mirrorPath), { recursive: true });
             const tmpMirror = `${mirrorPath}.${randomUUID()}.tmp`;
@@ -285,59 +251,52 @@ export class GuestAssetCache {
         });
     }
 
+    /** Return manifest assets referenced by string/template literals in `source`. */
+    findReferencedEntries(source: string): AssetManifestEntry[] {
+        return findReferencedManifestEntries(source, this.manifestIndex());
+    }
+
+    private manifestIndex(): ManifestIndex {
+        return {
+            byLowerPath: this.manifestByLowerPath,
+            byPath: this.manifestByPath,
+        };
+    }
+
     /**
-     * Find every manifest asset referenced by a string/template literal in
-     * `source` and materialize it into `sessionWorkspaceDir` before execution.
+     * Ensure an explicit list of manifest assets is cached and mirrored,
+     * reporting byte-level progress across both already-cached and streamed
+     * files. Entries another caller is downloading come first, so those
+     * downloads carry on if that caller leaves.
      */
-    async ensureAssetsReferencedInSource(
-        source: string,
+    async ensureAssetsWithProgress(
+        entries: readonly AssetManifestEntry[],
         streamBlob: StreamBlobToWriter,
-        filePath?: string,
-    ): Promise<void> {
-        if (this.manifestByPath.size === 0) {
-            return;
+        onProgress?: (bytesDone: number, bytesTotal: number) => void,
+        signal?: AbortSignal,
+    ): Promise<{ bytesDone: number; bytesTotal: number; error?: string }> {
+        addManifestEntries(
+            this.manifestByPath,
+            this.manifestByLowerPath,
+            entries,
+        );
+        const unpin = pinManifestEntries(this.pinnedPrepareEntries, entries);
+        const downloading = (entry: AssetManifestEntry) =>
+            Number(this.downloads.has(entry.sha256.toLowerCase()));
+        try {
+            return await ensureEntriesWithProgress(
+                entries.toSorted((a, b) => downloading(b) - downloading(a)),
+                (entry, onChunkBytes) =>
+                    this.ensureAsset(entry, streamBlob, {
+                        onChunkBytes,
+                        signal,
+                    }),
+                onProgress,
+                signal,
+            );
+        } finally {
+            unpin();
         }
-        const literals = extractStringLiterals(source, filePath);
-        const neededMap = new Map<string, AssetManifestEntry>();
-        if (literals.length > 0) {
-            for (const lit of literals) {
-                const cleaned = lit
-                    .replace(/\\/g, '/')
-                    .replace(/^\.\//, '')
-                    .replace(/^\/+/, '');
-                const exact =
-                    this.manifestByPath.get(cleaned) ??
-                    this.manifestByLowerPath.get(cleaned.toLowerCase());
-                if (exact) {
-                    neededMap.set(exact.path, exact);
-                    continue;
-                }
-                const lowerLit = cleaned.toLowerCase();
-                for (const entry of this.manifestByPath.values()) {
-                    const lowerEntry = entry.path.toLowerCase();
-                    if (
-                        lowerLit.endsWith(`/${lowerEntry}`) ||
-                        lowerEntry.endsWith(`/${lowerLit}`)
-                    ) {
-                        neededMap.set(entry.path, entry);
-                    }
-                }
-            }
-        } else {
-            const lowerSource = source.toLowerCase();
-            for (const entry of this.manifestByPath.values()) {
-                if (lowerSource.includes(entry.path.toLowerCase())) {
-                    neededMap.set(entry.path, entry);
-                }
-            }
-        }
-        const needed = [...neededMap.values()];
-        if (needed.length === 0) {
-            return;
-        }
-        await mapConcurrent(needed, MAX_CONCURRENT_IO, async (entry) => {
-            await this.ensureAsset(entry, streamBlob);
-        });
     }
 
     /** Best-effort serialized LRU eviction (and stale `.tmp` sweep) when cached blobs exceed `maxBlobCacheBytes`. */

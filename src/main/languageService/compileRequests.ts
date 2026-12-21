@@ -1,5 +1,5 @@
 import * as crypto from 'node:crypto';
-import type { CompileResult } from '@shoreline/lang';
+import type { TranspileResult } from '@shoreline/lang';
 import type { CompileForRuntimeRequest } from '../../lsp/protocol';
 
 /**
@@ -16,10 +16,10 @@ interface Waiting {
     /** Whether the running server has it. */
     sent: boolean;
     lostServers: number;
-    settle: (result: CompileResult) => void;
+    settle: (result: TranspileResult) => void;
 }
 
-const unavailable = (reason: string): CompileResult => ({
+const unavailable = (reason: string): TranspileResult => ({
     reason,
     status: 'unavailable',
 });
@@ -43,13 +43,13 @@ export class CompileRequests {
     request(
         req: Pick<CompileForRuntimeRequest, 'source' | 'uri'>,
         signal?: AbortSignal,
-    ): Promise<CompileResult> {
+    ): Promise<TranspileResult> {
         if (this.failure !== null) {
             return Promise.resolve(unavailable(this.failure));
         }
         const requestId = crypto.randomUUID();
         return new Promise((resolve) => {
-            const settle = (result: CompileResult) => {
+            const settle = (result: TranspileResult) => {
                 clearTimeout(timer);
                 signal?.removeEventListener('abort', cancel);
                 this.waiting.delete(requestId);
@@ -87,7 +87,7 @@ export class CompileRequests {
     }
 
     /** Takes the server's answer, which may come after its request gave up. */
-    answer(requestId: string, result: CompileResult): void {
+    answer(requestId: string, result: TranspileResult): void {
         this.waiting.get(requestId)?.settle(result);
     }
 

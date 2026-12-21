@@ -94,6 +94,7 @@
     /* Multiplayer session */
     --session-accent: #5ec2f2;
     --session-warning: #f29d5e;
+    --session-orphaned: #b48ead;
     --session-error: #f26d6d;
     --session-ink: #0b0e14;
 

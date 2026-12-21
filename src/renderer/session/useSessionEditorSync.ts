@@ -1,4 +1,10 @@
-import { useEffect, useEffectEvent, useRef, useSyncExternalStore } from 'react';
+import {
+    useEffect,
+    useEffectEvent,
+    useLayoutEffect,
+    useRef,
+    useSyncExternalStore,
+} from 'react';
 import type { editor } from 'monaco-editor';
 import type { RemoteCursorState } from '../../shared/sessionTypes';
 import electronAPI from '../electronAPI';
@@ -10,13 +16,15 @@ import {
     getSessionBridgeState,
     isInMultiplayerSession,
     modelUriToSessionBufferPath,
-    setSessionApplyingRemote,
-    setSessionRelPosEncoder,
     setSessionUndoRedoHandler,
     subscribeSessionBridge,
-    toSessionBufferPath,
 } from './sessionBridge';
-import { YjsModelBinding } from './yjsModelBinding';
+import { setSessionEditorBinding } from './sessionEditorBinding';
+import type { YjsModelBinding } from './yjsModelBinding';
+import { createEditorYjsBinding, trackOpenModels } from './editorYjsBinding';
+import { registerBufferHooks, uriToBufferId } from './registerBufferHooks';
+import { useRemoteLockPreviewResync } from './useRemoteLockPreviewResync';
+import { runYjsHistory } from './yjsUndoCommand';
 
 const CURSOR_THROTTLE_MS = 50;
 
@@ -31,10 +39,13 @@ interface UseSessionEditorSyncParams {
 }
 
 /**
- * Bridges Monaco with the active multiplayer session:
- * - Delegates Yjs CRDT synchronization and per-user `Y.UndoManager` undo/redo to `YjsModelBinding`.
- * - Delegates remote carets, selections, and auto-flipping name badges to `RemoteCursorOverlay`.
- * - Broadcasts leading+trailing throttled local cursor/selection with `Y.RelativePosition` anchors.
+ * Always-on Yjs CRDT buffer binding + multiplayer session sync:
+ * - Maintains a live `Y.Doc` + `Y.UndoManager` per open buffer even when solo,
+ *   enabling stable `Y.RelativePosition` anchors, gesture-coalesced undo, and
+ *   lossless Solo → Host transitions.
+ * - While connected to a multiplayer session, attaches network sync, remote
+ *   cursors (`RemoteCursorOverlay`), and throttled selection broadcasts to the
+ *   same live `Y.Doc` instances without tearing down models or undo history.
  */
 export function useSessionEditorSync({
     editor,
@@ -50,14 +61,28 @@ export function useSessionEditorSync({
     const connected = snapshot.status === 'connected';
 
     const bindingRef = useRef<YjsModelBinding | null>(null);
-    const inSessionDocKeyRef = useRef<editor.IContextKey<boolean> | null>(null);
+    const trackOpenRef = useRef<(() => void) | null>(null);
+    const idByUriRef = useRef(new Map<string, string>());
+    useLayoutEffect(() => {
+        if (!monaco) {
+            return;
+        }
+        const nextMap = new Map<string, string>();
+        for (const fileId of openFiles) {
+            nextMap.set(
+                monaco.Uri.parse(formatPath(fileId)).toString(),
+                fileId,
+            );
+        }
+        idByUriRef.current = nextMap;
+    }, [monaco, openFiles]);
+    const onDocChangedRef = useRef<
+        ((bufferId: string, hydratedNow?: boolean) => void) | null
+    >(null);
 
     const handleRemoteContent = useEffectEvent(
-        (relPath: string, content: string) => {
-            const absPath = fromSessionBufferPath(relPath);
-            if (absPath) {
-                onRemoteBufferContent?.(absPath, content);
-            }
+        (bufferId: string, content: string) => {
+            onRemoteBufferContent?.(bufferId, content);
         },
     );
 
@@ -65,150 +90,115 @@ export function useSessionEditorSync({
         onModelSynced?.(content);
     });
 
-    // Register Monaco Cmd+Z / Cmd+Shift+Z / Cmd+Y commands ONCE per editor,
-    // gated by the `shorelineInSessionDoc` context key so non-session files use
-    // Monaco's native undo stack untouched.
+    // Always-on Yjs CRDT lifecycle (active in both solo and multiplayer modes).
     useEffect(() => {
         if (!editor || !monaco) {
             return;
         }
-        const ctxKey = editor.createContextKey('shorelineInSessionDoc', false);
-        inSessionDocKeyRef.current = ctxKey;
+        const resolveActiveBufferId = () =>
+            uriToBufferId(editor.getModel()?.uri, idByUriRef.current);
 
-        const runYjsUndo = () => {
-            const rel = modelUriToSessionBufferPath(editor.getModel()?.uri);
-            if (rel && bindingRef.current) {
-                bindingRef.current.undo(rel);
-            }
-        };
-        const runYjsRedo = () => {
-            const rel = modelUriToSessionBufferPath(editor.getModel()?.uri);
-            if (rel && bindingRef.current) {
-                bindingRef.current.redo(rel);
-            }
-        };
-
-        editor.addCommand(
-            monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyZ,
-            runYjsUndo,
-            'shorelineInSessionDoc',
-        );
-        editor.addCommand(
-            monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyZ,
-            runYjsRedo,
-            'shorelineInSessionDoc',
-        );
-        editor.addCommand(
-            monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyY,
-            runYjsRedo,
-            'shorelineInSessionDoc',
-        );
-
-        return () => {
-            ctxKey.set(false);
-            inSessionDocKeyRef.current = null;
-        };
-    }, [editor, monaco]);
-
-    // Lifecycle of `YjsModelBinding` + `RemoteCursorOverlay` while connected.
-    useEffect(() => {
-        if (!editor || !monaco || !connected) {
-            inSessionDocKeyRef.current?.set(false);
-            setSessionRelPosEncoder(null);
-            return;
-        }
-
-        let overlay: RemoteCursorOverlay | null = null;
-        let emitSelectionRef: (() => void) | null = null;
-
-        const binding = new YjsModelBinding({
-            closeFile: (rel) => {
-                void electronAPI.session.closeFile(rel);
-            },
-            eolLf: monaco.editor.EndOfLineSequence.LF,
-            getDocState: (rel) => electronAPI.session.getDocState(rel),
-            getModel: (rel) => {
-                const absPath = fromSessionBufferPath(rel);
-                if (!absPath) {
-                    return null;
-                }
-                const m = monaco.editor.getModel(
-                    monaco.Uri.parse(formatPath(absPath)),
-                );
-                return m && !m.isDisposed() ? m : null;
-            },
-            isActiveModel: (model) => editor.getModel() === model,
-            isConnected: isInMultiplayerSession,
-            onApplyingRemoteChange: setSessionApplyingRemote,
-            onDocChanged: (relPath, hydratedNow) => {
-                const activeRel = modelUriToSessionBufferPath(
-                    editor.getModel()?.uri,
-                );
-                if (activeRel === relPath) {
-                    overlay?.render();
-                    if (hydratedNow) {
-                        emitSelectionRef?.();
-                    }
-                }
+        const binding = createEditorYjsBinding(editor, monaco, {
+            onDocChanged: (bufferId, hydratedNow) => {
+                onDocChangedRef.current?.(bufferId, hydratedNow);
             },
             onModelSynced: (content) => handleModelSynced(content),
-            onRemoteContent: (rel, content) =>
-                handleRemoteContent(rel, content),
-            openFile: (rel) => electronAPI.session.openFile(rel),
-            sendUpdate: (rel, update) => {
-                void electronAPI.session.applyYjsUpdate(rel, update);
-            },
+            onRemoteContent: (bufferId, content) =>
+                handleRemoteContent(bufferId, content),
         });
         bindingRef.current = binding;
-        setSessionRelPosEncoder((rel, offset) =>
-            binding.encodeRelPos(rel, offset),
+
+        const unregisterBufferHooks = registerBufferHooks(
+            binding,
+            () => idByUriRef.current,
         );
+        setSessionEditorBinding(binding);
+        // Undo and redo, by key, menu or panel, reach the buffer's doc.
         setSessionUndoRedoHandler((command) => {
-            const rel = modelUriToSessionBufferPath(editor.getModel()?.uri);
-            if (!rel) {
-                return false;
-            }
-            if (command === 'undo') {
-                binding.undo(rel);
-            } else {
-                binding.redo(rel);
-            }
-            return true;
+            const bufferId = resolveActiveBufferId();
+            return (
+                bufferId !== null &&
+                runYjsHistory(editor, binding, bufferId, command)
+            );
         });
 
-        overlay = new RemoteCursorOverlay(editor, monaco, binding);
+        const models = trackOpenModels(
+            monaco,
+            binding,
+            () => idByUriRef.current,
+        );
+        trackOpenRef.current = models.trackOpen;
 
-        let modelDisposable: { dispose: () => void } | null = null;
         const attachToActiveModel = () => {
-            modelDisposable?.dispose();
-            modelDisposable = null;
             const model = editor.getModel();
-            const relPath = model
-                ? modelUriToSessionBufferPath(model.uri)
+            const bufferId = model
+                ? uriToBufferId(model.uri, idByUriRef.current)
                 : null;
-            inSessionDocKeyRef.current?.set(Boolean(relPath));
-            if (!model) {
-                return;
+            if (model && bufferId) {
+                models.trackOpen();
+                binding.attachModel(bufferId, model);
             }
-            if (relPath) {
-                binding.attachModel(relPath, model);
-            }
-            modelDisposable = model.onDidChangeContent((event) => {
-                const targetRel = modelUriToSessionBufferPath(model.uri);
-                if (!targetRel) {
-                    return;
-                }
-                binding.applyLocalChanges(targetRel, event.changes);
-            });
         };
 
         attachToActiveModel();
         const swapDisposable = editor.onDidChangeModel(attachToActiveModel);
+
+        return () => {
+            models.dispose();
+            swapDisposable.dispose();
+            binding.disposeAll();
+            bindingRef.current = null;
+            unregisterBufferHooks();
+            setSessionEditorBinding(null);
+            setSessionUndoRedoHandler(null);
+            trackOpenRef.current = null;
+        };
+    }, [editor, monaco]);
+
+    // Multiplayer session attachment, network Yjs updates, and remote cursors.
+    useEffect(() => {
+        const binding = bindingRef.current;
+        if (!editor || !monaco || !binding || !connected) {
+            onDocChangedRef.current = null;
+            binding?.detachSession();
+            return;
+        }
+
+        binding.attachSession();
+
+        let emitSelectionRef: (() => void) | null = null;
+        const overlay = new RemoteCursorOverlay(editor, monaco, {
+            resolveRelPos: (relPath, bytes) => {
+                const absPath = fromSessionBufferPath(relPath);
+                return absPath ? binding.resolveRelPos(absPath, bytes) : null;
+            },
+        });
+
+        onDocChangedRef.current = (bufferId, hydratedNow) => {
+            const activeId = uriToBufferId(
+                editor.getModel()?.uri,
+                idByUriRef.current,
+            );
+            if (activeId === bufferId) {
+                overlay.render();
+                if (hydratedNow) {
+                    emitSelectionRef?.();
+                }
+            }
+        };
+
         const offYjs = electronAPI.session.onYjsUpdate((ev) => {
-            binding.applyRemoteUpdate(ev.filePath, ev.update);
+            const absPath = fromSessionBufferPath(ev.filePath);
+            if (absPath) {
+                binding.applyRemoteUpdate(absPath, ev.update);
+            }
         });
         const offRenamed = electronAPI.session.onPathRenamed((ev) => {
-            binding.rename(ev.oldPath, ev.newPath);
+            const oldAbs = fromSessionBufferPath(ev.oldPath);
+            const newAbs = fromSessionBufferPath(ev.newPath);
+            if (oldAbs && newAbs) {
+                binding.rename(oldAbs, newAbs);
+            }
         });
 
         // Leading + trailing throttled local cursor broadcast with RelativePositions.
@@ -237,7 +227,10 @@ export function useSessionEditorSync({
             const relPath = model
                 ? modelUriToSessionBufferPath(model.uri)
                 : null;
-            if (!model || !sel || !relPath) {
+            const bufferId = model
+                ? uriToBufferId(model.uri, idByUriRef.current)
+                : null;
+            if (!model || !sel || !relPath || !bufferId) {
                 pendingPayload = undefined;
                 if (cursorTimer) {
                     clearTimeout(cursorTimer);
@@ -255,7 +248,7 @@ export function useSessionEditorSync({
                 column: pos.column,
                 filePath: relPath,
                 lineNumber: pos.lineNumber,
-                relPos: binding.encodeRelPos(relPath, posOffset),
+                relPos: binding.encodeRelPos(bufferId, posOffset),
             };
             if (!sel.isEmpty()) {
                 payload.selection = {
@@ -265,11 +258,11 @@ export function useSessionEditorSync({
                     startLineNumber: sel.startLineNumber,
                 };
                 payload.selectionStartRelPos = binding.encodeRelPos(
-                    relPath,
+                    bufferId,
                     model.getOffsetAt(sel.getStartPosition()),
                 );
                 payload.selectionEndRelPos = binding.encodeRelPos(
-                    relPath,
+                    bufferId,
                     model.getOffsetAt(sel.getEndPosition()),
                 );
             }
@@ -293,6 +286,7 @@ export function useSessionEditorSync({
 
         return () => {
             emitSelectionRef = null;
+            onDocChangedRef.current = null;
             if (cursorTimer) {
                 clearTimeout(cursorTimer);
             }
@@ -303,29 +297,19 @@ export function useSessionEditorSync({
             }
             offYjs();
             offRenamed();
-            modelDisposable?.dispose();
-            swapDisposable.dispose();
-            overlay?.dispose();
-            binding.disposeAll();
-            bindingRef.current = null;
-            setSessionRelPosEncoder(null);
-            setSessionUndoRedoHandler(null);
-            inSessionDocKeyRef.current?.set(false);
+            overlay.dispose();
+            binding.detachSession();
         };
     }, [editor, monaco, connected]);
 
-    // Keep tracked renderer docs aligned with currently open tabs.
+    // Keep tracked always-on Yjs docs aligned with all open tabs (solo & multiplayer).
     useEffect(() => {
-        if (!editor || !monaco || !connected || !bindingRef.current) {
+        if (!editor || !monaco || !bindingRef.current) {
             return;
         }
-        const openRelPaths = new Set<string>();
-        for (const fileId of openFiles) {
-            const rel = toSessionBufferPath(fileId);
-            if (rel) {
-                openRelPaths.add(rel);
-            }
-        }
-        bindingRef.current.syncOpenFiles(openRelPaths);
+        bindingRef.current.syncOpenFiles(new Set(openFiles));
+        trackOpenRef.current?.();
     }, [editor, monaco, connected, openFiles]);
+
+    useRemoteLockPreviewResync(connected, snapshot, bindingRef);
 }

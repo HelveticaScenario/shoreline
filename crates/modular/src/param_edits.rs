@@ -171,8 +171,35 @@ impl ParamEdits {
     /// Take the next stamp for a patch update whose source is being read now;
     /// edits stamped later are applied over it when it arrives.
     pub(crate) fn begin_update(&mut self) -> u64 {
+        self.next_stamp()
+    }
+
+    /// Take the next stamp for an edit made now.
+    pub(crate) fn next_stamp(&mut self) -> u64 {
         self.stamp += 1;
         self.stamp
+    }
+
+    /// The stamp last taken; every edit recorded later is stamped after it.
+    pub(crate) fn stamp(&self) -> u64 {
+        self.stamp
+    }
+
+    /// Each module's edits stamped after `stamp`: its id in the playing
+    /// patch, its type, and the ops in stamp order.
+    pub(crate) fn newer_than(
+        &self,
+        stamp: u64,
+    ) -> impl Iterator<Item = (&str, &str, Vec<ParamOp>)> {
+        self.edits.iter().filter_map(move |(id, edits)| {
+            let ops: Vec<ParamOp> = edits
+                .ops
+                .iter()
+                .filter(|(op_stamp, _)| *op_stamp > stamp)
+                .map(|(_, op)| op.clone())
+                .collect();
+            (!ops.is_empty()).then_some((id.as_str(), edits.module_type.as_str(), ops))
+        })
     }
 
     /// Store `ops`, an edit to module `module_id` (its id in the playing
@@ -183,7 +210,7 @@ impl ParamEdits {
         if ops.is_empty() {
             return;
         }
-        self.stamp += 1;
+        let stamp = self.next_stamp();
         let edits = self.edits.entry(module_id).or_insert_with(|| ModuleEdits {
             module_type: module_type.clone(),
             ops: Vec::new(),
@@ -209,7 +236,7 @@ impl ParamEdits {
                     edits.ops.remove(since_shift + earlier);
                 }
             }
-            edits.ops.push((self.stamp, op));
+            edits.ops.push((stamp, op));
         }
     }
 
@@ -320,8 +347,7 @@ pub(crate) mod tests {
         PatchGraph {
             modules,
             module_id_remaps: Some(remaps),
-            scopes: Vec::new(),
-            vu_meters: Vec::new(),
+            ..Default::default()
         }
     }
 

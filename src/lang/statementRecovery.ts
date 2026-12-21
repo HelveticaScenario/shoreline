@@ -1,6 +1,6 @@
 import { getLineInfo, tokTypes, type Options } from 'acorn';
 import { isIdentifierStart } from 'typescript-7/ast/scanner';
-import { StrictShorelineParser, StrictShorelineV2Parser } from './acornPlugin';
+import { StrictShorelineParser } from './acornPlugin';
 import type {
     Comment,
     Program,
@@ -11,13 +11,13 @@ import type {
 import { codeLineStarts } from './brokenLines';
 import { isBindingColon } from './colonPlugin';
 import { diagnostic } from './diagnostics';
-import type { PatchDialect } from './dialect';
 import { trimmed } from './edits/sourceText';
 import { BINDING_MESSAGES } from './hoistAnalysis';
 import { parseLoosely } from './looseRecovery';
 import type { GrammarError, LenientParser } from './lenientPlugin';
 import { NAME_PART } from './nodeQueries';
 import type { AcornError, ParserConstructor } from './parserInternals';
+import { parseTrackLabel } from './trackLabels';
 
 /**
  * The text from a statement that does not parse up to the next one that does,
@@ -34,7 +34,7 @@ export interface ParsedProgram {
     comments: Comment[];
     /** In source order. */
     broken: BrokenStatement[];
-    /** None in a patch that does not parse. */
+    /** Those of the statements that parse. */
     grammarErrors: readonly GrammarError[];
 }
 
@@ -43,14 +43,6 @@ const UNREADABLE =
 
 const StrictParser =
     StrictShorelineParser as unknown as ParserConstructor<LenientParser>;
-const StrictV2Parser =
-    StrictShorelineV2Parser as unknown as ParserConstructor<LenientParser>;
-
-function strictParserFor(
-    dialect: PatchDialect,
-): ParserConstructor<LenientParser> {
-    return dialect === 'sl2' ? StrictV2Parser : StrictParser;
-}
 
 function parserOptions(comments: Comment[]): Options {
     const seen = new Set<number>();
@@ -103,16 +95,53 @@ function parseError(thrown: unknown, start: number): AcornError {
           });
 }
 
-/** Parses the statements from `start` on, until one does not parse. */
-function parseRun(
+/**
+ * Whether cutting a broken statement at `tokenStart` would steal a
+ * column-0 top-level declaration (`label: ...`, `const ...`, `type ...`,
+ * `interface ...`) on a later line onto the broken statement
+ * (e.g. `bass: $saw('c2').\nlead: $sine('e4')` or `bass: $saw('c2').\nconst y = 1`).
+ */
+function cutsIntoTopLevelStarter(
     source: string,
-    start: number,
-    dialect: PatchDialect,
-): StatementRun {
+    statementStart: number,
+    tokenStart: number,
+): boolean {
+    let lineStart = tokenStart;
+    while (
+        lineStart > statementStart &&
+        source[lineStart - 1] !== '\n' &&
+        source[lineStart - 1] !== '\r' &&
+        source[lineStart - 1] !== '\u2028' &&
+        source[lineStart - 1] !== '\u2029'
+    ) {
+        lineStart -= 1;
+    }
+    if (lineStart <= statementStart) {
+        return false;
+    }
+    const prefix = source.slice(lineStart, tokenStart);
+    if (prefix.length === 0 || /^\s/.test(prefix)) {
+        return false;
+    }
+    if (
+        /^(?:const|let|var|function|async|class|enum|namespace|type|interface)\s+$/.test(
+            prefix,
+        )
+    ) {
+        return true;
+    }
+    if (source[tokenStart] !== ':' || isBindingColon(source, tokenStart + 1)) {
+        return false;
+    }
+    const label = prefix.trimEnd();
+    return label.length > 0 && !('error' in parseTrackLabel(label));
+}
+
+/** Parses the statements from `start` on, until one does not parse. */
+function parseRun(source: string, start: number): StatementRun {
     const comments: Comment[] = [];
     const body: Statement[] = [];
-    const ParserCtor = strictParserFor(dialect);
-    const parser = new ParserCtor(parserOptions(comments), source, start);
+    const parser = new StrictParser(parserOptions(comments), source, start);
     let statementStart = start;
     try {
         parser.nextToken();
@@ -126,20 +155,23 @@ function parseRun(
     } catch (thrown) {
         const error = parseError(thrown, statementStart);
         const before = comments.filter((c) => c.start < statementStart);
+        const grammarErrors = parser.grammarErrors.filter(
+            ({ pos }) => pos < statementStart,
+        );
         const { tokenStart = -1 } = error;
-        if (tokenStart > statementStart && tokenStart < source.length) {
+        if (
+            tokenStart > statementStart &&
+            tokenStart < source.length &&
+            !cutsIntoTopLevelStarter(source, statementStart, tokenStart)
+        ) {
             // The parser reads one token past the end of a statement.
-            const cut = parseRun(
-                source.slice(0, tokenStart),
-                statementStart,
-                dialect,
-            );
+            const cut = parseRun(source.slice(0, tokenStart), statementStart);
             if (!cut.failure) {
                 return {
                     body: [...body, ...cut.body],
                     comments: [...before, ...cut.comments],
                     failure: { error, start: tokenStart },
-                    grammarErrors: [],
+                    grammarErrors: [...grammarErrors, ...cut.grammarErrors],
                 };
             }
         }
@@ -147,24 +179,46 @@ function parseRun(
             body,
             comments: before,
             failure: { error, start: statementStart },
-            grammarErrors: [],
+            grammarErrors,
         };
     }
 }
 
+/** Words that start a top-level declaration in column 0. */
+const DECLARATION_START =
+    /^(?:const|let|var|function|async|class|enum|namespace|type|interface)\s/;
+const LABEL_START = /^([^\s:]+)\s*:/;
+
+/**
+ * Whether the line from `at` starts its own top-level statement however its
+ * text goes on: a declaration, or a track label.
+ */
+function startsOwnStatement(source: string, at: number): boolean {
+    const line = source.slice(at, at + 200);
+    if (DECLARATION_START.test(line)) {
+        return true;
+    }
+    const label = LABEL_START.exec(line);
+    return (
+        label !== null &&
+        !isBindingColon(source, at + label[0].length) &&
+        !('error' in parseTrackLabel(label[1]))
+    );
+}
+
 /**
  * The statements after the broken one at `start`: from the next line that
- * starts in column 0 with a name and parses.
+ * starts in column 0 with a name and parses, or with a declaration or track
+ * label of its own, which is then a broken statement on its own.
  */
 function nextRun(
     source: string,
     start: number,
-    dialect: PatchDialect,
 ): { start: number; run: StatementRun } | null {
     for (const at of codeLineStarts(source, start)) {
         if (at < source.length && isIdentifierStart(source.codePointAt(at)!)) {
-            const run = parseRun(source, at, dialect);
-            if (run.body.length > 0) {
+            const run = parseRun(source, at);
+            if (run.body.length > 0 || startsOwnStatement(source, at)) {
                 return { run, start: at };
             }
         }
@@ -207,13 +261,12 @@ function syntaxDiagnostic(
     span: SourceSpan,
     comments: readonly Comment[],
     error: AcornError,
-    dialect: PatchDialect,
 ): ShorelineDiagnostic {
     const reason =
         error.pos < span.end
             ? error
-            : (parseRun(source.slice(0, span.end), span.start, dialect).failure
-                  ?.error ?? error);
+            : (parseRun(source.slice(0, span.end), span.start).failure?.error ??
+              error);
     const message = reason.message.replace(/\s*\(\d+:\d+\)$/, '');
     const end = trimmed(source, comments, span).end;
     const pos = Math.max(span.start, reason.pos);
@@ -247,13 +300,11 @@ function programNode(
     source: string,
     body: Statement[],
     comments: Comment[],
-    dialect: PatchDialect,
 ): Program {
     const { length } = source;
     return {
         body,
         comments,
-        dialect,
         end: length,
         loc: {
             end: getLineInfo(source, length),
@@ -267,15 +318,8 @@ function programNode(
 }
 
 /** Parses a patch, or throws at its first syntax error. */
-export function parseStrictly(
-    source: string,
-    dialect: PatchDialect = 'sl',
-): ParsedProgram {
-    const { body, comments, failure, grammarErrors } = parseRun(
-        source,
-        0,
-        dialect,
-    );
+export function parseStrictly(source: string): ParsedProgram {
+    const { body, comments, failure, grammarErrors } = parseRun(source, 0);
     if (failure) {
         throw failure.error;
     }
@@ -283,31 +327,29 @@ export function parseStrictly(
         broken: [],
         comments,
         grammarErrors,
-        program: programNode(source, body, comments, dialect),
+        program: programNode(source, body, comments),
     };
 }
 
 /** Parses a patch one statement at a time, reading past broken ones. */
-export function parseRecovering(
-    source: string,
-    dialect: PatchDialect = 'sl',
-): ParsedProgram {
+export function parseRecovering(source: string): ParsedProgram {
     const body: Statement[] = [];
     const broken: BrokenStatement[] = [];
     const comments = new Map<number, Comment>();
     const keep = (found: readonly Comment[]): void =>
         found.forEach((comment) => comments.set(comment.start, comment));
 
-    const first = parseRun(source, 0, dialect);
-    let run: StatementRun | null = first;
+    const grammarErrors: GrammarError[] = [];
+    let run: StatementRun | null = parseRun(source, 0);
     while (run) {
         body.push(...run.body);
         keep(run.comments);
+        grammarErrors.push(...run.grammarErrors);
         if (!run.failure) {
             break;
         }
         const { error, start } = run.failure;
-        const next = nextRun(source, start, dialect);
+        const next = nextRun(source, start);
         const span = { end: next?.start ?? source.length, start };
         const looseComments: Comment[] = [];
         const loose =
@@ -321,13 +363,7 @@ export function parseRecovering(
         keep(looseComments);
         broken.push({
             ...span,
-            diagnostic: syntaxDiagnostic(
-                source,
-                span,
-                looseComments,
-                error,
-                dialect,
-            ),
+            diagnostic: syntaxDiagnostic(source, span, looseComments, error),
             ...(loose ? {} : { tooDeep: true }),
         });
         run = next?.run ?? null;
@@ -336,7 +372,7 @@ export function parseRecovering(
     return {
         broken,
         comments: ordered,
-        grammarErrors: first.grammarErrors,
-        program: programNode(source, body, ordered, dialect),
+        grammarErrors,
+        program: programNode(source, body, ordered),
     };
 }

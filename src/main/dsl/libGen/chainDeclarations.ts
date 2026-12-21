@@ -28,13 +28,12 @@ import {
 function renderRangedChainMethod(
     moduleSchema: Schema,
     indent: string,
-    allowId = true,
 ): string[] | null {
     const tagged = rangedParams(moduleSchema);
     if (!tagged) {
         return null;
     }
-    const { args, doc } = chainSignature(moduleSchema, indent, allowId);
+    const { args, doc } = chainSignature(moduleSchema, indent);
     const ranged = rangedArgs(moduleSchema, args, tagged, null);
     const lines = [
         ...doc,
@@ -43,7 +42,7 @@ function renderRangedChainMethod(
     // The ranged overload already covers a declared range while the receiver
     // is the declaring module's only tagged param, as for `$clamp`.
     if (ranged.some((arg, i) => arg !== args[i])) {
-        lines.push(...renderChainMethod(moduleSchema, indent, false, allowId));
+        lines.push(...renderChainMethod(moduleSchema, indent, false));
     }
     return lines;
 }
@@ -65,10 +64,8 @@ function chainLead(name: string): string[] {
 function chainSignature(
     moduleSchema: Schema,
     indent: string,
-    allowId = true,
 ): { args: string[]; doc: string[] } {
     const { args, docLines } = buildSignature(moduleSchema, {
-        allowId,
         positionalStart: 1,
         leadDocLines: chainLead(moduleSchema.name),
     });
@@ -90,10 +87,9 @@ function renderChainMethod(
     moduleSchema: Schema,
     indent: string,
     withDeclared = true,
-    allowId = true,
 ): string[] {
     const methodName = chainMethodName(moduleSchema.name);
-    const { args, doc } = chainSignature(moduleSchema, indent, allowId);
+    const { args, doc } = chainSignature(moduleSchema, indent);
     // The chain interfaces sit outside the module's namespace, so a
     // multi-output interface is named in full.
     const returnType =
@@ -152,10 +148,7 @@ const chainInterfaceName = ({ name }: ChainNamespace): string =>
     `ModuleChain${pascal(name)}`;
 
 /** The chain interface's head, methods and namespaces, without its `}`. */
-function renderChainInterface(
-    namespace: ChainNamespace,
-    allowId = true,
-): LibText[] {
+function renderChainInterface(namespace: ChainNamespace): LibText[] {
     const name = chainInterfaceName(namespace);
     return [
         `interface ${name} {`,
@@ -163,7 +156,7 @@ function renderChainInterface(
             documented(
                 `${name}.${chainMethodName(s.name)}`,
                 page('module', s.name),
-                ...renderChainMethod(s, '  ', true, allowId),
+                ...renderChainMethod(s, '  ', true),
             ),
         ),
         ...namespaces(namespace).map((child) => {
@@ -178,20 +171,17 @@ function renderChainInterface(
 }
 
 /** A sub-interface for every namespace, so `.mi.chorus` yields `ModuleChainMi { chorus(...) }`. */
-function renderNamespaceInterfaces(
-    namespace: ChainNamespace,
-    allowId = true,
-): LibText[] {
+function renderNamespaceInterfaces(namespace: ChainNamespace): LibText[] {
     return [
         ...namespaces(namespace).flatMap((child) =>
-            renderNamespaceInterfaces(child, allowId),
+            renderNamespaceInterfaces(child),
         ),
         '',
         documented(
             chainInterfaceName(namespace),
             page('namespace', namespace.name),
             `/** The \`${namespace.name}\` modules as chain methods. */`,
-            ...renderChainInterface(namespace, allowId),
+            ...renderChainInterface(namespace),
             '}',
         ),
     ];
@@ -226,7 +216,6 @@ function renderBuiltChainMethods(builtModules: FunctionDoc[]): LibText[] {
 export function chainDeclarations(
     schemas: Schemas,
     builtModules: FunctionDoc[],
-    allowId = true,
 ): LibText[] {
     const tree = moduleTree(
         schemas
@@ -239,9 +228,7 @@ export function chainDeclarations(
     );
     const root = { name: '', tree };
     return [
-        ...namespaces(root).flatMap((ns) =>
-            renderNamespaceInterfaces(ns, allowId),
-        ),
+        ...namespaces(root).flatMap((ns) => renderNamespaceInterfaces(ns)),
         '',
         declared(
             'ModuleChain',
@@ -250,7 +237,7 @@ export function chainDeclarations(
                 'argument is a {@link Poly<Signal>}, with the receiver as that argument.',
                 "@example $sine(0).lpf('100hz')  // ≡ $lpf($sine(0), '100hz')",
             ]),
-            ...renderChainInterface(root, allowId),
+            ...renderChainInterface(root),
             ...renderBuiltChainMethods(builtModules),
             '}',
         ),
@@ -261,7 +248,7 @@ export function chainDeclarations(
             '/** Chain methods that keep a ranged signal ranged. */',
             'interface RangedCollection {',
             ...leaves(tree).flatMap((s) => {
-                const overloads = renderRangedChainMethod(s, '  ', allowId);
+                const overloads = renderRangedChainMethod(s, '  ');
                 return overloads
                     ? [
                           documented(

@@ -55,8 +55,11 @@ describe('document symbols', () => {
         expect(await outline(text)).toEqual([
             ['a', '0:6 a = 1'],
             ['sc', '1:0 S_sc: $group()'],
-            ['bass', '2:0 bass$sc: $saw(seq := $`c2`)\n    .amp($perc(seq))'],
-            ['seq', '2:14 seq := $`c2`'],
+            [
+                'bass',
+                '2:0 bass$sc: $saw(seq := $`c2`)\n    .amp($perc(seq))',
+                ['seq', '2:14 seq := $`c2`'],
+            ],
             ['T', '4:0 type T = number'],
         ]);
     });
@@ -65,9 +68,12 @@ describe('document symbols', () => {
         const text = '_kick$2: $saw(n := 1)';
         const symbols = await ask<DocumentSymbol[]>('documentSymbol', text);
         expect(
-            symbols.map(({ kind, selectionRange }) => [
-                shown(text, selectionRange),
-                kind,
+            symbols.flatMap((s) => [
+                [shown(text, s.selectionRange), s.kind],
+                ...(s.children ?? []).map((c) => [
+                    shown(text, c.selectionRange),
+                    c.kind,
+                ]),
             ]),
         ).toEqual([
             ['0:1 kick', SymbolKind.Variable],

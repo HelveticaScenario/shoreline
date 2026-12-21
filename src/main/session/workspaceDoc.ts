@@ -4,10 +4,17 @@ import * as encoding from 'lib0/encoding';
 import * as syncProtocol from 'y-protocols/sync';
 import * as Y from 'yjs';
 import { normalizeLf } from '../../shared/sessionPaths';
+import { seedDocFromYjsState } from './docInitialState';
+import {
+    isHostControlOrigin,
+    observeTextMutations,
+    type DocTextMutation,
+    type HostControlOrigin,
+} from './docTextMutation';
+import { PeerEditHistory, type ViewChar } from './peerEditHistory';
 
 const CONTENT_KEY = 'content';
 const LOCAL_RENDERER_ORIGIN = 'local-renderer';
-const HOST_CONTROL_ORIGIN = 'host-control';
 const INIT_ORIGIN = 'init-disk';
 
 interface RemotePeerOrigin {
@@ -35,6 +42,15 @@ export interface WorkspaceDocCallbacks {
     ) => void;
     /** Emitted when remote peer updates or Host control/disk edits should reach the local renderer. */
     onRendererUpdate: (filePath: string, update: Uint8Array) => void;
+    /** Emitted synchronously after any non-initial text mutation on a tracked doc. */
+    onTextMutated?: (mutation: DocTextMutation) => void;
+    /** The peer id of this process's own performer, the author of local renderer edits. */
+    localPeerId?: () => string;
+    /**
+     * Whether `text` of `filePath` parses whole, so its edit history can be
+     * forgotten. Without it every edit is forgotten at once.
+     */
+    parsesWhole?: (filePath: string, text: string) => boolean;
 }
 
 interface TrackedDoc {
@@ -43,6 +59,7 @@ interface TrackedDoc {
     doc: Y.Doc;
     text: Y.Text;
     savedContent: string | null;
+    history: PeerEditHistory;
 }
 
 /**
@@ -75,8 +92,12 @@ export class WorkspaceDocStore {
         }
     }
 
-    /** Ensure a `Y.Doc` exists for `filePath`, optionally seeding initial LF-normalized text. */
-    ensureDoc(filePath: string, initialContent?: string): TrackedDoc {
+    /** Ensure a `Y.Doc` exists for `filePath`, optionally seeding initial LF-normalized text or an existing Yjs state update. */
+    ensureDoc(
+        filePath: string,
+        initialContent?: string,
+        initialYjsState?: Uint8Array,
+    ): TrackedDoc {
         const existing = this.docs.get(filePath);
         if (existing) {
             return existing;
@@ -89,20 +110,51 @@ export class WorkspaceDocStore {
                 : undefined;
         const entry: TrackedDoc = {
             doc,
+            history: new PeerEditHistory(
+                text,
+                [LOCAL_RENDERER_ORIGIN],
+                (origin) => this.typedBy(origin),
+                (content) =>
+                    this.callbacks.parsesWhole?.(entry.path, content) ?? true,
+            ),
             path: filePath,
             savedContent: normalizedInit ?? null,
             text,
         };
-        if (normalizedInit !== undefined && normalizedInit.length > 0) {
+        const seededFromYjs = seedDocFromYjsState(
+            doc,
+            initialYjsState,
+            INIT_ORIGIN,
+        );
+        if (seededFromYjs && entry.savedContent === null) {
+            entry.savedContent = text.toJSON();
+        }
+        if (
+            !seededFromYjs &&
+            normalizedInit !== undefined &&
+            normalizedInit.length > 0
+        ) {
             doc.transact(() => {
                 text.insert(0, normalizedInit);
             }, INIT_ORIGIN);
+        }
+        const { onTextMutated } = this.callbacks;
+        if (onTextMutated) {
+            observeTextMutations(text, entry, {
+                authorOf: (origin) =>
+                    this.typedBy(origin) ??
+                    (isHostControlOrigin(origin)
+                        ? (origin.peerId ?? null)
+                        : null),
+                initOrigin: INIT_ORIGIN,
+                onMutation: onTextMutated,
+            });
         }
 
         doc.on('update', (update: Uint8Array, origin: unknown) => {
             if (origin === LOCAL_RENDERER_ORIGIN) {
                 this.callbacks.onNetworkUpdate(entry.path, update);
-            } else if (origin === HOST_CONTROL_ORIGIN) {
+            } else if (isHostControlOrigin(origin)) {
                 this.callbacks.onNetworkUpdate(entry.path, update);
                 this.callbacks.onRendererUpdate(entry.path, update);
             } else if (isRemotePeerOrigin(origin)) {
@@ -119,6 +171,22 @@ export class WorkspaceDocStore {
 
         this.docs.set(filePath, entry);
         return entry;
+    }
+
+    /** The performer who typed a transaction with `origin`, or null for any other change. */
+    private typedBy(origin: unknown): string | null {
+        if (origin === LOCAL_RENDERER_ORIGIN) {
+            return this.callbacks.localPeerId?.() ?? LOCAL_RENDERER_ORIGIN;
+        }
+        return isRemotePeerOrigin(origin) ? (origin.peerId ?? null) : null;
+    }
+
+    /**
+     * `filePath` without the edits others than `peerId` made since it last
+     * parsed whole, or null when nobody else edited it since.
+     */
+    viewOf(filePath: string, peerId: string): readonly ViewChar[] | null {
+        return this.docs.get(filePath)?.history.viewOf(peerId) ?? null;
     }
 
     /** Encode full Yjs state for hydrating the local renderer's `Y.Doc`. */
@@ -197,14 +265,18 @@ export class WorkspaceDocStore {
      */
     resolveRelativePosition(
         filePath: string,
-        relPosBytes: readonly number[],
+        relPosBytes: Uint8Array | readonly number[],
     ): number | null {
         const entry = this.docs.get(filePath);
         if (!entry || relPosBytes.length === 0) {
             return null;
         }
         try {
-            const rel = Y.decodeRelativePosition(new Uint8Array(relPosBytes));
+            const bytes =
+                relPosBytes instanceof Uint8Array
+                    ? relPosBytes
+                    : new Uint8Array(relPosBytes);
+            const rel = Y.decodeRelativePosition(bytes);
             const abs = Y.createAbsolutePositionFromRelativePosition(
                 rel,
                 entry.doc,
@@ -231,11 +303,19 @@ export class WorkspaceDocStore {
      * Apply one or more sequential minimal edits computed by the Host's
      * semantic control commit queue inside a single atomic Yjs transaction.
      */
-    applyHostAtomicEdits(filePath: string, edits: readonly SourceEdit[]): void {
+    applyHostAtomicEdits(
+        filePath: string,
+        edits: readonly SourceEdit[],
+        authorPeerId?: string,
+    ): void {
         const entry = this.docs.get(filePath);
         if (!entry || edits.length === 0) {
             return;
         }
+        const origin: HostControlOrigin = {
+            kind: 'host-control',
+            peerId: authorPeerId,
+        };
         entry.doc.transact(() => {
             for (const edit of edits) {
                 const deleteCount = Math.max(0, edit.end - edit.start);
@@ -247,7 +327,7 @@ export class WorkspaceDocStore {
                     entry.text.insert(edit.start, replacement);
                 }
             }
-        }, HOST_CONTROL_ORIGIN);
+        }, origin);
     }
 
     /** Apply a raw remote Yjs update directly (used by tests and helper callers). */
@@ -275,8 +355,15 @@ export class WorkspaceDocStore {
         Y.applyUpdate(entry.doc, update, origin);
     }
 
-    /** Replace a file's content from an external disk change on the Host. */
-    syncFromDisk(filePath: string, diskContent: string): void {
+    /**
+     * Replace a file's content with what was written to disk on the Host, as
+     * an edit by `authorPeerId`.
+     */
+    syncFromDisk(
+        filePath: string,
+        diskContent: string,
+        authorPeerId: string,
+    ): void {
         const entry = this.docs.get(filePath);
         if (!entry) {
             return;
@@ -303,13 +390,17 @@ export class WorkspaceDocStore {
         ) {
             suffix++;
         }
-        this.applyHostAtomicEdits(filePath, [
-            {
-                end: current.length - suffix,
-                start: prefix,
-                text: normalized.slice(prefix, normalized.length - suffix),
-            },
-        ]);
+        this.applyHostAtomicEdits(
+            filePath,
+            [
+                {
+                    end: current.length - suffix,
+                    start: prefix,
+                    text: normalized.slice(prefix, normalized.length - suffix),
+                },
+            ],
+            authorPeerId,
+        );
     }
 
     /** Close and destroy a single tracked doc when no peer or tab needs it anymore. */
@@ -335,10 +426,11 @@ export class WorkspaceDocStore {
     /**
      * Rename an exact file or every tracked doc beneath a renamed folder prefix
      * in place — preserving `Y.Doc` identity, `clientID`, and active observers.
+     * Returns the new path of each moved doc.
      */
-    rename(oldPath: string, newPath: string): void {
+    rename(oldPath: string, newPath: string): string[] {
         if (oldPath === newPath) {
-            return;
+            return [];
         }
         const prefix = `${oldPath}/`;
         const matches = [...this.docs.keys()].filter(
@@ -365,6 +457,7 @@ export class WorkspaceDocStore {
             }
             this.docs.set(nextKey, entry);
         }
+        return moved.map(([nextKey]) => nextKey);
     }
 
     /** Delete an exact file or every tracked doc beneath a deleted folder prefix. */

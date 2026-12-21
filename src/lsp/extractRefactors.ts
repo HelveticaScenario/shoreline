@@ -10,7 +10,6 @@ import {
     parseShoreline,
     unusedName,
     type Binding,
-    type PatchDialect,
     type ShorelineNode,
     type SourceEdit,
     type SourceSpan,
@@ -148,9 +147,7 @@ class Extractor {
         if (!captures) {
             return null;
         }
-        const { list: statementList, statement } = listedStatement(value);
-        const isTopLevelSl2 =
-            parsed.dialect === 'sl2' && statementList.type === 'Program';
+        const { statement } = listedStatement(value);
         const name = unusedName('extractedFn', this.taken, '', 1);
         const uses = captures.params.map(({ use }) => use);
         return {
@@ -185,7 +182,6 @@ class Extractor {
                     ),
                     {
                         call: `${name}${list(own.map((param) => param.name))}(${args.join(', ')})`,
-                        constArrow: isTopLevelSl2,
                         name,
                         params: params.join(', '),
                         returnType,
@@ -202,21 +198,6 @@ class Extractor {
         const declared = range && namesDeclaredBy(range, this.uses);
         if (!declared) {
             return null;
-        }
-        // Top-level calls to user-defined functions are disallowed in `.sl2`.
-        if (parsed.dialect === 'sl2' && range.list.type === 'Program') {
-            return null;
-        }
-        // Extracting the final ExpressionStatement of a BlockExpression would
-        // drop the block's return value (turning the block into `undefined`).
-        if (range.list.type === 'BlockExpression') {
-            const lastInBlock = range.list.body.at(-1);
-            if (
-                lastInBlock?.type === 'ExpressionStatement' &&
-                range.statements.at(-1) === lastInBlock
-            ) {
-                return null;
-            }
         }
         const name = unusedName('extractedFn', this.taken, '', 1);
         const names = declared.map((binding) => binding.name);
@@ -272,15 +253,13 @@ class Extractor {
         spans: readonly SourceSpan[],
     ): Promise<CodeAction> {
         const { doc } = this;
-        const { dialect } = doc.parsed;
         const formatted = await formatChangedStatements(
             text,
             spans,
             this.ctx.services.getSettings(),
-            dialect,
         );
         const { character, line } = new LineIndex(formatted).positionAt(
-            declaredAt(formatted, name, dialect),
+            declaredAt(formatted, name),
         );
         const what =
             kind === 'refactor.extract.constant' ? 'constant' : 'function';
@@ -298,12 +277,8 @@ class Extractor {
 }
 
 /** Where `text` declares `name`, which it declares once. */
-function declaredAt(
-    text: string,
-    name: string,
-    dialect?: PatchDialect,
-): number {
-    const { program } = parseShoreline(text, { cache: false, dialect });
+function declaredAt(text: string, name: string): number {
+    const { program } = parseShoreline(text, { cache: false });
     const scopes = [...buildScopes(program).all];
     const scope = scopes.find(({ bindings }) => bindings.has(name));
     return scope?.bindings.get(name)?.node.start ?? 0;

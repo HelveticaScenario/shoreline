@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import {
+    isSessionUntitledPath,
     normalizeLf,
     normalizeSessionRelPath,
 } from '../../shared/sessionPaths';
@@ -34,6 +35,9 @@ export function resolveInsideWorkspace(
     relPath: string,
 ): string {
     const normalized = normalizeRelativePath(relPath);
+    if (isSessionUntitledPath(normalized)) {
+        throw new Error(`Untitled buffer has no disk path: ${relPath}`);
+    }
     const rootReal = fs.realpathSync(path.resolve(workspaceRoot));
     const full = path.resolve(rootReal, normalized);
     if (!isInsideRoot(rootReal, full)) {

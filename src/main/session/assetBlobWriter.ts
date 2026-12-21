@@ -17,8 +17,11 @@ export interface AssetBlobWriter {
     abort: () => Promise<void>;
 }
 
-/** Function that streams an asset into `writer` from the Host. */
-export type StreamBlobToWriter = (writer: AssetBlobWriter) => Promise<void>;
+/** Streams an asset into `writer` from the Host until done or `signal` aborts. */
+export type StreamBlobToWriter = (
+    writer: AssetBlobWriter,
+    signal: AbortSignal,
+) => Promise<void>;
 
 /** Create a streaming disk writer that hashes chunks incrementally and atomically renames on finish. */
 export async function createAssetBlobWriter(

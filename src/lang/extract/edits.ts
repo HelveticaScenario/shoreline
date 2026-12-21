@@ -84,11 +84,7 @@ export function constantEdits(
 ): SourceEdit[] {
     const { source } = parsed;
     const statement = path.at(-1)!.node;
-    const statementOwner = path.at(-2)?.node;
-    const isBlockResult =
-        statementOwner?.type === 'BlockExpression' &&
-        statementOwner.body.at(-1) === statement;
-    const isWhole = statement.type === 'ExpressionStatement' && !isBlockResult;
+    const isWhole = statement.type === 'ExpressionStatement';
     const use = replacement(source, value, name);
     // What is written after a whole statement's value stays after it.
     const rest = isWhole
@@ -131,8 +127,6 @@ interface FunctionParts {
     returnType: string;
     /** What stands where its code was. */
     call: string;
-    /** Emit a `.sl2` top-level `const name = (...) => ...` instead of `function`. */
-    constArrow?: boolean;
 }
 
 function functionAt(
@@ -159,18 +153,6 @@ export function functionEdits(
     parts: FunctionParts,
 ): SourceEdit[] {
     const at = insertionOffset(parsed, statement);
-    if (parts.constArrow) {
-        const { name, params, returnType, typeParameters } = parts;
-        return [
-            declarationAt(
-                parsed.source,
-                at,
-                () =>
-                    `const ${name} = ${typeParameters}(${params})${returnType} => (${text});`,
-            ),
-            replacement(parsed.source, value, parts.call),
-        ];
-    }
     return [
         functionAt(parsed.source, at, parts, [`return ${text};`]),
         replacement(parsed.source, value, parts.call),

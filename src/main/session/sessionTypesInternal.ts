@@ -1,7 +1,13 @@
-import type { SessionClockConfig } from '@modular/core';
+import type { ModuleSchema, SessionClockConfig } from '@modular/core';
 import type { CodeStyle } from '@shoreline/lang';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type {
+    CommittedSlot,
+    SlotMergePlan,
+    SlotRegistry,
+} from '../dsl/slotRegistry';
+import type {
+    AssetManifestEntry,
     SessionControlApplyEvent,
     SessionCursorEvent,
     SessionPathDeletedEvent,
@@ -11,11 +17,69 @@ import type {
     SessionYjsUpdateEvent,
 } from '../../shared/sessionTypes';
 
+export interface PlaybackValidationResult {
+    accessedAssets?: readonly string[];
+    /** The merge the validation ran; the Host commits it as validated. */
+    plan?: SlotMergePlan;
+}
+
+/** The patch the engine plays and where its transport stands. */
+export interface PlayingPatch {
+    /** The stable id of the buffer the patch was run from. */
+    sourceId: string | null;
+    /** The source that plays, which may differ from the buffer's text. */
+    source: string;
+    snapshots: ReadonlyMap<string, CommittedSlot>;
+    tempo: number;
+    numerator: number;
+    denominator: number;
+    /** The transport position in bars at wall time `atMs`. */
+    bar: number;
+    atMs: number;
+}
+
 export interface SessionHostBridge {
     cacheRoot: string;
+    /**
+     * A secret this install keeps across launches, from which a guest derives
+     * the key that restores its peer id.
+     */
+    getInstallIdentity: () => string;
     getHostWorkspaceRoot: () => string | null;
     listWorkspaceTree: (root: string) => Promise<FileTreeEntry[]>;
     getCodeStyle: () => CodeStyle;
+    /** Optional Rust module schemas for resolving positional parameter names in semantic facets. */
+    getSchemas?: () => readonly ModuleSchema[];
+    /**
+     * Optional authoritative runtime + Rust graph validation of a candidate
+     * playback merge before Host commits and broadcasts it: the merge and
+     * the workspace assets it reads. Throws when the candidate fails anywhere,
+     * naming lines of `editorSource`, the buffer it came from.
+     */
+    validatePlaybackCandidate?: (
+        bufferPath: string,
+        source: string,
+        committedRegistry: SlotRegistry,
+        targetSlotIds?: ReadonlySet<string>,
+        editorSource?: string,
+    ) => Promise<PlaybackValidationResult>;
+    /**
+     * Phase 1 of 2-phase session playback commit: compile, execute, decode
+     * referenced assets, construct Rust DSP modules and prepare resources
+     * (`synth.preparePatchAsync`) ahead of the shared start/update bar so Phase 2
+     * commits in sub-millisecond time across all peers. `assets` are the
+     * workspace files the run is known to read.
+     */
+    prepareSessionPatch: (
+        bufferPath: string,
+        source: string,
+        assets: readonly AssetManifestEntry[],
+        signal: AbortSignal,
+    ) => Promise<void>;
+    /** The patch the engine plays, or null while it is stopped. */
+    getPlayingPatch?: () => PlayingPatch | null;
+    /** Drop any staged patch prepared by `prepareSessionPatch` without affecting live audio. */
+    discardPreparedSessionPatch: () => void;
     /** Read a workspace file for editor/Yjs display (stripping any version stamp). */
     readFileForEditor?: (absPath: string) => Promise<string>;
     /** Write a workspace file from editor/Yjs content (adding any version stamp). */

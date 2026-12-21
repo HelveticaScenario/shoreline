@@ -37,6 +37,7 @@ fn allocations(effect: &str, mut params: Value) -> usize {
         module_id_remaps: None,
         scopes: vec![],
         vu_meters: vec![],
+        ..Default::default()
     };
     let patch = from_graph(&graph, SAMPLE_RATE, 1, &HashMap::new()).unwrap();
     let fx = &patch.sampleables["fx"];

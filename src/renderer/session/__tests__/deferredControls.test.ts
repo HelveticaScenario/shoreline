@@ -12,14 +12,31 @@ import {
 import { createScopeConfigWriter } from '../../components/monaco/scopeZoneSourceEdits';
 import { MixerController } from '../../mixer/MixerController';
 import {
-    clearLocalControlsDiverged,
     fromSessionBufferPath,
-    getSessionBridgeState,
     modelUriToSessionBufferPath,
-    setControlCommitHandler,
     setSessionSnapshot,
     toSessionBufferPath,
 } from '../sessionBridge';
+
+/** Stub the preload session API that `sessionBridge` calls. */
+function stubCommitControl(
+    commitControl: (intent: SemanticControlIntent) => Promise<unknown>,
+    setControlLock: (
+        bufferPath: string,
+        controlId: string,
+        locked: boolean,
+    ) => Promise<void> = async () => {},
+): void {
+    vi.stubGlobal('window', {
+        electronAPI: {
+            session: {
+                commitControl,
+                sendLiveControl: async () => {},
+                setControlLock,
+            },
+        },
+    });
+}
 
 function connectSession(workspaceRoot = '/tmp/session-ws'): void {
     setSessionSnapshot({
@@ -38,7 +55,7 @@ function connectSession(workspaceRoot = '/tmp/session-ws'): void {
 
 describe('sessionBridge path normalization', () => {
     afterEach(() => {
-        setControlCommitHandler(null);
+        vi.unstubAllGlobals();
         setSessionSnapshot({
             clockOffsetMs: 0,
             fileTree: [],
@@ -70,11 +87,12 @@ describe('sessionBridge path normalization', () => {
             modelUriToSessionBufferPath({ fsPath: slUriPath, path: slUriPath }),
         ).toBe('sub/main.sl');
 
-        // Untitled buffers never map to a session workspace path, while a real
-        // workspace file named `untitled-1.sl` DOES map cleanly.
-        expect(toSessionBufferPath('untitled-1')).toBeNull();
-        expect(toSessionBufferPath('/untitled-2')).toBeNull();
-        expect(toSessionBufferPath('untitled:1')).toBeNull();
+        // Untitled buffers map to canonical `untitled:<n>` session paths,
+        // distinct from real workspace files named `untitled-1.sl`.
+        expect(toSessionBufferPath('untitled-1')).toBe('untitled:1');
+        expect(toSessionBufferPath('/untitled-2')).toBe('untitled:2');
+        expect(toSessionBufferPath('untitled:1')).toBe('untitled:1');
+        expect(fromSessionBufferPath('untitled:1')).toBe('untitled-1');
         expect(toSessionBufferPath('/tmp/session-ws/untitled-1.sl')).toBe(
             'untitled-1.sl',
         );
@@ -83,7 +101,7 @@ describe('sessionBridge path normalization', () => {
                 fsPath: '/untitled-1.mts',
                 path: '/untitled-1.mts',
             }),
-        ).toBeNull();
+        ).toBe('untitled:1');
 
         // Out-of-workspace files return null.
         expect(toSessionBufferPath('/other/keybindings.json')).toBeNull();
@@ -114,7 +132,7 @@ describe('sessionBridge path normalization', () => {
 
 describe('deferred multiplayer live controls', () => {
     afterEach(() => {
-        setControlCommitHandler(null);
+        vi.unstubAllGlobals();
         setSessionSnapshot({
             clockOffsetMs: 0,
             fileTree: [],
@@ -129,15 +147,19 @@ describe('deferred multiplayer live controls', () => {
         });
     });
 
-    it('updates local mixer audio live during drag, strips .mts, targets the running patch file even from another tab, and avoids diverging on codeOnly', () => {
+    it('updates local mixer audio live during drag, strips .mts, targets the running patch file even from another tab, and leaves audio alone on codeOnly', () => {
         const commitControlMock = vi.fn(
             async (_intent: SemanticControlIntent) => ({ applied: true }),
         );
-        setControlCommitHandler(commitControlMock);
+        stubCommitControl(commitControlMock);
         connectSession('/tmp/session-ws');
 
         const setModuleParam = vi.fn(async () => {});
-        const mixer = new MixerController({ setModuleParam });
+        const setMixerMuteSolo = vi.fn(async () => ({}));
+        const mixer = new MixerController({
+            setMixerMuteSolo,
+            setModuleParam,
+        });
 
         const pushEditOperations = vi.fn();
         // Active tab is other.sl, while the running patch is main.sl!
@@ -182,10 +204,9 @@ describe('deferred multiplayer live controls', () => {
             '/tmp/session-ws/main.sl',
         );
 
-        // Code-only gesture does not change local audio, so diverged stays false.
+        // A code-only gesture does not change local audio.
         mixer.gain.change('bass', -3, true);
         expect(setModuleParam).not.toHaveBeenCalled();
-        expect(getSessionBridgeState().diverged).toBe(false);
         mixer.gain.commit('bass', true);
         expect(commitControlMock).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -197,13 +218,12 @@ describe('deferred multiplayer live controls', () => {
         );
         commitControlMock.mockClear();
 
-        // Live drag updates local engine immediately, never mutates Monaco,
-        // sends zero network commits mid-drag, and flags local divergence.
+        // A live drag plays at once, never writes to Monaco,
+        // and sends no commit mid-drag.
         mixer.gain.change('bass', -6, false);
         expect(setModuleParam).toHaveBeenCalledTimes(1);
         expect(pushEditOperations).not.toHaveBeenCalled();
         expect(commitControlMock).not.toHaveBeenCalled();
-        expect(getSessionBridgeState().diverged).toBe(true);
 
         // Flushing during multiplayer never writes directly to Monaco.
         mixer.edits.flush();
@@ -225,6 +245,7 @@ describe('deferred multiplayer live controls', () => {
         // Single-property mute toggle sends `{ type: 'state', prop: 'mute', value: true }`.
         commitControlMock.mockClear();
         mixer.tracks.toggle('bass', 'mute', false);
+        expect(setMixerMuteSolo).toHaveBeenCalledWith('bass', true, undefined);
         expect(commitControlMock).toHaveBeenCalledWith(
             expect.objectContaining({
                 action: { prop: 'mute', type: 'state', value: true },
@@ -233,17 +254,57 @@ describe('deferred multiplayer live controls', () => {
                 trackKey: 'bass',
             }),
         );
-
-        // Synced Update clears the divergence indicator.
-        clearLocalControlsDiverged();
-        expect(getSessionBridgeState().diverged).toBe(false);
     });
 
-    it('defers scope config edits using stripped .mts URI without marking audio diverged', () => {
+    it('releases a mixer drag a peer took over, so the next drag requests the lock again', () => {
+        const locks: boolean[] = [];
+        stubCommitControl(
+            async () => ({ applied: true }),
+            async (_path, _id, locked) => {
+                locks.push(locked);
+            },
+        );
+        connectSession('/tmp/session-ws');
+        const mixer = new MixerController({
+            setMixerMuteSolo: vi.fn(),
+            setModuleParam: vi.fn(),
+        });
+        mixer.commit(
+            [
+                {
+                    baseChannel: 0,
+                    channels: 2,
+                    gain: { locked: false, moduleId: 'gain_1', value: 5 },
+                    isBus: false,
+                    key: 'bass',
+                    label: 'bass',
+                    main: false,
+                    moduleId: 'vu_1',
+                    mute: false,
+                    muteModuleId: 'mute_1',
+                    pan: { locked: false, moduleId: 'pan_1', value: 0 },
+                    portName: 'output',
+                    sends: [],
+                    solo: false,
+                },
+            ],
+            null,
+            'source-uuid-1',
+            null,
+            '/tmp/session-ws/main.sl',
+        );
+        mixer.edits.setControlLock('bass', 'gain', true);
+        mixer.gain.change('bass', -6, false);
+        mixer.edits.cancelDrag('bass', 'gain');
+        mixer.edits.setControlLock('bass', 'gain', true);
+        expect(locks).toEqual([true, false, true]);
+    });
+
+    it("commits scope config edits through the Host, under a .mts model's own path", () => {
         const commitControlMock = vi.fn(
             async (_intent: SemanticControlIntent) => ({ applied: true }),
         );
-        setControlCommitHandler(commitControlMock);
+        stubCommitControl(commitControlMock);
         connectSession('/tmp/session-ws');
 
         const source = "out: $saw('c2').scope({ height: 80 })";
@@ -272,7 +333,6 @@ describe('deferred multiplayer live controls', () => {
 
         writeScope(0, { height: 160 });
         expect(pushEditOperations).not.toHaveBeenCalled();
-        expect(getSessionBridgeState().diverged).toBe(false);
         expect(commitControlMock).toHaveBeenCalledWith({
             anchorOffset: scopeOffset,
             anchorRelPos: undefined,

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use modular_core::types::ModuleSpec;
 use serde_json::Value;
 
-const TRACK_GATE: &str = "_trackGate";
+pub(crate) const TRACK_GATE: &str = "_trackGate";
 
 /// A track gate a queued update closes.
 pub(crate) struct ClosingGate {

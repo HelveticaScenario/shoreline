@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use modular_core::patch::Settlement;
-use modular_core::types::ModuleIdRemap;
+use modular_core::types::{ModuleIdRemap, PatchMixerSpec};
 use serde_json::Value;
 
 use crate::audio::RebuiltModule;
@@ -26,6 +26,9 @@ pub(crate) struct SettledPatch {
     /// A cancel was sent for this queued patch, so no edit sent after the
     /// cancel reaches it.
     pub(crate) cancel_requested: bool,
+    /// The patch comes from another buffer than the one it replaces, so an
+    /// edit made while that one plays is not its own, whatever ids they share.
+    pub(crate) switches_buffer: bool,
     pub(crate) settlement: Settlement,
     /// Each module's type and params, by id: as the patch built them, with
     /// every edit since applied.
@@ -33,6 +36,8 @@ pub(crate) struct SettledPatch {
     /// Id renames from the patch that was playing when this one was compiled
     /// to this patch's ids.
     pub(crate) remaps: Vec<ModuleIdRemap>,
+    /// This patch's mixer, with every mute and solo click since applied.
+    pub(crate) mixer: Option<PatchMixerSpec>,
 }
 
 impl SettledPatch {
@@ -62,6 +67,8 @@ pub(crate) struct PatchEditState {
     /// module id in it.
     pub(crate) patches: Vec<SettledPatch>,
     pub(crate) edits: ParamEdits,
+    /// Mute and solo clicks, stamped from `edits`' counter.
+    pub(crate) mixer_edits: crate::mixer_gates::MixerFlagEdits,
 }
 
 impl PatchEditState {
@@ -117,19 +124,35 @@ impl PatchEditState {
         }
     }
 
+    /// The newest queued patch, when an edit to the playing one reaches it too:
+    /// it is not being cancelled and comes from the same buffer. Call after
+    /// `prune` returned true.
+    pub(crate) fn queued_index(&self) -> Option<usize> {
+        let index = self.patches.len().checked_sub(1).filter(|&i| i > 0)?;
+        let patch = &self.patches[index];
+        (!patch.cancel_requested && !patch.switches_buffer).then_some(index)
+    }
+
+    /// The index of update `update_id`'s patch, when it takes on the edits
+    /// made while it compiled.
+    pub(crate) fn replay_index(&self, update_id: u64) -> Option<usize> {
+        self.patches.iter().position(|patch| {
+            patch.update_id == update_id && !patch.cancel_requested && !patch.switches_buffer
+        })
+    }
+
     /// The patches an edit to module `id` (an id in `patches[0]`) is rebuilt
     /// for, each with the id the module has there and whether the patch is
-    /// queued: `patches[0]`, and the newest queued patch unless it is being
-    /// cancelled or gave the module's id to another module. Call after
-    /// `prune` returned true.
+    /// queued: `patches[0]`, and the queued patch that takes its edits, unless
+    /// it gave the module's id to another module. Call after `prune` returned
+    /// true.
     pub(crate) fn targets<'a>(
         &'a self,
         id: &'a str,
     ) -> impl Iterator<Item = (&'a SettledPatch, &'a str, bool)> {
         let queued = self
-            .patches
-            .last()
-            .filter(|patch| self.patches.len() > 1 && !patch.cancel_requested)
+            .queued_index()
+            .map(|index| &self.patches[index])
             .and_then(|patch| Some((patch, successor(&patch.remaps, id)?, true)));
         self.patches
             .first()
@@ -181,12 +204,14 @@ mod tests {
             update_id,
             immediate,
             cancel_requested: false,
+            switches_buffer: false,
             settlement: Settlement::default(),
             modules: ids
                 .iter()
                 .map(|id| (id.to_string(), ("$signal".into(), json!({ "value": 1.0 }))))
                 .collect(),
             remaps: Vec::new(),
+            mixer: None,
         }
     }
 
@@ -244,6 +269,21 @@ mod tests {
         assert!(state.prune(1, 0));
         assert_eq!(target_ids(&state, "a"), [(1, "a"), (2, "c")]);
         assert_eq!(target_ids(&state, "b"), [(1, "b"), (2, "b")]);
+    }
+
+    #[test]
+    fn an_edit_never_reaches_a_queued_patch_of_another_buffer() {
+        let mut state = PatchEditState::default();
+        state.push_patch(patch(1, true, &["a"]));
+        let mut other = patch(2, false, &["a"]);
+        other.switches_buffer = true;
+        state.push_patch(other);
+        assert!(state.prune(1, 0));
+        assert_eq!(target_ids(&state, "a"), [(1, "a")]);
+        assert_eq!(state.replay_index(2), None);
+        // Once it plays, its controls are the ones being edited.
+        assert!(state.prune(2, 0));
+        assert_eq!(target_ids(&state, "a"), [(2, "a")]);
     }
 
     #[test]

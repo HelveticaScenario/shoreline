@@ -57,12 +57,11 @@ function statementSpan(statement: ShorelineNode, text: string): SourceSpan {
 /** The text that declares `target`, or null when it holds a comment to keep. */
 function declarationSlot(
     { declarator, statement, value }: InlineTarget,
-    { comments, dialect, source }: ParseResult,
+    { comments, source }: ParseResult,
 ): Slot | null {
     const all = statement.declarations;
     const at = all.indexOf(declarator);
     if (
-        dialect === 'sl2' &&
         all.length === 1 &&
         collapsedCommentSpan(source, comments, statement) !== null
     ) {
@@ -165,10 +164,7 @@ export function inlinedText(
             })),
         );
         return {
-            parsed: parseShoreline(text, {
-                cache: false,
-                dialect: parsed.dialect,
-            }),
+            parsed: parseShoreline(text, { cache: false }),
             spans: spans.filter((_, i) => slots[i] !== declaration),
             text,
         };

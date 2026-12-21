@@ -1,23 +1,27 @@
 import type { editor } from 'monaco-editor';
-import {
-    dialectForPath,
-    type CodeStyle,
-    type PatchDialect,
-    type TrackSourceEdit,
-} from '@shoreline/lang';
+import { type CodeStyle, type TrackSourceEdit } from '@shoreline/lang';
 import { EditGesture, gestureOn } from '../app/editGesture';
 import { cancelFrame, scheduleFrame } from '../app/frameTask';
 import type { ModelAnchors } from '../app/modelAnchors';
 import type { MixerControlAction } from '../../shared/sessionTypes';
 import {
     activeSessionBufferPath,
-    clearLocalControlsDiverged,
     commitSessionControl,
     isInMultiplayerSession,
-    markLocalControlsDiverged,
     modelUriToSessionBufferPath,
     sendSessionLiveControl,
 } from '../session/sessionBridge';
+import {
+    applySessionCodePreview,
+    getSessionModelText,
+    modelUriToBufferId,
+} from '../session/sessionEditorBinding';
+import {
+    dragKey,
+    MixerSessionDrags,
+    previewMixerAction,
+    syncMixerIntent,
+} from './mixerSessionDrags';
 import type { MixerStore } from './mixerStore';
 
 /** Builds a track's source edit from the document, the offset of the
@@ -28,7 +32,6 @@ export type MakeTrackEdit = (
     anchor: number,
     name: string,
     style: CodeStyle,
-    dialect: PatchDialect,
 ) => TrackSourceEdit | null;
 
 /** How a control's value is written into the source. */
@@ -50,8 +53,6 @@ interface ControlDrag {
 /** The literal a control's gesture moves. */
 const VALUE = 'value';
 
-const dragKey = (key: string, control: string) => `${key}:${control}`;
-
 /**
  * Mirrors mixer control changes into the DSL source of the buffer the
  * mixer's tracks were built from, at each track's tracked label.
@@ -71,6 +72,16 @@ export class MixerSourceEdits {
     private visibleBufferId: string | undefined = undefined;
     /** The controls being dragged, keyed `<meterKey>:<control>`. */
     private readonly drags = new Map<string, ControlDrag>();
+    private readonly sessionDrags = new MixerSessionDrags({
+        dropTrack: (key) =>
+            this.store.updateOutput(key, (o) => ({ ...o, fromTrack: false })),
+        mainOf: (key) => this.store.output(key)?.main,
+        preview: (key, makeEdit, target, action) =>
+            this.previewEditOnModel(key, makeEdit, target) ||
+            (action !== undefined && this.previewAction(key, action, target)),
+        syncIntent: (key, action, main, bufferPath) =>
+            this.syncIntent(key, action, main, bufferPath),
+    });
 
     private codeStyle: CodeStyle | null = null;
 
@@ -138,13 +149,15 @@ export class MixerSourceEdits {
         liveAudioChanged = true,
     ): boolean {
         const bufferPath = this.sessionBufferPath();
+        const main = this.store.output(key)?.main;
         if (bufferPath) {
             if (semanticAction) {
                 void commitSessionControl({
                     action: semanticAction,
                     bufferPath,
+                    codeOnly: !liveAudioChanged || undefined,
                     kind: 'mixer',
-                    main: this.store.output(key)?.main,
+                    main,
                     trackKey: key,
                 }).then((res) => {
                     if (res.applied && res.dropsTrack) {
@@ -159,8 +172,10 @@ export class MixerSourceEdits {
                         action: semanticAction,
                         bufferPath,
                         kind: 'mixer',
+                        main,
                         trackKey: key,
                     });
+                    this.syncIntent(key, semanticAction, main, bufferPath);
                 }
                 return true;
             }
@@ -173,7 +188,32 @@ export class MixerSourceEdits {
         const gesture = new EditGesture(model, this.editor);
         const written = this.write(gesture, key, makeEdit);
         gesture.end();
+        if (written && liveAudioChanged && semanticAction) {
+            this.syncIntent(key, semanticAction, main);
+        }
         return written;
+    }
+
+    /** Active session buffer path for the running mixer, or null when solo. */
+    getSessionBufferPath(): string | null {
+        return this.sessionBufferPath();
+    }
+
+    /** Acquire or release the multiplayer lock on a mixer control (e.g. on pointer down/up). */
+    setControlLock(key: string, control: string, locked: boolean): void {
+        this.sessionDrags.setLock(
+            this.sessionBufferPath(),
+            key,
+            control,
+            locked,
+        );
+    }
+
+    /** End a session drag that another peer's lock took over: release the
+     *  lock without committing, and drop this drag's preview from the
+     *  model. */
+    cancelDrag(key: string, control: string): void {
+        this.sessionDrags.cancel(key, control);
     }
 
     /** A step of a drag on track `key`'s `control`, written on the next
@@ -184,17 +224,26 @@ export class MixerSourceEdits {
         edit: ControlEdit,
         liveAudioChanged = true,
     ): void {
-        if (this.sessionBufferPath()) {
-            if (liveAudioChanged) {
-                markLocalControlsDiverged();
-            }
+        const bufferPath = this.sessionBufferPath();
+        if (bufferPath) {
+            this.sessionDrags.drag(
+                bufferPath,
+                key,
+                control,
+                edit,
+                liveAudioChanged,
+            );
             return;
         }
+        const main = this.store.output(key)?.main;
         const drag = this.dragOf(key, control);
         cancelFrame(drag, 'frame');
         const write = () => {
             drag.pending = null;
             this.writeControl(drag, key, edit);
+            if (liveAudioChanged && edit.semanticAction) {
+                this.syncIntent(key, edit.semanticAction, main);
+            }
         };
         drag.pending = write;
         scheduleFrame(drag, 'frame', write);
@@ -207,6 +256,7 @@ export class MixerSourceEdits {
                 cancelFrame(drag, 'frame');
                 drag.pending = null;
             }
+            this.sessionDrags.commitAll();
             return;
         }
         for (const drag of this.drags.values()) {
@@ -229,41 +279,29 @@ export class MixerSourceEdits {
         edit: ControlEdit,
         liveAudioChanged = true,
     ): void {
-        const bufferPath = this.sessionBufferPath();
-        if (bufferPath) {
-            if (edit.semanticAction) {
-                void commitSessionControl({
-                    action: edit.semanticAction,
-                    bufferPath,
-                    kind: 'mixer',
-                    main: this.store.output(key)?.main,
-                    trackKey: key,
-                }).then((res) => {
-                    if (res.applied && res.dropsTrack) {
-                        this.store.updateOutput(key, (o) => ({
-                            ...o,
-                            fromTrack: false,
-                        }));
-                    }
-                });
-                if (liveAudioChanged) {
-                    sendSessionLiveControl({
-                        action: edit.semanticAction,
-                        bufferPath,
-                        kind: 'mixer',
-                        trackKey: key,
-                    });
-                    clearLocalControlsDiverged();
-                }
-            }
-            return;
-        }
         const drag = this.dragOf(key, control);
         this.drags.delete(dragKey(key, control));
         cancelFrame(drag, 'frame');
         drag.pending = null;
+        const bufferPath = this.sessionBufferPath();
+        if (bufferPath) {
+            // The buffer may have joined the session under a solo drag.
+            drag.gesture?.end();
+            this.sessionDrags.release(
+                bufferPath,
+                key,
+                control,
+                edit,
+                liveAudioChanged,
+            );
+            return;
+        }
+        const main = this.store.output(key)?.main;
         this.writeControl(drag, key, edit);
         drag.gesture?.end();
+        if (liveAudioChanged && edit.semanticAction) {
+            this.syncIntent(key, edit.semanticAction, main);
+        }
     }
 
     private sessionBufferPath(): string | null {
@@ -288,6 +326,78 @@ export class MixerSourceEdits {
             this.drags.set(id, drag);
         }
         return drag;
+    }
+
+    private targetBufferId(key: string): string | null {
+        if (this.tracksBufferPath) {
+            return this.tracksBufferPath;
+        }
+        const model = this.modelFor(key);
+        return model ? modelUriToBufferId(model.uri) : null;
+    }
+
+    /** Record `action` as the committed control intent of track `key`'s buffer. */
+    private syncIntent(
+        key: string,
+        action: MixerControlAction,
+        main: boolean | undefined,
+        bufferPath?: string,
+    ): void {
+        const bufferId = this.targetBufferId(key);
+        syncMixerIntent(
+            bufferId,
+            bufferPath ?? bufferId ?? '',
+            action,
+            main,
+            key,
+            this.codeStyle,
+        );
+    }
+
+    private previewEditOnModel(
+        key: string,
+        makeEdit: MakeTrackEdit,
+        target: string,
+    ): boolean {
+        const anchor = this.labelOffset(key);
+        if (anchor === null || !this.codeStyle) {
+            return false;
+        }
+        const source = getSessionModelText(target);
+        if (source === null) {
+            return false;
+        }
+        const edit = makeEdit(source, anchor, key, this.codeStyle);
+        if (!edit) {
+            return false;
+        }
+        const ok = applySessionCodePreview(target, [edit]);
+        if (ok && edit.dropsTrack) {
+            this.store.updateOutput(key, (o) => ({ ...o, fromTrack: false }));
+        }
+        return ok;
+    }
+
+    /** Preview `action` where the editor does not show track `key`'s code. */
+    private previewAction(
+        key: string,
+        action: MixerControlAction,
+        target: string,
+    ): boolean {
+        if (!this.codeStyle) {
+            return false;
+        }
+        const { dropsTrack, previewed } = previewMixerAction(
+            target,
+            key,
+            action,
+            this.store.output(key)?.main,
+            this.codeStyle,
+        );
+        if (dropsTrack) {
+            this.store.updateOutput(key, (o) => ({ ...o, fromTrack: false }));
+        }
+        return previewed;
     }
 
     /** The model that holds the code of the track named `key`, or null when
@@ -336,7 +446,6 @@ export class MixerSourceEdits {
                       anchor,
                       key,
                       this.codeStyle,
-                      dialectForPath(gesture.model.uri.toString()),
                   );
         if (!edit) {
             return false;

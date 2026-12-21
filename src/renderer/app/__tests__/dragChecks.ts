@@ -3,7 +3,7 @@ import { expect, vi } from 'vitest';
 vi.mock('../../../lang/parser', { spy: true });
 
 import { parseShoreline } from '@shoreline/lang';
-import type { realTextModel } from './realTextModel';
+import type { BoundTextModel } from '../../session/__tests__/boundTextModel';
 
 /** The parser, spied on. A test imports this module before the code it checks. */
 export const parse = vi.mocked(parseShoreline);
@@ -13,12 +13,12 @@ export const DRAG_STEPS = 5;
 
 /**
  * Checks a drag that moves literals: `step` makes one step, and each must leave
- * the document holding `codeAt(i)`, reading the code once at most over the
- * whole drag. One undo must then take
- * the drag back and leave the typing before and after it alone.
+ * the model showing `codeAt(i)` and the buffer's doc unchanged, reading the
+ * code once at most over the whole drag. The release puts the last step in the
+ * doc, and one undo takes the drag back, leaving the typing before and after it.
  */
 export function checkLiteralDrag(
-    { model, redo, text, type, undo }: ReturnType<typeof realTextModel>,
+    { docText, model, redo, text, type, undo }: BoundTextModel,
     step: (i: number) => void,
     codeAt: (i: number) => string,
     release: () => void,
@@ -31,6 +31,7 @@ export function checkLiteralDrag(
     for (let i = 0; i < DRAG_STEPS; i++) {
         step(i);
         expect(text()).toBe(`${codeAt(i)}// before`);
+        expect(docText()).toBe(start);
         readsAfter.push(parse.mock.calls.length);
     }
     release();
@@ -38,6 +39,7 @@ export function checkLiteralDrag(
 
     const dragged = text();
     expect(dragged).toBe(`${codeAt(DRAG_STEPS - 1)}// before`);
+    expect(docText()).toBe(dragged);
     type(0, ' ');
     undo();
     expect(text()).toBe(dragged);

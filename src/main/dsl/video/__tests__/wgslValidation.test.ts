@@ -103,7 +103,9 @@ describe('WGSL the GPU accepts', () => {
     });
 
     it('compiles a playhead-only video with no output', async () => {
-        const { video } = exec(`$v.video('/clips/loop.mp4')._playhead.scope()`);
+        const { video } = exec(
+            `const p = $v.video('/clips/loop.mp4')._playhead.scope()`,
+        );
         expect(video).not.toBeNull();
         expect(video!.hasOutput).toBe(false);
         expect(await shaderErrors(video!)).toEqual([]);

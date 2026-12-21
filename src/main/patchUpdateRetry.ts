@@ -21,6 +21,17 @@ export interface RetryEngine {
 }
 
 /**
+ * The stamp to send a patch with that was compiled under `stamp`. One that
+ * switches buffers takes a fresh stamp: the control edits made while it
+ * compiled were to the other buffer's patch, whose module ids it can share.
+ */
+export const stampToSend = (
+    engine: Pick<RetryEngine, 'beginPatchUpdate'>,
+    switchesBuffer: boolean,
+    stamp: number,
+): number => (switchesBuffer ? engine.beginPatchUpdate() : stamp);
+
+/**
  * Prepares `patch` to be sent again after another update applied while it
  * was in flight, and returns the stamp to send it with. A stamp is what
  * `beginPatchUpdate` returns; the engine applies over a patch every control

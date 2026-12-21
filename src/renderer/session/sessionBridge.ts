@@ -26,11 +26,9 @@ const DISCONNECTED_SNAPSHOT: SessionSnapshot = {
 
 interface BridgeState {
     snapshot: SessionSnapshot;
-    diverged: boolean;
 }
 
 let state: BridgeState = {
-    diverged: false,
     snapshot: DISCONNECTED_SNAPSHOT,
 };
 
@@ -54,8 +52,7 @@ export function getSessionBridgeState(): BridgeState {
 }
 
 export function setSessionSnapshot(snapshot: SessionSnapshot): void {
-    const diverged = snapshot.status === 'connected' ? state.diverged : false;
-    state = { diverged, snapshot };
+    state = { snapshot };
     if (snapshot.status !== 'connected') {
         clearSessionCursors();
     } else {
@@ -85,22 +82,6 @@ export function isGuestSession(): boolean {
     return (
         state.snapshot.status === 'connected' && state.snapshot.role === 'guest'
     );
-}
-
-export function markLocalControlsDiverged(): void {
-    if (!isInMultiplayerSession() || state.diverged) {
-        return;
-    }
-    state = { ...state, diverged: true };
-    notify();
-}
-
-export function clearLocalControlsDiverged(): void {
-    if (!state.diverged) {
-        return;
-    }
-    state = { ...state, diverged: false };
-    notify();
 }
 
 // ---------------------------------------------------------------------------
@@ -205,54 +186,19 @@ export function setSessionUndoRedoHandler(
 
 /** Route Undo/Redo through `Y.UndoManager` when editing a session file. Returns true if handled. */
 export function runSessionUndoRedo(command: 'undo' | 'redo'): boolean {
-    return undoRedoHandler ? undoRedoHandler(command) : false;
+    if (!undoRedoHandler) {
+        return false;
+    }
+    return undoRedoHandler(command);
 }
 
 // ---------------------------------------------------------------------------
-// Yjs RelativePosition encoder hook (registered by yjsModelBinding)
+// Semantic control commit transport
 // ---------------------------------------------------------------------------
-
-type RelPosEncoder = (
-    bufferPath: string,
-    offset: number,
-) => number[] | undefined;
-
-let relPosEncoder: RelPosEncoder | null = null;
-
-export function setSessionRelPosEncoder(encoder: RelPosEncoder | null): void {
-    relPosEncoder = encoder;
-}
-
-export function encodeSessionRelPos(
-    bufferPath: string,
-    offset: number,
-): number[] | undefined {
-    return relPosEncoder ? relPosEncoder(bufferPath, offset) : undefined;
-}
-
-// ---------------------------------------------------------------------------
-// Semantic control commit transport + test hook
-// ---------------------------------------------------------------------------
-
-type ControlCommitHandler = (
-    intent: SemanticControlIntent,
-) => Promise<ControlCommitResult>;
-
-let commitHandlerOverride: ControlCommitHandler | null = null;
-
-/** Test hook to intercept `commitSessionControl` without a browser `window`. */
-export function setControlCommitHandler(
-    handler: ControlCommitHandler | null,
-): void {
-    commitHandlerOverride = handler;
-}
 
 export function commitSessionControl(
     intent: SemanticControlIntent,
 ): Promise<ControlCommitResult> {
-    if (commitHandlerOverride) {
-        return commitHandlerOverride(intent);
-    }
     const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
     if (!api?.session) {
         return Promise.resolve({ applied: false, reason: 'missing' as const });

@@ -92,7 +92,6 @@ function runUtilityProcess(parentPort: ElectronParentPort): void {
                         msg.libSource,
                         msg.docsIndex,
                         msg.schemas,
-                        msg.libSourceV2,
                     );
                 } catch (err) {
                     logFailure(err);
@@ -136,7 +135,6 @@ function runUtilityProcess(parentPort: ElectronParentPort): void {
 
 function runStdio(): void {
     const declarationsPath = parseCliFlag('--declarations');
-    const declarationsV2Path = parseCliFlag('--declarations-v2');
     const docsIndexPath = parseCliFlag('--docs-index');
     const schemasPath = parseCliFlag('--schemas');
 
@@ -154,10 +152,6 @@ function runStdio(): void {
     };
     if (declarationsPath && fs.existsSync(declarationsPath)) {
         const libSource = fs.readFileSync(declarationsPath, 'utf8');
-        const libSourceV2 =
-            declarationsV2Path && fs.existsSync(declarationsV2Path)
-                ? fs.readFileSync(declarationsV2Path, 'utf8')
-                : undefined;
         const docsIndex =
             docsIndexPath && fs.existsSync(docsIndexPath)
                 ? JSON.parse(fs.readFileSync(docsIndexPath, 'utf8'))
@@ -166,7 +160,7 @@ function runStdio(): void {
             schemasPath && fs.existsSync(schemasPath)
                 ? JSON.parse(fs.readFileSync(schemasPath, 'utf8'))
                 : [];
-        server.updateDeclarations(libSource, docsIndex, schemas, libSourceV2);
+        server.updateDeclarations(libSource, docsIndex, schemas);
     }
 
     let framed: FramedJsonRpc;

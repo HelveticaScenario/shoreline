@@ -6,6 +6,8 @@ import electronAPI from '../../electronAPI';
  *  folder's changes on disk. */
 export function useWorkspace() {
     const [root, setRoot] = useState<string | null>(null);
+    /** Whether `root` says which folder is open, or that none is. */
+    const [isLoaded, setIsLoaded] = useState(false);
     const [fileTree, setFileTree] = useState<FileTreeEntry[]>([]);
     const syncGenRef = useRef(0);
     const treeGenRef = useRef(0);
@@ -32,6 +34,7 @@ export function useWorkspace() {
                         return;
                     }
                     setRoot(workspace?.path ?? null);
+                    setIsLoaded(true);
                     if (workspace) {
                         void refreshFileTree();
                     } else {
@@ -58,5 +61,5 @@ export function useWorkspace() {
         if (workspace) setRoot(workspace.path);
     };
 
-    return { choose, fileTree, refreshFileTree, root };
+    return { choose, fileTree, isLoaded, refreshFileTree, root };
 }

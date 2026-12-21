@@ -48,8 +48,8 @@ function structural(
     eqWriter.structural(
         ctx,
         panel,
-        (source, anchor, layout, dialect) =>
-            computeEqLaneEdit(source, anchor, listCount, op, layout, dialect),
+        (source, anchor, layout) =>
+            computeEqLaneEdit(source, anchor, listCount, op, layout),
         () => {
             apply();
             panel.live = null;

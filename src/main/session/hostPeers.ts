@@ -4,13 +4,15 @@ import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type {
     PendingJoinRequest,
     SessionClockState,
+    SessionControlLocks,
     SessionPeer,
     SessionPlaybackCommand,
+    SessionSlotClaims,
 } from '../../shared/sessionTypes';
 import { sanitizeDisplayName } from './clockSync';
 import type { HostAssetStore } from './hostAssetStore';
 import { flushAndDestroySockets, HostJoinGate } from './hostJoinGate';
-import { matchesOrUnder, remapPath } from './hostPlayback';
+import { matchesOrUnder, remapPath } from './sessionPathMaps';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import {
     attachSessionChannels,
@@ -42,9 +44,14 @@ export interface ConnectedGuest {
 export interface HostPeerCallbacks {
     isDisposed: () => boolean;
     getWelcomeState: () => {
+        activeEditor: string | null;
+        claims: SessionSlotClaims;
         clock: SessionClockState;
+        controlLocks: SessionControlLocks;
         fileTree: FileTreeEntry[];
         lastPlayback: SessionPlaybackCommand | null;
+        openEditors: string[];
+        openEditorsRev: number;
     };
     onGuestAdmitted: (peerId: string, guest: ConnectedGuest) => void;
     onGuestControl: (peerId: string, msg: ControlMessage) => void;
@@ -68,6 +75,11 @@ export class HostPeerRegistry {
     private readonly pendingSockets = new Set<Duplex>();
     private peers: SessionPeer[];
     private colorCounter = 1;
+    /** Every guest admitted so far, by guest key, so a rejoin restores its id and color. */
+    private readonly identities = new Map<
+        string,
+        { id: string; color: string }
+    >();
 
     constructor(
         initialName: string,
@@ -178,8 +190,21 @@ export class HostPeerRegistry {
         if (!entry) {
             return false;
         }
-        const peerId = randomUUID();
-        const color = PEER_COLORS[this.colorCounter++ % PEER_COLORS.length];
+        let identity = this.identities.get(entry.guestKey);
+        if (!identity) {
+            identity = {
+                color: PEER_COLORS[this.colorCounter++ % PEER_COLORS.length],
+                id: randomUUID(),
+            };
+            this.identities.set(entry.guestKey, identity);
+        }
+        const { color, id: peerId } = identity;
+        // A guest can rejoin before its dropped connection is noticed.
+        const stale = this.guests.get(peerId);
+        if (stale) {
+            this.removeGuest(peerId, stale);
+            stale.channels.socket.destroy();
+        }
         const peer: SessionPeer = {
             color,
             id: peerId,
@@ -198,15 +223,18 @@ export class HostPeerRegistry {
         this.peers = [...this.peers, peer];
         const welcome = this.callbacks.getWelcomeState();
         entry.channels.sendControl({
-            assignedColor: color,
+            activeEditor: welcome.activeEditor,
             assignedPeerId: peer.id,
+            claims: welcome.claims,
             clock: welcome.clock,
+            controlLocks: welcome.controlLocks,
             fileTree: welcome.fileTree,
-            hostId: this.selfId,
             hostName: this.selfName,
             lastPlayback: welcome.lastPlayback,
             manifest: this.assetStore.getManifest(),
             manifestReady: this.assetStore.isReady(),
+            openEditors: welcome.openEditors,
+            openEditorsRev: welcome.openEditorsRev,
             peers: this.peers,
             t0: entry.helloT0,
             t1: Date.now(),
@@ -215,6 +243,23 @@ export class HostPeerRegistry {
         this.broadcastPeers();
         this.callbacks.emitState();
         return true;
+    }
+
+    private removeGuest(peerId: string, guest: ConnectedGuest): void {
+        for (const ac of guest.activeAssetStreams.values()) {
+            ac.abort();
+        }
+        guest.activeAssetStreams.clear();
+        this.guests.delete(peerId);
+        this.peers = this.peers.filter((p) => p.id !== peerId);
+        this.callbacks.onPeerDisconnected(peerId);
+        this.broadcastControlBestEffort({
+            cursor: null,
+            peerId,
+            type: 'cursor',
+        });
+        this.broadcastPeers();
+        this.callbacks.emitState();
     }
 
     denyJoinRequest(requestId: string, reason?: string): boolean {
@@ -270,20 +315,7 @@ export class HostPeerRegistry {
                     }
                     const active = this.guests.get(peerId);
                     if (active && active.channels.socket === socket) {
-                        for (const ac of active.activeAssetStreams.values()) {
-                            ac.abort();
-                        }
-                        active.activeAssetStreams.clear();
-                        this.guests.delete(peerId);
-                        this.peers = this.peers.filter((p) => p.id !== peerId);
-                        this.callbacks.onPeerDisconnected(peerId);
-                        this.broadcastControlBestEffort({
-                            cursor: null,
-                            peerId,
-                            type: 'cursor',
-                        });
-                        this.broadcastPeers();
-                        this.callbacks.emitState();
+                        this.removeGuest(peerId, active);
                     }
                 },
                 onControl: (msg) => {
@@ -302,6 +334,7 @@ export class HostPeerRegistry {
                             channels,
                             msg.name,
                             msg.t0,
+                            msg.guestKey,
                             this.selfName,
                             (admittedPeerId) => {
                                 pendingJoinId = null;

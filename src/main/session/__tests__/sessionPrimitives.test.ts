@@ -6,8 +6,17 @@ import { Duplex } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import type { StreamBlobToWriter } from '../assetBlobWriter';
-import { cleanupStaleSessionMirrors } from '../assetHelpers';
-import { barAtHostMs, ClockSyncFilter, toLocalClockConfig } from '../clockSync';
+import {
+    cleanupStaleSessionMirrors,
+    findReferencedManifestEntries,
+    indexManifest,
+} from '../assetHelpers';
+import {
+    barAtHostMs,
+    ClockSyncFilter,
+    settleClockAtHostMs,
+    toLocalClockConfig,
+} from '../clockSync';
 import { GuestAssetCache } from '../guestAssetCache';
 import { HostAssetStore } from '../hostAssetStore';
 import {
@@ -69,7 +78,12 @@ describe('protomux protocol & zod schemas', () => {
             onYjs: (m) => recvYjs.push(m),
         });
 
-        chA.sendControl({ name: 'Alice', t0: 1234, type: 'hello' });
+        chA.sendControl({
+            guestKey: 'k',
+            name: 'Alice',
+            t0: 1234,
+            type: 'hello',
+        });
         chA.sendYjs({
             filePath: 'main.sl',
             payload: new Uint8Array([1, 2, 3, 4, 5]),
@@ -83,7 +97,7 @@ describe('protomux protocol & zod schemas', () => {
         await new Promise((r) => setTimeout(r, 20));
 
         expect(recvControl).toEqual([
-            { name: 'Alice', t0: 1234, type: 'hello' },
+            { guestKey: 'k', name: 'Alice', t0: 1234, type: 'hello' },
         ]);
         expect(recvYjs).toEqual([
             { filePath: 'main.sl', payload: new Uint8Array([1, 2, 3, 4, 5]) },
@@ -131,8 +145,10 @@ describe('protomux protocol & zod schemas', () => {
             type: 'file' as const,
         }));
         const welcome: ControlMessage = {
-            assignedColor: '#5ec2f2',
+            activeEditor: null,
             assignedPeerId: 'guest-1',
+            claims: {},
+            controlLocks: {},
             clock: {
                 denominator: 4,
                 numerator: 4,
@@ -142,11 +158,12 @@ describe('protomux protocol & zod schemas', () => {
                 tempo: 120,
             },
             fileTree,
-            hostId: 'host-1',
             hostName: 'Host',
             lastPlayback: null,
             manifest,
             manifestReady: true,
+            openEditors: [],
+            openEditorsRev: 0,
             peers: [
                 { color: '#5ec2f2', id: 'host-1', name: 'Host', role: 'host' },
                 {
@@ -182,6 +199,56 @@ describe('protomux protocol & zod schemas', () => {
         expect(closed).toBe(true);
         expect(closedErr?.message).toBe('ECONNRESET');
         a.destroy();
+    });
+
+    it('accepts stmt: slot IDs, spaces, and long facet IDs in claims and welcome schemas', () => {
+        const longFacetId = `track:keys::${'a'.repeat(240)}`;
+        const claims = {
+            'main.sl': {
+                'stmt:level': {
+                    peerId: 'host-1',
+                    slotId: 'stmt:level',
+                },
+                [longFacetId]: {
+                    peerId: 'guest-1',
+                    slotId: longFacetId,
+                },
+                'track:keys::my facet': {
+                    peerId: 'guest-1',
+                    slotId: 'track:keys::my facet',
+                },
+            },
+        };
+        expect(
+            ControlMessageSchema.safeParse({ claims, type: 'claims' }).success,
+        ).toBe(true);
+        expect(
+            ControlMessageSchema.safeParse({
+                activeEditor: null,
+                assignedPeerId: 'guest-1',
+                claims,
+                clock: {
+                    denominator: 4,
+                    numerator: 4,
+                    originBar: 0,
+                    originHostMs: 1000,
+                    playing: false,
+                    tempo: 120,
+                },
+                controlLocks: {},
+                fileTree: [],
+                hostName: 'Host',
+                lastPlayback: null,
+                manifest: [],
+                manifestReady: true,
+                openEditors: ['main.sl'],
+                openEditorsRev: 1,
+                peers: [],
+                t0: 10,
+                t1: 12,
+                type: 'welcome',
+            }).success,
+        ).toBe(true);
     });
 
     it('leaves a large control message packed until its sender is accepted', async () => {
@@ -364,6 +431,38 @@ describe('protomux protocol & zod schemas', () => {
     });
 });
 
+describe('findReferencedManifestEntries', () => {
+    const entry = (p: string) => ({
+        kind: 'wav' as const,
+        path: p,
+        sha256: 'a'.repeat(64),
+        size: 1,
+    });
+
+    it('matches a bare file name by suffix only when one entry ends with it', () => {
+        const index = indexManifest([
+            entry('drums/kick.wav'),
+            entry('old/kick.wav'),
+            entry('pads/air.wav'),
+        ]);
+        const found = findReferencedManifestEntries(
+            "a: $sampler('kick.wav')\nb: $sampler('air.wav')\nc: $cycle('kick snare')",
+            index,
+        );
+        expect(found.map((e) => e.path)).toEqual(['pads/air.wav']);
+    });
+
+    it('finds nothing in a patch with no literals, ignoring paths in comments', () => {
+        const index = indexManifest([entry('drums/kick.wav')]);
+        expect(
+            findReferencedManifestEntries(
+                '// drums/kick.wav\na: $sine(440)',
+                index,
+            ),
+        ).toEqual([]);
+    });
+});
+
 describe('clockSync', () => {
     it('filters high-RTT outliers, rejects backward wall steps and drift, and ignores congestion stalls', () => {
         const filter = new ClockSyncFilter();
@@ -417,6 +516,57 @@ describe('clockSync', () => {
             ),
         ).toBeCloseTo(2, 6);
     });
+
+    it('evaluates deferred tempo and time-signature transitions piecewise and settles cleanly', () => {
+        // 120 BPM 4/4 (2000ms/bar) from bar 0 @ t=10_000ms until bar 2 (t=14_000ms),
+        // then 240 BPM 3/4 (750ms/bar).
+        const clock = {
+            denominator: 4,
+            nextDenominator: 4,
+            nextNumerator: 3,
+            nextOriginBar: 2,
+            nextTempo: 240,
+            numerator: 4,
+            originBar: 0,
+            originHostMs: 10_000,
+            playing: true,
+            tempo: 120,
+        };
+
+        // Before bar 2: still advances at 120 BPM 4/4.
+        expect(barAtHostMs(clock, 12_000)).toBeCloseTo(1, 6);
+        expect(barAtHostMs(clock, 13_500)).toBeCloseTo(1.75, 6);
+        expect(settleClockAtHostMs(clock, 13_500)).toEqual(clock);
+
+        // At and after bar 2 (t=14_000ms): advances at 240 BPM 3/4 (750ms/bar).
+        expect(barAtHostMs(clock, 14_000)).toBeCloseTo(2, 6);
+        expect(barAtHostMs(clock, 14_750)).toBeCloseTo(3, 6);
+
+        // Settling after crossing promotes the new segment cleanly.
+        const settled = settleClockAtHostMs(clock, 14_500);
+        expect(settled).toEqual({
+            denominator: 4,
+            numerator: 3,
+            originBar: 2,
+            originHostMs: 14_000,
+            playing: true,
+            tempo: 240,
+        });
+
+        // toLocalClockConfig forwards next* fields with only originMs offset-adjusted.
+        const cfg = toLocalClockConfig(clock, 500);
+        expect(cfg).toEqual({
+            denominator: 4,
+            nextDenominator: 4,
+            nextNumerator: 3,
+            nextOriginBar: 2,
+            nextTempo: 240,
+            numerator: 4,
+            originBar: 0,
+            originMs: 9500,
+            tempo: 120,
+        });
+    });
 });
 
 describe('roomCode', () => {
@@ -449,10 +599,10 @@ describe('WorkspaceDocStore', () => {
         expect(store.getContent('sub/a.sl')).toBe('line1\nline2\n');
 
         netUpdates = 0;
-        store.syncFromDisk('sub/a.sl', 'line1\nline2-updated\n');
+        store.syncFromDisk('sub/a.sl', 'line1\nline2-updated\n', 'host');
         expect(netUpdates).toBe(1);
         expect(store.getContent('sub/a.sl')).toBe('line1\nline2-updated\n');
-        store.syncFromDisk('sub/a.sl', 'line1\nline2-updated\n');
+        store.syncFromDisk('sub/a.sl', 'line1\nline2-updated\n', 'host');
         expect(netUpdates).toBe(1);
 
         // In-place rename preserves Y.Doc clientID and handles folder prefixes.
@@ -555,20 +705,25 @@ describe('HostAssetStore & GuestAssetCache', () => {
 
         // Wrong SHA-256 payload is rejected.
         await expect(
-            guestCache.writeBlob('0'.repeat(64), payload),
+            guestCache.ensureAsset(
+                { ...entry!, sha256: '0'.repeat(64) },
+                async (writer) => {
+                    await writer.writeChunk(0, new Uint8Array(payload));
+                },
+            ),
         ).rejects.toThrow(/hash mismatch/i);
 
-        // Comments mentioning asset paths do NOT trigger downloads.
         let fetchCount = 0;
         const streamBlob: StreamBlobToWriter = async (writer) => {
             fetchCount++;
             await writer.writeChunk(0, new Uint8Array(payload));
         };
-        await guestCache.ensureAssetsReferencedInSource(
-            "// unused: Wavs/Kick.WAV\nout: $sine('c4')",
-            streamBlob,
-        );
-        expect(fetchCount).toBe(0);
+        // A comment mentioning an asset path does not reference it.
+        expect(
+            guestCache.findReferencedEntries(
+                "// unused: Wavs/Kick.WAV\nout: $sine('c4')",
+            ),
+        ).toEqual([]);
 
         // Concurrent ensureAsset deduplicates streaming fetches and mirrors safely.
         const [m1, m2] = await Promise.all([
@@ -626,13 +781,13 @@ describe('HostAssetStore & GuestAssetCache', () => {
         ).rejects.toThrow();
     });
 
-    it('extracts and fetches assets inside .sl2 block expressions', async () => {
-        const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'sl-sl2-asset-'));
+    it('extracts and fetches assets across top-level declarations and tracks', async () => {
+        const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'sl-asset-'));
         cleanups.push(tmp);
         const ws = path.join(tmp, 'host-ws');
         const cache = path.join(tmp, 'guest-cache');
         await fsp.mkdir(path.join(ws, 'wavs'), { recursive: true });
-        const wavBytes = Buffer.from('sl2-kick-wav-bytes');
+        const wavBytes = Buffer.from('kick-wav-bytes');
         await fsp.writeFile(path.join(ws, 'wavs/kick.wav'), wavBytes);
 
         const hostStore = new HostAssetStore(ws);
@@ -651,7 +806,7 @@ describe('HostAssetStore & GuestAssetCache', () => {
                 type: 'directory',
             },
         ]);
-        const guestCache = new GuestAssetCache(cache, 'sess-sl2');
+        const guestCache = new GuestAssetCache(cache, 'sess-assets');
         guestCache.updateManifest(manifest);
 
         let fetches = 0;
@@ -664,14 +819,14 @@ describe('HostAssetStore & GuestAssetCache', () => {
             }
         };
 
-        const sl2Source = [
+        const patchSource = [
             "lead: $saw('c2')",
-            "kick: { const s = $sampler('wavs/kick.wav'); s }.track({ gain: 4 })",
+            "const s = $sampler('wavs/kick.wav')",
+            'kick: s.track({ gain: 4 })',
         ].join('\n');
-        await guestCache.ensureAssetsReferencedInSource(
-            sl2Source,
+        await guestCache.ensureAssetsWithProgress(
+            guestCache.findReferencedEntries(patchSource),
             streamBlob,
-            'song.sl2',
         );
         expect(fetches).toBe(1);
         const mirrored = path.join(

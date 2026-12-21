@@ -1,23 +1,41 @@
 import { SpanMapFeature, SpanMapKind } from 'typescript-7/ast';
 import { expect } from 'vitest';
 import {
+    buildPatchDocumentTree,
     isIdentifier,
     lowerShoreline,
+    lowerSlotsForRuntime,
     parseShoreline,
     projectOriginalPosition,
     walkAst,
-    type LowerMode,
     type LoweredResult,
     type ParseResult,
 } from '../index';
 
-export function lower(source: string, mode: LowerMode): LoweredResult {
-    return lowerShoreline(parseShoreline(source, { cache: false }), mode);
+/** For the checker, or to run as the app runs it. */
+export type LowerMode = 'check' | 'runtime';
+
+/** A patch as TypeScript, mapped back to the patch. */
+export type Lowered = Pick<
+    LoweredResult,
+    'code' | 'segments' | 'spanMap' | 'trackCallSpans' | 'validation'
+>;
+
+export function lowerParsed(parsed: ParseResult, mode: LowerMode): Lowered {
+    if (mode === 'check') {
+        return lowerShoreline(parsed);
+    }
+    const tree = buildPatchDocumentTree(parsed);
+    return { ...lowerSlotsForRuntime(tree), validation: tree.validation };
+}
+
+export function lower(source: string, mode: LowerMode): Lowered {
+    return lowerParsed(parseShoreline(source, { cache: false }), mode);
 }
 
 /** What breaks a segment's place in the lowered text or the text it copies. */
 function segmentError(
-    { code, segments }: LoweredResult,
+    { code, segments }: Lowered,
     source: string,
     index: number,
 ): string | null {
@@ -43,10 +61,7 @@ function segmentError(
 }
 
 /** Checks that segments are in order, in bounds and copy what they map. */
-export function expectSoundSegments(
-    lowered: LoweredResult,
-    source: string,
-): void {
+export function expectSoundSegments(lowered: Lowered, source: string): void {
     for (let i = 0; i < lowered.segments.length; i++) {
         const error = segmentError(lowered, source, i);
         if (error) {
@@ -82,7 +97,7 @@ export function bothModes(source: string): string {
  */
 export function expectNamesRoundTrip(
     parsed: ParseResult,
-    lowered: LoweredResult,
+    lowered: Lowered,
 ): number {
     let count = 0;
     walkAst(parsed.program, (node) => {
@@ -136,7 +151,7 @@ const EXPRESSION = /(?:Expression|Literal|Quote)$/;
  */
 export function expectExpressionsRoundTrip(
     parsed: ParseResult,
-    lowered: LoweredResult,
+    lowered: Lowered,
 ): number {
     const { code, spanMap } = lowered;
     let count = 0;

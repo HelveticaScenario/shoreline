@@ -1,4 +1,3 @@
-import type { PatchDialect } from '@shoreline/lang';
 import {
     KEYFRAME_CURVE_DECLARATION,
     KEYFRAME_DECLARATION,
@@ -6,11 +5,8 @@ import {
 import { declared, type LibText } from './libText';
 
 /** The values a module input takes: notes, signals, warps, curves and buffers. */
-export function valueTypeDeclarations(
-    dialect: PatchDialect = 'sl',
-): readonly LibText[] {
-    const patternLink =
-        dialect === 'sl2' ? '{@link Pattern}' : '{@link $cycle}';
+export function valueTypeDeclarations(): readonly LibText[] {
+    const patternLink = '{@link $cycle}';
     return [
         declared(
             'NoteNames',
