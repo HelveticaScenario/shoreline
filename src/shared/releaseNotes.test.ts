@@ -62,11 +62,23 @@ function release(
 
 describe('parseVersion / compareVersions', () => {
     it('accepts plain and v-prefixed versions', () => {
-        expect(parseVersion('0.1.0')).toEqual([0, 1, 0]);
-        expect(parseVersion('v1.20.3')).toEqual([1, 20, 3]);
+        expect(parseVersion('0.1.0')?.slice(0, 3)).toEqual([0, 1, 0]);
+        expect(parseVersion('v1.20.3')?.slice(0, 3)).toEqual([1, 20, 3]);
     });
 
-    it('rejects prereleases and malformed input', () => {
+    it('orders canaries by stamp, before their own release', () => {
+        const ordered = [
+            '0.4.9',
+            '0.5.0-canary261220153000',
+            '0.5.0-canary261221090000',
+            '0.5.0',
+            '0.5.1-canary261222090000',
+        ];
+        expect([...ordered].reverse().sort(compareVersions)).toEqual(ordered);
+        expect(compareVersions('0.5.0', '0.5.0')).toBe(0);
+    });
+
+    it('rejects other prereleases and malformed input', () => {
         expect(parseVersion('1.0.0-beta.1')).toBeNull();
         expect(parseVersion('1.0')).toBeNull();
         expect(parseVersion('')).toBeNull();
@@ -192,6 +204,31 @@ describe('releasesInRange / whatsNewSince', () => {
         expect(
             releasesInRange(shuffled, '0.0.0', '9.9.9').map((r) => r.version),
         ).toEqual(['0.2.0', '0.1.0']);
+    });
+
+    it('lists what a canary adds to the installed version', () => {
+        const releases = [
+            release('0.5.0', { New: ['A', 'B', 'C'] }),
+            release('0.5.0-canary3', { New: ['A', 'B'] }),
+            release('0.5.0-canary2', { New: ['A'] }),
+            release('0.4.1', { Fixed: ['F'] }),
+        ];
+        const range = (after: string, upTo: string) =>
+            releasesInRange(releases, after, upTo).map((r) => [
+                r.version,
+                r.sections.New ?? r.sections.Fixed,
+            ]);
+        expect(range('0.4.0', '0.5.0-canary3')).toEqual([
+            ['0.5.0-canary3', ['A', 'B']],
+            ['0.4.1', ['F']],
+        ]);
+        expect(range('0.5.0-canary2', '0.5.0-canary3')).toEqual([
+            ['0.5.0-canary3', ['B']],
+        ]);
+        expect(range('0.5.0-canary2', '0.5.0')).toEqual([
+            ['0.5.0', ['B', 'C']],
+        ]);
+        expect(range('0.4.1', '0.5.0')).toEqual([['0.5.0', ['A', 'B', 'C']]]);
     });
 
     it('shows nothing on a fresh install', () => {

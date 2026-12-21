@@ -741,7 +741,7 @@ export interface IPCHandlers {
         updateId: number,
     ) => void;
     [IPC_CHANNELS.VIDEO_PULL]: (restart: VideoRestart) => VideoPull;
-    [IPC_CHANNELS.VIDEO_REQUEST_CAMERA]: () => Promise<boolean>;
+    [IPC_CHANNELS.VIDEO_REQUEST_CAMERA]: () => Promise<string | null>;
     [IPC_CHANNELS.VIDEO_SCREEN_SOURCE]: (
         display: number,
     ) => Promise<{ id: string } | { error: string }>;
@@ -764,7 +764,7 @@ export interface IPCHandlers {
     [IPC_CHANNELS.UPDATE_INSTALL]: () => void;
     // Update operations (push from main to renderer)
     [IPC_CHANNELS.UPDATE_AVAILABLE]: (info: UpdateAvailableInfo) => void;
-    [IPC_CHANNELS.UPDATE_DOWNLOADING]: () => void;
+    [IPC_CHANNELS.UPDATE_DOWNLOADING]: (version: string) => void;
     [IPC_CHANNELS.UPDATE_PREPARING]: () => void;
     [IPC_CHANNELS.UPDATE_DOWNLOADED]: () => void;
     [IPC_CHANNELS.UPDATE_ERROR]: (message: string) => void;
