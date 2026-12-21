@@ -246,7 +246,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
     Pattern: {
         description:
             'A mini-notation pattern, made by `$` or `$arrange`. A pattern is the sequencer that plays it: use it wherever a module goes, read its outputs (`_cv`, `_gate`, `_trig`, `_velocity`) and chain any Collection method or module. ' +
-            'Every such use of one pattern in the same track or `const` line shares one sequencer; separate tracks each play their own. ' +
+            'Every such use of one pattern shares one sequencer, whichever tracks read it. ' +
             'The pattern methods each give a new pattern; `.trans` transposes by scale degrees on a `.scale(...)` pattern, or by integer semitones in V/Oct otherwise. To play a pattern with other sequencer settings, use methods like `.groove(...)` and `.ribbon(...)`, pass it to `$cycle` or call `.cycle(...)`, which makes a sequencer of its own.',
         examples: [
             'const seq = $`c e g a`\nmelody: $saw(seq).amp($perc(seq))   // one sequencer: pitch for the saw, triggers for the envelope',

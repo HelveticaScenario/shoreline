@@ -1106,9 +1106,7 @@ ${jsCode}
     const wrapperLines = 1;
 
     setRunningPatch({ positions, wrapperLines });
-    setActiveCycleFactory($cycle, {
-        currentBinding: () => builder.currentBinding,
-    });
+    setActiveCycleFactory($cycle, builder);
 
     // Cap on synchronous script execution. A non-terminating patch script
     // (e.g. an accidental infinite loop) raises a catchable error instead of

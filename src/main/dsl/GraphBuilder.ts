@@ -68,11 +68,7 @@ import {
     type OutputSet,
     outputSetOf,
 } from './outputResolution';
-import {
-    isPatternPayload,
-    materializePatterns,
-    patternSignal,
-} from './patterns';
+import { isPatternPayload, patternSignal } from './patterns';
 import { MixerSpecBuilder } from './mixerSpec';
 import { isPlainObject } from './plainObject';
 import {
@@ -1582,7 +1578,7 @@ export class GraphBuilder implements ChainHost {
      * @param gain - Signal value for main gain (5, unity, is the default; 12 dB per step of 1)
      */
     setMainGain(gain: PolySignal): void {
-        this.mainGain = materializePatterns(gain);
+        this.mainGain = gain;
     }
 
     /**
@@ -2588,7 +2584,7 @@ export class GraphBuilder implements ChainHost {
             group: declaration.group,
             isGroup: ownGroup !== undefined,
             isBus: bus !== undefined,
-            gain: materializePatterns(options.gain),
+            gain: options.gain,
             label: name,
             mute: declaration.state.mute,
             ordinal: this.outGroupOrdinal++,
@@ -2601,8 +2597,8 @@ export class GraphBuilder implements ChainHost {
             ? { ...state, type: 'mono' }
             : {
                   ...state,
-                  pan: materializePatterns(options.pan),
-                  spread: materializePatterns(options.spread),
+                  pan: options.pan,
+                  spread: options.spread,
                   type: 'stereo',
               };
         const existing = this.outGroups.get(channel) ?? [];
@@ -2681,12 +2677,7 @@ export class GraphBuilder implements ChainHost {
                 return [bus, undefined];
             }
             if (this.isSendPair(entry)) {
-                return [
-                    this.sendTarget(entry[0])!,
-                    this.withBinding(track, () =>
-                        materializePatterns(entry[1]),
-                    ),
-                ];
+                return [this.sendTarget(entry[0])!, entry[1]];
             }
             throw invalid(entry);
         });

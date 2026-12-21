@@ -98,10 +98,6 @@ export class HostPeerRegistry {
         ];
     }
 
-    isPresent(peerId: string): boolean {
-        return peerId === this.selfId || this.guests.has(peerId);
-    }
-
     getPeersSnapshot(): SessionPeer[] {
         return this.peers.map((p) => ({ ...p }));
     }

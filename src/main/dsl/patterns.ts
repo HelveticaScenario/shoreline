@@ -22,6 +22,9 @@ const PAYLOADS = new WeakMap<object, object>();
  */
 const BUILT_AT = new WeakMap<object, PatchLocation | undefined>();
 
+/** Every pattern payload, with the top-level binding active when it was built. */
+const BUILT_IN_BINDING = new WeakMap<object, string | null>();
+
 /**
  * `$cycle` params a pattern carries from `.playhead`, `.ribbon`, `.groove`,
  * `.velocity`, and `.lanes`. Every `$cycle` that plays the pattern takes them,
@@ -37,11 +40,13 @@ export interface CycleSettings {
 
 const CYCLE_SETTINGS = new WeakMap<object, CycleSettings>();
 
-export interface PatternRuntimeHooks {
-    currentBinding?: () => string | null;
+/** The top-level bindings of the active DSL execution. */
+export interface PatternBindings {
+    readonly currentBinding: string | null;
+    withBinding<T>(binding: string | null, fn: () => T): T;
 }
 
-let activeBindingReader: (() => string | null) | null = null;
+let activeBindings: PatternBindings | null = null;
 
 /**
  * Record `payload` as the wire payload of the pattern `handle`, built by the
@@ -54,6 +59,7 @@ export function registerPattern(
 ): void {
     PAYLOADS.set(handle, payload);
     BUILT_AT.set(payload, captureSourceLocation());
+    BUILT_IN_BINDING.set(payload, activeBindings?.currentBinding ?? null);
     CYCLE_SETTINGS.set(payload, settings);
 }
 
@@ -95,20 +101,16 @@ type CycleFactory = (pattern: unknown, ...rest: unknown[]) => unknown;
  */
 let activeCycleFactory: CycleFactory | null = null;
 
-/**
- * Patterns are pure blueprints materialized per consuming slot
- * (`consumerBinding -> payload -> $cycle`), so reads inside one slot share one
- * `$cycle` while separate tracks each own their own `$cycle`.
- */
-let slotCycles = new Map<string, WeakMap<object, unknown>>();
+/** The `$cycle` each pattern plays through in the active DSL execution. */
+let sharedCycles = new WeakMap<object, unknown>();
 
 export function setActiveCycleFactory(
     factory: CycleFactory | null,
-    hooks?: PatternRuntimeHooks,
+    bindings: PatternBindings | null = null,
 ): void {
     activeCycleFactory = factory;
-    slotCycles = new Map();
-    activeBindingReader = factory ? (hooks?.currentBinding ?? null) : null;
+    sharedCycles = new WeakMap();
+    activeBindings = factory ? bindings : null;
 }
 
 /** A new `$cycle` playing `pattern`, given `$cycle`'s remaining arguments. */
@@ -121,25 +123,23 @@ export function makeCycle(pattern: object, rest: unknown[]): unknown {
 
 /**
  * The one `$cycle` a pattern plays through when it is used as a module: read
- * as a signal, or through any collection member. Made on first use inside the
- * consuming slot's active binding (memoized per `(consumerBinding, payload)`),
- * with its source location kept at the call that built the pattern so errors
- * point there.
+ * as a signal, or through any collection member. Made on first use, as a
+ * module of the call that built the pattern: its errors point there, and it
+ * belongs to the track or `const` line that call is in, whichever track reads
+ * it first.
  */
 export function cycleOf(pattern: object): unknown {
     const payload = patternPayload(pattern);
-    const consumer = activeBindingReader ? (activeBindingReader() ?? '') : '';
-    let slotMap = slotCycles.get(consumer);
-    if (!slotMap) {
-        slotMap = new WeakMap();
-        slotCycles.set(consumer, slotMap);
-    }
-    let cycle = slotMap.get(payload);
+    let cycle = sharedCycles.get(payload);
     if (cycle === undefined) {
+        const build = () => makeCycle(payload, []);
+        const binding = BUILT_IN_BINDING.get(payload) ?? null;
         cycle = withSourceLocation(BUILT_AT.get(payload), () =>
-            makeCycle(payload, []),
+            activeBindings
+                ? activeBindings.withBinding(binding, build)
+                : build(),
         );
-        slotMap.set(payload, cycle);
+        sharedCycles.set(payload, cycle);
     }
     return cycle;
 }
@@ -152,15 +152,4 @@ export function patternSignal(value: unknown): unknown {
     return typeof value === 'object' && value !== null && PAYLOADS.has(value)
         ? cycleOf(value)
         : value;
-}
-
-/**
- * Materialize any pattern handles inside `value` (including arrays) under the
- * active binding so later `toPatch()` wiring reuses the binding's `$cycle`.
- */
-export function materializePatterns<T>(value: T): T {
-    if (Array.isArray(value)) {
-        return value.map((item) => materializePatterns(item)) as unknown as T;
-    }
-    return patternSignal(value) as T;
 }

@@ -132,15 +132,11 @@ export class HostClaimStore {
         return changed;
     }
 
-    /** The claims of every other peer that `isPresent`. */
-    slotsClaimedByOthers(
-        normalizedPath: string,
-        peerId: string,
-        isPresent: (peerId: string) => boolean,
-    ): Set<string> {
+    /** The claims of every other peer, whether present or gone. */
+    slotsClaimedByOthers(normalizedPath: string, peerId: string): Set<string> {
         const out = new Set<string>();
         for (const [slotId, rec] of this.claims.get(normalizedPath) ?? []) {
-            if (rec.peerId !== peerId && isPresent(rec.peerId)) {
+            if (rec.peerId !== peerId) {
                 out.add(slotId);
             }
         }

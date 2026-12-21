@@ -40,32 +40,29 @@ function graph(source: string): { id: string; moduleType: string }[] {
 
 describe('a pattern builds the graph of its $cycle', () => {
     test.each([
-        [`out: $saw(SEQ).amp($perc(SEQ))`, 1],
-        [`out: SEQ.saw().lpf('800hz')`, 1],
-        [`out: $sine(SEQ).amp($adsr(SEQ._gate)).amp(SEQ._velocity)`, 1],
-        [`out: $sine(SEQ[0]); out2: $sine([...SEQ])`, 2],
-        [
-            `out: $sine('c3').add(SEQ).mul(SEQ).track({ gain: SEQ, pan: SEQ })`,
-            1,
-        ],
-        [`out: $c(SEQ, 'g4').saw()`, 1],
-        [`const s = SEQ.scope(); out: SEQ; out2$1m: SEQ`, 3],
-        [`out: SEQ.slice(0, 1).saw(); out2: SEQ.chunk(1)[0].saw()`, 2],
-        [`out: SEQ.pipe((s) => $saw(s))`, 1],
-        [`out: $saw('c3').lpf(SEQ).wet(SEQ)`, 1],
-        [`bus: $bus(); out: SEQ.saw().track({ sends: [bus, SEQ] })`, 1],
-        [`out: $delay($saw(SEQ), 0.25, { feedback: SEQ })`, 1],
-        [`out: $saw('c3').amp($g1(SEQ))`, 1],
-        [`$setMainGain(SEQ); out: $saw('c3')`, 1],
-        [`const d = $deferred(); out: $saw(d); const _ = d.set(SEQ)`, 1],
-        [`out: $pWarp($sine('c3'), $phase.mirror(SEQ))`, 1],
-        [`out: $mix([SEQ, 'g4'])`, 1],
-        [`out: $pan($saw('c3'), 0, { spread: SEQ })`, 1],
-        [`out: $step(['c4', 'g4'], SEQ)`, 1],
-        [`out$1m: $sine('c3').track({ gain: SEQ })`, 1],
-        [`out: $signal(1).range(SEQ, 5, -5, 5)`, 1],
-        [`out: $quantizer($sine('c4'), SEQ)`, 1],
-    ])('%s', (body, expectedCycles) => {
+        [`out: $saw(SEQ).amp($perc(SEQ))`],
+        [`out: SEQ.saw().lpf('800hz')`],
+        [`out: $sine(SEQ).amp($adsr(SEQ._gate)).amp(SEQ._velocity)`],
+        [`out: $sine(SEQ[0]); out2: $sine([...SEQ])`],
+        [`out: $sine('c3').add(SEQ).mul(SEQ).track({ gain: SEQ, pan: SEQ })`],
+        [`out: $c(SEQ, 'g4').saw()`],
+        [`SEQ.scope(); out: SEQ; out2$1m: SEQ`],
+        [`out: SEQ.slice(0, 1).saw(); out2: SEQ.chunk(1)[0].saw()`],
+        [`out: SEQ.pipe((s) => $saw(s))`],
+        [`out: $saw('c3').lpf(SEQ).wet(SEQ)`],
+        [`bus: $bus(); out: SEQ.saw().track({ sends: [bus, SEQ] })`],
+        [`out: $delay($saw(SEQ), 0.25, { feedback: SEQ })`],
+        [`out: $saw('c3').amp($g1(SEQ))`],
+        [`$setMainGain(SEQ); out: $saw('c3')`],
+        [`const d = $deferred(); out: $saw(d); d.set(SEQ)`],
+        [`out: $pWarp($sine('c3'), $phase.mirror(SEQ))`],
+        [`out: $mix([SEQ, 'g4'])`],
+        [`out: $pan($saw('c3'), 0, { spread: SEQ })`],
+        [`out: $step(['c4', 'g4'], SEQ)`],
+        [`out$1m: $sine('c3').track({ gain: SEQ })`],
+        [`out: $signal(1).range(SEQ, 5, -5, 5)`],
+        [`out: $quantizer($sine('c4'), SEQ)`],
+    ])('%s', (body) => {
         for (const pattern of [
             `$('c3 e3 [g3, b3]')`,
             `$('0 2 4').scale('c(maj)').trans.squeeze('0 7').fast(2)`,
@@ -73,9 +70,16 @@ describe('a pattern builds the graph of its $cycle', () => {
             const implicit = graph(
                 `const SEQ = ${pattern}\n${body}`.replaceAll('SEQ', 'seq'),
             );
+            const explicit = graph(
+                `const SEQ = $cycle(${pattern})\n${body}`.replaceAll(
+                    'SEQ',
+                    'seq',
+                ),
+            );
+            expect(implicit).toEqual(explicit);
             expect(
                 implicit.filter((m) => m.moduleType === '$cycle'),
-            ).toHaveLength(expectedCycles);
+            ).toHaveLength(1);
         }
     });
 
@@ -92,7 +96,7 @@ describe('a pattern builds the graph of its $cycle', () => {
     ])(
         'the sequencer of %s highlights only its pattern sources',
         (pattern, texts) => {
-            const source = `const seq = ${pattern}\nout: $saw(seq)`;
+            const source = `const seq = ${pattern}\n$saw(seq)\nout: seq`;
             const { patch, sourceLocationMap } = runPatch(source);
             const [cycle] = cycles(patch);
             const spans = (
@@ -145,14 +149,14 @@ describe('a pattern where a signal or a pattern belongs', () => {
         '$("c4 e4").glide(0.25)',
     ])('%s is its $cycle', (pattern) => {
         const patch = patchOf(
-            `const p = ${pattern}; out: (() => { p[0]; [...p]; p._gate; return $sine(p).amp(p.mul(2)) })()`,
+            `const p = ${pattern}; out: $sine(p); out2: p.mul(2); p[0]; [...p]; p._gate`,
         );
         expect(cycles(patch).length).toBe(1);
     });
 
-    test('a pattern passed to $arrange stays a pattern', () => {
+    test('a pattern passed to $cycle stays a pattern', () => {
         const patch = patchOf(
-            'const p = $("c4 e4"); out: $sine(p); out2: $arrange([2, p])',
+            'const p = $("c4 e4"); out: $sine($cycle(p)); out2: $arrange([2, p])',
         );
         const made = cycles(patch);
         expect(made.length).toBe(2);
@@ -166,7 +170,7 @@ describe('a pattern where a signal or a pattern belongs', () => {
     });
 
     test('a pattern kept between runs plays through a new $cycle each run', () => {
-        const source = 'const _ = ($.kept ??= $("c4 e4")); out: $sine($.kept)';
+        const source = '$.kept ??= $("c4 e4"); out: $sine($.kept)';
         patchOf(source);
         expect(cycles(runPatch(source).patch).length).toBe(1);
     });
@@ -205,8 +209,9 @@ describe('the payload a pattern sends the engine', () => {
         expect(JSON.stringify(built)).toContain('null');
         for (const use of [
             `out: ${source}.saw()`,
-            `out: $saw(${source})`,
-            `const d = $deferred(); out: $saw(d); const _ = d.set(${source})`,
+            `out: $cycle(${source}).saw()`,
+            `out: ${source}.cycle().saw()`,
+            `const d = $deferred(); out: $saw(d); d.set(${source})`,
         ]) {
             const [cycle] = cycles(runPatch(use).patch);
             expect(spanless(cycle.params.pattern), use).toEqual(built);
@@ -234,7 +239,7 @@ describe('the modules a pattern feeds', () => {
 
     test('are attributed to their own call after a pattern fails to play', () => {
         const { patch, sourceLocationMap } = runPatch(
-            `const _ = (() => { try { $sine($('0').scale('c(bogus)')) } catch {} })()\n\nout: $sine('c4')`,
+            `try { $sine($('0').scale('c(bogus)')) } catch {}\n\nout: $sine('c4')`,
         );
         const [sine] = patch.modules.filter((m) => m.moduleType === '$sine');
         expect(sourceLocationMap.get(sine.id)?.line).toBe(3);
@@ -249,13 +254,13 @@ describe('the modules a pattern feeds', () => {
 
 describe('a pattern that is not played', () => {
     test.each([
-        `const _ = $('c e')`,
-        `const p = $('c e'); const _ = p.fast(2).slow(2).struct('x').beat(0, 4).glide(0.1)`,
-        `const p = $('0 2').scale('c(maj)'); const a = p.trans('1'); const b = p.trans.squeeze('1')`,
-        `const _ = $arrange([1, $('c')])`,
+        `$('c e')`,
+        `const p = $('c e'); p.fast(2).slow(2).struct('x').beat(0, 4).glide(0.1)`,
+        `const p = $('0 2').scale('c(maj)'); p.trans('1'); p.trans.squeeze('1')`,
+        `$arrange([1, $('c')])`,
         `console.log($('c e').beat(0, 4), $('c e').glide(0.1))`,
-        `const _ = [JSON.stringify($('c e').glide(0.1)), Object.keys($('c'))]`,
-        `const p = $('c e'); const _ = [p.then, p.constructor, p.nope, String(Symbol.iterator in p)]`,
+        `JSON.stringify($('c e').glide(0.1)); Object.keys($('c'))`,
+        `const p = $('c e'); p.then; p.constructor; p.nope; String(Symbol.iterator in p)`,
     ])('makes no $cycle: %s', (source) => {
         expect(cycles(runPatch(`${source}\nout: $sine('c3')`).patch)).toEqual(
             [],
@@ -287,12 +292,8 @@ describe('a pattern that is not played', () => {
     });
 
     test('takes no properties of the script', () => {
-        expect(() =>
-            runPatch(`const p = $('c e'); const _ = (p.fast = 2)`),
-        ).toThrow();
-        expect(() =>
-            runPatch(`const p = $('c e'); const _ = (p._gate = 2)`),
-        ).toThrow();
+        expect(() => runPatch(`const p = $('c e'); p.fast = 2`)).toThrow();
+        expect(() => runPatch(`const p = $('c e'); p._gate = 2`)).toThrow();
     });
 
     test('has no keys of its own and gives its payload to no serializer', () => {
@@ -307,16 +308,14 @@ describe('a pattern as a collection', () => {
     test('has the members of the sequencer it plays through', () => {
         const { patch } = runPatch(`
             const seq = $('c3, e3, g3')
-            out: (() => {
-                if (seq.length !== 3) throw new Error('length ' + seq.length)
-                if ([...seq].length !== 3) throw new Error('spread')
-                if (!('track' in seq) || !('_gate' in seq)) throw new Error('in')
-                if (seq._gate.length !== 3) throw new Error('gate width')
-                let n = 0
-                for (const voice of seq) n += voice.length
-                if (n !== 3) throw new Error('iteration')
-                return $saw(seq[2])
-            })()
+            if (seq.length !== 3) throw new Error('length ' + seq.length)
+            if ([...seq].length !== 3) throw new Error('spread')
+            if (!('track' in seq) || !('_gate' in seq)) throw new Error('in')
+            if (seq._gate.length !== 3) throw new Error('gate width')
+            let n = 0
+            for (const voice of seq) n += voice.length
+            if (n !== 3) throw new Error('iteration')
+            out: $saw(seq[2])
         `);
         expect(cycles(patch)).toHaveLength(1);
         const [saw] = patch.modules.filter((m) => m.moduleType === '$saw');
@@ -341,14 +340,13 @@ describe('a pattern as a collection', () => {
         ).toThrow(/\$cycle at line 1\b/);
     });
 
-    test('separately built patterns and separate tracks each get their own $cycle', () => {
+    test('separately built patterns and .cycle() each get their own $cycle', () => {
         const { patch } = runPatch(`
             const p = $('c e')
-            out: $sine(p).amp($perc(p))
-            out2: $sine(p)
-            out3: $sine(p.fast(2))
-            out4: $sine(p.fast(2))
+            out: $sine(p); out2: $sine(p)
+            out3: $sine(p.fast(2)); out4: $sine(p.fast(2))
+            out5: $sine(p.cycle()); out6: $sine($cycle(p))
         `);
-        expect(cycles(patch)).toHaveLength(4);
+        expect(cycles(patch)).toHaveLength(5);
     });
 });

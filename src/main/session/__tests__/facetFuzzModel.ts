@@ -354,7 +354,7 @@ function commitTrackUnit(t: TrackModel, key: string): void {
 /**
  * Applies a run by `peer`, which never has a syntax error of its own: with
  * claims it commits the units that peer owns, without any it commits the
- * units whose owners left, each at its value in the peer's view.
+ * units nobody owns, each at its value in the peer's view.
  */
 export function commitRun(
     model: Model,
@@ -376,9 +376,7 @@ export function commitRun(
     const leave = enterView(model);
     const selected = dirtyUnits(model).filter((u) => {
         const owner = claimOwner.get(u.key) ?? null;
-        return peerHasClaims
-            ? owner === peer
-            : owner === null || !model.connected.has(owner);
+        return owner === (peerHasClaims ? peer : null);
     });
     for (const u of selected) {
         if (u.track === null) {

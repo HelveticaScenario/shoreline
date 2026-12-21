@@ -18,8 +18,6 @@ export interface HostSlotClaimsDeps {
     broadcastControl: (msg: ControlMessage) => void;
     emitState: () => void;
     isDisposed: () => boolean;
-    /** Whether `peerId` is in the session, rather than gone from it. */
-    isPresent: (peerId: string) => boolean;
     getSchemas: () => readonly ModuleSchema[] | undefined;
 }
 
@@ -172,8 +170,7 @@ export class HostSlotClaims {
     /**
      * Prunes claims for vanished slots and reverted edits, then works out how
      * a run from `senderId` is scoped by the claims peers hold. An edit whose
-     * owner left is nobody's: it waits for them, and a run by a performer
-     * with nothing of their own pending plays it.
+     * owner left is still theirs, so no other peer's run plays it.
      */
     scopeRun(
         normalized: string,
@@ -214,7 +211,6 @@ export class HostSlotClaims {
         const claimedByOthers = this.claims.slotsClaimedByOthers(
             normalized,
             senderId,
-            this.deps.isPresent,
         );
         // Host-authoritative default: if the sender holds claims in this
         // playing buffer, apply only their claimed edits; otherwise run

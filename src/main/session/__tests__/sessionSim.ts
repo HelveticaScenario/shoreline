@@ -29,7 +29,6 @@ export function createSessionSim(options: {
     const bridge = makeBridge({ getSchemas: () => options.schemas ?? [] });
     const playback = new HostPlaybackController(bridge, () => {});
     let slotClaims: HostSlotClaims | null = null;
-    const gone = new Set<string>();
 
     const peerDocs = createPeerDocs({
         filePath,
@@ -53,7 +52,6 @@ export function createSessionSim(options: {
         emitState: () => {},
         getSchemas: () => options.schemas,
         isDisposed: () => false,
-        isPresent: (peerId) => !gone.has(peerId),
         playback,
     });
 
@@ -107,7 +105,6 @@ export function createSessionSim(options: {
         dispose: peerDocs.dispose,
         disconnect: (peerId: string) => {
             peerDocs.disconnect(peerId);
-            gone.add(peerId);
             claims.releaseLocksOf(peerId);
         },
         docText: () => docs.getContent(filePath) ?? '',
@@ -122,10 +119,7 @@ export function createSessionSim(options: {
             docs.applyHostAtomicEdits(filePath, [{ end, start, text }], peerId),
         peer: peerDocs.peer,
         /** Rejoins as the same peer, as the host recognises its guest key. */
-        reconnect: (peerId: string) => {
-            peerDocs.reconnect(peerId);
-            gone.delete(peerId);
-        },
+        reconnect: peerDocs.reconnect,
         run,
     };
 }

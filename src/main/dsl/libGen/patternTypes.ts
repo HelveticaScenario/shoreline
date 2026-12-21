@@ -27,8 +27,7 @@ type PatternModule = { [K in keyof CycleOutputs]: CycleOutputs[K] };`,
  * methods return it. A pattern is the sequencer that
  * plays it: use it wherever a module goes, read its outputs (\`_gate\`,
  * \`_trig\`, \`_velocity\`) and chain any collection method. Every such use
- * of one pattern in the same track or \`const\` line shares one sequencer;
- * separate tracks each play their own.
+ * of one pattern shares one sequencer, whichever tracks read it.
  * \`.fast\`, \`.slow\`, \`.struct\`, \`.beat\`, \`.glide\`, \`.scale\`, \`.trans\`,
  * \`.playhead\`, \`.ribbon\`, \`.groove\`, \`.velocity\`, \`.lanes\` and \`.kit\` each
  * give a new pattern; \`$cycle(pattern, …)\` and \`.cycle(…)\` play it through

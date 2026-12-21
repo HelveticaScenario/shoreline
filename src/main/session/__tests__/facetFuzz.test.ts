@@ -63,7 +63,7 @@ function checkInvariants(driver: FuzzDriver): void {
     }
 }
 
-/** Fixes every broken track, then has every connected peer and the host commit. */
+/** Fixes every broken track, then has every peer rejoin and commit, and the host last. */
 async function drain(driver: FuzzDriver): Promise<void> {
     for (const t of driver.model.tracks) {
         if (t.broken) {
@@ -71,10 +71,10 @@ async function drain(driver: FuzzDriver): Promise<void> {
             checkInvariants(driver);
         }
     }
-    for (const p of [
-        ...PEERS.filter((x) => driver.model.connected.has(x)),
-        HOST,
-    ]) {
+    for (const p of [...PEERS, HOST]) {
+        if (!driver.model.connected.has(p)) {
+            driver.trace.push(driver.reconnect(p));
+        }
         driver.trace.push(await driver.commit(p));
         checkInvariants(driver);
     }

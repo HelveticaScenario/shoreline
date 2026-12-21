@@ -59,7 +59,7 @@ function createHarness(initialSource: string, filePath = 'song.sl') {
                 : undefined;
         const excludedClaimIds =
             scope === undefined && playback.isPlaying()
-                ? claims.slotsClaimedByOthers(filePath, senderId, () => true)
+                ? claims.slotsClaimedByOthers(filePath, senderId)
                 : undefined;
         const cmd = runPlaybackPhases(
             playback,

@@ -6,18 +6,18 @@ import { runPlayback, runPlaybackValidated } from './playbackRun';
 import { makeBridge } from './sessionPeerDocs';
 
 describe('HostClaimStore', () => {
-    it('gives a slot to its last editor, whose claim outlasts them leaving', () => {
+    it('gives a slot to its last editor and withholds it from everyone else', () => {
         const store = new HostClaimStore();
-        const others = (isPresent: (id: string) => boolean) => [
-            ...store.slotsClaimedByOthers('song.sl', 'host', isPresent),
+        const others = (peerId: string) => [
+            ...store.slotsClaimedByOthers('song.sl', peerId),
         ];
         expect(store.claim('song.sl', 'track:bass', 'peer-a')).toBe(true);
         expect(store.claim('song.sl', 'track:bass', 'peer-a')).toBe(false);
         expect(store.claim('song.sl', 'track:bass', 'peer-b')).toBe(true);
         expect(store.claim('song.sl', 'track:lead', 'peer-a')).toBe(true);
 
-        expect(others(() => true)).toEqual(['track:bass', 'track:lead']);
-        expect(others((id) => id !== 'peer-b')).toEqual(['track:lead']);
+        expect(others('host')).toEqual(['track:bass', 'track:lead']);
+        expect(others('peer-b')).toEqual(['track:lead']);
         expect(store.claimedSlotsForPeer('song.sl', 'peer-b')).toEqual([
             'track:bass',
         ]);

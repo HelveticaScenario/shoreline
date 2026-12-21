@@ -111,7 +111,7 @@ describe('facet attribution across peers', () => {
         expect(run.source).toBe("bass: $saw('d2').reverb(2)");
     });
 
-    it('plays an absent peer’s edits only in a run by a peer with none of its own', async () => {
+    it('keeps an absent peer’s edits out of every other peer’s run until it returns', async () => {
         const s = await start(["bass: $saw('c2').reverb(2)"]);
         edit('g1', "'c2'", "'d2'");
         edit('g2', '(2)', '(3)');
@@ -120,10 +120,16 @@ describe('facet attribution across peers', () => {
         expect((await s.run('host')).source).toBe(
             "_bass: $saw('c2').reverb(2)",
         );
+        // The host has nothing of its own pending here.
         expect((await s.run('host')).source).toBe(
-            "_bass: $saw('d2').reverb(2)",
+            "_bass: $saw('c2').reverb(2)",
         );
-        expect(s.claimOwners()).toEqual({ 'track:bass::reverb.amount': 'g2' });
+        expect(s.claimOwners()).toEqual({
+            'track:bass::reverb.amount': 'g2',
+            'track:bass::saw.freq': 'g1',
+        });
+        s.reconnect('g1');
+        expect((await s.run('g1')).source).toBe("_bass: $saw('d2').reverb(2)");
     });
 
     it('gives an absent peer’s edit to whoever edits it next', async () => {

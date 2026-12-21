@@ -6,9 +6,9 @@
  * on its `__kind` (`SeqPatternSource`) and lowers it to a runtime
  * `Pattern<SeqValue>`.
  *
- * What a patch script holds is a handle on that payload. The handle is a pure
- * blueprint: every collection member and `$cycle` output materializes a
- * `$cycle` per consuming track or binding, shared within that binding.
+ * What a patch script holds is a handle on that payload. The handle is the
+ * `$cycle` that plays the pattern: every collection member and `$cycle`
+ * output reads through one shared `$cycle`, made on first use.
  */
 
 import type { SourceSpan } from '@shoreline/lang';

@@ -114,7 +114,7 @@ describe('runtime module IDs and void global calls', () => {
 });
 
 describe('patterns and cycle replacement', () => {
-    it('materializes pure-blueprint patterns per consuming slot and memoizes within a slot', () => {
+    it('plays a const pattern through one $cycle of its own, whichever tracks read it', () => {
         const res = runSlots(
             [
                 'const melody = $`c4 e4 g4`',
@@ -126,7 +126,7 @@ describe('patterns and cycle replacement', () => {
             .filter((m) => m.moduleType === '$cycle')
             .map((m) => m.id)
             .sort();
-        expect(cycleIds).toEqual(['lead/$cycle-1', 'pad/$cycle-1']);
+        expect(cycleIds).toEqual(['melody/$cycle-1']);
         expect(res.patch.modules.some((m) => m.id === 'lead/$saw-1')).toBe(
             true,
         );
@@ -135,7 +135,7 @@ describe('patterns and cycle replacement', () => {
         );
     });
 
-    it('materializes transformed const patterns inside their consuming slot', () => {
+    it('gives each transformed pattern a $cycle in the binding that transformed it', () => {
         const res = runSlots(
             [
                 'const base = $`c3 e3 g3`',
@@ -151,9 +151,9 @@ describe('patterns and cycle replacement', () => {
             .map((m) => m.id)
             .sort();
         expect(cycleIds).toEqual([
-            'arp/$cycle-1',
+            'chopped/$cycle-1',
             'inlineTrans/$cycle-1',
-            'lead/$cycle-1',
+            'up/$cycle-1',
         ]);
     });
 
@@ -177,14 +177,14 @@ describe('patterns and cycle replacement', () => {
             'chained/$cycle-1',
             'drums/$cycle-1',
             'explicit/$cycle-1',
-            'melody/$cycle-1',
+            'seq/$cycle-1',
         ]);
 
-        const melodyCycle = byId.get('melody/$cycle-1')!;
-        expect(melodyCycle.params.lanes).toBe(3);
-        expect(melodyCycle.params.ribbon).toEqual([0, 2]);
-        expect(melodyCycle.params.groove).toBeDefined();
-        expect(melodyCycle.params.velocity).toBeDefined();
+        const seqCycle = byId.get('seq/$cycle-1')!;
+        expect(seqCycle.params.lanes).toBe(3);
+        expect(seqCycle.params.ribbon).toEqual([0, 2]);
+        expect(seqCycle.params.groove).toBeDefined();
+        expect(seqCycle.params.velocity).toBeDefined();
 
         const explicitCycle = byId.get('explicit/$cycle-1')!;
         expect(explicitCycle.params.lanes).toBe(2);

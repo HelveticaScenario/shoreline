@@ -173,12 +173,14 @@ export class FuzzDriver {
         return connected[i % connected.length];
     }
 
-    private reconnect(pick: number): string | null {
+    private rejoinOneOf(pick: number): string | null {
         const gone = PEERS.filter((p) => !this.model.connected.has(p));
-        if (gone.length === 0) {
-            return null;
-        }
-        const p = gone[pick % gone.length];
+        return gone.length === 0
+            ? null
+            : this.reconnect(gone[pick % gone.length]);
+    }
+
+    reconnect(p: string): string {
         this.sim.reconnect(p);
         this.model.connected.add(p);
         this.undoStacks.set(p, []);
@@ -212,7 +214,7 @@ export class FuzzDriver {
     async apply(op: Op): Promise<string | null> {
         const desc =
             op.k === 'reconnect'
-                ? this.reconnect(op.pick)
+                ? this.rejoinOneOf(op.pick)
                 : await this.applyAs(op, this.peerAt(op.peer));
         if (desc !== null) {
             this.trace.push(desc);

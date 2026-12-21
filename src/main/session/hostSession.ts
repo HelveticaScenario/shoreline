@@ -129,7 +129,6 @@ export class HostSession implements HostRpcTarget {
             emitState: () => this.emitState(),
             getSchemas: () => this.bridge.getSchemas?.(),
             isDisposed: () => this.disposed,
-            isPresent: (peerId) => this.peerRegistry.isPresent(peerId),
             playback: this.playback,
         });
         this.editors = new HostOpenEditors(options, (state) => {

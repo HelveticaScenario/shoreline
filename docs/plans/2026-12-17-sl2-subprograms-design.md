@@ -9,7 +9,7 @@ This design evolves `.sl2`, the patch graph, the Rust mixer/runtime, and multipl
 1. **Sole dialect (`.sl2`)**: Retire the legacy `.sl` dialect so every patch uses `.sl2` rules (top-level `const`, track labels, void global calls, `type`/`interface`, anonymous block expressions, binding-scoped module IDs, no user `{ id }`, no `$cycle` global).
 2. **Error gating (Performer-first)**: Only **syntax errors, structural validation errors, and runtime/graph errors** block a slot from updating. Soft TypeScript type warnings remain editor diagnostics and do **not** block live execution.
 3. **No explicit `$hole` / `?` syntax**: Holes arise naturally from incomplete/broken or never-materialized slots — no extra hole syntax to learn.
-4. **Pure-blueprint patterns (Option 1B)**: Patterns (`$`...``) are immutable data blueprints. They materialize into `$cycle` modules strictly inside the **consuming slot**, memoized per `(slotId, patternPayload)`. Two reads inside one track share one `$cycle`; two different tracks each own their own `$cycle`, eliminating cross-slot module ownership leaks.
+4. **One sequencer per pattern**: A pattern (`$`...``) plays through one `$cycle`, made on first use and owned by the slot that built the pattern (`<builderSlot>/$cycle-<n>`), like any other module. Every track that reads a `const` pattern reads that `$cycle`.
 5. **Video**: Video stays inside `const` block expressions (`const video = { ... }`) for now; a dedicated video track/compositor mixer is out of scope.
 6. **Shared `const` edits in multiplayer**: Editing a shared `const` automatically updates all valid dependent tracks, and **blocks** the `const` update if any dependent track currently has an error (preventing version splits across tracks).
 7. **Scoped editor views**: Use **Monaco Folding** (unowned tracks fold to a 1-line header with owner/status indicator so their existence and name remain visible without clutter).
@@ -24,7 +24,7 @@ This design evolves `.sl2`, the patch graph, the Rust mixer/runtime, and multipl
 
 1. **No module splitting, duplication, or orphaning across tracks**:
     - Every slot executes inside an isolated `SlotGraphBuilder(slotId)` that can only emit module IDs prefixed `${slotId}/<type>-<n>`.
-    - Patterns materialize strictly inside the consuming slot's `SlotGraphBuilder` (memoized per `(slotId, payload)`).
+    - A pattern's one `$cycle` belongs to the slot that built the pattern, whichever slots read it.
     - Exported `const` values are frozen; downstream tracks cannot mutate shared objects or emit modules into an upstream `const` slot.
     - Within-slot state transfer reconciliation (`reconcilePatchBySimilarity`) runs strictly inside each updated slot (`oldSlot.modules` ↔ `newSlot.modules`). Untouched slots keep 100% identity remaps.
     - **Snapshot Pinning**: If an upstream DSP `const` is deleted or broken while a dependent `StaleRunning` track still cables to its modules, the live `SlotRegistry` retains the upstream `const`'s last-good `SlotSnapshot` via reference counting until every dependent track updates without it.
@@ -63,10 +63,10 @@ This design evolves `.sl2`, the patch graph, the Rust mixer/runtime, and multipl
 - **Per-slot lowering** (`src/lang/lowerSlots.ts`):
     - Lowers a requested subset of valid slots (plus their upstream `const` definitions) into isolated runtime JS units with `SpanMap` / `PatchPositions` intact, while skipping broken/errored slots cleanly so valid slots compile even when the rest of the file has syntax errors.
 
-### 2. DSL Runtime: Pure-Blueprint Patterns, Isolated Execution & `SlotRegistry`
+### 2. DSL Runtime: Patterns, Isolated Execution & `SlotRegistry`
 
-- **Pure-blueprint patterns (`src/main/dsl/patterns.ts`)**:
-    - In `.sl2`, `cycleOf(pattern)` keys its memoization map by `(activeBinding, payload)` instead of switching back to `BUILT_IN_BINDING`. Every `$cycle` is created inside the consuming slot (`<consumerSlot>/$cycle-<n>`).
+- **Patterns (`src/main/dsl/patterns.ts`)**:
+    - `cycleOf(pattern)` memoizes one `$cycle` per payload and creates it under the binding active when the pattern was built.
 - **Per-slot isolated execution (`src/main/dsl/slotExecutor.ts`)**:
     - Evaluates each valid top-level slot in topological order inside an isolated binding scope (`SlotGraphBuilder(slotId)`):
         - Global setting calls (`$setTempo`, `$setMainGain`, `$setTimeSignature`, `$setGroove`) are only allowed in top-level `globalSetting` slots (throws if called inside a `const` or track).
@@ -97,13 +97,13 @@ This design evolves `.sl2`, the patch graph, the Rust mixer/runtime, and multipl
 
 ## Phased Delivery Plan
 
-| Phase        | Scope & Deliverables                                                                                                                                                                                                                                                                                                                               | Status          |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
-| **Phase 1A** | `PatchDocumentTree`, hardened `.sl2` statement recovery, per-slot lowering (`lowerSlots`), pure-blueprint patterns (Option 1B), per-slot isolated execution (`SlotRegistry`, Snapshot Pinning, atomic `const`-cone commits, `PatchUpdateDiff`), wired into runtime compiler & `app.ts` so broken tracks/consts never block unrelated live updates. | **In Progress** |
-| **Phase 1B** | Make `.sl2` the sole patch format across the repo (remove `.sl` dialect branching, unify TS7 project dir, migrate remaining `.sl` doc examples/tests).                                                                                                                                                                                             | Next            |
-| **Phase 2**  | First-class Rust `SlottedPatchGraph`, `PatchMixer` (tracks/groups/buses/sparse sends/native closing gates/`TrackPort`), `ControlGroupSpec`, `MixerEdit` RT commands.                                                                                                                                                                               | Planned         |
-| **Phase 3**  | Always-on Yjs buffers, `SessionSlotUpdate` + `CommittedSlotStore`, track claiming / auto-claiming, Monaco Folding scoped views, slot status gutter/mixer badges.                                                                                                                                                                                   | Planned         |
-| **Phase 4**  | Audio-thread isolated `LiveSlot` swaps + per-slot quantized triggers, Performance Window display-only dialect & `PatchUpdateDiff` live change visualizations.                                                                                                                                                                                      | Planned         |
+| Phase        | Scope & Deliverables                                                                                                                                                                                                                                                                                                                     | Status          |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| **Phase 1A** | `PatchDocumentTree`, hardened `.sl2` statement recovery, per-slot lowering (`lowerSlots`), one sequencer per pattern, per-slot isolated execution (`SlotRegistry`, Snapshot Pinning, atomic `const`-cone commits, `PatchUpdateDiff`), wired into runtime compiler & `app.ts` so broken tracks/consts never block unrelated live updates. | **In Progress** |
+| **Phase 1B** | Make `.sl2` the sole patch format across the repo (remove `.sl` dialect branching, unify TS7 project dir, migrate remaining `.sl` doc examples/tests).                                                                                                                                                                                   | Next            |
+| **Phase 2**  | First-class Rust `SlottedPatchGraph`, `PatchMixer` (tracks/groups/buses/sparse sends/native closing gates/`TrackPort`), `ControlGroupSpec`, `MixerEdit` RT commands.                                                                                                                                                                     | Planned         |
+| **Phase 3**  | Always-on Yjs buffers, `SessionSlotUpdate` + `CommittedSlotStore`, track claiming / auto-claiming, Monaco Folding scoped views, slot status gutter/mixer badges.                                                                                                                                                                         | Planned         |
+| **Phase 4**  | Audio-thread isolated `LiveSlot` swaps + per-slot quantized triggers, Performance Window display-only dialect & `PatchUpdateDiff` live change visualizations.                                                                                                                                                                            | Planned         |
 
 ---
 
@@ -113,7 +113,7 @@ Holding broken slots at their last good version is replaced by a simpler rule, s
 
 - **Every update is all or nothing.** A syntax, validation, runtime or engine graph error anywhere in the program an update would play refuses the whole update; the playing patch carries on. Solo updates and starting a patch that is not playing follow this rule over the whole buffer.
 - **A session update is built from its sender's edits alone.** The host merges only the sender's claimed slots and facets onto the committed patch (`SlotRegistry.planMerge` with targets, `spliceSlotFacets` per facet), so other performers' uncommitted edits, valid or broken, never enter it. Any error in the result is the sender's, refuses the sender's update, and is shown to the sender only.
-- **An edit belongs to its last editor.** Nobody claims or releases one by hand: it ends when it is applied or reverted. A performer who leaves keeps their pending edits, shown as orphaned, and gets them back on rejoining, since the host restores the peer id behind their guest key. Until then they enter only an update by a performer with nothing of their own pending.
+- **An edit belongs to its last editor.** Nobody claims or releases one by hand: it ends when it is applied or reverted. A performer who leaves keeps their pending edits, shown as orphaned, and gets them back on rejoining, since the host restores the peer id behind their guest key. Until then they enter nobody else's update, unless someone edits them and so takes them over.
 - **Other performers' syntax errors are left out, not held.** While the playing buffer does not parse, the host rebuilds each slot that does not parse as the sender left it (`PeerEditHistory`, `ownBuffer`), without the edits others made since the buffer last parsed. A value both the sender and someone else edited there goes to whoever edited it last, as a claim would: as it reads live for the sender, otherwise as it was when the buffer parsed, so a run never plays a mix of two performers' keystrokes. Slots that parse keep their live text, whose facets the claims divide. A syntax error left after that is the sender's own and refuses the run.
 - **An edit that leans on another performer's unfinished change fails with it.** If the sender's edit sits inside, or reads a name from, text another performer has not committed, the sender's candidate fails to parse or run and the update is refused, rather than half-applying.
 
