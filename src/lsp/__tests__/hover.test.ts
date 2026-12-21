@@ -41,6 +41,18 @@ async function signature(marked: string): Promise<string | null> {
 
 const code = (text: string) => `\`\`\`typescript\n${text}\n\`\`\``;
 
+describe('hover on $cycle', () => {
+    test('shows `lanes` for an ordinary pattern', async () => {
+        expect(await hover('$cyc|le($`c4 e4`)')).toContain('(1–64)');
+    });
+
+    test('shows the kit form, which has no `lanes`, for a kit', async () => {
+        const kitHover = await hover('$cyc|le($`bd sd`.kit())');
+        expect(kitHover).toContain('KitOutputs');
+        expect(kitHover).not.toContain('(1–64)');
+    });
+});
+
 describe('hover on a := name', () => {
     test.each([
         ['bass: $saw(s|eq := $`c2 e2`)', 'seq: Pattern'],
