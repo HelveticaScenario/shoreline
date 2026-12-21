@@ -22,3 +22,11 @@ export function unformatPath(raw: string): string {
     }
     return p;
 }
+
+/** Whether `model` is the one `formatPath` names for buffer `bufferId`. */
+export function modelShowsBuffer(
+    model: { uri: { path: string } } | null | undefined,
+    bufferId: string,
+): boolean {
+    return `file://${model?.uri.path}` === formatPath(bufferId);
+}

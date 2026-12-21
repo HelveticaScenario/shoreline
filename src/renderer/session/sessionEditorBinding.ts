@@ -6,21 +6,18 @@ import { fromSessionBufferPath } from './sessionBridge';
 import type { PreviewOptions } from './yjsPreviewOps';
 import type { TextEdit } from './yjsPreviewRegions';
 
+/** The slash `formatPath` puts before an untitled buffer or a Windows path. */
+const ADDED_SLASH = /^\/(?=untitled[-:]|[a-zA-Z]:[\\/]|\\)/;
+
+/**
+ * The id of the buffer `formatPath` made `uri` from. It reads `path`, which
+ * holds the id as written: `fsPath` lowercases a drive letter and, on Windows,
+ * turns every slash.
+ */
 export function modelUriToBufferId(
-    uri: { fsPath?: string; path?: string } | null | undefined,
+    uri: { path?: string } | null | undefined,
 ): string | null {
-    const raw = uri?.fsPath ?? uri?.path;
-    if (!raw) {
-        return null;
-    }
-    const unformatted = unformatPath(raw);
-    if (
-        unformatted.startsWith('/untitled-') ||
-        unformatted.startsWith('/untitled:')
-    ) {
-        return unformatted.slice(1);
-    }
-    return unformatted;
+    return uri?.path ? unformatPath(uri.path).replace(ADDED_SLASH, '') : null;
 }
 
 /**
