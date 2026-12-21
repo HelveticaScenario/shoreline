@@ -3,7 +3,15 @@ import c, { type Encoder } from 'compact-encoding';
 import Protomux, { type ProtomuxChannel } from 'protomux';
 import ProtomuxRPC from 'protomux-rpc';
 import { MAX_CONTROL_MESSAGE_BYTES } from './protocolControlSchemas';
-import { ControlMessageSchema, type ControlMessage } from './protocolSchemas';
+import {
+    CONTROL_CHUNK_THRESHOLD_BYTES,
+    controlChunkEncoding,
+    createControlChunkAssembler,
+    dispatchControlJson,
+    sendChunkedControl,
+    type ControlChunkMessage,
+} from './controlChunks';
+import type { ControlMessage } from './protocolSchemas';
 
 const PROTOCOL_CONTROL = 'shoreline/control';
 const PROTOCOL_YJS = 'shoreline/yjs';
@@ -159,9 +167,14 @@ const boundedJsonEncoding: Encoder = {
 
 export interface SessionChannelHandlers {
     onControl: (msg: ControlMessage) => void;
+    /**
+     * Whether to take large, compressed control messages, which are expensive
+     * to unpack, from this peer yet.
+     */
+    acceptsLargeControl: () => boolean;
     onYjs: (msg: YjsWireMessage) => void;
     onAssetChunk?: (msg: AssetChunkMessage) => void;
-    onClose?: () => void;
+    onClose?: (error?: Error) => void;
 }
 
 export interface SessionChannels {
@@ -202,17 +215,30 @@ export function attachSessionChannels(
     };
 
     let closed = false;
-    const handleClose = () => {
+    let closeError: Error | undefined;
+    const handleControlJson = (raw: string) =>
+        dispatchControlJson(raw, (msg) => handlers.onControl(msg));
+    const chunkAssembler = createControlChunkAssembler(handleControlJson);
+    let nextControlChunkId = 1;
+
+    const handleClose = (err?: Error) => {
+        if (err && !closeError) {
+            closeError = err;
+        }
         if (closed) {
             return;
         }
         closed = true;
+        chunkAssembler.clear();
         notifyDrain();
-        handlers.onClose?.();
+        handlers.onClose?.(closeError);
     };
 
-    socket.on('close', handleClose);
-    socket.on('error', handleClose);
+    socket.on('close', () => handleClose());
+    socket.on('error', (err: Error) => {
+        console.warn('[session] socket error:', err.message);
+        handleClose(err);
+    });
 
     const yjsChannel = mux.createChannel({
         onclose: () => {},
@@ -257,21 +283,14 @@ export function attachSessionChannels(
 
     const controlMsg = controlChannel.addMessage<string>({
         encoding: boundedControlStringEncoding,
-        onmessage: (raw) => {
-            let parsedJson: unknown;
-            try {
-                parsedJson = JSON.parse(raw);
-            } catch {
-                return;
-            }
-            const validated = ControlMessageSchema.safeParse(parsedJson);
-            if (!validated.success) {
-                return;
-            }
-            try {
-                handlers.onControl(validated.data);
-            } catch {
-                // Ignore handler error on individual control message.
+        onmessage: handleControlJson,
+    });
+
+    const controlChunkMsg = controlChannel.addMessage<ControlChunkMessage>({
+        encoding: controlChunkEncoding,
+        onmessage: (chunk) => {
+            if (handlers.acceptsLargeControl()) {
+                chunkAssembler.accept(chunk);
             }
         },
     });
@@ -294,7 +313,18 @@ export function attachSessionChannels(
         if (!canSend(controlChannel)) {
             return false;
         }
-        return controlMsg.send(JSON.stringify(msg));
+        const json = JSON.stringify(msg);
+        const utf8Bytes = Buffer.byteLength(json, 'utf8');
+        if (utf8Bytes <= CONTROL_CHUNK_THRESHOLD_BYTES) {
+            return controlMsg.send(json);
+        }
+        return sendChunkedControl(
+            json,
+            utf8Bytes,
+            msg.type,
+            () => nextControlChunkId++,
+            (chunk) => controlChunkMsg.send(chunk),
+        );
     };
 
     const sendControlBestEffort = (msg: ControlMessage): boolean => {

@@ -46,7 +46,7 @@ export class HostJoinGate {
                 if (!channels.socket.destroyed) {
                     channels.socket.destroy();
                 }
-            }, 50);
+            }, 500);
             return null;
         }
         const reqId = randomUUID();
@@ -114,7 +114,7 @@ export class HostJoinGate {
             if (!entry.channels.socket.destroyed) {
                 entry.channels.socket.destroy();
             }
-        }, 50);
+        }, 500);
         this.emitState();
         return true;
     }
