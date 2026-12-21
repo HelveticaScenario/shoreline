@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'In a session, an update plays the patch as it was when you pressed Update, even if someone types while its samples load. Pressing Update again picks up a sample download where it was.'
+time: 2026-12-20T22:10:58.000000-05:00

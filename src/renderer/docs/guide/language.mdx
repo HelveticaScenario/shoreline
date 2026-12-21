@@ -76,11 +76,9 @@ const busy = true
 hats: busy ? $tr808.hiHat(h := $`x*16`).amp($perc(h)) : $tr808.hiHat($`x*4`)
 ```
 
-Some places can't use `:=` yet, and the editor says so where you write it: a
-loop's condition or update, a function's default values, a class's fields, and
-a side of `? :`, `&&`, `||` or `??` that uses `await` or `yield`. At the top
-level of a patch, neither can the values of an `enum`, nor any part of a
-`class` outside its methods. Name the value on a `const` line above instead.
+A few places can't use `:=`, such as a loop's condition or a function's default
+values. The editor says so where you write it; give the value a `const` line
+above instead.
 
 ## Tracks are names
 

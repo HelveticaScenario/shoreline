@@ -10,9 +10,10 @@ bass: $saw($`c2 c2 eb2 g1`).lpf(cutoff, 2)
 ```
 
 The value, minimum and maximum all share one unit, whether that is volts,
-notes or Hz. Controls written inside a track or `const` automatically group
-under that track or binding's name in the Control panel unless you pass an
-explicit `$cGroup`.
+notes or Hz.
+
+The Control panel groups the controls written in a track or a `const` line
+under its name. To group them your own way, use `$cGroup`.
 
 ## Buttons
 

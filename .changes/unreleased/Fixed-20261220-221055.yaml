@@ -1,3 +1,3 @@
 kind: Fixed
-body: In a session, typing while a file is renamed or an untitled buffer is saved no longer stops your edits from reaching the others. An update plays the patch as it was when you pressed Update, even if someone types while samples load, and pressing Update again while a peer downloads a sample carries that download on. An error in a session update reads the same as it does outside a session.
+body: 'In a session, renaming a file or saving an untitled one while someone types no longer cuts their edits off from everyone else.'
 time: 2026-12-20T22:10:55.322118-05:00

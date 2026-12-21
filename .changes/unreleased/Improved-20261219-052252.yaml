@@ -1,3 +1,3 @@
 kind: Improved
-body: When a patch takes a moment to start, such as one that loads samples or shares them with session peers, the header now says what it is doing ("Loading samples… 3/5", "Compiling…", "Waiting for peers…"). Quick updates show nothing.
+body: 'When a patch takes a moment to start, the header says what it is waiting for, such as "Loading samples… 3/5" or "Waiting for peers…".'
 time: 2026-12-19T05:22:52.451369-05:00

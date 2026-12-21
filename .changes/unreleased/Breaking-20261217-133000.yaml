@@ -1,6 +1,6 @@
 kind: Breaking
 body: |-
-  Module IDs are now derived automatically from their enclosing track or binding (explicit `id` options on modules and `$buffer` are no longer supported), and `:=` inline bindings stay scoped to their enclosing track or declaration rather than leaking to sibling tracks:
+  Modules and `$buffer` no longer take an `id`, and a name made with `:=` can only be used in the track or `const` line that makes it. Give a value that several tracks use a `const` line of its own:
 
   ```js
   // before

@@ -1,3 +1,3 @@
 kind: New
-body: 'In a session, one performer''s broken or half-finished code never blocks another''s update: each update applies only the edits of the performer who sent it, and an error in those edits stops their update alone, shown only to them.'
+body: 'In a session, everyone can work on the same patch at once without holding each other up. An update plays only your own edits, so someone else''s half-typed line never stops it, and a mistake in your edits stops only your update and shows only to you.'
 time: 2026-12-17T13:30:01.000000-05:00

@@ -247,11 +247,11 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
         description:
             'A mini-notation pattern, made by `$` or `$arrange`. A pattern is the sequencer that plays it: use it wherever a module goes, read its outputs (`_cv`, `_gate`, `_trig`, `_velocity`) and chain any Collection method or module. ' +
             'Every such use of one pattern shares one sequencer, whichever tracks read it. ' +
-            'The pattern methods each give a new pattern; `.trans` transposes by scale degrees on a `.scale(...)` pattern, or by integer semitones in V/Oct otherwise. To play a pattern with other sequencer settings, use methods like `.groove(...)` and `.ribbon(...)`, pass it to `$cycle` or call `.cycle(...)`, which makes a sequencer of its own.',
+            'The pattern methods each give a new pattern; `.trans` transposes by scale degrees on a `.scale(...)` pattern, or by whole semitones otherwise. To change how a pattern plays, use methods like `.groove(...)` and `.ribbon(...)`. To give it a sequencer of its own, pass it to `$cycle` or call `.cycle(...)`.',
         examples: [
             'const seq = $`c e g a`\nmelody: $saw(seq).amp($perc(seq))   // one sequencer: pitch for the saw, triggers for the envelope',
             "melody: $`c3 ~ g3 ~`.fast(2).saw().lpf('800hz')   // pattern methods, then chain modules",
-            "melody: $`c4 e4 g4`.trans('<0 7>').saw()   // semitone transposition in V/Oct",
+            "melody: $`c4 e4 g4`.trans('<0 7>').saw()   // up a fifth every other cycle",
             "melody: $`0 2 4 7`.scale('c(major)').trans('<0 3>').saw()   // scale degrees, transposed every other cycle",
         ],
         methods: [
@@ -319,14 +319,14 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             },
             {
                 description:
-                    'Override the groove timing signal for this pattern (pass `0` for straight timing)',
+                    'Give this pattern a groove of its own; `0` plays it straight',
                 example: 'const bass = $`c2*4`.groove(0)',
                 name: 'groove',
                 signature: 'groove(groove: LaneSum<Signal>): Pattern',
             },
             {
                 description:
-                    'Override the groove velocity signal for this pattern',
+                    'Set how hard each note plays, such as from a groove',
                 example:
                     'const g = $groove({ timing: [0, 0.3], velocity: [1, 0.6], grid: 8 })\nconst seq = $`c4 e4 g4 c5`.groove(g).velocity(g._velocity)',
                 name: 'velocity',
@@ -334,7 +334,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             },
             {
                 description:
-                    'Set the number of polyphonic voices for this pattern (1–64)',
+                    'Set how many notes this pattern can play at once, from 1 to 64',
                 example: '$`[c4,e4,g4]`.lanes(4)',
                 name: 'lanes',
                 signature: 'lanes(lanes: number): Pattern',

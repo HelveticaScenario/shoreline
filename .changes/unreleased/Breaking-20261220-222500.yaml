@@ -1,6 +1,6 @@
 kind: Breaking
 body: |-
-  The experimental `.sl2` patch format is gone, as `.sl` patches now do what it did: rename each `.sl2` file to `.sl`. Its `{ ... }` block expressions are the exception, so write their lines as ordinary code:
+  The experimental `.sl2` format is gone, because `.sl` patches can do almost everything it could. Rename each `.sl2` file to `.sl`, and write any `{ ... }` block as ordinary lines:
 
   ```js
   // before, in song.sl2
