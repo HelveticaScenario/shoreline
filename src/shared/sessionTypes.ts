@@ -106,8 +106,6 @@ export type SessionPlaybackCommand =
           clock: SessionClockState;
           senderId: string;
           seq: number;
-          /** Canonical slot IDs updated in this commit (when resolved by Host's SlotRegistry). */
-          updatedSlots?: string[];
       }
     | {
           kind: 'stop';

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { layoutDirtyHighlights } from '../dirtyHighlightLayout';
+import { dirtyHighlights } from '../dirtyHighlights';
 import {
     computeLiveBufferVisuals,
     type LiveDirtyFacetVisual,
@@ -115,9 +115,9 @@ describe('computeLiveBufferVisuals', () => {
             ownerName: null,
         });
         expect(dirtyFacets[0].message).toMatch(/performer left the session$/);
-        expect(
-            layoutDirtyHighlights(dirtyFacets, 1, () => 80, true).segments,
-        ).toMatchObject([{ group: 'orphaned' }]);
+        expect(dirtyHighlights(dirtyFacets, true)).toMatchObject([
+            { group: 'orphaned' },
+        ]);
     });
 
     it('leaves a slot with a syntax error out of the dirty facets', () => {
@@ -152,7 +152,7 @@ describe('computeLiveBufferVisuals', () => {
     });
 });
 
-describe('layoutDirtyHighlights', () => {
+describe('dirtyHighlights', () => {
     const facet = (
         overrides: Partial<LiveDirtyFacetVisual>,
     ): LiveDirtyFacetVisual => ({
@@ -172,157 +172,65 @@ describe('layoutDirtyHighlights', () => {
         ...overrides,
     });
 
-    it('merges horizontally touching same-group segments and keeps different-group segments separate', () => {
-        const { segments } = layoutDirtyHighlights(
-            [
-                facet({
-                    endColumn: 20,
-                    facetId: 'track:arp::lpf',
-                    message: 'Unapplied lpf edit · you',
-                    startColumn: 11,
-                }),
-                facet({
-                    endColumn: 30,
-                    facetId: 'track:arp::reverb',
-                    message: 'Unapplied reverb edit · you',
-                    startColumn: 20,
-                }),
-                facet({
-                    endColumn: 40,
-                    facetId: 'track:arp::delay',
-                    isSelf: false,
-                    message: 'Unapplied delay edit · Sam',
-                    ownerName: 'Sam',
-                    ownerPeerId: 'peer-b',
-                    startColumn: 30,
-                }),
-            ],
-            1,
-            () => 45,
-            true,
-        );
+    const groupOf = (
+        overrides: Partial<LiveDirtyFacetVisual>,
+        connected: boolean,
+    ) => dirtyHighlights([facet(overrides)], connected)[0].group;
 
-        expect(segments).toEqual([
-            {
-                endColumn: 30,
-                group: 'self',
-                line: 1,
-                message:
-                    'Unapplied lpf edit · you\nUnapplied reverb edit · you',
-                startColumn: 11,
-            },
-            {
-                endColumn: 40,
-                group: 'other',
-                line: 1,
-                message: 'Unapplied delay edit · Sam',
-                startColumn: 30,
-            },
-        ]);
+    it('tells whose edit each facet is', () => {
+        const theirs = { isSelf: false, ownerPeerId: 'peer-b' };
+        const nobody = { isSelf: false, ownerPeerId: null };
+        expect(groupOf({}, true)).toBe('self');
+        expect(groupOf(theirs, true)).toBe('other');
+        expect(groupOf({ ...theirs, isOrphaned: true }, true)).toBe('orphaned');
+        expect(groupOf(nobody, true)).toBe('unclaimed');
+        expect(groupOf(nobody, false)).toBe('self');
     });
 
-    it('expands multi-line spans into one segment per non-empty line and skips blank interior lines', () => {
-        // Line 1: len 18 (maxCol 19), Line 2: len 11 (maxCol 12), Line 3: len 12 (maxCol 13)
-        const lineMax = [0, 19, 12, 13];
-        const { segments } = layoutDirtyHighlights(
+    it('covers the whole facet, and labels one removed from an empty range', () => {
+        const highlights = dirtyHighlights(
             [
-                facet({
-                    endColumn: 13,
-                    endLine: 3,
-                    facetId: 'track:pad',
-                    kind: 'added',
-                    message: 'New slot · you',
-                    startColumn: 1,
-                    startLine: 1,
-                }),
-            ],
-            3,
-            (line) => lineMax[line],
-            true,
-        );
-
-        expect(segments).toEqual([
-            {
-                endColumn: 19,
-                group: 'self',
-                line: 1,
-                message: 'New slot · you',
-                startColumn: 1,
-            },
-            {
-                endColumn: 12,
-                group: 'self',
-                line: 2,
-                message: 'New slot · you',
-                startColumn: 1,
-            },
-            {
-                endColumn: 13,
-                group: 'self',
-                line: 3,
-                message: 'New slot · you',
-                startColumn: 1,
-            },
-        ]);
-
-        // Empty interior line is skipped cleanly
-        const withBlank = layoutDirtyHighlights(
-            [
-                facet({
-                    endColumn: 10,
-                    endLine: 3,
-                    startColumn: 1,
-                    startLine: 1,
-                }),
-            ],
-            3,
-            (line) => (line === 2 ? 1 : 12),
-            false,
-        );
-        expect(withBlank.segments.map((s) => s.line)).toEqual([1, 3]);
-    });
-
-    it('separates zero-width removed markers from spanned highlights', () => {
-        const { removedMarkers, segments } = layoutDirtyHighlights(
-            [
-                facet({
-                    endColumn: 15,
-                    endLine: 1,
-                    startColumn: 3,
-                    startLine: 1,
-                }),
+                facet({ endColumn: 13, endLine: 3 }),
                 facet({
                     endColumn: 6,
                     endLine: 2,
                     kind: 'removed',
                     label: 'reverb',
-                    message: 'Removed reverb · you',
                     startColumn: 6,
                     startLine: 2,
                 }),
+                facet({ endColumn: 9, kind: 'removed', startColumn: 6 }),
             ],
-            2,
-            () => 20,
             true,
         );
-
-        expect(removedMarkers).toEqual([
-            {
-                column: 6,
-                group: 'self',
-                label: 'reverb',
-                line: 2,
-                message: 'Removed reverb · you',
-            },
-        ]);
-        expect(segments).toEqual([
-            {
-                endColumn: 15,
-                group: 'self',
-                line: 1,
-                message: 'Unapplied x edit · you',
-                startColumn: 3,
-            },
+        expect(highlights.map((h) => [h.range, h.removed])).toEqual([
+            [
+                {
+                    endColumn: 13,
+                    endLineNumber: 3,
+                    startColumn: 1,
+                    startLineNumber: 1,
+                },
+                null,
+            ],
+            [
+                {
+                    endColumn: 6,
+                    endLineNumber: 2,
+                    startColumn: 6,
+                    startLineNumber: 2,
+                },
+                'reverb',
+            ],
+            [
+                {
+                    endColumn: 9,
+                    endLineNumber: 1,
+                    startColumn: 6,
+                    startLineNumber: 1,
+                },
+                null,
+            ],
         ]);
     });
 });

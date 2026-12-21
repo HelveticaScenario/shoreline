@@ -2,9 +2,7 @@ import type { CodeStyle } from '@shoreline/lang';
 import { syncCommittedControlIntent } from '../app/slotRunState';
 import type { MixerControlAction } from '../../shared/sessionTypes';
 import {
-    clearLocalControlsDiverged,
     isInMultiplayerSession,
-    markLocalControlsDiverged,
     sendSessionLiveControl,
 } from '../session/sessionBridge';
 import {
@@ -215,9 +213,8 @@ export class MixerSessionDrags {
             bufferPath,
             edit.semanticAction,
         );
-        if (liveAudioChanged) {
-            markLocalControlsDiverged();
-            if (edit.semanticAction) {
+        if (edit.semanticAction) {
+            if (liveAudioChanged) {
                 this.host.syncIntent(
                     key,
                     edit.semanticAction,
@@ -225,8 +222,6 @@ export class MixerSessionDrags {
                     bufferPath,
                 );
             }
-        }
-        if (edit.semanticAction) {
             this.setLock(bufferPath, key, control, true);
             this.step(
                 dragKey(key, control),
@@ -367,7 +362,6 @@ export class MixerSessionDrags {
                     main: state.main,
                     trackKey: state.trackKey,
                 });
-                clearLocalControlsDiverged();
             }
             state.liveAction = null;
             if (state.hadPreview && syncLocalPreviewToYjs(state.bufferPath)) {

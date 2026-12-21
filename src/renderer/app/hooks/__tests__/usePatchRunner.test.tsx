@@ -32,6 +32,11 @@ import type { VuMeterDef } from '../../../../shared/dsl/vuMeterTypes';
 import type { EqPanelController } from '../../../eq/eqPanelController';
 import type { KeyframesPanelController } from '../../../keyframes/keyframesPanelController';
 import { MixerController } from '../../../mixer/MixerController';
+import {
+    clearSlotRunState,
+    getSlotRunState,
+    syncCommittedControlIntent,
+} from '../../slotRunState';
 import { usePatchRunner } from '../usePatchRunner';
 
 const PATCH = 'file:///song.sl';
@@ -64,7 +69,7 @@ const panel = { commit: vi.fn(), flushCode: vi.fn(), stage: () => [] };
 let mixer: MixerController;
 
 /** A mounted runner, whose fields follow each render. */
-function mountRunner() {
+function mountRunner(getCode = () => 'kick: $saw(1)') {
     const runner = {} as ReturnType<typeof usePatchRunner>;
     mixer = new MixerController({
         setMixerMuteSolo: () => Promise.resolve({}),
@@ -79,7 +84,7 @@ function mountRunner() {
                 buffers: [],
                 eqController: panel as unknown as EqPanelController,
                 errors,
-                getCode: () => 'kick: $saw(1)',
+                getCode,
                 keyframesController:
                     panel as unknown as KeyframesPanelController,
                 mixer,
@@ -128,6 +133,19 @@ describe('a run', () => {
             uri: PATCH,
             version: 2,
         });
+    });
+
+    test('compiles what a drag still in flight writes', async () => {
+        let code = 'kick: $saw(1)';
+        panel.flushCode.mockImplementationOnce(() => {
+            code = 'kick: $saw(2)';
+        });
+        const runner = mountRunner(() => code);
+        electronAPI.executeDSL.mockResolvedValue(PLAYED);
+        await act(() => runner.submit());
+        expect(electronAPI.executeDSL).toHaveBeenCalledWith(
+            expect.objectContaining({ source: 'kick: $saw(2)' }),
+        );
     });
 
     test('tells Main once when its model closes, however often it ran', async () => {
@@ -255,6 +273,35 @@ describe('a run queued for the next bar', () => {
         await act(async () => runner.settleQueuedUpdate(transport(QUEUED)));
         expect(errors.clear).toHaveBeenCalled();
         expect(errors.fail).not.toHaveBeenCalled();
+    });
+
+    test('keeps a control moved while it waits as already applied', async () => {
+        clearSlotRunState();
+        const level = (value: number) =>
+            `kick: $saw(1).gain($slider('level', ${value}, 0, 5))`;
+        const runner = mountRunner(() => level(1));
+        electronAPI.executeDSL.mockResolvedValue({
+            ...PLAYED,
+            slotDiff: {
+                addedSlots: ['track:kick'],
+                removedSlots: [],
+                unchangedSlots: [],
+                updatedSlots: [],
+            },
+        });
+        await act(() => runner.submit());
+        await act(() => runner.submit('NextBar'));
+        syncCommittedControlIntent('song.sl', {
+            bufferPath: 'song.sl',
+            group: ['kick'],
+            kind: 'slider',
+            label: 'level',
+            value: 3,
+        });
+        await act(async () => runner.settleQueuedUpdate(transport(QUEUED)));
+        expect(getSlotRunState().committedSources.get('track:kick')).toBe(
+            level(3),
+        );
     });
 
     test("that is cancelled keeps the playing patch's errors", async () => {

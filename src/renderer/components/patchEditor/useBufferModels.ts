@@ -8,6 +8,7 @@ import {
     isInMultiplayerSession,
     isSessionApplyingRemote,
     setSessionApplyingRemote,
+    toSessionBufferPath,
 } from '../../session/sessionBridge';
 
 interface BufferModelsParams {
@@ -25,16 +26,18 @@ interface BufferModelsParams {
 /**
  * Replaces the model's text as one undoable edit. `writing.current` is true
  * for the duration, so the change event the edit fires is recognised as the
- * write and not as typing.
+ * write and not as typing. A file the session shares keeps the text of its
+ * shared doc, so its doc does not take the write.
  */
 function writeModelText(
     editor: editor.IStandaloneCodeEditor,
     model: editor.ITextModel,
     text: string,
+    isShared: boolean,
     writing: { current: boolean },
 ) {
     writing.current = true;
-    const suppressYjs = isInMultiplayerSession() && !isSessionApplyingRemote();
+    const suppressYjs = isShared && !isSessionApplyingRemote();
     if (suppressYjs) {
         setSessionApplyingRemote(true);
     }
@@ -123,7 +126,10 @@ export function useBufferModels({
             valueSync.reset();
         }
         if (valueSync.shouldWrite(value, model.getValue())) {
-            writeModelText(editor, model, value, writingValueRef);
+            const isShared =
+                isInMultiplayerSession() &&
+                toSessionBufferPath(currentFile) !== null;
+            writeModelText(editor, model, value, isShared, writingValueRef);
         }
     }, [editor, value, currentFile, valueSync]);
 

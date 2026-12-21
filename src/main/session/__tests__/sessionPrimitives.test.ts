@@ -8,7 +8,6 @@ import * as Y from 'yjs';
 import type { StreamBlobToWriter } from '../assetBlobWriter';
 import {
     cleanupStaleSessionMirrors,
-    extractPreloadAssetTargets,
     findReferencedManifestEntries,
     indexManifest,
 } from '../assetHelpers';
@@ -68,10 +67,12 @@ describe('protomux protocol & zod schemas', () => {
         const recvAssets: AssetChunkMessage[] = [];
 
         const chA = attachSessionChannels(a, {
+            acceptsLargeControl: () => true,
             onControl: () => {},
             onYjs: () => {},
         });
         attachSessionChannels(b, {
+            acceptsLargeControl: () => true,
             onAssetChunk: (m) => recvAssets.push(m),
             onControl: (m) => recvControl.push(m),
             onYjs: (m) => recvYjs.push(m),
@@ -115,10 +116,12 @@ describe('protomux protocol & zod schemas', () => {
         let closed = false;
 
         const chA = attachSessionChannels(a, {
+            acceptsLargeControl: () => true,
             onControl: () => {},
             onYjs: () => {},
         });
         attachSessionChannels(b, {
+            acceptsLargeControl: () => true,
             onClose: (err) => {
                 closed = true;
                 closedErr = err;
@@ -142,9 +145,10 @@ describe('protomux protocol & zod schemas', () => {
             type: 'file' as const,
         }));
         const welcome: ControlMessage = {
-            assignedColor: '#5ec2f2',
+            activeEditor: null,
             assignedPeerId: 'guest-1',
             claims: {},
+            controlLocks: {},
             clock: {
                 denominator: 4,
                 numerator: 4,
@@ -154,11 +158,12 @@ describe('protomux protocol & zod schemas', () => {
                 tempo: 120,
             },
             fileTree,
-            hostId: 'host-1',
             hostName: 'Host',
             lastPlayback: null,
             manifest,
             manifestReady: true,
+            openEditors: [],
+            openEditorsRev: 0,
             peers: [
                 { color: '#5ec2f2', id: 'host-1', name: 'Host', role: 'host' },
                 {
@@ -219,7 +224,7 @@ describe('protomux protocol & zod schemas', () => {
         ).toBe(true);
         expect(
             ControlMessageSchema.safeParse({
-                assignedColor: '#5ec2f2',
+                activeEditor: null,
                 assignedPeerId: 'guest-1',
                 claims,
                 clock: {
@@ -230,11 +235,12 @@ describe('protomux protocol & zod schemas', () => {
                     playing: false,
                     tempo: 120,
                 },
+                controlLocks: {},
                 fileTree: [],
-                hostId: 'host-1',
                 hostName: 'Host',
                 lastPlayback: null,
                 manifest: [],
+                manifestReady: true,
                 openEditors: ['main.sl'],
                 openEditorsRev: 1,
                 peers: [],
@@ -377,10 +383,12 @@ describe('protomux protocol & zod schemas', () => {
     it('resolves waitForDrain to false if the stream closes mid-transfer', async () => {
         const [a, b] = createFramedPair();
         const chA = attachSessionChannels(a, {
+            acceptsLargeControl: () => true,
             onControl: () => {},
             onYjs: () => {},
         });
         attachSessionChannels(b, {
+            acceptsLargeControl: () => true,
             onControl: () => {},
             onYjs: () => {},
         });
@@ -558,10 +566,10 @@ describe('WorkspaceDocStore', () => {
         expect(store.getContent('sub/a.sl')).toBe('line1\nline2\n');
 
         netUpdates = 0;
-        store.syncFromDisk('sub/a.sl', 'line1\nline2-updated\n');
+        store.syncFromDisk('sub/a.sl', 'line1\nline2-updated\n', 'host');
         expect(netUpdates).toBe(1);
         expect(store.getContent('sub/a.sl')).toBe('line1\nline2-updated\n');
-        store.syncFromDisk('sub/a.sl', 'line1\nline2-updated\n');
+        store.syncFromDisk('sub/a.sl', 'line1\nline2-updated\n', 'host');
         expect(netUpdates).toBe(1);
 
         // In-place rename preserves Y.Doc clientID and handles folder prefixes.
@@ -664,20 +672,25 @@ describe('HostAssetStore & GuestAssetCache', () => {
 
         // Wrong SHA-256 payload is rejected.
         await expect(
-            guestCache.writeBlob('0'.repeat(64), payload),
+            guestCache.ensureAsset(
+                { ...entry!, sha256: '0'.repeat(64) },
+                async (writer) => {
+                    await writer.writeChunk(0, new Uint8Array(payload));
+                },
+            ),
         ).rejects.toThrow(/hash mismatch/i);
 
-        // Comments mentioning asset paths do NOT trigger downloads.
         let fetchCount = 0;
         const streamBlob: StreamBlobToWriter = async (writer) => {
             fetchCount++;
             await writer.writeChunk(0, new Uint8Array(payload));
         };
-        await guestCache.ensureAssetsReferencedInSource(
-            "// unused: Wavs/Kick.WAV\nout: $sine('c4')",
-            streamBlob,
-        );
-        expect(fetchCount).toBe(0);
+        // A comment mentioning an asset path does not reference it.
+        expect(
+            guestCache.findReferencedEntries(
+                "// unused: Wavs/Kick.WAV\nout: $sine('c4')",
+            ),
+        ).toEqual([]);
 
         // Concurrent ensureAsset deduplicates streaming fetches and mirrors safely.
         const [m1, m2] = await Promise.all([
@@ -778,8 +791,8 @@ describe('HostAssetStore & GuestAssetCache', () => {
             "const s = $sampler('wavs/kick.wav')",
             'kick: s.track({ gain: 4 })',
         ].join('\n');
-        await guestCache.ensureAssetsReferencedInSource(
-            patchSource,
+        await guestCache.ensureAssetsWithProgress(
+            guestCache.findReferencedEntries(patchSource),
             streamBlob,
         );
         expect(fetches).toBe(1);
@@ -789,44 +802,4 @@ describe('HostAssetStore & GuestAssetCache', () => {
         );
         expect(Buffer.compare(await fsp.readFile(mirrored), wavBytes)).toBe(0);
     });
-
-    it('extracts deduped preload targets for workspace wavs, drawings, videos, and builtins while rejecting traversal', () => {
-        const src = [
-            "a: $sampler('/wavs/long.wav', 5)",
-            "b: $sampler('/wavs/long.wav', 5)",
-            "c: $sampler('builtin/breaks/amen.wav', 5)",
-            "d: $scopeXY($svg('/drawings/logo.svg', $ramp('10hz')))",
-            "e: $v.video('/clips/film.mp4').audio",
-            "const bad = '/../escape.wav'",
-            "const note = 'c4'",
-        ].join('\n');
-        expect(extractPreloadAssetTargets(src)).toEqual([
-            { kind: 'wav', path: '/wavs/long.wav' },
-            { kind: 'wav', path: 'builtin/breaks/amen.wav' },
-            { blend: false, kind: 'drawing', path: '/drawings/logo.svg' },
-            { kind: 'mediaAudio', path: 'clips/film.mp4' },
-        ]);
-    });
-
-    it.each([
-        ["$svg('/a.svg', p)", false],
-        ["$svg('/a.svg', p, { frame: 1 })", false],
-        ["$svg('/a.svg', p, { blend: true })", true],
-        ["$svg('/a.svg', p, { blend: false })", false],
-        ["$svg('/a.svg', p, { blend: smooth })", true],
-        ["$svg('/a.svg', p); $svg('/b.svg', p, { blend: true })", false],
-        ["$svg('/a.svg', p); $svg('/a.svg', p, { blend: true })", true],
-        ["const f = '/a.svg'; $svg(f, p, { blend: true })", true],
-        ["const f = '/a.svg'; $svg(f, p)", false],
-        ["const o = { blend: true }; $svg('/a.svg', p, o)", true],
-    ])(
-        'preloads the in-betweens of a drawing only when it is blended: %s',
-        (src, blend) => {
-            expect(extractPreloadAssetTargets(src)).toContainEqual({
-                blend,
-                kind: 'drawing',
-                path: '/a.svg',
-            });
-        },
-    );
 });

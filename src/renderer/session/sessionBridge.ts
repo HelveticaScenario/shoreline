@@ -26,11 +26,9 @@ const DISCONNECTED_SNAPSHOT: SessionSnapshot = {
 
 interface BridgeState {
     snapshot: SessionSnapshot;
-    diverged: boolean;
 }
 
 let state: BridgeState = {
-    diverged: false,
     snapshot: DISCONNECTED_SNAPSHOT,
 };
 
@@ -54,9 +52,7 @@ export function getSessionBridgeState(): BridgeState {
 }
 
 export function setSessionSnapshot(snapshot: SessionSnapshot): void {
-    const connected = snapshot.status === 'connected';
-    const diverged = connected ? state.diverged : false;
-    state = { diverged, snapshot };
+    state = { snapshot };
     if (snapshot.status !== 'connected') {
         clearSessionCursors();
     } else {
@@ -86,30 +82,6 @@ export function isGuestSession(): boolean {
     return (
         state.snapshot.status === 'connected' && state.snapshot.role === 'guest'
     );
-}
-
-let activeControlDrags = 0;
-
-export function markLocalControlsDiverged(): void {
-    if (!isInMultiplayerSession() || state.diverged) {
-        return;
-    }
-    state = { ...state, diverged: true };
-    notify();
-}
-
-export function setControlDragActive(active: boolean): void {
-    activeControlDrags = active
-        ? activeControlDrags + 1
-        : Math.max(0, activeControlDrags - 1);
-}
-
-export function clearLocalControlsDiverged(force = false): void {
-    if (!state.diverged || (!force && activeControlDrags > 0)) {
-        return;
-    }
-    state = { ...state, diverged: false };
-    notify();
 }
 
 // ---------------------------------------------------------------------------

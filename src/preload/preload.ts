@@ -373,11 +373,6 @@ export interface ElectronAPI {
         playbackRun: (
             bufferPath: string,
             trigger: QueuedTrigger,
-            tempoMeta?: {
-                tempo: number;
-                numerator: number;
-                denominator: number;
-            },
         ) => Promise<SessionPlaybackRunResult>;
         playbackStop: () => Promise<SessionPlaybackCommand>;
         onState: (callback: (snapshot: SessionSnapshot) => void) => () => void;
@@ -706,8 +701,8 @@ const electronAPI: ElectronAPI = {
         commitControl: (intent) => invokeIPC('SESSION_COMMIT_CONTROL', intent),
         sendLiveControl: (event) =>
             invokeIPC('SESSION_SEND_LIVE_CONTROL', event),
-        playbackRun: (bufferPath, trigger, tempoMeta) =>
-            invokeIPC('SESSION_PLAYBACK_RUN', bufferPath, trigger, tempoMeta),
+        playbackRun: (bufferPath, trigger) =>
+            invokeIPC('SESSION_PLAYBACK_RUN', bufferPath, trigger),
         playbackStop: () => invokeIPC('SESSION_PLAYBACK_STOP'),
         onState: menuEventHandler<[SessionSnapshot]>(
             IPC_CHANNELS.SESSION_ON_STATE,

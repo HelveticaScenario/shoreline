@@ -2,8 +2,6 @@ import type { QueuedTrigger } from '@modular/core';
 import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
 import type { HostPlaybackController } from '../hostPlayback';
 
-type TempoMeta = { tempo: number; numerator: number; denominator: number };
-
 /**
  * Runs a patch through the same prepare → validate → finalize phases
  * `HostSession.requestPlaybackRun` drives, minus the peer barrier.
@@ -14,25 +12,11 @@ export async function runPlaybackValidated(
     source: string,
     trigger: QueuedTrigger,
     senderId: string,
-    tempoMeta?: TempoMeta,
-    targetSlotIds?: readonly string[],
-    excludedClaimIds?: ReadonlySet<string>,
+    editsOfOthers?: ReadonlySet<string>,
 ): Promise<SessionPlaybackCommand> {
-    const prepared = playback.prepareRun(
-        normalizedPath,
-        source,
-        targetSlotIds,
-        excludedClaimIds,
-    );
-    await playback.validatePrepared(normalizedPath, prepared);
-    return playback.finalizeRun(
-        normalizedPath,
-        trigger,
-        senderId,
-        tempoMeta,
-        targetSlotIds,
-        prepared,
-    );
+    const prepared = playback.prepareRun(normalizedPath, source, editsOfOthers);
+    await playback.validatePrepared(normalizedPath, prepared, source);
+    return playback.finalizeRun(normalizedPath, trigger, senderId, prepared);
 }
 
 /** `runPlaybackValidated` for a controller whose bridge has no validator. */
@@ -42,22 +26,8 @@ export function runPlayback(
     source: string,
     trigger: QueuedTrigger,
     senderId: string,
-    tempoMeta?: TempoMeta,
-    targetSlotIds?: readonly string[],
-    excludedClaimIds?: ReadonlySet<string>,
+    editsOfOthers?: ReadonlySet<string>,
 ): SessionPlaybackCommand {
-    const prepared = playback.prepareRun(
-        normalizedPath,
-        source,
-        targetSlotIds,
-        excludedClaimIds,
-    );
-    return playback.finalizeRun(
-        normalizedPath,
-        trigger,
-        senderId,
-        tempoMeta,
-        targetSlotIds,
-        prepared,
-    );
+    const prepared = playback.prepareRun(normalizedPath, source, editsOfOthers);
+    return playback.finalizeRun(normalizedPath, trigger, senderId, prepared);
 }

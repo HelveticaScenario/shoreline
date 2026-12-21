@@ -6,17 +6,6 @@
 const UNTITLED_BUFFER_RE = /^(?:\/?untitled-|untitled:)(\d+)$/i;
 const SESSION_UNTITLED_RE = /^untitled:(\d+)$/i;
 
-/**
- * Single source of truth for valid session slot & semantic-facet claim IDs
- * across Host claim storage and wire protocol schemas.
- */
-export const SLOT_ID_RE = /^(?:track|const|stmt|setting|call):[^\r\n]{1,512}$/;
-
-/** Whether `slotId` is a valid session slot or semantic-facet claim ID. */
-export function isValidClaimSlotId(slotId: string): boolean {
-    return SLOT_ID_RE.test(slotId);
-}
-
 /** Normalize CRLF and lone CR line endings to LF. */
 export function normalizeLf(value: string): string {
     return value.includes('\r') ? value.replace(/\r\n?/g, '\n') : value;

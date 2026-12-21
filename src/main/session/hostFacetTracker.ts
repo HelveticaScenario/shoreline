@@ -1,60 +1,41 @@
 import type { ModuleSchema } from '@modular/core';
 import {
     diffSlotFacets,
-    facetCovers,
-    parseFacetId,
     type DirtySlotFacet,
     type FacetParamResolver,
     type PatchDocumentTree,
+    type PatchSlotNode,
     type SourceSpan,
 } from '@shoreline/lang';
+import type { DocTextMutation } from './docTextMutation';
 import { cachedFacetParamResolver } from './facetParamResolver';
 import type { HostClaimStore } from './hostClaims';
+import { EditLog } from './hostEditLog';
+import { isSlotBroken, isSlotValid, parseTree } from './hostSlotTree';
 import {
-    facetStates,
-    reconcileDeletedSlots,
-    reconcileSlotClaims,
-    type FacetStates,
-    type MutationClaimContext,
-} from './hostFacetClaimReconcile';
-import {
-    classifyMutationSlots,
-    recordEditStamps,
-    resolveMutationStamps,
-} from './hostFacetEditStamps';
-import {
-    isSlotBroken,
-    isSlotValid,
-    MAX_STAMPS_PER_BUFFER,
-    parseTree,
-    pruneStamps,
-    resolveStamp,
-    type BufferStampState,
-    type EditStamp,
-    type ResolvedStamp,
-} from './hostFacetStamps';
+    coveringOwner,
+    deletionOf,
+    editorOfFacet,
+    facetState,
+    NO_OWNERS,
+    ownersOf,
+    renumberedFacet,
+    type BufferEdits,
+    type EditContext,
+    type PendingFacet,
+    type PendingFacets,
+} from './pendingFacets';
 import { deleteMapKeysUnder, remapMapKeys } from './sessionPathMaps';
-import type { DocTextMutation } from './docTextMutation';
 
 /**
- * Host-authoritative semantic-facet ownership tracker backed by Yjs
- * `RelativePosition` edit stamps.
- *
- * Every non-formatting Yjs delta appends a monotonic `{ seq, peerId, startRel, endRel }`
- * stamp anchored directly to the CRDT items. On each mutation (and on commit):
- * - Each slot whose canonical AST differs between `beforeText` and `afterText`
- *   is diffed against its committed source with `diffSlotFacets`.
- * - Each dirty facet the mutation changed (judged against the slot's last
- *   valid text) is attributed to the highest-`seq` stamp overlapping its span,
- *   surviving temporary syntax errors, concurrent multi-peer edits, and
- *   statement/offset shifts; a facet it left as it was keeps its owner.
- * - Any claim whose facet matches committed audio (revert or Undo) is
- *   immediately pruned, and stamps on clean regions are garbage-collected.
+ * Decides who owns each pending edit of the playing buffer: every slot and
+ * facet that differs from what plays belongs to its last editor. An edit that
+ * leaves a facet as it was leaves it with its owner. While a slot does not
+ * parse its owners stay as they were, and once it does the edit log tells who
+ * made what changed meanwhile.
  */
 export class HostFacetTracker {
-    private readonly buffers = new Map<string, BufferStampState>();
-    /** Per buffer, each slot's dirty facets as of its last valid text. */
-    private readonly lastFacets = new Map<string, Map<string, FacetStates>>();
+    private readonly buffers = new Map<string, BufferEdits>();
 
     private readonly paramResolver: () => FacetParamResolver | undefined;
 
@@ -62,209 +43,154 @@ export class HostFacetTracker {
         this.paramResolver = cachedFacetParamResolver(getSchemas);
     }
 
-    private lastFacetsFor(normalizedPath: string): Map<string, FacetStates> {
-        let memory = this.lastFacets.get(normalizedPath);
-        if (!memory) {
-            memory = new Map();
-            this.lastFacets.set(normalizedPath, memory);
-        }
-        return memory;
+    /** `text` of `path` parsed, reusing the last edit's tree. */
+    treeOf(path: string, text: string): PatchDocumentTree {
+        const buffer = this.buffers.get(path);
+        return buffer?.log.text === text ? buffer.tree : parseTree(text);
     }
 
-    private getOrCreateBuffer(normalizedPath: string): BufferStampState {
-        let state = this.buffers.get(normalizedPath);
-        if (!state) {
-            state = {
-                lastTree: null,
-                nextSeq: 0,
-                stamps: [],
-            };
-            this.buffers.set(normalizedPath, state);
-        }
-        return state;
-    }
-
-    /** `text` of `normalizedPath` parsed, reusing the last mutation's tree. */
-    treeOf(normalizedPath: string, text: string): PatchDocumentTree {
-        const last = this.buffers.get(normalizedPath)?.lastTree;
-        return last?.text === text ? last.tree : parseTree(text);
-    }
-
-    /**
-     * Record Yjs edit stamps from a single mutation and reconcile semantic-facet
-     * claims against `committedSources`. Returns `true` if `claims` changed.
-     */
+    /** Records an edit and updates `claims`; returns whether any changed. */
     handleMutation(
-        mutation: DocTextMutation,
-        authorPeerId: string | null,
-        committedSources: ReadonlyMap<string, string> | null,
+        { afterText, author, beforeText, delta, filePath }: DocTextMutation,
+        committed: ReadonlyMap<string, string> | null,
         claims: HostClaimStore,
     ): boolean {
-        if (!committedSources) {
+        if (!committed) {
             return false;
         }
-        const normalizedPath = mutation.filePath;
-        const state = this.getOrCreateBuffer(normalizedPath);
-        const paramResolver = this.paramResolver();
+        const buffer = this.bufferAt(filePath, beforeText);
+        const before = buffer.tree;
+        const after = parseTree(afterText);
+        buffer.log.apply(delta, afterText, author);
+        buffer.tree = after;
 
-        const beforeTree =
-            state.lastTree?.text === mutation.beforeText
-                ? state.lastTree.tree
-                : parseTree(mutation.beforeText);
-        const afterTree = parseTree(mutation.afterText);
-        state.lastTree = { text: mutation.afterText, tree: afterTree };
-        const slots = classifyMutationSlots(
-            beforeTree,
-            afterTree,
-            paramResolver,
-        );
-        const currentEditSpans = recordEditStamps(
-            mutation,
-            slots,
-            state,
-            authorPeerId,
-        );
-        const resolvedStamps = resolveMutationStamps(
-            state,
-            mutation.resolveRelPos,
-            authorPeerId,
-            slots.changedSlots,
-        );
-
-        const ctx: MutationClaimContext = {
-            afterText: mutation.afterText,
-            authorPeerId,
-            beforeText: mutation.beforeText,
-            beforeTree,
-            changedSlotIds: slots.changedSlotIds,
-            claims,
-            committedSources,
-            currentEditSpans,
-            lastFacets: this.lastFacetsFor(normalizedPath),
-            normalizedPath,
-            paramResolver,
-            resolvedStamps,
-            retainedSpans: [...slots.brokenSpans],
-            state,
-        };
-        let claimsChanged = false;
-        for (const afterSlot of afterTree.slots) {
-            if (isSlotValid(afterSlot) && reconcileSlotClaims(ctx, afterSlot)) {
-                claimsChanged = true;
-            }
-        }
-        if (
-            slots.brokenSpans.length === 0 &&
-            reconcileDeletedSlots(ctx, beforeTree, afterTree)
-        ) {
-            claimsChanged = true;
-        }
-
-        // Garbage-collect stamps on clean regions first, then enforce the buffer cap.
-        pruneStamps(state, resolvedStamps, ctx.retainedSpans);
-        if (state.stamps.length > MAX_STAMPS_PER_BUFFER) {
-            state.stamps.splice(0, state.stamps.length - MAX_STAMPS_PER_BUFFER);
-        }
-
-        return claimsChanged;
-    }
-
-    /**
-     * Refresh claims and garbage-collect stamps after playback commits new
-     * slot snapshots. Returns `true` if any stale claims were pruned.
-     */
-    onPlaybackCommitted(
-        normalizedPath: string,
-        liveSource: string | null,
-        committedSources: ReadonlyMap<string, string> | null,
-        claims: HostClaimStore,
-        resolveRelPos?: (relPos: Uint8Array) => number | null,
-    ): boolean {
-        const state = this.getOrCreateBuffer(normalizedPath);
-        if (!committedSources) {
-            state.stamps.length = 0;
-            this.lastFacets.delete(normalizedPath);
-            return false;
-        }
-        if (liveSource === null) {
-            state.stamps.length = 0;
-            return false;
-        }
-        const liveTree = parseTree(liveSource);
-        const dirtyBySlot = new Map<string, readonly DirtySlotFacet[]>();
-        const retainedSpans: SourceSpan[] = [];
-        const lastFacets = this.lastFacetsFor(normalizedPath);
-
-        for (const slot of liveTree.slots) {
-            if (isSlotBroken(slot)) {
-                retainedSpans.push(slot.span);
-                continue;
-            }
+        const edit: EditContext = { author, before, buffer };
+        let changed = false;
+        for (const slot of after.slots) {
             if (!isSlotValid(slot)) {
                 continue;
             }
-            const committedText = committedSources.get(slot.id);
-            if (committedText === undefined) {
-                lastFacets.delete(slot.id);
-                retainedSpans.push(slot.span);
+            const committedText = committed.get(slot.id);
+            const pending =
+                committedText === undefined
+                    ? this.pendingNewSlot(edit, slot)
+                    : this.pendingFacets(edit, slot, committedText);
+            buffer.pending.set(slot.id, pending);
+            buffer.ranges.set(slot.id, buffer.log.rangeOf(slot.span));
+            buffer.deletedBy.delete(slot.id);
+            changed =
+                claims.setSlot(filePath, slot.id, ownersOf(pending)) || changed;
+        }
+        for (const id of this.settledMissing(buffer, committed)) {
+            if (!buffer.deletedBy.has(id)) {
+                const range = buffer.ranges.get(id);
+                const deleter = isSlotValid(before.byId.get(id))
+                    ? author
+                    : range && buffer.log.editorOfRange(range);
+                buffer.deletedBy.set(
+                    id,
+                    deleter === undefined ? author : deleter,
+                );
+            }
+            changed =
+                claims.setSlot(
+                    filePath,
+                    id,
+                    committed.has(id) ? deletionOf(buffer, id) : NO_OWNERS,
+                ) || changed;
+        }
+        return changed;
+    }
+
+    /**
+     * Judges every pending edit against a new committed baseline, keeping its
+     * owner. Returns whether any claim changed.
+     */
+    onPlaybackCommitted(
+        path: string,
+        liveSource: string | null,
+        committed: ReadonlyMap<string, string> | null,
+        claims: HostClaimStore,
+    ): boolean {
+        if (!committed || liveSource === null) {
+            this.buffers.delete(path);
+            return claims.deletePath(path);
+        }
+        const buffer = this.bufferAt(path, liveSource);
+        const { log, tree } = buffer;
+        const clean: SourceSpan[] = [];
+        const live = new Set<string>();
+        let changed = false;
+        for (const slot of tree.slots) {
+            live.add(slot.id);
+            if (!isSlotValid(slot)) {
                 continue;
             }
-            if (committedText === slot.sourceText) {
-                lastFacets.set(slot.id, new Map());
-                dirtyBySlot.set(slot.id, []);
-                continue;
+            const old = buffer.pending.get(slot.id);
+            const pending = new Map<string, PendingFacet>();
+            for (const { facet, id, state } of this.dirtyFacets(
+                slot,
+                committed.get(slot.id),
+                liveSource,
+            )) {
+                const owner =
+                    old?.get(id)?.owner ??
+                    log.editorOf(facet?.span ?? slot.span) ??
+                    coveringOwner(old, id) ??
+                    null;
+                pending.set(id, { owner, state });
             }
-            const facets = diffSlotFacets(
-                committedText,
-                slot.sourceText,
-                slot.id,
-                slot.span.start,
-                this.paramResolver(),
-            ).facets;
-            dirtyBySlot.set(slot.id, facets);
-            lastFacets.set(slot.id, facetStates(liveSource, facets));
-            for (const f of facets) {
-                retainedSpans.push(f.span);
+            if (pending.size === 0) {
+                clean.push(slot.span);
+            }
+            buffer.pending.set(slot.id, pending);
+            buffer.ranges.set(slot.id, log.rangeOf(slot.span));
+            changed =
+                claims.setSlot(path, slot.id, ownersOf(pending)) || changed;
+        }
+        const missing = this.settledMissing(buffer, committed);
+        for (const id of missing) {
+            if (!committed.has(id)) {
+                buffer.deletedBy.delete(id);
+            }
+            changed =
+                claims.setSlot(path, id, deletionOf(buffer, id)) || changed;
+        }
+        for (const id of [...buffer.ranges.keys()]) {
+            if (!committed.has(id) && !live.has(id)) {
+                buffer.pending.delete(id);
+                buffer.ranges.delete(id);
+                buffer.deletedBy.delete(id);
             }
         }
-
-        if (resolveRelPos) {
-            const resolvedStamps: ResolvedStamp[] = [];
-            const liveStamps: EditStamp[] = [];
-            for (const stamp of state.stamps) {
-                const resolved = resolveStamp(stamp, resolveRelPos);
-                if (resolved) {
-                    resolvedStamps.push(resolved);
-                    liveStamps.push(stamp);
-                }
-            }
-            state.stamps = liveStamps;
-            pruneStamps(state, resolvedStamps, retainedSpans);
-        } else if (retainedSpans.length === 0) {
-            state.stamps.length = 0;
+        if (missing.length === 0 && clean.length === tree.slots.length) {
+            this.buffers.delete(path);
+        } else {
+            log.forget(clean);
         }
+        return changed;
+    }
 
-        return claims.pruneClean(normalizedPath, (claimId) => {
-            const { facetKey, slotId } = parseFacetId(claimId);
-            const liveSlot = liveTree.byId.get(slotId);
-            const committedText = committedSources.get(slotId);
-            if (committedText === undefined && !liveSlot) {
-                return true;
-            }
-            if (facetKey === 'delete') {
-                return Boolean(liveSlot);
-            }
-            if (!isSlotValid(liveSlot) || committedText === undefined) {
-                return false;
-            }
-            const dirtyFacets = dirtyBySlot.get(slotId) ?? [];
-            return !dirtyFacets.some((f) => facetCovers(claimId, f.facetId));
-        });
+    /**
+     * The committed slots gone from the live text of `path` that a stretch
+     * which does not parse may yet turn out to hold.
+     */
+    unsettledMissing(
+        path: string,
+        committed: ReadonlyMap<string, string> | null,
+    ): string[] {
+        const buffer = this.buffers.get(path);
+        if (!buffer || !committed) {
+            return [];
+        }
+        const settled = new Set(this.settledMissing(buffer, committed));
+        return [...committed.keys()].filter(
+            (id) => !buffer.tree.byId.has(id) && !settled.has(id),
+        );
     }
 
     clearAll(): void {
         this.buffers.clear();
-        this.lastFacets.clear();
     }
 
     clearExcept(keepPath: string): void {
@@ -273,20 +199,145 @@ export class HostFacetTracker {
                 this.buffers.delete(path);
             }
         }
-        for (const path of [...this.lastFacets.keys()]) {
-            if (path !== keepPath) {
-                this.lastFacets.delete(path);
-            }
+    }
+
+    deletePath(path: string): void {
+        deleteMapKeysUnder(this.buffers, path);
+    }
+
+    remapPath(oldPath: string, newPath: string): void {
+        remapMapKeys(this.buffers, oldPath, newPath);
+    }
+
+    private bufferAt(path: string, text: string): BufferEdits {
+        const existing = this.buffers.get(path);
+        if (existing?.log.text === text) {
+            return existing;
         }
+        const log = new EditLog(text);
+        const tree = parseTree(text);
+        const buffer: BufferEdits = {
+            deletedBy: new Map(),
+            log,
+            pending: new Map(),
+            ranges: new Map(
+                tree.slots
+                    .filter((slot) => isSlotValid(slot))
+                    .map((slot) => [slot.id, log.rangeOf(slot.span)]),
+            ),
+            tree,
+        };
+        this.buffers.set(path, buffer);
+        return buffer;
     }
 
-    deletePath(normalized: string): void {
-        deleteMapKeysUnder(this.buffers, normalized);
-        deleteMapKeysUnder(this.lastFacets, normalized);
+    /** What of `slot` differs from what plays: its facets, or all of a new slot. */
+    private dirtyFacets(
+        slot: PatchSlotNode,
+        committedText: string | undefined,
+        source: string,
+    ): { facet?: DirtySlotFacet; id: string; state: string }[] {
+        if (committedText === undefined) {
+            return [{ id: slot.id, state: slot.sourceText }];
+        }
+        return this.diff(committedText, slot).map((facet) => ({
+            facet,
+            id: facet.facetId,
+            state: facetState(source, facet),
+        }));
     }
 
-    remapPath(oldNorm: string, newNorm: string): void {
-        remapMapKeys(this.buffers, oldNorm, newNorm);
-        remapMapKeys(this.lastFacets, oldNorm, newNorm);
+    private diff(
+        committedText: string,
+        slot: PatchSlotNode,
+    ): readonly DirtySlotFacet[] {
+        return committedText === slot.sourceText
+            ? []
+            : diffSlotFacets(
+                  committedText,
+                  slot.sourceText,
+                  slot.id,
+                  slot.span.start,
+                  this.paramResolver(),
+              );
+    }
+
+    /** Whether an edit left `slot` meaning what it meant, reformatted at most. */
+    private isUnchanged({ before }: EditContext, slot: PatchSlotNode): boolean {
+        const old = before.byId.get(slot.id);
+        return isSlotValid(old) && this.diff(old.sourceText, slot).length === 0;
+    }
+
+    private pendingNewSlot(
+        edit: EditContext,
+        slot: PatchSlotNode,
+    ): PendingFacets {
+        const { author, before, buffer } = edit;
+        const state = slot.sourceText;
+        const old = buffer.pending.get(slot.id)?.get(slot.id);
+        const keeps =
+            old && (old.state === state || this.isUnchanged(edit, slot));
+        let owner: string | null | undefined = keeps ? old.owner : author;
+        if (!keeps && !isSlotValid(before.byId.get(slot.id))) {
+            owner = buffer.log.editorOf(slot.span);
+        }
+        return new Map([
+            [slot.id, { owner: owner === undefined ? author : owner, state }],
+        ]);
+    }
+
+    private pendingFacets(
+        edit: EditContext,
+        slot: PatchSlotNode,
+        committedText: string,
+    ): PendingFacets {
+        const old = edit.buffer.pending.get(slot.id);
+        const unchanged = this.isUnchanged(edit, slot);
+        const facets = this.diff(committedText, slot);
+        const stateOf = (facet: DirtySlotFacet) =>
+            facetState(edit.buffer.log.text, facet);
+        const states = new Map(facets.map((f) => [f.facetId, stateOf(f)]));
+        return new Map(
+            facets.map((facet) => {
+                const state = stateOf(facet);
+                const same = old?.get(facet.facetId);
+                const last =
+                    same?.state === state || facet.kind === 'removed'
+                        ? same
+                        : (renumberedFacet(old, states, facet.facetId) ?? same);
+                const owner =
+                    last && (unchanged || last.state === state)
+                        ? last.owner
+                        : editorOfFacet(edit, slot, facet, facets, old);
+                return [facet.facetId, { owner, state }];
+            }),
+        );
+    }
+
+    /**
+     * The slots that are gone from the live text, leaving out any whose text
+     * is in a stretch that does not parse, which may yet turn out to hold it.
+     */
+    private settledMissing(
+        { log, ranges, tree }: BufferEdits,
+        committed: ReadonlyMap<string, string>,
+    ): string[] {
+        const broken = tree.slots.filter(isSlotBroken).map((s) => s.span);
+        return [...new Set([...committed.keys(), ...ranges.keys()])].filter(
+            (id) => {
+                if (tree.byId.has(id)) {
+                    return false;
+                }
+                const range = ranges.get(id);
+                if (!range) {
+                    return broken.length === 0;
+                }
+                const { end, start } = log.liveSpanOf(range);
+                return (
+                    start === end ||
+                    !broken.some((b) => b.start < end && start < b.end)
+                );
+            },
+        );
     }
 }

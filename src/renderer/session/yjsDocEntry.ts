@@ -1,7 +1,7 @@
 import * as Y from 'yjs';
 import { normalizeLf } from '../../shared/sessionPaths';
 import type { LocalContentChange } from './yjsModelOps';
-import type { PreviewRegion, PreviewSpan } from './yjsPreviewRegions';
+import type { PreviewRegion } from './yjsPreviewRegions';
 
 export const CONTENT_KEY = 'content';
 export const LOCAL_ORIGIN = 'monaco-local';
@@ -20,14 +20,9 @@ export interface RendererDocEntry {
     sessionBound: boolean;
     hydrateGen: number;
     lastEditKind: 'typing' | 'gesture' | null;
-    failed: boolean;
     preHydrateText: string | null;
-    previewSpan: PreviewSpan | null;
-    /**
-     * Each control's preview within `previewSpan`, or null when previews
-     * overlap and only the span as a whole is known.
-     */
-    previewRegions: PreviewRegion[] | null;
+    /** The uncommitted previews the model shows over the doc. */
+    previewRegions: readonly PreviewRegion[];
     pendingLocal: Array<readonly LocalContentChange[]>;
     pendingRemote: Uint8Array[];
     disposed: boolean;
@@ -54,7 +49,6 @@ export function createDocEntry(
     return {
         ...createDocParts(),
         disposed: false,
-        failed: false,
         hydrated: false,
         hydrateGen: 0,
         hydrating: false,
@@ -64,7 +58,6 @@ export function createDocEntry(
         pendingRemote: [],
         preHydrateText,
         previewRegions: [],
-        previewSpan: null,
         sessionBound: false,
     };
 }

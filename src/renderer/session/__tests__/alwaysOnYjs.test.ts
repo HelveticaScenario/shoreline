@@ -1,108 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { WorkspaceDocStore } from '../../../main/session/workspaceDoc';
-import { YjsModelBinding } from '../yjsModelBinding';
-import type { BindableTextModel, LocalContentChange } from '../yjsModelOps';
-
-class FakeTextModel implements BindableTextModel {
-    private text: string;
-    private eol: '\n' | '\r\n' = '\n';
-    private disposed = false;
-
-    constructor(initial: string) {
-        this.text = initial;
-    }
-
-    isDisposed(): boolean {
-        return this.disposed;
-    }
-
-    getEOL(): string {
-        return this.eol;
-    }
-
-    setEOL(eol: number): void {
-        this.eol = eol === 0 ? '\n' : '\r\n';
-    }
-
-    getValue(): string {
-        return this.text;
-    }
-
-    getFullModelRange() {
-        const end = this.getPositionAt(this.text.length);
-        return {
-            endColumn: end.column,
-            endLineNumber: end.lineNumber,
-            startColumn: 1,
-            startLineNumber: 1,
-        };
-    }
-
-    getPositionAt(offset: number): { lineNumber: number; column: number } {
-        const clamped = Math.max(0, Math.min(offset, this.text.length));
-        let lineNumber = 1;
-        let lastNl = -1;
-        for (let i = 0; i < clamped; i++) {
-            if (this.text[i] === '\n') {
-                lineNumber++;
-                lastNl = i;
-            }
-        }
-        return { column: clamped - lastNl, lineNumber };
-    }
-
-    applyEdits(
-        operations: Array<{
-            range: {
-                startLineNumber: number;
-                startColumn: number;
-                endLineNumber: number;
-                endColumn: number;
-            };
-            text: string;
-        }>,
-    ): void {
-        const offsetAt = (line: number, col: number): number => {
-            let curLine = 1;
-            let idx = 0;
-            while (curLine < line && idx < this.text.length) {
-                if (this.text[idx] === '\n') {
-                    curLine++;
-                }
-                idx++;
-            }
-            return Math.min(this.text.length, idx + col - 1);
-        };
-        const sorted = [...operations].sort(
-            (a, b) =>
-                offsetAt(b.range.startLineNumber, b.range.startColumn) -
-                offsetAt(a.range.startLineNumber, a.range.startColumn),
-        );
-        for (const op of sorted) {
-            const start = offsetAt(
-                op.range.startLineNumber,
-                op.range.startColumn,
-            );
-            const end = offsetAt(op.range.endLineNumber, op.range.endColumn);
-            this.text =
-                this.text.slice(0, start) + op.text + this.text.slice(end);
-        }
-    }
-
-    /** Simulate a local Monaco edit and return the matching content change event. */
-    localReplace(
-        offset: number,
-        length: number,
-        text: string,
-    ): LocalContentChange[] {
-        this.text =
-            this.text.slice(0, offset) +
-            text +
-            this.text.slice(offset + length);
-        return [{ rangeLength: length, rangeOffset: offset, text }];
-    }
-}
+import { bindingOver, FakeTextModel } from './bindingHarness';
 
 describe('Always-on Yjs CRDT buffers (Zed-style)', () => {
     it('supports solo editing, undo/redo, and stable Y.RelativePosition anchors without a session', () => {
@@ -110,19 +9,13 @@ describe('Always-on Yjs CRDT buffers (Zed-style)', () => {
         const sendUpdate = vi.fn();
         const remoteEvents: string[] = [];
 
-        const binding = new YjsModelBinding({
-            alwaysOn: true,
-            closeFile: vi.fn(),
-            eolLf: 0,
-            getDocState: vi.fn().mockResolvedValue(null),
-            getModel: (key) => (key === '/song.sl' ? model : null),
-            isActiveModel: (m) => m === model,
-            isConnected: () => false,
-            onModelSynced: vi.fn(),
-            onRemoteContent: (_key, content) => remoteEvents.push(content),
-            openFile: vi.fn(),
-            sendUpdate,
-        });
+        const binding = bindingOver(
+            { '/song.sl': model },
+            {
+                onRemoteContent: (_key, content) => remoteEvents.push(content),
+                sendUpdate,
+            },
+        );
 
         binding.attachModel('/song.sl', model);
         expect(binding.getText('/song.sl')).toBe(
@@ -139,8 +32,8 @@ describe('Always-on Yjs CRDT buffers (Zed-style)', () => {
         expect(leadAnchor).toBeDefined();
 
         // Edit line 1 (`c2` -> `g2` + comment line above).
-        const ch = model.localReplace(0, 0, '// intro\n');
-        binding.applyLocalChanges('/song.sl', ch);
+        const ch = model.userEdit(0, 0, '// intro\n');
+        binding.applyLocalChanges('/song.sl', [ch]);
         expect(sendUpdate).not.toHaveBeenCalled();
 
         // Anchor automatically tracks `lead:` across insertions above it.
@@ -159,19 +52,7 @@ describe('Always-on Yjs CRDT buffers (Zed-style)', () => {
 
     it('coalesces multi-step EditGesture writes into one Y.UndoManager step', () => {
         const model = new FakeTextModel('bass: $saw("c2").lpf(1.0)');
-        const binding = new YjsModelBinding({
-            alwaysOn: true,
-            closeFile: vi.fn(),
-            eolLf: 0,
-            getDocState: vi.fn().mockResolvedValue(null),
-            getModel: (key) => (key === '/song.sl' ? model : null),
-            isActiveModel: (m) => m === model,
-            isConnected: () => false,
-            onModelSynced: vi.fn(),
-            onRemoteContent: vi.fn(),
-            openFile: vi.fn(),
-            sendUpdate: vi.fn(),
-        });
+        const binding = bindingOver({ '/song.sl': model });
 
         binding.attachModel('/song.sl', model);
 
@@ -180,8 +61,8 @@ describe('Always-on Yjs CRDT buffers (Zed-style)', () => {
         values.forEach((next, idx) => {
             binding.runInGesture('/song.sl', idx > 0, () => {
                 const start = model.getValue().indexOf('lpf(') + 4;
-                const ch = model.localReplace(start, 3, next);
-                binding.applyLocalChanges('/song.sl', ch);
+                const ch = model.userEdit(start, 3, next);
+                binding.applyLocalChanges('/song.sl', [ch]);
             });
         });
         binding.stopUndoCapturing('/song.sl');
@@ -203,28 +84,23 @@ describe('Always-on Yjs CRDT buffers (Zed-style)', () => {
             onRendererUpdate: vi.fn(),
         });
 
-        const binding = new YjsModelBinding({
-            alwaysOn: true,
-            closeFile: vi.fn(),
-            eolLf: 0,
-            getDocState: async () => hostStore.encodeState('song.sl'),
-            getModel: (key) => (key === '/ws/song.sl' ? model : null),
-            isActiveModel: (m) => m === model,
-            isConnected: () => connected,
-            isSessionDoc: (key) => key.startsWith('/ws/'),
-            onModelSynced: vi.fn(),
-            onRemoteContent: vi.fn(),
-            openFile: vi.fn(),
-            sendUpdate: (_key, update) => {
-                sentUpdates.push(update);
-                hostStore.applyLocalRendererUpdate('song.sl', update);
+        const binding = bindingOver(
+            { '/ws/song.sl': model },
+            {
+                getDocState: async () => hostStore.encodeState('song.sl'),
+                isConnected: () => connected,
+                isSessionDoc: (key) => key.startsWith('/ws/'),
+                sendUpdate: (_key, update) => {
+                    sentUpdates.push(update);
+                    hostStore.applyLocalRendererUpdate('song.sl', update);
+                },
             },
-        });
+        );
 
         // 1. User edits solo before starting Host session.
         binding.attachModel('/ws/song.sl', model);
-        const ch1 = model.localReplace(12, 2, 'd2');
-        binding.applyLocalChanges('/ws/song.sl', ch1);
+        const ch1 = model.userEdit(12, 2, 'd2');
+        binding.applyLocalChanges('/ws/song.sl', [ch1]);
         expect(model.getValue()).toBe('bass: $saw("d2")');
 
         // 2. Host starts session seeding WorkspaceDocStore with solo Yjs state.
@@ -263,20 +139,14 @@ describe('Always-on Yjs CRDT buffers (Zed-style)', () => {
         remoteDoc.getText('content').insert(0, 'bass: $saw("c2")');
         const remoteState = Y.encodeStateAsUpdate(remoteDoc);
 
-        const binding = new YjsModelBinding({
-            alwaysOn: true,
-            closeFile: vi.fn(),
-            eolLf: 0,
-            getDocState: async () => remoteState,
-            getModel: (key) => (key === '/ws/song.sl' ? model : null),
-            isActiveModel: (m) => m === model,
-            isConnected: () => connected,
-            isSessionDoc: (key) => key.startsWith('/ws/'),
-            onModelSynced: vi.fn(),
-            onRemoteContent: vi.fn(),
-            openFile: vi.fn(),
-            sendUpdate: vi.fn(),
-        });
+        const binding = bindingOver(
+            { '/ws/song.sl': model },
+            {
+                getDocState: async () => remoteState,
+                isConnected: () => connected,
+                isSessionDoc: (key) => key.startsWith('/ws/'),
+            },
+        );
 
         binding.attachModel('/ws/song.sl', model);
         connected = true;
@@ -294,52 +164,35 @@ describe('Always-on Yjs CRDT buffers (Zed-style)', () => {
         const untitled = new FakeTextModel('lead: $sine("a4")');
         const sendUpdate = vi.fn();
 
-        const binding = new YjsModelBinding({
-            alwaysOn: true,
-            closeFile: vi.fn(),
-            eolLf: 0,
-            getDocState: vi.fn().mockResolvedValue(null),
-            getModel: (key) => (key === 'untitled:1' ? untitled : null),
-            isActiveModel: (m) => m === untitled,
-            isConnected: () => true,
-            isSessionDoc: (key) => key.startsWith('/ws/'),
-            onModelSynced: vi.fn(),
-            onRemoteContent: vi.fn(),
-            openFile: vi.fn(),
-            sendUpdate,
-        });
+        const binding = bindingOver(
+            { 'untitled:1': untitled },
+            {
+                isConnected: () => true,
+                isSessionDoc: (key) => key.startsWith('/ws/'),
+                sendUpdate,
+            },
+        );
 
         binding.attachModel('untitled:1', untitled);
-        const ch = untitled.localReplace(13, 2, 'b4');
-        binding.applyLocalChanges('untitled:1', ch);
+        const ch = untitled.userEdit(13, 2, 'b4');
+        binding.applyLocalChanges('untitled:1', [ch]);
         expect(sendUpdate).not.toHaveBeenCalled();
         expect(binding.undo('untitled:1')).toBe(true);
         expect(untitled.getValue()).toBe('lead: $sine("a4")');
     });
 
     it('never wipes unvisited background tabs to empty string in solo mode', () => {
-        let model: FakeTextModel | null = null;
-        const binding = new YjsModelBinding({
-            alwaysOn: true,
-            closeFile: vi.fn(),
-            eolLf: 0,
-            getDocState: vi.fn().mockResolvedValue(null),
-            getModel: (key) => (key === '/bg.sl' ? model : null),
-            isActiveModel: (m) => m === model,
-            isConnected: () => false,
-            onModelSynced: vi.fn(),
-            onRemoteContent: vi.fn(),
-            openFile: vi.fn(),
-            sendUpdate: vi.fn(),
-        });
+        const models: Record<string, FakeTextModel> = {};
+        const binding = bindingOver(models);
 
         // Tab is open in `openFiles`, but Monaco hasn't created its model yet.
         binding.syncOpenFiles(new Set(['/bg.sl']));
-        expect(binding.hasDoc('/bg.sl')).toBe(false);
+        expect(binding.getText('/bg.sl')).toBeNull();
         expect(binding.encodeState('/bg.sl', 'bass: $saw("c2")')).toBeNull();
 
         // User later switches to `/bg.sl`, creating its Monaco model.
-        model = new FakeTextModel('bass: $saw("c2")');
+        const model = new FakeTextModel('bass: $saw("c2")');
+        models['/bg.sl'] = model;
         binding.attachModel('/bg.sl', model);
         expect(model.getValue()).toBe('bass: $saw("c2")');
         expect(binding.getText('/bg.sl')).toBe('bass: $saw("c2")');
@@ -353,30 +206,25 @@ describe('Always-on Yjs CRDT buffers (Zed-style)', () => {
             onRendererUpdate: vi.fn(),
         });
 
-        const binding = new YjsModelBinding({
-            alwaysOn: true,
-            closeFile: vi.fn(),
-            eolLf: 0,
-            getDocState: async () => hostStore.encodeState('song.sl'),
-            getModel: (key) => (key === '/ws/song.sl' ? model : null),
-            isActiveModel: (m) => m === model,
-            isConnected: () => connected,
-            isSessionDoc: (key) => key.startsWith('/ws/'),
-            onModelSynced: vi.fn(),
-            onRemoteContent: vi.fn(),
-            openFile: vi.fn(),
-            sendUpdate: (_key, update) => {
-                hostStore.applyLocalRendererUpdate('song.sl', update);
+        const binding = bindingOver(
+            { '/ws/song.sl': model },
+            {
+                getDocState: async () => hostStore.encodeState('song.sl'),
+                isConnected: () => connected,
+                isSessionDoc: (key) => key.startsWith('/ws/'),
+                sendUpdate: (_key, update) => {
+                    hostStore.applyLocalRendererUpdate('song.sl', update);
+                },
             },
-        });
+        );
 
         binding.attachModel('/ws/song.sl', model);
         const seeded = binding.encodeState('/ws/song.sl', model.getValue());
         hostStore.ensureDoc('song.sl', model.getValue(), seeded!);
 
         // User types WHILE swarm is starting (after encodeState, before attachSession).
-        const inFlight = model.localReplace(12, 2, 'e2');
-        binding.applyLocalChanges('/ws/song.sl', inFlight);
+        const inFlight = model.userEdit(12, 2, 'e2');
+        binding.applyLocalChanges('/ws/song.sl', [inFlight]);
         expect(hostStore.getContent('song.sl')).toBe('bass: $saw("c2")');
 
         // Session connects: state-vector diff pushes the in-flight edit to Host!
@@ -407,40 +255,26 @@ describe('Always-on Yjs CRDT buffers (Zed-style)', () => {
 
     it('isolates typing edits from EditGesture undo steps and falls back on stale/corrupt yjsState', () => {
         const model = new FakeTextModel('bass: $saw("c2").lpf(1.0)');
-        const binding = new YjsModelBinding({
-            alwaysOn: true,
-            closeFile: vi.fn(),
-            eolLf: 0,
-            getDocState: vi.fn().mockResolvedValue(null),
-            getModel: (key) => (key === '/song.sl' ? model : null),
-            isActiveModel: (m) => m === model,
-            isConnected: () => false,
-            onModelSynced: vi.fn(),
-            onRemoteContent: vi.fn(),
-            openFile: vi.fn(),
-            sendUpdate: vi.fn(),
-        });
+        const binding = bindingOver({ '/song.sl': model });
 
         binding.attachModel('/song.sl', model);
 
         // Gesture drag write 1 -> write 2.
         binding.runInGesture('/song.sl', false, () => {
             const start = model.getValue().indexOf('1.0');
-            binding.applyLocalChanges(
-                '/song.sl',
-                model.localReplace(start, 3, '2.0'),
-            );
+            binding.applyLocalChanges('/song.sl', [
+                model.userEdit(start, 3, '2.0'),
+            ]);
         });
         binding.runInGesture('/song.sl', true, () => {
             const start = model.getValue().indexOf('2.0');
-            binding.applyLocalChanges(
-                '/song.sl',
-                model.localReplace(start, 3, '3.0'),
-            );
+            binding.applyLocalChanges('/song.sl', [
+                model.userEdit(start, 3, '3.0'),
+            ]);
         });
 
         // User types immediately without waiting for `end()` — must be its own undo step!
-        binding.applyLocalChanges('/song.sl', model.localReplace(0, 0, '// '));
+        binding.applyLocalChanges('/song.sl', [model.userEdit(0, 0, '// ')]);
         expect(model.getValue()).toBe('// bass: $saw("c2").lpf(3.0)');
 
         // Undo 1 reverts ONLY typing, keeping the gesture result `3.0`.
@@ -475,30 +309,25 @@ describe('Always-on Yjs CRDT buffers (Zed-style)', () => {
         let releaseFetch: () => void = () => {};
         const model = new FakeTextModel('abc');
         let connected = false;
-        const binding = new YjsModelBinding({
-            alwaysOn: true,
-            closeFile: vi.fn(),
-            eolLf: 0,
-            getDocState: async () => {
-                await new Promise<void>((resolve) => {
-                    releaseFetch = resolve;
-                });
-                if (failFetch) {
-                    throw new Error('session dropped');
-                }
-                return hostStore.encodeState('song.sl');
+        const binding = bindingOver(
+            { '/ws/song.sl': model },
+            {
+                getDocState: async () => {
+                    await new Promise<void>((resolve) => {
+                        releaseFetch = resolve;
+                    });
+                    if (failFetch) {
+                        throw new Error('session dropped');
+                    }
+                    return hostStore.encodeState('song.sl');
+                },
+                isConnected: () => connected,
+                isSessionDoc: (key) => key.startsWith('/ws/'),
+                sendUpdate: (_key, update) => {
+                    hostStore.applyLocalRendererUpdate('song.sl', update);
+                },
             },
-            getModel: (key) => (key === '/ws/song.sl' ? model : null),
-            isActiveModel: (m) => m === model,
-            isConnected: () => connected,
-            isSessionDoc: (key) => key.startsWith('/ws/'),
-            onModelSynced: vi.fn(),
-            onRemoteContent: vi.fn(),
-            openFile: vi.fn(),
-            sendUpdate: (_key, update) => {
-                hostStore.applyLocalRendererUpdate('song.sl', update);
-            },
-        });
+        );
         binding.attachModel('/ws/song.sl', model);
         hostStore.ensureDoc(
             'song.sl',
@@ -516,10 +345,7 @@ describe('Always-on Yjs CRDT buffers (Zed-style)', () => {
 
         connected = true;
         binding.attachSession();
-        binding.applyLocalChanges(
-            '/ws/song.sl',
-            model.localReplace(3, 0, 'XY'),
-        );
+        binding.applyLocalChanges('/ws/song.sl', [model.userEdit(3, 0, 'XY')]);
         releaseFetch();
         await new Promise((r) => setTimeout(r, 0));
         expect(model.getValue()).toBe('>abcXY');
@@ -532,12 +358,34 @@ describe('Always-on Yjs CRDT buffers (Zed-style)', () => {
         failFetch = true;
         connected = true;
         binding.attachSession();
-        binding.applyLocalChanges('/ws/song.sl', model.localReplace(6, 0, 'Z'));
+        binding.applyLocalChanges('/ws/song.sl', [model.userEdit(6, 0, 'Z')]);
         releaseFetch();
         await new Promise((r) => setTimeout(r, 0));
-        binding.applyLocalChanges('/ws/song.sl', model.localReplace(7, 0, '!'));
+        binding.applyLocalChanges('/ws/song.sl', [model.userEdit(7, 0, '!')]);
         expect(binding.getText('/ws/song.sl')).toBe('>abcXYZ!');
         expect(model.getValue()).toBe('>abcXYZ!');
         peer.destroy();
+    });
+
+    it('keeps the text of a tab the session never delivered, once its model exists', async () => {
+        const models: Record<string, FakeTextModel> = {};
+        let connected = true;
+        const binding = bindingOver(models, {
+            getDocState: async () => {
+                throw new Error('session dropped');
+            },
+            isConnected: () => connected,
+        });
+        binding.syncOpenFiles(new Set(['/bg.sl']));
+        await new Promise((r) => setTimeout(r, 0));
+        connected = false;
+        binding.detachSession();
+
+        const model = new FakeTextModel('bass: $saw("c2")');
+        models['/bg.sl'] = model;
+        binding.attachModel('/bg.sl', model);
+        expect(model.getValue()).toBe('bass: $saw("c2")');
+        binding.applyLocalChanges('/bg.sl', [model.userEdit(0, 0, '// ')]);
+        expect(binding.getText('/bg.sl')).toBe('// bass: $saw("c2")');
     });
 });

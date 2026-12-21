@@ -89,8 +89,6 @@ export function useEditorBuffers({
     const markRemoteFileSaved = (filePath: string, savedContent: string) =>
         dispatch({ filePath, savedContent, type: 'fileSaved' });
 
-    const closeAllFiles = () => dispatch({ type: 'closeAllFiles' });
-
     const enterGuestSession = () => {
         if (!preGuestStateRef.current) {
             preGuestStateRef.current = { activeBufferId, buffers };
@@ -176,7 +174,6 @@ export function useEditorBuffers({
         applyRemotePathDeleted,
         applyRemotePathRenamed,
         buffers,
-        closeAllFiles,
         closeRemoteBuffer,
         enterGuestSession,
         leaveGuestSession,

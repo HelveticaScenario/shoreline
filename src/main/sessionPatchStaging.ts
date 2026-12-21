@@ -8,6 +8,7 @@ import {
     isSessionUntitledPath,
     toSessionRelativePath,
 } from '../shared/sessionPaths';
+import type { AssetManifestEntry } from '../shared/sessionTypes';
 import { isBufferSwitch } from './bufferSwitch';
 import {
     executeSlotSubprograms,
@@ -90,6 +91,7 @@ export function createSessionPatchStaging(
     async function prepareSessionPatch(
         bufferPath: string,
         source: string,
+        assets: readonly AssetManifestEntry[],
         signal: AbortSignal,
     ): Promise<void> {
         const gen = ++stagedSessionPrepareGen;
@@ -121,6 +123,7 @@ export function createSessionPatchStaging(
                         validatePatch: validatePatchGraph,
                     },
                 ),
+            assets,
         );
         if (signal.aborted || gen !== stagedSessionPrepareGen) {
             return;

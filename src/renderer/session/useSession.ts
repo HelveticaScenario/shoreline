@@ -16,7 +16,6 @@ import { getBufferId } from '../app/buffers';
 import electronAPI from '../electronAPI';
 import type { EditorBuffer } from '../types/editor';
 import {
-    clearLocalControlsDiverged,
     fromSessionBufferPath,
     getSessionBridgeState,
     setSessionSnapshot,
@@ -76,7 +75,7 @@ export function useSession({
     onGuestSessionLeave,
     onError,
 }: UseSessionParams) {
-    const { diverged, snapshot } = useSyncExternalStore(
+    const { snapshot } = useSyncExternalStore(
         subscribeSessionBridge,
         getSessionBridgeState,
     );
@@ -133,7 +132,6 @@ export function useSession({
     );
 
     const handlePlayback = useEffectEvent((command: SessionPlaybackCommand) => {
-        clearLocalControlsDiverged(true);
         onRemotePlayback(command);
     });
 
@@ -367,7 +365,6 @@ export function useSession({
     return {
         approveJoin,
         denyJoin,
-        diverged,
         host,
         join,
         leave,

@@ -274,6 +274,22 @@ describe('two renderers in one session', () => {
         expect(guest.text('main.sl')).toBe(MAIN);
     });
 
+    it("drops a guest's live preview from the host's code when the host leaves mid-drag", async () => {
+        const { host, guest } = await inSession();
+        const { model } = host.model('main.sl');
+        streamLive(guest, CUTOFF_LOCK);
+        await waitFor(
+            () => model.getValue() === withCutoff('3'),
+            'the live preview on the host',
+        );
+
+        await host.run(() => host.ui.session.leave());
+        await waitFor(
+            () => model.getValue() === MAIN,
+            "the guest's preview leaves the host",
+        );
+    });
+
     it("drops only the released lock's preview while another lock on the file stays", async () => {
         const { host, guest } = await inSession();
         streamLive(guest, CUTOFF_LOCK);

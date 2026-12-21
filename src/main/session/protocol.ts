@@ -167,6 +167,11 @@ const boundedJsonEncoding: Encoder = {
 
 export interface SessionChannelHandlers {
     onControl: (msg: ControlMessage) => void;
+    /**
+     * Whether to take large, compressed control messages, which are expensive
+     * to unpack, from this peer yet.
+     */
+    acceptsLargeControl: () => boolean;
     onYjs: (msg: YjsWireMessage) => void;
     onAssetChunk?: (msg: AssetChunkMessage) => void;
     onClose?: (error?: Error) => void;
@@ -283,7 +288,11 @@ export function attachSessionChannels(
 
     const controlChunkMsg = controlChannel.addMessage<ControlChunkMessage>({
         encoding: controlChunkEncoding,
-        onmessage: (chunk) => chunkAssembler.accept(chunk),
+        onmessage: (chunk) => {
+            if (handlers.acceptsLargeControl()) {
+                chunkAssembler.accept(chunk);
+            }
+        },
     });
 
     // Open binary channels before control and RPC so replies (e.g. `openFile`)

@@ -22,10 +22,6 @@ const STALL_CHECK_INTERVAL_MS = 1_000;
 export interface AssetBarrierResult {
     ready: boolean;
     error?: string;
-    /** Names of guests dropped from the barrier for going silent. */
-    stalledPeers?: string[];
-    /** Names of guests dropped because their own prewarm or staged compile failed. */
-    unpreparedPeers?: string[];
 }
 
 /** A guest's progress report for the barrier's sync. */
@@ -35,25 +31,22 @@ export interface AssetProgressUpdate {
     bytesTotal: number;
     done: boolean;
     error?: string;
-    needsTransfer?: boolean;
-    assetCount?: number;
-    /** `error` is the guest's own prewarm or staged compile failing, not the shared assets. */
+    /** How many of the run's assets the guest is downloading. */
+    assetCount: number;
+    /** `error` is the guest's own staged compile failing, not the shared assets. */
     prepareFailed?: boolean;
 }
 
 interface ActiveBarrier {
     syncId: string;
-    bufferPath: string;
+    /** The most assets any guest is downloading. */
     assetCount: number;
-    transferAssetCount: number;
     revealed: boolean;
     peers: Map<string, SessionPeerAssetProgress>;
     guests: Map<string, ConnectedGuest>;
     resolve: (result: AssetBarrierResult) => void;
     emitThrottle: ProgressThrottle<void>;
     lastHeardMs: Map<string, number>;
-    stalledPeers: string[];
-    unpreparedPeers: string[];
     stallTimer: ReturnType<typeof setInterval> | null;
 }
 
@@ -62,14 +55,13 @@ interface ActiveBarrier {
  * run references workspace assets with connected guests. Checks with every
  * guest first and only reveals the sync progress banner if at least one peer
  * actually lacks a cached copy (avoiding any flicker when assets are cached
- * everywhere), resolving once all participating guests have cached & pre-warmed
- * the patch's assets (or disconnects/cancels cleanly without deadlocking).
+ * everywhere), resolving once all participating guests have the patch's assets
+ * and staged the patch (or disconnects/cancels cleanly without deadlocking).
  * A guest silent for `PEER_STALL_MS` is dropped from the barrier and told to
  * cancel, and the run goes ahead without it, so one unresponsive guest never
  * holds Play/Update for the whole session; that guest compiles the patch when
- * the run arrives, and the result names it. A guest whose own prewarm or
- * staged compile fails is dropped the same way; only a failure to fetch the
- * shared assets fails the run.
+ * the run arrives. A guest whose own staged compile fails is dropped the same
+ * way; only a failure to fetch the shared assets fails the run.
  */
 export class HostAssetBarrier {
     private active: ActiveBarrier | null = null;
@@ -95,16 +87,14 @@ export class HostAssetBarrier {
         bufferPath: string,
         assets: readonly AssetManifestEntry[],
         guests: ReadonlyMap<string, ConnectedGuest>,
-        source?: string,
+        source: string,
     ): Promise<AssetBarrierResult> {
-        // Supersede any prior in-flight start barrier cleanly and tell guests to abort old transfers.
+        // The new prepare supersedes the old one on every guest, which keeps
+        // the downloads the two share.
         if (this.active) {
-            this.finishActive({ ready: false }, this.active.revealed, true);
+            this.finishActive({ ready: false }, this.active.revealed, false);
         }
-        if (
-            guests.size === 0 ||
-            (assets.length === 0 && source === undefined)
-        ) {
+        if (guests.size === 0) {
             return Promise.resolve({ ready: true });
         }
 
@@ -127,23 +117,19 @@ export class HostAssetBarrier {
 
         return new Promise<AssetBarrierResult>((resolve) => {
             const barrier: ActiveBarrier = {
-                assetCount: assets.length,
+                assetCount: 0,
                 emitThrottle: createProgressThrottle(() => {
                     if (this.active === barrier) {
                         this.broadcastState(this.buildSnapshot(barrier));
                     }
                 }, PROGRESS_INTERVAL_MS),
-                bufferPath,
                 guests: participatingGuests,
                 lastHeardMs,
                 peers,
                 resolve,
                 revealed: false,
                 stallTimer: null,
-                stalledPeers: [],
                 syncId,
-                unpreparedPeers: [],
-                transferAssetCount: 0,
             };
             this.active = barrier;
             barrier.stallTimer = setInterval(
@@ -156,7 +142,7 @@ export class HostAssetBarrier {
                 guest.channels.sendControl({
                     assets: assetList,
                     bufferPath,
-                    ...(source !== undefined ? { source } : {}),
+                    source,
                     syncId,
                     type: 'prepareAssets',
                 });
@@ -175,7 +161,10 @@ export class HostAssetBarrier {
         }
         barrier.lastHeardMs.set(peerId, Date.now());
         if (update.done && update.prepareFailed) {
-            barrier.unpreparedPeers.push(peer.name);
+            console.warn(
+                `[session] starting without ${peer.name}, who could not prepare the patch:`,
+                update.error,
+            );
             this.removePeer(barrier, peerId);
             if (!this.finishIfAllDone(barrier) && barrier.revealed) {
                 this.scheduleEmit(barrier, true);
@@ -192,16 +181,9 @@ export class HostAssetBarrier {
         if (update.error) {
             peer.error = update.error;
         }
-        const peerNeedsTransfer =
-            update.needsTransfer ?? (!update.done && total > 0);
-        if (peerNeedsTransfer && update.assetCount !== undefined) {
-            barrier.transferAssetCount = Math.max(
-                barrier.transferAssetCount,
-                update.assetCount,
-            );
-        }
+        barrier.assetCount = Math.max(barrier.assetCount, update.assetCount);
 
-        const justRevealed = !barrier.revealed && peerNeedsTransfer;
+        const justRevealed = !barrier.revealed && update.assetCount > 0;
         if (justRevealed) {
             barrier.revealed = true;
         }
@@ -242,7 +224,9 @@ export class HostAssetBarrier {
                 syncId: barrier.syncId,
                 type: 'cancelPrepareAssets',
             });
-            barrier.stalledPeers.push(peer.name);
+            console.warn(
+                `[session] starting without ${peer.name}, who stopped responding`,
+            );
             this.removePeer(barrier, peerId);
             dropped = true;
         }
@@ -268,22 +252,13 @@ export class HostAssetBarrier {
             return false;
         }
         const failed = this.firstError(barrier);
-        const droppedPeers = {
-            ...(barrier.stalledPeers.length > 0
-                ? { stalledPeers: [...barrier.stalledPeers] }
-                : {}),
-            ...(barrier.unpreparedPeers.length > 0
-                ? { unpreparedPeers: [...barrier.unpreparedPeers] }
-                : {}),
-        };
         this.finishActive(
             failed
                 ? {
                       error: `Asset sync failed for ${failed.name}: ${failed.error}`,
                       ready: false,
-                      ...droppedPeers,
                   }
-                : { ready: true, ...droppedPeers },
+                : { ready: true },
             barrier.revealed,
             false,
         );
@@ -365,11 +340,7 @@ export class HostAssetBarrier {
             peers.push({ ...peer });
         }
         return {
-            assetCount:
-                barrier.transferAssetCount > 0
-                    ? barrier.transferAssetCount
-                    : barrier.assetCount,
-            bufferPath: barrier.bufferPath,
+            assetCount: barrier.assetCount,
             bytesDone,
             bytesTotal,
             peers,

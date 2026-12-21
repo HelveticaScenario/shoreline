@@ -4,7 +4,6 @@ import './SessionActiveView.css';
 
 interface SessionActiveViewProps {
     snapshot: SessionSnapshot;
-    diverged: boolean;
     displayName: string;
     copied: boolean;
     leaving: boolean;
@@ -14,13 +13,11 @@ interface SessionActiveViewProps {
     onRerollName: () => void;
     onApproveJoin: (requestId: string) => Promise<void>;
     onDenyJoin: (requestId: string) => Promise<void>;
-    onSyncUpdate: () => void;
     onLeave: () => void;
 }
 
 export function SessionActiveView({
     snapshot,
-    diverged,
     displayName,
     copied,
     leaving,
@@ -30,7 +27,6 @@ export function SessionActiveView({
     onRerollName,
     onApproveJoin,
     onDenyJoin,
-    onSyncUpdate,
     onLeave,
 }: SessionActiveViewProps) {
     const pendingRequests = snapshot.pendingJoinRequests ?? [];
@@ -114,18 +110,6 @@ export function SessionActiveView({
                         ))}
                     </ul>
                 </div>
-            )}
-
-            {diverged && (
-                <button
-                    type="button"
-                    className="session-diverged-banner"
-                    title="Your live controls differ from the last synced Update. Click to sync all peers."
-                    onClick={onSyncUpdate}
-                >
-                    <span className="session-diverged-dot" />
-                    <span>Local controls ahead — Sync all</span>
-                </button>
             )}
 
             <label className="session-field">

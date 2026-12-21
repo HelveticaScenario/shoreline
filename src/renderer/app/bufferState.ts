@@ -87,8 +87,6 @@ export type BufferAction =
     | { type: 'revertToDisk'; bufferId: string; diskContent: string }
     /** Close every file buffer with unsaved changes, dropping the changes. */
     | { type: 'discardUnsavedFiles' }
-    /** Close every workspace file buffer (e.g. entering/leaving a remote session). */
-    | { type: 'closeAllFiles' }
     /** Carry open buffers along when a remote peer renames a file or folder. */
     | { type: 'remotePathRenamed'; oldPath: string; newPath: string }
     /** Close open buffers when a remote peer deletes a file or folder. */
@@ -329,8 +327,6 @@ export const bufferReducer = (
             };
         case 'discardUnsavedFiles':
             return withoutBuffers(state, (b) => b.kind === 'file' && b.dirty);
-        case 'closeAllFiles':
-            return withoutBuffers(state, (b) => b.kind === 'file');
         case 'remotePathRenamed': {
             const untitledSource = findBuffer(buffers, action.oldPath);
             if (untitledSource && untitledSource.kind === 'untitled') {

@@ -848,7 +848,6 @@ export interface IPCHandlers extends SessionEditingIPCHandlers {
     [IPC_CHANNELS.SESSION_PLAYBACK_RUN]: (
         bufferPath: string,
         trigger: QueuedTrigger,
-        tempoMeta?: { tempo: number; numerator: number; denominator: number },
     ) => Promise<SessionPlaybackRunResult>;
     [IPC_CHANNELS.SESSION_PLAYBACK_STOP]: () => Promise<SessionPlaybackCommand>;
     // Multiplayer session (push from main to renderer)

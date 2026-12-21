@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { SLOT_ID_RE } from '../../shared/sessionPaths';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type {
     AssetManifestEntry,
@@ -51,7 +50,6 @@ const SessionPeerAssetProgressSchema: z.ZodType<SessionPeerAssetProgress> =
 
 const SessionAssetSyncStateSchema: z.ZodType<SessionAssetSyncState> = z.object({
     assetCount: z.number().int().nonnegative(),
-    bufferPath: z.string().min(1),
     bytesDone: z.number().int().nonnegative(),
     bytesTotal: z.number().int().nonnegative(),
     peers: z.array(SessionPeerAssetProgressSchema),
@@ -83,11 +81,9 @@ const SessionPeerSchema: z.ZodType<SessionPeer> = z.object({
 
 const QueuedTriggerSchema = z.enum(['Immediate', 'NextBeat', 'NextBar']);
 
-const SlotIdSchema = z.string().regex(SLOT_ID_RE);
-
 const SlotClaimRecordSchema: z.ZodType<SlotClaimRecord> = z.object({
     peerId: z.string().min(1).max(128),
-    slotId: SlotIdSchema,
+    slotId: z.string().min(1).max(1024),
 });
 
 export const SessionSlotClaimsSchema: z.ZodType<SessionSlotClaims> = z.record(
@@ -118,7 +114,6 @@ const SessionPlaybackCommandSchema: z.ZodType<SessionPlaybackCommand> =
             seq: z.number().int().nonnegative(),
             source: z.string(),
             trigger: QueuedTriggerSchema,
-            updatedSlots: z.array(z.string()).optional(),
         }),
         z.object({
             clock: SessionClockStateSchema,
@@ -136,20 +131,18 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
         type: z.literal('hello'),
     }),
     z.object({
-        activeEditor: z.string().min(1).max(512).nullable().optional(),
-        assignedColor: z.string().min(1).max(32),
+        activeEditor: z.string().min(1).max(512).nullable(),
         assignedPeerId: z.string().min(1).max(128),
-        claims: SessionSlotClaimsSchema.optional(),
+        claims: SessionSlotClaimsSchema,
         clock: SessionClockStateSchema,
-        controlLocks: SessionControlLocksSchema.optional(),
+        controlLocks: SessionControlLocksSchema,
         fileTree: z.array(FileTreeEntrySchema),
-        hostId: z.string().min(1).max(128),
         hostName: z.string().min(1).max(64),
         lastPlayback: SessionPlaybackCommandSchema.nullable(),
         manifest: z.array(AssetManifestEntrySchema),
-        manifestReady: z.boolean().optional(),
-        openEditors: z.array(z.string().min(1).max(512)).max(256).optional(),
-        openEditorsRev: z.number().int().nonnegative().optional(),
+        manifestReady: z.boolean(),
+        openEditors: z.array(z.string().min(1).max(512)).max(256),
+        openEditorsRev: z.number().int().nonnegative(),
         peers: z.array(SessionPeerSchema),
         t0: z.number().finite(),
         t1: z.number().finite(),
@@ -157,7 +150,7 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
     }),
     z.object({
         openEditors: z.array(z.string().min(1).max(512)).max(256),
-        openEditorsRev: z.number().int().nonnegative().optional(),
+        openEditorsRev: z.number().int().nonnegative(),
         type: z.literal('openEditors'),
     }),
     z.object({
@@ -246,7 +239,7 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
     z.object({
         assets: z.array(AssetManifestEntrySchema),
         bufferPath: z.string().min(1),
-        source: z.string().optional(),
+        source: z.string(),
         syncId: z.string().min(1).max(128),
         type: z.literal('prepareAssets'),
     }),
@@ -255,12 +248,11 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
         type: z.literal('cancelPrepareAssets'),
     }),
     z.object({
-        assetCount: z.number().int().nonnegative().optional(),
+        assetCount: z.number().int().nonnegative(),
         bytesDone: z.number().int().nonnegative(),
         bytesTotal: z.number().int().nonnegative(),
         done: z.boolean(),
         error: z.string().max(512).optional(),
-        needsTransfer: z.boolean().optional(),
         prepareFailed: z.boolean().optional(),
         syncId: z.string().min(1).max(128),
         type: z.literal('assetSyncProgress'),
@@ -310,12 +302,5 @@ export const RpcRenamePathParamSchema = z.object({
 
 export const RpcPlaybackRunParamSchema = z.object({
     bufferPath: z.string().min(1).max(1024),
-    tempoMeta: z
-        .object({
-            denominator: z.number().int().min(1).max(64),
-            numerator: z.number().int().min(1).max(64),
-            tempo: z.number().finite().min(1).max(999),
-        })
-        .optional(),
     trigger: QueuedTriggerSchema.optional().default('Immediate'),
 });

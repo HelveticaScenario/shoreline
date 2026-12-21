@@ -1,6 +1,5 @@
 import { normalizeSessionRelPath } from '../../shared/sessionPaths';
 import type { AssetManifestEntry } from '../../shared/sessionTypes';
-import type { AssetBlobWriter } from './assetBlobWriter';
 import { mapConcurrent } from './assetHelpers';
 
 const MAX_CONCURRENT_PREPARE_DOWNLOADS = 2;
@@ -49,65 +48,6 @@ export function pinManifestEntries(
             pinned.delete(key);
         }
     };
-}
-
-/** A blob download in flight, with the listeners following its bytes. */
-export interface InFlightBlob {
-    promise: Promise<string>;
-    receivedBytes: number;
-    listeners: Set<(delta: number) => void>;
-}
-
-export function createInFlightBlob(): InFlightBlob {
-    return {
-        listeners: new Set(),
-        promise: Promise.resolve(''),
-        receivedBytes: 0,
-    };
-}
-
-/** `writer`, reporting each written chunk's size to `record`'s listeners. */
-export function progressReportingWriter(
-    writer: AssetBlobWriter,
-    record: InFlightBlob,
-): AssetBlobWriter {
-    const origWriteChunk = writer.writeChunk;
-    return {
-        abort: () => writer.abort(),
-        expectedSha256: writer.expectedSha256,
-        finish: () => writer.finish(),
-        maxBytes: writer.maxBytes,
-        get receivedBytes() {
-            return writer.receivedBytes;
-        },
-        writeChunk: async (offset, data) => {
-            await origWriteChunk(offset, data);
-            if (data.byteLength > 0) {
-                record.receivedBytes += data.byteLength;
-                for (const cb of record.listeners) {
-                    cb(data.byteLength);
-                }
-            }
-        },
-    };
-}
-
-/**
- * Follows `inflight`'s bytes with `onChunkBytes` until `until` settles,
- * first crediting the bytes already received.
- */
-export function followInFlightBlob(
-    inflight: InFlightBlob,
-    onChunkBytes: (delta: number) => void,
-    until: Promise<unknown>,
-): void {
-    if (inflight.receivedBytes > 0) {
-        onChunkBytes(inflight.receivedBytes);
-    }
-    inflight.listeners.add(onChunkBytes);
-    void until.finally(() => {
-        inflight.listeners.delete(onChunkBytes);
-    });
 }
 
 /**

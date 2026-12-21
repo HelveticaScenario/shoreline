@@ -17,7 +17,6 @@ import './SessionControls.css';
 
 interface SessionControlsProps {
     snapshot: SessionSnapshot;
-    diverged: boolean;
     hasWorkspace: boolean;
     onHost: (options: HostSessionOptions) => Promise<SessionSnapshot>;
     onJoin: (options: JoinSessionOptions) => Promise<SessionSnapshot | null>;
@@ -25,7 +24,6 @@ interface SessionControlsProps {
     onUpdateName: (name: string) => Promise<void>;
     onApproveJoin: (requestId: string) => Promise<void>;
     onDenyJoin: (requestId: string) => Promise<void>;
-    onSyncUpdate: () => void;
 }
 
 const IPC_ERROR_PREFIX_RE =
@@ -42,7 +40,6 @@ function isCancelledError(err: unknown): boolean {
 
 export function SessionControls({
     snapshot,
-    diverged,
     hasWorkspace,
     onHost,
     onJoin,
@@ -50,7 +47,6 @@ export function SessionControls({
     onUpdateName,
     onApproveJoin,
     onDenyJoin,
-    onSyncUpdate,
 }: SessionControlsProps) {
     const [mode, setMode] = useState<'host' | 'join'>('host');
     const [displayName, setDisplayName] = useState(loadDisplayName);
@@ -203,7 +199,6 @@ export function SessionControls({
                 <ExperimentalBanner />
                 <SessionActiveView
                     snapshot={snapshot}
-                    diverged={diverged}
                     displayName={displayName}
                     copied={copied}
                     leaving={leaving}
@@ -213,7 +208,6 @@ export function SessionControls({
                     onRerollName={() => commitLiveName(generateDisplayName())}
                     onApproveJoin={onApproveJoin}
                     onDenyJoin={onDenyJoin}
-                    onSyncUpdate={onSyncUpdate}
                     onLeave={() => void handleLeave()}
                 />
             </div>

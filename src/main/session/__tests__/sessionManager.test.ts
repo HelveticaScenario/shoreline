@@ -17,6 +17,7 @@ import type {
 } from '../../../shared/sessionTypes';
 import { readWorkspaceTree } from '../../workspaceTree';
 import { SessionManager } from '../sessionManager';
+import { makeBridge } from './sessionPeerDocs';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const createTestnet = require('hyperdht/testnet') as (
@@ -126,6 +127,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         const guestBEvents = makeRecorder();
 
         const host = new SessionManager({
+            ...makeBridge(),
             cacheRoot: hostCache,
             getCodeStyle: () => DEFAULT_STYLE,
             getHostWorkspaceRoot: () => hostWorkspace,
@@ -153,6 +155,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
             },
         });
         const guestA = new SessionManager({
+            ...makeBridge(),
             cacheRoot: guestACache,
             getCodeStyle: () => DEFAULT_STYLE,
             getHostWorkspaceRoot: () => null,
@@ -168,6 +171,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
             onYjsUpdate: (e) => guestAEvents.yjsUpdates.push(e),
         });
         const guestB = new SessionManager({
+            ...makeBridge(),
             cacheRoot: guestBCache,
             getCodeStyle: () => DEFAULT_STYLE,
             getHostWorkspaceRoot: () => null,
@@ -235,6 +239,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         // Declining a guest rejects their joinSession cleanly without adding them.
         const guestCCache = path.join(tmpRoot, 'guest-c-cache');
         const guestC = new SessionManager({
+            ...makeBridge(),
             cacheRoot: guestCCache,
             getCodeStyle: () => DEFAULT_STYLE,
             getHostWorkspaceRoot: () => null,
@@ -624,15 +629,16 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         const hostPlaybacks: SessionPlaybackCommand[] = [];
         const guestPlaybacks: SessionPlaybackCommand[] = [];
 
-        // Gate Guest prewarm on a specific asset path so we can deterministically
-        // verify that Host holds eval until Guest finishes downloading AND pre-warming,
+        // Gate Guest prepare on a specific asset path so we can deterministically
+        // verify that Host holds eval until Guest finishes downloading AND preparing,
         // and can test cancelling mid-sync.
-        let releasePrewarm: (() => void) | null = null;
-        let prewarmGate: Promise<void> | null = null;
+        let releasePrepare: (() => void) | null = null;
+        let prepareGate: Promise<void> | null = null;
         let gatedPath: string | null = null;
-        const prewarmedPaths: string[] = [];
+        const preparedPaths: string[] = [];
 
         const host = new SessionManager({
+            ...makeBridge(),
             cacheRoot: hostCache,
             getCodeStyle: () => DEFAULT_STYLE,
             getHostWorkspaceRoot: () => hostWorkspace,
@@ -654,6 +660,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         cleanups.push(() => host.leaveSession());
 
         const guest = new SessionManager({
+            ...makeBridge(),
             cacheRoot: guestCache,
             getCodeStyle: () => DEFAULT_STYLE,
             getHostWorkspaceRoot: () => null,
@@ -663,10 +670,11 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
             onPlaybackCommand: (cmd) => guestPlaybacks.push(cmd),
             onStateChange: (s) => guestStates.push(s),
             onYjsUpdate: () => {},
-            prewarmAsset: async (entry) => {
-                prewarmedPaths.push(entry.path);
-                if (prewarmGate && entry.path === gatedPath) {
-                    await prewarmGate;
+            prepareSessionPatch: async (_buf, _src, assets) => {
+                const paths = assets.map((entry) => entry.path);
+                preparedPaths.push(...paths);
+                if (prepareGate && gatedPath && paths.includes(gatedPath)) {
+                    await prepareGate;
                 }
             },
         });
@@ -685,16 +693,16 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         await waitFor(() => host.getSnapshot().peers.length === 2);
 
         // 1. Starting from stopped with uncached bigA.wav:
-        //    Host MUST hold playback until Guest downloads & pre-warms bigA.wav,
+        //    Host MUST hold playback until Guest downloads & prepares bigA.wav,
         //    and BOTH Host and Guest must observe non-null assetSync progress.
         gatedPath = 'wavs/bigA.wav';
-        prewarmGate = new Promise<void>((resolve) => {
-            releasePrewarm = resolve;
+        prepareGate = new Promise<void>((resolve) => {
+            releasePrepare = resolve;
         });
         const run1 = host.requestPlaybackRun('main.sl', 'Immediate');
 
-        await waitFor(() => prewarmedPaths.includes('wavs/bigA.wav'));
-        // While Guest is still inside prewarmAsset, Host must NOT have broadcast playback yet!
+        await waitFor(() => preparedPaths.includes('wavs/bigA.wav'));
+        // While Guest is still inside prepareSessionPatch, Host must NOT have broadcast playback yet!
         expect(hostPlaybacks).toHaveLength(0);
         expect(guestPlaybacks).toHaveLength(0);
         // Both Host and Guest saw the progress banner during transfer.
@@ -714,8 +722,8 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
                 ),
         );
 
-        releasePrewarm!();
-        prewarmGate = null;
+        releasePrepare!();
+        prepareGate = null;
         await run1;
         await waitFor(
             () => hostPlaybacks.length === 1 && guestPlaybacks.length === 1,
@@ -744,12 +752,12 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         expect(restartHostSyncs).toHaveLength(0);
         expect(restartGuestSyncs).toHaveLength(0);
 
-        // 3. While ALREADY PLAYING, drop a brand-new large sample bigB.wav and edit main.sl to use it:
-        //    Barrier MUST run while playing too, delay eval until Guest finishes downloading & prewarming,
+        // 3. While ALREADY PLAYING, drop a brand-new large sample bigB.wav and have the Guest edit main.sl to use it:
+        //    Barrier MUST run while playing too, delay eval until Guest finishes downloading & preparing,
         //    and show progress on both Host and Guest (only counting the 1 newly added uncached asset!).
         await fsp.writeFile(path.join(hostWorkspace, 'wavs', 'bigB.wav'), bigB);
         await host.refreshHostWorkspace();
-        await host.writeFileContent(
+        await guest.writeFileContent(
             'main.sl',
             "trackA: $sampler('/wavs/bigA.wav', 5)\ntrackB: $sampler('/wavs/bigB.wav', 5)\n",
         );
@@ -757,12 +765,12 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         const hostStatesBeforeLive = hostStates.length;
         const guestStatesBeforeLive = guestStates.length;
         gatedPath = 'wavs/bigB.wav';
-        prewarmGate = new Promise<void>((resolve) => {
-            releasePrewarm = resolve;
+        prepareGate = new Promise<void>((resolve) => {
+            releasePrepare = resolve;
         });
 
         const liveRun = guest.requestPlaybackRun('main.sl', 'NextBar');
-        await waitFor(() => prewarmedPaths.includes('wavs/bigB.wav'));
+        await waitFor(() => preparedPaths.includes('wavs/bigB.wav'));
         // Still held at 3 playbacks — eval has NOT fired yet!
         expect(hostPlaybacks).toHaveLength(3);
         expect(guestPlaybacks).toHaveLength(3);
@@ -784,8 +792,8 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
                     ),
         );
 
-        releasePrewarm!();
-        prewarmGate = null;
+        releasePrepare!();
+        prepareGate = null;
         await liveRun;
         await waitFor(
             () => hostPlaybacks.length === 4 && guestPlaybacks.length === 4,
@@ -798,25 +806,25 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         //    guest.cancelAssetSync() aborts the pending update WITHOUT stopping active playback!
         const bigC = randomBytes(1_000_000);
         await fsp.writeFile(path.join(hostWorkspace, 'wavs', 'bigC.wav'), bigC);
-        await host.writeFileContent(
+        await guest.writeFileContent(
             'main.sl',
             "const dynamicBigC = '/wavs/' + 'big' + 'C.wav'\ntrackA: $sampler('/wavs/bigA.wav', 5)\ntrackC: $sampler(dynamicBigC, 5)\n",
         );
 
         gatedPath = 'wavs/bigC.wav';
-        prewarmGate = new Promise<void>((resolve) => {
-            releasePrewarm = resolve;
+        prepareGate = new Promise<void>((resolve) => {
+            releasePrepare = resolve;
         });
         // The Guest's own run reaches it over RPC as a typed outcome.
         const cancelRun = guest.requestPlaybackRun('main.sl', 'NextBar');
-        await waitFor(() => prewarmedPaths.includes('wavs/bigC.wav'));
+        await waitFor(() => preparedPaths.includes('wavs/bigC.wav'));
         await waitFor(() => host.getSnapshot().assetSync !== null);
 
         // Guest cancels the pending sync — playback must NOT receive a stop command!
         const cancelled = await guest.cancelAssetSync();
         expect(cancelled).toBe(true);
-        releasePrewarm!();
-        prewarmGate = null;
+        releasePrepare!();
+        prepareGate = null;
         expect(await cancelRun).toEqual({ kind: 'cancelled' });
         expect(hostPlaybacks).toHaveLength(4);
         expect(guestPlaybacks).toHaveLength(4);
@@ -857,6 +865,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         let guestDiscards = 0;
 
         const host = new SessionManager({
+            ...makeBridge(),
             cacheRoot: hostCache,
             discardPreparedSessionPatch: () => {
                 hostDiscards += 1;
@@ -879,6 +888,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         cleanups.push(() => host.leaveSession());
 
         const guest = new SessionManager({
+            ...makeBridge(),
             cacheRoot: guestCache,
             discardPreparedSessionPatch: () => {
                 guestDiscards += 1;
@@ -894,7 +904,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
             },
             onStateChange: (s) => guestStates.push(s),
             onYjsUpdate: () => {},
-            prepareSessionPatch: async (_buf, src, signal) => {
+            prepareSessionPatch: async (_buf, src, _assets, signal) => {
                 events.push(`guest:prepare:start:${src.trim()}`);
                 if (guestPrepareGate) {
                     await Promise.race([
@@ -1094,6 +1104,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         const guestPlaybacks: SessionPlaybackCommand[] = [];
 
         const host = new SessionManager({
+            ...makeBridge(),
             cacheRoot: hostCache,
             getCodeStyle: () => DEFAULT_STYLE,
             getHostWorkspaceRoot: () => hostDir,
@@ -1106,6 +1117,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
             onYjsUpdate: () => {},
         });
         const guest = new SessionManager({
+            ...makeBridge(),
             cacheRoot: guestCache,
             getCodeStyle: () => DEFAULT_STYLE,
             getHostWorkspaceRoot: () => null,
@@ -1306,6 +1318,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         const guestPlaybacks: SessionPlaybackCommand[] = [];
 
         const host = new SessionManager({
+            ...makeBridge(),
             cacheRoot: hostCache,
             getCodeStyle: () => DEFAULT_STYLE,
             getHostWorkspaceRoot: () => ws,
@@ -1321,6 +1334,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
             onYjsUpdate: () => {},
         });
         const guest = new SessionManager({
+            ...makeBridge(),
             cacheRoot: guestCache,
             getCodeStyle: () => DEFAULT_STYLE,
             getHostWorkspaceRoot: () => null,
@@ -1436,6 +1450,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
             [];
         const latePlaybacks: SessionPlaybackCommand[] = [];
         const lateGuest = new SessionManager({
+            ...makeBridge(),
             cacheRoot: lateGuestCache,
             getCodeStyle: () => DEFAULT_STYLE,
             getHostWorkspaceRoot: () => null,
@@ -1449,10 +1464,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
             onPlaybackCommand: (cmd) => {
                 latePlaybacks.push(cmd);
                 if (cmd.kind === 'run') {
-                    void lateGuest.ensureAssetsForSource(
-                        cmd.source,
-                        cmd.bufferPath,
-                    );
+                    void lateGuest.ensureAssetsForSource(cmd.source);
                 }
             },
             onStateChange: (snap) => {
@@ -1510,10 +1522,11 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
 
         const manager = (cache: string, identity?: string) => {
             const m = new SessionManager({
+                ...makeBridge(),
                 cacheRoot: path.join(tmpRoot, cache),
                 getCodeStyle: () => DEFAULT_STYLE,
                 getHostWorkspaceRoot: () => (identity ? null : hostWorkspace),
-                getInstallIdentity: identity ? () => identity : undefined,
+                ...(identity ? { getInstallIdentity: () => identity } : {}),
                 listWorkspaceTree: async (root) =>
                     readWorkspaceTree(root).entries,
                 onClockConfig: () => {},

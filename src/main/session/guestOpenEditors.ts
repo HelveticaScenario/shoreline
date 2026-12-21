@@ -8,24 +8,18 @@ export interface GuestEditorsMirror {
     openEditorsRev: number;
     readonly transport: GuestTransport;
     readonly docs: WorkspaceDocStore;
-    emitState: (treeChanged?: boolean) => void;
+    emitState: () => void;
 }
 
-type OpenEditorsReply = { openEditors?: string[]; openEditorsRev?: number };
+type OpenEditorsReply = { openEditors: string[]; openEditorsRev: number };
 
 /** Takes the host's tab list from an RPC reply unless a newer one already arrived. */
 function applyOpenEditorsReply(
     mirror: GuestEditorsMirror,
     reply: OpenEditorsReply,
 ): void {
-    if (
-        reply.openEditors &&
-        (reply.openEditorsRev === undefined ||
-            reply.openEditorsRev > mirror.openEditorsRev)
-    ) {
-        if (reply.openEditorsRev !== undefined) {
-            mirror.openEditorsRev = reply.openEditorsRev;
-        }
+    if (reply.openEditorsRev > mirror.openEditorsRev) {
+        mirror.openEditorsRev = reply.openEditorsRev;
         mirror.openEditors = [...reply.openEditors];
         mirror.emitState();
     }
@@ -38,10 +32,8 @@ export async function requestEditorTabChange(
 ): Promise<void> {
     const res = (await mirror.transport.sendRpc(method, {
         path: normalizeRelativePath(relativePath),
-    })) as OpenEditorsReply | null;
-    if (res) {
-        applyOpenEditorsReply(mirror, res);
-    }
+    })) as OpenEditorsReply;
+    applyOpenEditorsReply(mirror, res);
 }
 
 /**

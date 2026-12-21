@@ -11,7 +11,6 @@ export interface SessionPeerAssetProgress {
 /** Live progress while the Host waits for all peers to cache assets before starting playback. */
 export interface SessionAssetSyncState {
     syncId: string;
-    bufferPath: string;
     assetCount: number;
     bytesDone: number;
     bytesTotal: number;

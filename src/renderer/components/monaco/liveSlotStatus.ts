@@ -92,7 +92,7 @@ export function computeLiveBufferVisuals(
     });
 
     for (const slot of tree.slots) {
-        if (slot.kind === 'type' || slot.validity === 'syntax_error') {
+        if (slot.kind === 'type' || slot.broken) {
             continue;
         }
         const committedText = committedSources.get(slot.id);
@@ -107,15 +107,15 @@ export function computeLiveBufferVisuals(
                 true,
             );
         } else if (committedText !== slot.sourceText) {
-            const diff = diffSlotFacets(
+            const facets = diffSlotFacets(
                 committedText,
                 slot.sourceText,
                 slot.id,
                 slot.span.start,
                 paramResolver,
             );
-            const removedSpans = visibleRemovedSpans(source, diff.facets);
-            for (const facet of diff.facets) {
+            const removedSpans = visibleRemovedSpans(source, facets);
+            for (const facet of facets) {
                 const span = removedSpans.get(facet) ?? facet.span;
                 pushDirtyFacet(
                     slot.id,

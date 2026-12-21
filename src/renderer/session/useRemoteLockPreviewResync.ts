@@ -7,7 +7,8 @@ import type { YjsModelBinding } from './yjsModelBinding';
 const RELEASE_GRACE_MS = 250;
 
 interface HeldLock {
-    relPath: string;
+    /** Resolved while the lock is held: a lock released by leaving the session has no workspace. */
+    bufferId: string;
     controlId: string;
 }
 
@@ -47,8 +48,8 @@ export function useRemoteLockPreviewResync(
                 for (const [controlId, lock] of Object.entries(locks)) {
                     if (lock.peerId !== snapshot.selfId) {
                         current.set(lockKey(relPath, controlId), {
+                            bufferId: fromSessionBufferPath(relPath) ?? relPath,
                             controlId,
-                            relPath,
                         });
                     }
                 }
@@ -66,13 +67,12 @@ export function useRemoteLockPreviewResync(
             if (current.has(key) || pending.has(key)) {
                 continue;
             }
-            const { controlId, relPath } = released;
-            const absPath = fromSessionBufferPath(relPath) ?? relPath;
+            const { bufferId, controlId } = released;
             pending.set(
                 key,
                 setTimeout(() => {
                     pending.delete(key);
-                    bindingRef.current?.revertPreview(absPath, controlId);
+                    bindingRef.current?.revertPreview(bufferId, controlId);
                 }, RELEASE_GRACE_MS),
             );
         }

@@ -2,9 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { bridge, controlDrag, editorBinding } = vi.hoisted(() => ({
     bridge: {
-        clearLocalControlsDiverged: vi.fn(),
         isInMultiplayerSession: vi.fn(() => true),
-        markLocalControlsDiverged: vi.fn(),
         sendSessionLiveControl: vi.fn(),
     },
     controlDrag: {

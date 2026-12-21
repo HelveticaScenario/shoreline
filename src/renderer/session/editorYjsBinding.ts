@@ -8,39 +8,8 @@ import {
     setSessionApplyingRemote,
     toSessionBufferPath,
 } from './sessionBridge';
-import { modelUriToBufferId } from './sessionEditorBinding';
-import {
-    notifyRemoteBufferUpdate,
-    trackPendingAutoClaim,
-} from './sessionControlDrag';
-import {
-    setBufferGestureHook,
-    setBufferStateEncoder,
-} from './sessionBufferHooks';
+import { uriToBufferId } from './registerBufferHooks';
 import { YjsModelBinding } from './yjsModelBinding';
-
-type BufferUri =
-    | { fsPath?: string; path?: string; toString?: () => string }
-    | null
-    | undefined;
-
-/** The buffer id of `uri`: its open tab's id when `idByUri` knows it. */
-export function uriToBufferId(
-    uri: BufferUri,
-    idByUri: ReadonlyMap<string, string>,
-): string | null {
-    if (!uri) {
-        return null;
-    }
-    const serialized = uri.toString?.();
-    if (serialized) {
-        const exact = idByUri.get(serialized);
-        if (exact) {
-            return exact;
-        }
-    }
-    return modelUriToBufferId(uri);
-}
 
 /**
  * The always-on Yjs binding for every open buffer of `editor`, keyed by
@@ -60,7 +29,6 @@ export function createEditorYjsBinding(
     },
 ): YjsModelBinding {
     return new YjsModelBinding({
-        alwaysOn: true,
         closeFile: (bufferId) => {
             const rel = toSessionBufferPath(bufferId);
             if (rel) {
@@ -86,13 +54,7 @@ export function createEditorYjsBinding(
         onApplyingRemoteChange: setSessionApplyingRemote,
         onDocChanged,
         onModelSynced,
-        onPreviewContent: (bufferId, content) => {
-            onRemoteContent(bufferId, content);
-        },
-        onRemoteContent: (bufferId, content) => {
-            onRemoteContent(bufferId, content);
-            notifyRemoteBufferUpdate(bufferId);
-        },
+        onRemoteContent,
         openFile: (bufferId) => {
             const rel = toSessionBufferPath(bufferId);
             if (!rel) {
@@ -105,56 +67,25 @@ export function createEditorYjsBinding(
         sendUpdate: (bufferId, update) => {
             const rel = toSessionBufferPath(bufferId);
             if (rel && isInMultiplayerSession()) {
-                trackPendingAutoClaim(
-                    electronAPI.session
-                        .applyYjsUpdate(rel, update)
-                        .catch(() => {}),
-                );
+                void electronAPI.session
+                    .applyYjsUpdate(rel, update)
+                    .catch(() => {});
             }
         },
     });
-}
-
-/** Route buffer state export and `EditGesture` undo grouping to `binding`; returns the unregister. */
-export function registerBufferHooks(
-    binding: YjsModelBinding,
-    idByUri: () => ReadonlyMap<string, string>,
-): () => void {
-    setBufferStateEncoder((bufferId, expectedContent) =>
-        binding.encodeState(bufferId, expectedContent),
-    );
-    setBufferGestureHook({
-        runInGesture: (uri, isContinuation, fn) => {
-            const bufferId = uriToBufferId(uri, idByUri());
-            if (bufferId) {
-                binding.runInGesture(bufferId, isContinuation, fn);
-            } else {
-                fn();
-            }
-        },
-        stopUndoCapturing: (uri) => {
-            const bufferId = uriToBufferId(uri, idByUri());
-            if (bufferId) {
-                binding.stopUndoCapturing(bufferId);
-            }
-        },
-    });
-    return () => {
-        setBufferStateEncoder(null);
-        setBufferGestureHook(null);
-    };
 }
 
 /**
- * Bind every Monaco model, present and future, to `binding`; returns `track`
- * for a model to bind now and `dispose` to stop listening.
+ * Bind the Monaco model of every open buffer, present and future, to
+ * `binding`; other models (docs, diffs) are no buffer's. `trackOpen` binds
+ * the models of buffers opened since.
  */
-export function trackAllModels(
+export function trackOpenModels(
     monaco: Monaco,
     binding: YjsModelBinding,
     idByUri: () => ReadonlyMap<string, string>,
-): { track: (model: editor.ITextModel) => void; dispose: () => void } {
-    // Listen to ALL open Monaco models (not just the active model) so
+): { trackOpen: () => void; dispose: () => void } {
+    // Listen to every open buffer's model (not just the active model) so
     // edits to background models (Performance Window, LSP code actions,
     // async EditGesture formatting after tab switch) stay in sync with Yjs.
     const modelDisposables = new Map<
@@ -165,7 +96,7 @@ export function trackAllModels(
         if (model.isDisposed() || modelDisposables.has(model)) {
             return;
         }
-        const bufferId = uriToBufferId(model.uri, idByUri());
+        const bufferId = idByUri().get(model.uri.toString());
         if (!bufferId) {
             return;
         }
@@ -193,9 +124,12 @@ export function trackAllModels(
         });
     };
 
-    for (const existing of monaco.editor.getModels()) {
-        trackModel(existing);
-    }
+    const trackOpen = () => {
+        for (const model of monaco.editor.getModels()) {
+            trackModel(model);
+        }
+    };
+    trackOpen();
     const createModelSub = monaco.editor.onDidCreateModel(trackModel);
     return {
         dispose: () => {
@@ -205,6 +139,6 @@ export function trackAllModels(
             }
             modelDisposables.clear();
         },
-        track: trackModel,
+        trackOpen,
     };
 }

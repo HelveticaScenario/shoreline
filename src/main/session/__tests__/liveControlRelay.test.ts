@@ -17,6 +17,7 @@ import type {
 } from '../../../shared/sessionTypes';
 import { readWorkspaceTree } from '../../workspaceTree';
 import { SessionManager } from '../sessionManager';
+import { makeBridge } from './sessionPeerDocs';
 
 vi.mock('hyperswarm', async () => ({
     default: (await import('../../../renderer/session/__tests__/inMemorySwarm'))
@@ -57,6 +58,7 @@ function member(name: string, workspace: string | null): Member {
     const applies: SessionControlApplyEvent[] = [];
     const playbacks: SessionPlaybackCommand[] = [];
     const manager = new SessionManager({
+        ...makeBridge(),
         cacheRoot: path.join(tmp, `${name}-cache`),
         getCodeStyle: () => STYLE,
         getHostWorkspaceRoot: () => workspace,

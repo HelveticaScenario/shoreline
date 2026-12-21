@@ -21,7 +21,7 @@ import {
     type LiveControlCommitOptions,
 } from './hostCommittedControl';
 import { resetSwitchToAwait, scheduleRunClock } from './hostRunClock';
-import { buildRunCommand, committedClaimIds } from './hostRunCommand';
+import { buildRunCommand } from './hostRunCommand';
 import {
     mergedRunSource,
     prepareScopedRun,
@@ -200,12 +200,6 @@ export class HostPlaybackController {
         deleteMapKeysUnder(this.committedRegistries, normalized);
     }
 
-    private lastCommittedSlotIds: string[] = [];
-
-    getLastCommittedSlotIds(): readonly string[] {
-        return this.lastCommittedSlotIds;
-    }
-
     getCommittedSlotSources(
         normalizedPath: string,
     ): ReadonlyMap<string, string> | null {
@@ -269,8 +263,7 @@ export class HostPlaybackController {
     prepareRun(
         normalizedPath: string,
         source: string,
-        targetSlotIds?: readonly string[],
-        excludedClaimIds?: ReadonlySet<string>,
+        editsOfOthers: ReadonlySet<string> = new Set(),
         sourceTree?: PatchDocumentTree,
     ): PreparedRun {
         // A buffer without a baseline gets a detached registry that joins
@@ -281,8 +274,7 @@ export class HostPlaybackController {
         const prepared = prepareScopedRun(
             registry,
             source,
-            targetSlotIds,
-            excludedClaimIds,
+            editsOfOthers,
             this.paramResolver,
             sourceTree,
         );
@@ -319,10 +311,6 @@ export class HostPlaybackController {
         normalizedPath: string,
         trigger: QueuedTrigger,
         senderId: string,
-        tempoMeta:
-            | { tempo: number; numerator: number; denominator: number }
-            | undefined,
-        targetSlotIds: readonly string[] | undefined,
         prepared: PreparedRun,
     ): SessionPlaybackCommand {
         const merged = this.resolveMerge(prepared);
@@ -361,7 +349,6 @@ export class HostPlaybackController {
             now,
             trigger,
             effectiveSource,
-            tempoMeta,
             this.isSwitchingTo(settled, normalizedPath),
         );
         this.clock = scheduled.clock;
@@ -370,18 +357,12 @@ export class HostPlaybackController {
             atBar: scheduled.atBar,
             bufferPath: normalizedPath,
             clock: this.clock,
-            plan,
             senderId,
             seq: ++this.playbackSeq,
             source: effectiveSource,
             trigger,
         });
         this.activeBufferPath = normalizedPath;
-        this.lastCommittedSlotIds = committedClaimIds(
-            plan,
-            prepared,
-            targetSlotIds,
-        );
         this.lastPlayback = command;
         this.bridge.onClockConfig(toLocalClockConfig(this.clock, 0));
         this.broadcastPlayback(command);
@@ -389,9 +370,11 @@ export class HostPlaybackController {
         return command;
     }
 
+    /** Its errors name lines of `editorSource`, the buffer the run came from. */
     async validatePrepared(
         normalizedPath: string,
         prepared: PreparedRun,
+        editorSource: string,
     ): Promise<{ accessedAssets: readonly string[] }> {
         if (!this.bridge.validatePlaybackCandidate) {
             return { accessedAssets: [] };
@@ -401,6 +384,7 @@ export class HostPlaybackController {
             prepared.runSource,
             prepared.registry,
             prepared.effectiveTargetSet,
+            editorSource,
         );
         if (raw.plan) {
             this.validatedPlans.set(prepared, raw.plan);
@@ -411,7 +395,6 @@ export class HostPlaybackController {
     stop(senderId: string): SessionPlaybackCommand {
         this.activeBufferPath = null;
         this.committedRegistries.clear();
-        this.lastCommittedSlotIds = [];
         const now = Date.now();
         const settled = settleClockAtHostMs(this.clock, now);
         this.clock = {

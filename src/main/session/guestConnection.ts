@@ -50,7 +50,7 @@ export class GuestConnection {
                 this.welcomeWaiter = null;
                 reject(
                     new Error(
-                        `Timed out connecting to session "${this.hooks.roomCode}". Check the room code and make sure the host is online.`,
+                        `Timed out connecting to session "${this.hooks.roomCode}". Check the room code, and that the host is online and runs the same version of Shoreline.`,
                     ),
                 );
             }, CONNECT_TIMEOUT_MS);
@@ -95,6 +95,7 @@ export class GuestConnection {
         let channels: SessionChannels;
         try {
             channels = attachSessionChannels(socket, {
+                acceptsLargeControl: () => true,
                 onAssetChunk: (msg) => {
                     this.hooks.onAssetChunk(msg);
                 },

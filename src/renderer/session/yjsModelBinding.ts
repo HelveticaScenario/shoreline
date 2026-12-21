@@ -23,17 +23,13 @@ import {
     type BindableTextModel,
     type LocalContentChange,
 } from './yjsModelOps';
-import {
-    applyLocalChangesToEntry,
-    clearPreview,
-    type CodePreviewEdit,
-} from './yjsPreview';
-import { YjsDocPreviews } from './yjsPreviewOps';
+import { applyLocalChangesToEntry } from './yjsPreview';
+import { composePreview, type TextEdit } from './yjsPreviewRegions';
+import { YjsDocPreviews, type PreviewOptions } from './yjsPreviewOps';
 import { YjsSessionAttach } from './yjsSessionAttach';
 import { UndoGestures } from './yjsUndoGestures';
 import type { YjsModelBindingHost } from './yjsModelBindingHost';
 
-export type { CodePreviewEdit } from './yjsPreview';
 export type { YjsModelBindingHost } from './yjsModelBindingHost';
 
 /**
@@ -65,14 +61,6 @@ export class YjsModelBinding {
         });
     }
 
-    get isApplyingRemote(): boolean {
-        return this.applyingRemote;
-    }
-
-    hasDoc(relPath: string): boolean {
-        return this.docs.has(relPath);
-    }
-
     getText(relPath: string): string | null {
         const entry = this.docs.get(relPath);
         return entry && !entry.disposed && entry.hydrated
@@ -85,18 +73,13 @@ export class YjsModelBinding {
         return this.previews.getModelText(relPath);
     }
 
-    /** Whether `relPath`'s Monaco model currently displays an uncommitted live control preview. */
-    hasPreview(relPath: string): boolean {
-        return this.previews.hasPreview(relPath);
-    }
-
     /** See `YjsDocPreviews.applyCodePreviewEdits`. */
     applyCodePreviewEdits(
         relPath: string,
-        edits: readonly CodePreviewEdit[],
-        owner?: string,
+        edits: readonly TextEdit[],
+        options?: PreviewOptions,
     ): boolean {
-        return this.previews.applyCodePreviewEdits(relPath, edits, owner);
+        return this.previews.applyCodePreviewEdits(relPath, edits, options);
     }
 
     /** See `YjsDocPreviews.revertPreview`. */
@@ -123,14 +106,10 @@ export class YjsModelBinding {
             initialModel && !initialModel.isDisposed()
                 ? normalizeLf(initialModel.getValue())
                 : null;
-        // In always-on solo mode, defer creating a Y.Doc for unvisited background
-        // tabs until their Monaco model exists, so we never seed an empty doc
-        // that would later overwrite the tab's real content on activation.
-        if (
-            !shouldUseSession &&
-            this.host.alwaysOn &&
-            preHydrateText === null
-        ) {
+        // A background tab outside the session gets its Y.Doc with its Monaco
+        // model: a doc seeded empty would overwrite the tab's content on
+        // activation.
+        if (!shouldUseSession && preHydrateText === null) {
             return;
         }
         const entry = createDocEntry(relPath, preHydrateText);
@@ -140,15 +119,13 @@ export class YjsModelBinding {
         this.docs.set(relPath, entry);
         if (shouldUseSession) {
             void this.hydrateDoc(entry);
-        } else if (this.host.alwaysOn) {
-            seedSoloEntry(entry, preHydrateText);
         } else {
-            void this.hydrateDoc(entry);
+            seedSoloEntry(entry, preHydrateText);
         }
     }
 
     /**
-     * Transition existing always-on solo docs into a live multiplayer session
+     * Transition existing solo docs into a live multiplayer session
      * without destroying their `Y.Doc` or `Y.UndoManager` stack.
      */
     attachSession(): void {
@@ -192,9 +169,10 @@ export class YjsModelBinding {
 
     /** Re-key a tracked doc in place on file/folder rename without destroying its Y.Doc or UndoManager. */
     rename(oldRel: string, newRel: string): void {
-        renameDocEntries(this.docs, oldRel, newRel, (entry) =>
+        const moved = renameDocEntries(this.docs, oldRel, newRel, (entry) =>
             this.disposeEntry(entry),
         );
+        this.session.resendRenamed(moved);
     }
 
     /** Synchronize tracked docs against the currently open session files, closing dropped tabs. */
@@ -207,10 +185,7 @@ export class YjsModelBinding {
                 const wasSessionBound = entry.sessionBound;
                 this.disposeEntry(entry);
                 this.docs.delete(rel);
-                if (
-                    this.host.isConnected() &&
-                    (!this.host.alwaysOn || wasSessionBound)
-                ) {
+                if (this.host.isConnected() && wasSessionBound) {
                     this.host.closeFile(rel);
                 }
             }
@@ -227,7 +202,7 @@ export class YjsModelBinding {
         this.previews.resyncModel(relPath);
     }
 
-    /** Force a Monaco model to match its Yjs doc if already hydrated. */
+    /** Force a Monaco model to match its Yjs doc and previews if already hydrated. */
     attachModel(relPath: string, model: BindableTextModel): void {
         if (model.isDisposed()) {
             return;
@@ -237,14 +212,16 @@ export class YjsModelBinding {
         const entry = this.docs.get(relPath);
         if (entry && !entry.disposed) {
             if (entry.hydrated) {
-                clearPreview(entry);
-                const text = entry.text.toJSON();
+                const docText = entry.text.toJSON();
+                const text = composePreview(docText, entry.previewRegions);
                 if (normalizeLf(model.getValue()) !== text) {
                     replaceModelText(model, text, this.withApplyingRemote);
                     if (this.host.isActiveModel(model)) {
                         this.host.onModelSynced(text);
                     }
                 }
+            } else if (!entry.hydrating) {
+                this.session.settleFromModel(entry);
             } else if (
                 entry.preHydrateText === null &&
                 entry.pendingLocal.length === 0
@@ -259,11 +236,7 @@ export class YjsModelBinding {
         relPath: string,
         changes: readonly LocalContentChange[],
     ): void {
-        if (
-            this.applyingRemote ||
-            (!this.host.alwaysOn && !this.host.isConnected()) ||
-            changes.length === 0
-        ) {
+        if (this.applyingRemote || changes.length === 0) {
             return;
         }
         this.ensureDoc(relPath);
@@ -272,19 +245,12 @@ export class YjsModelBinding {
             return;
         }
         if (!entry.hydrated) {
-            if (!entry.failed) {
-                entry.pendingLocal.push(changes);
-            }
+            entry.pendingLocal.push(changes);
             return;
         }
         this.gestures.noteLocalEdit(entry);
-        applyLocalChangesToEntry(entry, changes, () => {
-            const model = this.host.getModel(relPath);
-            return model && !model.isDisposed()
-                ? normalizeLf(model.getValue())
-                : null;
-        });
-        this.host.onDocChanged?.(entry.path);
+        applyLocalChangesToEntry(entry, changes);
+        this.host.onDocChanged(entry.path);
     }
 
     /** Apply an incoming remote Yjs update only if `relPath` is currently tracked. */
@@ -302,12 +268,13 @@ export class YjsModelBinding {
         Y.applyUpdate(entry.doc, bytes, REMOTE_ORIGIN);
     }
 
-    /** Undo only the local user's last edit batch on `relPath`. */
+    /** Undo only the local user's last edit batch on `relPath`, which is the drag they are in while one shows. */
     undo(relPath: string): boolean {
         const entry = this.docs.get(relPath);
         if (!entry || entry.disposed || !entry.hydrated) {
             return false;
         }
+        this.syncLocalPreviewToYjs(relPath);
         if (entry.undoManager.undoStack.length === 0) {
             return false;
         }
@@ -417,7 +384,7 @@ export class YjsModelBinding {
             }
 
             if (state && state.byteLength > 0) {
-                clearPreview(entry);
+                entry.previewRegions = [];
                 const currentDocText = entry.text.toJSON();
                 const model = this.host.getModel(entry.path);
                 if (model && !model.isDisposed()) {
@@ -446,16 +413,11 @@ export class YjsModelBinding {
                     Y.applyUpdate(entry.doc, update, REMOTE_ORIGIN);
                 }
             }
-            this.host.onDocChanged?.(entry.path, true);
+            this.host.onDocChanged(entry.path, true);
         } catch {
             if (!entry.disposed && entry.hydrateGen === gen) {
-                entry.failed = true;
                 entry.sessionBound = false;
-                if (this.host.alwaysOn) {
-                    this.session.settleFromModel(entry);
-                } else {
-                    entry.pendingLocal.length = 0;
-                }
+                this.session.settleFromModel(entry);
                 entry.preHydrateText = null;
             }
         } finally {
@@ -471,43 +433,36 @@ export class YjsModelBinding {
         fullText: string,
     ): void {
         const entry = this.docs.get(relPath);
-        const model = this.host.getModel(relPath);
-        const live = model && !model.isDisposed() ? model : null;
-        const previewText =
-            entry && live
-                ? this.previews.applyDocEditsAroundPreviews(
-                      entry,
-                      live,
-                      yDeltaToEditOps(delta),
-                      fullText,
-                  )
-                : null;
-        if (entry && previewText === null) {
-            clearPreview(entry);
+        if (!entry) {
+            return;
         }
-        if (live) {
-            if (previewText === null) {
+        const model = this.host.getModel(relPath);
+        let shown = fullText;
+        if (model && !model.isDisposed()) {
+            if (entry.previewRegions.length > 0) {
+                shown = this.previews.applyDocEditsAroundPreviews(
+                    entry,
+                    model,
+                    yDeltaToEditOps(delta),
+                    fullText,
+                );
+            } else {
                 applyYDeltaToModel(
-                    live,
+                    model,
                     delta,
                     fullText,
                     this.host.eolLf,
                     this.withApplyingRemote,
                 );
             }
-            if (this.host.isActiveModel(live)) {
-                this.host.onModelSynced(previewText ?? fullText);
+            if (this.host.isActiveModel(model)) {
+                this.host.onModelSynced(shown);
             }
-        }
-        if (previewText === null) {
-            this.host.onRemoteContent(relPath, fullText);
         } else {
-            (this.host.onPreviewContent ?? this.host.onRemoteContent)(
-                relPath,
-                previewText,
-            );
+            entry.previewRegions = [];
         }
-        this.host.onDocChanged?.(relPath);
+        this.host.onRemoteContent(relPath, shown);
+        this.host.onDocChanged(relPath);
     }
 
     private wireEntryObservers(entry: RendererDocEntry): void {
@@ -516,9 +471,7 @@ export class YjsModelBinding {
                 this.handleObservedDelta(relPath, delta, fullText),
             sendUpdate: (relPath, update) =>
                 this.host.sendUpdate(relPath, update),
-            shouldSend: () =>
-                this.host.isConnected() &&
-                (!this.host.alwaysOn || entry.sessionBound),
+            shouldSend: () => this.host.isConnected() && entry.sessionBound,
         });
     }
 
@@ -529,12 +482,12 @@ export class YjsModelBinding {
 
     private readonly withApplyingRemote = (fn: () => void): void => {
         this.applyingRemote = true;
-        this.host.onApplyingRemoteChange?.(true);
+        this.host.onApplyingRemoteChange(true);
         try {
             fn();
         } finally {
             this.applyingRemote = false;
-            this.host.onApplyingRemoteChange?.(false);
+            this.host.onApplyingRemoteChange(false);
         }
     };
 }

@@ -5,14 +5,14 @@ import type {
 } from '../../../shared/sessionTypes';
 import { barAtHostMs } from '../clockSync';
 import { HostPlaybackController } from '../hostPlayback';
-import type { SessionHostBridge } from '../sessionTypesInternal';
 import { runPlayback } from './playbackRun';
+import { makeBridge } from './sessionPeerDocs';
 
 const PATCH_A = 'kick: $tr808.kick($`x ~ x ~`).track({ gain: 4 })';
-const PATCH_B = 'kick: $tr808.kick($`x x ~ ~`).track({ gain: 4 })';
-const PATCH_B_EDIT = 'kick: $tr808.kick($`x x x ~`).track({ gain: 4 })';
-const A_META = { denominator: 4, numerator: 4, tempo: 120 };
-const B_META = { denominator: 4, numerator: 3, tempo: 90 };
+const PATCH_B =
+    '$setTempo(90)\n$setTimeSignature(3, 4)\nkick: $tr808.kick($`x x ~ ~`).track({ gain: 4 })';
+const PATCH_B_EDIT =
+    '$setTempo(90)\n$setTimeSignature(3, 4)\nkick: $tr808.kick($`x x x ~`).track({ gain: 4 })';
 
 /** Host wall time at which patch A's transport sits at bar 0. */
 const A_ORIGIN_MS = 1_000_220;
@@ -20,25 +20,7 @@ const A_ORIGIN_MS = 1_000_220;
 const SWITCH_MS = A_ORIGIN_MS + 8_000;
 
 function controller(): HostPlaybackController {
-    const bridge = {
-        cacheRoot: '/tmp/test-cache',
-        getCodeStyle: () => ({
-            bracketSpacing: true,
-            printWidth: 80,
-            quote: "'",
-            tabWidth: 4,
-            trailingComma: true,
-            useTabs: false,
-        }),
-        getHostWorkspaceRoot: () => '/tmp/ws',
-        listWorkspaceTree: async () => [],
-        onClockConfig: vi.fn(),
-        onFileSaved: vi.fn(),
-        onPlaybackCommand: vi.fn(),
-        onStateChange: vi.fn(),
-        onYjsUpdate: vi.fn(),
-    } satisfies SessionHostBridge;
-    return new HostPlaybackController(bridge, vi.fn());
+    return new HostPlaybackController(makeBridge(), vi.fn());
 }
 
 function runAt(
@@ -46,17 +28,9 @@ function runAt(
     hostMs: number,
     path: string,
     source: string,
-    meta: typeof A_META,
 ): SessionPlaybackCommand & { kind: 'run' } {
     vi.setSystemTime(hostMs);
-    const command = runPlayback(
-        playback,
-        path,
-        source,
-        'NextBar',
-        'host',
-        meta,
-    );
+    const command = runPlayback(playback, path, source, 'NextBar', 'host');
     if (command.kind !== 'run') {
         throw new Error('expected a run command');
     }
@@ -66,8 +40,8 @@ function runAt(
 /** A playing controller with a quantized switch from A to B pending at bar 4. */
 function switchPending(): HostPlaybackController {
     const playback = controller();
-    runAt(playback, A_ORIGIN_MS - 220, 'a.sl', PATCH_A, A_META);
-    runAt(playback, A_ORIGIN_MS + 7_000, 'b.sl', PATCH_B, B_META);
+    runAt(playback, A_ORIGIN_MS - 220, 'a.sl', PATCH_A);
+    runAt(playback, A_ORIGIN_MS + 7_000, 'b.sl', PATCH_B);
     return playback;
 }
 
@@ -121,13 +95,7 @@ describe('an edit to the incoming buffer committed before a reset switch lands',
         vi.useFakeTimers({ toFake: ['Date'] });
         const playback = switchPending();
 
-        const edit = runAt(
-            playback,
-            SWITCH_MS - 3_000,
-            'b.sl',
-            PATCH_B_EDIT,
-            B_META,
-        );
+        const edit = runAt(playback, SWITCH_MS - 3_000, 'b.sl', PATCH_B_EDIT);
         expect(edit.atBar).toBe(4);
         expect(pendingResetOf(edit.clock)).toEqual({
             nextOriginBar: 4,
@@ -148,7 +116,7 @@ describe('an edit to the incoming buffer committed before a reset switch lands',
         expect(playback.resetSwitchLandingMs('c.sl', 'NextBar')).toBeNull();
         expect(playback.resetSwitchLandingMs('b.sl', 'Immediate')).toBeNull();
 
-        const edit = runAt(playback, SWITCH_MS, 'b.sl', PATCH_B_EDIT, B_META);
+        const edit = runAt(playback, SWITCH_MS, 'b.sl', PATCH_B_EDIT);
         expect(edit.clock.originHostMs).toBe(SWITCH_MS);
         expect(edit.clock.originBar).toBe(0);
         expect(edit.clock.nextOriginBar).toBeUndefined();

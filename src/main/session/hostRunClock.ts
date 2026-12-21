@@ -57,8 +57,8 @@ export function resetSwitchToAwait(
 
 /**
  * The clock after committing a run at `now` (from a clock already settled at
- * `now`) and the bar the run lands on. `tempoMeta` overrides the patch's own
- * tempo and time signature, which default to 120 BPM in 4/4. A run that
+ * `now`) and the bar the run lands on. The patch's tempo and time signature
+ * default to 120 BPM in 4/4. A run that
  * starts playback, or an immediate run that switches buffer, restarts the
  * transport; a quantized run holds the active rate until `atBar`. A
  * quantized run of the buffer a pending reset switch brings in lands with
@@ -70,19 +70,12 @@ export function scheduleRunClock(
     now: number,
     trigger: QueuedTrigger,
     effectiveSource: string,
-    tempoMeta:
-        { tempo: number; numerator: number; denominator: number } | undefined,
     switchingBuffer: boolean,
 ): { clock: SessionClockState; atBar: number | undefined } {
     const parsedMeta = extractPatchTempoMeta(effectiveSource);
-    const nextTempo =
-        tempoMeta?.tempo ?? parsedMeta.tempo ?? DEFAULT_PATCH_TEMPO;
-    const nextNum =
-        tempoMeta?.numerator ?? parsedMeta.numerator ?? DEFAULT_PATCH_NUMERATOR;
-    const nextDen =
-        tempoMeta?.denominator ??
-        parsedMeta.denominator ??
-        DEFAULT_PATCH_DENOMINATOR;
+    const nextTempo = parsedMeta.tempo ?? DEFAULT_PATCH_TEMPO;
+    const nextNum = parsedMeta.numerator ?? DEFAULT_PATCH_NUMERATOR;
+    const nextDen = parsedMeta.denominator ?? DEFAULT_PATCH_DENOMINATOR;
 
     const pendingResetSwitch = clock.playing && clock.nextResetBar === true;
     const needsTransportReset = switchingBuffer || pendingResetSwitch;

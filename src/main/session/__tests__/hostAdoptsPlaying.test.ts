@@ -26,6 +26,7 @@ import { createPlayingPatchReader } from '../../playingPatch';
 import { readWorkspaceTree } from '../../workspaceTree';
 import { SessionManager } from '../sessionManager';
 import type { PlayingPatch } from '../sessionTypesInternal';
+import { makeBridge } from './sessionPeerDocs';
 
 vi.mock('hyperswarm', async () => ({
     default: (await import('../../../renderer/session/__tests__/inMemorySwarm'))
@@ -92,6 +93,7 @@ function member(
     const playbacks: SessionPlaybackCommand[] = [];
     const syncs: Array<NonNullable<SessionSnapshot['assetSync']>> = [];
     const manager: SessionManager = new SessionManager({
+        ...makeBridge(),
         cacheRoot: path.join(tmp, `${name}-cache`),
         getCodeStyle: () => STYLE,
         getHostWorkspaceRoot: () => workspace,
@@ -103,7 +105,7 @@ function member(
         onPlaybackCommand: (cmd) => {
             playbacks.push(cmd);
             if (cmd.kind === 'run' && workspace === null) {
-                void manager.ensureAssetsForSource(cmd.source, cmd.bufferPath);
+                void manager.ensureAssetsForSource(cmd.source);
             }
         },
         onStateChange: (snap) => {

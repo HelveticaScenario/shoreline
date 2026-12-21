@@ -177,6 +177,7 @@ describe('slot runs against the engine', () => {
         await runs.prepareSessionPatch(
             'song.sl',
             source.join('\n'),
+            [],
             new AbortController().signal,
         );
         const staged = engine.staged;
@@ -192,6 +193,7 @@ describe('slot runs against the engine', () => {
         await runs.prepareSessionPatch(
             'song.sl',
             'bass: $saw("c2")',
+            [],
             new AbortController().signal,
         );
 
@@ -208,6 +210,7 @@ describe('slot runs against the engine', () => {
         await runs.prepareSessionPatch(
             'song.sl',
             source.join('\n'),
+            [],
             new AbortController().signal,
         );
         const staged = engine.staged;
@@ -235,6 +238,7 @@ describe('slot runs against the engine', () => {
         await runs.prepareSessionPatch(
             'untitled:1',
             source,
+            [],
             new AbortController().signal,
         );
         await runs.validatePlaybackCandidate(
@@ -252,5 +256,19 @@ describe('slot runs against the engine', () => {
             new Set([undefined]),
         );
         expect(compiledUris.at(-1)).toBe('file:///ws/song.sl');
+    });
+
+    it('names a line of the live buffer when the run it validates was made from it', async () => {
+        const { runs } = harness();
+        const made = 'const k = -3\nlead: $sine($hzToV(k))';
+        await expect(
+            runs.validatePlaybackCandidate(
+                'song.sl',
+                made,
+                new SlotRegistry(),
+                undefined,
+                `// one\n// two\n${made}`,
+            ),
+        ).rejects.toThrow(/Frequency must be positive.*\(line 4\)$/);
     });
 });

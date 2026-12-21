@@ -1,5 +1,4 @@
-import { facetCovers, facetsConflict, parseFacetId } from '@shoreline/lang';
-import { isValidClaimSlotId } from '../../shared/sessionPaths';
+import { parseFacetId } from '@shoreline/lang';
 import type {
     BufferSlotClaims,
     SessionSlotClaims,
@@ -7,135 +6,45 @@ import type {
 } from '../../shared/sessionTypes';
 import { deleteMapKeysUnder, remapMapKeys } from './sessionPathMaps';
 
-const MAX_CLAIMS_PER_BUFFER = 2048;
+/** The owner of each pending edit of one slot, by slot or facet id. */
+export type SlotOwners = ReadonlyMap<string, string>;
 
 /**
- * Authoritative Host store of who last edited each pending slot and semantic
- * facet of each buffer. A claim ends only when its edit is committed,
- * reverted or taken by a later editor, never when its owner leaves.
- *
- * Invariant: no two active claims in a buffer ever conflict hierarchically
- * (`facetsConflict(a, b)` is always false for `a !== b`), so sibling facets
- * on the same track (e.g. `track:kick::state` and `track:kick::tr808.kick.tone`)
- * can be owned concurrently by different peers while each facet has one
- * unambiguous owner.
+ * Who last edited each pending slot and facet of each buffer. A claim ends
+ * only when its edit is committed, reverted or taken by a later editor, never
+ * when its owner leaves.
  */
 export class HostClaimStore {
     private readonly claims = new Map<string, Map<string, SlotClaimRecord>>();
 
-    /**
-     * Gives `slotId` to `peerId`, taking it and every conflicting claim from
-     * their owners. Returns whether any claim changed.
-     */
-    claim(normalizedPath: string, slotId: string, peerId: string): boolean {
-        if (!isValidClaimSlotId(slotId)) {
-            return false;
-        }
-        let bySlot = this.claims.get(normalizedPath);
-        const existing = bySlot?.get(slotId);
-        if (existing?.peerId === peerId) {
-            return false;
-        }
-
-        // Conflicts are a slot against its own facets, or a facet against its
-        // ancestors and children.
-        const conflicting: string[] = [];
-        for (const claimId of bySlot?.keys() ?? []) {
-            if (claimId !== slotId && facetsConflict(slotId, claimId)) {
-                conflicting.push(claimId);
-            }
-        }
-        const size = (bySlot?.size ?? 0) - conflicting.length;
-        if (!existing && size >= MAX_CLAIMS_PER_BUFFER) {
-            return false;
-        }
-        if (!bySlot) {
-            bySlot = new Map();
-            this.claims.set(normalizedPath, bySlot);
-        }
-        for (const claimId of conflicting) {
-            bySlot.delete(claimId);
-        }
-        bySlot.set(slotId, { peerId, slotId });
-        return true;
-    }
-
-    pruneBufferSlots(
-        normalizedPath: string,
-        liveSlotIds: ReadonlySet<string>,
-    ): boolean {
-        const bySlot = this.claims.get(normalizedPath);
-        if (!bySlot) {
-            return false;
-        }
+    /** Replaces every claim on `slotId`. Returns whether any changed. */
+    setSlot(path: string, slotId: string, owners: SlotOwners): boolean {
+        const claims = this.claims.get(path) ?? new Map();
         let changed = false;
-        for (const claimId of [...bySlot.keys()]) {
-            const parentSlot = parseFacetId(claimId).slotId;
-            if (!liveSlotIds.has(parentSlot)) {
-                bySlot.delete(claimId);
+        for (const id of [...claims.keys()]) {
+            if (parseFacetId(id).slotId === slotId && !owners.has(id)) {
+                claims.delete(id);
                 changed = true;
             }
         }
-        if (bySlot.size === 0) {
-            this.claims.delete(normalizedPath);
-        }
-        return changed;
-    }
-
-    pruneClean(
-        normalizedPath: string,
-        isClean: (claimId: string) => boolean,
-    ): boolean {
-        const bySlot = this.claims.get(normalizedPath);
-        if (!bySlot) {
-            return false;
-        }
-        let changed = false;
-        for (const claimId of [...bySlot.keys()]) {
-            if (isClean(claimId)) {
-                bySlot.delete(claimId);
+        for (const [id, peerId] of owners) {
+            if (claims.get(id)?.peerId !== peerId) {
+                claims.set(id, { peerId, slotId: id });
                 changed = true;
             }
         }
-        if (bySlot.size === 0) {
-            this.claims.delete(normalizedPath);
-        }
-        return changed;
-    }
-
-    releaseSlotsForPeer(
-        normalizedPath: string,
-        peerId: string,
-        committedIds: Iterable<string>,
-    ): boolean {
-        const bySlot = this.claims.get(normalizedPath);
-        if (!bySlot) {
-            return false;
-        }
-        const committed = [...committedIds];
-        if (committed.length === 0) {
-            return false;
-        }
-        let changed = false;
-        for (const [claimId, rec] of [...bySlot]) {
-            if (rec.peerId !== peerId) {
-                continue;
-            }
-            if (committed.some((cid) => facetCovers(cid, claimId))) {
-                bySlot.delete(claimId);
-                changed = true;
-            }
-        }
-        if (bySlot.size === 0) {
-            this.claims.delete(normalizedPath);
+        if (claims.size > 0) {
+            this.claims.set(path, claims);
+        } else {
+            this.claims.delete(path);
         }
         return changed;
     }
 
     /** The claims of every other peer, whether present or gone. */
-    slotsClaimedByOthers(normalizedPath: string, peerId: string): Set<string> {
+    slotsClaimedByOthers(path: string, peerId: string): Set<string> {
         const out = new Set<string>();
-        for (const [slotId, rec] of this.claims.get(normalizedPath) ?? []) {
+        for (const [slotId, rec] of this.claims.get(path) ?? []) {
             if (rec.peerId !== peerId) {
                 out.add(slotId);
             }
@@ -155,33 +64,12 @@ export class HostClaimStore {
         return changed;
     }
 
-    remapPath(oldNorm: string, newNorm: string): boolean {
-        return remapMapKeys(this.claims, oldNorm, newNorm);
+    remapPath(oldPath: string, newPath: string): boolean {
+        return remapMapKeys(this.claims, oldPath, newPath);
     }
 
-    deletePath(normalized: string): boolean {
-        return deleteMapKeysUnder(this.claims, normalized);
-    }
-
-    claimedSlotsForPeer(normalizedPath: string, peerId: string): string[] {
-        const bySlot = this.claims.get(normalizedPath);
-        if (!bySlot) {
-            return [];
-        }
-        const ids: string[] = [];
-        for (const rec of bySlot.values()) {
-            if (rec.peerId === peerId) {
-                ids.push(rec.slotId);
-            }
-        }
-        return ids;
-    }
-
-    /** Live view of one buffer's claims, keyed by claim id. */
-    getBufferClaims(
-        normalizedPath: string,
-    ): ReadonlyMap<string, SlotClaimRecord> | undefined {
-        return this.claims.get(normalizedPath);
+    deletePath(path: string): boolean {
+        return deleteMapKeysUnder(this.claims, path);
     }
 
     getSnapshot(): SessionSlotClaims {

@@ -1,6 +1,5 @@
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type {
-    AssetManifestEntry,
     SessionAssetSyncState,
     SessionClockState,
     SessionControlLocks,
@@ -11,6 +10,7 @@ import type {
 import { sanitizeCursor } from './clockSync';
 import type { GuestAssetCache } from './guestAssetCache';
 import type { GuestClockSync } from './guestClockSync';
+import type { GuestPrepareRequest } from './guestPrepareAssets';
 import type { GuestTransport } from './guestTransport';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import { sanitizeControlApplyEvent } from './protocolControlSchemas';
@@ -48,13 +48,10 @@ export interface GuestMessageContext {
     readonly transport: GuestTransport;
     emitState: (treeChanged?: boolean) => void;
     startClockSync: () => void;
-    onPrepareAssets: (
-        syncId: string,
-        bufferPath: string,
-        assets: readonly AssetManifestEntry[],
-        source?: string,
-    ) => void;
+    onPrepareAssets: (request: GuestPrepareRequest) => void;
     onCancelPrepareAssets: (syncId: string) => void;
+    /** Sends the host everything this guest holds of an open file. */
+    sendDocState: (filePath: string) => void;
     onDisconnect: (reason: string) => void;
 }
 
@@ -104,14 +101,14 @@ export function handleGuestHostMessage(
             ctx.selfId = msg.assignedPeerId;
             ctx.hostName = msg.hostName;
             ctx.peers = msg.peers;
-            ctx.claims = msg.claims ?? {};
-            ctx.controlLocks = msg.controlLocks ?? {};
+            ctx.claims = msg.claims;
+            ctx.controlLocks = msg.controlLocks;
             ctx.fileTree = msg.fileTree;
-            ctx.openEditors = msg.openEditors ? [...msg.openEditors] : [];
-            ctx.openEditorsRev = msg.openEditorsRev ?? 0;
-            ctx.hostActiveEditor = msg.activeEditor ?? null;
+            ctx.openEditors = [...msg.openEditors];
+            ctx.openEditorsRev = msg.openEditorsRev;
+            ctx.hostActiveEditor = msg.activeEditor;
             ctx.clock = msg.clock;
-            ctx.manifestReady = msg.manifestReady ?? true;
+            ctx.manifestReady = msg.manifestReady;
             ctx.assetCache.updateManifest(msg.manifest);
             // When the Host paused for human join approval, `Date.now() - msg.t0`
             // includes the approval wait time and would skew the offset by +(wait/2).
@@ -153,16 +150,10 @@ export function handleGuestHostMessage(
             ctx.emitState();
             break;
         case 'openEditors': {
-            const incomingRev = msg.openEditorsRev;
-            if (
-                incomingRev !== undefined &&
-                incomingRev <= ctx.openEditorsRev
-            ) {
+            if (msg.openEditorsRev <= ctx.openEditorsRev) {
                 break;
             }
-            if (incomingRev !== undefined) {
-                ctx.openEditorsRev = incomingRev;
-            }
+            ctx.openEditorsRev = msg.openEditorsRev;
             ctx.openEditors = [...msg.openEditors];
             ctx.emitState();
             break;
@@ -215,7 +206,12 @@ export function handleGuestHostMessage(
             try {
                 const oldNorm = normalizeRelativePath(msg.oldPath);
                 const newNorm = normalizeRelativePath(msg.newPath);
-                ctx.docs.rename(oldNorm, newNorm);
+                // An edit sent under the old path after the host renamed the
+                // file is lost there, and the host holds back every later edit
+                // until it has that one.
+                for (const moved of ctx.docs.rename(oldNorm, newNorm)) {
+                    ctx.sendDocState(moved);
+                }
                 ctx.bridge.onPathRenamed?.({
                     newPath: newNorm,
                     oldPath: oldNorm,
@@ -237,12 +233,7 @@ export function handleGuestHostMessage(
             ctx.transport.handleAssetEnd(msg.reqId, msg.ok, msg.error);
             break;
         case 'prepareAssets':
-            ctx.onPrepareAssets(
-                msg.syncId,
-                msg.bufferPath,
-                msg.assets,
-                msg.source,
-            );
+            ctx.onPrepareAssets(msg);
             break;
         case 'cancelPrepareAssets':
             ctx.onCancelPrepareAssets(msg.syncId);

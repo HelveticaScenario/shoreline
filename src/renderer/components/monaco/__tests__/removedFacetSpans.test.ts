@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { visibleRemovedSpans } from '../removedFacetSpans';
 
 function shown(committed: string, live: string): Record<string, string> {
-    const { facets } = diffSlotFacets(committed, live, 'track:hat', 0);
+    const facets = diffSlotFacets(committed, live, 'track:hat', 0);
     return Object.fromEntries(
         [...visibleRemovedSpans(live, facets)].map(([facet, span]) => [
             facet.label,

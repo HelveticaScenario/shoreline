@@ -15,7 +15,6 @@ import {
     applySessionCodePreview,
     getSessionModelText,
     modelUriToBufferId,
-    syncLocalPreviewToYjs,
 } from '../session/sessionEditorBinding';
 import {
     dragKey,
@@ -49,7 +48,6 @@ interface ControlDrag {
     frame: number | null;
     gesture: EditGesture | null;
     pending: (() => void) | null;
-    previewTarget: string | null;
 }
 
 /** The literal a control's gesture moves. */
@@ -242,15 +240,7 @@ export class MixerSourceEdits {
         cancelFrame(drag, 'frame');
         const write = () => {
             drag.pending = null;
-            const bufferId = this.targetBufferId(key);
-            if (
-                bufferId &&
-                this.previewEditOnModel(key, edit.makeEdit, bufferId)
-            ) {
-                drag.previewTarget = bufferId;
-            } else {
-                this.writeControl(drag, key, edit);
-            }
+            this.writeControl(drag, key, edit);
             if (liveAudioChanged && edit.semanticAction) {
                 this.syncIntent(key, edit.semanticAction, main);
             }
@@ -265,7 +255,6 @@ export class MixerSourceEdits {
             for (const drag of this.drags.values()) {
                 cancelFrame(drag, 'frame');
                 drag.pending = null;
-                drag.previewTarget = null;
             }
             this.sessionDrags.commitAll();
             return;
@@ -274,10 +263,6 @@ export class MixerSourceEdits {
             if (drag.pending) {
                 cancelFrame(drag, 'frame');
                 drag.pending();
-            }
-            if (drag.previewTarget) {
-                syncLocalPreviewToYjs(drag.previewTarget);
-                drag.previewTarget = null;
             }
         }
     }
@@ -294,8 +279,14 @@ export class MixerSourceEdits {
         edit: ControlEdit,
         liveAudioChanged = true,
     ): void {
+        const drag = this.dragOf(key, control);
+        this.drags.delete(dragKey(key, control));
+        cancelFrame(drag, 'frame');
+        drag.pending = null;
         const bufferPath = this.sessionBufferPath();
         if (bufferPath) {
+            // The buffer may have joined the session under a solo drag.
+            drag.gesture?.end();
             this.sessionDrags.release(
                 bufferPath,
                 key,
@@ -306,22 +297,8 @@ export class MixerSourceEdits {
             return;
         }
         const main = this.store.output(key)?.main;
-        const drag = this.dragOf(key, control);
-        this.drags.delete(dragKey(key, control));
-        cancelFrame(drag, 'frame');
-        drag.pending = null;
-        const bufferId = this.targetBufferId(key);
-        const previewed =
-            (bufferId !== null &&
-                this.previewEditOnModel(key, edit.makeEdit, bufferId)) ||
-            drag.previewTarget !== null;
-        if (previewed && (drag.previewTarget ?? bufferId)) {
-            syncLocalPreviewToYjs((drag.previewTarget ?? bufferId)!);
-            drag.previewTarget = null;
-        } else {
-            this.writeControl(drag, key, edit);
-            drag.gesture?.end();
-        }
+        this.writeControl(drag, key, edit);
+        drag.gesture?.end();
         if (liveAudioChanged && edit.semanticAction) {
             this.syncIntent(key, edit.semanticAction, main);
         }
@@ -345,12 +322,7 @@ export class MixerSourceEdits {
         const id = dragKey(key, control);
         let drag = this.drags.get(id);
         if (!drag) {
-            drag = {
-                frame: null,
-                gesture: null,
-                pending: null,
-                previewTarget: null,
-            };
+            drag = { frame: null, gesture: null, pending: null };
             this.drags.set(id, drag);
         }
         return drag;

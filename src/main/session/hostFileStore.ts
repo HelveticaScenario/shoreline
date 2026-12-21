@@ -230,9 +230,11 @@ export class HostFileStore {
         return { path: fileNorm, savedContent: content };
     }
 
+    /** Writes a file for `authorPeerId`, the author of what it changes in an open doc. */
     async writeFileContent(
         relativePath: string,
         rawContent: string,
+        authorPeerId: string,
     ): Promise<{ path: string; savedContent: string }> {
         const normalized = normalizeRelativePath(relativePath);
         const content = normalizeLf(rawContent);
@@ -243,7 +245,7 @@ export class HostFileStore {
         const existedOnDisk = fs.existsSync(absPath);
         await writeDiskFromEditor(absPath, content, this.hooks.bridge);
         if (this.hooks.docs.has(normalized)) {
-            this.hooks.docs.syncFromDisk(normalized, content);
+            this.hooks.docs.syncFromDisk(normalized, content, authorPeerId);
         } else {
             this.hooks.docs.ensureDoc(normalized, content);
             this.hooks.docs.markSaved(normalized, content);

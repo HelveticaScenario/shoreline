@@ -16,6 +16,7 @@ import {
     DRAG_STEPS,
     parse,
 } from '../../__tests__/dragChecks';
+import { boundTextModel } from '../../../session/__tests__/boundTextModel';
 import { NO_PATCH_UI, type RunningPatchUi } from '../../patchUi';
 import { useControlActions, useControlViews } from '../useControls';
 import { CODE_STYLE } from '../../../../lang/edits/__tests__/codeStyle';
@@ -64,7 +65,7 @@ const RUNNING = {
 
 /** A panel over `source`, its views following every edit of the model. */
 function panelOn(source: string, patchUi: RunningPatchUi = NO_PATCH_UI) {
-    const document = realTextModel(source);
+    const document = boundTextModel(source);
     const { model } = document;
     const onUse = vi.fn();
     const inEditor: unknown[] = [];

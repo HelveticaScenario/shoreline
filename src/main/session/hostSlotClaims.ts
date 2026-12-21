@@ -1,12 +1,12 @@
 import type { ModuleSchema } from '@modular/core';
-import { belongsToSlot, type PatchDocumentTree } from '@shoreline/lang';
+import { makeFacetId, type PatchDocumentTree } from '@shoreline/lang';
 import { controlLockIdForCommitIntent } from '../../shared/controlLockIds';
 import type { SemanticControlIntent } from '../../shared/sessionTypes';
 import { HostClaimStore } from './hostClaims';
 import { HostControlLockStore } from './hostControlLocks';
-import { isSlotBroken } from './hostFacetStamps';
 import { HostFacetTracker } from './hostFacetTracker';
 import type { HostPlaybackController } from './hostPlayback';
+import { isSlotBroken } from './hostSlotTree';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import type { ControlMessage } from './protocolSchemas';
 import type { DocTextMutation } from './docTextMutation';
@@ -19,12 +19,6 @@ export interface HostSlotClaimsDeps {
     emitState: () => void;
     isDisposed: () => boolean;
     getSchemas: () => readonly ModuleSchema[] | undefined;
-}
-
-/** How a run in a playing buffer is scoped by the slot claims peers hold. */
-export interface RunClaimScope {
-    targetSlotIds?: string[];
-    excludedClaimIds?: ReadonlySet<string>;
 }
 
 /**
@@ -85,11 +79,6 @@ export class HostSlotClaims {
         }
     }
 
-    private resolveRelPos(normalized: string) {
-        return (rel: Uint8Array) =>
-            this.deps.docs.resolveRelativePosition(normalized, rel);
-    }
-
     /** Whether `text` of `normalized` parses whole, every slot of it. */
     parsesWhole(normalized: string, text: string): boolean {
         return !this.facetTracker
@@ -97,35 +86,30 @@ export class HostSlotClaims {
             .slots.some(isSlotBroken);
     }
 
-    /** Attributes a text edit in the playing buffer to facet claims. */
-    handleTextMutation(mutation: DocTextMutation, selfId: string): void {
-        const authorPeerId =
-            mutation.authorKind === 'local-renderer'
-                ? selfId
-                : (mutation.authorPeerId ?? null);
+    /** The live text of `normalized` parsed, reusing the last edit's tree. */
+    treeOf(normalized: string, text: string): PatchDocumentTree {
+        return this.facetTracker.treeOf(normalized, text);
+    }
+
+    /** Attributes a text edit in the playing buffer to its author. */
+    handleTextMutation(mutation: DocTextMutation): void {
         const committed = this.deps.playback.getCommittedSlotSources(
             mutation.filePath,
         );
         if (
-            this.facetTracker.handleMutation(
-                mutation,
-                authorPeerId,
-                committed,
-                this.claims,
-            )
+            this.facetTracker.handleMutation(mutation, committed, this.claims)
         ) {
             this.broadcastClaims();
         }
     }
 
-    /** Re-syncs facet claims after the committed sources of a buffer change. */
+    /** Re-syncs claims after the committed sources of a buffer change. */
     syncCommitted(normalized: string): boolean {
         return this.facetTracker.onPlaybackCommitted(
             normalized,
             this.deps.docs.getContent(normalized),
             this.deps.playback.getCommittedSlotSources(normalized),
             this.claims,
-            this.resolveRelPos(normalized),
         );
     }
 
@@ -168,106 +152,35 @@ export class HostSlotClaims {
     }
 
     /**
-     * Prunes claims for vanished slots and reverted edits, then works out how
-     * a run from `senderId` is scoped by the claims peers hold. An edit whose
-     * owner left is still theirs, so no other peer's run plays it.
+     * The pending edits a run from `senderId` leaves out: every other
+     * performer's, and each missing slot that code which does not parse may
+     * yet hold. An edit whose owner left is still theirs.
      */
-    scopeRun(
-        normalized: string,
-        source: string,
-        liveTree: PatchDocumentTree,
-        playingThisBuffer: boolean,
-        senderId: string,
-    ): RunClaimScope {
-        const committedSources = playingThisBuffer
-            ? this.deps.playback.getCommittedSlotSources(normalized)
-            : null;
-        const keepSlotIds = new Set<string>([
-            ...liveTree.slots.map((s) => s.id),
-            ...(committedSources ? committedSources.keys() : []),
-        ]);
-        const hasBrokenSlots = liveTree.slots.some(isSlotBroken);
-        if (
-            !hasBrokenSlots &&
-            this.claims.pruneBufferSlots(normalized, keepSlotIds)
-        ) {
-            this.broadcastClaims();
-        }
-        if (
-            playingThisBuffer &&
-            this.facetTracker.onPlaybackCommitted(
-                normalized,
-                source,
-                committedSources,
-                this.claims,
-                this.resolveRelPos(normalized),
-            )
-        ) {
-            this.broadcastClaims();
-        }
-        if (!playingThisBuffer) {
-            return {};
-        }
-        const claimedByOthers = this.claims.slotsClaimedByOthers(
+    editsOfOthers(normalized: string, senderId: string): ReadonlySet<string> {
+        const edits = this.claims.slotsClaimedByOthers(normalized, senderId);
+        for (const slotId of this.facetTracker.unsettledMissing(
             normalized,
-            senderId,
-        );
-        // Host-authoritative default: if the sender holds claims in this
-        // playing buffer, apply only their claimed edits; otherwise run
-        // unscoped while protecting other peers' active claims.
-        const mine = this.claims.claimedSlotsForPeer(normalized, senderId);
-        if (mine.length > 0) {
-            const unclaimedSettings = liveTree.slots
-                .filter(
-                    (s) =>
-                        (s.kind === 'globalSetting' ||
-                            s.kind === 'globalCall') &&
-                        ![...claimedByOthers].some((cid) =>
-                            belongsToSlot(cid, s.id),
-                        ),
-                )
-                .map((s) => s.id);
-            return {
-                targetSlotIds: [...new Set([...mine, ...unclaimedSettings])],
-            };
+            this.deps.playback.getCommittedSlotSources(normalized),
+        )) {
+            edits.add(makeFacetId(slotId, 'delete'));
         }
-        if (claimedByOthers.size > 0) {
-            return { excludedClaimIds: claimedByOthers };
-        }
-        return {};
+        return edits;
     }
 
     /**
-     * Settles claims after a run commits: switching to a different playing
-     * buffer clears the facet stamps and claims left on prior buffers,
-     * the sender's claims on slots that committed cleanly are released, and
-     * the facet tracker's baseline syncs against the newly committed sources.
+     * Settles claims after a run commits: those of other buffers end, and
+     * the edits that now play stop being pending.
      */
-    settleCommittedRun(
-        normalized: string,
-        playingThisBuffer: boolean,
-        senderId: string,
-        committedSlotIds: Iterable<string>,
-    ): void {
-        let claimsChanged = false;
-        if (!playingThisBuffer) {
-            this.facetTracker.clearExcept(normalized);
-            if (this.claims.clearExcept(normalized)) {
-                claimsChanged = true;
-            }
-        }
-        const released = this.claims.releaseSlotsForPeer(
-            normalized,
-            senderId,
-            committedSlotIds,
-        );
-        const prunedAfterCommit = this.syncCommitted(normalized);
-        if (claimsChanged || released || prunedAfterCommit) {
+    settleCommittedRun(normalized: string): void {
+        this.facetTracker.clearExcept(normalized);
+        const cleared = this.claims.clearExcept(normalized);
+        const settled = this.syncCommitted(normalized);
+        if (cleared || settled) {
             this.broadcastClaims();
         }
     }
 
-    /** Clears every facet stamp and claim when playback stops. */
+    /** Forgets every edit and claim when playback stops. */
     clearForStop(): void {
         this.facetTracker.clearAll();
         if (this.claims.clearExcept(null)) {

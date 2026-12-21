@@ -16,24 +16,21 @@ import { applyButtonChange, applyGroupCollapse } from '../buttonChange';
 import { bindControls } from '../controlBinding';
 import { EditGesture, gestureOn } from '../editGesture';
 import { followControls } from '../followControls';
+import { applySliderChange } from '../sliderChange';
 import type { RunningPatchUi } from '../patchUi';
 import { syncCommittedControlIntent } from '../slotRunState';
 import {
     commitSessionControl,
     isInMultiplayerSession,
-    markLocalControlsDiverged,
     modelUriToSessionBufferPath,
     runSessionUndoRedo,
     sendSessionLiveControl,
     subscribeSessionBridge,
 } from '../../session/sessionBridge';
 import { modelUriToBufferId } from '../../session/sessionEditorBinding';
-import {
-    setActiveSliderFlushHandler,
-    subscribeRemoteBufferUpdate,
-} from '../../session/sessionControlDrag';
+import { setActiveSliderFlushHandler } from '../../session/sessionControlDrag';
 import { isRemotelyLocked, SliderDrags } from './sliderDrags';
-import { writeSliderValue } from './sliderPreviewWrite';
+import { previewSessionSlider } from './sliderPreviewWrite';
 
 export type HistoryCommand = 'redo' | 'undo';
 
@@ -206,28 +203,17 @@ export function useControlActions({
     };
 
     const onModelChanged = useEffectEvent(() => {
-        drags.flushSolo();
+        endDrag();
         drags.flushSession();
         releaseHeldGate();
     });
 
-    const onRemoteUpdateDuringDrag = useEffectEvent((bufferId: string) => {
-        // A remote peer edited the buffer while this slider drag preview was
-        // active: drop the stale EditGesture range so the next move re-parses
-        // the updated literal offset cleanly instead of using stale offsets.
-        if (drags.sessionDragTouches(bufferId)) {
-            endDrag();
-        }
-    });
-
-    const flushDragRef = useEffectEvent(() => {
-        drags.flushSolo();
+    const flushSessionDrag = useEffectEvent(() => {
         drags.flushSession();
-        endDrag();
     });
 
     const onSessionStateForLocks = useEffectEvent(() => {
-        drags.onSessionState(endDrag);
+        drags.onSessionState();
     });
 
     const cleanupOnUnmount = useEffectEvent(() => {
@@ -235,22 +221,18 @@ export function useControlActions({
     });
 
     useEffect(() => {
-        setActiveSliderFlushHandler(() => flushDragRef());
-        const unsubRemote = subscribeRemoteBufferUpdate((bufId) =>
-            onRemoteUpdateDuringDrag(bufId),
-        );
+        setActiveSliderFlushHandler(() => flushSessionDrag());
         const unsubBridge = subscribeSessionBridge(() =>
             onSessionStateForLocks(),
         );
         return () => {
             setActiveSliderFlushHandler(null);
-            unsubRemote();
             unsubBridge();
             cleanupOnUnmount();
         };
     }, []);
 
-    // Flush any active session drag or held gate whenever the visible buffer changes
+    // End any slider drag or held gate whenever the visible buffer changes
     // (covers tabs that declare a control with the same label and reuse the component).
     useEffect(() => {
         if (
@@ -320,7 +302,10 @@ export function useControlActions({
         const bufferPath = sessionPath();
         const slider = views.sliders.find((s) => s.callStart === callStart);
 
-        drags.flushStaleSolo(callStart, bufferId, bufferPath);
+        if (bufferPath) {
+            // The buffer may have joined the session under a solo drag.
+            endDrag();
+        }
         if (
             drags.flushStaleSession(
                 callStart,
@@ -328,7 +313,6 @@ export function useControlActions({
                 slider ? sliderControlLockId(slider.group, slider.label) : null,
             )
         ) {
-            endDrag();
             if (phase === 'commit' && (!slider || !bufferPath)) {
                 return;
             }
@@ -338,32 +322,36 @@ export function useControlActions({
             const controlId = sliderControlLockId(slider.group, slider.label);
             if (bufferPath && isRemotelyLocked(bufferPath, controlId)) {
                 if (phase === 'commit') {
-                    drags.cancelSession(endDrag);
+                    drags.cancelSession();
                 }
                 return;
             }
             onUse(slider.argsStart);
-            const { previewTarget, usedPreview, written } = writeSliderValue(
-                slider,
-                views.sliders,
-                newValue,
-                bufferPath,
-                bufferId,
-                () => dragOf(slider),
-            );
+            const written = bufferPath
+                ? previewSessionSlider(
+                      slider,
+                      views.sliders,
+                      newValue,
+                      bufferPath,
+                  )
+                : applySliderChange(
+                      slider,
+                      views.sliders,
+                      newValue,
+                      slider.moduleId,
+                      dragOf(slider),
+                      electronAPI.synthesizer.setModuleParam,
+                  );
             const isLive = slider.moduleId !== null;
             if (slider.moduleId !== null) {
                 setSliderValue(slider.moduleId, written);
                 syncCommittedControlIntent(bufferId, {
-                    bufferPath: previewTarget ?? '',
+                    bufferPath: bufferPath ?? bufferId ?? '',
                     group: slider.group,
                     kind: 'slider',
                     label: slider.label,
                     value: written,
                 });
-                if (bufferPath && phase === 'move') {
-                    markLocalControlsDiverged();
-                }
             }
             const value = {
                 bufferPath: bufferPath ?? '',
@@ -380,8 +368,6 @@ export function useControlActions({
                 });
             } else if (bufferPath) {
                 drags.commitSession(value, isLive, controlId);
-            } else if (usedPreview && bufferId) {
-                drags.trackSolo(phase === 'move', bufferId, callStart);
             }
         }
         if (phase === 'commit') {

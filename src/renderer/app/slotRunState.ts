@@ -1,13 +1,9 @@
-import type { PatchGraph } from '@modular/core';
 import {
     buildPatchDocumentTree,
     parseShoreline,
     type CodeStyle,
+    type PatchSlotNode,
 } from '@shoreline/lang';
-import {
-    buildDisplayPatchSnapshot,
-    type DisplayPatchSnapshot,
-} from '../../shared/dsl/displaySnapshot';
 import type { PatchUpdateDiff } from '../../shared/dsl/slotTypes';
 import {
     applyLiveControlIntentToSlotSources,
@@ -23,16 +19,17 @@ export interface SlotRunState {
     bufferId: string | null;
     /** Bumped by each recorded run and each clear, never by control syncs. */
     runSeq: number;
-    snapshot: DisplayPatchSnapshot | null;
+    /** The slots the last recorded run added or edited. */
+    changedSlotIds: ReadonlySet<string>;
     /** Last committed `sourceText` per slot ID for dirty-state detection. */
     committedSources: ReadonlyMap<string, string>;
 }
 
 const EMPTY_STATE: SlotRunState = {
     bufferId: null,
+    changedSlotIds: new Set(),
     committedSources: new Map(),
     runSeq: 0,
-    snapshot: null,
 };
 
 let currentState: SlotRunState = EMPTY_STATE;
@@ -55,58 +52,115 @@ export function getSlotRunState(): SlotRunState {
     return currentState;
 }
 
-export interface SlotRunPayload {
-    bufferId: string;
-    source: string;
-    /** Exact assembled source the engine plays, when a scoped run makes it differ from `source`. */
-    committedSource?: string;
-    diff?: PatchUpdateDiff;
-    patch?: Pick<PatchGraph, 'slots' | 'mixer' | 'controlGroups'>;
+/** A control edit the engine plays, as `syncCommittedControlIntent` takes it. */
+interface LiveControlEdit {
+    intent: SemanticControlIntent;
+    liveAnchor?: LiveControlAnchor;
+    style?: CodeStyle;
 }
 
-export function recordSlotRun(params: SlotRunPayload): void {
-    if (!params.diff && !params.patch) {
+/** A run between its source being read and its patch taking over. */
+export interface PendingSlotRun {
+    bufferId: string;
+    /** The control edits made since, which its source lacks and the engine
+     *  replays on top of its patch. */
+    readonly controls: LiveControlEdit[];
+}
+
+const pendingRuns = new Set<PendingSlotRun>();
+
+/**
+ * Starts a run of `bufferId`, whose source has just been read. It ends with
+ * `recordSlotRun` once its patch plays, or with `dropSlotRun`.
+ */
+export function beginSlotRun(bufferId: string): PendingSlotRun {
+    const run: PendingSlotRun = { bufferId, controls: [] };
+    pendingRuns.add(run);
+    return run;
+}
+
+/** Ends a run whose patch never plays. */
+export function dropSlotRun(run: PendingSlotRun): void {
+    pendingRuns.delete(run);
+}
+
+/**
+ * Records that the patch of `run`, compiled from `source`, plays. `diff` is
+ * how its slots differ from the patch it replaced, absent when the run had no
+ * slots to compare.
+ */
+export function recordSlotRun(
+    run: PendingSlotRun,
+    { diff, source }: { diff?: PatchUpdateDiff; source: string },
+): void {
+    pendingRuns.delete(run);
+    if (!diff) {
         clearSlotRunState();
         return;
     }
-    const tree = buildPatchDocumentTree(
-        parseShoreline(params.source, { cache: false, recover: true }),
+    // Every slot of `source` plays, including slots deleted in the live
+    // editor that a scoped run keeps, so restoring one by Undo reads as clean
+    // at once.
+    let committedSources = new Map(
+        slotsOf(source).map((s) => [s.id, s.sourceText]),
     );
-    const snapshot = buildDisplayPatchSnapshot(tree, params.diff, params.patch);
-    const committedTree =
-        params.committedSource && params.committedSource !== params.source
-            ? buildPatchDocumentTree(
-                  parseShoreline(params.committedSource, {
-                      cache: false,
-                      recover: true,
-                  }),
-              )
-            : tree;
-    // Every slot of `committedTree` plays, including slots deleted in the
-    // live editor that a scoped run keeps, so restoring one by Undo reads
-    // as clean at once.
-    const committedSources = new Map(
-        committedTree.slots.map((s) => [s.id, s.sourceText]),
-    );
-
+    for (const { intent, liveAnchor, style } of run.controls) {
+        committedSources =
+            withControlEdit(committedSources, intent, style, liveAnchor) ??
+            committedSources;
+    }
     currentState = {
-        bufferId: params.bufferId,
+        bufferId: run.bufferId,
+        changedSlotIds: new Set([...diff.addedSlots, ...diff.updatedSlots]),
         committedSources,
         runSeq: currentState.runSeq + 1,
-        snapshot,
     };
     notify();
 }
 
+/** The slots the last recorded run changed, where they are in `source`. */
+export function changedSlotsIn(source: string): PatchSlotNode[] {
+    const { changedSlotIds } = currentState;
+    return changedSlotIds.size === 0
+        ? []
+        : slotsOf(source).filter((slot) => changedSlotIds.has(slot.id));
+}
+
+function slotsOf(source: string): readonly PatchSlotNode[] {
+    return buildPatchDocumentTree(
+        parseShoreline(source, { cache: false, recover: true }),
+    ).slots;
+}
+
 export function renameSlotRunBuffer(oldId: string, newId: string): void {
-    if (oldId === newId || currentState.bufferId !== oldId) {
+    if (oldId === newId) {
         return;
     }
-    currentState = {
-        ...currentState,
-        bufferId: newId,
-    };
-    notify();
+    for (const run of pendingRuns) {
+        if (run.bufferId === oldId) {
+            run.bufferId = newId;
+        }
+    }
+    if (currentState.bufferId === oldId) {
+        currentState = { ...currentState, bufferId: newId };
+        notify();
+    }
+}
+
+/** `sources` with `intent` applied, or null when it lands in none of them. */
+function withControlEdit(
+    sources: ReadonlyMap<string, string>,
+    intent: SemanticControlIntent,
+    style: CodeStyle | undefined,
+    liveAnchor: LiveControlAnchor | undefined,
+): Map<string, string> | null {
+    const updated = applyLiveControlIntentToSlotSources(sources, intent, {
+        liveAnchor,
+        style,
+    });
+    return (
+        updated && new Map(sources).set(updated.slotId, updated.nextSourceText)
+    );
 }
 
 /** How long a control holds still before Main records it, so a drag
@@ -139,8 +193,8 @@ function recordInEngine(
     );
 }
 
-/** What a control intent edits, without the value it sets. An intent
- *  that edits by steps (EQ, keyframes) is its own identity. */
+/** What a control intent edits, without the value it sets. An op that
+ *  reshapes a list (EQ, keyframes) is its own identity. */
 function controlIdentity(intent: SemanticControlIntent): unknown {
     switch (intent.kind) {
         case 'slider':
@@ -158,6 +212,30 @@ function controlIdentity(intent: SemanticControlIntent): unknown {
                 'target' in action ? action.target : undefined,
             ];
         }
+        case 'eq':
+            return [
+                intent.kind,
+                intent.anchorRelPos ?? intent.anchorOffset,
+                intent.target,
+                intent.laneOp,
+                intent.ops.map((op) =>
+                    op.kind === 'set' ? [op.index, op.field] : op,
+                ),
+            ];
+        case 'keyframes':
+            return [
+                intent.kind,
+                intent.anchorRelPos ?? intent.anchorOffset,
+                intent.expectedCount,
+                intent.ops.map((op) => {
+                    if (op.kind === 'setLiteral') {
+                        return [op.index, op.field, op.lane];
+                    }
+                    return op.op.kind === 'curve'
+                        ? [op.op.index, op.op.kind]
+                        : op;
+                }),
+            ];
         default:
             return intent;
     }
@@ -165,8 +243,9 @@ function controlIdentity(intent: SemanticControlIntent): unknown {
 
 /**
  * Mirror a live-applied UI control edit into `committedSources` for the
- * running buffer so already-live edits (mute, solo, `$slider`, `$toggleBtn`,
- * mixer gain/pan/send, EQ, keyframes) never highlight as unapplied dirty diffs.
+ * running buffer, and into its pending runs, so already-live edits (mute, solo,
+ * `$slider`, `$toggleBtn`, mixer gain/pan/send, EQ, keyframes) never highlight
+ * as unapplied dirty diffs.
  * An `eq`/`keyframes` intent edits the call at `liveAnchor`, its call in the
  * live buffer; without one it lands only where a single call accepts it.
  */
@@ -183,21 +262,22 @@ export function syncCommittedControlIntent(
     ) {
         return;
     }
-    const updated = applyLiveControlIntentToSlotSources(
+    const committedSources = withControlEdit(
         currentState.committedSources,
         intent,
-        { liveAnchor, style },
+        style,
+        liveAnchor,
     );
-    if (!updated) {
+    if (!committedSources) {
         return;
     }
     recordInEngine(intent, liveAnchor);
-    const nextCommitted = new Map(currentState.committedSources);
-    nextCommitted.set(updated.slotId, updated.nextSourceText);
-    currentState = {
-        ...currentState,
-        committedSources: nextCommitted,
-    };
+    for (const run of pendingRuns) {
+        if (run.bufferId === bufferId) {
+            run.controls.push({ intent, liveAnchor, style });
+        }
+    }
+    currentState = { ...currentState, committedSources };
     notify();
 }
 
@@ -218,14 +298,9 @@ export function syncCommittedControlEvent(
 }
 
 export function clearSlotRunState(): void {
-    if (currentState.snapshot === null && currentState.bufferId === null) {
+    if (currentState.bufferId === null) {
         return;
     }
-    currentState = {
-        bufferId: null,
-        committedSources: new Map(),
-        runSeq: currentState.runSeq + 1,
-        snapshot: null,
-    };
+    currentState = { ...EMPTY_STATE, runSeq: currentState.runSeq + 1 };
     notify();
 }

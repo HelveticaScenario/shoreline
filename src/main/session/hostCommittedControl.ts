@@ -79,7 +79,6 @@ export function commitControlToRegistry(
             name: updated.slotId.slice('setting:'.length),
             order: nextCommitted.size,
             sourceText: updated.nextSourceText,
-            symbolicDeps: [],
         });
     } else {
         return null;

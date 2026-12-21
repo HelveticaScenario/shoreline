@@ -224,13 +224,11 @@ export class HostPeerRegistry {
         const welcome = this.callbacks.getWelcomeState();
         entry.channels.sendControl({
             activeEditor: welcome.activeEditor,
-            assignedColor: color,
             assignedPeerId: peer.id,
             claims: welcome.claims,
             clock: welcome.clock,
             controlLocks: welcome.controlLocks,
             fileTree: welcome.fileTree,
-            hostId: this.selfId,
             hostName: this.selfName,
             lastPlayback: welcome.lastPlayback,
             manifest: this.assetStore.getManifest(),
@@ -303,6 +301,8 @@ export class HostPeerRegistry {
         let channels: SessionChannels;
         try {
             channels = attachSessionChannels(socket, {
+                // A peer not admitted yet has only `hello` to send.
+                acceptsLargeControl: () => peerId !== null,
                 onClose: () => {
                     clearHelloTimer();
                     this.pendingSockets.delete(socket);

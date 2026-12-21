@@ -504,7 +504,6 @@ function App() {
                     sessionContent={
                         <SessionControls
                             snapshot={session.snapshot}
-                            diverged={session.diverged}
                             hasWorkspace={workspace.root !== null}
                             onHost={session.host}
                             onJoin={joinSession}
@@ -512,12 +511,6 @@ function App() {
                             onUpdateName={session.updateName}
                             onApproveJoin={session.approveJoin}
                             onDenyJoin={session.denyJoin}
-                            onSyncUpdate={() =>
-                                void patch.submit(
-                                    undefined,
-                                    patch.runningBufferId ?? activeBufferId,
-                                )
-                            }
                         />
                     }
                     explorerContent={

@@ -125,9 +125,7 @@ export function Knob({
             return;
         }
         if (remoteLock) {
-            if (!drag.codeOnly) {
-                mixer.edits.cancelDrag(trackKey, id);
-            }
+            mixer.edits.cancelDrag(trackKey, id);
             return;
         }
         if (drag.moved) {

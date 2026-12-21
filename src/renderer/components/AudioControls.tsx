@@ -26,7 +26,7 @@ export function AudioControls({
                     className="btn btn-primary"
                     title="Ctrl+Enter"
                 >
-                    {isSyncingAssets ? 'Syncing…' : '▶ Update Patch'}
+                    ▶ Update Patch
                 </button>
 
                 <button

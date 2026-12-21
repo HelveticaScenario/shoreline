@@ -1,28 +1,13 @@
 import { syncCommittedControlIntent } from '../app/slotRunState';
 import type { LiveControlAnchor } from '../../shared/liveControlSlotSync';
 import type { SemanticControlIntent } from '../../shared/sessionTypes';
+import type { LiteralWrite } from '../app/editGesture';
 import {
     modelUriToBufferId,
     previewSemanticIntent,
-    syncLocalPreviewToYjs,
 } from '../session/sessionEditorBinding';
-import type {
-    PanelContext,
-    SessionPanelAnchor,
-    WritablePanel,
-} from './codeWriter';
+import type { PanelContext, PanelKind, WritablePanel } from './codeWriter';
 import { callAnchor, sessionAnchor } from './panelAnchor';
-
-/** The part of a panel kind that turns its pending writes into a control intent. */
-interface IntentKind<P, W> {
-    pendingWrites(panel: P): W[];
-    toSessionCommit?(
-        panel: P,
-        writes: readonly W[],
-        anchor: SessionPanelAnchor,
-        isPreview?: boolean,
-    ): SemanticControlIntent | null;
-}
 
 export interface SessionCommit {
     intent: SemanticControlIntent | null;
@@ -33,14 +18,20 @@ export interface SessionCommit {
 }
 
 /**
- * Panel edits shown in the model as uncommitted previews, without touching
- * the buffer's `Y.Doc`, and their control intents for the slot run state.
+ * Panel edits a session's model shows as uncommitted previews, without
+ * touching the buffer's `Y.Doc`, and the control intents of a panel's edits
+ * for the slot run state.
  */
-export class PanelPreviews<P extends WritablePanel, W> {
-    /** Panels currently previewing uncommitted edits, with the buffer they preview in. */
-    private readonly previewing = new WeakMap<WritablePanel, string>();
+export class PanelPreviews<P extends WritablePanel, W extends LiteralWrite> {
+    /** Panels whose session gesture the model previews. */
+    private readonly previewing = new WeakSet<WritablePanel>();
 
-    constructor(private readonly kind: IntentKind<P, W>) {}
+    constructor(
+        private readonly kind: Pick<
+            PanelKind<P, W>,
+            'pendingWrites' | 'toSessionCommit'
+        >,
+    ) {}
 
     /** Forget `panel`'s preview; returns whether it had one. */
     discard(panel: P): boolean {
@@ -74,7 +65,7 @@ export class PanelPreviews<P extends WritablePanel, W> {
         writes: readonly W[],
         isPreview: boolean,
     ): SemanticControlIntent | null {
-        if (writes.length === 0 || !this.kind.toSessionCommit) {
+        if (writes.length === 0) {
             return null;
         }
         const anchor = sessionAnchor(ctx, panel, bufferPath);
@@ -117,7 +108,7 @@ export class PanelPreviews<P extends WritablePanel, W> {
             intent: null,
             previewApplied: false,
         };
-        if (writes.length === 0 || !this.kind.toSessionCommit) {
+        if (writes.length === 0) {
             return none;
         }
         const target = sessionAnchor(ctx, panel, sessionBuf);
@@ -134,65 +125,7 @@ export class PanelPreviews<P extends WritablePanel, W> {
         };
     }
 
-    /** Preview a solo gesture step's pending writes; returns whether the model shows them. */
-    previewSolo(ctx: PanelContext<P>, panel: P, soloTarget: string): boolean {
-        if (!this.kind.toSessionCommit || !ctx.codeStyle) {
-            return false;
-        }
-        const writes = this.kind.pendingWrites(panel);
-        const previewIntent = this.buildIntent(
-            ctx,
-            panel,
-            soloTarget,
-            writes,
-            true,
-        );
-        if (
-            !previewIntent ||
-            !this.applyIntent(ctx, panel, soloTarget, previewIntent)
-        ) {
-            return false;
-        }
-        this.previewing.set(panel, soloTarget);
-        syncCommittedControlIntent(
-            soloTarget,
-            previewIntent,
-            ctx.codeStyle,
-            this.liveAnchor(ctx, panel),
-        );
-        return true;
-    }
-
-    /** Land a solo preview's final writes in its doc; returns false when `panel` shows none. */
-    commitSolo(ctx: PanelContext<P>, panel: P): boolean {
-        const previewTarget = this.previewing.get(panel);
-        if (!previewTarget) {
-            return false;
-        }
-        this.previewing.delete(panel);
-        const writes = this.kind.pendingWrites(panel);
-        panel.pendingCode.clear();
-        const commitIntent = this.buildIntent(
-            ctx,
-            panel,
-            previewTarget,
-            writes,
-            false,
-        );
-        if (commitIntent) {
-            this.applyIntent(ctx, panel, previewTarget, commitIntent);
-            syncCommittedControlIntent(
-                previewTarget,
-                commitIntent,
-                ctx.codeStyle ?? undefined,
-                this.liveAnchor(ctx, panel),
-            );
-        }
-        syncLocalPreviewToYjs(previewTarget);
-        return true;
-    }
-
-    /** Record the intent of `writes` written straight into a solo buffer. */
+    /** Record the intent of `writes`, which a solo buffer's code and engine both hold. */
     syncSolo(
         ctx: PanelContext<P>,
         panel: P,
@@ -200,7 +133,7 @@ export class PanelPreviews<P extends WritablePanel, W> {
         writes: readonly W[],
         end: boolean,
     ): void {
-        if (writes.length === 0 || !soloTarget || !this.kind.toSessionCommit) {
+        if (!soloTarget) {
             return;
         }
         const syncIntent = this.buildIntent(
@@ -220,11 +153,15 @@ export class PanelPreviews<P extends WritablePanel, W> {
         }
     }
 
-    /** Preview a session gesture step's pending writes in `activeBuf`; returns their intent. */
+    /**
+     * Preview a session gesture step's pending writes in `activeBuf`; returns
+     * their intent. Writes `heard` in the engine are recorded as applied.
+     */
     previewSessionStep(
         ctx: PanelContext<P>,
         panel: P,
         activeBuf: string,
+        heard: boolean,
     ): SemanticControlIntent | null {
         const writes = this.kind.pendingWrites(panel);
         const previewIntent = this.buildIntent(
@@ -236,14 +173,16 @@ export class PanelPreviews<P extends WritablePanel, W> {
         );
         if (previewIntent) {
             if (this.applyIntent(ctx, panel, activeBuf, previewIntent)) {
-                this.previewing.set(panel, activeBuf);
+                this.previewing.add(panel);
             }
-            syncCommittedControlIntent(
-                this.soloBufferId(ctx),
-                previewIntent,
-                ctx.codeStyle ?? undefined,
-                this.liveAnchor(ctx, panel),
-            );
+            if (heard) {
+                syncCommittedControlIntent(
+                    this.soloBufferId(ctx),
+                    previewIntent,
+                    ctx.codeStyle ?? undefined,
+                    this.liveAnchor(ctx, panel),
+                );
+            }
         }
         return previewIntent;
     }

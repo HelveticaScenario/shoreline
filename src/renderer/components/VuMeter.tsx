@@ -194,9 +194,7 @@ export function VuMeter({
         }
         faderDragRef.current = null;
         if (gainRemoteLock) {
-            if (!drag.codeOnly) {
-                mixer.edits.cancelDrag(output.key, 'gain');
-            }
+            mixer.edits.cancelDrag(output.key, 'gain');
             return;
         }
         mixer.gain.commit(output.key, drag.codeOnly);

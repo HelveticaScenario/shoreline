@@ -9,6 +9,18 @@ const origin = (peerId: string) => ({ kind: 'remote-peer', peerId });
 const balanced = (text: string) =>
     text.split('(').length === text.split(')').length;
 
+/** The buffer as `author` left it, or null when nobody else edited it. */
+function viewText(history: PeerEditHistory, author: string): string | null {
+    const chars = history.viewOf(author);
+    return (
+        chars &&
+        chars
+            .filter((c) => c.view)
+            .map((c) => c.text)
+            .join('')
+    );
+}
+
 function setup(initial: string) {
     const doc = new Y.Doc();
     const text = doc.getText('content');
@@ -40,23 +52,10 @@ describe('PeerEditHistory', () => {
         });
         edit('b', () => text.delete(0, 4));
 
-        const view = history.viewOf('a')!;
-        expect(view.text).toBe('kick: $saw(100)\nbass: $sine(60)\n');
+        expect(viewText(history, 'a')).toBe(
+            'kick: $saw(100)\nbass: $sine(60)\n',
+        );
         expect(text.toJSON()).toBe(': ($saw(100)\nbass: $sine(60)\n');
-        const live = text.toJSON();
-        const bass = live.indexOf('bass');
-        expect(
-            view.text.slice(
-                view.fromLive(bass, 'start'),
-                view.fromLive(live.length - 1, 'end'),
-            ),
-        ).toBe('bass: $sine(60)');
-        expect(
-            view.text.slice(
-                view.fromLive(0, 'start'),
-                view.fromLive(live.indexOf('\n'), 'end'),
-            ),
-        ).toBe(': $saw(100)');
     });
 
     it('has no view when only the author edited since the buffer last parsed', () => {
@@ -64,7 +63,7 @@ describe('PeerEditHistory', () => {
         edit('a', () => text.insert(0, '('));
         expect(history.viewOf('a')).toBeNull();
         edit('b', () => text.insert(text.length, '('));
-        expect(history.viewOf('a')?.text).toBe('(a: 1\n');
+        expect(viewText(history, 'a')).toBe('(a: 1\n');
     });
 
     it('never undoes past a state that parsed', () => {
@@ -73,14 +72,14 @@ describe('PeerEditHistory', () => {
         edit('b', () => text.insert(text.length, ')'));
         expect(history.viewOf('a')).toBeNull();
         edit('c', () => text.insert(0, '('));
-        expect(history.viewOf('a')?.text).toBe('(a: 1\n)');
+        expect(viewText(history, 'a')).toBe('(a: 1\n)');
     });
 
     it('leaves edits by nobody in every view', () => {
         const { doc, edit, history, text } = setup('a: 1\n');
         doc.transact(() => text.insert(0, 'disk('), 'disk');
         edit('b', () => text.insert(text.length, 'x'));
-        expect(history.viewOf('a')?.text).toBe('disk(a: 1\n');
+        expect(viewText(history, 'a')).toBe('disk(a: 1\n');
     });
 
     it(
@@ -119,7 +118,7 @@ describe('PeerEditHistory', () => {
                             shown[i].add(v),
                         );
                         for (const author of ['a', 'c']) {
-                            const view = `${history.viewOf(author)!.text}(`;
+                            const view = `${viewText(history, author)}(`;
                             values(view).forEach((v, i) => {
                                 expect([...shown[i]]).toContain(v);
                             });

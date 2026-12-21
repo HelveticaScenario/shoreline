@@ -108,10 +108,7 @@ export class HostSession implements HostRpcTarget {
                     !this.disposed &&
                     this.playback.isPlayingBuffer(mutation.filePath)
                 ) {
-                    this.slotClaims.handleTextMutation(
-                        mutation,
-                        this.peerRegistry.selfId,
-                    );
+                    this.slotClaims.handleTextMutation(mutation);
                 }
             },
             // Only the playing buffer takes scoped runs, which read its
@@ -149,13 +146,9 @@ export class HostSession implements HostRpcTarget {
                     type: 'fileSaved',
                 }),
             onPathDeleted: (normalized) => {
+                const playing = this.playback.getActiveBufferPath();
                 const wasPlayingDeleted =
-                    this.playback.isPlayingBuffer(normalized) ||
-                    (this.playback.getActiveBufferPath() !== null &&
-                        matchesOrUnder(
-                            this.playback.getActiveBufferPath()!,
-                            normalized,
-                        ));
+                    playing !== null && matchesOrUnder(playing, normalized);
                 const editorsChanged = this.editors.deletePath(normalized);
                 this.forgetPath(normalized, wasPlayingDeleted);
                 if (editorsChanged) {
@@ -420,7 +413,11 @@ export class HostSession implements HostRpcTarget {
     syncHostFileFromDisk(relativePath: string, diskContent: string): void {
         try {
             const normalized = normalizeRelativePath(relativePath);
-            this.docs.syncFromDisk(normalized, diskContent);
+            this.docs.syncFromDisk(
+                normalized,
+                diskContent,
+                this.peerRegistry.selfId,
+            );
         } catch {
             // Ignore paths outside workspace or ignored names.
         }
@@ -492,8 +489,9 @@ export class HostSession implements HostRpcTarget {
     writeFileContent(
         relativePath: string,
         rawContent: string,
+        senderId = this.peerRegistry.selfId,
     ): Promise<{ path: string; savedContent: string }> {
-        return this.files.writeFileContent(relativePath, rawContent);
+        return this.files.writeFileContent(relativePath, rawContent, senderId);
     }
 
     getOpenEditorsState(): { openEditors: string[]; openEditorsRev: number } {
@@ -580,10 +578,9 @@ export class HostSession implements HostRpcTarget {
     requestPlaybackRun(
         bufferPath: string,
         trigger: QueuedTrigger,
-        tempoMeta?: { tempo: number; numerator: number; denominator: number },
         senderId = this.peerRegistry.selfId,
     ): Promise<SessionPlaybackRunResult> {
-        return this.runner.run(bufferPath, trigger, tempoMeta, senderId);
+        return this.runner.run(bufferPath, trigger, senderId);
     }
 
     cancelAssetSync(): boolean {

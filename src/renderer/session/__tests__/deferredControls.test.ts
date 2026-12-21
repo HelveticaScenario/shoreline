@@ -12,9 +12,7 @@ import {
 import { createScopeConfigWriter } from '../../components/monaco/scopeZoneSourceEdits';
 import { MixerController } from '../../mixer/MixerController';
 import {
-    clearLocalControlsDiverged,
     fromSessionBufferPath,
-    getSessionBridgeState,
     modelUriToSessionBufferPath,
     setSessionSnapshot,
     toSessionBufferPath,
@@ -149,7 +147,7 @@ describe('deferred multiplayer live controls', () => {
         });
     });
 
-    it('updates local mixer audio live during drag, strips .mts, targets the running patch file even from another tab, and avoids diverging on codeOnly', () => {
+    it('updates local mixer audio live during drag, strips .mts, targets the running patch file even from another tab, and leaves audio alone on codeOnly', () => {
         const commitControlMock = vi.fn(
             async (_intent: SemanticControlIntent) => ({ applied: true }),
         );
@@ -206,10 +204,9 @@ describe('deferred multiplayer live controls', () => {
             '/tmp/session-ws/main.sl',
         );
 
-        // Code-only gesture does not change local audio, so diverged stays false.
+        // A code-only gesture does not change local audio.
         mixer.gain.change('bass', -3, true);
         expect(setModuleParam).not.toHaveBeenCalled();
-        expect(getSessionBridgeState().diverged).toBe(false);
         mixer.gain.commit('bass', true);
         expect(commitControlMock).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -221,13 +218,12 @@ describe('deferred multiplayer live controls', () => {
         );
         commitControlMock.mockClear();
 
-        // Live drag updates local engine immediately, never mutates Monaco,
-        // sends zero network commits mid-drag, and flags local divergence.
+        // A live drag plays at once, never writes to Monaco,
+        // and sends no commit mid-drag.
         mixer.gain.change('bass', -6, false);
         expect(setModuleParam).toHaveBeenCalledTimes(1);
         expect(pushEditOperations).not.toHaveBeenCalled();
         expect(commitControlMock).not.toHaveBeenCalled();
-        expect(getSessionBridgeState().diverged).toBe(true);
 
         // Flushing during multiplayer never writes directly to Monaco.
         mixer.edits.flush();
@@ -258,10 +254,6 @@ describe('deferred multiplayer live controls', () => {
                 trackKey: 'bass',
             }),
         );
-
-        // Synced Update clears the divergence indicator.
-        clearLocalControlsDiverged();
-        expect(getSessionBridgeState().diverged).toBe(false);
     });
 
     it('releases a mixer drag a peer took over, so the next drag requests the lock again', () => {
@@ -308,7 +300,7 @@ describe('deferred multiplayer live controls', () => {
         expect(locks).toEqual([true, false, true]);
     });
 
-    it('defers scope config edits using stripped .mts URI without marking audio diverged', () => {
+    it("commits scope config edits through the Host, under a .mts model's own path", () => {
         const commitControlMock = vi.fn(
             async (_intent: SemanticControlIntent) => ({ applied: true }),
         );
@@ -341,7 +333,6 @@ describe('deferred multiplayer live controls', () => {
 
         writeScope(0, { height: 160 });
         expect(pushEditOperations).not.toHaveBeenCalled();
-        expect(getSessionBridgeState().diverged).toBe(false);
         expect(commitControlMock).toHaveBeenCalledWith({
             anchorOffset: scopeOffset,
             anchorRelPos: undefined,

@@ -5,17 +5,14 @@ import type {
     DSLExecuteResult,
     TransportSnapshot,
 } from '../../../shared/ipcTypes';
+import type { PatchUpdateDiff } from '../../../shared/dsl/slotTypes';
 import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
 import {
-    clearLocalControlsDiverged,
     fromSessionBufferPath,
     isInMultiplayerSession,
     toSessionBufferPath,
 } from '../../session/sessionBridge';
-import {
-    flushActiveSliderDrag,
-    flushPendingAutoClaims,
-} from '../../session/sessionControlDrag';
+import { flushActiveSliderDrag } from '../../session/sessionControlDrag';
 import { unformatPath } from '../../components/monaco/monacoHelpers';
 import { setInterpolationResolutions } from '../../components/monaco/moduleStateTracking';
 import electronAPI from '../../electronAPI';
@@ -35,8 +32,10 @@ import {
     releaseRunningPatchUi,
 } from '../patchUi';
 import {
-    type SlotRunPayload,
+    type PendingSlotRun,
+    beginSlotRun,
     clearSlotRunState,
+    dropSlotRun,
     recordSlotRun,
     renameSlotRunBuffer,
 } from '../slotRunState';
@@ -131,14 +130,15 @@ export function usePatchRunner({
     /** The UI on screen, whose editor decorations are released when the
      *  next one replaces it. */
     const shownRef = useRef(NO_PATCH_UI);
-    /** The UI and error of a queued update the audio thread has yet to
-     *  apply, and the running buffer to point back at if it is cancelled. */
+    /** The UI and played source of a queued update the audio thread has yet
+     *  to apply, and the running buffer to point back at if it is cancelled. */
     const pendingRef = useRef<{
         updateId: number;
         ui: PatchUi;
         clickMark: number;
         previousRunning: RunningBuffer;
-        slotRun: SlotRunPayload;
+        slotRun: PendingSlotRun;
+        played: { diff?: PatchUpdateDiff; source: string };
     } | null>(null);
     const lastResultRef = useRef<DSLExecuteResult | null>(null);
     /** Bumped by each show and stop, so a `getModuleParams` reply for an
@@ -272,8 +272,6 @@ export function usePatchRunner({
             eqController.discardPending();
             keyframesController.discardPending();
             mixer.edits.flush();
-        } else {
-            flushControlEdits();
         }
         // A mute or solo click from here on is missing from the source this
         // run compiles, though the engine applies it on top of the patch.
@@ -285,7 +283,8 @@ export function usePatchRunner({
         if (model) {
             reportClosing(model);
         }
-        const result = await electronAPI.executeDSL({
+        const slotRun = beginSlotRun(bufferId);
+        const executed = electronAPI.executeDSL({
             atBar,
             ...(editorSource !== undefined ? { editorSource } : {}),
             source: code,
@@ -294,11 +293,17 @@ export function usePatchRunner({
             uri: model?.uri.toString() ?? bufferId ?? undefined,
             version: model?.getVersionId(),
         });
+        const result = await executed.catch((err: unknown) => {
+            dropSlotRun(slotRun);
+            throw err;
+        });
         if (result.cancelled) {
+            dropSlotRun(slotRun);
             return;
         }
         lastResultRef.current = result;
         if (!result.success) {
+            dropSlotRun(slotRun);
             if (result.interpolationResolutions) {
                 setInterpolationResolutions(result.interpolationResolutions);
             }
@@ -312,13 +317,7 @@ export function usePatchRunner({
             pendingRef.current?.previousRunning ?? runningRef.current;
         setIsClockRunning(true);
         setRunning({ bufferId, sourceId });
-        const slotRun: SlotRunPayload = {
-            bufferId,
-            committedSource: code,
-            diff: result.slotDiff,
-            patch: result.appliedPatch,
-            source: editorSource ?? code,
-        };
+        const played = { diff: result.slotDiff, source: code };
 
         // Read at call time, so a run started as the editor mounts still
         // decorates it, while never attaching decorations to a different tab.
@@ -338,7 +337,10 @@ export function usePatchRunner({
             sourceId,
         );
         // A queued update that was never applied gives way to this one.
-        disposePatchUi(pendingRef.current?.ui ?? null);
+        if (pendingRef.current) {
+            disposePatchUi(pendingRef.current.ui);
+            dropSlotRun(pendingRef.current.slotRun);
+        }
         const queued =
             result.queued ?? (trigger === 'NextBar' || trigger === 'NextBeat');
         if (queued && result.updateId != null) {
@@ -346,6 +348,7 @@ export function usePatchRunner({
             // applies, so its view zones keep working meanwhile.
             pendingRef.current = {
                 clickMark,
+                played,
                 previousRunning,
                 slotRun,
                 ui,
@@ -354,7 +357,7 @@ export function usePatchRunner({
         } else {
             pendingRef.current = null;
             errors.clear();
-            recordSlotRun(slotRun);
+            recordSlotRun(slotRun, played);
             show(ui, clickMark);
         }
     };
@@ -371,7 +374,6 @@ export function usePatchRunner({
                 // reach it first.
                 flushActiveSliderDrag();
                 flushControlEdits();
-                await flushPendingAutoClaims();
                 // A superseded run settles as `cancelled`, which is not an
                 // error; the Host's broadcast applies a committed one.
                 await electronAPI.session.playbackRun(
@@ -381,6 +383,8 @@ export function usePatchRunner({
                 return;
             }
         }
+        // Before the text is read, so the run compiles what the drags wrote.
+        flushControlEdits();
         const matching =
             effectiveBufferId === activeBufferId
                 ? null
@@ -407,7 +411,6 @@ export function usePatchRunner({
 
     /** Apply a synced Play / Update / Stop command broadcast by the session Host. */
     const applySessionPlayback = (command: SessionPlaybackCommand) => {
-        clearLocalControlsDiverged(true);
         if (command.kind === 'stop') {
             void stopLocal();
             return;
@@ -447,11 +450,12 @@ export function usePatchRunner({
         if (transport.lastAppliedUpdateId >= pending.updateId) {
             pendingRef.current = null;
             errors.clear();
-            recordSlotRun(pending.slotRun);
+            recordSlotRun(pending.slotRun, pending.played);
             show(pending.ui, pending.clickMark);
         } else if (transport.lastCancelledUpdateId === pending.updateId) {
             pendingRef.current = null;
             disposePatchUi(pending.ui);
+            dropSlotRun(pending.slotRun);
             setRunning(pending.previousRunning);
         }
     };
@@ -461,6 +465,7 @@ export function usePatchRunner({
         clearSlotRunState();
         if (pendingRef.current) {
             disposePatchUi(pendingRef.current.ui);
+            dropSlotRun(pendingRef.current.slotRun);
             pendingRef.current = null;
         }
         await electronAPI.synthesizer.stop();

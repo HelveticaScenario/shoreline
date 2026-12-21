@@ -19,6 +19,8 @@ import {
 import { rangeOfSpan } from '../components/monaco/positions';
 import { requestStatementFormat } from '../components/monaco/languageServer/formatStatement';
 import {
+    landBufferGesture,
+    previewBufferGesture,
     runBufferGestureEdit,
     stopBufferUndoCapturing,
 } from '../session/sessionBufferHooks';
@@ -85,9 +87,10 @@ async function formatLastStep(
 }
 
 /**
- * One gesture's writes to `model`. Its undo step is closed after every write
- * and reopened by the next, so text typed during a drag, or after a drag that
- * never ended, is a step of its own.
+ * One gesture's writes to `model`. The buffer's doc, and so its peers' code,
+ * takes them once, when the gesture ends. In the model, its undo step is
+ * closed after every write and reopened by the next, so text typed during a
+ * drag, or after a drag that never ended, is a step of its own.
  */
 export class EditGesture {
     private readonly literals = new Map<string, TrackedLiteral>();
@@ -186,6 +189,7 @@ export class EditGesture {
         if (model.isDisposed()) {
             return;
         }
+        landBufferGesture(model.uri);
         const range = reshaped?.getRange(0);
         if (range && this.version === model.getVersionId()) {
             void formatLastStep(model, this.offsetInside(range));
@@ -214,7 +218,17 @@ export class EditGesture {
                 ? keepSelections.getSelections()
                 : null;
         let written: IRange[] = [];
-        runBufferGestureEdit(model.uri, isContinuation, () => {
+        const offsets = edits
+            .map(({ range, text }) => {
+                const start = model.getOffsetAt({
+                    column: range.startColumn,
+                    lineNumber: range.startLineNumber,
+                });
+                const length = model.getValueLengthInRange(range);
+                return { end: start + length, start, text };
+            })
+            .sort((a, b) => b.start - a.start);
+        previewBufferGesture(model.uri, isContinuation, offsets, () => {
             model.pushEditOperations(selections, edits, (inverse) => {
                 written = inverse.map((edit) => edit.range);
                 return selections;

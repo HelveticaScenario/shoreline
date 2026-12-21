@@ -23,10 +23,18 @@ export function createSessionSim(options: {
     schemas?: readonly ModuleSchema[];
     undoCaptureTimeout?: number;
     filePath?: string;
+    /** Called while each run is checked, before it lands. */
+    whileValidating?: () => void;
 }) {
     const filePath = options.filePath ?? 'song.sl';
     const { hostPeerId } = options;
-    const bridge = makeBridge({ getSchemas: () => options.schemas ?? [] });
+    const bridge = makeBridge({
+        getSchemas: () => options.schemas ?? [],
+        validatePlaybackCandidate: () => {
+            options.whileValidating?.();
+            return Promise.resolve({});
+        },
+    });
     const playback = new HostPlaybackController(bridge, () => {});
     let slotClaims: HostSlotClaims | null = null;
 
@@ -37,7 +45,7 @@ export function createSessionSim(options: {
         initialSource: options.initialSource,
         onTextMutated: (mutation) => {
             if (playback.isPlayingBuffer(mutation.filePath)) {
-                slotClaims?.handleTextMutation(mutation, hostPeerId);
+                slotClaims?.handleTextMutation(mutation);
             }
         },
         parsesWhole: (path, text) =>
@@ -79,7 +87,7 @@ export function createSessionSim(options: {
         senderId: string,
         trigger: QueuedTrigger = 'Immediate',
     ) =>
-        (await runner.run(filePath, trigger, undefined, senderId)) as Extract<
+        (await runner.run(filePath, trigger, senderId)) as Extract<
             SessionPlaybackCommand,
             { kind: 'run' }
         >;
@@ -109,6 +117,7 @@ export function createSessionSim(options: {
         },
         docText: () => docs.getContent(filePath) ?? '',
         editAt: peerDocs.editAt,
+        editReplace: peerDocs.editReplace,
         /** A mixer edit the host applies for `peerId`, outside their undo history. */
         hostControlEdit: (
             peerId: string,

@@ -2,180 +2,132 @@ import { normalizeLf } from '../../shared/sessionPaths';
 import { LOCAL_ORIGIN, type RendererDocEntry } from './yjsDocEntry';
 import {
     applyLocalChangesToYText,
+    rangeBetween,
     type BindableTextModel,
     type LocalContentChange,
 } from './yjsModelOps';
 import {
-    composePreview,
-    computePreviewSpan,
+    growthOf,
     LOCAL_PREVIEW_OWNER,
+    modelStarts,
     regionsAfterLanding,
-    shiftRegions,
-    type PreviewSpan,
+    shiftRegion,
+    textDiff,
+    type PreviewRegion,
+    type TextEdit,
 } from './yjsPreviewRegions';
-
-export interface CodePreviewEdit {
-    start: number;
-    end: number;
-    text: string;
-}
-
-/** Forget `entry`'s previews: its model shows its doc. */
-export function clearPreview(entry: RendererDocEntry): void {
-    entry.previewSpan = null;
-    entry.previewRegions = [];
-}
 
 /** Apply sequential offset edits to `model`, inside `withApplyingRemote` so listeners ignore them. */
 export function applyPreviewEditsToModel(
     model: BindableTextModel,
-    edits: readonly CodePreviewEdit[],
+    edits: readonly TextEdit[],
     withApplyingRemote: (fn: () => void) => void,
 ): void {
     withApplyingRemote(() => {
-        for (const edit of edits) {
-            const start = model.getPositionAt(edit.start);
-            const end = model.getPositionAt(edit.end);
+        for (const { end, start, text } of edits) {
             model.applyEdits([
                 {
                     forceMoveMarkers: false,
-                    range: {
-                        endColumn: end.column,
-                        endLineNumber: end.lineNumber,
-                        startColumn: start.column,
-                        startLineNumber: start.lineNumber,
-                    },
-                    text: edit.text,
+                    range: rangeBetween(model, start, end),
+                    text,
                 },
             ]);
         }
     });
 }
 
-/** Replace the region where `entry`'s doc differs from `modelText` under `LOCAL_ORIGIN`. */
-export function applyModelDiff(
+/** Put the text of `landing`, some of `entry`'s regions, in its doc. */
+function landRegions(
     entry: RendererDocEntry,
-    modelText: string,
+    landing: readonly PreviewRegion[],
 ): void {
-    const span = computePreviewSpan(entry.text.toJSON(), modelText);
-    if (!span) {
+    if (landing.length === 0) {
         return;
     }
+    const docText = entry.text.toJSON();
     entry.doc.transact(() => {
-        if (span.docEnd > span.start) {
-            entry.text.delete(span.start, span.docEnd - span.start);
-        }
-        if (span.modelEnd > span.start) {
-            entry.text.insert(
-                span.start,
-                modelText.slice(span.start, span.modelEnd),
-            );
+        for (const r of [...landing].reverse()) {
+            const diff = textDiff(docText.slice(r.docStart, r.docEnd), r.text);
+            if (diff) {
+                entry.text.delete(
+                    r.docStart + diff.start,
+                    diff.end - diff.start,
+                );
+                entry.text.insert(r.docStart + diff.start, diff.text);
+            }
         }
     }, LOCAL_ORIGIN);
+    entry.previewRegions = regionsAfterLanding(entry.previewRegions, landing);
 }
 
 /**
- * Commit the model's text into `entry`'s doc as one undo step of its own,
- * keeping the previews of other peers' controls while the model shows
- * nothing else. Returns whether the doc changed.
+ * Land this peer's own previews in `entry`'s doc as one undo step, which a
+ * gesture's formatting can still join. Other peers' previews stay
+ * uncommitted. Returns whether the doc changed.
  */
-export function commitPreviewText(
-    entry: RendererDocEntry,
-    modelText: string,
-): boolean {
-    const docText = entry.text.toJSON();
-    const regions =
-        entry.previewRegions !== null &&
-        composePreview(docText, entry.previewRegions) === modelText
-            ? entry.previewRegions
-            : [];
-    const kept = regionsAfterLanding(regions, LOCAL_PREVIEW_OWNER);
-    const target =
-        kept.length > 0
-            ? composePreview(
-                  docText,
-                  regions.filter((r) => r.owner === LOCAL_PREVIEW_OWNER),
-              )
-            : modelText;
-    entry.previewRegions = kept;
-    entry.previewSpan = computePreviewSpan(target, modelText);
-    if (target === docText) {
+export function commitLocalPreview(entry: RendererDocEntry): boolean {
+    const landing = entry.previewRegions.filter((r) =>
+        r.owners.includes(LOCAL_PREVIEW_OWNER),
+    );
+    if (landing.length === 0) {
         return false;
     }
-    // Closing the capture group on both sides keeps a continuous drag one
-    // atomic undo step, never merged with preceding typing.
     entry.undoManager.stopCapturing();
-    applyModelDiff(entry, target);
-    entry.undoManager.stopCapturing();
-    entry.lastEditKind = null;
+    landRegions(entry, landing);
+    entry.lastEditKind = 'gesture';
     return true;
 }
 
 /**
- * Apply local Monaco changes to a doc whose model shows a preview: changes
- * outside the preview map onto doc offsets, and a change touching it commits
- * the model's text over the whole differing region.
+ * Apply local Monaco changes, in offsets of the model before them, to a
+ * hydrated doc. A preview a change reaches into was edited as the model
+ * showed it, so its text lands first; changes map around the others.
  */
-export function applyLocalChangesAroundPreview(
-    entry: RendererDocEntry,
-    span: PreviewSpan,
-    changes: readonly LocalContentChange[],
-    readModelText: () => string | null,
-): void {
-    const delta = span.modelEnd - span.docEnd;
-    const sorted = [...changes].sort((a, b) => b.rangeOffset - a.rangeOffset);
-    const overlaps = sorted.some(
-        (c) =>
-            c.rangeOffset < span.modelEnd &&
-            c.rangeOffset + c.rangeLength > span.start,
-    );
-    if (!overlaps) {
-        let shiftBefore = 0;
-        const mapped = sorted.map((c) => {
-            if (c.rangeOffset >= span.modelEnd) {
-                return {
-                    rangeLength: c.rangeLength,
-                    rangeOffset: c.rangeOffset - delta,
-                    text: c.text,
-                };
-            }
-            shiftBefore += normalizeLf(c.text).length - c.rangeLength;
-            return c;
-        });
-        applyLocalChangesToYText(entry.doc, entry.text, mapped, LOCAL_ORIGIN);
-        entry.previewSpan = {
-            docEnd: span.docEnd + shiftBefore,
-            modelEnd: span.modelEnd + shiftBefore,
-            start: span.start + shiftBefore,
-        };
-        entry.previewRegions =
-            entry.previewRegions &&
-            shiftRegions(entry.previewRegions, shiftBefore);
-        return;
-    }
-    // An edit touching the preview was typed against the preview text, so the
-    // doc takes the model's text over the whole region that differs.
-    const modelText = readModelText();
-    if (modelText !== null) {
-        applyModelDiff(entry, modelText);
-    }
-    clearPreview(entry);
-}
-
-/** Apply local Monaco changes to a hydrated doc, mapping them around any preview the model shows. */
 export function applyLocalChangesToEntry(
     entry: RendererDocEntry,
     changes: readonly LocalContentChange[],
-    readModelText: () => string | null,
 ): void {
-    if (entry.previewSpan !== null) {
-        applyLocalChangesAroundPreview(
-            entry,
-            entry.previewSpan,
-            changes,
-            readModelText,
-        );
-    } else {
+    if (entry.previewRegions.length === 0) {
         applyLocalChangesToYText(entry.doc, entry.text, changes, LOCAL_ORIGIN);
+        return;
     }
+    entry.doc.transact(() => {
+        const { previewRegions } = entry;
+        const starts = modelStarts(previewRegions);
+        landRegions(
+            entry,
+            previewRegions.filter((r, i) =>
+                changes.some(
+                    (c) =>
+                        c.rangeOffset < starts[i] + r.text.length &&
+                        c.rangeOffset + c.rangeLength > starts[i],
+                ),
+            ),
+        );
+        const regions = entry.previewRegions;
+        const shownAt = modelStarts(regions);
+        const isBefore = (i: number, c: LocalContentChange) =>
+            shownAt[i] + regions[i].text.length <= c.rangeOffset;
+        const mapped = changes.map((c) => ({
+            ...c,
+            rangeOffset:
+                c.rangeOffset -
+                growthOf(regions.filter((_, i) => isBefore(i, c))),
+        }));
+        applyLocalChangesToYText(entry.doc, entry.text, mapped, LOCAL_ORIGIN);
+        entry.previewRegions = regions.map((r, i) =>
+            shiftRegion(
+                r,
+                changes.reduce(
+                    (shift, c) =>
+                        isBefore(i, c)
+                            ? shift
+                            : shift +
+                              normalizeLf(c.text).length -
+                              c.rangeLength,
+                    0,
+                ),
+            ),
+        );
+    }, LOCAL_ORIGIN);
 }

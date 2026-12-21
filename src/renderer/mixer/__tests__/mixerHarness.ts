@@ -1,7 +1,8 @@
 import type { editor } from 'monaco-editor';
 import { vi } from 'vitest';
 
-import { realTextModel } from '../../app/__tests__/realTextModel';
+import '../../app/__tests__/realTextModel';
+import { boundTextModel } from '../../session/__tests__/boundTextModel';
 import {
     isTrackStatement,
     parseShoreline,
@@ -54,7 +55,7 @@ function labelPosition(model: editor.ITextModel, name: string) {
  * `engine.gates`, and `text()` reads the editor's document.
  */
 export function mixerOn(source: string, outputs: VuMeterDef[]) {
-    const document = realTextModel(source);
+    const document = boundTextModel(source);
     const { model } = document;
     const anchors = createModelAnchors(
         model,

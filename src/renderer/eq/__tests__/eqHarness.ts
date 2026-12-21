@@ -32,6 +32,7 @@ export function eqPanel(params: RawEqParams): PanelRuntime {
 export function eqOn(
     source: string,
     { sections }: Pick<RawEqParams, 'sections'>,
+    uri?: string,
 ) {
     const panel = emptyEqPanel(
         { ...DEF, sourceLocation: { column: 1, line: 1, offset: 0 } },
@@ -39,5 +40,5 @@ export function eqOn(
     );
     panel.params.sections = sections;
     panel.engineParams = structuredClone(panel.params);
-    return { ...panelOn<PanelRuntime>(source, '$eq'), panel };
+    return { ...panelOn<PanelRuntime>(source, '$eq', uri), panel };
 }

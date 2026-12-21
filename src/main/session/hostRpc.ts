@@ -56,6 +56,7 @@ export interface HostRpcTarget {
     writeFileContent: (
         relativePath: string,
         content: string,
+        senderId: string,
     ) => Promise<{ path: string; savedContent: string }>;
     openSharedEditor: (relativePath: string) => Promise<void>;
     createUntitledBuffer: (content: string) => { path: string };
@@ -82,9 +83,6 @@ export interface HostRpcTarget {
     requestPlaybackRun: (
         bufferPath: string,
         trigger: QueuedTrigger,
-        tempoMeta:
-            | { tempo: number; numerator: number; denominator: number }
-            | undefined,
         senderId: string,
     ) => Promise<SessionPlaybackRunResult>;
     requestPlaybackStop: (senderId: string) => SessionPlaybackCommand;
@@ -185,7 +183,7 @@ export function registerHostRpcResponders(
         const { path: rawPath, content } =
             RpcWriteFileParamSchema.parse(params);
         const normalized = normalizeRelativePath(rawPath);
-        const res = await target.writeFileContent(normalized, content);
+        const res = await target.writeFileContent(normalized, content, peerId);
         guest.openFiles.add(normalized);
         const step2 = target.docs.encodeSyncStep2(normalized);
         if (step2) {
@@ -216,12 +214,10 @@ export function registerHostRpcResponders(
     });
 
     rpc.respond('playbackRun', (params) => {
-        const { bufferPath, trigger, tempoMeta } =
-            RpcPlaybackRunParamSchema.parse(params);
+        const { bufferPath, trigger } = RpcPlaybackRunParamSchema.parse(params);
         return target.requestPlaybackRun(
             bufferPath,
             trigger as QueuedTrigger,
-            tempoMeta,
             peerId,
         );
     });

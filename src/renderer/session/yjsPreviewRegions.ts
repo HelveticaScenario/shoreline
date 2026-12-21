@@ -1,49 +1,32 @@
-/** The region where a model showing an uncommitted preview differs from its doc. */
-export interface PreviewSpan {
+import { simpleDiffString } from 'lib0/diff';
+
+/** A text edit in offsets of the text it applies to. */
+export interface TextEdit {
     start: number;
-    docEnd: number;
-    modelEnd: number;
+    end: number;
+    text: string;
 }
 
-export function computePreviewSpan(
-    docText: string,
-    modelText: string,
-): PreviewSpan | null {
-    if (docText === modelText) {
+/** The one edit that turns `from` into `to`, or null when they are equal. */
+export function textDiff(from: string, to: string): TextEdit | null {
+    if (from === to) {
         return null;
     }
-    const minLen = Math.min(docText.length, modelText.length);
-    let prefix = 0;
-    while (
-        prefix < minLen &&
-        docText.charCodeAt(prefix) === modelText.charCodeAt(prefix)
-    ) {
-        prefix += 1;
-    }
-    let suffix = 0;
-    while (
-        suffix < minLen - prefix &&
-        docText.charCodeAt(docText.length - 1 - suffix) ===
-            modelText.charCodeAt(modelText.length - 1 - suffix)
-    ) {
-        suffix += 1;
-    }
-    return {
-        docEnd: docText.length - suffix,
-        modelEnd: modelText.length - suffix,
-        start: prefix,
-    };
+    const { index, insert, remove } = simpleDiffString(from, to);
+    return { end: index + remove, start: index, text: insert };
 }
 
 /** The owner of the previews this peer's own controls show. */
 export const LOCAL_PREVIEW_OWNER = 'local';
 
 /**
- * One control's uncommitted preview: the model shows `text` in place of the
- * doc's `[docStart, docEnd)`. A doc's regions are sorted and never overlap.
+ * An uncommitted preview: the model shows `text` in place of the doc's
+ * `[docStart, docEnd)`. A doc's regions are sorted and never meet, and the
+ * model's text is always `composePreview` of its doc and regions. Controls
+ * previewing the same text share one region, which lands or goes as a whole.
  */
 export interface PreviewRegion {
-    owner: string;
+    owners: readonly string[];
     docStart: number;
     docEnd: number;
     text: string;
@@ -56,8 +39,12 @@ export interface DocEdit {
     text: string;
 }
 
-/** How much longer the model is than the doc over `region`. */
-const growth = (r: PreviewRegion) => r.text.length - (r.docEnd - r.docStart);
+/** How much longer the model is than the doc over `regions`. */
+export const growthOf = (regions: readonly PreviewRegion[]) =>
+    regions.reduce(
+        (sum, r) => sum + r.text.length - (r.docEnd - r.docStart),
+        0,
+    );
 
 /** The model text `regions` show over `docText`. */
 export function composePreview(
@@ -73,131 +60,102 @@ export function composePreview(
     return out + docText.slice(at);
 }
 
-/** Whether `edit` changes text a preview over `[start, end)` replaced, or lands strictly inside it. */
-function touches(
-    edit: { startOffset: number; endOffset: number },
-    start: number,
-    end: number,
-): boolean {
-    if (edit.startOffset === edit.endOffset) {
-        return start === end
-            ? edit.startOffset === start
-            : edit.startOffset > start && edit.startOffset < end;
-    }
-    return edit.startOffset < end && edit.endOffset > start;
+/** Where each region's text starts in the model. */
+export function modelStarts(regions: readonly PreviewRegion[]): number[] {
+    let shown = 0;
+    return regions.map((r) => {
+        const start = r.docStart + shown;
+        shown += growthOf([r]);
+        return start;
+    });
+}
+
+export function shiftRegion(r: PreviewRegion, shift: number): PreviewRegion {
+    return { ...r, docEnd: r.docEnd + shift, docStart: r.docStart + shift };
 }
 
 /**
- * The regions that outlast `edits` to the doc, moved to the new doc's
- * offsets. A region an edit touches is dropped: the doc's text replaces it.
+ * The regions once `owner` previews `edit`, in model offsets, over them. An
+ * edit meeting other regions joins them into one that all their owners share,
+ * and a region that reads as the doc does is gone.
+ */
+export function regionsAfterPreviewEdit(
+    docText: string,
+    regions: readonly PreviewRegion[],
+    owner: string,
+    edit: TextEdit,
+): PreviewRegion[] {
+    const model = composePreview(docText, regions);
+    if (model.slice(edit.start, edit.end) === edit.text) {
+        return [...regions];
+    }
+    const starts = modelStarts(regions);
+    const endOf = (i: number) => starts[i] + regions[i].text.length;
+    const before = regions.filter((_, i) => endOf(i) < edit.start);
+    const after = regions.filter((_, i) => starts[i] > edit.end);
+    const metEnd = regions.length - after.length;
+    const met = regions.slice(before.length, metEnd);
+    const start =
+        met.length > 0
+            ? Math.min(edit.start, starts[before.length])
+            : edit.start;
+    const end =
+        met.length > 0 ? Math.max(edit.end, endOf(metEnd - 1)) : edit.end;
+    const shown = growthOf(before);
+    const region: PreviewRegion = {
+        docEnd: end - shown - growthOf(met),
+        docStart: start - shown,
+        owners: [...new Set([...met.flatMap((r) => r.owners), owner])],
+        text:
+            model.slice(start, edit.start) +
+            edit.text +
+            model.slice(edit.end, end),
+    };
+    const asDoc = docText.slice(region.docStart, region.docEnd) === region.text;
+    return [...before, ...(asDoc ? [] : [region]), ...after];
+}
+
+/**
+ * Each region moved to the new doc's offsets after `edits` to the doc, or
+ * null for one an edit meets: the doc's text replaces it.
  */
 export function regionsAfterDocEdits(
     regions: readonly PreviewRegion[],
     edits: readonly DocEdit[],
-): PreviewRegion[] {
-    const kept: PreviewRegion[] = [];
-    for (const r of regions) {
-        if (edits.some((e) => touches(e, r.docStart, r.docEnd))) {
-            continue;
-        }
+): Array<PreviewRegion | null> {
+    return regions.map((r) => {
         let shift = 0;
         for (const e of edits) {
-            if (e.endOffset <= r.docStart) {
+            if (e.startOffset <= r.docEnd && e.endOffset >= r.docStart) {
+                return null;
+            }
+            if (e.endOffset < r.docStart) {
                 shift += e.text.length - (e.endOffset - e.startOffset);
             }
         }
-        kept.push({
-            ...r,
-            docEnd: r.docEnd + shift,
-            docStart: r.docStart + shift,
-        });
-    }
-    return kept;
+        return shiftRegion(r, shift);
+    });
 }
 
-/**
- * The regions once `owner`'s preview makes the model `modelText`: the others
- * stay, and `owner`'s is wherever the model differs from them. Null when
- * `owner`'s change reaches or meets another owner's region, so the two can no
- * longer be told apart.
- */
-export function regionsWithOwnerPreview(
-    docText: string,
-    regions: readonly PreviewRegion[],
-    owner: string,
-    modelText: string,
-): PreviewRegion[] | null {
-    const others = regions.filter((r) => r.owner !== owner);
-    const span = computePreviewSpan(composePreview(docText, others), modelText);
-    if (!span) {
-        return others;
-    }
-    let shown = 0;
-    let insertAt = 0;
-    for (const r of others) {
-        const start = r.docStart + shown;
-        const end = start + r.text.length;
-        // A change meeting another region could belong to either.
-        if (span.start <= end && span.docEnd >= start) {
-            return null;
-        }
-        if (end <= span.start) {
-            shown += growth(r);
-            insertAt += 1;
-        }
-    }
-    const docStart = span.start - shown;
-    const region: PreviewRegion = {
-        docEnd: docStart + (span.docEnd - span.start),
-        docStart,
-        owner,
-        text: modelText.slice(span.start, span.modelEnd),
-    };
-    return [...others.slice(0, insertAt), region, ...others.slice(insertAt)];
-}
-
-/** The regions moved `shift` characters by doc edits that all land before them. */
-export function shiftRegions(
-    regions: readonly PreviewRegion[],
-    shift: number,
-): PreviewRegion[] {
-    return regions.map((r) => ({
-        ...r,
-        docEnd: r.docEnd + shift,
-        docStart: r.docStart + shift,
-    }));
-}
-
-/**
- * The regions left once `owner`'s lands in the doc, which then reads
- * `composePreview(docText, [owner's region])`.
- */
+/** `regions` without those of `landed` (some of them) once their text is in the doc. */
 export function regionsAfterLanding(
     regions: readonly PreviewRegion[],
-    owner: string,
+    landed: readonly PreviewRegion[],
 ): PreviewRegion[] {
-    const landed = regions.find((r) => r.owner === owner);
-    if (!landed) {
-        return [...regions];
-    }
     return regions
-        .filter((r) => r !== landed)
+        .filter((r) => !landed.includes(r))
         .map((r) =>
-            r.docStart >= landed.docEnd
-                ? {
-                      ...r,
-                      docEnd: r.docEnd + growth(landed),
-                      docStart: r.docStart + growth(landed),
-                  }
-                : r,
+            shiftRegion(
+                r,
+                growthOf(landed.filter((l) => l.docStart < r.docStart)),
+            ),
         );
 }
 
 /**
  * Edits that turn the model from `oldModel` into `newModel`, both showing the
- * `kept` previews, without rewriting them: one edit per gap between previews,
- * in `oldModel` offsets. Null when `oldModel` does not show them where
- * `oldStarts` says.
+ * `kept` previews, without rewriting them: at most one per gap between
+ * previews, in `oldModel` offsets.
  */
 export function editsAroundPreviews(
     oldModel: string,
@@ -205,44 +163,29 @@ export function editsAroundPreviews(
     newModel: string,
     newStarts: readonly number[],
     texts: readonly string[],
-): { start: number; end: number; text: string }[] | null {
-    const edits: { start: number; end: number; text: string }[] = [];
+): TextEdit[] {
+    const edits: TextEdit[] = [];
     let oldAt = 0;
     let newAt = 0;
     for (let i = 0; i <= texts.length; i += 1) {
-        const oldEnd = i < texts.length ? oldStarts[i] : oldModel.length;
-        const newEnd = i < texts.length ? newStarts[i] : newModel.length;
-        if (
-            i < texts.length &&
-            oldModel.slice(oldEnd, oldEnd + texts[i].length) !== texts[i]
-        ) {
-            return null;
-        }
-        const span = computePreviewSpan(
+        const last = i === texts.length;
+        const oldEnd = last ? oldModel.length : oldStarts[i];
+        const newEnd = last ? newModel.length : newStarts[i];
+        const diff = textDiff(
             oldModel.slice(oldAt, oldEnd),
             newModel.slice(newAt, newEnd),
         );
-        if (span) {
+        if (diff) {
             edits.push({
-                end: oldAt + span.docEnd,
-                start: oldAt + span.start,
-                text: newModel.slice(newAt + span.start, newAt + span.modelEnd),
+                end: oldAt + diff.end,
+                start: oldAt + diff.start,
+                text: diff.text,
             });
         }
-        if (i < texts.length) {
+        if (!last) {
             oldAt = oldEnd + texts[i].length;
             newAt = newEnd + texts[i].length;
         }
     }
     return edits;
-}
-
-/** Where each region's text starts in the model. */
-export function modelStarts(regions: readonly PreviewRegion[]): number[] {
-    let shown = 0;
-    return regions.map((r) => {
-        const start = r.docStart + shown;
-        shown += growth(r);
-        return start;
-    });
 }

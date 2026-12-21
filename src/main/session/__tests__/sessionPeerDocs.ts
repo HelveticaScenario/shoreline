@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { vi } from 'vitest';
 import * as Y from 'yjs';
 import type { DocTextMutation } from '../docTextMutation';
@@ -7,8 +8,10 @@ import { WorkspaceDocStore } from '../workspaceDoc';
 export function makeBridge(
     overrides: Partial<SessionHostBridge> = {},
 ): SessionHostBridge {
+    const installIdentity = randomUUID();
     return {
         cacheRoot: '/tmp/test-cache',
+        discardPreparedSessionPatch: vi.fn(),
         getCodeStyle: () => ({
             bracketSpacing: true,
             printWidth: 80,
@@ -18,12 +21,14 @@ export function makeBridge(
             useTabs: false,
         }),
         getHostWorkspaceRoot: () => '/tmp/ws',
+        getInstallIdentity: () => installIdentity,
         listWorkspaceTree: async () => [],
         onClockConfig: vi.fn(),
         onFileSaved: vi.fn(),
         onPlaybackCommand: vi.fn(),
         onStateChange: vi.fn(),
         onYjsUpdate: vi.fn(),
+        prepareSessionPatch: async () => {},
         ...overrides,
     };
 }

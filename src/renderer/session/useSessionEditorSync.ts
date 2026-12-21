@@ -21,12 +21,8 @@ import {
 } from './sessionBridge';
 import { setSessionEditorBinding } from './sessionEditorBinding';
 import type { YjsModelBinding } from './yjsModelBinding';
-import {
-    createEditorYjsBinding,
-    registerBufferHooks,
-    trackAllModels,
-    uriToBufferId,
-} from './editorYjsBinding';
+import { createEditorYjsBinding, trackOpenModels } from './editorYjsBinding';
+import { registerBufferHooks, uriToBufferId } from './registerBufferHooks';
 import { useRemoteLockPreviewResync } from './useRemoteLockPreviewResync';
 import { runYjsHistory } from './yjsUndoCommand';
 
@@ -65,7 +61,7 @@ export function useSessionEditorSync({
     const connected = snapshot.status === 'connected';
 
     const bindingRef = useRef<YjsModelBinding | null>(null);
-    const inSessionDocKeyRef = useRef<editor.IContextKey<boolean> | null>(null);
+    const trackOpenRef = useRef<(() => void) | null>(null);
     const idByUriRef = useRef(new Map<string, string>());
     useLayoutEffect(() => {
         if (!monaco) {
@@ -99,12 +95,6 @@ export function useSessionEditorSync({
         if (!editor || !monaco) {
             return;
         }
-        const ctxKey: editor.IContextKey<boolean> = editor.createContextKey(
-            'shorelineInSessionDoc',
-            false,
-        );
-        inSessionDocKeyRef.current = ctxKey;
-
         const resolveActiveBufferId = () =>
             uriToBufferId(editor.getModel()?.uri, idByUriRef.current);
 
@@ -118,40 +108,12 @@ export function useSessionEditorSync({
         });
         bindingRef.current = binding;
 
-        /** Undo or redo through the active buffer's doc, else Monaco's own history. */
-        const runHistory = (command: 'undo' | 'redo') => {
-            const bufferId = resolveActiveBufferId();
-            if (
-                !bufferId ||
-                !runYjsHistory(editor, binding, bufferId, command)
-            ) {
-                editor.trigger('keyboard', command, null);
-            }
-        };
-        const runYjsUndo = () => runHistory('undo');
-        const runYjsRedo = () => runHistory('redo');
-
-        editor.addCommand(
-            monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyZ,
-            runYjsUndo,
-            'shorelineInSessionDoc',
-        );
-        editor.addCommand(
-            monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyZ,
-            runYjsRedo,
-            'shorelineInSessionDoc',
-        );
-        editor.addCommand(
-            monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyY,
-            runYjsRedo,
-            'shorelineInSessionDoc',
-        );
-
         const unregisterBufferHooks = registerBufferHooks(
             binding,
             () => idByUriRef.current,
         );
         setSessionEditorBinding(binding);
+        // Undo and redo, by key, menu or panel, reach the buffer's doc.
         setSessionUndoRedoHandler((command) => {
             const bufferId = resolveActiveBufferId();
             return (
@@ -160,20 +122,20 @@ export function useSessionEditorSync({
             );
         });
 
-        const models = trackAllModels(
+        const models = trackOpenModels(
             monaco,
             binding,
             () => idByUriRef.current,
         );
+        trackOpenRef.current = models.trackOpen;
 
         const attachToActiveModel = () => {
             const model = editor.getModel();
             const bufferId = model
                 ? uriToBufferId(model.uri, idByUriRef.current)
                 : null;
-            ctxKey.set(Boolean(bufferId));
             if (model && bufferId) {
-                models.track(model);
+                models.trackOpen();
                 binding.attachModel(bufferId, model);
             }
         };
@@ -189,8 +151,7 @@ export function useSessionEditorSync({
             unregisterBufferHooks();
             setSessionEditorBinding(null);
             setSessionUndoRedoHandler(null);
-            ctxKey.set(false);
-            inSessionDocKeyRef.current = null;
+            trackOpenRef.current = null;
         };
     }, [editor, monaco]);
 
@@ -347,6 +308,7 @@ export function useSessionEditorSync({
             return;
         }
         bindingRef.current.syncOpenFiles(new Set(openFiles));
+        trackOpenRef.current?.();
     }, [editor, monaco, connected, openFiles]);
 
     useRemoteLockPreviewResync(connected, snapshot, bindingRef);

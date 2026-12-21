@@ -1120,7 +1120,6 @@ const {
     discardPreparedSessionPatch,
     prepareSessionPatch,
     prepareSlotRun,
-    prewarmAsset,
     tryCommitStagedSessionPatch,
     validatePlaybackCandidate,
     withMixerGates,
@@ -1141,7 +1140,7 @@ const {
 });
 
 registerIPCHandler('DSL_EXECUTE', async (request) => {
-    const { source, sourceId, trigger, uri } = request;
+    const { source, sourceId, trigger } = request;
     // Fast path for Phase 2 of a 2-phase session commit: the exact source was
     // already compiled, decoded, and prepared in Rust during Phase 1, so commit
     // in sub-millisecond time without re-compiling or blocking the start bar.
@@ -1162,7 +1161,7 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
                     sessionManager.isConnected() &&
                     sessionManager.getRole() === 'guest'
                 ) {
-                    await sessionManager.ensureAssetsForSource(source, uri);
+                    await sessionManager.ensureAssetsForSource(source);
                     if (signal.aborted) {
                         throw new Error('Cancelled');
                     }
@@ -2923,7 +2922,6 @@ const sessionManager = new SessionManager({
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_YJS_UPDATE, event);
     },
     prepareSessionPatch,
-    prewarmAsset,
     readFileForEditor: async (absPath) => readEditorContent(absPath),
     trashPath: async (absPath) => {
         await shell.trashItem(absPath);
@@ -2989,8 +2987,8 @@ registerIPCHandler('SESSION_COMMIT_CONTROL', (intent) =>
 registerIPCHandler('SESSION_SEND_LIVE_CONTROL', (event) => {
     sessionManager.sendLiveControl(event);
 });
-registerIPCHandler('SESSION_PLAYBACK_RUN', (bufferPath, trigger, tempoMeta) =>
-    sessionManager.requestPlaybackRun(bufferPath, trigger, tempoMeta),
+registerIPCHandler('SESSION_PLAYBACK_RUN', (bufferPath, trigger) =>
+    sessionManager.requestPlaybackRun(bufferPath, trigger),
 );
 registerIPCHandler('SESSION_PLAYBACK_STOP', () =>
     sessionManager.requestPlaybackStop(),

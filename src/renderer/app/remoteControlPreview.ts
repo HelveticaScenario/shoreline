@@ -1,6 +1,9 @@
 import type { CodeStyle } from '@shoreline/lang';
 import { controlLockIdForApplyEvent } from '../../shared/controlLockIds';
-import { controlApplyEventToIntent } from '../../shared/liveControlSlotSync';
+import {
+    controlApplyEventToIntent,
+    isLiveControlApplyEvent,
+} from '../../shared/liveControlSlotSync';
 import type { SliderUnit } from '../../shared/dsl/sliderUnits';
 import type { SessionControlApplyEvent } from '../../shared/sessionTypes';
 import {
@@ -23,11 +26,6 @@ export function applyRemoteCodePreview(
     shownBufferId: string | null,
     codeStyle: CodeStyle,
 ): void {
-    const isLive =
-        (event.kind === 'slider' ||
-            event.kind === 'mixer' ||
-            event.kind === 'inlinePanel') &&
-        event.live === true;
     const intent = controlApplyEventToIntent(event);
     const resolvedAnchor =
         intent &&
@@ -36,7 +34,7 @@ export function applyRemoteCodePreview(
             ? (resolveSessionRelPos(event.bufferPath, intent.anchorRelPos) ??
               intent.anchorOffset)
             : undefined;
-    if (intent && isLive) {
+    if (intent && isLiveControlApplyEvent(event)) {
         previewSemanticIntent(event.bufferPath, intent, {
             owner: controlLockIdForApplyEvent(event) ?? REMOTE_PREVIEW_OWNER,
             resolvedAnchor,

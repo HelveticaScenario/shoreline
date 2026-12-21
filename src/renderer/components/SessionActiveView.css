@@ -152,42 +152,6 @@
     border-color: var(--border-subtle);
 }
 
-.session-diverged-banner {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    width: 100%;
-    padding: 7px 10px;
-    border-radius: var(--radius-md);
-    border: 1px solid
-        color-mix(in srgb, var(--session-warning) 50%, transparent);
-    background: color-mix(
-        in srgb,
-        var(--session-warning) 14%,
-        var(--bg-primary)
-    );
-    color: var(--session-warning);
-    font-size: var(--text-sm);
-    text-align: left;
-    cursor: pointer;
-}
-
-.session-diverged-banner:hover {
-    background: color-mix(
-        in srgb,
-        var(--session-warning) 22%,
-        var(--bg-primary)
-    );
-}
-
-.session-diverged-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: var(--radius-full);
-    background: var(--session-warning);
-    flex-shrink: 0;
-}
-
 .session-section {
     display: flex;
     flex-direction: column;

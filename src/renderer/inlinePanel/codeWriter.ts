@@ -22,10 +22,8 @@ import { applyParamOps, paramOps } from '../../shared/paramOps';
 import type { SemanticControlIntent } from '../../shared/sessionTypes';
 import type { SetModuleParam } from '../electronAPI';
 import {
-    clearLocalControlsDiverged,
     commitSessionControl,
     isInMultiplayerSession,
-    markLocalControlsDiverged,
     modelUriToSessionBufferPath,
     sendSessionLiveControl,
 } from '../session/sessionBridge';
@@ -94,7 +92,7 @@ export interface SessionPanelAnchor {
 }
 
 /** How one kind of panel writes. */
-interface PanelKind<P, W extends LiteralWrite> {
+export interface PanelKind<P, W extends LiteralWrite> {
     moduleType: string;
     /** The notice for code the panel cannot write. */
     unsupported: string;
@@ -113,12 +111,12 @@ interface PanelKind<P, W extends LiteralWrite> {
     finish?(ctx: PanelContext<P>, panel: P): void;
     /** The panel's list has another shape. */
     restructured?(ctx: PanelContext<P>, panel: P): void;
-    /** Build a host-serialized semantic commit for mouse-up in multiplayer. */
-    toSessionCommit?(
+    /** The control intent `writes` make, for peers and the slot run state. */
+    toSessionCommit(
         panel: P,
         writes: readonly W[],
         anchor: SessionPanelAnchor,
-        isPreview?: boolean,
+        isPreview: boolean,
     ): SemanticControlIntent | null;
 }
 
@@ -172,8 +170,11 @@ export class PanelWriter<
     W extends LiteralWrite = LiteralWrite,
 > {
     readonly notices;
-    /** Tracks panels whose live audio moved during an active session drag. */
-    private readonly liveDirtyPanels = new WeakSet<WritablePanel>();
+    /**
+     * Panels whose pending code the engine plays. A code-only change leaves
+     * its panel out, so the code reads as not applied yet.
+     */
+    private readonly heardPanels = new WeakSet<WritablePanel>();
     private readonly previews: PanelPreviews<P, W>;
     private readonly liveBroadcasts = new PanelLiveBroadcasts();
 
@@ -220,7 +221,7 @@ export class PanelWriter<
         cancelFrame(panel, 'codeFrame');
         this.liveBroadcasts.clear(panel);
         panel.pendingCode.clear();
-        this.liveDirtyPanels.delete(panel);
+        this.heardPanels.delete(panel);
         this.previews.discard(panel);
     }
 
@@ -233,17 +234,6 @@ export class PanelWriter<
             if (end) {
                 this.endSessionGesture(ctx, panel, sessionBuf, soloTarget);
             }
-            return;
-        }
-        if (
-            !end &&
-            soloTarget &&
-            this.previews.previewSolo(ctx, panel, soloTarget)
-        ) {
-            return;
-        }
-        if (end && this.previews.commitSolo(ctx, panel)) {
-            endGesture(panel);
             return;
         }
         const writes = this.kind.pendingWrites(panel);
@@ -269,7 +259,9 @@ export class PanelWriter<
             this.kind.finish?.(ctx, panel);
             endGesture(panel);
         }
-        this.previews.syncSolo(ctx, panel, soloTarget, writes, end);
+        if (this.heardPanels.delete(panel)) {
+            this.previews.syncSolo(ctx, panel, soloTarget, writes, end);
+        }
     }
 
     /** End a session gesture: land its preview or commit its intent through the Host. */
@@ -279,18 +271,20 @@ export class PanelWriter<
         sessionBuf: string,
         soloTarget: string | null,
     ): void {
+        // The buffer may have joined the session under a solo drag.
+        endGesture(panel);
         this.liveBroadcasts.clear(panel);
         const hadPreview = this.previews.discard(panel);
         const writes = this.kind.pendingWrites(panel);
         panel.pendingCode.clear();
-        const hadLiveDrag = this.liveDirtyPanels.delete(panel);
+        const heard = this.heardPanels.delete(panel);
         const { anchorMissing, intent, previewApplied } =
             this.previews.sessionCommit(ctx, panel, sessionBuf, writes);
         if (anchorMissing) {
             panel.notice = this.notices.missing;
             ctx.render(panel);
         }
-        if (hadLiveDrag) {
+        if (heard) {
             this.sendEngineNow(ctx, panel);
             this.broadcastPanelParams(
                 sessionBuf,
@@ -298,17 +292,18 @@ export class PanelWriter<
                 false,
                 asInlinePreviewIntent(intent),
             );
-            clearLocalControlsDiverged();
         }
         if (!intent) {
             return;
         }
-        syncCommittedControlIntent(
-            soloTarget,
-            intent,
-            ctx.codeStyle ?? undefined,
-            this.previews.liveAnchor(ctx, panel),
-        );
+        if (heard) {
+            syncCommittedControlIntent(
+                soloTarget,
+                intent,
+                ctx.codeStyle ?? undefined,
+                this.previews.liveAnchor(ctx, panel),
+            );
+        }
         finishSessionControlDrag({
             bufferPath: sessionBuf,
             intent,
@@ -489,22 +484,18 @@ export class PanelWriter<
         changed: boolean,
     ): void {
         if (changed) {
+            this.heardPanels.add(panel);
             this.scheduleEngine(ctx, panel);
         }
         const sessionBuf = this.sessionBufferPath(ctx);
         if (sessionBuf !== null) {
-            if (changed) {
-                this.liveDirtyPanels.add(panel);
-                markLocalControlsDiverged();
-            }
             if (phase === 'commit') {
                 this.liveBroadcasts.clear(panel);
                 if (editable(ctx, panel)) {
                     this.flush(ctx, panel, true);
-                } else if (this.liveDirtyPanels.delete(panel)) {
+                } else if (this.heardPanels.delete(panel)) {
                     this.sendEngineNow(ctx, panel);
                     this.broadcastPanelParams(sessionBuf, panel, false);
-                    clearLocalControlsDiverged();
                 }
             } else {
                 scheduleFrame(panel, 'codeFrame', () => {
@@ -517,9 +508,10 @@ export class PanelWriter<
                               ctx,
                               panel,
                               activeBuf,
+                              this.heardPanels.has(panel),
                           )
                         : null;
-                    if (this.liveDirtyPanels.has(panel)) {
+                    if (this.heardPanels.has(panel)) {
                         this.liveBroadcasts.queue(
                             activeBuf,
                             panel,

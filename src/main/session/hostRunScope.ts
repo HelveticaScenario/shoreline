@@ -1,12 +1,10 @@
 import {
     applyEdits,
-    buildPatchDocumentTree,
     diffSlotFacets,
-    facetCovers,
     facetsConflict,
     makeFacetId,
     parseFacetId,
-    parseShoreline,
+    unrunnableForms,
     spliceSlotFacets,
     type FacetParamResolver,
     type PatchDocumentTree,
@@ -17,22 +15,14 @@ import {
     type SlotMergePlan,
     type SlotRegistry,
 } from '../dsl/slotRegistry';
+import { parseTree } from './hostSlotTree';
 
-/** A run's source and slot targets, scoped by the claims it applies or protects. */
+/** A run's source, and the slots of it that apply, or all of them. */
 export interface PreparedRun {
     registry: SlotRegistry;
     runSource: string;
     tree: PatchDocumentTree;
     effectiveTargetSet: Set<string> | undefined;
-    partialAppliedBySlot: Map<string, readonly string[]>;
-    noopClaimIds: string[];
-    spliceEdits: SourceEdit[];
-}
-
-interface ScopeAccumulator {
-    partialAppliedBySlot: Map<string, readonly string[]>;
-    noopClaimIds: string[];
-    spliceEdits: SourceEdit[];
 }
 
 /** Splits claim ids into whole-slot ids and sub-slot facet ids grouped by slot. */
@@ -58,244 +48,138 @@ function partitionClaims(claimIds: Iterable<string>): {
     return { subBySlot, whole };
 }
 
-/** Targets only the sender's claimed slots and facets. */
-function scopeToTargets(
-    targetSlotIds: readonly string[],
+/**
+ * The slots of `liveTree` a run applies when it leaves out `editsOfOthers`,
+ * and the edits that put back what plays where someone else edited a facet.
+ */
+function scopeAroundOthers(
+    editsOfOthers: ReadonlySet<string>,
     liveTree: PatchDocumentTree,
     registry: SlotRegistry,
-    acc: ScopeAccumulator,
     paramResolver: FacetParamResolver | undefined,
-): Set<string> {
-    const rawTargetSet = new Set(targetSlotIds);
-    const { whole: effectiveTargetSet, subBySlot: subFacetsBySlot } =
-        partitionClaims(targetSlotIds);
-
-    for (const [slotId, subFacets] of subFacetsBySlot) {
-        if (effectiveTargetSet.has(slotId)) {
+): { spliceEdits: SourceEdit[]; targets: Set<string> } {
+    const { subBySlot, whole } = partitionClaims(editsOfOthers);
+    const targets = new Set<string>();
+    const spliceEdits: SourceEdit[] = [];
+    for (const slot of liveTree.slots) {
+        if (slot.kind === 'type' || whole.has(slot.id)) {
             continue;
         }
-        const liveSlot = liveTree.byId.get(slotId);
-        const committed = registry.snapshots.get(slotId);
-        if (!liveSlot) {
-            const deleteId = makeFacetId(slotId, 'delete');
-            if (committed && subFacets.has(deleteId)) {
-                effectiveTargetSet.add(slotId);
-                acc.partialAppliedBySlot.set(slotId, [deleteId]);
-            }
+        const others = subBySlot.get(slot.id);
+        if (!others) {
+            targets.add(slot.id);
             continue;
         }
-        if (!committed) {
-            // Brand-new slot with no committed baseline yet: apply the whole slot.
-            effectiveTargetSet.add(slotId);
+        const committed = registry.snapshots.get(slot.id);
+        if (!committed || others.has(makeFacetId(slot.id, 'delete'))) {
             continue;
         }
-        const spliced = spliceSlotFacets(
+        const facets = diffSlotFacets(
             committed.sourceText,
-            liveSlot.sourceText,
-            slotId,
-            rawTargetSet,
+            slot.sourceText,
+            slot.id,
+            0,
             paramResolver,
         );
-        if (spliced.changed) {
-            effectiveTargetSet.add(slotId);
-            // Also release any explicit parent sub-facet claim (e.g.
-            // `::body` or `::enosc`) that covers no remaining dirty facets.
-            const fullyClearedParents = [...subFacets].filter(
-                (cid) =>
-                    !spliced.remainingFacetIds.some((rem) =>
-                        facetCovers(cid, rem),
-                    ),
-            );
-            acc.partialAppliedBySlot.set(slotId, [
-                ...new Set([
-                    ...spliced.appliedFacetIds,
-                    ...fullyClearedParents,
-                ]),
-            ]);
-            if (spliced.sourceText !== liveSlot.sourceText) {
-                acc.spliceEdits.push({
-                    end: liveSlot.span.end,
-                    start: liveSlot.span.start,
-                    text: spliced.sourceText,
-                });
-            }
-        } else if (spliced.fullyApplied) {
-            // Owned sub-facets genuinely matched committed audio (reverted/clean).
-            for (const fid of subFacets) {
-                acc.noopClaimIds.push(fid);
-            }
-        }
-    }
-    return effectiveTargetSet;
-}
-
-/**
- * Unscoped run while other peers hold claims: protect whole-slot claims AND
- * sub-slot facet claims held by other peers.
- */
-function scopeAroundExclusions(
-    excludedClaimIds: ReadonlySet<string>,
-    liveTree: PatchDocumentTree,
-    registry: SlotRegistry,
-    acc: ScopeAccumulator,
-    paramResolver: FacetParamResolver | undefined,
-): Set<string> {
-    const { whole: excludedWhole, subBySlot: excludedSubBySlot } =
-        partitionClaims(excludedClaimIds);
-    const effectiveTargetSet = new Set<string>();
-    for (const slot of liveTree.slots) {
-        if (slot.kind === 'type' || excludedWhole.has(slot.id)) {
+        const allowed = new Set(
+            facets
+                .map((f) => f.facetId)
+                .filter(
+                    (id) => ![...others].some((o) => facetsConflict(o, id)),
+                ),
+        );
+        const spliced = spliceSlotFacets(
+            committed.sourceText,
+            slot.sourceText,
+            slot.id,
+            allowed,
+            paramResolver,
+        );
+        if (!spliced.changed) {
             continue;
         }
-        const subExcl = excludedSubBySlot.get(slot.id);
-        const committed = registry.snapshots.get(slot.id);
-        if (subExcl && committed) {
-            const diff = diffSlotFacets(
-                committed.sourceText,
-                slot.sourceText,
-                slot.id,
-                0,
-                paramResolver,
-            );
-            const allowed = new Set<string>();
-            for (const f of diff.facets) {
-                const blockedByOther = [...subExcl].some((ex) =>
-                    facetsConflict(ex, f.facetId),
-                );
-                if (!blockedByOther) {
-                    allowed.add(f.facetId);
-                }
-            }
-            if (allowed.size > 0) {
-                const spliced = spliceSlotFacets(
-                    committed.sourceText,
-                    slot.sourceText,
-                    slot.id,
-                    allowed,
-                    paramResolver,
-                );
-                if (spliced.changed) {
-                    effectiveTargetSet.add(slot.id);
-                    acc.partialAppliedBySlot.set(
-                        slot.id,
-                        spliced.appliedFacetIds,
-                    );
-                    if (spliced.sourceText !== slot.sourceText) {
-                        acc.spliceEdits.push({
-                            end: slot.span.end,
-                            start: slot.span.start,
-                            text: spliced.sourceText,
-                        });
-                    }
-                }
-            }
-        } else if (!subExcl) {
-            effectiveTargetSet.add(slot.id);
+        targets.add(slot.id);
+        if (spliced.sourceText !== slot.sourceText) {
+            spliceEdits.push({
+                end: slot.span.end,
+                start: slot.span.start,
+                text: spliced.sourceText,
+            });
         }
     }
-    // Include committed-but-deleted slots that are NOT owned by another peer.
     for (const committedId of registry.snapshots.keys()) {
-        if (
-            !liveTree.byId.has(committedId) &&
-            !excludedWhole.has(committedId) &&
-            !excludedSubBySlot.has(committedId)
-        ) {
-            effectiveTargetSet.add(committedId);
+        if (!liveTree.byId.has(committedId) && !subBySlot.has(committedId)) {
+            targets.add(committedId);
         }
     }
-    return effectiveTargetSet;
+    return { spliceEdits, targets };
+}
+
+/** Whether a type in `tree` parses and still has an error. */
+function hasTypeErrors(tree: PatchDocumentTree): boolean {
+    const types = tree.slots.filter(({ kind }) => kind === 'type');
+    return (
+        types.length > 0 &&
+        [...tree.validation.diagnostics, ...unrunnableForms(tree.parsed)].some(
+            (error) =>
+                types.some(
+                    ({ span }) =>
+                        span.start <= error.start && error.end <= span.end,
+                ),
+        )
+    );
 }
 
 /**
- * Scopes a run of `source` against `registry`'s committed baseline. With
- * `targetSlotIds` only those claims apply; otherwise `excludedClaimIds` are
- * protected. Sub-slot facet claims (`track:kick::tr808.kick.tone`,
- * `track:kick::state`, etc.) are spliced into the committed slot text.
- * `sourceTree`, when given, is `source` already parsed.
+ * Scopes a run of `source` against `registry`'s committed baseline, leaving
+ * out the slots and facets named by `editsOfOthers`. A type runs nothing and
+ * belongs to nobody, so one with an error is left out too. `sourceTree`, when
+ * given, is `source` already parsed.
  */
 export function prepareScopedRun(
     registry: SlotRegistry,
     source: string,
-    targetSlotIds: readonly string[] | undefined,
-    excludedClaimIds: ReadonlySet<string> | undefined,
+    editsOfOthers: ReadonlySet<string>,
     paramResolver: () => FacetParamResolver | undefined,
     sourceTree?: PatchDocumentTree,
 ): PreparedRun {
-    const liveTree =
-        sourceTree ??
-        buildPatchDocumentTree(
-            parseShoreline(source, {
-                cache: false,
-                recover: true,
-            }),
-        );
-    const acc: ScopeAccumulator = {
-        noopClaimIds: [],
-        partialAppliedBySlot: new Map(),
-        spliceEdits: [],
-    };
-    let effectiveTargetSet: Set<string> | undefined;
-    if (targetSlotIds !== undefined) {
-        effectiveTargetSet = scopeToTargets(
-            targetSlotIds,
-            liveTree,
+    const liveTree = sourceTree ?? parseTree(source);
+    if (
+        editsOfOthers.size === 0 &&
+        (registry.snapshots.size === 0 || !hasTypeErrors(liveTree))
+    ) {
+        return {
+            effectiveTargetSet: undefined,
             registry,
-            acc,
-            paramResolver(),
-        );
-    } else if (excludedClaimIds && excludedClaimIds.size > 0) {
-        effectiveTargetSet = scopeAroundExclusions(
-            excludedClaimIds,
-            liveTree,
-            registry,
-            acc,
-            paramResolver(),
-        );
+            runSource: source,
+            tree: liveTree,
+        };
     }
-
-    const { spliceEdits } = acc;
+    const { spliceEdits, targets } = scopeAroundOthers(
+        editsOfOthers,
+        liveTree,
+        registry,
+        paramResolver(),
+    );
     const runSource =
         spliceEdits.length > 0 ? applyEdits(source, spliceEdits).text : source;
-    const tree =
-        spliceEdits.length > 0
-            ? buildPatchDocumentTree(
-                  parseShoreline(runSource, {
-                      cache: false,
-                      recover: true,
-                  }),
-              )
-            : liveTree;
-
     return {
-        effectiveTargetSet,
-        noopClaimIds: acc.noopClaimIds,
-        partialAppliedBySlot: acc.partialAppliedBySlot,
+        effectiveTargetSet: targets,
         registry,
         runSource,
-        spliceEdits,
-        tree,
+        tree: spliceEdits.length > 0 ? parseTree(runSource) : liveTree,
     };
 }
 
 /**
  * The source a merge plays: the run source itself when the whole buffer
- * applies cleanly, otherwise the committed slots assembled in order.
+ * applies, otherwise the committed slots assembled in order.
  */
 export function mergedRunSource(
-    prepared: PreparedRun,
+    { effectiveTargetSet, runSource }: PreparedRun,
     plan: SlotMergePlan,
 ): string {
-    const { effectiveTargetSet, runSource, spliceEdits } = prepared;
-    if (plan.isComplete && !effectiveTargetSet && spliceEdits.length === 0) {
-        return runSource;
-    }
-    if (plan.orderedCommitted.length > 0 || plan.isComplete) {
-        return assembleCommittedSource(plan.orderedCommitted);
-    }
-    if (effectiveTargetSet && effectiveTargetSet.size === 0) {
-        throw new Error(
-            'Cannot run claimed tracks: you have no claimed tracks in this buffer',
-        );
-    }
-    throw new Error('Cannot start playback: no valid slots in patch yet');
+    return effectiveTargetSet
+        ? assembleCommittedSource(plan.orderedCommitted)
+        : runSource;
 }

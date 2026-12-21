@@ -6,20 +6,10 @@ import {
     type RendererDocEntry,
 } from '../yjsDocEntry';
 import { mergeHydrateState } from '../yjsHydrateMerge';
-import { applyLocalChangesAroundPreview } from '../yjsPreview';
-import { computePreviewSpan } from '../yjsPreviewRegions';
+import { applyLocalChangesToEntry } from '../yjsPreview';
+import { composePreview } from '../yjsPreviewRegions';
 
-/** A hydrated entry whose doc holds `docText` and whose model shows `modelText`. */
-function previewing(docText: string, modelText: string) {
-    const entry = createDocEntry('main.sl', docText);
-    entry.text.insert(0, docText);
-    entry.hydrated = true;
-    const span = computePreviewSpan(docText, modelText)!;
-    entry.previewSpan = span;
-    return { entry, span };
-}
-
-describe('applyLocalChangesAroundPreview', () => {
+describe('applyLocalChangesToEntry', () => {
     // The model shows `3` where the doc says `1`, at offset 8.
     const DOC = 'aaa cut 1 bbb';
     const MODEL = 'aaa cut 3 bbb';
@@ -33,27 +23,25 @@ describe('applyLocalChangesAroundPreview', () => {
     ];
     for (const { at, length, outside, what } of cases) {
         it(`maps a change ${what}`, () => {
-            const { entry, span } = previewing(DOC, MODEL);
+            const entry = createDocEntry('main.sl', DOC);
+            entry.text.insert(0, DOC);
+            entry.hydrated = true;
+            entry.previewRegions = [
+                { docEnd: 9, docStart: 8, owners: ['slider:cut'], text: '3' },
+            ];
             const typed = `${MODEL.slice(0, at)}X${MODEL.slice(at + length)}`;
-            applyLocalChangesAroundPreview(
-                entry,
-                span,
-                [{ rangeLength: length, rangeOffset: at, text: 'X' }],
-                () => typed,
+            applyLocalChangesToEntry(entry, [
+                { rangeLength: length, rangeOffset: at, text: 'X' },
+            ]);
+            expect(entry.text.toJSON()).toBe(
+                outside
+                    ? `${DOC.slice(0, at)}X${DOC.slice(at + length)}`
+                    : typed,
             );
-            if (outside) {
-                expect(entry.text.toJSON()).toBe(
-                    `${DOC.slice(0, at)}X${DOC.slice(at + length)}`,
-                );
-                const next = entry.previewSpan!;
-                expect(typed.slice(next.start, next.modelEnd)).toBe('3');
-                expect(entry.text.toJSON().slice(next.start, next.docEnd)).toBe(
-                    '1',
-                );
-            } else {
-                expect(entry.text.toJSON()).toBe(typed);
-                expect(entry.previewSpan).toBeNull();
-            }
+            expect(entry.previewRegions).toHaveLength(outside ? 1 : 0);
+            expect(
+                composePreview(entry.text.toJSON(), entry.previewRegions),
+            ).toBe(typed);
         });
     }
 });

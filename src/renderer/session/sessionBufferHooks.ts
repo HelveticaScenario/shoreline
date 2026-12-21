@@ -1,4 +1,6 @@
-/** Always-on buffer CRDT hooks: state export for Host seeding, and `EditGesture` undo grouping. */
+/** Always-on buffer CRDT hooks: state export for Host seeding, and `EditGesture` previews and undo grouping. */
+
+import type { TextEdit } from './yjsPreviewRegions';
 
 type BufferStateEncoder = (
     bufferId: string,
@@ -19,15 +21,22 @@ export function encodeBufferYjsState(
     return bufferStateEncoder?.(bufferId, expectedContent) ?? undefined;
 }
 
+type BufferUri = {
+    fsPath?: string;
+    path?: string;
+    toString?: () => string;
+} | null;
+
 interface BufferGestureHook {
-    runInGesture(
-        uri: { fsPath?: string; path?: string; toString?: () => string } | null,
+    preview(
+        uri: BufferUri,
         isContinuation: boolean,
-        fn: () => void,
+        edits: readonly TextEdit[],
+        write: () => void,
     ): void;
-    stopUndoCapturing(
-        uri: { fsPath?: string; path?: string; toString?: () => string } | null,
-    ): void;
+    land(uri: BufferUri): void;
+    runInGesture(uri: BufferUri, isContinuation: boolean, fn: () => void): void;
+    stopUndoCapturing(uri: BufferUri): void;
 }
 
 let bufferGestureHook: BufferGestureHook | null = null;
@@ -36,8 +45,30 @@ export function setBufferGestureHook(hook: BufferGestureHook | null): void {
     bufferGestureHook = hook;
 }
 
+/**
+ * Run `write`, which makes sequential `edits` to the buffer's model, as a step
+ * of a gesture. The buffer's doc takes them when the gesture lands.
+ */
+export function previewBufferGesture(
+    uri: BufferUri,
+    isContinuation: boolean,
+    edits: readonly TextEdit[],
+    write: () => void,
+): void {
+    if (bufferGestureHook) {
+        bufferGestureHook.preview(uri, isContinuation, edits, write);
+    } else {
+        write();
+    }
+}
+
+/** Put the buffer's gesture previews in its doc, as one undo step. */
+export function landBufferGesture(uri: BufferUri): void {
+    bufferGestureHook?.land(uri);
+}
+
 export function runBufferGestureEdit(
-    uri: { fsPath?: string; path?: string; toString?: () => string } | null,
+    uri: BufferUri,
     isContinuation: boolean,
     fn: () => void,
 ): void {
@@ -48,8 +79,6 @@ export function runBufferGestureEdit(
     }
 }
 
-export function stopBufferUndoCapturing(
-    uri: { fsPath?: string; path?: string; toString?: () => string } | null,
-): void {
+export function stopBufferUndoCapturing(uri: BufferUri): void {
     bufferGestureHook?.stopUndoCapturing(uri);
 }

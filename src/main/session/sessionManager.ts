@@ -1,5 +1,4 @@
 import type { QueuedTrigger } from '@modular/core';
-import { randomUUID } from 'node:crypto';
 import Hyperswarm from 'hyperswarm';
 import type {
     ControlCommitResult,
@@ -70,7 +69,7 @@ export class SessionManager {
     private readonly installIdentity: string;
 
     constructor(private readonly bridge: SessionHostBridge) {
-        this.installIdentity = bridge.getInstallIdentity?.() ?? randomUUID();
+        this.installIdentity = bridge.getInstallIdentity();
     }
 
     private runLifecycle<T>(fn: () => Promise<T>): Promise<T> {
@@ -402,14 +401,9 @@ export class SessionManager {
     requestPlaybackRun(
         bufferPath: string,
         trigger: QueuedTrigger,
-        tempoMeta?: { tempo: number; numerator: number; denominator: number },
     ): Promise<SessionPlaybackRunResult> {
         return Promise.resolve().then(() =>
-            this.requireActive().requestPlaybackRun(
-                bufferPath,
-                trigger,
-                tempoMeta,
-            ),
+            this.requireActive().requestPlaybackRun(bufferPath, trigger),
         );
     }
 
@@ -425,12 +419,9 @@ export class SessionManager {
         );
     }
 
-    async ensureAssetsForSource(
-        source: string,
-        filePath?: string,
-    ): Promise<void> {
+    async ensureAssetsForSource(source: string): Promise<void> {
         if (this.active instanceof GuestSession) {
-            await this.active.ensureAssetsForSource(source, filePath);
+            await this.active.ensureAssetsForSource(source);
         }
     }
 

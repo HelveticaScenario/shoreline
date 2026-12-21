@@ -1,10 +1,13 @@
 import { describe, expect, test, vi } from 'vitest';
+import { buildPatchDocumentTree, parseShoreline } from '@shoreline/lang';
+import type { AssetManifestEntry } from '../../../shared/sessionTypes';
 import type { AssetBarrierResult } from '../hostAssetBarrier';
 import {
     HostPlaybackRunner,
     type HostPlaybackRunnerDeps,
 } from '../hostPlaybackRunner';
 
+const SOURCE = "kick: $saw('c2')\n";
 const COMMAND = { kind: 'run', seq: 1 };
 const CANCELLED = { kind: 'cancelled' };
 
@@ -24,33 +27,38 @@ function gate<T>() {
  */
 function makeRunner({
     barrier = () => Promise.resolve({ ready: true }),
+    getContent = () => SOURCE,
     hostPrepare = () => Promise.resolve(),
+    manifest = [],
     resetSwitchLandingMs = () => null,
     validate = () => Promise.resolve(),
     withGuest = false,
 }: {
     barrier?: () => Promise<AssetBarrierResult>;
+    getContent?: () => string;
     hostPrepare?: () => Promise<void>;
+    manifest?: AssetManifestEntry[];
     resetSwitchLandingMs?: () => number | null;
     validate?: () => Promise<void>;
     withGuest?: boolean;
 } = {}) {
     let disposed = false;
     const finalizeRun = vi.fn(() => COMMAND);
+    const prepareRun = vi.fn((_path: string, source: string) => ({ source }));
     const assetBarrier = {
         cancel: vi.fn(() => true),
         isActive: () => false,
-        prepare: barrier,
+        prepare: vi.fn(barrier),
     };
     const deps = {
         assetBarrier,
-        assetStore: { waitReady: () => Promise.resolve([]) },
+        assetStore: { waitReady: () => Promise.resolve(manifest) },
         bridge: {
             discardPreparedSessionPatch: vi.fn(),
             prepareSessionPatch: hostPrepare,
         },
         controlQueue: { clearBuffer: vi.fn(), drain: () => Promise.resolve() },
-        docs: { getContent: () => "kick: $saw('c2')\n" },
+        docs: { getContent },
         files: { refreshWorkspace: () => Promise.resolve() },
         isDisposed: () => disposed,
         peerRegistry: {
@@ -59,29 +67,32 @@ function makeRunner({
         playback: {
             finalizeRun,
             forgetPrepared: vi.fn(),
-            getLastCommittedSlotIds: () => [],
             isPlayingBuffer: () => false,
-            prepareRun: () => ({}),
+            prepareRun,
             resetSwitchLandingMs,
-            resolveMerge: () => ({ effectiveSource: "kick: $saw('c2')\n" }),
+            resolveMerge: ({ source }: { source: string }) => ({
+                effectiveSource: source,
+            }),
             validatePrepared: async () => {
                 await validate();
                 return { accessedAssets: [] };
             },
         },
         slotClaims: {
-            scopeRun: () => ({ excludedClaimIds: [], targetSlotIds: [] }),
             settleCommittedRun: vi.fn(),
+            treeOf: (_path: string, text: string) =>
+                buildPatchDocumentTree(parseShoreline(text, { recover: true })),
         },
     } as unknown as HostPlaybackRunnerDeps;
     const runner = new HostPlaybackRunner(deps);
-    const run = () => runner.run('song.sl', 'NextBar', undefined, 'host');
+    const run = () => runner.run('song.sl', 'NextBar', 'host');
     return {
         assetBarrier,
         dispose: () => {
             disposed = true;
         },
         finalizeRun,
+        prepareRun,
         run,
         runner,
     };
@@ -199,13 +210,37 @@ describe('a session run', () => {
         expect(finalizeRun).not.toHaveBeenCalled();
     });
 
-    test('whose barrier dropped a guest that could not prepare still commits', async () => {
-        const { run } = makeRunner({
-            barrier: () =>
-                Promise.resolve({ ready: true, unpreparedPeers: ['Guest'] }),
+    test('plays the text as it was at the press when someone types while guests fetch its samples', async () => {
+        const pressed = "kick: $sampler('/wavs/kick.wav', 5)\n";
+        let text = pressed;
+        const barrier = gate<AssetBarrierResult>();
+        const validate = vi.fn(() => Promise.resolve());
+        const { assetBarrier, finalizeRun, prepareRun, run } = makeRunner({
+            barrier: () => barrier.promise,
+            getContent: () => text,
+            manifest: [
+                {
+                    kind: 'wav',
+                    path: 'wavs/kick.wav',
+                    sha256: 'a'.repeat(64),
+                    size: 1000,
+                },
+            ],
+            validate,
             withGuest: true,
         });
-        await expect(run()).resolves.toBe(COMMAND);
+        const pending = run();
+        await vi.waitFor(() => expect(assetBarrier.prepare).toHaveBeenCalled());
+        text = `${pressed}bass: $sa`;
+        barrier.release({ ready: true });
+
+        await expect(pending).resolves.toBe(COMMAND);
+        expect(assetBarrier.prepare).toHaveBeenCalledOnce();
+        expect(validate).toHaveBeenCalledOnce();
+        expect(prepareRun).toHaveBeenCalledOnce();
+        expect(finalizeRun).toHaveBeenCalledWith('song.sl', 'NextBar', 'host', {
+            source: pressed,
+        });
     });
 
     test('that cannot land with a pending reset switch commits once the switch lands', async () => {

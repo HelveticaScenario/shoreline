@@ -2,25 +2,19 @@ import * as Y from 'yjs';
 
 const AUTHOR = 'author';
 
-/** A session buffer as one performer left it. */
-export interface AuthorView {
-    readonly text: string;
-    /**
-     * Where a live buffer span's `side` sits in `text`: a span maps to the
-     * view text between its first and last live characters, so text only the
-     * view holds at its edges lies outside it.
-     */
-    readonly fromLive: (offset: number, side: 'start' | 'end') => number;
-}
-
-/** One character of the buffer, and which versions of the buffer hold it. */
-interface Char {
+/** A character of a session buffer, live, deleted or both to one performer. */
+export interface ViewChar {
     readonly text: string;
     /** In the shared buffer. */
     readonly live: boolean;
+    /** In the buffer as the view's author left it. */
+    readonly view: boolean;
     /** In the buffer as it last parsed whole. */
     readonly base: boolean;
-    /** In the buffer as the view's author left it. */
+}
+
+/** One character of the buffer, and which versions of the buffer hold it. */
+interface Char extends ViewChar {
     view: boolean;
     /** The latest edit that typed or deleted it, or -1. */
     readonly lastEdit: number;
@@ -68,12 +62,12 @@ export class PeerEditHistory {
     }
 
     /**
-     * The buffer without the edits others made since it last parsed whole, or
-     * null when nobody but `author` edited it since. A value both `author`
+     * The buffer's characters, and which are left without the edits others
+     * made since it last parsed whole, or null when only `author` edited it. A value both `author`
      * and someone else edited goes to whoever edited it last: as it reads
      * live when that is `author`, otherwise as it was when the buffer parsed.
      */
-    viewOf(author: string): AuthorView | null {
+    viewOf(author: string): readonly ViewChar[] | null {
         const edits = this.undo.undoStack;
         if (edits.every((edit) => edit.meta.get(AUTHOR) === author)) {
             return null;
@@ -86,28 +80,7 @@ export class PeerEditHistory {
                 c.view = own ? c.live : c.base;
             }
         }
-        const starts: number[] = [];
-        const ends = [0];
-        let text = '';
-        for (const c of chars) {
-            if (c.live) {
-                starts.push(text.length);
-            }
-            if (c.view) {
-                text += c.text;
-            }
-            if (c.live) {
-                ends.push(text.length);
-            }
-        }
-        starts.push(text.length);
-        const at = (offset: number) =>
-            Math.max(0, Math.min(offset, starts.length - 1));
-        return {
-            fromLive: (offset, side) =>
-                (side === 'start' ? starts : ends)[at(offset)],
-            text,
-        };
+        return chars;
     }
 
     /** The buffer's characters in order, with those the edits deleted. */
@@ -174,12 +147,12 @@ function editsByCharacter(
 
 /**
  * The runs of characters that hold one value both the author and someone
- * else edited: a word with edits of both, or a stretch of edited text where
+ * else edited: a word with edits of both, or a stretch of a line where
  * the author replaced what someone else put in place of the original. Runs
  * that overlap hold one value between them.
  */
 function sharedValues(chars: readonly Char[]): Char[][] {
-    const edited = (c: Char) => c.byAuthor || c.byOthers;
+    const edited = (c: Char) => c.text !== '\n' && (c.byAuthor || c.byOthers);
     const word = (c: Char) => WORD.test(c.text);
     const runs = (joined: (a: Char, b: Char) => boolean) => {
         const out: Char[][] = [];

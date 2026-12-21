@@ -17,6 +17,7 @@ import type {
     SessionSnapshot,
 } from '../../../shared/sessionTypes';
 import { SessionManager } from '../../../main/session/sessionManager';
+import { makeBridge } from '../../../main/session/__tests__/sessionPeerDocs';
 import { readWorkspaceTree } from '../../../main/workspaceTree';
 import { EditorSurface, fileUri, type TextModel } from './editorSurface';
 import { MessageQueue, RendererEvent } from './inMemoryIpc';
@@ -183,6 +184,7 @@ export class Peer {
 
     async start(): Promise<void> {
         this.manager = new SessionManager({
+            ...makeBridge(),
             cacheRoot: this.cacheRoot,
             getCodeStyle: () => CODE_STYLE,
             getHostWorkspaceRoot: () => this.hostWorkspace,

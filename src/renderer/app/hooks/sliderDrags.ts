@@ -1,19 +1,13 @@
 import {
-    clearLocalControlsDiverged,
-    fromSessionBufferPath,
     getSessionBridgeState,
     sendSessionLiveControl,
-    setControlDragActive,
 } from '../../session/sessionBridge';
 import {
     finishSessionControlDrag,
     getRemoteControlLock,
     setSessionControlLock,
 } from '../../session/sessionControlDrag';
-import {
-    resyncSessionModel,
-    syncLocalPreviewToYjs,
-} from '../../session/sessionEditorBinding';
+import { resyncSessionModel } from '../../session/sessionEditorBinding';
 import { LiveThrottle } from '../../session/liveThrottle';
 
 interface LiveSliderValue {
@@ -84,13 +78,11 @@ function sendLiveSlider({ bufferPath, group, label, value }: LiveSliderValue) {
 }
 
 /**
- * The slider drags the control panel has in flight: a solo drag previewed in
- * the model until it commits to the doc, or a session drag that holds the
- * control's lock and streams its value to peers.
+ * The session slider drag the control panel has in flight. It holds the
+ * control's lock, streams its value to peers, and is previewed in the model
+ * until it lands in the shared doc.
  */
 export class SliderDrags {
-    /** An active solo slider drag preview, so tab switches / patch runs commit it once. */
-    private solo: { bufferId: string; callStart: number } | null = null;
     /** The originating session slider during a drag, so an unmount commit
      *  triggered by switching tabs still targets the right buffer. */
     private session: SessionSliderDrag | null = null;
@@ -131,34 +123,15 @@ export class SliderDrags {
         setSessionControlLock(current.bufferPath, current.controlId, false);
     }
 
-    private endSessionDrag(): void {
-        if (this.session) {
-            this.session = null;
-            setControlDragActive(false);
-        }
-    }
-
     /** Drop the session drag's preview without committing it. */
-    cancelSession(endDrag: () => void): void {
+    cancelSession(): void {
         this.clearLiveThrottle();
         const active = this.session;
         if (!active) {
             return;
         }
         this.session = null;
-        setControlDragActive(false);
-        clearLocalControlsDiverged();
-        endDrag();
         resyncSessionModel(active.bufferPath);
-    }
-
-    flushSolo(): void {
-        const active = this.solo;
-        if (!active) {
-            return;
-        }
-        this.solo = null;
-        syncLocalPreviewToYjs(active.bufferId);
     }
 
     flushSession(): void {
@@ -169,26 +142,8 @@ export class SliderDrags {
             return;
         }
         this.session = null;
-        setControlDragActive(false);
         finishSliderDrag(active, active.live);
         this.releaseLock(active.controlId);
-    }
-
-    /** Commit a solo drag on a different slider or buffer than `callStart` in `bufferId`. */
-    flushStaleSolo(
-        callStart: number,
-        bufferId: string | null,
-        bufferPath: string | null,
-    ): void {
-        const active = this.solo;
-        if (
-            active &&
-            (active.callStart !== callStart ||
-                active.bufferId !== bufferId ||
-                bufferPath !== null)
-        ) {
-            this.flushSolo();
-        }
     }
 
     /**
@@ -215,18 +170,8 @@ export class SliderDrags {
         return false;
     }
 
-    /** Whether a remote update to `bufferId` lands in the buffer under the session drag. */
-    sessionDragTouches(bufferId: string): boolean {
-        const active = this.session;
-        if (!active) {
-            return false;
-        }
-        const activeAbs = fromSessionBufferPath(active.bufferPath);
-        return bufferId === activeAbs || bufferId === active.bufferPath;
-    }
-
     /** Follow the session snapshot: yield to a peer that won the lock, and forget locks on disconnect. */
-    onSessionState(endDrag: () => void): void {
+    onSessionState(): void {
         const { snapshot } = getSessionBridgeState();
         const active = this.session;
         if (
@@ -241,7 +186,7 @@ export class SliderDrags {
             ) {
                 this.lock = null;
             }
-            this.cancelSession(endDrag);
+            this.cancelSession();
         }
         if (snapshot.status !== 'connected') {
             this.clearLiveThrottle();
@@ -257,9 +202,6 @@ export class SliderDrags {
     /** A session slider moved: hold its lock and stream a live value to peers. */
     moveSession(drag: SessionSliderDrag): void {
         this.acquireLock(drag.bufferPath, drag.controlId);
-        if (!this.session) {
-            setControlDragActive(true);
-        }
         this.session = drag;
         if (drag.live) {
             this.liveSends.queue(drag);
@@ -269,26 +211,15 @@ export class SliderDrags {
     /** A session slider gesture ended at `value`: land it and release the lock. */
     commitSession(value: LiveSliderValue, live: boolean, controlId: string) {
         this.clearLiveThrottle();
-        this.endSessionDrag();
+        this.session = null;
         finishSliderDrag(value, live);
         this.releaseLock(controlId);
-    }
-
-    /** A solo slider previewed in the model: track the drag, or commit it on release. */
-    trackSolo(move: boolean, bufferId: string, callStart: number): void {
-        if (move) {
-            this.solo = { bufferId, callStart };
-        } else {
-            this.solo = null;
-            syncLocalPreviewToYjs(bufferId);
-        }
     }
 
     /** Settle every drag state at the end of a gesture. */
     endGesture(): void {
         this.clearLiveThrottle();
-        this.endSessionDrag();
-        this.solo = null;
+        this.session = null;
         this.releaseLock();
     }
 }

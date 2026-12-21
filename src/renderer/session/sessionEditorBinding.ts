@@ -3,6 +3,8 @@ import { computeSemanticControlCommit } from '../../shared/controlCommit';
 import type { SemanticControlIntent } from '../../shared/sessionTypes';
 import { unformatPath } from '../components/monaco/monacoHelpers';
 import { fromSessionBufferPath } from './sessionBridge';
+import type { PreviewOptions } from './yjsPreviewOps';
+import type { TextEdit } from './yjsPreviewRegions';
 
 export function modelUriToBufferId(
     uri: { fsPath?: string; path?: string } | null | undefined,
@@ -30,8 +32,8 @@ export interface SessionEditorBinding {
     syncLocalPreviewToYjs(bufferId: string): boolean;
     applyCodePreviewEdits(
         bufferId: string,
-        edits: readonly SessionCodePreviewEdit[],
-        owner?: string,
+        edits: readonly TextEdit[],
+        options?: PreviewOptions,
     ): boolean;
     getModelText(bufferId: string): string | null;
     encodeRelPos(bufferId: string, offset: number): number[] | undefined;
@@ -58,22 +60,11 @@ export function resyncSessionModel(bufferPath: string): void {
     editorBinding?.resyncModel(bufferIdOf(bufferPath));
 }
 
-/**
- * Synchronously commit a local Monaco preview diff (from an active continuous
- * control drag) into the buffer's `Y.Doc` under `LOCAL_ORIGIN`, eliminating
- * any async desync window between Monaco and Yjs on pointer release and
- * creating one single atomic undo step on mouse-up.
- */
+/** Land this peer's control previews in the buffer's `Y.Doc` as one undo step. */
 export function syncLocalPreviewToYjs(bufferPath: string): boolean {
     return (
         editorBinding?.syncLocalPreviewToYjs(bufferIdOf(bufferPath)) ?? false
     );
-}
-
-export interface SessionCodePreviewEdit {
-    start: number;
-    end: number;
-    text: string;
 }
 
 /**
@@ -83,14 +74,14 @@ export interface SessionCodePreviewEdit {
  */
 export function applySessionCodePreview(
     pathOrBufferId: string,
-    edits: readonly SessionCodePreviewEdit[],
+    edits: readonly TextEdit[],
     owner?: string,
 ): boolean {
     return (
         editorBinding?.applyCodePreviewEdits(
             bufferIdOf(pathOrBufferId),
             edits,
-            owner,
+            { owner },
         ) ?? false
     );
 }

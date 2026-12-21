@@ -3,11 +3,17 @@ import {
     isIdentifier,
     parseShoreline,
     walkAst,
+    type SourceEdit,
 } from '@shoreline/lang';
 import {
     computeSemanticControlCommit,
     type ControlCommitOptions,
 } from './controlCommit';
+import {
+    assembleCommittedSource,
+    assembledSlotRanges,
+    type AssembledSlotRange,
+} from './dsl/slotAssembly';
 import type {
     SemanticControlIntent,
     SessionControlApplyEvent,
@@ -91,7 +97,7 @@ export interface LiveControlAnchor {
  * leaves the ordinal pointing at another call.
  */
 function committedAnchorFor(
-    committedSources: ReadonlyMap<string, string>,
+    committedSlots: readonly AssembledSlotRange[],
     committedCalls: readonly InlineCall[],
     kind: 'eq' | 'keyframes',
     live: LiveControlAnchor,
@@ -113,35 +119,70 @@ function committedAnchorFor(
     if (ordinal < 0) {
         return null;
     }
-    let base = 0;
-    for (const [slotId, text] of committedSources) {
-        if (slotId === liveSlot.id) {
-            const inSlot = committedCalls.filter(
-                (c) => c.offset >= base && c.offset < base + text.length,
-            );
-            const matches =
-                inSlot.length === liveInSlot.length &&
-                inSlot.every((c, i) => c.receiver === liveInSlot[i].receiver);
-            return matches ? inSlot[ordinal].offset : null;
-        }
-        base += text.length + 1;
+    const slot = committedSlots.find((s) => s.id === liveSlot.id);
+    if (!slot) {
+        return null;
     }
-    return null;
+    const inSlot = committedCalls.filter(
+        (c) => c.offset >= slot.start && c.offset < slot.end,
+    );
+    const matches =
+        inSlot.length === liveInSlot.length &&
+        inSlot.every((c, i) => c.receiver === liveInSlot[i].receiver);
+    return matches ? inSlot[ordinal].offset : null;
 }
 
-function findChangedSlot(
-    committedSources: ReadonlyMap<string, string>,
-    nextSource: string,
-): { slotId: string; nextSourceText: string } | null {
-    const nextTree = buildPatchDocumentTree(
-        parseShoreline(nextSource, { cache: false, recover: true }),
-    );
-    for (const slot of nextTree.slots) {
-        if (committedSources.get(slot.id) !== slot.sourceText) {
-            return { nextSourceText: slot.sourceText, slotId: slot.id };
-        }
+interface ChangedSlot {
+    slotId: string;
+    nextSourceText: string;
+}
+
+/** The slot that a control edit appends after `assembled`'s last one, or null. */
+function appendedSlot(
+    assembled: string,
+    edits: readonly SourceEdit[],
+): ChangedSlot | null {
+    const [edit] = edits;
+    if (edits.length !== 1 || edit.start !== assembled.length) {
+        return null;
     }
-    return null;
+    const { slots } = buildPatchDocumentTree(
+        parseShoreline(edit.text, { cache: false, recover: true }),
+    );
+    return slots.length === 1 && slots[0].kind === 'globalSetting'
+        ? { nextSourceText: slots[0].sourceText, slotId: slots[0].id }
+        : null;
+}
+
+/**
+ * The one committed slot sequential `edits` of `assembled` change, or the
+ * setting they append. Null when they reach outside one slot.
+ */
+function changedSlot(
+    assembled: string,
+    committedSlots: readonly AssembledSlotRange[],
+    edits: readonly SourceEdit[],
+): ChangedSlot | null {
+    const appended = appendedSlot(assembled, edits);
+    if (appended) {
+        return appended;
+    }
+    const slot = committedSlots.find(
+        ({ end, start }) => start <= edits[0].start && edits[0].end <= end,
+    );
+    if (!slot) {
+        return null;
+    }
+    let text = assembled.slice(slot.start, slot.end);
+    for (const edit of edits) {
+        const start = edit.start - slot.start;
+        const end = edit.end - slot.start;
+        if (start < 0 || end > text.length) {
+            return null;
+        }
+        text = text.slice(0, start) + edit.text + text.slice(end);
+    }
+    return { nextSourceText: text, slotId: slot.id };
 }
 
 /**
@@ -158,11 +199,31 @@ export function applyLiveControlIntentToSlotSources(
     options: Pick<ControlCommitOptions, 'style' | 'fromTrackOverride'> & {
         liveAnchor?: LiveControlAnchor;
     } = {},
-): { slotId: string; nextSourceText: string } | null {
+): ChangedSlot | null {
     if (!isLiveAppliedControlIntent(intent) || committedSources.size === 0) {
         return null;
     }
-    const assembled = [...committedSources.values()].join('\n');
+    const slots = [...committedSources].map(([id, sourceText]) => ({
+        id,
+        sourceText,
+    }));
+    const assembled = assembleCommittedSource(slots);
+    const ranges = assembledSlotRanges(slots);
+    const commitAt = (
+        commitOptions: ControlCommitOptions,
+    ): ChangedSlot | null => {
+        const { edits, nextSource, result } = computeSemanticControlCommit(
+            assembled,
+            intent,
+            commitOptions,
+        );
+        return result.applied &&
+            edits !== undefined &&
+            edits.length > 0 &&
+            nextSource !== assembled
+            ? changedSlot(assembled, ranges, edits)
+            : null;
+    };
     if (intent.kind === 'eq' || intent.kind === 'keyframes') {
         const needle = intent.kind === 'eq' ? 'eq(' : '$keyframes(';
         if (!assembled.includes(needle)) {
@@ -173,43 +234,20 @@ export function applyLiveControlIntentToSlotSources(
         let candidates: readonly number[] = calls.map((c) => c.offset);
         if (liveAnchor) {
             const mapped = committedAnchorFor(
-                committedSources,
+                ranges,
                 calls,
                 intent.kind,
                 liveAnchor,
             );
             candidates = mapped === null ? [] : [mapped];
         }
-        let applied: string | null = null;
-        for (const anchor of candidates) {
-            const computed = computeSemanticControlCommit(assembled, intent, {
-                ...commitOptions,
-                resolvedAnchor: anchor,
-            });
-            if (
-                computed.result.applied &&
-                computed.nextSource !== undefined &&
-                computed.nextSource !== assembled
-            ) {
-                if (applied !== null) {
-                    return null;
-                }
-                applied = computed.nextSource;
-            }
-        }
-        return applied === null
-            ? null
-            : findChangedSlot(committedSources, applied);
+        const applied = candidates.flatMap((resolvedAnchor) => {
+            const changed = commitAt({ ...commitOptions, resolvedAnchor });
+            return changed ? [changed] : [];
+        });
+        return applied.length === 1 ? applied[0] : null;
     }
-    const computed = computeSemanticControlCommit(assembled, intent, options);
-    if (
-        computed.result.applied &&
-        computed.nextSource !== undefined &&
-        computed.nextSource !== assembled
-    ) {
-        return findChangedSlot(committedSources, computed.nextSource);
-    }
-    return null;
+    return commitAt(options);
 }
 
 /** Whether `event` is a mid-drag update rather than the gesture's final value. */

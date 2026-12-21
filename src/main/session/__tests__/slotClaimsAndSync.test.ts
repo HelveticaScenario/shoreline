@@ -6,126 +6,46 @@ import { runPlayback, runPlaybackValidated } from './playbackRun';
 import { makeBridge } from './sessionPeerDocs';
 
 describe('HostClaimStore', () => {
-    it('gives a slot to its last editor and withholds it from everyone else', () => {
+    const owned = (...entries: [string, string][]) => new Map(entries);
+
+    it('withholds each edit from everyone but its owner', () => {
         const store = new HostClaimStore();
         const others = (peerId: string) => [
             ...store.slotsClaimedByOthers('song.sl', peerId),
         ];
-        expect(store.claim('song.sl', 'track:bass', 'peer-a')).toBe(true);
-        expect(store.claim('song.sl', 'track:bass', 'peer-a')).toBe(false);
-        expect(store.claim('song.sl', 'track:bass', 'peer-b')).toBe(true);
-        expect(store.claim('song.sl', 'track:lead', 'peer-a')).toBe(true);
-
-        expect(others('host')).toEqual(['track:bass', 'track:lead']);
-        expect(others('peer-b')).toEqual(['track:lead']);
-        expect(store.claimedSlotsForPeer('song.sl', 'peer-b')).toEqual([
-            'track:bass',
+        const bass = owned(
+            ['track:bass::state', 'a'],
+            ['track:bass::lpf', 'b'],
+        );
+        expect(store.setSlot('song.sl', 'track:bass', bass)).toBe(true);
+        expect(store.setSlot('song.sl', 'track:bass', bass)).toBe(false);
+        expect(others('host')).toEqual([
+            'track:bass::state',
+            'track:bass::lpf',
         ]);
+        expect(others('b')).toEqual(['track:bass::state']);
+
+        expect(store.setSlot('song.sl', 'track:bass', owned())).toBe(true);
+        expect(store.getSnapshot()).toEqual({});
     });
 
-    it('remaps and deletes claims across file renames and deletions', () => {
+    it('follows file renames and deletions', () => {
         const store = new HostClaimStore();
-        store.claim('songs/a.sl', 'track:bass', 'peer-a');
-
+        store.setSlot('songs/a.sl', 'track:bass', owned(['track:bass', 'a']));
         expect(store.remapPath('songs', 'sets')).toBe(true);
-        expect(store.claimedSlotsForPeer('sets/a.sl', 'peer-a')).toEqual([
-            'track:bass',
-        ]);
-
+        expect(Object.keys(store.getSnapshot())).toEqual(['sets/a.sl']);
         expect(store.deletePath('sets')).toBe(true);
         expect(store.getSnapshot()).toEqual({});
     });
 
-    it('supports concurrent sibling semantic facets on the same track and selective facet apply', () => {
+    it('clears every claim on stop, and those of other buffers on a switch', () => {
         const store = new HostClaimStore();
-        expect(
-            store.claim('song.sl', 'track:kick::tr808.kick.0', 'peer-a'),
-        ).toBe(true);
-        expect(store.claim('song.sl', 'track:kick::state', 'peer-b')).toBe(
-            true,
-        );
-        expect(
-            store.claim('song.sl', 'track:kick::tr808.kick.tone', 'peer-b'),
-        ).toBe(true);
-
-        // Both peers hold disjoint sibling facets simultaneously
-        expect(store.claimedSlotsForPeer('song.sl', 'peer-a')).toEqual([
-            'track:kick::tr808.kick.0',
-        ]);
-        expect(store.claimedSlotsForPeer('song.sl', 'peer-b')).toEqual([
-            'track:kick::state',
-            'track:kick::tr808.kick.tone',
-        ]);
-
-        const broadcasts: SessionPlaybackCommand[] = [];
-        const playback = new HostPlaybackController(makeBridge(), (cmd) =>
-            broadcasts.push(cmd),
-        );
-        const base =
-            'kick: $tr808.kick($`x ~ x ~`, { tone: 0.5, decay: 0.4 }).track({ gain: 4 })';
-        runPlayback(playback, 'song.sl', base, 'Immediate', 'host');
-
-        const bothEdited =
-            '_kick: $tr808.kick($`x ~ x x`, { tone: 0.85, decay: 0.4 }).track({ gain: 4 })';
-
-        // Peer A applies ONLY their pattern facet -> mute & tone stay at committed values!
-        const runA = runPlayback(
-            playback,
-            'song.sl',
-            bothEdited,
-            'Immediate',
-            'peer-a',
-            undefined,
-            store.claimedSlotsForPeer('song.sl', 'peer-a'),
-        );
-        expect(runA.kind).toBe('run');
-        if (runA.kind === 'run') {
-            expect(runA.source).toBe(
-                'kick: $tr808.kick($`x ~ x x`, { tone: 0.5, decay: 0.4 }).track({ gain: 4 })',
-            );
-        }
-        // Auto-release releases ONLY Peer A's applied pattern facet
-        store.releaseSlotsForPeer(
-            'song.sl',
-            'peer-a',
-            playback.getLastCommittedSlotIds(),
-        );
-        expect(store.claimedSlotsForPeer('song.sl', 'peer-a')).toEqual([]);
-        expect(store.claimedSlotsForPeer('song.sl', 'peer-b')).toEqual([
-            'track:kick::state',
-            'track:kick::tr808.kick.tone',
-        ]);
-
-        // Peer B now applies mute & tone on top of Peer A's already-committed pattern!
-        const runB = runPlayback(
-            playback,
-            'song.sl',
-            bothEdited,
-            'Immediate',
-            'peer-b',
-            undefined,
-            store.claimedSlotsForPeer('song.sl', 'peer-b'),
-        );
-        expect(runB.kind).toBe('run');
-        if (runB.kind === 'run') {
-            expect(runB.source).toBe(bothEdited);
-        }
-    });
-
-    it('rejects invalid slotIds and prunes dead claims for deleted tracks', () => {
-        const store = new HostClaimStore();
-        expect(store.claim('song.sl', '__proto__', 'peer-a')).toBe(false);
-        expect(store.claim('song.sl', 'bad slot!', 'peer-a')).toBe(false);
-        expect(store.claim('song.sl', 'track:bass', 'peer-a')).toBe(true);
-        expect(store.claim('song.sl', 'track:lead', 'peer-b')).toBe(true);
-
-        expect(store.pruneBufferSlots('song.sl', new Set(['track:bass']))).toBe(
-            true,
-        );
-        expect(store.getSnapshot()['song.sl']?.['track:lead']).toBeUndefined();
-        expect(store.getSnapshot()['song.sl']?.['track:bass']?.peerId).toBe(
-            'peer-a',
-        );
+        store.setSlot('song.sl', 'track:bass', owned(['track:bass', 'a']));
+        store.setSlot('other.sl', 'track:lead', owned(['track:lead', 'b']));
+        expect(store.clearExcept('song.sl')).toBe(true);
+        expect(Object.keys(store.getSnapshot())).toEqual(['song.sl']);
+        expect(store.clearExcept(null)).toBe(true);
+        expect(store.getSnapshot()).toEqual({});
     });
 });
 
@@ -161,17 +81,15 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
             v2,
             'NextBar',
             'peer-b',
-            undefined,
-            ['track:lead'],
+            new Set(['track:bass']),
         );
         expect(cmd2.kind).toBe('run');
         if (cmd2.kind !== 'run') return;
         expect(cmd2.source).toContain('bass: $saw("c2")');
         expect(cmd2.source).toContain('lead: $sine("g4")');
-        expect(cmd2.updatedSlots).toEqual(['track:lead']);
     });
 
-    it('applies only claimed targetSlotIds when scoped', () => {
+    it('leaves out the tracks other performers edited', () => {
         const playback = new HostPlaybackController(makeBridge(), vi.fn());
 
         const v1 = [
@@ -181,7 +99,7 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
         ].join('\n');
         runPlayback(playback, 'song.sl', v1, 'Immediate', 'host');
 
-        // Peer B edits `lead:` and Peer A edits `bass:`, Peer B runs scoped to `track:lead` only
+        // Peer B edits `lead:` and Peer A edits `bass:`, Peer B runs
         const v2 = [
             'const root = "c2"',
             'bass: $saw("d2")',
@@ -193,8 +111,7 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
             v2,
             'Immediate',
             'peer-b',
-            undefined,
-            ['track:lead'],
+            new Set(['track:bass']),
         );
         expect(scoped.kind).toBe('run');
         if (scoped.kind !== 'run') return;
@@ -214,15 +131,14 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
             'host',
         );
 
-        // Peer B is mid-edit renaming `lead:` -> `pad:` while Peer A runs scoped to `track:bass`
+        // Peer B is mid-edit renaming `lead:` -> `pad:` while Peer A runs
         const scoped = runPlayback(
             playback,
             'song.sl',
             'bass: $saw("g2")\npad: $sine("e4")',
             'Immediate',
             'peer-a',
-            undefined,
-            ['track:bass'],
+            new Set(['track:lead::delete', 'track:pad']),
         );
         expect(scoped.kind).toBe('run');
         if (scoped.kind !== 'run') return;
@@ -291,27 +207,10 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
         ).toBe(true);
         expect(playback.getCommittedSlotSources('other.sl')).toBeNull();
 
-        playback.finalizeRun(
-            'other.sl',
-            'Immediate',
-            'host',
-            undefined,
-            undefined,
-            prepared,
-        );
+        playback.finalizeRun('other.sl', 'Immediate', 'host', prepared);
         expect(playback.getCommittedSlotSources('song.sl')).toBeNull();
         expect(
             playback.getCommittedSlotSources('other.sl')?.has('track:pad'),
         ).toBe(true);
-    });
-
-    it('clears every claim on stop, and those of other buffers on a switch', () => {
-        const store = new HostClaimStore();
-        store.claim('song.sl', 'track:bass::saw.0', 'peer-a');
-        store.claim('other.sl', 'track:lead', 'peer-b');
-        expect(store.clearExcept('song.sl')).toBe(true);
-        expect(Object.keys(store.getSnapshot())).toEqual(['song.sl']);
-        expect(store.clearExcept(null)).toBe(true);
-        expect(store.getSnapshot()).toEqual({});
     });
 });

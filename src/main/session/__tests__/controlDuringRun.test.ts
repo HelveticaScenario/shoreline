@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SemanticControlIntent } from '../../../shared/sessionTypes';
 import { HostPlaybackController } from '../hostPlayback';
-import type { SessionHostBridge } from '../sessionTypesInternal';
 import { runPlayback } from './playbackRun';
+import { makeBridge } from './sessionPeerDocs';
 
 const KICK = 'kick: $tr808.kick($`x ~ x ~`).track({ gain: 4 })';
 const KICK_EDIT = 'kick: $tr808.kick($`x x x ~`).track({ gain: 4 })';
@@ -16,25 +16,7 @@ const BASS_GAIN: SemanticControlIntent = {
 };
 
 function controller(): HostPlaybackController {
-    const bridge = {
-        cacheRoot: '/tmp/test-cache',
-        getCodeStyle: () => ({
-            bracketSpacing: true,
-            printWidth: 80,
-            quote: "'",
-            tabWidth: 4,
-            trailingComma: true,
-            useTabs: false,
-        }),
-        getHostWorkspaceRoot: () => '/tmp/ws',
-        listWorkspaceTree: async () => [],
-        onClockConfig: vi.fn(),
-        onFileSaved: vi.fn(),
-        onPlaybackCommand: vi.fn(),
-        onStateChange: vi.fn(),
-        onYjsUpdate: vi.fn(),
-    } satisfies SessionHostBridge;
-    return new HostPlaybackController(bridge, vi.fn());
+    return new HostPlaybackController(makeBridge(), vi.fn());
 }
 
 describe('a control edit committed while a run waits to commit', () => {
@@ -54,8 +36,6 @@ describe('a control edit committed while a run waits to commit', () => {
             'main.sl',
             'NextBar',
             'a',
-            undefined,
-            undefined,
             prepared,
         );
 

@@ -2,7 +2,11 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { editor } from 'monaco-editor';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import { useModuleSchemas } from '../../app/moduleSchemasStore';
-import { getSlotRunState, subscribeSlotRunState } from '../../app/slotRunState';
+import {
+    changedSlotsIn,
+    getSlotRunState,
+    subscribeSlotRunState,
+} from '../../app/slotRunState';
 import {
     getSessionBridgeState,
     modelUriToSessionBufferPath,
@@ -10,11 +14,12 @@ import {
 } from '../../session/sessionBridge';
 import { computeLiveBufferVisuals } from '../monaco/liveSlotStatus';
 import {
-    layoutDirtyHighlights,
+    dirtyHighlights,
     type DirtyHighlightGroup,
-} from '../monaco/dirtyHighlightLayout';
+} from '../monaco/dirtyHighlights';
 import { tokens } from '../../design/tokens';
 import { formatPath } from '../monaco/monacoHelpers';
+import { rangeOfSpan } from '../monaco/positions';
 import './slotDiffHighlights.css';
 
 const CHANGE_FLASH_MS = 1800;
@@ -52,13 +57,12 @@ export function useSlotDiffHighlights({
     const schemasRef = useRef(schemas);
     const scheduleLiveRef = useRef<(() => void) | null>(null);
 
-    // 1. Transient flash on newly applied slots after each run. Only a new
-    // run's snapshot flashes: control syncs and renames replace the state
-    // object but keep its snapshot.
-    const runSnapshot = runState.snapshot;
+    // 1. Transient flash on newly applied slots after each run, which bumps
+    // `runSeq`; control syncs and renames do not, so they never flash.
+    const { runSeq } = runState;
     useEffect(() => {
         const { bufferId } = getSlotRunState();
-        if (!editor || !monaco || !runSnapshot || !bufferId) {
+        if (!editor || !monaco || !bufferId) {
             return;
         }
         const expectedUri = monaco.Uri.parse(formatPath(bufferId)).toString();
@@ -70,29 +74,15 @@ export function useSlotDiffHighlights({
             !model.isDisposed() &&
             model.uri.toString() === expectedUri
         ) {
-            const maxLine = model.getLineCount();
-            const transient: editor.IModelDeltaDecoration[] = [];
-            for (const slot of runSnapshot.slots) {
-                if (slot.change !== 'added' && slot.change !== 'updated') {
-                    continue;
-                }
-                const startLine = Math.max(
-                    1,
-                    Math.min(slot.startLine, maxLine),
-                );
-                const endLine = Math.max(
-                    startLine,
-                    Math.min(slot.endLine, maxLine),
-                );
-                transient.push({
+            transientDecorations.set(
+                changedSlotsIn(model.getValue()).map(({ span }) => ({
                     options: {
                         className: 'shoreline-slot-diff-updated',
                         isWholeLine: true,
                     },
-                    range: new monaco.Range(startLine, 1, endLine, 1),
-                });
-            }
-            transientDecorations.set(transient);
+                    range: rangeOfSpan(model, span),
+                })),
+            );
         }
 
         // Restarting the animation needs a style flush between removing and
@@ -115,7 +105,7 @@ export function useSlotDiffHighlights({
             root?.classList.remove('shoreline-slot-flash');
             transientDecorations.clear();
         };
-    }, [editor, monaco, runSnapshot]);
+    }, [editor, monaco, runSeq]);
 
     useEffect(() => {
         runStateRef.current = runState;
@@ -162,10 +152,7 @@ export function useSlotDiffHighlights({
                 selfId: connected ? sess.selfId : null,
             });
 
-            const maxLine = model.getLineCount();
-            const next: editor.IModelDeltaDecoration[] = [];
-
-            // In-code dirty facet highlight + continuous outline (one color for self, one for others)
+            // In-code dirty facet highlight + continuous outline (one color per owner group)
             const overviewColorFor = (group: DirtyHighlightGroup): string =>
                 group === 'other'
                     ? tokens.color.session.warning
@@ -175,57 +162,34 @@ export function useSlotDiffHighlights({
                         ? tokens.color.text.secondary
                         : tokens.color.session.accent;
 
-            const { removedMarkers, segments } = layoutDirtyHighlights(
-                dirtyFacets,
-                maxLine,
-                (line) => model.getLineMaxColumn(line),
-                connected,
+            liveDecorations.set(
+                dirtyHighlights(dirtyFacets, connected).map(
+                    ({ group, message, range, removed }) => ({
+                        options: {
+                            hoverMessage: { value: message },
+                            overviewRuler: {
+                                color: overviewColorFor(group),
+                                position: monaco.editor.OverviewRulerLane.Left,
+                            },
+                            stickiness:
+                                monaco.editor.TrackedRangeStickiness
+                                    .NeverGrowsWhenTypingAtEdges,
+                            ...(removed === null
+                                ? {
+                                      className: `shoreline-dirty-span shoreline-dirty-span--${group}`,
+                                  }
+                                : {
+                                      after: {
+                                          content: ` ${removed}`,
+                                          inlineClassName: `shoreline-dirty-removed shoreline-dirty-removed--${group}`,
+                                      },
+                                      showIfCollapsed: true,
+                                  }),
+                        },
+                        range,
+                    }),
+                ),
             );
-
-            for (const m of removedMarkers) {
-                next.push({
-                    options: {
-                        after: {
-                            content: ` ${m.label}`,
-                            inlineClassName: `shoreline-dirty-removed shoreline-dirty-removed--${m.group}`,
-                        },
-                        hoverMessage: { value: m.message },
-                        overviewRuler: {
-                            color: overviewColorFor(m.group),
-                            position: monaco.editor.OverviewRulerLane.Left,
-                        },
-                        showIfCollapsed: true,
-                        stickiness:
-                            monaco.editor.TrackedRangeStickiness
-                                .NeverGrowsWhenTypingAtEdges,
-                    },
-                    range: new monaco.Range(m.line, m.column, m.line, m.column),
-                });
-            }
-
-            for (const seg of segments) {
-                next.push({
-                    options: {
-                        className: `shoreline-dirty-span shoreline-dirty-span--${seg.group}`,
-                        hoverMessage: { value: seg.message },
-                        overviewRuler: {
-                            color: overviewColorFor(seg.group),
-                            position: monaco.editor.OverviewRulerLane.Left,
-                        },
-                        stickiness:
-                            monaco.editor.TrackedRangeStickiness
-                                .NeverGrowsWhenTypingAtEdges,
-                    },
-                    range: new monaco.Range(
-                        seg.line,
-                        seg.startColumn,
-                        seg.line,
-                        seg.endColumn,
-                    ),
-                });
-            }
-
-            liveDecorations.set(next);
         };
 
         let modelSub: { dispose: () => void } | null = null;

@@ -47,33 +47,27 @@ available again once you leave.
 
 ## Live controls
 
-Sliders, buttons, mixer faders, inline EQs and keyframes stay responsive without
-pulling sound out from under anyone mid-drag:
+Moving a slider, button, mixer fader, inline EQ or keyframe plays on every
+machine in the room:
 
-- **While dragging** a slider, fader, knob, EQ band or keyframe, the change
-  updates your own local audio and editor preview right away without pushing
-  mid-drag changes into other performers' editors.
-- **On mouse up** (and when clicking a `$toggleBtn` or mixer mute/solo),
-  Shoreline commits the updated code value through the host in order so
-  simultaneous tweaks never break syntax, and applies the change live on every
-  peer's machine.
+- **While you drag** a slider, fader, knob, EQ band or keyframe, every performer
+  hears it move and sees the value change in the code.
+- **When you let go**, the last value lands in the shared code once, as a single
+  undo step for you. A `$toggleBtn` or a mixer mute or solo lands on the click.
 - **Regular buttons (`$btn`)** fire live across every machine on **mouse down**
   and release on **mouse up**, so triggers and held gates play across the room
   in real time.
 - **Scope controls** (height, range, timebase and trigger settings) commit their
   new options to the shared code through the host on mouse up and apply on the
   next patch update.
-- While a drag is still in progress (or if a structural edit still needs a full
-  patch run), the Session tab shows **Local controls ahead — Sync all** to
-  re-sync everyone with <Key command="shoreline.updatePatch" />.
 
-## Collaborative edits and claims
+## Whose edit is whose
 
 Once admitted, the host and every guest have the same editing and playback
 permissions. Multiple performers can edit different tracks—or even different
 parameters on the same track—without blocking each other's updates:
 
-- **Whose edit is whose** — An edit to a parameter, pattern, module, or track
+- **The last editor owns it** — An edit to a parameter, pattern, module, or track
   belongs to whoever made it last, until it is applied or put back to what is
   playing. Pending edits are outlined in the editor in one color for yours and
   another for other performers'.

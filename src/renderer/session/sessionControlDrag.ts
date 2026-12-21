@@ -6,7 +6,6 @@ import type {
 } from '../../shared/sessionTypes';
 import { tokens } from '../design/tokens';
 import {
-    clearLocalControlsDiverged,
     commitSessionControl,
     isInMultiplayerSession,
     sendSessionLiveControl,
@@ -15,26 +14,6 @@ import {
     resyncSessionModel,
     syncLocalPreviewToYjs,
 } from './sessionEditorBinding';
-
-const pendingAutoClaims = new Set<Promise<unknown>>();
-
-export function trackPendingAutoClaim(promise: Promise<unknown>): void {
-    pendingAutoClaims.add(promise);
-    void promise.finally(() => {
-        pendingAutoClaims.delete(promise);
-    });
-}
-
-export async function flushPendingAutoClaims(timeoutMs = 500): Promise<void> {
-    if (pendingAutoClaims.size === 0) {
-        return;
-    }
-    const snapshot = [...pendingAutoClaims];
-    await Promise.race([
-        Promise.allSettled(snapshot),
-        new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
-    ]);
-}
 
 /**
  * End a control drag in a session. A preview the model holds lands in the
@@ -63,7 +42,6 @@ export function finishSessionControlDrag({
     const inSession = isInMultiplayerSession();
     if (liveEnd && inSession) {
         sendSessionLiveControl(liveEnd);
-        clearLocalControlsDiverged();
     }
     if ((previewed && syncLocalPreviewToYjs(bufferPath)) || !inSession) {
         return;
@@ -80,36 +58,17 @@ export function finishSessionControlDrag({
     });
 }
 
-type ActiveSliderFlushHandler = () => void;
-let activeSliderFlushHandler: ActiveSliderFlushHandler | null = null;
+let activeSliderFlushHandler: (() => void) | null = null;
 
 export function setActiveSliderFlushHandler(
-    handler: ActiveSliderFlushHandler | null,
+    handler: (() => void) | null,
 ): void {
     activeSliderFlushHandler = handler;
 }
 
-/** Flush any in-progress local slider drag preview before running a patch. */
+/** Land a session slider drag in progress, so a run plays what it plays. */
 export function flushActiveSliderDrag(): void {
     activeSliderFlushHandler?.();
-}
-
-type RemoteUpdateListener = (bufferId: string) => void;
-const remoteUpdateListeners = new Set<RemoteUpdateListener>();
-
-export function subscribeRemoteBufferUpdate(
-    listener: RemoteUpdateListener,
-): () => void {
-    remoteUpdateListeners.add(listener);
-    return () => {
-        remoteUpdateListeners.delete(listener);
-    };
-}
-
-export function notifyRemoteBufferUpdate(bufferId: string): void {
-    for (const listener of remoteUpdateListeners) {
-        listener(bufferId);
-    }
 }
 
 export function setSessionControlLock(

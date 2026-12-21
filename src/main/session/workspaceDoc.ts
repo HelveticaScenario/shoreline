@@ -7,12 +7,11 @@ import { normalizeLf } from '../../shared/sessionPaths';
 import { seedDocFromYjsState } from './docInitialState';
 import {
     isHostControlOrigin,
-    mutationAuthor,
     observeTextMutations,
     type DocTextMutation,
     type HostControlOrigin,
 } from './docTextMutation';
-import { PeerEditHistory, type AuthorView } from './peerEditHistory';
+import { PeerEditHistory, type ViewChar } from './peerEditHistory';
 
 const CONTENT_KEY = 'content';
 const LOCAL_RENDERER_ORIGIN = 'local-renderer';
@@ -142,16 +141,13 @@ export class WorkspaceDocStore {
         const { onTextMutated } = this.callbacks;
         if (onTextMutated) {
             observeTextMutations(text, entry, {
-                classify: (origin) =>
-                    mutationAuthor(
-                        origin,
-                        LOCAL_RENDERER_ORIGIN,
-                        isRemotePeerOrigin,
-                    ),
+                authorOf: (origin) =>
+                    this.typedBy(origin) ??
+                    (isHostControlOrigin(origin)
+                        ? (origin.peerId ?? null)
+                        : null),
                 initOrigin: INIT_ORIGIN,
                 onMutation: onTextMutated,
-                resolveRelPos: (path, relBytes) =>
-                    this.resolveRelativePosition(path, relBytes),
             });
         }
 
@@ -189,7 +185,7 @@ export class WorkspaceDocStore {
      * `filePath` without the edits others than `peerId` made since it last
      * parsed whole, or null when nobody else edited it since.
      */
-    viewOf(filePath: string, peerId: string): AuthorView | null {
+    viewOf(filePath: string, peerId: string): readonly ViewChar[] | null {
         return this.docs.get(filePath)?.history.viewOf(peerId) ?? null;
     }
 
@@ -359,8 +355,15 @@ export class WorkspaceDocStore {
         Y.applyUpdate(entry.doc, update, origin);
     }
 
-    /** Replace a file's content from an external disk change on the Host. */
-    syncFromDisk(filePath: string, diskContent: string): void {
+    /**
+     * Replace a file's content with what was written to disk on the Host, as
+     * an edit by `authorPeerId`.
+     */
+    syncFromDisk(
+        filePath: string,
+        diskContent: string,
+        authorPeerId: string,
+    ): void {
         const entry = this.docs.get(filePath);
         if (!entry) {
             return;
@@ -387,13 +390,17 @@ export class WorkspaceDocStore {
         ) {
             suffix++;
         }
-        this.applyHostAtomicEdits(filePath, [
-            {
-                end: current.length - suffix,
-                start: prefix,
-                text: normalized.slice(prefix, normalized.length - suffix),
-            },
-        ]);
+        this.applyHostAtomicEdits(
+            filePath,
+            [
+                {
+                    end: current.length - suffix,
+                    start: prefix,
+                    text: normalized.slice(prefix, normalized.length - suffix),
+                },
+            ],
+            authorPeerId,
+        );
     }
 
     /** Close and destroy a single tracked doc when no peer or tab needs it anymore. */
@@ -419,10 +426,11 @@ export class WorkspaceDocStore {
     /**
      * Rename an exact file or every tracked doc beneath a renamed folder prefix
      * in place — preserving `Y.Doc` identity, `clientID`, and active observers.
+     * Returns the new path of each moved doc.
      */
-    rename(oldPath: string, newPath: string): void {
+    rename(oldPath: string, newPath: string): string[] {
         if (oldPath === newPath) {
-            return;
+            return [];
         }
         const prefix = `${oldPath}/`;
         const matches = [...this.docs.keys()].filter(
@@ -449,6 +457,7 @@ export class WorkspaceDocStore {
             }
             this.docs.set(nextKey, entry);
         }
+        return moved.map(([nextKey]) => nextKey);
     }
 
     /** Delete an exact file or every tracked doc beneath a deleted folder prefix. */

@@ -15,7 +15,6 @@ const playing: SessionClockState = {
 
 describe('the restart epoch of a run', () => {
     it('changes only when the run restarts the transport', () => {
-        const meta = { denominator: 4, numerator: 4, tempo: 120 };
         const run = (
             clock: SessionClockState,
             trigger: 'Immediate' | 'NextBar',
@@ -26,8 +25,7 @@ describe('the restart epoch of a run', () => {
                 clock,
                 5_000,
                 trigger,
-                '',
-                { ...meta, tempo },
+                `$setTempo(${tempo})`,
                 switchingBuffer,
             ).clock.restartEpoch;
 
