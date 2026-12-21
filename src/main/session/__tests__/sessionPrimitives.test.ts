@@ -803,8 +803,30 @@ describe('HostAssetStore & GuestAssetCache', () => {
         expect(extractPreloadAssetTargets(src)).toEqual([
             { kind: 'wav', path: '/wavs/long.wav' },
             { kind: 'wav', path: 'builtin/breaks/amen.wav' },
-            { kind: 'drawing', path: '/drawings/logo.svg' },
+            { blend: false, kind: 'drawing', path: '/drawings/logo.svg' },
             { kind: 'mediaAudio', path: 'clips/film.mp4' },
         ]);
     });
+
+    it.each([
+        ["$svg('/a.svg', p)", false],
+        ["$svg('/a.svg', p, { frame: 1 })", false],
+        ["$svg('/a.svg', p, { blend: true })", true],
+        ["$svg('/a.svg', p, { blend: false })", false],
+        ["$svg('/a.svg', p, { blend: smooth })", true],
+        ["$svg('/a.svg', p); $svg('/b.svg', p, { blend: true })", false],
+        ["$svg('/a.svg', p); $svg('/a.svg', p, { blend: true })", true],
+        ["const f = '/a.svg'; $svg(f, p, { blend: true })", true],
+        ["const f = '/a.svg'; $svg(f, p)", false],
+        ["const o = { blend: true }; $svg('/a.svg', p, o)", true],
+    ])(
+        'preloads the in-betweens of a drawing only when it is blended: %s',
+        (src, blend) => {
+            expect(extractPreloadAssetTargets(src)).toContainEqual({
+                blend,
+                kind: 'drawing',
+                path: '/a.svg',
+            });
+        },
+    );
 });

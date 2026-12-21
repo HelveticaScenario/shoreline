@@ -2,7 +2,13 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
-import { parseShoreline, stringLiteral, walkAst } from '@shoreline/lang';
+import {
+    parseShoreline,
+    propertyName,
+    stringLiteral,
+    walkAst,
+    type ShorelineNode,
+} from '@shoreline/lang';
 import { assetKind } from '../../shared/assetFiles';
 import { BUILTIN_PREFIX } from '../../shared/builtinAssets';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
@@ -88,10 +94,73 @@ function extractStringLiterals(source: string): string[] | null {
     return literals;
 }
 
-export interface PreloadAssetTarget {
-    kind: 'wav' | 'drawing' | 'mediaAudio';
-    /** `/...` or `builtin/...` for wav/drawing; workspace-relative POSIX path for mediaAudio. */
-    path: string;
+export type PreloadAssetTarget =
+    | {
+          kind: 'wav' | 'mediaAudio';
+          /** `/...` or `builtin/...` for wav; workspace-relative POSIX path for mediaAudio. */
+          path: string;
+      }
+    | {
+          kind: 'drawing';
+          /** `/...` or `builtin/...`. */
+          path: string;
+          /** Whether an `$svg` that may play it sets `blend`, which needs its frames' in-betweens. */
+          blend: boolean;
+      };
+
+/** Whether `node` is an object that sets `blend` to anything but `false`. */
+function setsBlend(node: ShorelineNode): boolean {
+    return (
+        node.type === 'ObjectExpression' &&
+        node.properties.some(
+            (prop) =>
+                prop.type === 'Property' &&
+                propertyName(prop) === 'blend' &&
+                !(prop.value.type === 'Literal' && prop.value.value === false),
+        )
+    );
+}
+
+/**
+ * Whether the drawing at each path is played blended. An `$svg` call whose
+ * path and config are both written in it decides for its path alone. A path or
+ * config kept elsewhere could meet any other, so there any `blend` in the
+ * patch counts.
+ */
+function blendedDrawings(source: string): (drawing: string) => boolean {
+    const blendByPath = new Map<string, boolean>();
+    const heldElsewhere = new Set<string>();
+    const readByCall = new Set<ShorelineNode>();
+    let anyBlend = false;
+    walkAst(parseShoreline(source).program, (node) => {
+        anyBlend ||= setsBlend(node);
+        if (
+            node.type === 'CallExpression' &&
+            node.callee.type === 'Identifier' &&
+            node.callee.name === '$svg'
+        ) {
+            const [file, , config] = node.arguments;
+            const drawing = stringLiteral(file);
+            if (
+                drawing !== null &&
+                (!config || config.type === 'ObjectExpression')
+            ) {
+                readByCall.add(file);
+                blendByPath.set(
+                    drawing,
+                    blendByPath.get(drawing) === true ||
+                        (config !== undefined && setsBlend(config)),
+                );
+            }
+        }
+        const literal = stringLiteral(node);
+        if (literal !== null && !readByCall.has(node)) {
+            heldElsewhere.add(literal);
+        }
+    });
+    return (drawing) =>
+        blendByPath.get(drawing) === true ||
+        (anyBlend && heldElsewhere.has(drawing));
 }
 
 /**
@@ -103,6 +172,10 @@ export function extractPreloadAssetTargets(
     source: string,
 ): PreloadAssetTarget[] {
     const literals = extractStringLiterals(source);
+    if (!literals) {
+        return [];
+    }
+    const isBlended = blendedDrawings(source);
     const seen = new Set<string>();
     const out: PreloadAssetTarget[] = [];
     const add = (kind: PreloadAssetTarget['kind'], targetPath: string) => {
@@ -111,10 +184,14 @@ export function extractPreloadAssetTargets(
             return;
         }
         seen.add(key);
-        out.push({ kind, path: targetPath });
+        out.push(
+            kind === 'drawing'
+                ? { blend: isBlended(targetPath), kind, path: targetPath }
+                : { kind, path: targetPath },
+        );
     };
 
-    for (const raw of literals ?? []) {
+    for (const raw of literals) {
         if (raw.includes('\\')) {
             continue;
         }

@@ -11,8 +11,11 @@ export declare class Synthesizer {
    * background worker thread.
    */
   preloadMediaAudio(path: string): Promise<WavLoadInfo | null>
-  /** Trace an SVG drawing into the cache on a background worker thread. */
-  preloadDrawing(path: string, blend?: boolean | undefined | null): Promise<DrawingLoadInfo>
+  /**
+   * Trace an SVG drawing into the cache on a background worker thread, with
+   * the pairwise morph tables between its frames when `blend` is set.
+   */
+  preloadDrawing(path: string, blend: boolean): Promise<DrawingLoadInfo>
   /**
    * Phase 1 of 2-phase session patch commit (off-thread): validates,
    * constructs modules, and runs `prepare_resources` (FFT mipmaps,

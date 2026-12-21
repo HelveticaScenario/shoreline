@@ -94,18 +94,15 @@ impl Synthesizer {
         })
     }
 
-    /// Trace an SVG drawing into the cache on a background worker thread.
+    /// Trace an SVG drawing into the cache on a background worker thread, with
+    /// the pairwise morph tables between its frames when `blend` is set.
     #[napi(ts_return_type = "Promise<DrawingLoadInfo>")]
-    pub fn preload_drawing(
-        &self,
-        path: String,
-        blend: Option<bool>,
-    ) -> AsyncTask<PreloadDrawingTask> {
+    pub fn preload_drawing(&self, path: String, blend: bool) -> AsyncTask<PreloadDrawingTask> {
         AsyncTask::new(PreloadDrawingTask {
             wav_cache: Arc::clone(&self.wav_cache),
             drawing_cache: Arc::clone(&self.drawing_cache),
             path,
-            need_morphs: blend.unwrap_or(true),
+            need_morphs: blend,
         })
     }
 }

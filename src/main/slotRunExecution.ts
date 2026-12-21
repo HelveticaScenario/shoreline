@@ -105,7 +105,7 @@ export function createSlotRunExecution({
                 if (target.kind === 'wav') {
                     await synth.preloadWav(target.path);
                 } else if (target.kind === 'drawing') {
-                    await synth.preloadDrawing(target.path, true);
+                    await synth.preloadDrawing(target.path, target.blend);
                 } else if (target.kind === 'mediaAudio' && root) {
                     await synth.preloadMediaAudio(target.path);
                 }
@@ -159,7 +159,9 @@ export function createSlotRunExecution({
             if (entry.kind === 'wav') {
                 await synth.preloadWav(rooted);
             } else if (entry.kind === 'drawing') {
-                await synth.preloadDrawing(rooted, true);
+                // Loading the source that plays it adds its in-betweens if it
+                // is blended.
+                await synth.preloadDrawing(rooted, false);
             } else if (entry.kind === 'video' && root) {
                 await synth.preloadMediaAudio(rel);
             }
