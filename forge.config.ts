@@ -227,11 +227,9 @@ const config: ForgeConfig = {
         // Copied to Resources/builtin, where `builtin/` paths resolve.
         extraResource: ['assets/builtin'],
         extendInfo: {
-            NSLocalNetworkUsageDescription:
-                'Shoreline uses the local network to sync tempo via Ableton Link and connect peers in multiplayer live sessions.',
+            NSLocalNetworkUsageDescription: `${productName} uses the local network to sync tempo via Ableton Link and connect peers in multiplayer live sessions.`,
             NSBonjourServices: ['_SessionStatus._tcp'],
-            NSCameraUsageDescription:
-                'Shoreline shows the camera in video patches that use $v.camera.',
+            NSCameraUsageDescription: `${productName} shows the camera in video patches that use $v.camera.`,
         },
         osxSign: {
             identity: 'Developer ID Application: Daniel Lewis (HA98TTLCR7)',

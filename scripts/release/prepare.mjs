@@ -15,7 +15,9 @@
  * `--canary` prepares a canary build of the checked-out commit, whose changes
  * are never committed: the version is the next release's with a
  * `-canary<YYMMDDhhmmss>` suffix from the commit's UTC time, and a commit with
- * no pending fragments counts as the next patch. Squirrel.Windows allows the
+ * no pending fragments counts as the next patch. The version never falls below
+ * a published canary's, which installed canaries would ignore as older even
+ * when removing a pending entry lowers the next release's. Squirrel.Windows allows the
  * suffix no dots and at most 20 characters. package.json's name and
  * productName also gain a canary suffix; every platform derives the installed
  * app's identity from them, so the canary installs beside the release.
@@ -55,6 +57,27 @@ function canarySuffix() {
     return `-canary${stamp}`;
 }
 
+/** Every published canary has a tag; drafts have none. */
+function publishedCanaryReleases() {
+    return execFileSync(
+        'git',
+        ['ls-remote', '--tags', 'origin', 'refs/tags/v*-canary*'],
+        { cwd: ROOT, encoding: 'utf8' },
+    )
+        .split('\n')
+        .map(
+            (line) => /refs\/tags\/(v\d+\.\d+\.\d+)-canary\d+$/.exec(line)?.[1],
+        )
+        .filter(Boolean);
+}
+
+/** The highest of some plain `vX.Y.Z` tags. */
+function highest(tags) {
+    return tags
+        .toSorted((a, b) => a.localeCompare(b, 'en', { numeric: true }))
+        .at(-1);
+}
+
 const pending = readdirSync(join(CHANGES, 'unreleased')).filter((name) =>
     name.endsWith('.yaml'),
 );
@@ -68,7 +91,9 @@ const release = existsSync(RELEASE_AS)
 if (!/^v\d+\.\d+\.\d+$/.test(release)) {
     throw new Error(`Release version must look like v1.2.3, got "${release}"`);
 }
-const tag = canary ? `${release}${canarySuffix()}` : release;
+const tag = canary
+    ? `${highest([release, ...publishedCanaryReleases()])}${canarySuffix()}`
+    : release;
 
 changie('batch', tag);
 changie('merge');

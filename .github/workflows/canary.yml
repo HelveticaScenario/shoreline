@@ -11,7 +11,7 @@ on:
 # A running build always finishes, and only the newest merge waits behind it,
 # so merges that land during a build share the next canary.
 concurrency:
-    group: canary
+    group: canary-${{ github.ref }}
     cancel-in-progress: false
 
 jobs:
@@ -118,6 +118,23 @@ jobs:
             GH_REPO: ${{ github.repository }}
             VERSION: ${{ needs.draft.outputs.version }}
         steps:
+            # Publishing a canary deletes the drafts of failed ones, and
+            # rerunning one platform's build then uploads to a new, incomplete
+            # draft.
+            - name: Check the draft is complete
+              run: |
+                  gh release view "v$VERSION" --json isDraft,targetCommitish,assets > release.json
+                  if [ "$(jq -r .targetCommitish release.json)" != "$GITHUB_SHA" ]; then
+                    echo "::error::The draft v$VERSION is not the one this run created. Re-run all jobs instead."
+                    exit 1
+                  fi
+                  for PATTERN in 'darwin-arm64.*[.]zip$' 'darwin-x64.*[.]zip$' '^RELEASES$' '[.]nupkg$' '[.]exe$' '[.]deb$' '[.]rpm$'; do
+                    if ! jq -e --arg pattern "$PATTERN" 'any(.assets[].name; test($pattern))' release.json > /dev/null; then
+                      echo "::error::v$VERSION has no asset matching $PATTERN. Re-run all jobs."
+                      exit 1
+                    fi
+                  done
+
             # Squirrel.Mac installs the zip its feed names. Squirrel.Windows
             # needs no feed file: it reads RELEASES among the release's assets.
             # GitHub asset names have a dot for each space.

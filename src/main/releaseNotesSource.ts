@@ -86,6 +86,21 @@ export async function fetchPublishedReleases(
         .sort((a, b) => compareVersions(b.notes.version, a.notes.version));
 }
 
+/**
+ * The newest of `releases` (newest first) that the app running
+ * `currentVersion` can become. The canary is a separate app, so releases and
+ * canaries each update to their own kind.
+ */
+export function latestForApp(
+    releases: PublishedRelease[],
+    currentVersion: string,
+): PublishedRelease | undefined {
+    const canary = isCanaryVersion(currentVersion);
+    return releases.find(
+        (release) => isCanaryVersion(release.notes.version) === canary,
+    );
+}
+
 /** Release notes from the CHANGELOG.md bundled into the app at build time. */
 export function bundledChangelog(): ReleaseNotes[] {
     return parseChangelog(changelogMarkdown);

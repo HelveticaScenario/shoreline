@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { fetchPublishedReleases } from '../releaseNotesSource';
+import { fetchPublishedReleases, latestForApp } from '../releaseNotesSource';
 
 const release = (tag: string, prerelease: boolean, draft = false) => ({
     body: '### New\n\n- A reverb.',
@@ -32,5 +32,9 @@ describe('fetchPublishedReleases', () => {
             '0.4.1',
             '0.4.0',
         ]);
+        const latest = (version: string) =>
+            releases && latestForApp(releases, version)?.notes.version;
+        expect(latest('0.4.0')).toBe('0.4.1');
+        expect(latest('0.4.1-canary1')).toBe('0.5.0-canary1');
     });
 });

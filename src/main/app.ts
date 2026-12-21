@@ -72,8 +72,10 @@ import {
 import {
     bundledChangelog,
     fetchPublishedReleases,
+    latestForApp,
     type PublishedRelease,
 } from './releaseNotesSource';
+import { loadSeenCanaryNotes, saveSeenCanaryNotes } from './seenCanaryNotes';
 import { updateFeedUrl } from './updateFeed';
 import {
     isCanaryVersion,
@@ -271,7 +273,7 @@ function promptScreenRecordingPermission(): void {
             buttons: ['Open System Settings', 'Not Now'],
             defaultId: 0,
             detail:
-                'To publish the Shoreline window to Syphon, allow Shoreline under ' +
+                `To publish the ${app.name} window to Syphon, allow ${app.name} under ` +
                 'Privacy & Security → Screen & System Audio Recording, then enable ' +
                 '“Toggle Syphon Output” again.',
             message: 'Screen Recording permission needed',
@@ -407,7 +409,7 @@ const FULL_CHANGELOG_URL = `https://github.com/${GITHUB_REPO}/blob/master/CHANGE
 const supportsAutoUpdater =
     process.platform === 'darwin' || process.platform === 'win32';
 
-/** The release the last check offered, which UPDATE_DOWNLOAD fetches. */
+/** The release the last check offered. */
 let offeredRelease: PublishedRelease | null = null;
 
 function sendUpdateEvent(channel: string, ...args: unknown[]) {
@@ -426,12 +428,7 @@ async function checkForUpdateAvailability(): Promise<void> {
     try {
         const releases = await fetchPublishedReleases(GITHUB_REPO);
         const currentVersion = app.getVersion();
-        // The canary is a separate app, so each app updates to its own kind.
-        const latest = releases?.find(
-            (release) =>
-                isCanaryVersion(release.notes.version) ===
-                isCanaryVersion(currentVersion),
-        );
+        const latest = releases && latestForApp(releases, currentVersion);
         if (!releases || !latest) {
             return;
         }
@@ -448,7 +445,12 @@ async function checkForUpdateAvailability(): Promise<void> {
         offeredRelease = latest;
 
         const releaseNotes = releasesInRange(
-            releases.map((release) => release.notes),
+            // The bundled changelog has the running canary's notes even after
+            // its release is deleted.
+            mergeReleaseNotes(
+                releases.map((release) => release.notes),
+                bundledChangelog(),
+            ),
             currentVersion,
             latestVersion,
         );
@@ -2353,12 +2355,31 @@ ipcMain.handle(IPC_CHANNELS.UPDATE_CHECK, async () => {
     await checkForUpdateAvailability();
 });
 
-ipcMain.handle(IPC_CHANNELS.UPDATE_DOWNLOAD, () => {
+/**
+ * The release to download for `offered`: the newest one, since a canary offered
+ * a while ago can have been deleted. `offered` itself when the lookup fails.
+ */
+async function releaseToDownload(
+    offered: PublishedRelease,
+): Promise<PublishedRelease> {
+    try {
+        const releases = await fetchPublishedReleases(GITHUB_REPO);
+        return (
+            (releases && latestForApp(releases, app.getVersion())) ?? offered
+        );
+    } catch (err) {
+        console.warn('[update] Looking up the newest release failed:', err);
+        return offered;
+    }
+}
+
+ipcMain.handle(IPC_CHANNELS.UPDATE_DOWNLOAD, async () => {
     if (!offeredRelease) {
         return;
     }
     if (!supportsAutoUpdater) {
-        void shell.openExternal(offeredRelease.url);
+        const { url } = await releaseToDownload(offeredRelease);
+        void shell.openExternal(url);
         return;
     }
     if (updateRetryTimer) {
@@ -2367,18 +2388,30 @@ ipcMain.handle(IPC_CHANNELS.UPDATE_DOWNLOAD, () => {
     }
     updateDownloadActive = true;
     updateFeedRetries = 0;
-    sendUpdateEvent(IPC_CHANNELS.UPDATE_DOWNLOADING);
+    sendUpdateEvent(
+        IPC_CHANNELS.UPDATE_DOWNLOADING,
+        offeredRelease.notes.version,
+    );
+    const { version } = (await releaseToDownload(offeredRelease)).notes;
+    if (version !== offeredRelease.notes.version) {
+        sendUpdateEvent(IPC_CHANNELS.UPDATE_DOWNLOADING, version);
+    }
     autoUpdater.setFeedURL({
         url: updateFeedUrl({
             arch: process.arch,
             currentVersion: app.getVersion(),
             platform: process.platform,
             repo: GITHUB_REPO,
-            version: offeredRelease.notes.version,
+            version,
         }),
     });
     autoUpdater.checkForUpdates();
 });
+
+const SEEN_CANARY_NOTES_FILE = path.join(
+    app.getPath('userData'),
+    'seen-canary-notes.json',
+);
 
 registerIPCHandler('RELEASE_NOTES_WHATS_NEW', () => {
     const currentVersion = app.getVersion();
@@ -2386,8 +2419,10 @@ registerIPCHandler('RELEASE_NOTES_WHATS_NEW', () => {
     if (lastSeenVersion === currentVersion) {
         return { currentVersion, releaseNotes: [] };
     }
+    const changelog = bundledChangelog();
+    const seen = loadSeenCanaryNotes(SEEN_CANARY_NOTES_FILE);
     const releaseNotes = whatsNewSince(
-        bundledChangelog(),
+        seen ? [...changelog, seen] : changelog,
         lastSeenVersion,
         currentVersion,
         isFreshInstall,
@@ -2395,6 +2430,10 @@ registerIPCHandler('RELEASE_NOTES_WHATS_NEW', () => {
     configStore.update((config) => {
         config.lastSeenVersion = currentVersion;
     });
+    const running = changelog.find((notes) => notes.version === currentVersion);
+    if (running && isCanaryVersion(currentVersion)) {
+        saveSeenCanaryNotes(SEEN_CANARY_NOTES_FILE, running);
+    }
     return { currentVersion, releaseNotes };
 });
 
