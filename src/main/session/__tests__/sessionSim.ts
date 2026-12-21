@@ -40,6 +40,9 @@ export function createSessionSim(options: {
                 slotClaims?.handleTextMutation(mutation, hostPeerId);
             }
         },
+        parsesWhole: (path, text) =>
+            !playback.isPlayingBuffer(path) ||
+            (slotClaims?.parsesWhole(path, text) ?? true),
         undoCaptureTimeout: options.undoCaptureTimeout,
     });
     const { docs } = peerDocs;

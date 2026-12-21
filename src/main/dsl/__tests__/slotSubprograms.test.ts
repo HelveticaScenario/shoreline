@@ -44,8 +44,8 @@ function runSubprograms(
     });
 }
 
-describe('slot sub-program partial execution & SlotRegistry', () => {
-    it('updates a valid track while a sibling track has a syntax error, holding the broken track last-good', async () => {
+describe('slot sub-program execution & SlotRegistry', () => {
+    it('refuses an update with a syntax error in any track and keeps every committed snapshot', async () => {
         const registry = new SlotRegistry();
 
         const first = await runSubprograms(
@@ -54,52 +54,57 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
         );
         expect(first.status).toBe('ok');
         if (first.status !== 'ok') return;
-        expect(first.partial).toBe(false);
         expect(first.diff.addedSlots).toEqual(['track:bass', 'track:lead']);
+        const before = new Map(registry.snapshots);
 
         const second = await runSubprograms(
             ['bass: $saw("c2").', 'lead: $sine("g4")'].join('\n'),
             registry,
         );
-        expect(second.status).toBe('ok');
-        if (second.status !== 'ok') return;
-        expect(second.partial).toBe(true);
-        expect(second.diff.updatedSlots).toEqual(['track:lead']);
-        expect(second.diff.staleSlots).toEqual(['track:bass']);
-        expect(validatePatchGraph(second.execution.patch)).toEqual([]);
+        expect(second.status).toBe('refused');
+        if (second.status !== 'refused') return;
+        expect(second.errors).toEqual([]);
+        expect(second.diagnostics.map((d) => d.message)).toEqual([
+            'This statement is unfinished',
+        ]);
+        expect(registry.snapshots).toEqual(before);
+    });
 
-        // `lead` updated to g4 while `bass` held its last-good c2 module.
-        const bassSaw = second.execution.patch.modules.find(
+    it('runs a scoped update past a broken untargeted track and maps it onto editor lines', async () => {
+        const registry = new SlotRegistry();
+        await runSubprograms(
+            ['bass: $saw("c2")', 'lead: $sine("e4")'].join('\n'),
+            registry,
+        );
+
+        const scoped = await runSubprograms(
+            ['bass: $saw("c2").', 'lead: $sine("g4")'].join('\n'),
+            registry,
+            new Set(['track:lead']),
+        );
+        expect(scoped.status).toBe('ok');
+        if (scoped.status !== 'ok') return;
+        expect(scoped.diff.updatedSlots).toEqual(['track:lead']);
+        expect(scoped.diff.unchangedSlots).toEqual(['track:bass']);
+        expect(registry.snapshots.get('track:bass')?.sourceText).toBe(
+            'bass: $saw("c2")',
+        );
+        expect(validatePatchGraph(scoped.execution.patch)).toEqual([]);
+        expect(
+            scoped.execution.sourceLocationMap.get('lead/$sine-1')?.line,
+        ).toBe(2);
+        // The committed `bass` has no matching editor text to point at.
+        expect(
+            scoped.execution.sourceLocationMap.get('bass/$saw-1'),
+        ).toBeUndefined();
+        const bassSaw = scoped.execution.patch.modules.find(
             (m) => m.id === 'bass/$saw-1',
-        );
-        const leadSine = second.execution.patch.modules.find(
-            (m) => m.id === 'lead/$sine-1',
-        );
-        expect((bassSaw?.params as { freq?: unknown })?.freq).toEqual(
-            (
-                first.execution.patch.modules.find(
-                    (m) => m.id === 'bass/$saw-1',
-                )?.params as { freq?: unknown }
-            )?.freq,
         );
         expect(
             (bassSaw?.params as Record<string, unknown>)?.__argument_spans,
         ).toBeUndefined();
-        expect(leadSine?.params).not.toEqual(
-            first.execution.patch.modules.find((m) => m.id === 'lead/$sine-1')
-                ?.params,
-        );
-        // Partial run remaps synced slot source locations back to exact editor lines.
-        expect(
-            second.execution.sourceLocationMap.get('lead/$sine-1')?.line,
-        ).toBe(2);
-        // Stale slot's old source location is omitted rather than pointing at broken text.
-        expect(
-            second.execution.sourceLocationMap.get('bass/$saw-1'),
-        ).toBeUndefined();
     });
-
-    it('propagates upstream const syntax and runtime errors to dependents while unrelated tracks update', async () => {
+    it('refuses a const edit whose syntax or runtime error reaches its dependents', async () => {
         const registry = new SlotRegistry();
 
         const init = await runSubprograms(
@@ -111,8 +116,8 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
             registry,
         );
         expect(init.status).toBe('ok');
+        const before = new Map(registry.snapshots);
 
-        // Break `const lfo` with a syntax error and edit `bass`.
         const syntaxBroken = await runSubprograms(
             [
                 'const lfo = $sine(',
@@ -121,16 +126,8 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
             ].join('\n'),
             registry,
         );
-        expect(syntaxBroken.status).toBe('ok');
-        if (syntaxBroken.status !== 'ok') return;
-        expect(syntaxBroken.diff.updatedSlots).toEqual(['track:bass']);
-        expect(syntaxBroken.diff.staleSlots).toEqual([
-            'const:lfo',
-            'track:lead',
-        ]);
-        expect(validatePatchGraph(syntaxBroken.execution.patch)).toEqual([]);
+        expect(syntaxBroken.status).toBe('refused');
 
-        // Break `const lfo` with a runtime error and edit `bass` again.
         const runtimeBroken = await runSubprograms(
             [
                 'const lfo = $hzToV(-1)',
@@ -139,17 +136,14 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
             ].join('\n'),
             registry,
         );
-        expect(runtimeBroken.status).toBe('ok');
-        if (runtimeBroken.status !== 'ok') return;
-        expect(runtimeBroken.diff.updatedSlots).toEqual(['track:bass']);
-        expect(runtimeBroken.diff.staleSlots).toEqual([
-            'const:lfo',
-            'track:lead',
+        expect(runtimeBroken.status).toBe('refused');
+        if (runtimeBroken.status !== 'refused') return;
+        expect(runtimeBroken.errors).toEqual([
+            'DSL execution error: Frequency must be positive (line 1)',
         ]);
-        expect(validatePatchGraph(runtimeBroken.execution.patch)).toEqual([]);
+        expect(registry.snapshots).toEqual(before);
     });
-
-    it('pins a deleted upstream DSP const while a stale dependent track still cables to it, then GCs once fixed', async () => {
+    it('refuses deleting a const a track still reads, and removes it once nothing reads it', async () => {
         const registry = new SlotRegistry();
 
         const init = await runSubprograms(
@@ -162,7 +156,6 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
         );
         expect(init.status).toBe('ok');
 
-        // Delete `const lfo` while `lead` still references `lfo` (throws ReferenceError at runtime).
         const afterDelete = await runSubprograms(
             [
                 'lead: $saw("c4").lpf(lfo.range(200, 2000))',
@@ -170,35 +163,27 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
             ].join('\n'),
             registry,
         );
-        expect(afterDelete.status).toBe('ok');
-        if (afterDelete.status !== 'ok') return;
-        expect(afterDelete.diff.updatedSlots).toEqual(['track:bass']);
-        expect(afterDelete.diff.staleSlots).toEqual(['track:lead']);
-        expect(afterDelete.diff.pinnedDeletedSlots).toEqual(['const:lfo']);
-        // `const:lfo`'s module stays alive so `lead`'s cables remain valid in Rust!
-        expect(
-            afterDelete.execution.patch.modules.some(
-                (m) => m.id === 'lfo/$sine-1',
-            ),
-        ).toBe(true);
-        expect(validatePatchGraph(afterDelete.execution.patch)).toEqual([]);
+        expect(afterDelete.status).toBe('refused');
+        if (afterDelete.status !== 'refused') return;
+        expect(afterDelete.errors).toEqual([
+            'DSL execution error: lfo is not defined (line 1)',
+        ]);
+        expect(registry.snapshots.has('const:lfo')).toBe(true);
 
-        // Now fix `lead` without `lfo` -> `const:lfo` is cleanly garbage-collected.
         const fixed = await runSubprograms(
             ['lead: $saw("c4").lpf(800)', 'bass: $saw("g2")'].join('\n'),
             registry,
         );
         expect(fixed.status).toBe('ok');
         if (fixed.status !== 'ok') return;
-        expect(fixed.partial).toBe(false);
         expect(fixed.diff.removedSlots).toEqual(['const:lfo']);
+        expect(fixed.diff.updatedSlots).toEqual(['track:lead', 'track:bass']);
         expect(
             fixed.execution.patch.modules.some((m) => m.id === 'lfo/$sine-1'),
         ).toBe(false);
         expect(validatePatchGraph(fixed.execution.patch)).toEqual([]);
     });
-
-    it('blocks a shared const update when any dependent track is errored, while unrelated tracks update', async () => {
+    it('refuses a shared const edit while any track that reads it is broken', async () => {
         const registry = new SlotRegistry();
 
         const init = await runSubprograms(
@@ -212,7 +197,6 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
         );
         expect(init.status).toBe('ok');
 
-        // Edit `const root` while `lead` has a syntax error, and also edit `drums`.
         const blocked = await runSubprograms(
             [
                 'const root = "d3"',
@@ -222,21 +206,11 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
             ].join('\n'),
             registry,
         );
-        expect(blocked.status).toBe('ok');
-        if (blocked.status !== 'ok') return;
-        expect(blocked.diff.updatedSlots).toEqual(['track:drums']);
-        expect(blocked.diff.staleSlots).toEqual([
-            'const:root',
-            'track:bass',
-            'track:lead',
-        ]);
-        const rootStatus = blocked.slotStatuses.find(
-            (s) => s.id === 'const:root',
+        expect(blocked.status).toBe('refused');
+        expect(registry.snapshots.get('const:root')?.sourceText).toBe(
+            'const root = "c3"',
         );
-        expect(rootStatus?.reason).toBe('blocked_by_dependent');
-        expect(validatePatchGraph(blocked.execution.patch)).toEqual([]);
 
-        // Once `lead` is fixed, `root`, `bass`, and `lead` all update together.
         const unblocked = await runSubprograms(
             [
                 'const root = "d3"',
@@ -248,12 +222,13 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
         );
         expect(unblocked.status).toBe('ok');
         if (unblocked.status !== 'ok') return;
-        expect(unblocked.partial).toBe(false);
-        expect(unblocked.diff.updatedSlots).toEqual(['const:root']);
+        expect(unblocked.diff.updatedSlots).toEqual([
+            'const:root',
+            'track:drums',
+        ]);
         expect(validatePatchGraph(unblocked.execution.patch)).toEqual([]);
     });
-
-    it('runs full top-level JS/TS (function, let, destructuring, loops, indirect mutation) and isolates errors to dependent tracks', async () => {
+    it('runs full top-level JS/TS (function, let, destructuring, loops, indirect mutation) and refuses a runtime error in any of it', async () => {
         const registry = new SlotRegistry();
         const v1 = [
             'const cfg = { cutoff: 800 }',
@@ -271,8 +246,6 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
         if (init.status !== 'ok') return;
         expect(validatePatchGraph(init.execution.patch)).toEqual([]);
 
-        // Break `bump()` at runtime while editing `bass:` -> `const:bump`,
-        // `stmt:0`, and `track:keys` hold last-good audio, while `track:bass` updates live.
         const v2 = [
             'const cfg = { cutoff: 800 }',
             'function bump() { throw new Error("boom"); cfg.cutoff = 1200 }',
@@ -284,37 +257,24 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
             'bass: $sine(noteB).amp(0.5)',
         ].join('\n');
 
-        const partial = await runSubprograms(v2, registry);
-        expect(partial.status).toBe('ok');
-        if (partial.status !== 'ok') return;
-        expect(partial.partial).toBe(true);
-        expect(partial.diff.staleSlots).toContain('const:bump');
-        expect(partial.diff.staleSlots).toContain('stmt:bump');
-        expect(partial.diff.staleSlots).toContain('track:keys');
-        expect(partial.diff.staleSlots).not.toContain('track:bass');
-        expect(partial.diff.updatedSlots).toContain('track:bass');
-        expect(validatePatchGraph(partial.execution.patch)).toEqual([]);
+        const broken = await runSubprograms(v2, registry);
+        expect(broken.status).toBe('refused');
+        if (broken.status !== 'refused') return;
+        expect(broken.errors).toEqual([expect.stringContaining('boom')]);
+        expect(registry.snapshots.get('track:bass')?.sourceText).toBe(
+            'bass: $sine(noteB)',
+        );
 
-        // Editing shared destructured `const [noteA, noteB]` while `keys` is broken
-        // is blocked atomically (so `noteA` and `noteB` never skew).
-        const v3 = v2.replace('["c3", "g2"]', '["c3", "d2"]');
-        const blocked = await runSubprograms(v3, registry);
-        expect(blocked.status).toBe('ok');
-        if (blocked.status !== 'ok') return;
-        expect(blocked.partial).toBe(true);
-        expect(blocked.diff.staleSlots).toContain('const:noteA,noteB');
-        expect(validatePatchGraph(blocked.execution.patch)).toEqual([]);
-
-        // Fixing `bump()` unblocks everything cleanly.
-        const v4 = v3.replace('throw new Error("boom"); ', '');
-        const fixed = await runSubprograms(v4, registry);
+        const fixed = await runSubprograms(
+            v2.replace('throw new Error("boom"); ', ''),
+            registry,
+        );
         expect(fixed.status).toBe('ok');
         if (fixed.status !== 'ok') return;
-        expect(fixed.partial).toBe(false);
+        expect(fixed.diff.updatedSlots).toEqual(['track:bass']);
         expect(validatePatchGraph(fixed.execution.patch)).toEqual([]);
     });
-
-    it('preserves closure identity, helper-function track ownership, Object.assign, and upstream const validation isolation', async () => {
+    it('preserves closure identity, helper-function track ownership and Object.assign, and refuses a const that breaks a module downstream', async () => {
         const registry = new SlotRegistry();
         const v1 = [
             'let count = 1, inc = () => { count += 1 }',
@@ -341,8 +301,6 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
         );
         expect(ampMod?.params).toMatchObject({ factor: 2 });
 
-        // Setting `cfg.cutoff = NaN` triggers a Rust validation error on `bass/$lpf`,
-        // which must isolate `const:cfg` + `track:bass` while `track:lead` updates live!
         const v2 = [
             'let count = 1, inc = () => { count += 1 }',
             'inc()',
@@ -352,15 +310,16 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
             'bass: voice("c2")',
             'lead: $sine("g4")',
         ].join('\n');
-        const isolated = await runSubprograms(v2, registry);
-        expect(isolated.status).toBe('ok');
-        if (isolated.status !== 'ok') return;
-        expect(isolated.diff.updatedSlots).toContain('track:lead');
-        expect(isolated.diff.staleSlots).toContain('track:bass');
-        expect(validatePatchGraph(isolated.execution.patch)).toEqual([]);
+        const refused = await runSubprograms(v2, registry);
+        expect(refused.status).toBe('refused');
+        if (refused.status !== 'refused') return;
+        expect(refused.errors).toEqual([expect.stringContaining('got NaN')]);
+        expect(registry.snapshots.get('track:lead')?.sourceText).toBe(
+            'lead: $sine("e4")',
+        );
     });
 
-    it('allows a track using symbolic TrackTap to update while the tapped sibling track is stale-running', async () => {
+    it('runs a scoped update of a track that taps a sibling whose edit is broken', async () => {
         const registry = new SlotRegistry();
 
         const init = await runSubprograms(
@@ -378,30 +337,27 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
                 'bass: $saw("g2").comp({ sidechain: kick })',
             ].join('\n'),
             registry,
+            new Set(['track:bass']),
         );
         expect(updated.status).toBe('ok');
         if (updated.status !== 'ok') return;
         expect(updated.diff.updatedSlots).toEqual(['track:bass']);
-        expect(updated.diff.staleSlots).toEqual(['track:kick']);
+        expect(updated.diff.unchangedSlots).toEqual(['track:kick']);
         expect(validatePatchGraph(updated.execution.patch)).toEqual([]);
     });
-
-    it('treats a brand-new broken track as a Hole without affecting valid tracks', async () => {
+    it('refuses a first run with a broken track and commits nothing', async () => {
         const registry = new SlotRegistry();
 
         const res = await runSubprograms(
             ['bass: $saw("c2")', 'newLead: $sine('].join('\n'),
             registry,
         );
-        expect(res.status).toBe('ok');
-        if (res.status !== 'ok') return;
-        expect(res.partial).toBe(true);
-        expect(res.diff.addedSlots).toEqual(['track:bass']);
-        expect(res.diff.holeSlots).toEqual(['track:newLead']);
-        expect(validatePatchGraph(res.execution.patch)).toEqual([]);
+        expect(res.status).toBe('refused');
+        if (res.status !== 'refused') return;
+        expect(res.diagnostics).toHaveLength(1);
+        expect(registry.snapshots.size).toBe(0);
     });
-
-    it('isolates Rust validation errors per slot so sibling tracks still update', async () => {
+    it('refuses an update with an invalid module param, naming its line', async () => {
         const registry = new SlotRegistry();
 
         const init = await runSubprograms(
@@ -410,18 +366,19 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
         );
         expect(init.status).toBe('ok');
 
-        // Pass an out-of-range frequency to `$lpf` (rejected by Rust deserr/validator), while editing `lead`.
         const invalidRes = await runSubprograms(
             ['bass: $saw("c2").lpf(NaN)', 'lead: $sine("g4")'].join('\n'),
             registry,
         );
-        expect(invalidRes.status).toBe('ok');
-        if (invalidRes.status !== 'ok') return;
-        expect(invalidRes.diff.updatedSlots).toEqual(['track:lead']);
-        expect(invalidRes.diff.staleSlots).toEqual(['track:bass']);
-        expect(validatePatchGraph(invalidRes.execution.patch)).toEqual([]);
+        expect(invalidRes.status).toBe('refused');
+        if (invalidRes.status !== 'refused') return;
+        expect(invalidRes.errors).toEqual([
+            'DSL execution error: $lpf at line 1: parameter `cutoff` must be a finite number, got NaN',
+        ]);
+        expect(registry.snapshots.get('track:lead')?.sourceText).toBe(
+            'lead: $sine("e4")',
+        );
     });
-
     it('supports claimed-slot scoped updates without applying unclaimed edits', async () => {
         const registry = new SlotRegistry();
 
@@ -508,66 +465,67 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
         expect(renamed.moduleIdRemap['lead/$saw-1']).toBe('pad/$saw-1');
     });
 
-    it('clears all tracks cleanly when the buffer becomes empty instead of refusing', async () => {
+    it('clears every track when the buffer becomes empty', async () => {
         const registry = new SlotRegistry();
         await runSubprograms('bass: $saw("c2")', registry);
 
         const cleared = await runSubprograms('', registry);
         expect(cleared.status).toBe('ok');
         if (cleared.status !== 'ok') return;
-        expect(cleared.partial).toBe(false);
         expect(cleared.diff.removedSlots).toEqual(['track:bass']);
         expect(registry.snapshots.size).toBe(0);
         expect(validatePatchGraph(cleared.execution.patch)).toEqual([]);
     });
 
-    it('blocks a const tapping a brand-new Hole track and keeps modified const cones atomic with symbolic blockers', async () => {
+    it('runs a scoped update past broken and edited slots it does not target', async () => {
         const registry = new SlotRegistry();
         await runSubprograms(
             ['const k = "c3"', 'lead: $saw(k)', 'bass: $saw("c2")'].join('\n'),
             registry,
         );
 
-        // `lead` tries to send to brand-new broken `verb` while `const k` changes;
-        // coupled Pass 3+4 must hold `k` and `lead` stale while `bass` updates,
-        // and `const tap = verb` must be blocked instead of throwing ReferenceError.
+        const source = [
+            'const k = "d3"',
+            'verb: $bus(',
+            'const tap = verb',
+            'lead: $saw(k).track({ sends: [verb, 2] })',
+            'bass: $saw("g2")',
+        ].join('\n');
+        expect((await runSubprograms(source, registry)).status).toBe('refused');
+
         const res = await runSubprograms(
-            [
-                'const k = "d3"',
-                'verb: $bus(',
-                'const tap = verb',
-                'lead: $saw(k).track({ sends: [verb, 2] })',
-                'bass: $saw("g2")',
-            ].join('\n'),
+            source,
             registry,
+            new Set(['track:bass']),
         );
         expect(res.status).toBe('ok');
         if (res.status !== 'ok') return;
         expect(res.diff.updatedSlots).toEqual(['track:bass']);
-        expect(res.diff.staleSlots).toContain('const:k');
-        expect(res.diff.staleSlots).toContain('track:lead');
-        expect(res.diff.holeSlots).toContain('const:tap');
+        expect(res.diff.unchangedSlots).toEqual(['const:k', 'track:lead']);
+        expect(registry.snapshots.get('const:k')?.sourceText).toBe(
+            'const k = "c3"',
+        );
         expect(validatePatchGraph(res.execution.patch)).toEqual([]);
     });
-
-    it('remaps multiline callEndLines and vuMeter sourceLocations accurately during partial updates', async () => {
+    it('remaps multiline callEndLines and vuMeter sourceLocations onto the editor in a scoped run', async () => {
         const registry = new SlotRegistry();
         await runSubprograms(
             ['bass: $saw("c2")', 'lead: $sine(\n  "e4"\n)'].join('\n'),
             registry,
         );
 
-        const partial = await runSubprograms(
+        const scoped = await runSubprograms(
             ['bass: $saw(', 'lead: $sine(\n  "g4"\n)'].join('\n'),
             registry,
+            new Set(['track:lead']),
         );
-        expect(partial.status).toBe('ok');
-        if (partial.status !== 'ok') return;
-        const leadMeter = partial.execution.patch.vuMeters.find(
+        expect(scoped.status).toBe('ok');
+        if (scoped.status !== 'ok') return;
+        const leadMeter = scoped.execution.patch.vuMeters.find(
             (m) => m.key === 'lead',
         ) as { sourceLocation?: { line: number } } | undefined;
         expect(leadMeter?.sourceLocation?.line).toBe(2);
-        const endLines = Object.values(partial.execution.callEndLines);
+        const endLines = Object.values(scoped.execution.callEndLines);
         expect(endLines).toContain(4);
     });
 
@@ -586,7 +544,6 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
         );
         expect(res.status).toBe('ok');
         if (res.status !== 'ok') return;
-        expect(res.partial).toBe(false);
 
         const { patch } = res.execution;
         expect(validatePatchGraph(patch)).toEqual([]);
@@ -661,7 +618,6 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
         );
         expect(res.status).toBe('ok');
         if (res.status !== 'ok') return;
-        expect(res.partial).toBe(false);
         expect(validatePatchGraph(res.execution.patch)).toEqual([]);
 
         const eocSlot = res.execution.patch.slots?.find(
@@ -688,7 +644,7 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
         expect(bassStrip?.gainModuleId).toBeUndefined();
     });
 
-    it('remaps __argument_spans on partial runs and keeps inline UI aligned on valid partially-spliced slots (H14)', async () => {
+    it('remaps __argument_spans on scoped runs and keeps inline UI aligned on valid partially-spliced slots', async () => {
         const registry = new SlotRegistry();
 
         const v1 = [
@@ -698,14 +654,19 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
         const init = await runSubprograms(v1, registry);
         expect(init.status).toBe('ok');
 
-        // Partial run: `bass` is broken and shorter in editorSource than committed,
-        // shifting `lead`'s pattern offsets; `__argument_spans` must remap to live offsets.
+        // Scoped run: the untargeted `bass` is broken and shorter in the editor
+        // than committed, shifting `lead`'s pattern offsets; `__argument_spans`
+        // must remap to live offsets.
         const v2 = ['bass: $saw("c2").', 'lead: $saw($`c4 e4 b4`)'].join('\n');
-        const partial = await runSubprograms(v2, registry);
-        expect(partial.status).toBe('ok');
-        if (partial.status !== 'ok') return;
+        const scoped = await runSubprograms(
+            v2,
+            registry,
+            new Set(['track:lead']),
+        );
+        expect(scoped.status).toBe('ok');
+        if (scoped.status !== 'ok') return;
 
-        const cycleMod = partial.execution.patch.modules.find(
+        const cycleMod = scoped.execution.patch.modules.find(
             (m) => m.id.startsWith('lead/') && m.moduleType === '$cycle',
         );
         const spans = (
@@ -776,7 +737,7 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
         );
 
         // When the pattern literal itself is uncommitted in `editorSource`, its
-        // stale `__argument_spans` are dropped while slider/VU/scope stay visible.
+        // `__argument_spans` are dropped while slider/VU/scope stay visible.
         const editorChangedPat =
             'kick: $tr808.kick($`x x x x`, { tone: 0.5, decay: 0.4 }).lpf($slider("cutoff", 1200, 100, 5000)).scope()';
         const patDiffRes = await executeSlotSubprograms(
@@ -803,7 +764,7 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
         );
     });
 
-    it('isolates runtime errors surfacing only in Step 2 instead of refusing the entire patch (M5)', async () => {
+    it('refuses a scoped run whose targeted track throws against the committed patch', async () => {
         const registry = new SlotRegistry();
         const v1 = [
             'const state = { ran: false }',
@@ -814,26 +775,34 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
         const init = await runSubprograms(v1, registry);
         expect(init.status).toBe('ok');
 
-        // `a` has a syntax error, so Step 1 skips `a` (`state.ran` stays false)
-        // and `b` succeeds in Step 1. In Step 2, retained `a` sets `state.ran = true`
-        // so `b` throws ONLY in Step 2; Step 2 must isolate `b` so `c` updates!
+        // The committed `a` still sets `state.ran`, so the edited `b` throws.
         const v2 = [
             'const state = { ran: false }',
             'a: $saw("c2").',
-            'b: (() => { if (state.ran) throw new Error("step2-only"); return $sine("g4"); })()',
+            'b: (() => { if (state.ran) throw new Error("targeted-throw"); return $sine("g4"); })()',
             'c: $saw("a3")',
         ].join('\n');
-        const res = await runSubprograms(v2, registry);
+        const refused = await runSubprograms(
+            v2,
+            registry,
+            new Set(['track:b', 'track:c']),
+        );
+        expect(refused.status).toBe('refused');
+        if (refused.status !== 'refused') return;
+        expect(refused.errors).toEqual([
+            expect.stringMatching(/targeted-throw.*\(line 3\)/),
+        ]);
+        expect(registry.snapshots.get('track:c')?.sourceText).toBe(
+            'c: $saw("g3")',
+        );
+
+        const res = await runSubprograms(v2, registry, new Set(['track:c']));
         expect(res.status).toBe('ok');
         if (res.status !== 'ok') return;
-        expect(res.partial).toBe(true);
-        expect(res.diff.updatedSlots).toContain('track:c');
-        expect(res.diff.staleSlots).toContain('track:b');
-        expect(res.diff.staleSlots).toContain('track:a');
+        expect(res.diff.updatedSlots).toEqual(['track:c']);
         expect(validatePatchGraph(res.execution.patch)).toEqual([]);
     });
-
-    it('attributes hoisted nested var modules, isolates enum/namespace errors, and tracks reassigned let fnEffects (H16 + L3)', async () => {
+    it('attributes hoisted nested var modules and refuses enum, namespace and reassigned-function errors', async () => {
         const registry = new SlotRegistry();
         const v1 = [
             'const cfg = { cutoff: 800 }',
@@ -858,52 +827,42 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
         );
         expect(ifSlot?.moduleIds.length).toBeGreaterThan(0);
 
-        // Runtime error inside `enum` isolates `const:Gain` + `track:keys` while `bass` updates
-        const vEnumErr = v1
-            .replace(
-                'enum Gain { Lo = 1, Hi = 2 }',
-                'enum Gain { Lo = 1, Hi = (() => { throw new Error("enum-boom") })() }',
-            )
-            .replace('bass: $sine("e4")', 'bass: $sine("g4")');
-        const enumRes = await runSubprograms(vEnumErr, registry);
-        expect(enumRes.status).toBe('ok');
-        if (enumRes.status !== 'ok') return;
-        expect(enumRes.diff.updatedSlots).toContain('track:bass');
-        expect(enumRes.diff.staleSlots).toContain('const:Gain');
-        expect(enumRes.diff.staleSlots).toContain('track:keys');
-        expect(validatePatchGraph(enumRes.execution.patch)).toEqual([]);
-
-        // Runtime error inside `namespace` isolates `const:N` + `track:keys` while `bass` updates
-        const vNsErr = v1
-            .replace(
-                'namespace N { export const mul = 0.5 }',
-                'namespace N { export const mul = 0.5; throw new Error("ns-boom") }',
-            )
-            .replace('bass: $sine("e4")', 'bass: $sine("a4")');
-        const nsRes = await runSubprograms(vNsErr, registry);
-        expect(nsRes.status).toBe('ok');
-        if (nsRes.status !== 'ok') return;
-        expect(nsRes.diff.updatedSlots).toContain('track:bass');
-        expect(nsRes.diff.staleSlots).toContain('const:N');
-        expect(nsRes.diff.staleSlots).toContain('track:keys');
-        expect(validatePatchGraph(nsRes.execution.patch)).toEqual([]);
-
-        // Runtime error inside reassigned `let bump = () => ...` isolates `track:keys` while `bass` updates
-        const vBumpErr = v1
-            .replace(
-                'bump = () => { cfg.cutoff = 1200 }',
-                'bump = () => { throw new Error("bump-boom"); cfg.cutoff = 1200 }',
-            )
-            .replace('bass: $sine("e4")', 'bass: $sine("b4")');
-        const bumpRes = await runSubprograms(vBumpErr, registry);
-        expect(bumpRes.status).toBe('ok');
-        if (bumpRes.status !== 'ok') return;
-        expect(bumpRes.diff.updatedSlots).toContain('track:bass');
-        expect(bumpRes.diff.staleSlots).toContain('track:keys');
-        expect(validatePatchGraph(bumpRes.execution.patch)).toEqual([]);
+        const refusal = async (source: string) => {
+            const res = await runSubprograms(
+                source.replace('bass: $sine("e4")', 'bass: $sine("g4")'),
+                registry,
+            );
+            return res.status === 'refused' ? res.errors : res.status;
+        };
+        expect(
+            await refusal(
+                v1.replace(
+                    'enum Gain { Lo = 1, Hi = 2 }',
+                    'enum Gain { Lo = 1, Hi = (() => { throw new Error("enum-boom") })() }',
+                ),
+            ),
+        ).toEqual([expect.stringContaining('enum-boom')]);
+        expect(
+            await refusal(
+                v1.replace(
+                    'namespace N { export const mul = 0.5 }',
+                    'namespace N { export const mul = 0.5; throw new Error("ns-boom") }',
+                ),
+            ),
+        ).toEqual([expect.stringContaining('ns-boom')]);
+        expect(
+            await refusal(
+                v1.replace(
+                    'bump = () => { cfg.cutoff = 1200 }',
+                    'bump = () => { throw new Error("bump-boom"); cfg.cutoff = 1200 }',
+                ),
+            ),
+        ).toEqual([expect.stringContaining('bump-boom')]);
+        expect(registry.snapshots.get('track:bass')?.sourceText).toBe(
+            'bass: $sine("e4")',
+        );
     });
-
-    it('does not pin a deleted mutating statement whose target is read by live tracks and avoids order collisions (H16 + L4)', async () => {
+    it('drops a deleted mutating statement, and keeps orders unique when a scoped run keeps a deleted const', async () => {
         const registry = new SlotRegistry();
         const v1 = [
             'const cfg = { cutoff: 800 }',
@@ -914,26 +873,23 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
         const init = await runSubprograms(v1, registry);
         expect(init.status).toBe('ok');
 
-        // Delete `cfg.cutoff = 1200`, break `keys`, and update `lead`.
-        // `stmt:cfg` must NOT be pinned because its mutation would leak 1200 into live `lead`!
         const v2 = [
             'const cfg = { cutoff: 800 }',
-            'keys: $saw(',
+            'keys: $saw("c3").lpf(cfg.cutoff)',
             'lead: $sine("g4").lpf(cfg.cutoff)',
         ].join('\n');
         const res = await runSubprograms(v2, registry);
         expect(res.status).toBe('ok');
         if (res.status !== 'ok') return;
-        expect(res.diff.pinnedDeletedSlots).not.toContain('stmt:cfg');
-        expect(res.diff.removedSlots).toContain('stmt:cfg');
+        expect(res.diff.removedSlots).toEqual(['stmt:cfg']);
         const leadLpf = res.execution.patch.modules.find((m) =>
             m.id.startsWith('lead/$lpf'),
         );
         expect(leadLpf?.params).toMatchObject({ cutoff: 800 });
         expect(validatePatchGraph(res.execution.patch)).toEqual([]);
 
-        // Verify zero `order` collisions when a deleted upstream const is pinned
-        // alongside newly inserted top-level slots (L4).
+        // A scoped run keeps the committed `const a` the text lacks, ahead of
+        // the track that reads it, beside newly inserted slots.
         const orderReg = new SlotRegistry();
         await runSubprograms(
             [
@@ -944,7 +900,7 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
             ].join('\n'),
             orderReg,
         );
-        const pinnedRes = await runSubprograms(
+        const scoped = await runSubprograms(
             [
                 'const c = "g3"',
                 'const b = "e4"',
@@ -953,21 +909,22 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
                 't3: $saw(c)',
             ].join('\n'),
             orderReg,
+            new Set(['track:t3']),
         );
-        expect(pinnedRes.status).toBe('ok');
-        if (pinnedRes.status !== 'ok') return;
-        expect(pinnedRes.diff.pinnedDeletedSlots).toEqual(['const:a']);
-        const orders = [...pinnedRes.plan.nextCommitted.values()].map(
+        expect(scoped.status).toBe('ok');
+        if (scoped.status !== 'ok') return;
+        expect(scoped.diff.addedSlots).toEqual(['const:c', 'track:t3']);
+        expect(scoped.diff.removedSlots).toEqual([]);
+        const orders = [...scoped.plan.nextCommitted.values()].map(
             (s) => s.order,
         );
         expect(new Set(orders).size).toBe(orders.length);
-        expect(pinnedRes.plan.nextCommitted.get('const:a')!.order).toBeLessThan(
-            pinnedRes.plan.nextCommitted.get('track:t1')!.order,
+        expect(scoped.plan.nextCommitted.get('const:a')!.order).toBeLessThan(
+            scoped.plan.nextCommitted.get('track:t1')!.order,
         );
-        expect(validatePatchGraph(pinnedRes.execution.patch)).toEqual([]);
+        expect(validatePatchGraph(scoped.execution.patch)).toEqual([]);
     });
-
-    it('drops a held snapshot that no longer runs to a hole so other tracks still update', async () => {
+    it('refuses an update when an unchanged track stops running, keeping it committed', async () => {
         const registry = new SlotRegistry();
         let kickExists = true;
         const run = (source: string) =>
@@ -989,14 +946,16 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
 
         kickExists = false;
         const second = await run([drums, 'bass: $saw("d2")'].join('\n'));
-        expect(second.status).toBe('ok');
-        if (second.status !== 'ok') return;
-        expect(second.diff.updatedSlots).toEqual(['track:bass']);
-        expect(second.diff.holeSlots).toEqual(['track:drums']);
-        expect(registry.snapshots.has('track:drums')).toBe(false);
-        expect(validatePatchGraph(second.execution.patch)).toEqual([]);
+        expect(second.status).toBe('refused');
+        if (second.status !== 'refused') return;
+        expect(second.errors).toEqual([
+            expect.stringContaining('No such file'),
+        ]);
+        expect(registry.snapshots.has('track:drums')).toBe(true);
+        expect(registry.snapshots.get('track:bass')?.sourceText).toBe(
+            'bass: $saw("c2")',
+        );
     });
-
     it('keeps slots separate when assembling committed snapshots without semicolons', () => {
         const slot = (id: string, sourceText: string): CommittedSlot => ({
             hardDeps: [],
@@ -1030,7 +989,7 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
         ]);
     });
 
-    it('remaps a partial run onto the editor text once, whatever separates its slots', async () => {
+    it('remaps a scoped run onto the editor text once, whatever separates its slots', async () => {
         const registry = new SlotRegistry();
         await runSubprograms(
             ['bass: $saw("c2").scope()', 'lead: $sine("e4")'].join('\n'),
@@ -1049,11 +1008,15 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
             schemas,
             registry,
             testTranspiler,
-            { autoCommit: false, sampleRate: 48_000 },
+            {
+                autoCommit: false,
+                sampleRate: 48_000,
+                targetSlotIds: new Set(['track:bass']),
+            },
         );
         expect(res.status).toBe('ok');
         if (res.status !== 'ok') return;
-        expect(res.partial).toBe(true);
+        expect(res.plan.isComplete).toBe(false);
         const scopeOffset = () =>
             (
                 res.execution.patch.scopes[0] as
@@ -1091,7 +1054,7 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
         expect(Math.max(...Object.values(res.execution.callEndLines))).toBe(4);
     });
 
-    it('holds only the slot an emit error falls in and runs the rest', async () => {
+    it('refuses an update whose emitted program has an error, unless it falls in an untargeted slot', async () => {
         const registry = new SlotRegistry();
         const marker = '__emit_error__';
         const refusingTranspiler: SlotSubprogramTranspiler = {
@@ -1113,7 +1076,7 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
                 };
             },
         };
-        const run = (source: string) =>
+        const run = (source: string, targetSlotIds?: ReadonlySet<string>) =>
             executeSlotSubprograms(
                 source,
                 schemas,
@@ -1121,30 +1084,41 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
                 refusingTranspiler,
                 {
                     sampleRate: 48_000,
+                    targetSlotIds,
                     validatePatch: validatePatchGraph,
                 },
             );
 
         await run(['bass: $saw("c2")', 'lead: $sine("e4")'].join('\n'));
-        const res = await run(
-            [
-                'bass: $saw("d2")',
-                `lead: (() => { const m = "${marker}"; return $sine("g4") })()`,
-            ].join('\n'),
-        );
-        expect(res.status).toBe('ok');
-        if (res.status !== 'ok') return;
-        expect(res.diff.updatedSlots).toEqual(['track:bass']);
-        expect(res.diff.staleSlots).toEqual(['track:lead']);
-        expect(res.slotErrors).toEqual([
-            expect.objectContaining({
-                message: 'Unexpected token',
-                slotId: 'track:lead',
-            }),
-        ]);
-    });
+        const source = [
+            'bass: $saw("d2")',
+            `lead: (() => { const m = "${marker}"; return $sine("g4") })()`,
+        ].join('\n');
 
-    it('holds a track whose mixer stage fails validation instead of refusing the patch', async () => {
+        const whole = await run(source);
+        expect(whole.status).toBe('refused');
+        if (whole.status !== 'refused') return;
+        expect(
+            whole.diagnostics.map((d) => [
+                d.message,
+                source.slice(d.start, d.end),
+            ]),
+        ).toEqual([['Unexpected token', marker]]);
+
+        const targetingLead = await run(source, new Set(['track:lead']));
+        expect(targetingLead.status).toBe('refused');
+        if (targetingLead.status !== 'refused') return;
+        expect(targetingLead.errors).toEqual([
+            expect.stringMatching(/Unexpected token.*\(line 2\)/),
+        ]);
+
+        const targetingBass = await run(source, new Set(['track:bass']));
+        expect(targetingBass.status).toBe('ok');
+        if (targetingBass.status !== 'ok') return;
+        expect(targetingBass.diff.updatedSlots).toEqual(['track:bass']);
+        expect(targetingBass.diff.unchangedSlots).toEqual(['track:lead']);
+    });
+    it('refuses an update whose mixer stage fails validation, naming the module', async () => {
         const registry = new SlotRegistry();
         const validatePatch = (patch: PatchGraph) =>
             patch.modules.some(
@@ -1168,13 +1142,14 @@ describe('slot sub-program partial execution & SlotRegistry', () => {
         const res = await run(
             ['bass: $saw("d2")', 'lead: $saw("e4")'].join('\n'),
         );
-        expect(res.status).toBe('ok');
-        if (res.status !== 'ok') return;
-        expect(res.diff.updatedSlots).toEqual(['track:bass']);
-        expect(res.diff.staleSlots).toEqual(['track:lead']);
-        expect(
-            res.execution.patch.slots?.find((slot) => slot.id === 'track:lead')
-                ?.moduleIds,
-        ).toContain('__vuTap_lead');
+        expect(res.status).toBe('refused');
+        if (res.status !== 'refused') return;
+        expect(res.errors).toEqual([
+            expect.stringMatching(/^input: bad mixer stage/),
+        ]);
+        expect(res.rejected?.errors[0]?.moduleId).toBe('__vuTap_lead');
+        expect(registry.snapshots.get('track:lead')?.sourceText).toBe(
+            'lead: $sine("e4")',
+        );
     });
 });

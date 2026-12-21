@@ -177,7 +177,7 @@ describe('HostClaimStore', () => {
 });
 
 describe('HostPlaybackController per-slot deterministic sync', () => {
-    it('broadcasts valid track updates while holding broken sibling tracks at their last committed snapshot', () => {
+    it("a scoped run lands its own track and keeps another performer's broken track at what plays", () => {
         const broadcasted: SessionPlaybackCommand[] = [];
         const playback = new HostPlaybackController(makeBridge(), (cmd) =>
             broadcasted.push(cmd),
@@ -197,21 +197,28 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
         );
         expect(cmd1.kind).toBe('run');
         if (cmd1.kind !== 'run') return;
-        // Full valid run preserves exact source text (comments & formatting intact)
+        // A whole run plays the exact source text, comments included.
         expect(cmd1.source).toBe(v1);
 
-        // Peer A breaks `bass:` mid-edit while Peer B updates `lead:` to `"g4"`
+        // Peer A is mid-edit in `bass:` while Peer B runs its `lead:` edit.
         const v2 = ['bass: $saw(', 'lead: $sine("g4")'].join('\n');
-        const cmd2 = runPlayback(playback, 'song.sl', v2, 'NextBar', 'peer-b');
+        const cmd2 = runPlayback(
+            playback,
+            'song.sl',
+            v2,
+            'NextBar',
+            'peer-b',
+            undefined,
+            ['track:lead'],
+        );
         expect(cmd2.kind).toBe('run');
         if (cmd2.kind !== 'run') return;
         expect(cmd2.source).toContain('bass: $saw("c2")');
         expect(cmd2.source).toContain('lead: $sine("g4")');
         expect(cmd2.updatedSlots).toEqual(['track:lead']);
-        expect(cmd2.staleSlots).toContain('track:bass');
     });
 
-    it('applies only claimed targetSlotIds when scoped and blocks shared const updates if any dependent is errored', () => {
+    it('applies only claimed targetSlotIds when scoped', () => {
         const playback = new HostPlaybackController(makeBridge(), vi.fn());
 
         const v1 = [
@@ -240,41 +247,10 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
         if (scoped.kind !== 'run') return;
         expect(scoped.source).toContain('bass: $saw(root)');
         expect(scoped.source).toContain('lead: $sine("a4")');
-
-        // Shared const `root` changes while `bass:` is mid-edit broken -> `root` update blocked!
-        const v3 = [
-            'const root = "g2"',
-            'bass: $saw(',
-            'lead: $sine(root)',
-        ].join('\n');
-        const blocked = runPlayback(
-            playback,
-            'song.sl',
-            v3,
-            'Immediate',
-            'host',
-        );
-        expect(blocked.kind).toBe('run');
-        if (blocked.kind !== 'run') return;
-        expect(blocked.source).toContain('const root = "c2"');
-        expect(blocked.staleSlots).toContain('const:root');
-        expect(blocked.staleSlots).toContain('track:bass');
     });
 
-    it('preserves Peer B committed track during Peer A scoped run even if Peer B temporarily deleted/renamed it, and rejects cold broken runs', () => {
+    it('preserves Peer B committed track during Peer A scoped run even if Peer B temporarily deleted/renamed it', () => {
         const playback = new HostPlaybackController(makeBridge(), vi.fn());
-
-        // Cold run with only broken syntax throws cleanly instead of starting the clock
-        expect(() =>
-            runPlayback(
-                playback,
-                'broken.sl',
-                'bass: $saw(',
-                'Immediate',
-                'host',
-            ),
-        ).toThrow(/no valid slots/);
-        expect(playback.getClock().playing).toBe(false);
 
         // Warm patch with bass + lead
         runPlayback(
@@ -302,14 +278,13 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
         expect(scoped.source).not.toContain('pad:');
     });
 
-    it('isolates runtime/validation errors without committing broken slots or releasing claims, and clears prior buffer registry on switch', async () => {
+    it('refuses a run whose candidate fails validation, committing nothing, and clears prior buffer registry on switch', async () => {
         const bridge = makeBridge();
         bridge.validatePlaybackCandidate = async (_path, source) => {
-            const errs = new Map<string, string>();
             if (source.includes('typo')) {
-                errs.set('track:bass', 'typo is not defined');
+                throw new Error('typo is not defined');
             }
-            return errs;
+            return {};
         };
         const playback = new HostPlaybackController(bridge, vi.fn());
         await runPlaybackValidated(
@@ -321,22 +296,18 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
         );
         expect(playback.isPlayingBuffer('song.sl')).toBe(true);
 
-        const partial = await runPlaybackValidated(
-            playback,
-            'song.sl',
-            'bass: $saw(typo)\nlead: $sine("g4")',
-            'Immediate',
-            'host',
-        );
-        expect(partial.kind).toBe('run');
-        if (partial.kind === 'run') {
-            expect(partial.source).toContain('bass: $saw("c2")');
-            expect(partial.source).toContain('lead: $sine("g4")');
-            expect(partial.staleSlots).toContain('track:bass');
-        }
-        // Broken `track:bass` was NOT committed, so its claim is NOT in lastCommittedSlotIds
-        expect(playback.getLastCommittedSlotIds()).not.toContain('track:bass');
-        expect(playback.getLastCommittedSlotIds()).toContain('track:lead');
+        await expect(
+            runPlaybackValidated(
+                playback,
+                'song.sl',
+                'bass: $saw(typo)\nlead: $sine("g4")',
+                'Immediate',
+                'host',
+            ),
+        ).rejects.toThrow(/typo is not defined/);
+        expect(
+            playback.getCommittedSlotSources('song.sl')?.get('track:lead'),
+        ).toBe('lead: $sine("e4")');
 
         // Switching to a different buffer clears `song.sl`'s committed registry
         await runPlaybackValidated(

@@ -16,7 +16,7 @@ function committed(source: string): SlotRegistry {
 }
 
 describe('slots whose text stops parsing mid-edit', () => {
-    it('hold a half-typed global setting at its last good value', () => {
+    it('keep the ID of a half-typed global setting', () => {
         const registry = committed(
             ['$setTempo(120)', "bass: $saw('c2')"].join('\n'),
         );
@@ -24,13 +24,11 @@ describe('slots whose text stops parsing mid-edit', () => {
             treeOf(['$setTempo(12', "bass: $saw('c2')"].join('\n')),
         );
         expect(plan.diff.removedSlots).toEqual([]);
-        expect(plan.diff.staleSlots).toEqual(['setting:$setTempo']);
-        expect(plan.nextCommitted.get('setting:$setTempo')?.sourceText).toBe(
-            '$setTempo(120)',
-        );
+        expect(plan.diff.addedSlots).toEqual([]);
+        expect(plan.diff.updatedSlots).toEqual(['setting:$setTempo']);
     });
 
-    it('hold a half-typed statement, and the statements after it keep their IDs', () => {
+    it('keep the ID of a half-typed statement and of the statements after it', () => {
         const registry = committed(
             [
                 'const cfg = { a: 1, b: 2 }',
@@ -50,11 +48,8 @@ describe('slots whose text stops parsing mid-edit', () => {
             ),
         );
         expect(plan.diff.removedSlots).toEqual([]);
-        expect(plan.diff.updatedSlots).toEqual([]);
-        expect(plan.diff.staleSlots).toEqual(['stmt:cfg']);
-        expect(plan.nextCommitted.get('stmt:cfg')?.sourceText).toBe(
-            'cfg.a = 1',
-        );
+        expect(plan.diff.addedSlots).toEqual([]);
+        expect(plan.diff.updatedSlots).toEqual(['stmt:cfg']);
         expect(plan.nextCommitted.get('stmt:cfg#1')?.sourceText).toBe(
             'cfg.b = 2',
         );
@@ -72,7 +67,7 @@ describe('slots whose text stops parsing mid-edit', () => {
         expect(idOf(after, 'n += 1')).toBe(idOf(before, 'n += 1'));
     });
 
-    it('hold each of two broken tracks in a row at its last good text', () => {
+    it('keep the ID of each of two broken tracks in a row', () => {
         const registry = committed(
             [
                 "kick: $saw('c1')",
@@ -88,13 +83,11 @@ describe('slots whose text stops parsing mid-edit', () => {
             ),
         );
         expect(plan.diff.removedSlots).toEqual([]);
-        expect(plan.diff.staleSlots).toEqual(['track:kick', 'track:hat']);
-        expect(plan.diff.updatedSlots).toEqual(['track:bass']);
-        expect(plan.nextCommitted.get('track:kick')?.sourceText).toBe(
-            "kick: $saw('c1')",
-        );
-        expect(plan.nextCommitted.get('track:hat')?.sourceText).toBe(
-            "hat: $noise('white')",
-        );
+        expect(plan.diff.addedSlots).toEqual([]);
+        expect(plan.diff.updatedSlots).toEqual([
+            'track:kick',
+            'track:hat',
+            'track:bass',
+        ]);
     });
 });

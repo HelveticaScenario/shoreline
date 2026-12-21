@@ -68,7 +68,7 @@ export function topoOrderCommitted(
 }
 
 /**
- * Re-indexes `order` when any retained or pinned slot is absent from the
+ * Re-indexes `order` when any retained slot is absent from the
  * document, so relative order is preserved with zero `order` collisions.
  */
 export function reindexAbsentSlots(

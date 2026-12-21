@@ -47,6 +47,8 @@ export function createPeerDocs(options: {
     hostPeerId: string;
     guestPeerIds: readonly string[];
     onTextMutated: (mutation: DocTextMutation) => void;
+    /** Whether `text` parses whole, as `HostSession` decides it. */
+    parsesWhole?: (filePath: string, text: string) => boolean;
     /** Milliseconds within which a peer's edits merge into one undo step. */
     undoCaptureTimeout?: number;
 }) {
@@ -73,7 +75,9 @@ export function createPeerDocs(options: {
                 Y.applyUpdate(hostPeer.doc, update, 'remote');
             }
         },
+        localPeerId: () => hostPeerId,
         onTextMutated: options.onTextMutated,
+        parsesWhole: options.parsesWhole,
     });
 
     docs.ensureDoc(filePath, options.initialSource);

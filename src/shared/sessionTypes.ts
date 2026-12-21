@@ -8,7 +8,6 @@ import type {
 import type { QueuedTrigger } from '@modular/core';
 import type { AssetKind } from './assetFiles';
 import type { FileTreeEntry } from './ipcTypes';
-import type { SlotStatusEntry } from './dsl/slotTypes';
 import type { SessionAssetSyncState } from './sessionAssetSyncTypes';
 import type {
     SessionControlLocks,
@@ -110,12 +109,6 @@ export type SessionPlaybackCommand =
           seq: number;
           /** Canonical slot IDs updated in this commit (when resolved by Host's SlotRegistry). */
           updatedSlots?: string[];
-          /** Canonical slot IDs held at their last committed snapshot due to errors or scoping. */
-          staleSlots?: string[];
-          /** Canonical slot IDs that failed to evaluate with no running baseline (`hole`). */
-          holeSlots?: string[];
-          /** Per-slot error/block details for `stale_running` and `hole` slots so all peers highlight them distinctly. */
-          slotStatuses?: SlotStatusEntry[];
       }
     | {
           kind: 'stop';

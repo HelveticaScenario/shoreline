@@ -1,14 +1,7 @@
 import type { PatchGraph, ValidationError } from '@modular/core';
 import type { PatchDocumentTree, ShorelineDiagnostic } from '@shoreline/lang';
 import type { DSLExecutionOptions, DSLExecutionResult } from '../executor';
-import type {
-    PatchUpdateDiff,
-    SlotMergePlan,
-    SlotStatusEntry,
-} from '../slotRegistry';
-import type { SlotError } from '../../../shared/dsl/slotTypes';
-
-export type { SlotError };
+import type { PatchUpdateDiff, SlotMergePlan } from '../slotRegistry';
 
 export interface SlotTranspileResult {
     status: 'ok';
@@ -26,10 +19,7 @@ export interface SlotSubprogramTranspiler {
     >;
 }
 
-export interface SlotSubprogramOptions extends Omit<
-    DSLExecutionOptions,
-    'slotRunner' | 'extraTrackNames' | 'skipFinalize'
-> {
+export interface SlotSubprogramOptions extends DSLExecutionOptions {
     /** Optional slot subset to commit (e.g. multiplayer user's claimed slots). */
     targetSlotIds?: ReadonlySet<string>;
     /**
@@ -38,7 +28,7 @@ export interface SlotSubprogramOptions extends Omit<
      * returned UI/LSP coordinates onto `editorSource`.
      */
     editorSource?: string;
-    /** Optional graph validator (e.g. Rust `validatePatchGraph`) for per-slot validation isolation. */
+    /** Optional graph validator (e.g. Rust `validatePatchGraph`); its errors refuse the patch. */
     validatePatch?: (patch: PatchGraph) => readonly ValidationError[];
     /**
      * When true (default), commits the plan into `registry` immediately upon
@@ -51,12 +41,8 @@ export interface SlotSubprogramOptions extends Omit<
 export type SlotSubprogramResult =
     | {
           status: 'ok';
-          /** True when one or more slots were stale, hole, pinned, or excluded by scope. */
-          partial: boolean;
           execution: DSLExecutionResult;
           diff: PatchUpdateDiff;
-          slotStatuses: readonly SlotStatusEntry[];
-          slotErrors: readonly SlotError[];
           diagnostics: readonly ShorelineDiagnostic[];
           /** The validated merge; committing `plan.nextCommitted` records what `execution` plays. */
           plan: SlotMergePlan;
@@ -66,11 +52,15 @@ export type SlotSubprogramResult =
       }
     | {
           status: 'refused';
-          /** Diagnostics that caused the refusal, in `source` coordinates; empty when `slotErrors` say why. */
+          /** Diagnostics that caused the refusal, in `source` coordinates; empty when `errors` say why. */
           diagnostics: readonly ShorelineDiagnostic[];
-          slotStatuses: readonly SlotStatusEntry[];
-          slotErrors: readonly SlotError[];
-          diff: PatchUpdateDiff;
+          /** Errors that caused the refusal, their lines in `source`. */
+          errors: readonly string[];
+          /** The patch the graph validator refused, and why, when it did. */
+          rejected?: {
+              execution: DSLExecutionResult;
+              errors: readonly ValidationError[];
+          };
           tree: PatchDocumentTree;
       }
     | {

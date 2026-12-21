@@ -87,6 +87,8 @@ export interface TrackModel {
     broken: {
         mod: string;
         style: 'unclosed' | 'dangling';
+        /** The peer whose edit broke the track. */
+        breaker: string;
         /** Dirty units when the track broke, with their values and owners. */
         before: Map<string, { value: string | null; owner: string | null }>;
     } | null;
@@ -153,10 +155,6 @@ export function hasPendingRemove(t: TrackModel): boolean {
     return [...t.mods.values()].some(
         (m) => m.committed !== null && m.live === null,
     );
-}
-
-export function constBlocked(model: Model): boolean {
-    return model.tracks.some((t) => t.spec.usesConst && t.broken !== null);
 }
 
 export interface DirtyUnit {
@@ -287,6 +285,27 @@ export function settleFixedTrack(model: Model, t: TrackModel): void {
     }
 }
 
+/** The track whose syntax error `peer`'s own edit made, if any. */
+export function brokenBy(model: Model, peer: string): TrackModel | null {
+    return model.tracks.find((t) => t.broken?.breaker === peer) ?? null;
+}
+
+/**
+ * Shows the live model as another peer's run sees it: the broken track as it
+ * was before it broke. Returns the function that puts the break back.
+ */
+function enterView(model: Model): () => void {
+    const t = model.tracks.find((x) => x.broken);
+    if (!t) {
+        return () => {};
+    }
+    const broken = t.broken;
+    t.broken = null;
+    return () => {
+        t.broken = broken;
+    };
+}
+
 export function brokenTrackNames(model: Model): Set<string> {
     return new Set(
         model.tracks.filter((t) => t.broken).map((t) => t.spec.name),
@@ -334,35 +353,40 @@ function commitTrackUnit(t: TrackModel, key: string): void {
 }
 
 /**
- * Applies a run by `peer`: with claims it commits the units that peer owns,
- * without any it commits the units nobody owns. Broken tracks hold back; a
- * const the run would change holds back while a track reading it is broken,
- * and then holds back every track reading it.
+ * Applies a run by `peer`, which never has a syntax error of its own: with
+ * claims it commits the units that peer owns, without any it commits the
+ * units nobody claims, each at its value in the peer's view.
  */
 export function commitRun(
     model: Model,
     peer: string,
     peerHasClaims: boolean,
 ): void {
-    const broken = brokenTrackNames(model);
+    // A unit's claim is its owner's while the patch parses; a broken track's
+    // claims stay as they were when it broke.
+    const claimOwner = new Map<string, string | null>();
+    for (const u of dirtyUnits(model)) {
+        const before = u.track?.broken?.before;
+        claimOwner.set(
+            u.key,
+            before
+                ? (before.get(u.key)?.owner ?? null)
+                : (model.owners.get(u.key) ?? null),
+        );
+    }
+    const leave = enterView(model);
     const selected = dirtyUnits(model).filter((u) => {
-        const owner = model.owners.get(u.key) ?? null;
+        const owner = claimOwner.get(u.key) ?? null;
         return peerHasClaims ? owner === peer : owner === null;
     });
-    const constHeld =
-        constBlocked(model) && selected.some((u) => u.track === null);
     for (const u of selected) {
         if (u.track === null) {
-            if (!constHeld) {
-                model.constVal.committed = model.constVal.live;
-            }
-        } else if (
-            !broken.has(u.track.spec.name) &&
-            !(constHeld && u.track.spec.usesConst)
-        ) {
+            model.constVal.committed = model.constVal.live;
+        } else {
             commitTrackUnit(u.track, u.key);
         }
     }
+    leave();
 }
 
 export interface Segment {

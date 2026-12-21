@@ -304,23 +304,14 @@ export class HostPlaybackController {
      * mutating the registry. Used to pre-compile and stage the identical patch
      * on Host and every Guest during the Phase-1 prepare barrier.
      */
-    resolveMerge(
-        prepared: PreparedRun,
-        runtimeErrors?: ReadonlyMap<string, string>,
-    ): {
+    resolveMerge(prepared: PreparedRun): {
         effectiveSource: string;
         plan: SlotMergePlan;
     } {
         const { effectiveTargetSet, registry, tree } = prepared;
         const plan =
             this.validatedPlans.get(prepared) ??
-            registry.planMerge(
-                tree,
-                runtimeErrors && runtimeErrors.size > 0
-                    ? runtimeErrors
-                    : undefined,
-                effectiveTargetSet,
-            );
+            registry.planMerge(tree, effectiveTargetSet);
         return { effectiveSource: mergedRunSource(prepared, plan), plan };
     }
 
@@ -333,9 +324,8 @@ export class HostPlaybackController {
             | undefined,
         targetSlotIds: readonly string[] | undefined,
         prepared: PreparedRun,
-        runtimeErrors?: ReadonlyMap<string, string>,
     ): SessionPlaybackCommand {
-        const merged = this.resolveMerge(prepared, runtimeErrors);
+        const merged = this.resolveMerge(prepared);
         const { plan } = merged;
         prepared.registry.commit(plan.nextCommitted);
         let effectiveSource = merged.effectiveSource;
@@ -402,12 +392,9 @@ export class HostPlaybackController {
     async validatePrepared(
         normalizedPath: string,
         prepared: PreparedRun,
-    ): Promise<{
-        runtimeErrors: ReadonlyMap<string, string> | undefined;
-        accessedAssets: readonly string[];
-    }> {
+    ): Promise<{ accessedAssets: readonly string[] }> {
         if (!this.bridge.validatePlaybackCandidate) {
-            return { accessedAssets: [], runtimeErrors: undefined };
+            return { accessedAssets: [] };
         }
         const raw = await this.bridge.validatePlaybackCandidate(
             normalizedPath,
@@ -415,16 +402,10 @@ export class HostPlaybackController {
             prepared.registry,
             prepared.effectiveTargetSet,
         );
-        if ('runtimeErrors' in raw) {
-            if (raw.plan) {
-                this.validatedPlans.set(prepared, raw.plan);
-            }
-            return {
-                accessedAssets: raw.accessedAssets ?? [],
-                runtimeErrors: raw.runtimeErrors,
-            };
+        if (raw.plan) {
+            this.validatedPlans.set(prepared, raw.plan);
         }
-        return { accessedAssets: [], runtimeErrors: raw };
+        return { accessedAssets: raw.accessedAssets ?? [] };
     }
 
     stop(senderId: string): SessionPlaybackCommand {

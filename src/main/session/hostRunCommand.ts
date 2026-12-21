@@ -6,13 +6,8 @@ import type {
 } from '../../shared/sessionTypes';
 import type { SlotMergePlan } from '../dsl/slotRegistry';
 import type { PreparedRun } from './hostRunScope';
-import { clampSlotStatuses } from './slotStatusWire';
 
-/**
- * The `run` command for a committed merge: its slot diff and the broken
- * slots peers mark, leaving out slots held back only because they are
- * unclaimed, cut to the limits peers accept.
- */
+/** The `run` command for a committed merge, naming the slots it changes. */
 export function buildRunCommand(fields: {
     atBar: number | undefined;
     bufferPath: string;
@@ -23,31 +18,16 @@ export function buildRunCommand(fields: {
     source: string;
     trigger: QueuedTrigger;
 }): SessionPlaybackCommand {
-    const { diff, slotStatuses } = fields.plan;
+    const { diff } = fields.plan;
     const updatedSlots = [...diff.addedSlots, ...diff.updatedSlots];
-    const brokenStatuses = slotStatuses.filter(
-        (s) =>
-            (s.status === 'stale_running' || s.status === 'hole') &&
-            s.reason !== 'unclaimed',
-    );
-    const brokenHoleSlots = brokenStatuses
-        .filter((s) => s.status === 'hole')
-        .map((s) => s.id);
     return {
         atBar: fields.atBar,
         bufferPath: fields.bufferPath,
         clock: { ...fields.clock },
-        ...(brokenHoleSlots.length > 0 ? { holeSlots: brokenHoleSlots } : {}),
         kind: 'run',
         senderId: fields.senderId,
         seq: fields.seq,
-        ...(brokenStatuses.length > 0
-            ? { slotStatuses: clampSlotStatuses(brokenStatuses) }
-            : {}),
         source: fields.source,
-        ...(diff.staleSlots.length > 0
-            ? { staleSlots: [...diff.staleSlots] }
-            : {}),
         trigger: fields.trigger,
         ...(updatedSlots.length > 0 ? { updatedSlots } : {}),
     };
@@ -63,11 +43,8 @@ export function committedClaimIds(
     prepared: PreparedRun,
     targetSlotIds: readonly string[] | undefined,
 ): string[] {
-    const { diff, slotStatuses } = plan;
+    const { diff } = plan;
     const { effectiveTargetSet, noopClaimIds, partialAppliedBySlot } = prepared;
-    const unclaimedSlotIds = new Set(
-        slotStatuses.filter((s) => s.reason === 'unclaimed').map((s) => s.id),
-    );
     const committedClaims: string[] = [...noopClaimIds];
     for (const slotId of [
         ...diff.addedSlots,
@@ -75,9 +52,6 @@ export function committedClaimIds(
         ...diff.unchangedSlots,
         ...diff.removedSlots,
     ]) {
-        if (unclaimedSlotIds.has(slotId)) {
-            continue;
-        }
         if (effectiveTargetSet && !effectiveTargetSet.has(slotId)) {
             continue;
         }
@@ -91,13 +65,11 @@ export function committedClaimIds(
     // Also ensure any whole-slot target that was already committed & unchanged
     // or had sub-facets fully applied is included for auto-release.
     if (targetSlotIds) {
-        const committedSlotSet = new Set(
-            [
-                ...diff.addedSlots,
-                ...diff.updatedSlots,
-                ...diff.unchangedSlots,
-            ].filter((id) => !unclaimedSlotIds.has(id)),
-        );
+        const committedSlotSet = new Set([
+            ...diff.addedSlots,
+            ...diff.updatedSlots,
+            ...diff.unchangedSlots,
+        ]);
         for (const cid of targetSlotIds) {
             const { slotId } = parseFacetId(cid);
             if (

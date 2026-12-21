@@ -130,7 +130,22 @@ export function createSlotRunCommit(
         prepared: PreparedSlotRun,
     ): DSLExecuteResult {
         if (prepared.kind === 'non-ok') {
-            throw slotsRunError(request.source, prepared.sub);
+            const { sub } = prepared;
+            const rejected =
+                sub.status === 'refused' ? sub.rejected : undefined;
+            if (rejected) {
+                return executeResultOf(rejected.execution, {
+                    errors: [
+                        {
+                            errors: [...rejected.errors],
+                            message: 'Validation failed',
+                        },
+                    ],
+                    moduleIdRemap: {},
+                    queued: false,
+                });
+            }
+            throw slotsRunError(request.source, sub);
         }
         const { errors, place, placement, sub, updateId } = prepared.data;
         const { execution } = sub;

@@ -6,29 +6,6 @@ import {
 } from '../liveSlotStatus';
 
 describe('computeLiveBufferVisuals', () => {
-    it('visualizes direct syntax breakage and transitive upstream breakage live before running', () => {
-        const source = [
-            'const scale = $saw(',
-            'const melody = $`0 2 4`.scale(scale)',
-            'lead: $saw(melody)',
-            'kick: $tr808.kick($`x ~ x ~`)',
-        ].join('\n');
-
-        const visuals = computeLiveBufferVisuals(source, {
-            committedSources: new Map(),
-            isRunningBuffer: false,
-            runtimeStatuses: new Map(),
-        });
-
-        expect(
-            visuals.slots.map((v) => [v.slotId, v.kind, v.inlineBadge]),
-        ).toEqual([
-            ['const:scale', 'broken', undefined],
-            ['const:melody', 'transient_broken', 'blocked by const scale'],
-            ['track:lead', 'transient_broken', 'blocked by const scale'],
-        ]);
-    });
-
     it('marks edited valid slots dirty while leaving unchanged committed slots clean', () => {
         const committed = new Map<string, string>([
             ['const:root', 'const root = "c2"'],
@@ -45,33 +22,11 @@ describe('computeLiveBufferVisuals', () => {
         const visuals = computeLiveBufferVisuals(liveSource, {
             committedSources: committed,
             isRunningBuffer: true,
-            runtimeStatuses: new Map(),
         });
 
-        expect(visuals.slots).toEqual([]);
         expect([...new Set(visuals.dirtyFacets.map((f) => f.slotId))]).toEqual([
             'track:bass',
             'track:hat',
-        ]);
-    });
-
-    it('marks symbolic dependents of an uncommitted broken group/bus as transiently broken', () => {
-        const source = [
-            'drums: $group((mix) => mix.comp(',
-            'kick$drums: $tr808.kick($`x ~ x ~`)',
-        ].join('\n');
-
-        const visuals = computeLiveBufferVisuals(source, {
-            committedSources: new Map(),
-            isRunningBuffer: false,
-            runtimeStatuses: new Map(),
-        });
-
-        expect(
-            visuals.slots.map((v) => [v.slotId, v.kind, v.inlineBadge]),
-        ).toEqual([
-            ['track:drums', 'broken', undefined],
-            ['track:kick', 'transient_broken', 'blocked by drums'],
         ]);
     });
 
@@ -112,7 +67,6 @@ describe('computeLiveBufferVisuals', () => {
                 { color: '#38bdf8', id: 'peer-a', name: 'Alex', role: 'host' },
                 { color: '#fb923c', id: 'peer-b', name: 'Sam', role: 'guest' },
             ],
-            runtimeStatuses: new Map(),
             selfId: 'peer-a',
         });
 
@@ -145,17 +99,17 @@ describe('computeLiveBufferVisuals', () => {
         ]);
     });
 
-    it('renders failed hole slots distinctly as broken rather than as New slot dirty facets', () => {
+    it('leaves a slot with a syntax error out of the dirty facets', () => {
         const committed = new Map<string, string>([
             ['track:good', "good: $saw('c2')"],
         ]);
         const live = [
             "good: $saw('c2')",
-            'bad: $saw(missingVar)',
+            'bad: $saw(',
             "peerNew: $sine('e4')",
         ].join('\n');
 
-        const { dirtyFacets, slots } = computeLiveBufferVisuals(live, {
+        const { dirtyFacets } = computeLiveBufferVisuals(live, {
             claims: {
                 'track:peerNew': {
                     mode: 'auto',
@@ -170,53 +124,12 @@ describe('computeLiveBufferVisuals', () => {
                 { color: '#38bdf8', id: 'peer-a', name: 'Alex', role: 'host' },
                 { color: '#fb923c', id: 'peer-b', name: 'Sam', role: 'guest' },
             ],
-            runtimeStatuses: new Map([
-                [
-                    'track:bad',
-                    {
-                        change: 'hole',
-                        errorMessage: 'missingVar is not defined',
-                        reason: 'runtime_error',
-                        recordedSourceText: 'bad: $saw(missingVar)',
-                    },
-                ],
-            ]),
             selfId: 'peer-a',
         });
 
-        expect(
-            slots.map((s) => ({
-                kind: s.kind,
-                message: s.message,
-                slotId: s.slotId,
-            })),
-        ).toEqual([
-            {
-                kind: 'broken',
-                message: 'missingVar is not defined',
-                slotId: 'track:bad',
-            },
-        ]);
-
-        // Only the peer's unclaimed new slot appears in dirtyFacets; the failed
-        // slot is rendered with the distinct broken highlight, never "New slot".
         expect(dirtyFacets.map((f) => [f.slotId, f.kind, f.message])).toEqual([
             ['track:peerNew', 'added', 'New slot · Sam'],
         ]);
-    });
-
-    it('highlights unrunnable top-level forms as broken rather than dirty/added', () => {
-        const live = [
-            "bass: $saw('c2')",
-            'const bad = class { accessor x = 1 }',
-        ].join('\n');
-        const visuals = computeLiveBufferVisuals(live, {
-            committedSources: new Map([['track:bass', "bass: $saw('c2')"]]),
-            isRunningBuffer: true,
-            runtimeStatuses: new Map(),
-        });
-        expect(visuals.slots.some((v) => v.kind === 'broken')).toBe(true);
-        expect(visuals.dirtyFacets).toEqual([]);
     });
 });
 

@@ -26,17 +26,14 @@ export function slotsRunError(
     if (sub.diagnostics.length > 0) {
         return patchRefusal(source, sub.diagnostics);
     }
-    return new Error(
-        sub.slotErrors.map((e) => e.message).join('\n') ||
-            'Patch could not run',
-    );
+    return new Error(sub.errors.join('\n') || 'Patch could not run');
 }
 
 function isAssetLoadTimeoutResult(sub: SlotSubprogramResult): boolean {
-    if (sub.status === 'unavailable') {
-        return false;
-    }
-    return sub.slotErrors.some((e) => ASSET_LOAD_TIMEOUT_RE.test(e.message));
+    return (
+        sub.status === 'refused' &&
+        sub.errors.some((e) => ASSET_LOAD_TIMEOUT_RE.test(e))
+    );
 }
 
 /** Compiling and asset loading shared by every slot run. */

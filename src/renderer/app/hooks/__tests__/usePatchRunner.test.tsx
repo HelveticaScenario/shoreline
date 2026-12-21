@@ -247,20 +247,14 @@ describe('a run queued for the next bar', () => {
         expect(electronAPI.synthesizer.getModuleParams).toHaveBeenCalledOnce();
     });
 
-    test('shows its errors only once the audio thread applies it', async () => {
+    test('clears the errors only once the audio thread applies it', async () => {
         const runner = mountRunner();
-        electronAPI.executeDSL.mockResolvedValue({
-            ...PLAYED,
-            partial: true,
-            slotErrors: [{ message: 'bad gain', slotId: 'track:lead' }],
-        });
+        electronAPI.executeDSL.mockResolvedValue(PLAYED);
         await act(() => runner.submit('NextBar'));
-        expect(errors.fail).not.toHaveBeenCalled();
         expect(errors.clear).not.toHaveBeenCalled();
         await act(async () => runner.settleQueuedUpdate(transport(QUEUED)));
-        expect(errors.fail).toHaveBeenCalledWith(
-            expect.stringContaining('track:lead: bad gain'),
-        );
+        expect(errors.clear).toHaveBeenCalled();
+        expect(errors.fail).not.toHaveBeenCalled();
     });
 
     test("that is cancelled keeps the playing patch's errors", async () => {

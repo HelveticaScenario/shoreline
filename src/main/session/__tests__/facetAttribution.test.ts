@@ -115,4 +115,26 @@ describe('facet attribution across peers', () => {
             'track:lead': 'g1',
         });
     });
+
+    it.each(['', '.amp(4)'])(
+        'gives a module deleted one keystroke at a time to the peer who deleted it (before "%s")',
+        async (after) => {
+            const s = await start([
+                `keys: $saw('c').reverb(4).lpf(800)${after}`,
+            ]);
+            const at = s.docText().indexOf('.lpf(800)');
+            for (let left = '.lpf(800)'.length; left > 0; left--) {
+                s.editAt('g1', at + left - 1, 1, '');
+            }
+            edit('host', "'c'", "'d'");
+            expect(s.claimOwners()).toEqual({
+                'track:keys::lpf': 'g1',
+                'track:keys::saw.freq': 'host',
+            });
+            const run = await s.run('host');
+            expect(run.source).toBe(
+                `keys: $saw('d').reverb(4).lpf(800)${after}`,
+            );
+        },
+    );
 });

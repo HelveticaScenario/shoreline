@@ -66,7 +66,7 @@ function makeRunner({
             resolveMerge: () => ({ effectiveSource: "kick: $saw('c2')\n" }),
             validatePrepared: async () => {
                 await validate();
-                return { accessedAssets: [], runtimeErrors: undefined };
+                return { accessedAssets: [] };
             },
         },
         slotClaims: {

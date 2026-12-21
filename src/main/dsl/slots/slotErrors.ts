@@ -4,8 +4,6 @@ import {
     type ShorelineDiagnostic,
 } from '@shoreline/lang';
 import { errorSourceLocation, lineSuffix } from '../captureSourceLocation';
-import type { SlotStatusEntry } from '../slotRegistry';
-import type { SlotError } from '../../../shared/dsl/slotTypes';
 
 const DSL_LINE_TEXT = /\bat line \d+|\(line \d+\)/;
 
@@ -19,26 +17,6 @@ export function formatSlotError(error: unknown): string {
     return DSL_LINE_TEXT.test(message)
         ? message
         : message + lineSuffix(errorSourceLocation(error));
-}
-
-export function collectSlotErrors(
-    statuses: readonly SlotStatusEntry[],
-): SlotError[] {
-    const out: SlotError[] = [];
-    for (const entry of statuses) {
-        if (entry.reason && entry.reason !== 'unclaimed') {
-            out.push({
-                message: entry.message ?? entry.reason,
-                name: entry.name,
-                slotId: entry.id,
-            });
-        }
-    }
-    return out;
-}
-
-export function patchError(message: string, slotId = 'patch'): SlotError {
-    return { message, name: null, slotId };
 }
 
 /**

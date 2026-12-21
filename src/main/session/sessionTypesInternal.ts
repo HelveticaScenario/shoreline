@@ -17,14 +17,11 @@ import type {
     SessionYjsUpdateEvent,
 } from '../../shared/sessionTypes';
 
-export type PlaybackValidationResult =
-    | ReadonlyMap<string, string>
-    | {
-          runtimeErrors: ReadonlyMap<string, string>;
-          accessedAssets?: readonly string[];
-          /** The merge the validation ran; the Host commits it as validated. */
-          plan?: SlotMergePlan;
-      };
+export interface PlaybackValidationResult {
+    accessedAssets?: readonly string[];
+    /** The merge the validation ran; the Host commits it as validated. */
+    plan?: SlotMergePlan;
+}
 
 /** The patch the engine plays and where its transport stands. */
 export interface PlayingPatch {
@@ -50,10 +47,8 @@ export interface SessionHostBridge {
     getSchemas?: () => readonly ModuleSchema[];
     /**
      * Optional authoritative runtime + Rust graph validation of a candidate
-     * playback merge before Host commits and broadcasts it. Returns a map of
-     * `slotId -> errorMessage` (or `{ runtimeErrors, accessedAssets }`) for any
-     * slots that failed runtime or graph validation, or throws if the whole
-     * candidate is unrunnable.
+     * playback merge before Host commits and broadcasts it: the merge and
+     * the workspace assets it reads. Throws when the candidate fails anywhere.
      */
     validatePlaybackCandidate?: (
         bufferPath: string,

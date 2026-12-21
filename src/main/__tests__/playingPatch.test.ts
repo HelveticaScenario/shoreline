@@ -64,26 +64,6 @@ describe('the patch the engine plays', () => {
         });
     });
 
-    it('plays the held snapshot of a slot that failed, not the text that failed', () => {
-        const good = "bass: $saw('c2')\nlead: $sine('e4')\n";
-        const broken = "bass: $saw('c2')\nlead: $sine('e4').nope()\n";
-        const registry = new SlotRegistry();
-        registry.commit(registry.planMerge(treeOf(good)).nextCommitted);
-        const plan = registry.planMerge(
-            treeOf(broken),
-            new Map([['track:lead', 'nope is not a function']]),
-        );
-        const slots = new CommittedSlots();
-        slots.record(undefined, broken, plan, 1);
-        const played = createPlayingPatchReader(
-            engine({ lastAppliedUpdateId: 1 }),
-            slots,
-        )();
-        expect(played?.sourceId).toBeNull();
-        expect(played?.source).toContain("$sine('e4')");
-        expect(played?.source).not.toContain('nope');
-    });
-
     it('is nothing while the engine is stopped or has applied no run', () => {
         const slots = new CommittedSlots();
         const source = "bass: $saw('c2')\n";

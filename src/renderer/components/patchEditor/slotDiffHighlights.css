@@ -111,18 +111,3 @@
     outline: 1px dashed
         color-mix(in srgb, var(--text-secondary) 55%, transparent);
 }
-
-.shoreline-slot-status-broken {
-    background-color: color-mix(in srgb, var(--session-error) 11%, transparent);
-}
-
-.shoreline-slot-status-transient {
-    background-color: color-mix(in srgb, var(--palette-amber) 8%, transparent);
-}
-
-.shoreline-slot-transient-badge {
-    color: color-mix(in srgb, var(--palette-amber) 82%, transparent);
-    font-size: 0.85em;
-    font-style: italic;
-    pointer-events: none;
-}

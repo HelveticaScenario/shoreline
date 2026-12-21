@@ -1,5 +1,6 @@
 import type { QueuedTrigger } from '@modular/core';
 import * as fc from 'fast-check';
+import { expect } from 'vitest';
 import {
     ADDABLE_MODS,
     CONST_POOL,
@@ -7,6 +8,7 @@ import {
     PARAM_POOL,
     PEERS,
     PREFIXES,
+    brokenBy,
     commitRun,
     coveringClaim,
     dirtyUnits,
@@ -193,6 +195,16 @@ export class FuzzDriver {
         this.undoStacks.get(peerId)!.push(entry);
     }
 
+    /**
+     * Whether `key` may change: nothing in a broken track does but its
+     * fix, as a run rewinds that track to before the break and its claims
+     * only settle once it parses.
+     */
+    private editable(key: string): boolean {
+        const t = this.model.tracks.find((x) => x.broken);
+        return !t || !key.startsWith(`${t.spec.name}:`);
+    }
+
     private track(i: number): TrackModel {
         return this.model.tracks[i % this.model.tracks.length];
     }
@@ -217,6 +229,9 @@ export class FuzzDriver {
                 return this.valueEdit(op, p);
             case 'state': {
                 const t = this.track(op.track);
+                if (t.broken) {
+                    return null;
+                }
                 const idx = PREFIXES.indexOf(
                     t.prefix.live as (typeof PREFIXES)[number],
                 );
@@ -358,6 +373,7 @@ export class FuzzDriver {
                                 },
                             ]),
                     ),
+                    breaker: p,
                     mod: name,
                     style: op.unclosed ? 'unclosed' : 'dangling',
                 };
@@ -420,6 +436,13 @@ export class FuzzDriver {
         trigger: QueuedTrigger = 'Immediate',
     ): Promise<string> {
         const hasClaims = Object.values(this.sim.claimOwners()).includes(p);
+        const ownError = brokenBy(this.model, p);
+        if (ownError) {
+            await expect(this.sim.run(p, trigger)).rejects.toThrow(
+                /DSL execution error/,
+            );
+            return `${p} commits (${trigger}), refused by its own syntax error`;
+        }
         await this.sim.run(p, trigger);
         commitRun(this.model, p, hasClaims);
         return `${p} commits (${trigger}${hasClaims ? '' : ', unscoped'})`;
@@ -493,7 +516,11 @@ export class FuzzDriver {
                 });
             }
         }
-        const target = targets[op.pick % targets.length];
+        const editable = targets.filter((x) => this.editable(x.key));
+        if (editable.length === 0) {
+            return null;
+        }
+        const target = editable[op.pick % editable.length];
         const before = target.get();
         const options = target.pool.filter((v) => v !== before);
         const next = options[op.val % options.length];
@@ -536,6 +563,9 @@ export class FuzzDriver {
             (isReordered(t) ||
                 (t.broken && top.key === unitKey.mod(t, t.broken.mod)))
         ) {
+            return null;
+        }
+        if (!this.editable(top.key)) {
             return null;
         }
         stack.pop();

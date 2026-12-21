@@ -5,15 +5,9 @@ import type {
     PatchSlotSpec,
 } from '@modular/core';
 import { LineIndex, type PatchDocumentTree } from '@shoreline/lang';
-import {
-    symbolicDepsOf,
-    type PatchUpdateDiff,
-    type SlotBlockReason,
-    type SlotStatusEntry,
-} from './slotTypes';
+import { symbolicDepsOf, type PatchUpdateDiff } from './slotTypes';
 
-export type SlotChangeKind =
-    'added' | 'updated' | 'stale' | 'hole' | 'unchanged';
+export type SlotChangeKind = 'added' | 'updated' | 'unchanged';
 
 /**
  * Serializable, display-oriented view of one top-level patch slot, combining
@@ -34,9 +28,6 @@ export interface DisplaySlotSummary {
     hardDeps: readonly string[];
     symbolicDeps: readonly string[];
     moduleCount: number;
-    errorMessage?: string;
-    reason?: SlotBlockReason;
-    blockers?: readonly string[];
 }
 
 /**
@@ -48,48 +39,33 @@ export interface DisplayPatchSnapshot {
     mixer: PatchMixerSpec | null;
     controlGroups: readonly ControlGroupSpec[];
     changedSlotIds: string[];
-    staleSlotIds: string[];
-    holeSlotIds: string[];
 }
 
 /**
  * Build a `DisplayPatchSnapshot` from the live buffer's `PatchDocumentTree`,
- * the latest `PatchUpdateDiff` / `SlotStatusEntry[]`, and the applied `PatchGraph`.
+ * the latest `PatchUpdateDiff`, and the applied `PatchGraph`.
  */
 export function buildDisplayPatchSnapshot(
     tree: PatchDocumentTree,
     diff?: PatchUpdateDiff,
-    statuses?: readonly SlotStatusEntry[],
     patch?: Pick<PatchGraph, 'slots' | 'mixer' | 'controlGroups'>,
 ): DisplayPatchSnapshot {
     const lines = new LineIndex(tree.source);
     const added = new Set(diff?.addedSlots ?? []);
     const updated = new Set(diff?.updatedSlots ?? []);
-    const stale = new Set(diff?.staleSlots ?? []);
-    const holes = new Set(diff?.holeSlots ?? []);
-    const statusById = new Map((statuses ?? []).map((s) => [s.id, s]));
     const patchSlotById = new Map<string, PatchSlotSpec>(
         (patch?.slots ?? []).map((s) => [s.id, s]),
     );
 
     const slots: DisplaySlotSummary[] = [];
     const changedSlotIds: string[] = [];
-    const staleSlotIds: string[] = [];
-    const holeSlotIds: string[] = [];
 
     for (const slot of tree.slots) {
         if (slot.kind === 'type') {
             continue;
         }
-        const status = statusById.get(slot.id);
         let change: SlotChangeKind = 'unchanged';
-        if (holes.has(slot.id) || status?.status === 'hole') {
-            change = 'hole';
-            holeSlotIds.push(slot.id);
-        } else if (stale.has(slot.id) || status?.status === 'stale_running') {
-            change = 'stale';
-            staleSlotIds.push(slot.id);
-        } else if (added.has(slot.id)) {
+        if (added.has(slot.id)) {
             change = 'added';
             changedSlotIds.push(slot.id);
         } else if (updated.has(slot.id)) {
@@ -104,19 +80,14 @@ export function buildDisplayPatchSnapshot(
         const patchSlot = patchSlotById.get(slot.id);
 
         slots.push({
-            ...(status?.blockers && status.blockers.length > 0
-                ? { blockers: status.blockers }
-                : {}),
             change,
             endLine,
             endOffset: slot.span.end,
-            ...(status?.message ? { errorMessage: status.message } : {}),
             hardDeps: patchSlot?.hardDeps ?? slot.deps.consts,
             id: slot.id,
             kind: slot.kind,
             moduleCount: patchSlot?.moduleIds.length ?? 0,
             name: slot.name,
-            ...(status?.reason ? { reason: status.reason } : {}),
             startLine,
             startOffset: slot.span.start,
             symbolicDeps: patchSlot?.symbolicDeps ?? symbolicDepsOf(slot),
@@ -126,10 +97,8 @@ export function buildDisplayPatchSnapshot(
     return {
         changedSlotIds,
         controlGroups: patch?.controlGroups ?? [],
-        holeSlotIds,
         mixer: patch?.mixer ?? null,
         slots,
-        staleSlotIds,
     };
 }
 

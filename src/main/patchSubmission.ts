@@ -51,7 +51,10 @@ export function createPatchSubmission(host: SlotRunHost) {
         place: EnginePlacer,
         { atBar, sourceId, trigger }: DslExecuteRequest,
         stamp: number,
-    ): EngineOutcome & { placedVideo: CompiledVideoShader | null } {
+    ): EngineOutcome & {
+        updateId: number;
+        placedVideo: CompiledVideoShader | null;
+    } {
         for (let attempt = 0; ; attempt++) {
             const placement = place();
             if (

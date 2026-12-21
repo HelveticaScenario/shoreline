@@ -104,3 +104,16 @@ This design evolves `.sl2`, the patch graph, the Rust mixer/runtime, and multipl
 | **Phase 2**  | First-class Rust `SlottedPatchGraph`, `PatchMixer` (tracks/groups/buses/sparse sends/native closing gates/`TrackPort`), `ControlGroupSpec`, `MixerEdit` RT commands.                                                                                                                                                                               | Planned         |
 | **Phase 3**  | Always-on Yjs buffers, `SessionSlotUpdate` + `CommittedSlotStore`, track claiming / auto-claiming, Monaco Folding scoped views, slot status gutter/mixer badges.                                                                                                                                                                                   | Planned         |
 | **Phase 4**  | Audio-thread isolated `LiveSlot` swaps + per-slot quantized triggers, Performance Window display-only dialect & `PatchUpdateDiff` live change visualizations.                                                                                                                                                                                      | Planned         |
+
+---
+
+## Error model (revised 2026-12-20)
+
+Holding broken slots at their last good version is replaced by a simpler rule, so no performer is ever shown, or blocked by, someone else's errors:
+
+- **Every update is all or nothing.** A syntax, validation, runtime or engine graph error anywhere in the program an update would play refuses the whole update; the playing patch carries on. Solo updates and starting a patch that is not playing follow this rule over the whole buffer.
+- **A session update is built from its sender's edits alone.** The host merges only the sender's claimed slots and facets onto the committed patch (`SlotRegistry.planMerge` with targets, `spliceSlotFacets` per facet), so other performers' uncommitted edits, valid or broken, never enter it. Any error in the result is the sender's, refuses the sender's update, and is shown to the sender only.
+- **Other performers' syntax errors are left out, not held.** While the playing buffer does not parse, the host rebuilds each slot that does not parse as the sender left it (`PeerEditHistory`, `ownBuffer`), without the edits others made since the buffer last parsed. A value both the sender and someone else edited there goes to whoever edited it last, as a claim would: as it reads live for the sender, otherwise as it was when the buffer parsed, so a run never plays a mix of two performers' keystrokes. Slots that parse keep their live text, whose facets the claims divide. A syntax error left after that is the sender's own and refuses the run.
+- **An edit that leans on another performer's unfinished change fails with it.** If the sender's edit sits inside, or reads a name from, text another performer has not committed, the sender's candidate fails to parse or run and the update is refused, rather than half-applying.
+
+This removes snapshot pinning, atomic `const`-cone blocking, swallowed-slot holds, and the `stale`/`hole` slot statuses with their editor markers.

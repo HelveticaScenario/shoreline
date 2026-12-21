@@ -16,7 +16,7 @@ describe('buildDisplayPatchSnapshot', () => {
         const source = [
             'const root = "c2"',
             'bass: $saw(root)',
-            'lead: $sine(',
+            'lead: $sine("e4")',
             'hat: $noise()',
         ].join('\n');
         const tree = buildPatchDocumentTree(
@@ -30,23 +30,10 @@ describe('buildDisplayPatchSnapshot', () => {
             tree,
             {
                 addedSlots: ['track:hat'],
-                holeSlots: [],
-                pinnedDeletedSlots: [],
                 removedSlots: [],
-                staleSlots: ['track:lead'],
                 unchangedSlots: ['const:root'],
                 updatedSlots: ['track:bass'],
             },
-            [
-                {
-                    id: 'track:lead',
-                    kind: 'track',
-                    message: 'Syntax error in lead',
-                    name: 'lead',
-                    reason: 'syntax_error',
-                    status: 'stale_running',
-                },
-            ],
             {
                 controlGroups: [
                     {
@@ -80,9 +67,8 @@ describe('buildDisplayPatchSnapshot', () => {
             startLine: 2,
         });
         expect(byId.get('track:lead')).toMatchObject({
-            change: 'stale',
+            change: 'unchanged',
             endLine: 3,
-            errorMessage: 'Syntax error in lead',
             startLine: 3,
         });
         expect(byId.get('track:hat')).toMatchObject({
@@ -91,7 +77,6 @@ describe('buildDisplayPatchSnapshot', () => {
             startLine: 4,
         });
         expect(snap.changedSlotIds).toEqual(['track:bass', 'track:hat']);
-        expect(snap.staleSlotIds).toEqual(['track:lead']);
         expect(snap.controlGroups).toHaveLength(1);
         expect(snap.mixer?.outputModuleId).toBe('ROOT_OUTPUT');
         expect(firstChangedSlotOffset(snap)).toBe(source.indexOf('bass:'));
@@ -104,10 +89,7 @@ describe('buildDisplayPatchSnapshot', () => {
             bufferId: 'untitled-1',
             diff: {
                 addedSlots: ['track:bass'],
-                holeSlots: [],
-                pinnedDeletedSlots: [],
                 removedSlots: [],
-                staleSlots: [],
                 unchangedSlots: [],
                 updatedSlots: [],
             },

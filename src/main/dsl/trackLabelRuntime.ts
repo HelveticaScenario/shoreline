@@ -27,21 +27,12 @@ import {
 } from './GraphBuilder';
 import { createTrackTap } from './trackTap';
 
-export type SlotRunnerHook = (
-    slotId: string,
-    kind: PatchSlotKind,
-    hardDeps: readonly string[],
-    fn: () => void,
-) => void;
-
 /** Defines `__sl_track`, `__sl_slot`, and the track names on the patch's global. */
 export function installTracks(
     sandbox: vm.Context,
     builder: GraphBuilder,
     tracks: readonly TrackCallSpan[],
     positions: PatchPositions,
-    slotRunner?: SlotRunnerHook,
-    extraTrackNames?: readonly string[],
 ): void {
     const builtins = new Set(
         vm.runInContext(
@@ -83,9 +74,6 @@ export function installTracks(
         labelStart,
     } of tracks) {
         defineTrackGetter(name, labelStart);
-    }
-    for (const name of extraTrackNames ?? []) {
-        defineTrackGetter(name);
     }
     // `__sl_mixer` takes the tracks whose value the patch reads as always a
     // bus or a group, and `__sl_track` every other.
@@ -131,17 +119,11 @@ export function installTracks(
         configurable: false,
         enumerable: false,
         value: (
-            slotId: string,
-            kind: PatchSlotKind,
-            hardDeps: readonly string[],
+            _slotId: string,
+            _kind: PatchSlotKind,
+            _hardDeps: readonly string[],
             fn: () => void,
-        ): void => {
-            if (slotRunner) {
-                slotRunner(slotId, kind, hardDeps, fn);
-            } else {
-                fn();
-            }
-        },
+        ): void => fn(),
         writable: false,
     });
 }

@@ -5,7 +5,6 @@ import type {
     DSLExecuteResult,
     TransportSnapshot,
 } from '../../../shared/ipcTypes';
-import type { SlotStatusEntry } from '../../../shared/dsl/slotTypes';
 import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
 import {
     clearLocalControlsDiverged,
@@ -42,7 +41,6 @@ import {
     renameSlotRunBuffer,
 } from '../slotRunState';
 import { runActivity } from '../runActivity';
-import { slotRunOutcome } from './slotRunOutcome';
 import type { PatchErrors } from './usePatchErrors';
 
 /** The buffer the running patch came from: its path identity
@@ -141,7 +139,6 @@ export function usePatchRunner({
         clickMark: number;
         previousRunning: RunningBuffer;
         slotRun: SlotRunPayload;
-        failure: string | null;
     } | null>(null);
     const lastResultRef = useRef<DSLExecuteResult | null>(null);
     /** Bumped by each show and stop, so a `getModuleParams` reply for an
@@ -259,9 +256,6 @@ export function usePatchRunner({
         trigger?: QueuedTrigger;
         atBar?: number;
         fromSession?: boolean;
-        sessionStaleSlots?: readonly string[];
-        sessionHoleSlots?: readonly string[];
-        sessionSlotStatuses?: readonly SlotStatusEntry[];
     }) => {
         const {
             atBar,
@@ -269,9 +263,6 @@ export function usePatchRunner({
             code,
             editorSource,
             fromSession,
-            sessionHoleSlots,
-            sessionSlotStatuses,
-            sessionStaleSlots,
             sourceId,
             trigger,
         } = params;
@@ -321,14 +312,13 @@ export function usePatchRunner({
             pendingRef.current?.previousRunning ?? runningRef.current;
         setIsClockRunning(true);
         setRunning({ bufferId, sourceId });
-        const { failure, slotRun } = slotRunOutcome(result, {
+        const slotRun: SlotRunPayload = {
             bufferId,
-            code,
-            editorSource,
-            sessionHoleSlots,
-            sessionSlotStatuses,
-            sessionStaleSlots,
-        });
+            committedSource: code,
+            diff: result.slotDiff,
+            patch: result.appliedPatch,
+            source: editorSource ?? code,
+        };
 
         // Read at call time, so a run started as the editor mounts still
         // decorates it, while never attaching decorations to a different tab.
@@ -356,7 +346,6 @@ export function usePatchRunner({
             // applies, so its view zones keep working meanwhile.
             pendingRef.current = {
                 clickMark,
-                failure,
                 previousRunning,
                 slotRun,
                 ui,
@@ -364,18 +353,9 @@ export function usePatchRunner({
             };
         } else {
             pendingRef.current = null;
-            showRunFailure(failure);
+            errors.clear();
             recordSlotRun(slotRun);
             show(ui, clickMark);
-        }
-    };
-
-    /** Show the error of a run once what it plays is heard, or clear the last one's. */
-    const showRunFailure = (failure: string | null) => {
-        if (failure === null) {
-            errors.clear();
-        } else {
-            errors.fail(failure);
         }
     };
 
@@ -448,9 +428,6 @@ export function usePatchRunner({
                 ? { editorSource: liveEditorSource }
                 : {}),
             fromSession: true,
-            sessionHoleSlots: command.holeSlots,
-            sessionSlotStatuses: command.slotStatuses,
-            sessionStaleSlots: command.staleSlots,
             sourceId,
             trigger: command.trigger,
         })
@@ -469,7 +446,7 @@ export function usePatchRunner({
         }
         if (transport.lastAppliedUpdateId >= pending.updateId) {
             pendingRef.current = null;
-            showRunFailure(pending.failure);
+            errors.clear();
             recordSlotRun(pending.slotRun);
             show(pending.ui, pending.clickMark);
         } else if (transport.lastCancelledUpdateId === pending.updateId) {

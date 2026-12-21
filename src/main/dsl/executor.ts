@@ -75,9 +75,8 @@ import { VIDEO_DOCS } from '../../shared/dsl/videoDocs';
 import { enoscScalePresets } from '../../shared/dsl/enoscScales';
 import { assetPath } from './assetPath';
 import { selectVoice, splitVoice, type SyxVoice } from '../../shared/dx7Voice';
-import { installTracks, type SlotRunnerHook } from './trackLabelRuntime';
+import { installTracks } from './trackLabelRuntime';
 import { attachControlGroups } from './controlGroupSpecs';
-import { skippedExecutionResult } from './skippedExecution';
 
 // Augment Array.prototype with pipe() for TypeScript
 declare global {
@@ -209,12 +208,6 @@ export interface DSLExecutionOptions {
     ) => { path: string; mtime: number; aspect?: number };
     /** The DX7 voices of a `.syx` file named by a workspace or builtin path. */
     loadSyx?: (path: string) => SyxVoice[];
-    /** Optional per-slot runner hook for slot sub-program execution (`__sl_slot`). */
-    slotRunner?: SlotRunnerHook;
-    /** Additional track names (e.g. retained stale tracks) to expose as `TrackTap` getters during a partial probe. */
-    extraTrackNames?: readonly string[];
-    /** If this returns true right after script execution, skip `toPatch()` finalization (used by partial slot probes). */
-    skipFinalize?: () => boolean;
     /** The longest the patch script may run, 5000 ms unless given. */
     executionTimeoutMs?: number;
 }
@@ -1138,14 +1131,7 @@ ${jsCode}
             enumerable: true,
             get: readStereoInput,
         });
-        installTracks(
-            sandbox,
-            builder,
-            trackCallSpans,
-            positions,
-            options.slotRunner,
-            options.extraTrackNames,
-        );
+        installTracks(sandbox, builder, trackCallSpans, positions);
         // The sandbox is its own realm: array literals in the patch script use
         // the sandbox's Array.prototype, so pipe() must be installed there too
         // (mirroring the host-side installation above). The explicit filename
@@ -1163,10 +1149,6 @@ ${jsCode}
             { filename: 'dsl-pipe-installer.js' },
         );
         script.runInContext(sandbox, { timeout: executionTimeoutMs });
-
-        if (options.skipFinalize?.()) {
-            return skippedExecutionResult();
-        }
 
         const pianorolls = resolvePianorolls(
             builder,

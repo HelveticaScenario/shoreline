@@ -19,13 +19,14 @@ const committed = [
 ];
 
 describe('SlotRegistry and broken text', () => {
-    it('holds a committed slot missing where broken text now is', () => {
+    it('keeps a committed slot the text lacks in a scoped merge, in its committed place', () => {
         const plan = registryOf(committed).planMerge(
             treeOf(['bass: $saw("c2")', 'lead: $sine(`e4', 'end: $saw("c3")']),
+            new Set(['track:bass']),
         );
 
+        expect(plan.isComplete).toBe(false);
         expect(plan.diff.removedSlots).toEqual([]);
-        expect(plan.diff.staleSlots).toEqual(['track:lead', 'track:pad']);
         expect(plan.orderedCommitted.map((s) => s.id)).toEqual([
             'track:bass',
             'track:lead',
@@ -34,7 +35,7 @@ describe('SlotRegistry and broken text', () => {
         ]);
     });
 
-    it('holds each of two broken tracks in a row as its own slot', () => {
+    it('keeps each of two broken tracks in a row as its own slot', () => {
         const tree = treeOf([
             'bass: $saw("c2")',
             'lead: $sine(',
@@ -50,20 +51,29 @@ describe('SlotRegistry and broken text', () => {
             ['track:end', 'valid'],
         ]);
         expect(plan.diff.removedSlots).toEqual([]);
-        expect(plan.diff.staleSlots).toEqual(['track:lead', 'track:pad']);
-        expect(plan.orderedCommitted.map((s) => s.id)).toEqual([
-            'track:bass',
-            'track:lead',
-            'track:pad',
-            'track:end',
-        ]);
+        expect(plan.diff.updatedSlots).toEqual(['track:lead', 'track:pad']);
     });
 
-    it('removes a missing slot whose neighbours parse', () => {
-        const plan = registryOf(committed).planMerge(
-            treeOf(['bass: $saw("c2")', 'lead: $sine(`e4', 'pad: $tri("g4")']),
-        );
+    it('removes a committed slot the text lacks in an unscoped merge, broken neighbours or not', () => {
+        const registry = registryOf(committed);
 
-        expect(plan.diff.removedSlots).toEqual(['track:end']);
+        expect(
+            registry.planMerge(
+                treeOf([
+                    'bass: $saw("c2")',
+                    'lead: $sine(`e4',
+                    'end: $saw("c3")',
+                ]),
+            ).diff.removedSlots,
+        ).toEqual(['track:pad']);
+        expect(
+            registry.planMerge(
+                treeOf([
+                    'bass: $saw("c2")',
+                    'lead: $sine(`e4',
+                    'pad: $tri("g4")',
+                ]),
+            ).diff.removedSlots,
+        ).toEqual(['track:end']);
     });
 });

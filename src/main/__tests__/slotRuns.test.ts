@@ -131,27 +131,32 @@ function harness() {
     return { compiledUris, engine, run, runs };
 }
 
-const sawFreq = (patch: unknown, id: string) =>
-    (
-        (patch as PatchGraph).modules.find((m) => m.id === id)!.params as {
-            freq: unknown;
-        }
-    ).freq;
-
 describe('slot runs against the engine', () => {
-    it('holds a broken slot at what plays, never at a cancelled queued update', async () => {
+    it('refuses a run with a broken slot, leaving what plays', async () => {
         const { engine, run } = harness();
-        const v1 = await run(['bass: $saw("c2")', 'lead: $sine("e4")']);
-        await run(['bass: $saw("c3")', 'lead: $sine("e4")'], 'NextBar');
-        engine.cancelQueued();
+        await run(['bass: $saw("c2")', 'lead: $sine("e4")']);
+        const applied = engine.applied;
 
-        const v3 = await run(['bass: $saw(', 'lead: $sine("g4")']);
-
-        expect(v3.success).toBe(true);
-        expect(v3.slotDiff?.staleSlots).toEqual(['track:bass']);
-        expect(sawFreq(v3.appliedPatch, 'bass/$saw-1')).toEqual(
-            sawFreq(v1.appliedPatch, 'bass/$saw-1'),
+        await expect(run(['bass: $saw(', 'lead: $sine("g4")'])).rejects.toThrow(
+            /unfinished/,
         );
+        expect(engine.applied).toBe(applied);
+    });
+
+    it('answers a patch the engine graph check refuses with its errors and source lines', async () => {
+        const { engine, run } = harness();
+
+        const result = await run([
+            'a: $sine("c4")',
+            'b: $sine({ type: "cable", module: "ghost", port: "output" })',
+        ]);
+
+        expect(result.success).toBe(false);
+        const [error] = result.errors![0].errors!;
+        expect(error.message).toContain("Module 'ghost' not found");
+        expect(result.sourceLocationMap![error.moduleId!].line).toBe(2);
+        expect(engine.sent).toEqual([]);
+        expect(engine.committed).toEqual([]);
     });
 
     it('submits on the main thread when another prepare took the staged patch', async () => {

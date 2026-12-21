@@ -1,5 +1,4 @@
 import type { QueuedTrigger } from '@modular/core';
-import { buildPatchDocumentTree, parseShoreline } from '@shoreline/lang';
 import type {
     AssetManifestEntry,
     SessionPlaybackRunResult,
@@ -14,11 +13,13 @@ import { reportRunActivity } from '../runActivity';
 import type { AssetBarrierResult, HostAssetBarrier } from './hostAssetBarrier';
 import type { HostAssetStore } from './hostAssetStore';
 import type { HostControlCommitQueue } from './hostControlQueue';
+import { parseTree } from './hostFacetStamps';
 import type { HostFileStore } from './hostFileStore';
 import type { HostPeerRegistry } from './hostPeers';
 import type { HostPlaybackController } from './hostPlayback';
 import type { HostSlotClaims } from './hostSlotClaims';
 import { normalizeRelativePath } from './hostWorkspaceFs';
+import { ownBuffer } from './ownBuffer';
 import { matchesOrUnder } from './sessionPathMaps';
 import type { SessionHostBridge } from './sessionTypesInternal';
 import type { WorkspaceDocStore } from './workspaceDoc';
@@ -204,12 +205,7 @@ export class HostPlaybackRunner {
         const syncedShas = new Set<string>();
 
         for (let pass = 1; ; pass++) {
-            const liveTree = buildPatchDocumentTree(
-                parseShoreline(source, {
-                    cache: false,
-                    recover: true,
-                }),
-            );
+            const liveTree = parseTree(source);
             const playingThisBuffer = deps.playback.isPlayingBuffer(normalized);
             const { targetSlotIds, excludedClaimIds } =
                 deps.slotClaims.scopeRun(
@@ -219,22 +215,26 @@ export class HostPlaybackRunner {
                     playingThisBuffer,
                     senderId,
                 );
+            const own = playingThisBuffer
+                ? ownBuffer(source, liveTree, () =>
+                      deps.docs.viewOf(normalized, senderId),
+                  )
+                : { source, tree: liveTree };
 
             const prepared = deps.playback.prepareRun(
                 normalized,
-                source,
+                own.source,
                 targetSlotIds,
                 excludedClaimIds,
-                liveTree,
+                own.tree,
             );
-            const { accessedAssets, runtimeErrors } =
-                await deps.playback.validatePrepared(normalized, prepared);
+            const { accessedAssets } = await deps.playback.validatePrepared(
+                normalized,
+                prepared,
+            );
             assertCurrent();
 
-            const { effectiveSource } = deps.playback.resolveMerge(
-                prepared,
-                runtimeErrors,
-            );
+            const { effectiveSource } = deps.playback.resolveMerge(prepared);
 
             // Phase 1 (Prepare barrier): sync any uncached assets AND have both
             // Host and every Guest compile, decode, build Rust DSP modules and
@@ -273,7 +273,6 @@ export class HostPlaybackRunner {
                 tempoMeta,
                 targetSlotIds,
                 prepared,
-                runtimeErrors,
             );
             deps.controlQueue.clearBuffer(normalized);
             deps.slotClaims.settleCommittedRun(

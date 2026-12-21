@@ -203,6 +203,33 @@ function dirtyFacetsBefore(
     return facetStates(ctx.beforeText, facets);
 }
 
+/**
+ * Who edited the text that took a removed facet's place. A step deleted from
+ * its end passes through shorter names (`.lpf(800)`, `.lp`), each an added
+ * facet that holds the edits which removed the committed one.
+ */
+function replacementOwner(
+    ctx: MutationClaimContext,
+    afterSlot: PatchSlotNode,
+    removed: DirtySlotFacet,
+    facets: readonly DirtySlotFacet[],
+): ResolvedStamp | null {
+    if (removed.kind !== 'removed') {
+        return null;
+    }
+    const replacement = facets.find(
+        (f) => f.kind === 'added' && f.span.start === removed.span.end,
+    );
+    return replacement
+        ? ownerForSpan(
+              ctx.resolvedStamps,
+              replacement.span,
+              afterSlot.span,
+              true,
+          )
+        : null;
+}
+
 /** Determine and apply the winning owner for every dirty facet of a changed slot. */
 function claimDirtyFacets(
     ctx: MutationClaimContext,
@@ -251,12 +278,13 @@ function claimDirtyFacets(
             }
             continue;
         }
-        const stampWinner = ownerForSpan(
-            ctx.resolvedStamps,
-            dirtyFacet.span,
-            afterSlot.span,
-            dirtyFacet.kind === 'removed',
-        );
+        const stampWinner =
+            ownerForSpan(
+                ctx.resolvedStamps,
+                dirtyFacet.span,
+                afterSlot.span,
+                dirtyFacet.kind === 'removed',
+            ) ?? replacementOwner(ctx, afterSlot, dirtyFacet, facets);
         const touchedFacet = ctx.currentEditSpans.some((r) =>
             spansOverlap(
                 r.start,

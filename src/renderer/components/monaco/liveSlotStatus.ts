@@ -1,38 +1,17 @@
 import type { ModuleSchema } from '@modular/core';
 import {
     buildPatchDocumentTree,
-    buildRunTable,
     createFacetParamResolver,
     diffSlotFacets,
     LineIndex,
     parseShoreline,
-    unrunnableForms,
     type DirtyFacetKind,
 } from '@shoreline/lang';
 import type {
     BufferSlotClaims,
     SessionPeer,
 } from '../../../shared/sessionTypes';
-import type { RecordedSlotRuntimeStatus } from '../../app/slotRunState';
-import { slotDisplayName } from '../../app/slotDisplayName';
 import { createDirtyFacetPusher } from './liveDirtyFacets';
-
-export type LiveSlotVisualKind = 'broken' | 'transient_broken';
-
-export interface LiveSlotVisual {
-    slotId: string;
-    kind: LiveSlotVisualKind;
-    /** 1-based inclusive start line. */
-    startLine: number;
-    /** 1-based inclusive end line. */
-    endLine: number;
-    /** 1-based end column of the header line (for inline transient-block badge). */
-    headerEndColumn: number;
-    /** Concise hover explanation shown in the editor. */
-    message: string;
-    /** Optional short inline badge for transient breakages (e.g. "blocked by const scale"). */
-    inlineBadge?: string;
-}
 
 export interface LiveDirtyFacetVisual {
     slotId: string;
@@ -55,88 +34,49 @@ export interface LiveDirtyFacetVisual {
 }
 
 export interface LiveBufferVisuals {
-    /** Slot-level error / transient-error highlights. */
-    slots: LiveSlotVisual[];
     /** Exact in-code dirty expression/facet highlights + owner metadata. */
     dirtyFacets: LiveDirtyFacetVisual[];
 }
 
-function headerEndCol(
-    source: string,
-    lines: LineIndex,
-    zeroBasedLine: number,
-): number {
-    const lineStart = lines.offsetAt(zeroBasedLine, 0);
-    const nl = source.indexOf('\n', lineStart);
-    let end = nl === -1 ? source.length : nl;
-    if (end > lineStart && source.charCodeAt(end - 1) === 13) {
-        end -= 1;
-    }
-    return end - lineStart + 1;
-}
-
 /**
- * Computes live per-slot error states AND exact in-code dirty facet highlights
- * directly from the current buffer source, last applied committed sources, and
- * active multiplayer claims:
- * - `slots` (`broken` / `transient_broken`): direct syntax/validation/runtime
- *   errors and downstream slots transitively blocked by them.
- * - `dirtyFacets`: exact in-code spans of unapplied edits (mute/solo, patterns,
- *   params, slider values, EQ/keyframes, track options, or new slots) with
- *   owner peer metadata so the editor outlines what is dirty and who claimed it.
+ * The exact in-code spans of unapplied edits in `source` against the running
+ * committed sources (mute/solo, patterns, params, slider values, EQ and
+ * keyframes, track options, or new slots), with owner peer metadata so the
+ * editor outlines what is dirty and who claimed it. A slot that does not
+ * parse has no spans: its diagnostics say what is wrong.
  */
 export function computeLiveBufferVisuals(
     source: string,
     options: {
         isRunningBuffer: boolean;
         committedSources: ReadonlyMap<string, string>;
-        runtimeStatuses: ReadonlyMap<string, RecordedSlotRuntimeStatus>;
         claims?: BufferSlotClaims;
         peers?: readonly SessionPeer[];
         selfId?: string | null;
         schemas?: readonly ModuleSchema[];
     },
 ): LiveBufferVisuals {
-    if (!source.trim()) {
-        return { dirtyFacets: [], slots: [] };
-    }
-    const parsed = parseShoreline(source, { cache: false, recover: true });
-    const extraDiagnostics = [
-        ...unrunnableForms(parsed),
-        ...(options.schemas && options.schemas.length > 0
-            ? buildRunTable(parsed, options.schemas).controlErrors
-            : []),
-    ];
-    const tree = buildPatchDocumentTree(parsed, { extraDiagnostics });
-    const lines = new LineIndex(source);
     const {
         claims,
         committedSources,
         isRunningBuffer,
         peers,
-        runtimeStatuses,
         schemas,
         selfId,
     } = options;
+    if (!source.trim() || !isRunningBuffer || committedSources.size === 0) {
+        return { dirtyFacets: [] };
+    }
+    const tree = buildPatchDocumentTree(
+        parseShoreline(source, { cache: false, recover: true }),
+    );
+    const lines = new LineIndex(source);
     const paramResolver =
         schemas && schemas.length > 0
             ? createFacetParamResolver(schemas)
             : undefined;
     const peerById = new Map((peers ?? []).map((p) => [p.id, p]));
 
-    const brokenUncommittedTrackIds = new Set<string>();
-    for (const slot of tree.slots) {
-        if (
-            slot.validity === 'syntax_error' ||
-            slot.validity === 'validation_error'
-        ) {
-            if (!committedSources.has(slot.id)) {
-                brokenUncommittedTrackIds.add(slot.id);
-            }
-        }
-    }
-
-    const slots: LiveSlotVisual[] = [];
     const dirtyFacets: LiveDirtyFacetVisual[] = [];
 
     const pushDirtyFacet = createDirtyFacetPusher(dirtyFacets, {
@@ -148,144 +88,40 @@ export function computeLiveBufferVisuals(
     });
 
     for (const slot of tree.slots) {
-        if (slot.kind === 'type') {
+        if (slot.kind === 'type' || slot.validity === 'syntax_error') {
             continue;
         }
-        const startPos = lines.positionAt(slot.span.start);
-        const startLine = startPos.line + 1;
-        const endLine =
-            lines.positionAt(Math.max(slot.span.start, slot.span.end - 1))
-                .line + 1;
-        const headerEndColumn = headerEndCol(source, lines, startPos.line);
-        const hasRunningVersion =
-            isRunningBuffer && committedSources.has(slot.id);
-        const runSuffix = isRunningBuffer
-            ? hasRunningVersion
-                ? ' (previous version still running)'
-                : ' (not running yet)'
-            : '';
-
-        // 1. Direct static breakage (syntax or validation error in this slot)
-        if (
-            slot.validity === 'syntax_error' ||
-            slot.validity === 'validation_error'
-        ) {
-            const firstDiag = slot.diagnostics[0]?.message;
-            const detail =
-                firstDiag ??
-                (slot.validity === 'syntax_error'
-                    ? 'Syntax error'
-                    : 'Validation error');
-            slots.push({
-                endLine,
-                headerEndColumn,
-                kind: 'broken',
-                message: `${detail}${runSuffix}`,
-                slotId: slot.id,
-                startLine,
-            });
-            continue;
-        }
-
-        // 2. Static transient breakage (upstream const error or broken uncommitted symbolic target)
-        const symbolicBlockers: string[] = [];
-        if (
-            slot.deps.groupParent &&
-            brokenUncommittedTrackIds.has(slot.deps.groupParent)
-        ) {
-            symbolicBlockers.push(slot.deps.groupParent);
-        }
-        for (const dep of [...slot.deps.busSends, ...slot.deps.trackTaps]) {
-            if (brokenUncommittedTrackIds.has(dep)) {
-                symbolicBlockers.push(dep);
-            }
-        }
-        if (slot.validity === 'upstream_error' || symbolicBlockers.length > 0) {
-            const blockers = [
-                ...new Set([...slot.upstreamBlockers, ...symbolicBlockers]),
-            ];
-            const names = blockers.map(slotDisplayName);
-            const label = names.length > 0 ? names.join(', ') : 'upstream';
-            slots.push({
-                endLine,
-                headerEndColumn,
-                inlineBadge: `blocked by ${label}`,
-                kind: 'transient_broken',
-                message: `Transiently blocked by broken upstream: ${label}${runSuffix}`,
-                slotId: slot.id,
-                startLine,
-            });
-            continue;
-        }
-
-        // 3. Runtime / merge breakage from the latest run (if live text hasn't been edited past it)
-        const runtime = isRunningBuffer
-            ? runtimeStatuses.get(slot.id)
-            : undefined;
-        if (
-            runtime &&
-            runtime.reason !== 'unclaimed' &&
-            (runtime.recordedSourceText === undefined ||
-                runtime.recordedSourceText === slot.sourceText)
-        ) {
-            const isTransient =
-                runtime.reason === 'upstream_error' ||
-                runtime.reason === 'blocked_by_dependent';
-            const blockerNames = (runtime.blockers ?? []).map(slotDisplayName);
-            const inlineBadge =
-                isTransient && blockerNames.length > 0
-                    ? `blocked by ${blockerNames.join(', ')}`
-                    : undefined;
-            slots.push({
-                endLine,
-                headerEndColumn,
-                ...(inlineBadge ? { inlineBadge } : {}),
-                kind: isTransient ? 'transient_broken' : 'broken',
-                message:
-                    runtime.errorMessage ??
-                    (isTransient
-                        ? `Blocked by upstream/dependent error${runSuffix}`
-                        : `Runtime error${runSuffix}`),
-                slotId: slot.id,
-                startLine,
-            });
-            continue;
-        }
-
-        // 4. Granular dirty state: exact changed code spans vs currently running committed audio
-        if (isRunningBuffer && committedSources.size > 0) {
-            const committedText = committedSources.get(slot.id);
-            if (committedText === undefined) {
+        const committedText = committedSources.get(slot.id);
+        if (committedText === undefined) {
+            pushDirtyFacet(
+                slot.id,
+                slot.id,
+                'added',
+                'new',
+                slot.span.start,
+                slot.span.end,
+                true,
+            );
+        } else if (committedText !== slot.sourceText) {
+            const diff = diffSlotFacets(
+                committedText,
+                slot.sourceText,
+                slot.id,
+                slot.span.start,
+                paramResolver,
+            );
+            for (const facet of diff.facets) {
                 pushDirtyFacet(
                     slot.id,
-                    slot.id,
-                    'added',
-                    'new',
-                    slot.span.start,
-                    slot.span.end,
-                    true,
+                    facet.facetId,
+                    facet.kind,
+                    facet.label,
+                    facet.span.start,
+                    facet.span.end,
                 );
-            } else if (committedText !== slot.sourceText) {
-                const diff = diffSlotFacets(
-                    committedText,
-                    slot.sourceText,
-                    slot.id,
-                    slot.span.start,
-                    paramResolver,
-                );
-                for (const facet of diff.facets) {
-                    pushDirtyFacet(
-                        slot.id,
-                        facet.facetId,
-                        facet.kind,
-                        facet.label,
-                        facet.span.start,
-                        facet.span.end,
-                    );
-                }
             }
         }
     }
 
-    return { dirtyFacets, slots };
+    return { dirtyFacets };
 }

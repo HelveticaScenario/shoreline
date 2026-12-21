@@ -56,6 +56,7 @@ const RUNTIME_CSS_VARS = new Set([
     '--pianoroll-chords',
     '--pianoroll-cell-padding',
     '--pianoroll-now-width',
+    '--shoreline-slot-flash-duration',
 ]);
 
 function collectFiles(

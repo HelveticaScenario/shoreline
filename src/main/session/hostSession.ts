@@ -103,6 +103,7 @@ export class HostSession implements HostRpcTarget {
             onRendererUpdate: (filePath, update) => {
                 this.bridge.onYjsUpdate({ filePath, update });
             },
+            localPeerId: () => this.peerRegistry.selfId,
             onTextMutated: (mutation) => {
                 if (
                     !this.disposed &&
@@ -114,6 +115,11 @@ export class HostSession implements HostRpcTarget {
                     );
                 }
             },
+            // Only the playing buffer takes scoped runs, which read its
+            // history; every other buffer runs whole.
+            parsesWhole: (filePath, text) =>
+                !this.playback.isPlayingBuffer(filePath) ||
+                this.slotClaims.parsesWhole(filePath, text),
         });
         this.playback = new HostPlaybackController(bridge, (command) => {
             this.peerRegistry.broadcastControl({ command, type: 'playback' });

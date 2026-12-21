@@ -1,8 +1,4 @@
-import type {
-    PatchUpdateDiff,
-    SlotError,
-    SlotStatusEntry,
-} from './dsl/slotTypes';
+import type { PatchUpdateDiff } from './dsl/slotTypes';
 
 /** The slot-scoping fields of a DSL execute request. */
 export interface SlotRunRequest {
@@ -16,12 +12,6 @@ export interface SlotRunRequest {
 
 /** The per-slot outcome of a DSL execute result. */
 export interface SlotRunResult {
-    /** True when a sub-program update held stale/hole slots while updating valid slots. */
-    partial?: boolean;
     /** Structured slot-level diff produced by a sub-program update. */
     slotDiff?: PatchUpdateDiff;
-    /** Per-slot runtime status (`synced`, `stale_running`, `hole`) for patch slots. */
-    slotStatuses?: readonly SlotStatusEntry[];
-    /** Non-fatal per-slot errors from a partial sub-program update. */
-    slotErrors?: readonly SlotError[];
 }

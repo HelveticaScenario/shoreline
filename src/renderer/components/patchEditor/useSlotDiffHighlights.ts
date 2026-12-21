@@ -32,8 +32,6 @@ interface UseSlotDiffHighlightsParams {
  *   one color for edits you own (`.shoreline-dirty-span--self`) and a distinct
  *   shared color for edits owned by any other peer (`.shoreline-dirty-span--other`).
  * - Transient 1.8s flash on slots just applied by a patch update, fading out.
- * - In-code red highlight on broken slots and amber highlight + `blocked by ...`
- *   tag on transitively blocked downstream slots.
  */
 export function useSlotDiffHighlights({
     editor,
@@ -125,8 +123,7 @@ export function useSlotDiffHighlights({
         scheduleLiveRef.current?.();
     }, [runState, sessionSnapshot, schemas]);
 
-    // 2. Continuous live visualization of dirty facets (self vs others),
-    // broken slots, and transitively broken slots while typing.
+    // 2. Continuous live visualization of dirty facets (self vs others) while typing.
     useEffect(() => {
         if (!editor || !monaco) {
             scheduleLiveRef.current = null;
@@ -153,84 +150,21 @@ export function useSlotDiffHighlights({
                 : null;
             const bufferClaims = relPath ? sess.claims?.[relPath] : undefined;
 
-            const { dirtyFacets, slots } = computeLiveBufferVisuals(
-                model.getValue(),
-                {
-                    claims: bufferClaims,
-                    committedSources: isRunningBuffer
-                        ? state.committedSources
-                        : new Map(),
-                    isRunningBuffer,
-                    peers: connected ? sess.peers : undefined,
-                    runtimeStatuses: isRunningBuffer
-                        ? state.runtimeStatuses
-                        : new Map(),
-                    schemas: schemasRef.current,
-                    selfId: connected ? sess.selfId : null,
-                },
-            );
+            const { dirtyFacets } = computeLiveBufferVisuals(model.getValue(), {
+                claims: bufferClaims,
+                committedSources: isRunningBuffer
+                    ? state.committedSources
+                    : new Map(),
+                isRunningBuffer,
+                peers: connected ? sess.peers : undefined,
+                schemas: schemasRef.current,
+                selfId: connected ? sess.selfId : null,
+            });
 
             const maxLine = model.getLineCount();
             const next: editor.IModelDeltaDecoration[] = [];
 
-            // A. Broken & transitively broken slot highlights
-            for (const v of slots) {
-                const startLine = Math.max(1, Math.min(v.startLine, maxLine));
-                const endLine = Math.max(
-                    startLine,
-                    Math.min(v.endLine, maxLine),
-                );
-                if (v.kind === 'broken') {
-                    next.push({
-                        options: {
-                            className: 'shoreline-slot-status-broken',
-                            hoverMessage: { value: v.message },
-                            isWholeLine: true,
-                            overviewRuler: {
-                                color: tokens.color.session.error,
-                                position: monaco.editor.OverviewRulerLane.Right,
-                            },
-                        },
-                        range: new monaco.Range(startLine, 1, endLine, 1),
-                    });
-                } else if (v.kind === 'transient_broken') {
-                    next.push({
-                        options: {
-                            className: 'shoreline-slot-status-transient',
-                            hoverMessage: { value: v.message },
-                            isWholeLine: true,
-                            overviewRuler: {
-                                color: tokens.color.palette.amber,
-                                position: monaco.editor.OverviewRulerLane.Right,
-                            },
-                        },
-                        range: new monaco.Range(startLine, 1, endLine, 1),
-                    });
-                    if (v.inlineBadge) {
-                        next.push({
-                            options: {
-                                after: {
-                                    content: ` · ${v.inlineBadge}`,
-                                    inlineClassName:
-                                        'shoreline-slot-transient-badge',
-                                },
-                                showIfCollapsed: true,
-                                stickiness:
-                                    monaco.editor.TrackedRangeStickiness
-                                        .NeverGrowsWhenTypingAtEdges,
-                            },
-                            range: new monaco.Range(
-                                startLine,
-                                v.headerEndColumn,
-                                startLine,
-                                v.headerEndColumn,
-                            ),
-                        });
-                    }
-                }
-            }
-
-            // B. In-code dirty facet highlight + continuous outline (one color for self, one for others)
+            // In-code dirty facet highlight + continuous outline (one color for self, one for others)
             const overviewColorFor = (group: DirtyHighlightGroup): string =>
                 group === 'other'
                     ? tokens.color.session.warning

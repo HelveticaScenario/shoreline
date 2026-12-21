@@ -24,10 +24,7 @@ export async function runPlaybackValidated(
         targetSlotIds,
         excludedClaimIds,
     );
-    const { runtimeErrors } = await playback.validatePrepared(
-        normalizedPath,
-        prepared,
-    );
+    await playback.validatePrepared(normalizedPath, prepared);
     return playback.finalizeRun(
         normalizedPath,
         trigger,
@@ -35,7 +32,6 @@ export async function runPlaybackValidated(
         tempoMeta,
         targetSlotIds,
         prepared,
-        runtimeErrors,
     );
 }
 

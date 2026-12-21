@@ -35,9 +35,10 @@ const run = (lines: string[], registry: SlotRegistry) =>
     );
 
 describe('a slot that never finishes', () => {
-    it('becomes a hole while the rest of the patch updates', async () => {
+    it('refuses the update and keeps the last good patch committed', async () => {
         const registry = new SlotRegistry();
         await run(['bass: $saw("c2")', 'lead: $sine("e4")'], registry);
+        const before = new Map(registry.snapshots);
 
         const res = await run(
             [
@@ -48,10 +49,9 @@ describe('a slot that never finishes', () => {
             registry,
         );
 
-        expect(res.status).toBe('ok');
-        if (res.status !== 'ok') return;
-        expect(res.diff.holeSlots).toEqual(['const:spin']);
-        expect(res.diff.updatedSlots).toEqual(['track:lead']);
-        expect(res.slotErrors.map((e) => e.slotId)).toEqual(['const:spin']);
+        expect(res.status).toBe('refused');
+        if (res.status !== 'refused') return;
+        expect(res.errors).toEqual([expect.stringMatching(/timed out/)]);
+        expect(registry.snapshots).toEqual(before);
     });
 });

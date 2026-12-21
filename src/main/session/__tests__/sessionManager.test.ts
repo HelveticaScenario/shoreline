@@ -690,7 +690,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
                 if (source.includes('dynamicBigC')) {
                     accessedAssets.push('wavs/bigC.wav');
                 }
-                return { accessedAssets, runtimeErrors: new Map() };
+                return { accessedAssets };
             },
         });
         cleanups.push(() => host.leaveSession());
@@ -1305,7 +1305,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         );
     }, 30_000);
 
-    it('resets tempo to 120 when unset, propagates broken hole slotStatuses, keeps live immediate controls clean, and shows assetSync for late-joining guests', async () => {
+    it('resets tempo to 120 when unset, keeps live immediate controls clean, and shows assetSync for late-joining guests', async () => {
         const testnet = await createTestnet(3);
         cleanups.push(() => testnet.destroy());
         process.env.MODULAR_SESSION_BOOTSTRAP = testnet.bootstrap
@@ -1335,7 +1335,6 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
             [
                 "bass: $saw('c2').lpf($slider('cut', 500, 100, 2000))",
                 "lead: $sine('e4').gain($toggleBtn('en', false))",
-                "broken: $saw('c3').invalidMethod()",
             ].join('\n'),
             'utf8',
         );
@@ -1362,14 +1361,6 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
             onPlaybackCommand: (cmd) => hostPlaybacks.push(cmd),
             onStateChange: () => {},
             onYjsUpdate: () => {},
-            validatePlaybackCandidate: async (_buf, source) => {
-                if (source.includes('invalidMethod')) {
-                    return new Map([
-                        ['track:broken', 'invalidMethod is not a function'],
-                    ]);
-                }
-                return new Map();
-            },
         });
         const guest = new SessionManager({
             cacheRoot: guestCache,
@@ -1401,8 +1392,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         await joinPromise;
 
         // 1. Start fast.sl at 140 BPM, then switch to defaultTempo.sl (no $setTempo):
-        //    tempo must reset back to 120 BPM (4/4), AND broken slot status must
-        //    be propagated on SessionPlaybackCommand to both Host and Guest!
+        //    tempo must reset back to 120 BPM (4/4) on both Host and Guest.
         const fastCmd = await host.requestPlaybackRun('fast.sl', 'Immediate');
         expect(fastCmd.kind).toBe('run');
         if (fastCmd.kind === 'run') {
@@ -1420,24 +1410,11 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
             expect(defaultCmd.clock.tempo).toBe(120);
             expect(defaultCmd.clock.numerator).toBe(4);
             expect(defaultCmd.clock.denominator).toBe(4);
-            expect(defaultCmd.holeSlots).toContain('track:broken');
-            expect(defaultCmd.slotStatuses).toEqual([
-                expect.objectContaining({
-                    id: 'track:broken',
-                    message: 'invalidMethod is not a function',
-                    reason: 'runtime_error',
-                    status: 'hole',
-                }),
-            ]);
         }
         const guestDefaultCmd = guestPlaybacks[1];
         expect(guestDefaultCmd.kind).toBe('run');
         if (guestDefaultCmd.kind === 'run') {
             expect(guestDefaultCmd.clock.tempo).toBe(120);
-            expect(guestDefaultCmd.holeSlots).toContain('track:broken');
-            expect(guestDefaultCmd.slotStatuses?.[0]?.message).toBe(
-                'invalidMethod is not a function',
-            );
         }
 
         // 2. Immediate live controls (mute, toggle button) update the committed

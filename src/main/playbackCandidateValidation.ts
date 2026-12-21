@@ -9,8 +9,8 @@ import type { SlotRunHost } from './slotRunHost';
 
 /**
  * The Host's run of a candidate playback merge before it commits and
- * broadcasts it: the slots that fail at runtime, and the workspace assets the
- * run reads.
+ * broadcasts it: the merge it ran and the workspace assets it reads. A
+ * candidate that fails anywhere throws.
  */
 export function createPlaybackCandidateValidator(
     { activeWorkspaceRoot }: SlotRunHost,
@@ -77,16 +77,6 @@ export function createPlaybackCandidateValidator(
         if (sub.status !== 'ok') {
             throw slotsRunError(source, sub);
         }
-        const runtimeErrors = new Map<string, string>();
-        for (const status of sub.slotStatuses) {
-            if (status.reason === 'runtime_error') {
-                runtimeErrors.set(status.id, status.message ?? status.reason);
-            }
-        }
-        return {
-            accessedAssets: [...accessedAssets],
-            plan: sub.plan,
-            runtimeErrors,
-        };
+        return { accessedAssets: [...accessedAssets], plan: sub.plan };
     };
 }

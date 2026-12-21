@@ -1,22 +1,11 @@
 import type { PatchDocumentTree, PatchSlotKind } from '@shoreline/lang';
 import {
     symbolicDepsOf,
-    type LiveSlotStatus,
     type PatchUpdateDiff,
-    type SlotBlockReason,
-    type SlotStatusEntry,
 } from '../../shared/dsl/slotTypes';
-import { blockSlots } from './slots/slotBlocking';
 import { reindexAbsentSlots, topoOrderCommitted } from './slots/slotOrder';
-import { pinDeletedDependencies } from './slots/snapshotPinning';
-import { swallowedSlots } from './slots/swallowedSlots';
 
-export type {
-    LiveSlotStatus,
-    PatchUpdateDiff,
-    SlotBlockReason,
-    SlotStatusEntry,
-};
+export type { PatchUpdateDiff };
 
 export interface CommittedSlot {
     readonly id: string;
@@ -38,19 +27,17 @@ export interface CommittedSlot {
 
 export interface SlotMergePlan {
     readonly nextCommitted: ReadonlyMap<string, CommittedSlot>;
-    readonly slotStatuses: readonly SlotStatusEntry[];
     readonly diff: PatchUpdateDiff;
-    /** True when every non-type slot in `tree` is synced and no slots are stale, hole, or pinned. */
+    /** True when every slot plays its text in the tree the plan merged. */
     readonly isComplete: boolean;
     /** Ordered committed slots ready to assemble into a canonical patch program. */
     readonly orderedCommitted: readonly CommittedSlot[];
 }
 
 /**
- * Holds the last-good committed slot snapshots for one patch buffer,
- * enforcing upstream error propagation, atomic `const`-cone commits, and
- * ref-counted snapshot pinning so broken or deleted slots never orphan cables
- * or block unrelated live tracks.
+ * The slot snapshots one patch buffer last committed. A scoped merge takes
+ * only its target slots from the document and keeps every other slot as it
+ * last committed, so one performer's update never carries another's edits.
  */
 export class SlotRegistry {
     private committed = new Map<string, CommittedSlot>();
@@ -71,158 +58,82 @@ export class SlotRegistry {
     }
 
     /**
-     * Plans how to merge `tree` (plus any per-slot runtime/validation errors in
-     * `runtimeErrors`) against the currently committed snapshots without
-     * mutating this registry until `commit()` is called. A slot in
-     * `failingSnapshots` has a committed snapshot that throws when run, so it
-     * is never held or pinned: blocked, it becomes a hole.
+     * Plans the merge of `tree` onto the committed snapshots without changing
+     * them. With `targetSlotIds`, only those slots and the uncommitted
+     * `const`s they read come from `tree`; every other slot keeps its
+     * committed snapshot, and committed slots `tree` lacks stay.
      */
     planMerge(
         tree: PatchDocumentTree,
-        runtimeErrors: ReadonlyMap<string, string> = new Map(),
         targetSlotIds?: ReadonlySet<string>,
-        failingSnapshots: ReadonlySet<string> = new Set(),
     ): SlotMergePlan {
-        const committedOf = (id: string): CommittedSlot | undefined =>
-            failingSnapshots.has(id) ? undefined : this.committed.get(id);
         const runtimeSlots = tree.slots.filter((s) => s.kind !== 'type');
         const orderById = new Map<string, number>();
         runtimeSlots.forEach((slot, idx) => orderById.set(slot.id, idx));
 
-        const blocked = blockSlots(
-            tree,
-            runtimeSlots,
-            this.committed,
-            committedOf,
-            runtimeErrors,
-            targetSlotIds,
-        );
+        let allowed: ReadonlySet<string> | null = null;
+        if (targetSlotIds) {
+            const ids = new Set(targetSlotIds);
+            for (const id of targetSlotIds) {
+                for (const up of tree.transitiveHardDependencies(id)) {
+                    if (!this.committed.has(up)) {
+                        ids.add(up);
+                    }
+                }
+            }
+            allowed = ids;
+        }
 
-        // 5. Build nextCommitted + SlotStatusEntry list.
         const nextCommitted = new Map<string, CommittedSlot>();
-        const slotStatuses: SlotStatusEntry[] = [];
         const addedSlots: string[] = [];
         const updatedSlots: string[] = [];
         const unchangedSlots: string[] = [];
-        const staleSlots: string[] = [];
-        const holeSlots: string[] = [];
-        const retainedIds = new Set<string>();
+        let isComplete = true;
 
         for (const slot of runtimeSlots) {
-            const block = blocked.get(slot.id);
             const prev = this.committed.get(slot.id);
             const order = orderById.get(slot.id) ?? 0;
-
-            if (!block) {
-                const sameText = prev && prev.sourceText === slot.sourceText;
-                const snap: CommittedSlot = {
-                    hardDeps: [...slot.deps.consts],
-                    ...(slot.hoisted ? { hoisted: true } : {}),
-                    id: slot.id,
-                    kind: slot.kind,
-                    ...(slot.mutatedConsts && slot.mutatedConsts.length > 0
-                        ? { mutatedConsts: [...slot.mutatedConsts] }
-                        : {}),
-                    name: slot.name,
-                    order,
-                    sourceText: slot.sourceText,
-                    symbolicDeps: symbolicDepsOf(slot),
-                };
-                nextCommitted.set(slot.id, snap);
-                slotStatuses.push({
-                    id: slot.id,
-                    kind: slot.kind,
-                    name: slot.name,
-                    status: 'synced',
-                });
-                if (!prev) {
-                    addedSlots.push(slot.id);
-                } else if (sameText) {
+            if (allowed && !allowed.has(slot.id)) {
+                if (prev) {
+                    nextCommitted.set(slot.id, { ...prev, order });
                     unchangedSlots.push(slot.id);
-                } else {
-                    updatedSlots.push(slot.id);
                 }
-            } else if (prev && !failingSnapshots.has(slot.id)) {
-                nextCommitted.set(slot.id, { ...prev, order });
-                retainedIds.add(slot.id);
-                if (block.reason === 'unclaimed') {
-                    unchangedSlots.push(slot.id);
-                } else {
-                    staleSlots.push(slot.id);
+                if (prev?.sourceText !== slot.sourceText) {
+                    isComplete = false;
                 }
-                slotStatuses.push({
-                    blockers: block.blockers,
-                    id: slot.id,
-                    kind: slot.kind,
-                    message: block.message,
-                    name: slot.name,
-                    reason: block.reason,
-                    status:
-                        block.reason === 'unclaimed'
-                            ? 'synced'
-                            : 'stale_running',
-                });
-            } else {
-                holeSlots.push(slot.id);
-                slotStatuses.push({
-                    blockers: block.blockers,
-                    id: slot.id,
-                    kind: slot.kind,
-                    message: block.message,
-                    name: slot.name,
-                    reason: block.reason,
-                    status: 'hole',
-                });
-            }
-        }
-
-        // 5b. A committed slot missing from the document where broken text now
-        // is may sit inside that text, so it holds until the text parses.
-        for (const [id, brokenId] of swallowedSlots(
-            runtimeSlots,
-            this.committed,
-            orderById,
-        )) {
-            const prev = committedOf(id);
-            if (!prev || nextCommitted.has(id)) {
                 continue;
             }
-            nextCommitted.set(id, prev);
-            retainedIds.add(id);
-            staleSlots.push(id);
-            slotStatuses.push({
-                blockers: [brokenId],
-                id,
-                kind: prev.kind,
-                message: 'Held until the text around it parses',
-                name: prev.name,
-                reason: 'syntax_error',
-                status: 'stale_running',
+            nextCommitted.set(slot.id, {
+                hardDeps: [...slot.deps.consts],
+                ...(slot.hoisted ? { hoisted: true } : {}),
+                id: slot.id,
+                kind: slot.kind,
+                ...(slot.mutatedConsts && slot.mutatedConsts.length > 0
+                    ? { mutatedConsts: [...slot.mutatedConsts] }
+                    : {}),
+                name: slot.name,
+                order,
+                sourceText: slot.sourceText,
+                symbolicDeps: symbolicDepsOf(slot),
             });
-        }
-
-        // 5c. Scoped runs never delete previously committed slots outside `targetSlotIds`
-        // (e.g. another peer mid-edit renaming or temporarily deleting their track).
-        if (targetSlotIds !== undefined) {
-            for (const [prevId, prevSnap] of this.committed) {
-                if (
-                    nextCommitted.has(prevId) ||
-                    targetSlotIds.has(prevId) ||
-                    failingSnapshots.has(prevId)
-                ) {
-                    continue;
-                }
-                nextCommitted.set(prevId, prevSnap);
-                retainedIds.add(prevId);
-                unchangedSlots.push(prevId);
+            if (!prev) {
+                addedSlots.push(slot.id);
+            } else if (prev.sourceText === slot.sourceText) {
+                unchangedSlots.push(slot.id);
+            } else {
+                updatedSlots.push(slot.id);
             }
         }
 
-        const pinnedDeletedSlots = pinDeletedDependencies(
-            nextCommitted,
-            retainedIds,
-            committedOf,
-        );
+        if (allowed) {
+            for (const [prevId, prevSnap] of this.committed) {
+                if (!nextCommitted.has(prevId) && !allowed.has(prevId)) {
+                    nextCommitted.set(prevId, prevSnap);
+                    unchangedSlots.push(prevId);
+                    isComplete = false;
+                }
+            }
+        }
         reindexAbsentSlots(
             nextCommitted,
             this.committed,
@@ -230,35 +141,15 @@ export class SlotRegistry {
             runtimeSlots,
         );
 
-        // Compute truly removed slots (were committed, now neither active nor pinned).
-        const removedSlots: string[] = [];
-        for (const prevId of this.committed.keys()) {
-            if (!nextCommitted.has(prevId)) {
-                removedSlots.push(prevId);
-            }
-        }
-
-        const orderedCommitted = topoOrderCommitted(nextCommitted);
-        const isComplete =
-            staleSlots.length === 0 &&
-            holeSlots.length === 0 &&
-            pinnedDeletedSlots.length === 0 &&
-            !slotStatuses.some((s) => s.reason === 'unclaimed');
+        const removedSlots = [...this.committed.keys()].filter(
+            (id) => !nextCommitted.has(id),
+        );
 
         return {
-            diff: {
-                addedSlots,
-                holeSlots,
-                pinnedDeletedSlots,
-                removedSlots,
-                staleSlots,
-                unchangedSlots,
-                updatedSlots,
-            },
+            diff: { addedSlots, removedSlots, unchangedSlots, updatedSlots },
             isComplete,
             nextCommitted,
-            orderedCommitted,
-            slotStatuses,
+            orderedCommitted: topoOrderCommitted(nextCommitted),
         };
     }
 }

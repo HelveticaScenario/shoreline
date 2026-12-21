@@ -1,32 +1,29 @@
 import type { PatchDocumentTree, ShorelineDiagnostic } from '@shoreline/lang';
 import type { DSLExecutionResult } from '../executor';
 import type { SlotMergePlan, SlotRegistry } from '../slotRegistry';
-import type { SlotError } from '../../../shared/dsl/slotTypes';
 import {
     editorTreeOf,
     remapLocations,
     treeFrame,
     type LocationFrame,
 } from './locationRemap';
-import { collectSlotErrors } from './slotErrors';
 import type {
     SlotSubprogramOptions,
     SlotSubprogramResult,
     SlotsRefused,
 } from './slotSubprogramTypes';
 
-/** The refusal of a run of `tree` whose merge is `plan`. */
+/** The refusal of a run of `tree`, for `errors` or `diagnostics`. */
 export function refusedResult(
     tree: PatchDocumentTree,
-    plan: SlotMergePlan,
-    extraErrors: readonly SlotError[],
+    errors: readonly string[],
     diagnostics: readonly ShorelineDiagnostic[],
+    rejected?: SlotsRefused['rejected'],
 ): SlotsRefused {
     return {
         diagnostics,
-        diff: plan.diff,
-        slotErrors: [...collectSlotErrors(plan.slotStatuses), ...extraErrors],
-        slotStatuses: plan.slotStatuses,
+        errors,
+        ...(rejected && { rejected }),
         status: 'refused',
         tree,
     };
@@ -68,11 +65,8 @@ export function succeededResult(
         diagnostics: run.diagnostics,
         diff: plan.diff,
         execution,
-        partial: !plan.isComplete,
         plan,
         remapForEditor,
-        slotErrors: collectSlotErrors(plan.slotStatuses),
-        slotStatuses: plan.slotStatuses,
         status: 'ok',
         tree: run.tree,
     };

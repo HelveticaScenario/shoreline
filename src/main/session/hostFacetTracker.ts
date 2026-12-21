@@ -5,6 +5,7 @@ import {
     parseFacetId,
     type DirtySlotFacet,
     type FacetParamResolver,
+    type PatchDocumentTree,
     type SourceSpan,
 } from '@shoreline/lang';
 import { cachedFacetParamResolver } from './facetParamResolver';
@@ -85,6 +86,12 @@ export class HostFacetTracker {
             this.buffers.set(normalizedPath, state);
         }
         return state;
+    }
+
+    /** `text` of `normalizedPath` parsed, reusing the last mutation's tree. */
+    treeOf(normalizedPath: string, text: string): PatchDocumentTree {
+        const last = this.buffers.get(normalizedPath)?.lastTree;
+        return last?.text === text ? last.tree : parseTree(text);
     }
 
     /**

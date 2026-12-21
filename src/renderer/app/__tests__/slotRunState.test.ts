@@ -16,10 +16,7 @@ function recordRun(): void {
         bufferId: 'untitled-1',
         diff: {
             addedSlots: ['track:lead'],
-            holeSlots: [],
-            pinnedDeletedSlots: [],
             removedSlots: [],
-            staleSlots: [],
             unchangedSlots: [],
             updatedSlots: [],
         },
@@ -63,10 +60,7 @@ describe('slotRunState control syncs', () => {
 
 const NO_CHANGES: PatchUpdateDiff = {
     addedSlots: [],
-    holeSlots: [],
-    pinnedDeletedSlots: [],
     removedSlots: [],
-    staleSlots: [],
     unchangedSlots: [],
     updatedSlots: [],
 };
@@ -86,43 +80,22 @@ describe('recordSlotRun', () => {
             source,
         });
 
-    it('keeps what a held stale slot plays as its committed source', () => {
+    it('takes committed sources from the executed source when that differs from the editor', () => {
         clearSlotRunState();
-        run(`${PLAYING}\n`, { addedSlots: ['track:lead'] });
-        const playing = getSlotRunState().committedSources.get('track:lead');
-        expect(playing).toContain('gain(2)');
-
-        run(`${BROKEN}\n`, { staleSlots: ['track:lead'] }, `${BROKEN}\n`);
-        const state = getSlotRunState();
-        expect(state.committedSources.get('track:lead')).toBe(playing);
-        expect(state.runtimeStatuses.get('track:lead')).toMatchObject({
-            change: 'stale',
-            recordedSourceText: expect.stringContaining('gain('),
-        });
-    });
-
-    it('records no committed source for a stale slot whose playing text is unknown', () => {
-        clearSlotRunState();
-        run(`${BROKEN}\n`, { staleSlots: ['track:lead'] });
-        expect(getSlotRunState().committedSources.has('track:lead')).toBe(
-            false,
-        );
-    });
-
-    it('takes a stale slot from the executed source when that differs from the editor', () => {
-        clearSlotRunState();
-        run(`${BROKEN}\n`, { staleSlots: ['track:lead'] }, `${PLAYING}\n`);
+        run(`${BROKEN}\n`, { updatedSlots: ['track:lead'] }, `${PLAYING}\n`);
         expect(getSlotRunState().committedSources.get('track:lead')).toContain(
             'gain(2)',
         );
     });
 
-    it('records a hole as a status, never as committed audio', () => {
+    it('keeps a slot the editor deleted while the executed source still plays it', () => {
         clearSlotRunState();
-        run(`${BROKEN}\n`, { holeSlots: ['track:lead'] });
-        const state = getSlotRunState();
-        expect(state.committedSources.has('track:lead')).toBe(false);
-        expect(state.runtimeStatuses.get('track:lead')?.change).toBe('hole');
+        run(
+            "pad: $tri('c3')\n",
+            { unchangedSlots: ['track:pad'] },
+            `${PLAYING}\npad: $tri('c3')\n`,
+        );
+        expect(getSlotRunState().committedSources.has('track:lead')).toBe(true);
     });
 });
 

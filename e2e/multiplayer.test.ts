@@ -8,7 +8,7 @@
  *  4. Auto-claim on edit of unclaimed track, Guest manual takeover, scoped apply,
  *     and auto-release of claims on commit.
  *  5. Collaborative Undo/Redo (Cmd+Z / Cmd+Shift+Z) across interleaved peer edits.
- *  6. Live dirty-state, direct breakage, and transient upstream breakage decorations.
+ *  6. A syntax error refuses only the update of the peer who made it.
  */
 
 import { test as base, expect, type Page } from '@playwright/test';
@@ -304,22 +304,18 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     box.y + box.height / 2,
                     { steps: 6 },
                 );
-                // Mid-drag (before release): Guest's own editor updates LIVE, while Host's stays at 1200!
-                await expect
-                    .poll(
-                        () =>
-                            guest.window.evaluate(() =>
-                                window.__TEST_API__!.getEditorValue(),
-                            ),
-                        { timeout: 5_000 },
-                    )
-                    .not.toContain('$slider("cutoff", 1200,');
-                await host.window.waitForTimeout(250);
-                expect(
-                    await host.window.evaluate(() =>
-                        window.__TEST_API__!.getEditorValue(),
-                    ),
-                ).toContain('$slider("cutoff", 1200,');
+                // Mid-drag (before release) both editors follow the slider.
+                for (const { window: page } of [guest, host]) {
+                    await expect
+                        .poll(
+                            () =>
+                                page.evaluate(() =>
+                                    window.__TEST_API__!.getEditorValue(),
+                                ),
+                            { timeout: 5_000 },
+                        )
+                        .not.toContain('$slider("cutoff", 1200,');
+                }
 
                 await guest.window.mouse.move(
                     box.x + box.width * 0.85,
@@ -488,7 +484,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                         () =>
                             guest.window
                                 .locator('.session-facet-name', {
-                                    hasText: /^gain$/,
+                                    hasText: /^track\.gain$/,
                                 })
                                 .count(),
                         { timeout: 10_000 },
@@ -505,7 +501,9 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 await guest.window.keyboard.type('2.5', { delay: 10 });
                 await expect(
                     guest.window
-                        .locator('.session-facet-name', { hasText: /^gain$/ })
+                        .locator('.session-facet-name', {
+                            hasText: /^track\.gain$/,
+                        })
                         .first(),
                 ).toBeVisible({ timeout: 10_000 });
 
@@ -653,12 +651,12 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     )
                     .toBe(1);
 
-                // Sidebar facet list on Host MUST show `crossFm` -> You and `reverb.0` -> Guest!
+                // Sidebar facet list on Host MUST show `crossFm` -> You and `reverb.amount` -> Guest!
                 const crossFmFacetHost = host.window
                     .locator('.session-facet-row', { hasText: 'crossFm' })
                     .first();
                 const reverbFacetHost = host.window
-                    .locator('.session-facet-row', { hasText: 'reverb.0' })
+                    .locator('.session-facet-row', { hasText: 'reverb.amount' })
                     .first();
                 await expect(crossFmFacetHost).toContainText('You');
                 await expect(reverbFacetHost).not.toContainText('You');
@@ -891,27 +889,57 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 );
                 expect(afterRedo).toContain('/*G*/');
 
-                // ── 7. Live direct breakage + transient upstream breakage visuals ──
+                // ── 7. A syntax error refuses only its author's update ──────
                 await typeAtEndOfLine(
                     host.window,
                     'const scale = "c3(min)"',
                     ' + (',
                 );
+                await expect
+                    .poll(() =>
+                        guest.window.evaluate(() =>
+                            window.__TEST_API__!.getEditorValue(),
+                        ),
+                    )
+                    .toContain('"c3(min)" + (');
+                await host.window.evaluate(() =>
+                    window.__TEST_API__!.executePatch(),
+                );
+                await expect(host.window.locator('.error-display')).toBeVisible(
+                    { timeout: 10_000 },
+                );
+
+                // Guest's own edit still lands, and Guest sees no error.
+                const foldLineGuest = guest.window
+                    .locator('.monaco-editor .view-line')
+                    .filter({ hasText: 'fold:5' })
+                    .first();
+                await foldLineGuest.click();
+                await guest.window.keyboard.press('End');
+                await guest.window.keyboard.press('Backspace');
+                await guest.window.keyboard.type('6', { delay: 10 });
+                await guest.window.evaluate(() =>
+                    window.__TEST_API__!.executePatch(),
+                );
+                await expect
+                    .poll(
+                        () =>
+                            guest.window.evaluate(() =>
+                                JSON.stringify(
+                                    window.__TEST_API__!.getLastPatchResult(),
+                                ),
+                            ),
+                        { timeout: 10_000 },
+                    )
+                    .toMatch(/"fold":6\b/);
                 await expect(
-                    host.window
-                        .locator('.shoreline-slot-status-broken')
-                        .first(),
-                ).toBeVisible({ timeout: 5_000 });
-                await expect(
-                    host.window
-                        .locator('.shoreline-slot-status-transient')
-                        .first(),
-                ).toBeVisible({ timeout: 5_000 });
-                await expect(
-                    host.window
-                        .locator('.shoreline-slot-transient-badge')
-                        .first(),
-                ).toBeVisible({ timeout: 5_000 });
+                    guest.window.locator('.error-display'),
+                ).toHaveCount(0);
+                expect(
+                    await host.window.evaluate(() =>
+                        window.__TEST_API__!.isClockRunning(),
+                    ),
+                ).toBe(true);
 
                 // ── 8. Shared untitled buffers & synchronized open/close editors ──
                 // Host creates a new untitled buffer (`Cmd+N`) -> Guest automatically receives `Untitled-1` in Open Editors!

@@ -7,6 +7,7 @@ import type {
 } from '../../shared/sessionTypes';
 import { HostClaimStore } from './hostClaims';
 import { HostControlLockStore } from './hostControlLocks';
+import { isSlotBroken } from './hostFacetStamps';
 import { HostFacetTracker } from './hostFacetTracker';
 import type { HostPlaybackController } from './hostPlayback';
 import { normalizeRelativePath } from './hostWorkspaceFs';
@@ -90,6 +91,13 @@ export class HostSlotClaims {
     private resolveRelPos(normalized: string) {
         return (rel: Uint8Array) =>
             this.deps.docs.resolveRelativePosition(normalized, rel);
+    }
+
+    /** Whether `text` of `normalized` parses whole, every slot of it. */
+    parsesWhole(normalized: string, text: string): boolean {
+        return !this.facetTracker
+            .treeOf(normalized, text)
+            .slots.some(isSlotBroken);
     }
 
     /** Attributes a text edit in the playing buffer to facet claims. */
@@ -227,12 +235,7 @@ export class HostSlotClaims {
             ...liveTree.slots.map((s) => s.id),
             ...(committedSources ? committedSources.keys() : []),
         ]);
-        const hasBrokenSlots = liveTree.slots.some(
-            (s) =>
-                s.kind === 'broken' ||
-                Boolean(s.broken) ||
-                s.validity === 'syntax_error',
-        );
+        const hasBrokenSlots = liveTree.slots.some(isSlotBroken);
         if (
             !hasBrokenSlots &&
             this.claims.pruneBufferSlots(normalized, keepSlotIds)

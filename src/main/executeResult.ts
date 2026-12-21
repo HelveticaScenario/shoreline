@@ -8,7 +8,8 @@ export interface EngineOutcome {
     errors: ApplyPatchError[];
     moduleIdRemap: Record<string, string>;
     queued: boolean;
-    updateId: number;
+    /** Absent when the patch never reached the engine. */
+    updateId?: number;
 }
 
 /** The renderer's result of `run` and its engine `outcome`, with `sub`'s slot outcome when it ran slot by slot. */
@@ -33,11 +34,6 @@ export function executeResultOf(
         success: outcome.errors.length === 0,
         updateId: outcome.updateId,
         videoPreviews: run.videoPreviews,
-        ...(sub && {
-            partial: sub.partial,
-            slotDiff: sub.diff,
-            slotErrors: sub.slotErrors,
-            slotStatuses: sub.slotStatuses,
-        }),
+        ...(sub && { slotDiff: sub.diff }),
     };
 }

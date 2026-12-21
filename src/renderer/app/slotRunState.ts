@@ -8,11 +8,7 @@ import {
     buildDisplayPatchSnapshot,
     type DisplayPatchSnapshot,
 } from '../../shared/dsl/displaySnapshot';
-import type {
-    PatchUpdateDiff,
-    SlotBlockReason,
-    SlotStatusEntry,
-} from '../../shared/dsl/slotTypes';
+import type { PatchUpdateDiff } from '../../shared/dsl/slotTypes';
 import {
     applyLiveControlIntentToSlotSources,
     controlApplyEventToIntent,
@@ -23,31 +19,19 @@ import type {
     SessionControlApplyEvent,
 } from '../../shared/sessionTypes';
 
-export interface RecordedSlotRuntimeStatus {
-    change: 'stale' | 'hole';
-    reason?: SlotBlockReason;
-    blockers?: readonly string[];
-    errorMessage?: string;
-    /** Source slice of the slot when this status was recorded. */
-    recordedSourceText?: string;
-}
-
 export interface SlotRunState {
     bufferId: string | null;
     /** Bumped by each recorded run and each clear, never by control syncs. */
     runSeq: number;
     snapshot: DisplayPatchSnapshot | null;
-    /** Last cleanly committed `sourceText` per slot ID for dirty-state detection. */
+    /** Last committed `sourceText` per slot ID for dirty-state detection. */
     committedSources: ReadonlyMap<string, string>;
-    /** Runtime/merge failure statuses from the latest run, keyed by slot ID. */
-    runtimeStatuses: ReadonlyMap<string, RecordedSlotRuntimeStatus>;
 }
 
 const EMPTY_STATE: SlotRunState = {
     bufferId: null,
     committedSources: new Map(),
     runSeq: 0,
-    runtimeStatuses: new Map(),
     snapshot: null,
 };
 
@@ -74,34 +58,21 @@ export function getSlotRunState(): SlotRunState {
 export interface SlotRunPayload {
     bufferId: string;
     source: string;
-    /** Exact assembled source actually executed by the audio engine (may differ from `source` on partial/scoped runs). */
+    /** Exact assembled source the engine plays, when a scoped run makes it differ from `source`. */
     committedSource?: string;
     diff?: PatchUpdateDiff;
-    statuses?: readonly SlotStatusEntry[];
     patch?: Pick<PatchGraph, 'slots' | 'mixer' | 'controlGroups'>;
 }
 
 export function recordSlotRun(params: SlotRunPayload): void {
-    if (
-        !params.diff &&
-        (!params.statuses || params.statuses.length === 0) &&
-        !params.patch
-    ) {
+    if (!params.diff && !params.patch) {
         clearSlotRunState();
         return;
     }
-    const parsed = parseShoreline(params.source, {
-        cache: false,
-        recover: true,
-    });
-    const tree = buildPatchDocumentTree(parsed);
-    const snapshot = buildDisplayPatchSnapshot(
-        tree,
-        params.diff,
-        params.statuses,
-        params.patch,
+    const tree = buildPatchDocumentTree(
+        parseShoreline(params.source, { cache: false, recover: true }),
     );
-
+    const snapshot = buildDisplayPatchSnapshot(tree, params.diff, params.patch);
     const committedTree =
         params.committedSource && params.committedSource !== params.source
             ? buildPatchDocumentTree(
@@ -111,82 +82,17 @@ export function recordSlotRun(params: SlotRunPayload): void {
                   }),
               )
             : tree;
-
-    const prevCommitted =
-        currentState.bufferId === params.bufferId
-            ? currentState.committedSources
-            : new Map<string, string>();
-    const nextCommitted = new Map<string, string>();
-    const runtimeStatuses = new Map<string, RecordedSlotRuntimeStatus>();
-    const liveSlotTextById = new Map(
-        tree.slots.map((s) => [s.id, s.sourceText]),
-    );
-    const committedSlotTextById = new Map(
+    // Every slot of `committedTree` plays, including slots deleted in the
+    // live editor that a scoped run keeps, so restoring one by Undo reads
+    // as clean at once.
+    const committedSources = new Map(
         committedTree.slots.map((s) => [s.id, s.sourceText]),
     );
 
-    const holeOrStaleIds = new Set<string>();
-    for (const slot of snapshot.slots) {
-        if (slot.change === 'hole' || slot.change === 'stale') {
-            holeOrStaleIds.add(slot.id);
-        }
-    }
-
-    // Seed with every slot actually running in `committedTree` (including slots
-    // deleted in the live editor that remain running during a scoped apply) so
-    // restoring them via Undo immediately recognizes them as clean. Exclude
-    // `hole` and `stale` slots so unapplied broken slots are never mistaken for
-    // committed audio when `committedSource === source`.
-    for (const [slotId, text] of committedSlotTextById) {
-        if (!holeOrStaleIds.has(slotId)) {
-            nextCommitted.set(slotId, text);
-        }
-    }
-
-    for (const slot of snapshot.slots) {
-        const committedText = committedSlotTextById.get(slot.id);
-        const liveText = liveSlotTextById.get(slot.id);
-        if (
-            slot.change === 'added' ||
-            slot.change === 'updated' ||
-            slot.change === 'unchanged'
-        ) {
-            if (committedText !== undefined) {
-                nextCommitted.set(slot.id, committedText);
-            }
-        } else if (slot.change === 'stale') {
-            // A stale slot keeps playing what it played before. Only a run
-            // that executed other text than the editor's can name that text
-            // itself; otherwise its slice here is the held, unapplied edit.
-            const prior =
-                prevCommitted.get(slot.id) ??
-                (committedTree === tree ? undefined : committedText);
-            if (prior !== undefined) {
-                nextCommitted.set(slot.id, prior);
-            }
-            runtimeStatuses.set(slot.id, {
-                blockers: slot.blockers,
-                change: 'stale',
-                errorMessage: slot.errorMessage,
-                reason: slot.reason,
-                recordedSourceText: liveText,
-            });
-        } else if (slot.change === 'hole') {
-            runtimeStatuses.set(slot.id, {
-                blockers: slot.blockers,
-                change: 'hole',
-                errorMessage: slot.errorMessage,
-                reason: slot.reason,
-                recordedSourceText: liveText,
-            });
-        }
-    }
-
     currentState = {
         bufferId: params.bufferId,
-        committedSources: nextCommitted,
+        committedSources,
         runSeq: currentState.runSeq + 1,
-        runtimeStatuses,
         snapshot,
     };
     notify();
@@ -319,7 +225,6 @@ export function clearSlotRunState(): void {
         bufferId: null,
         committedSources: new Map(),
         runSeq: currentState.runSeq + 1,
-        runtimeStatuses: new Map(),
         snapshot: null,
     };
     notify();

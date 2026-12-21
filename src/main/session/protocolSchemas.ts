@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { SLOT_ID_RE } from '../../shared/sessionPaths';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
-import type { SlotStatusEntry } from '../../shared/dsl/slotTypes';
 import type {
     AssetManifestEntry,
     SessionAssetSyncState,
@@ -18,7 +17,6 @@ import {
     RemoteCursorStateSchema,
     SessionControlApplySchema,
 } from './protocolControlSchemas';
-import { SLOT_STATUS_LIMITS } from './slotStatusWire';
 
 const AssetKindSchema = z.enum(['wav', 'image', 'video', 'drawing', 'syx']);
 
@@ -111,54 +109,16 @@ const SessionControlLocksSchema: z.ZodType<SessionControlLocks> = z.record(
     z.record(z.string(), SessionControlLockSchema),
 );
 
-const SlotStatusEntrySchema: z.ZodType<SlotStatusEntry> = z.object({
-    blockers: z
-        .array(z.string().max(SLOT_STATUS_LIMITS.blockerLength))
-        .max(SLOT_STATUS_LIMITS.blockers)
-        .optional(),
-    id: z.string().min(1).max(SLOT_STATUS_LIMITS.idLength),
-    kind: z.enum([
-        'const',
-        'statement',
-        'track',
-        'group',
-        'bus',
-        'globalSetting',
-        'globalCall',
-        'type',
-        'broken',
-    ]),
-    message: z.string().max(SLOT_STATUS_LIMITS.messageLength).optional(),
-    name: z.string().max(SLOT_STATUS_LIMITS.nameLength).nullable(),
-    reason: z
-        .enum([
-            'syntax_error',
-            'validation_error',
-            'upstream_error',
-            'runtime_error',
-            'blocked_by_dependent',
-            'unclaimed',
-        ])
-        .optional(),
-    status: z.enum(['synced', 'stale_running', 'hole']),
-});
-
 const SessionPlaybackCommandSchema: z.ZodType<SessionPlaybackCommand> =
     z.discriminatedUnion('kind', [
         z.object({
             atBar: z.number().finite().optional(),
             bufferPath: z.string(),
             clock: SessionClockStateSchema,
-            holeSlots: z.array(z.string()).optional(),
             kind: z.literal('run'),
             senderId: z.string(),
             seq: z.number().int().nonnegative(),
-            slotStatuses: z
-                .array(SlotStatusEntrySchema)
-                .max(SLOT_STATUS_LIMITS.statuses)
-                .optional(),
             source: z.string(),
-            staleSlots: z.array(z.string()).optional(),
             trigger: QueuedTriggerSchema,
             updatedSlots: z.array(z.string()).optional(),
         }),
