@@ -41,6 +41,25 @@ async function waitFor(
     }
 }
 
+/**
+ * Counts the state emits from `from` on that change anything besides
+ * `clockOffsetMs`, which a clock-sync pong may refresh at any moment.
+ */
+function countNonClockStates(states: SessionSnapshot[], from: number): number {
+    let count = 0;
+    for (let i = Math.max(from, 1); i < states.length; i++) {
+        const { clockOffsetMs: prevOffset, ...prev } = states[i - 1];
+        const { clockOffsetMs: nextOffset, ...next } = states[i];
+        if (
+            prevOffset === nextOffset ||
+            JSON.stringify(prev) !== JSON.stringify(next)
+        ) {
+            count++;
+        }
+    }
+    return count;
+}
+
 describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
     const cleanups: Array<() => Promise<void>> = [];
 
@@ -447,7 +466,9 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
                 (c) => c.cursor?.lineNumber === 3 && c.cursor.column === 9,
             ),
         );
-        expect(guestBEvents.states.length).toBe(statesAfterFirst);
+        expect(countNonClockStates(guestBEvents.states, statesAfterFirst)).toBe(
+            0,
+        );
         expect(statesAfterFirst).toBeGreaterThanOrEqual(statesBefore);
 
         // 10. Guest writeFileContent (Save Untitled) creates the file on Host and hydrates Guest's doc.
