@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import type { PatchGraph, QueuedTrigger } from '@modular/core';
 import { describe, expect, it, vi } from 'vitest';
 import { transpile } from '../../lsp/__tests__/tscCompiler';
@@ -255,7 +256,7 @@ describe('slot runs against the engine', () => {
         expect(new Set(compiledUris.slice(0, -1))).toEqual(
             new Set([undefined]),
         );
-        expect(compiledUris.at(-1)).toBe('file:///ws/song.sl');
+        expect(compiledUris.at(-1)).toBe(pathToFileURL('/ws/song.sl').href);
     });
 
     it('reports the tempo and time signature a validated patch works out', async () => {

@@ -43,7 +43,7 @@ import {
 import { readRunBuffers } from '../../runBuffers';
 import { usePatchRunner } from '../usePatchRunner';
 
-const PATCH = 'file:///song.sl';
+const PATCH = 'file:///song.sl.mts';
 const SLIDER = {
     label: 'cutoff',
     max: 5,

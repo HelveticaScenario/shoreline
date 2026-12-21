@@ -14,11 +14,12 @@
  *
  * `--canary` prepares a canary build of the checked-out commit, whose changes
  * are never committed: the version is the next release's with a
- * `-canary<YYMMDDhhmmss>` suffix from the commit's UTC time, and a commit with
+ * `-canary<seconds>` suffix from the commit's Unix time, and a commit with
  * no pending fragments counts as the next patch. The version never falls below
  * a published canary's, which installed canaries would ignore as older even
  * when removing a pending entry lowers the next release's. Squirrel.Windows allows the
- * suffix no dots and at most 20 characters. package.json's name and
+ * suffix no dots and at most 20 characters, and compares the number at its end
+ * as a signed 32-bit integer, which Unix time fits until January 2038. package.json's name and
  * productName also gain a canary suffix; every platform derives the installed
  * app's identity from them, so the canary installs beside the release.
  */
@@ -49,12 +50,14 @@ const changie = (...args) =>
 const canary = process.argv.includes('--canary');
 
 function canarySuffix() {
-    const stamp = execFileSync(
-        'git',
-        ['show', '-s', '--format=%cd', '--date=format-local:%y%m%d%H%M%S'],
-        { cwd: ROOT, encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } },
-    ).trim();
-    return `-canary${stamp}`;
+    const seconds = execFileSync('git', ['show', '-s', '--format=%ct'], {
+        cwd: ROOT,
+        encoding: 'utf8',
+    }).trim();
+    if (Number(seconds) > 0x7fffffff) {
+        throw new Error(`Squirrel.Windows cannot compare canary${seconds}`);
+    }
+    return `-canary${seconds}`;
 }
 
 /** Every published canary has a tag; drafts have none. */

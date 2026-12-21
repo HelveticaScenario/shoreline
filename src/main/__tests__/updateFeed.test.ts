@@ -18,7 +18,7 @@ describe('updateFeedUrl', () => {
     });
 
     test("serves a canary from its own release's assets", () => {
-        const version = '0.5.0-canary261220153000';
+        const version = '0.5.0-canary1797780600';
         const assets = `https://github.com/owner/repo/releases/download/v${version}`;
         expect(updateFeedUrl({ ...app, platform: 'darwin', version })).toBe(
             `${assets}/feed-darwin-arm64.json`,
