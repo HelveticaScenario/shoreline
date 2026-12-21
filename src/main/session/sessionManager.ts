@@ -15,6 +15,7 @@ import type {
 import { GuestSession } from './guestSession';
 import { HostSession } from './hostSession';
 import { normalizeRelativePath } from './hostWorkspaceFs';
+import { askForLocalNetwork } from './localNetworkPermission';
 import type { SessionHostBridge } from './sessionTypesInternal';
 
 export { normalizeRelativePath };
@@ -46,6 +47,9 @@ function parseBootstrapEnv():
 
 function createSwarm(): Hyperswarm {
     const bootstrap = parseBootstrapEnv();
+    if (!bootstrap) {
+        askForLocalNetwork();
+    }
     const swarm = bootstrap ? new Hyperswarm({ bootstrap }) : new Hyperswarm();
     swarm.on('error', (err) => {
         console.warn('[session] swarm error:', err);

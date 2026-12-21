@@ -13,6 +13,7 @@ declare module 'hyperswarm' {
 
     export interface HyperswarmDiscovery {
         flushed(): Promise<void>;
+        refresh(): Promise<boolean | undefined>;
         destroy(): Promise<void>;
     }
 
@@ -22,6 +23,8 @@ declare module 'hyperswarm' {
     }
 
     export default class Hyperswarm extends EventEmitter {
+        /** Every peer found or connected, by hex public key. */
+        readonly peers: ReadonlyMap<string, unknown>;
         constructor(options?: HyperswarmOptions);
         join(
             topic: Buffer,
