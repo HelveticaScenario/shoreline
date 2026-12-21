@@ -12,8 +12,7 @@ export const ZERO_WIDTH_TOLERANCE = 2;
 
 export interface EditStamp {
     seq: number;
-    /** `null` once its author disconnected or its claim was overridden. */
-    peerId: string | null;
+    peerId: string;
     startRel: Uint8Array;
     endRel: Uint8Array;
     isDelete: boolean;
@@ -21,7 +20,7 @@ export interface EditStamp {
 
 export interface ResolvedStamp {
     seq: number;
-    peerId: string | null;
+    peerId: string;
     start: number;
     end: number;
     isDelete: boolean;
@@ -30,8 +29,6 @@ export interface ResolvedStamp {
 export interface BufferStampState {
     nextSeq: number;
     stamps: EditStamp[];
-    /** Last peer who cleanly deleted a committed slot (cleared if restored or committed). */
-    deletedBySlot: Map<string, string>;
     /** The last mutation's text and its tree, the next mutation's before tree. */
     lastTree: { text: string; tree: PatchDocumentTree } | null;
 }

@@ -134,15 +134,6 @@ export class Peer {
                 ),
             approveJoin: (id: string) =>
                 this.invoke(() => this.manager.approveJoinRequest(id)),
-            claimSlot: (
-                rel: string,
-                slotId: string,
-                mode?: 'auto' | 'explicit',
-                takeover?: boolean,
-            ) =>
-                this.invoke(() =>
-                    this.manager.claimSlot(rel, slotId, mode, takeover),
-                ),
             closeFile: (rel: string) =>
                 this.invoke(() => this.manager.closeFile(rel)),
             closeSharedEditor: (rel: string) =>
@@ -175,8 +166,6 @@ export class Peer {
                 ),
             playbackStop: () =>
                 this.invoke(() => this.manager.requestPlaybackStop()),
-            releaseSlot: (rel: string, slotId: string) =>
-                this.invoke(() => this.manager.releaseSlot(rel, slotId)),
             sendLiveControl: (event: never) =>
                 this.invoke(() => this.manager.sendLiveControl(event)),
             setControlLock: (rel: string, id: string, locked: boolean) =>

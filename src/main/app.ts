@@ -45,6 +45,7 @@ import {
 import { codeStyleFromPrettier } from '@shoreline/lang';
 import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
 import { createPlayingPatchReader } from './playingPatch';
+import { readInstallIdentity } from './session/installIdentity';
 import { SessionManager } from './session/sessionManager';
 import { registerSessionEditingHandlers } from './sessionEditingIpcHandlers';
 import {
@@ -2864,6 +2865,7 @@ function sendToMainWindow(channel: string, ...args: unknown[]): void {
 
 const sessionManager = new SessionManager({
     cacheRoot: path.join(app.getPath('userData'), 'session-cache'),
+    getInstallIdentity: () => readInstallIdentity(app.getPath('userData')),
     discardPreparedSessionPatch,
     getCodeStyle: () =>
         codeStyleFromPrettier(

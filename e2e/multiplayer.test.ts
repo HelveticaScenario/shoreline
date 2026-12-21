@@ -5,10 +5,10 @@
  *  1. Asset pre-sync barrier from stopped with multiple WAV files (36 MB).
  *  2. Cmd+O / Open Workspace cancellation keeps the session connected.
  *  3. Guest slider drag released outside the input still commits to Host.
- *  4. Auto-claim on edit of unclaimed track, Guest manual takeover, scoped apply,
- *     and auto-release of claims on commit.
+ *  4. Each edit belongs to its last editor, whose update applies and clears it.
  *  5. Collaborative Undo/Redo (Cmd+Z / Cmd+Shift+Z) across interleaved peer edits.
  *  6. A syntax error refuses only the update of the peer who made it.
+ *  7. A guest who leaves orphans its edits, and gets them back on rejoining.
  */
 
 import { test as base, expect, type Page } from '@playwright/test';
@@ -21,6 +21,13 @@ import { waitForAppReady } from './fixtures';
 const projectRoot = path.resolve(__dirname, '..');
 const electronBin = require('electron') as unknown as string;
 const mainEntry = path.join(projectRoot, '.vite', 'build', 'main.cjs');
+
+/** Asks to join `roomCode` from the open Session panel. */
+async function joinSession(window: Page, roomCode: string): Promise<void> {
+    await window.getByRole('tab', { name: 'Join' }).click();
+    await window.locator('input[placeholder*="reef-tide"]').fill(roomCode);
+    await window.getByRole('button', { name: 'Join Session' }).click();
+}
 
 /** Creates a valid 16-bit mono PCM WAV buffer of `numSamples` samples. */
 function makeWavBuffer(numSamples: number, sampleRate = 48_000): Buffer {
@@ -144,7 +151,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
     base.setTimeout(120_000);
 
     base(
-        'verifies asset sync, Cmd+O cancel, guest slider, claims & auto-release, folding, undo/redo, and buffer visuals',
+        'verifies asset sync, Cmd+O cancel, guest slider, edit ownership, folding, undo/redo, and buffer visuals',
         async () => {
             const hostWs = fs.mkdtempSync(
                 path.join(os.tmpdir(), 'modular-mp-host-ws-'),
@@ -213,13 +220,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 await guest.window
                     .getByRole('button', { name: /^Session/ })
                     .click();
-                await guest.window.getByRole('tab', { name: 'Join' }).click();
-                await guest.window
-                    .locator('input[placeholder*="reef-tide"]')
-                    .fill(roomCode);
-                await guest.window
-                    .getByRole('button', { name: 'Join Session' })
-                    .click();
+                await joinSession(guest.window, roomCode);
 
                 const admitBtn = host.window.getByRole('button', {
                     name: 'Admit',
@@ -361,60 +362,37 @@ base.describe('Multiplayer 2-instance E2E', () => {
                         .first(),
                 ).toBeVisible({ timeout: 10_000 });
 
-                // Guest switches to Session panel and manually takes over `lead`!
+                // Guest edits the same value -> it becomes Guest's on both peers.
                 await guest.window
-                    .getByRole('button', { name: /^Session/ })
+                    .locator('.monaco-editor .view-line')
+                    .filter({ hasText: '.track({ gain: 4.2 })' })
+                    .first()
                     .click();
-                const leadRowGuest = guest.window
-                    .locator('.session-track-row')
-                    .filter({
-                        has: guest.window.locator('.session-track-name', {
-                            hasText: /^lead$/,
-                        }),
-                    });
+                await guest.window.keyboard.press('End');
+                for (let i = 0; i < 3; i++) {
+                    await guest.window.keyboard.press('ArrowLeft');
+                }
+                await guest.window.keyboard.press('Backspace');
+                await guest.window.keyboard.type('3', { delay: 10 });
                 await expect(
-                    leadRowGuest.getByRole('button', { name: 'Take' }),
+                    guest.window.locator('.shoreline-dirty-span--self').first(),
                 ).toBeVisible({ timeout: 10_000 });
-                await leadRowGuest
-                    .getByRole('button', { name: 'Take' })
-                    .click();
                 await expect(
-                    leadRowGuest.getByRole('button', { name: 'Release' }),
+                    host.window.locator('.shoreline-dirty-span--other').first(),
                 ).toBeVisible({ timeout: 10_000 });
+                await expect(
+                    host.window.locator('.shoreline-dirty-span--self'),
+                ).toHaveCount(0);
 
-                // Host claims `kick` manually
-                const kickRowHost = host.window
-                    .locator('.session-track-row')
-                    .filter({
-                        has: host.window.locator('.session-track-name', {
-                            hasText: /^kick$/,
-                        }),
-                    });
-                await kickRowHost
-                    .getByRole('button', { name: 'Claim' })
-                    .click();
-                await expect(
-                    kickRowHost.getByRole('button', { name: 'Release' }),
-                ).toBeVisible({ timeout: 10_000 });
-
-                // Guest presses Ctrl+Enter to apply `lead:` -> `track:lead` should AUTO-RELEASE!
+                // Guest's update applies it and clears its outline on both.
                 await guest.window.evaluate(() =>
                     window.__TEST_API__!.executePatch(),
                 );
-                await expect(
-                    leadRowGuest.getByRole('button', { name: 'Claim' }),
-                ).toBeVisible({ timeout: 10_000 });
-                // Host's `kick` claim should STILL be held (untouched by Guest's scoped apply)!
-                await expect(
-                    kickRowHost.getByRole('button', { name: 'Release' }),
-                ).toBeVisible();
-                // Host applies `kick` -> `kick` auto-releases too!
-                await host.window.evaluate(() =>
-                    window.__TEST_API__!.executePatch(),
-                );
-                await expect(
-                    kickRowHost.getByRole('button', { name: 'Claim' }),
-                ).toBeVisible({ timeout: 10_000 });
+                for (const peer of [host, guest]) {
+                    await expect(
+                        peer.window.locator('.shoreline-dirty-span'),
+                    ).toHaveCount(0, { timeout: 10_000 });
+                }
 
                 // ── 5. Granular multi-peer edits on the SAME track (`kick:`), revert auto-unclaim, last-editor-wins, & selective apply ──
                 // Host edits `kick`'s inline pattern (`x ~ x ~` -> `x ~ x x`)
@@ -479,17 +457,10 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 await guest.window.keyboard.press('Backspace');
                 await guest.window.keyboard.press('Backspace');
                 await guest.window.keyboard.type('4', { delay: 10 });
-                await expect
-                    .poll(
-                        () =>
-                            guest.window
-                                .locator('.session-facet-name', {
-                                    hasText: /^track\.gain$/,
-                                })
-                                .count(),
-                        { timeout: 10_000 },
-                    )
-                    .toBe(0);
+                // Only the mute is left of Guest's edits.
+                await expect(
+                    guest.window.locator('.shoreline-dirty-span--self'),
+                ).toHaveCount(1, { timeout: 10_000 });
 
                 // Guest re-edits `gain: 4` -> `gain: 2.5`, then Host edits `_kick:` -> `S_kick:` (last editor wins on `state`!)
                 await kickGainLineGuest.click();
@@ -500,12 +471,8 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 await guest.window.keyboard.press('Backspace');
                 await guest.window.keyboard.type('2.5', { delay: 10 });
                 await expect(
-                    guest.window
-                        .locator('.session-facet-name', {
-                            hasText: /^track\.gain$/,
-                        })
-                        .first(),
-                ).toBeVisible({ timeout: 10_000 });
+                    guest.window.locator('.shoreline-dirty-span--self'),
+                ).toHaveCount(2, { timeout: 10_000 });
 
                 const mutedKickHost = host.window
                     .locator('.monaco-editor .view-line')
@@ -650,16 +617,6 @@ base.describe('Multiplayer 2-instance E2E', () => {
                         { timeout: 10_000 },
                     )
                     .toBe(1);
-
-                // Sidebar facet list on Host MUST show `crossFm` -> You and `reverb.amount` -> Guest!
-                const crossFmFacetHost = host.window
-                    .locator('.session-facet-row', { hasText: 'crossFm' })
-                    .first();
-                const reverbFacetHost = host.window
-                    .locator('.session-facet-row', { hasText: 'reverb.amount' })
-                    .first();
-                await expect(crossFmFacetHost).toContainText('You');
-                await expect(reverbFacetHost).not.toContainText('You');
 
                 // Host applies ONLY `crossFm:3` -> Host's dirty span clears while Guest's `.reverb(4)` stays dirty & owned by Guest!
                 await host.window.evaluate(() =>
@@ -941,7 +898,47 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     ),
                 ).toBe(true);
 
-                // ── 8. Shared untitled buffers & synchronized open/close editors ──
+                // ── 8. Leaving orphans pending edits; rejoining returns them ──
+                await guest.window
+                    .locator('.monaco-editor .view-line')
+                    .filter({ hasText: 'fold:6' })
+                    .first()
+                    .click();
+                await guest.window.keyboard.press('End');
+                await guest.window.keyboard.press('Backspace');
+                await guest.window.keyboard.type('7', { delay: 10 });
+                await expect(
+                    host.window.locator('.shoreline-dirty-span--other').first(),
+                ).toBeVisible({ timeout: 10_000 });
+                await guest.window
+                    .getByRole('button', { name: /^Session/ })
+                    .click();
+                await guest.window
+                    .getByRole('button', { name: 'Leave Session' })
+                    .click();
+                await expect(
+                    host.window
+                        .locator('.shoreline-dirty-span--orphaned')
+                        .first(),
+                ).toBeVisible({ timeout: 10_000 });
+                await expect(
+                    host.window.locator('.shoreline-dirty-span--other'),
+                ).toHaveCount(0);
+
+                await joinSession(guest.window, roomCode);
+                await expect(admitBtn).toBeVisible({ timeout: 25_000 });
+                await admitBtn.click();
+                await expect(
+                    guest.window.locator('.shoreline-dirty-span--self').first(),
+                ).toBeVisible({ timeout: 25_000 });
+                await expect(
+                    host.window.locator('.shoreline-dirty-span--other').first(),
+                ).toBeVisible({ timeout: 10_000 });
+                await expect(
+                    host.window.locator('.shoreline-dirty-span--orphaned'),
+                ).toHaveCount(0);
+
+                // ── 9. Shared untitled buffers & synchronized open/close editors ──
                 // Host creates a new untitled buffer (`Cmd+N`) -> Guest automatically receives `Untitled-1` in Open Editors!
                 await host.window.keyboard.press(`${mod}+n`);
                 await guest.window

@@ -1,12 +1,11 @@
 import type { IPC_CHANNELS, IPCRequest, IPCResponse } from '../shared/ipcTypes';
-import type { SlotClaimResult } from '../shared/sessionTypes';
 
 type InvokeIPC = <T extends keyof typeof IPC_CHANNELS>(
     channel: T,
     ...args: IPCRequest<(typeof IPC_CHANNELS)[T]>
 ) => IPCResponse<(typeof IPC_CHANNELS)[T]>;
 
-/** The session's shared and untitled editors, control locks, slot claims, and asset sync. */
+/** The session's shared and untitled editors, control locks, and asset sync. */
 export interface SessionEditingAPI {
     openSharedEditor: (relativePath: string) => Promise<void>;
     createUntitled: (content: string) => Promise<{ path: string }>;
@@ -22,13 +21,6 @@ export interface SessionEditingAPI {
         locked: boolean,
     ) => Promise<void>;
     cancelAssetSync: () => Promise<boolean>;
-    claimSlot: (
-        bufferPath: string,
-        slotId: string,
-        mode?: 'auto' | 'explicit',
-        takeover?: boolean,
-    ) => Promise<SlotClaimResult>;
-    releaseSlot: (bufferPath: string, slotId: string) => Promise<boolean>;
 }
 
 export function sessionEditingApi(invokeIPC: InvokeIPC): SessionEditingAPI {
@@ -54,9 +46,5 @@ export function sessionEditingApi(invokeIPC: InvokeIPC): SessionEditingAPI {
                 locked,
             ),
         cancelAssetSync: () => invokeIPC('SESSION_CANCEL_ASSET_SYNC'),
-        claimSlot: (bufferPath, slotId, mode, takeover) =>
-            invokeIPC('SESSION_CLAIM_SLOT', bufferPath, slotId, mode, takeover),
-        releaseSlot: (bufferPath, slotId) =>
-            invokeIPC('SESSION_RELEASE_SLOT', bufferPath, slotId),
     };
 }

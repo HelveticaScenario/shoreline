@@ -43,21 +43,15 @@ describe('computeLiveBufferVisuals', () => {
         const { dirtyFacets } = computeLiveBufferVisuals(live, {
             claims: {
                 'track:kick::state': {
-                    mode: 'auto',
                     peerId: 'peer-b',
-                    since: 2,
                     slotId: 'track:kick::state',
                 },
                 'track:kick::tr808.kick.0': {
-                    mode: 'auto',
                     peerId: 'peer-a',
-                    since: 1,
                     slotId: 'track:kick::tr808.kick.0',
                 },
                 'track:kick::tr808.kick.tone': {
-                    mode: 'auto',
                     peerId: 'peer-b',
-                    since: 3,
                     slotId: 'track:kick::tr808.kick.tone',
                 },
             },
@@ -99,6 +93,33 @@ describe('computeLiveBufferVisuals', () => {
         ]);
     });
 
+    it('marks an edit whose owner is not in the session as orphaned', () => {
+        const { dirtyFacets } = computeLiveBufferVisuals("bass: $saw('d2')", {
+            claims: {
+                'track:bass::saw.0': {
+                    peerId: 'peer-gone',
+                    slotId: 'track:bass::saw.0',
+                },
+            },
+            committedSources: new Map([['track:bass', "bass: $saw('c2')"]]),
+            isRunningBuffer: true,
+            peers: [
+                { color: '#38bdf8', id: 'peer-a', name: 'Alex', role: 'host' },
+            ],
+            selfId: 'peer-a',
+        });
+        expect(dirtyFacets).toHaveLength(1);
+        expect(dirtyFacets[0]).toMatchObject({
+            isOrphaned: true,
+            isSelf: false,
+            ownerName: null,
+        });
+        expect(dirtyFacets[0].message).toMatch(/performer left the session$/);
+        expect(
+            layoutDirtyHighlights(dirtyFacets, 1, () => 80, true).segments,
+        ).toMatchObject([{ group: 'orphaned' }]);
+    });
+
     it('leaves a slot with a syntax error out of the dirty facets', () => {
         const committed = new Map<string, string>([
             ['track:good', "good: $saw('c2')"],
@@ -112,9 +133,7 @@ describe('computeLiveBufferVisuals', () => {
         const { dirtyFacets } = computeLiveBufferVisuals(live, {
             claims: {
                 'track:peerNew': {
-                    mode: 'auto',
                     peerId: 'peer-b',
-                    since: 1,
                     slotId: 'track:peerNew',
                 },
             },
@@ -140,6 +159,7 @@ describe('layoutDirtyHighlights', () => {
         endColumn: 10,
         endLine: 1,
         facetId: 'track:a::x',
+        isOrphaned: false,
         isSelf: true,
         kind: 'modified',
         label: 'x',

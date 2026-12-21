@@ -59,7 +59,7 @@ function createHarness(initialSource: string, filePath = 'song.sl') {
                 : undefined;
         const excludedClaimIds =
             scope === undefined && playback.isPlaying()
-                ? claims.slotsClaimedByOthers(filePath, senderId)
+                ? claims.slotsClaimedByOthers(filePath, senderId, () => true)
                 : undefined;
         const cmd = runPlaybackPhases(
             playback,
@@ -268,16 +268,16 @@ describe('HostFacetTracker', () => {
         }
     });
 
-    it('splits an explicit whole-slot claim without orphaning existing dirty sibling facets', () => {
+    it('splits a whole-slot claim without orphaning existing dirty sibling facets', () => {
         const h = createHarness(USER_REPRO_PATCH);
         try {
             h.runPlayback(h.hostPeerId);
 
-            // Host explicitly claims whole `track:keys` and edits `crossFm:2` -> `crossFm:3`
-            h.claims.claim(h.filePath, 'track:keys', h.hostPeerId, 'explicit');
+            // Host holds the whole of `track:keys` and edits `crossFm:2` -> `crossFm:3`
+            h.claims.claim(h.filePath, 'track:keys', h.hostPeerId);
             h.editReplace(h.hostPeerId, 'crossFm:2', 'crossFm:3');
             expect(h.claimOwners()).toEqual({
-                'track:keys': h.hostPeerId,
+                'track:keys::enosc.crossFm': h.hostPeerId,
             });
 
             // Guest edits `.reverb(2)` -> `.reverb(4)` -> Guest gets `reverb.0` AND Host retains `enosc.crossFm`!
@@ -481,70 +481,7 @@ describe('HostFacetTracker', () => {
         }
     });
 
-    it('preserves explicit takeover and manual release across subsequent edits', () => {
-        const patch = [
-            "keys: $enosc('c', { crossFm: 2, fold: 8 }).reverb(2)",
-            "bass: $sine('c2')",
-        ].join('\n');
-        const h = createHarness(patch);
-        try {
-            h.runPlayback(h.hostPeerId);
-
-            // Guest edits `.reverb(2)` -> `.reverb(4)`
-            h.editReplace('peer-guest', '.reverb(2)', '.reverb(4)');
-            expect(h.claimOwners()).toEqual({
-                'track:keys::reverb.0': 'peer-guest',
-            });
-
-            // Host explicitly takes over `track:keys` and notifies tracker
-            h.claims.claim(
-                h.filePath,
-                'track:keys',
-                h.hostPeerId,
-                'explicit',
-                true,
-            );
-            h.tracker.onClaimOverridden(
-                h.filePath,
-                'track:keys',
-                h.hostPeerId,
-                h.docs.getContent(h.filePath),
-                h.playback.getCommittedSlotSources(h.filePath),
-                (rel) => h.docs.resolveRelativePosition(h.filePath, rel),
-            );
-
-            // Editing an unrelated track OR editing inside `keys` must NOT hand reverb back to Guest
-            h.editReplace('peer-guest', "$sine('c2')", "$sine('d2')");
-            expect(h.claimOwners()).toEqual({
-                'track:bass::sine.0': 'peer-guest',
-                'track:keys': h.hostPeerId,
-            });
-            h.editReplace(h.hostPeerId, 'crossFm: 2', 'crossFm: 3');
-            expect(h.claimOwners()).toEqual({
-                'track:bass::sine.0': 'peer-guest',
-                'track:keys': h.hostPeerId,
-            });
-
-            // Guest manually releases `track:bass::sine.0`; subsequent Host edit must NOT resurrect it
-            h.claims.release(h.filePath, 'track:bass::sine.0', 'peer-guest');
-            h.tracker.onClaimOverridden(
-                h.filePath,
-                'track:bass::sine.0',
-                null,
-                h.docs.getContent(h.filePath),
-                h.playback.getCommittedSlotSources(h.filePath),
-                (rel) => h.docs.resolveRelativePosition(h.filePath, rel),
-            );
-            h.editReplace(h.hostPeerId, 'fold: 8', 'fold: 9');
-            expect(h.claimOwners()).toEqual({
-                'track:keys': h.hostPeerId,
-            });
-        } finally {
-            h.dispose();
-        }
-    });
-
-    it('never assigns disconnected peer abandoned edits, new tracks, or deletions to another editor', () => {
+    it('keeps a peer’s edits, new tracks and deletions theirs when another edits elsewhere', () => {
         const patch = [
             "keys: $saw('c3').reverb(2)",
             "bass: $sine('c2')",
@@ -567,15 +504,13 @@ describe('HostFacetTracker', () => {
                 'track:pad': 'peer-guest',
             });
 
-            // Guest disconnects -> stamps and claims cleared
-            h.tracker.onPeerDisconnected('peer-guest');
-            h.claims.releaseAllForPeer('peer-guest');
-            expect(h.claimOwners()).toEqual({});
-
-            // Host edits ONLY `bass`: Host must NOT silently inherit Guest's abandoned changes!
+            // Host edits only `bass`: every edit of Guest's stays Guest's.
             h.editReplace(h.hostPeerId, "$sine('c2')", "$sine('d2')");
             expect(h.claimOwners()).toEqual({
                 'track:bass::sine.0': h.hostPeerId,
+                'track:keys::reverb.0': 'peer-guest',
+                'track:lead::delete': 'peer-guest',
+                'track:pad': 'peer-guest',
             });
         } finally {
             h.dispose();

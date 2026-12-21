@@ -13,7 +13,6 @@ import type {
     SessionPlaybackRunResult,
     SessionSnapshot,
     SessionStatus,
-    SlotClaimResult,
 } from '../../shared/sessionTypes';
 import { sanitizeCursor } from './clockSync';
 import { adoptedRun } from './hostAdoptPlaying';
@@ -130,6 +129,7 @@ export class HostSession implements HostRpcTarget {
             emitState: () => this.emitState(),
             getSchemas: () => this.bridge.getSchemas?.(),
             isDisposed: () => this.disposed,
+            isPresent: (peerId) => this.peerRegistry.isPresent(peerId),
             playback: this.playback,
         });
         this.editors = new HostOpenEditors(options, (state) => {
@@ -241,7 +241,7 @@ export class HostSession implements HostRpcTarget {
                 onPeerDisconnected: (peerId) => {
                     this.bridge.onCursor?.({ cursor: null, peerId });
                     this.assetBarrier.handlePeerDisconnected(peerId);
-                    this.slotClaims.onPeerDisconnected(peerId);
+                    this.slotClaims.releaseLocksOf(peerId);
                     for (const release of this.heldGates.releaseAll(peerId)) {
                         this.onControlApply(release, peerId);
                     }
@@ -576,34 +576,6 @@ export class HostSession implements HostRpcTarget {
             return Promise.resolve({ applied: false, reason: 'locked' });
         }
         return this.controlQueue.enqueue(intent, senderId);
-    }
-
-    claimSlot(
-        bufferPath: string,
-        slotId: string,
-        mode: 'auto' | 'explicit' = 'explicit',
-        takeover = true,
-        senderId = this.peerRegistry.selfId,
-    ): SlotClaimResult {
-        return this.slotClaims.claimSlot(
-            normalizeRelativePath(bufferPath),
-            slotId,
-            mode,
-            takeover,
-            senderId,
-        );
-    }
-
-    releaseSlot(
-        bufferPath: string,
-        slotId: string,
-        senderId = this.peerRegistry.selfId,
-    ): boolean {
-        return this.slotClaims.releaseSlot(
-            normalizeRelativePath(bufferPath),
-            slotId,
-            senderId,
-        );
     }
 
     requestPlaybackRun(

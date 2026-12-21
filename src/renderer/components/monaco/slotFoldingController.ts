@@ -4,13 +4,6 @@ import {
     type PatchDocumentTree,
     type PatchSlotKind,
 } from '@shoreline/lang';
-import { slotDisplayName } from '../../app/slotDisplayName';
-
-export interface TrackSlotSummary {
-    id: string;
-    name: string;
-    kind: PatchSlotKind;
-}
 
 export interface SlotFoldingRange {
     /** 1-based start line (what Monaco's `FoldingRangeProvider` expects). */
@@ -19,7 +12,7 @@ export interface SlotFoldingRange {
     end: number;
 }
 
-function isClaimableKind(kind: PatchSlotKind): boolean {
+function isFoldableKind(kind: PatchSlotKind): boolean {
     return (
         isTrackSlotKind(kind) ||
         kind === 'const' ||
@@ -27,47 +20,6 @@ function isClaimableKind(kind: PatchSlotKind): boolean {
         kind === 'globalSetting' ||
         kind === 'globalCall'
     );
-}
-
-/**
- * Lists all top-level claimable slots (tracks, groups, buses, const bindings,
- * and global settings/calls) in source order.
- */
-export function listClaimableSlots(
-    tree: PatchDocumentTree,
-): TrackSlotSummary[] {
-    const out: TrackSlotSummary[] = [];
-    for (const slot of tree.slots) {
-        if (!isClaimableKind(slot.kind)) {
-            continue;
-        }
-        const label = slot.name ?? slotDisplayName(slot.id);
-        if (!label) {
-            continue;
-        }
-        out.push({ id: slot.id, kind: slot.kind, name: label });
-    }
-    return out;
-}
-
-/**
- * Returns any top-level claimable slot (track, group, bus, const, setting, or
- * global call) covering UTF-16 `offset`, or `null` if outside any claimable slot.
- */
-export function findClaimableSlotAtOffset(
-    tree: PatchDocumentTree,
-    offset: number,
-): TrackSlotSummary | null {
-    for (const slot of tree.slots) {
-        if (!isClaimableKind(slot.kind)) {
-            continue;
-        }
-        if (offset >= slot.span.start && offset <= slot.span.end) {
-            const label = slot.name ?? slotDisplayName(slot.id);
-            return { id: slot.id, kind: slot.kind, name: label };
-        }
-    }
-    return null;
 }
 
 /**
@@ -81,7 +33,7 @@ export function computeSlotFoldingRanges(
     const lines = new LineIndex(tree.source);
     const ranges: SlotFoldingRange[] = [];
     for (const slot of tree.slots) {
-        if (!isClaimableKind(slot.kind)) {
+        if (!isFoldableKind(slot.kind)) {
             continue;
         }
         const startLine = lines.positionAt(slot.span.start).line;

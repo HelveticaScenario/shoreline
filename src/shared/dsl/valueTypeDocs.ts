@@ -42,11 +42,7 @@ export const VALUE_TYPE_DOCS: Record<ValueTypeName, CheckedTypeDocumentation> =
             definition: 'number | Note | HZ | Chord | Scale',
             description:
                 'A `Signal` that holds still: a number, note, frequency, chord or scale, as opposed to a module output.',
-            examples: [
-                "tone: $sine('c4')",
-                'tone: $sine(2)',
-                "chord: $saw('c3:M7')",
-            ],
+            examples: ["$sine('c4')", '$sine(2)', "$saw('c3:M7')"],
             name: 'ConstantSignal',
             seeAlso: ['Signal', 'RangedSignal'],
         },
@@ -66,12 +62,7 @@ export const VALUE_TYPE_DOCS: Record<ValueTypeName, CheckedTypeDocumentation> =
                 'Placeholder lanes from `$deferred()` for a signal assigned later: use it as a signal now and `.set()` it before the end of the script. ' +
                 'It makes feedback loops and forward references; a loop needs a delay in it to play.',
             examples: [
-                [
-                    'const fb = $deferred()',
-                    "const echo = $saw('c3').add(fb.amp(0.5)).delay(0.25)",
-                    'fb.set(echo)',
-                    'out: echo',
-                ].join('\n'),
+                "const fb = $deferred()\nconst echo = $saw('c3').add(fb.amp(0.5)).delay(0.25)\nfb.set(echo)\nout: echo",
             ],
             name: 'DeferredCollection',
             seeAlso: ['Collection'],
@@ -133,10 +124,10 @@ export const VALUE_TYPE_DOCS: Record<ValueTypeName, CheckedTypeDocumentation> =
                 '`[length, angle]` is a quadratic whose one control point hangs from the middle of the line between the keyframes, angle 0 straight up, positive leaning later and 5 straight down. ' +
                 'Any number in a curve can be a signal. For a jump, put two keyframes at the same position.',
             examples: [
-                'const bend = $keyframes([[0, 0, 3], [5, 1]]) // Bend',
-                'const ease = $keyframes([[0, 0, [2.1, 0, 2.1, 0]], [5, 1]]) // Ease in and out',
-                'const bump = $keyframes([[2, 0, [4, 5, 4, 5]], [2, 1]]) // A bump on a flat line',
-                'const jump = $keyframes([[0, 0], [0, 0.5], [5, 0.5], [5, 1]]) // Jump halfway',
+                '$keyframes([[0, 0, 3], [5, 1]])            // Bend',
+                '$keyframes([[0, 0, [2.1, 0, 2.1, 0]], [5, 1]])  // Ease in and out',
+                '$keyframes([[2, 0, [4, 5, 4, 5]], [2, 1]])  // A bump on a flat line',
+                '$keyframes([[0, 0], [0, 0.5], [5, 0.5], [5, 1]])  // Jump halfway',
             ],
             name: 'KeyframeCurve',
             seeAlso: ['Keyframe'],
@@ -204,7 +195,7 @@ export const VALUE_TYPE_DOCS: Record<ValueTypeName, CheckedTypeDocumentation> =
             definition: 'ConstantSignal | CollectionWithRange',
             description:
                 'A `Signal` whose range the engine knows, or a constant it carries along. Params that read a range, such as the bounds of `.range()`, take one.',
-            examples: ["const lfo = $sine('1hz').range(0, 5)"],
+            examples: ["$sine('1hz').range(0, 5)"],
             name: 'RangedSignal',
             seeAlso: ['ConstantSignal', 'CollectionWithRange', 'Signal'],
         },
@@ -236,9 +227,7 @@ export const VALUE_TYPE_DOCS: Record<ValueTypeName, CheckedTypeDocumentation> =
             definition: 'Signal | Signal[]',
             description:
                 'What `$scopeXY` draws: signals and collections, or an array mixing them. Every lane is its own trace, its left side x and its right side y.',
-            examples: [
-                "const xy = $scopeXY($stereo($sine('c3'), $sine('g3')))",
-            ],
+            examples: ["$scopeXY($stereo($sine('c3'), $sine('g3')))"],
             name: 'ScopeSignal',
             seeAlso: ['Signal'],
         },

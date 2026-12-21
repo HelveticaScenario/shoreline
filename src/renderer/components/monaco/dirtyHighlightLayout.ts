@@ -1,6 +1,6 @@
 import type { LiveDirtyFacetVisual } from './liveSlotStatus';
 
-export type DirtyHighlightGroup = 'self' | 'other' | 'unclaimed';
+export type DirtyHighlightGroup = 'self' | 'other' | 'orphaned' | 'unclaimed';
 
 export interface DirtyHighlightSegment {
     line: number;
@@ -21,7 +21,7 @@ export interface DirtyRemovedMarker {
 /**
  * Expands dirty facet ranges into per-line segments and merges horizontally
  * touching or overlapping segments of the same visual group (`self`, `other`,
- * `unclaimed`) on each line so adjacent highlights render as one continuous
+ * `orphaned`, `unclaimed`) on each line so adjacent highlights render as one continuous
  * outline.
  */
 export function layoutDirtyHighlights(
@@ -46,12 +46,13 @@ export function layoutDirtyHighlights(
     for (const f of dirtyFacets) {
         const startLine = Math.max(1, Math.min(f.startLine, maxLine));
         const endLine = Math.max(startLine, Math.min(f.endLine, maxLine));
-        const group: DirtyHighlightGroup =
-            f.ownerPeerId && !f.isSelf
-                ? 'other'
-                : connected && !f.ownerPeerId
-                  ? 'unclaimed'
-                  : 'self';
+        const group: DirtyHighlightGroup = f.isOrphaned
+            ? 'orphaned'
+            : f.ownerPeerId && !f.isSelf
+              ? 'other'
+              : connected && !f.ownerPeerId
+                ? 'unclaimed'
+                : 'self';
 
         if (
             f.kind === 'removed' &&

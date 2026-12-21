@@ -90,15 +90,15 @@ export interface TrackModel {
         /** The peer whose edit broke the track. */
         breaker: string;
         /** Dirty units when the track broke, with their values and owners. */
-        before: Map<string, { value: string | null; owner: string | null }>;
+        before: Map<string, { value: string | null; owner: string }>;
     } | null;
 }
 
 export interface Model {
     constVal: Pair<string>;
     tracks: TrackModel[];
-    /** Owner of each dirty unit, `null` once released or disconnected. */
-    owners: Map<string, string | null>;
+    /** The last editor of each dirty unit, who may have left. */
+    owners: Map<string, string>;
     connected: Set<string>;
     /** Bumped on every live change of a unit, so an undo only reverts its own edit. */
     versions: Map<string, number>;
@@ -213,8 +213,8 @@ export function dirtyUnits(model: Model): DirtyUnit[] {
 /**
  * Where the host's claims disagree with the model: each dirty unit outside a
  * broken track must sit under a claim of its owner (the most specific claim
- * covering it), or under none once orphaned, and every facet claim must
- * cover a dirty unit. A whole-track claim may stand on a clean track.
+ * covering it), whether or not that owner is still there, and every claim
+ * must cover a dirty unit.
  */
 export function ownershipProblems(
     model: Model,
@@ -237,7 +237,6 @@ export function ownershipProblems(
     }
     for (const claimId of Object.keys(claims)) {
         if (
-            claimId.includes('::') &&
             !inBroken(claimId) &&
             !dirty.some((u) => facetCovers(claimId, u.facetId))
         ) {
@@ -355,7 +354,7 @@ function commitTrackUnit(t: TrackModel, key: string): void {
 /**
  * Applies a run by `peer`, which never has a syntax error of its own: with
  * claims it commits the units that peer owns, without any it commits the
- * units nobody claims, each at its value in the peer's view.
+ * units whose owners left, each at its value in the peer's view.
  */
 export function commitRun(
     model: Model,
@@ -377,7 +376,9 @@ export function commitRun(
     const leave = enterView(model);
     const selected = dirtyUnits(model).filter((u) => {
         const owner = claimOwner.get(u.key) ?? null;
-        return peerHasClaims ? owner === peer : owner === null;
+        return peerHasClaims
+            ? owner === peer
+            : owner === null || !model.connected.has(owner);
     });
     for (const u of selected) {
         if (u.track === null) {

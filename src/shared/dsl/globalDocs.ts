@@ -199,12 +199,7 @@ export const GLOBALS: FunctionDoc[] = [
                 'Placeholder signals assigned later with `.set()`, for feedback loops and forward references. A cycle needs a delay in it to play.',
             examples: [
                 {
-                    code: [
-                        'const fb = $deferred()',
-                        "const echoed = $delay($noise('white').amp(fb[0]), 0.25)",
-                        'fb.set(echoed)',
-                        'noise: echoed',
-                    ].join('\n'),
+                    code: "const fb = $deferred()\nconst echoed = $delay($noise('white').amp(fb[0]), 0.25)\nfb.set(echoed)\nnoise: echoed",
                     title: 'Noise feeding back through a delay',
                 },
             ],

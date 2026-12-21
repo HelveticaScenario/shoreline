@@ -86,9 +86,7 @@ const QueuedTriggerSchema = z.enum(['Immediate', 'NextBeat', 'NextBar']);
 const SlotIdSchema = z.string().regex(SLOT_ID_RE);
 
 const SlotClaimRecordSchema: z.ZodType<SlotClaimRecord> = z.object({
-    mode: z.enum(['auto', 'explicit']),
     peerId: z.string().min(1).max(128),
-    since: z.number().finite(),
     slotId: SlotIdSchema,
 });
 
@@ -132,6 +130,7 @@ const SessionPlaybackCommandSchema: z.ZodType<SessionPlaybackCommand> =
 
 export const ControlMessageSchema = z.discriminatedUnion('type', [
     z.object({
+        guestKey: z.string().min(1).max(128),
         name: z.string().max(128),
         t0: z.number().finite(),
         type: z.literal('hello'),
@@ -319,16 +318,4 @@ export const RpcPlaybackRunParamSchema = z.object({
         })
         .optional(),
     trigger: QueuedTriggerSchema.optional().default('Immediate'),
-});
-
-export const RpcClaimSlotParamSchema = z.object({
-    bufferPath: z.string().min(1).max(1024),
-    mode: z.enum(['auto', 'explicit']).optional().default('explicit'),
-    slotId: SlotIdSchema,
-    takeover: z.boolean().optional(),
-});
-
-export const RpcReleaseSlotParamSchema = z.object({
-    bufferPath: z.string().min(1).max(1024),
-    slotId: SlotIdSchema,
 });

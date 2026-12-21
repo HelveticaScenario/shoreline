@@ -11,6 +11,7 @@ export interface PendingJoinEntry {
     request: PendingJoinRequest;
     channels: SessionChannels;
     helloT0: number;
+    guestKey: string;
     timer: ReturnType<typeof setTimeout>;
     onAdmitted: (peerId: string) => void;
 }
@@ -33,6 +34,7 @@ export class HostJoinGate {
         channels: SessionChannels,
         rawName: string,
         helloT0: number,
+        guestKey: string,
         hostName: string,
         onAdmitted: (peerId: string) => void,
     ): string | null {
@@ -59,6 +61,7 @@ export class HostJoinGate {
         }, APPROVAL_TIMEOUT_MS);
         this.pending.set(reqId, {
             channels,
+            guestKey,
             helloT0,
             onAdmitted,
             request: {

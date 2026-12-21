@@ -1,4 +1,5 @@
 import type { QueuedTrigger } from '@modular/core';
+import { randomUUID } from 'node:crypto';
 import Hyperswarm from 'hyperswarm';
 import type {
     ControlCommitResult,
@@ -11,7 +12,6 @@ import type {
     SessionPlaybackRunResult,
     SessionRole,
     SessionSnapshot,
-    SlotClaimResult,
 } from '../../shared/sessionTypes';
 import { GuestSession } from './guestSession';
 import { HostSession } from './hostSession';
@@ -67,8 +67,11 @@ export class SessionManager {
     private lastError: string | undefined;
     private lifecycleGen = 0;
     private lifecycleQueue: Promise<unknown> = Promise.resolve();
+    private readonly installIdentity: string;
 
-    constructor(private readonly bridge: SessionHostBridge) {}
+    constructor(private readonly bridge: SessionHostBridge) {
+        this.installIdentity = bridge.getInstallIdentity?.() ?? randomUUID();
+    }
 
     private runLifecycle<T>(fn: () => Promise<T>): Promise<T> {
         const task = this.lifecycleQueue.then(fn, fn);
@@ -197,6 +200,7 @@ export class SessionManager {
                     }
                 },
                 options,
+                this.installIdentity,
             );
             this.active = guest;
             this.pendingGuestCleanup = guest;
@@ -393,23 +397,6 @@ export class SessionManager {
         locked: boolean,
     ): void {
         this.active?.setControlLock(bufferPath, controlId, locked);
-    }
-
-    claimSlot(
-        bufferPath: string,
-        slotId: string,
-        mode: 'auto' | 'explicit' = 'explicit',
-        takeover = true,
-    ): Promise<SlotClaimResult> {
-        return Promise.resolve().then(() =>
-            this.requireActive().claimSlot(bufferPath, slotId, mode, takeover),
-        );
-    }
-
-    releaseSlot(bufferPath: string, slotId: string): Promise<boolean> {
-        return Promise.resolve().then(() =>
-            this.requireActive().releaseSlot(bufferPath, slotId),
-        );
     }
 
     requestPlaybackRun(

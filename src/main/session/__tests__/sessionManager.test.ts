@@ -400,48 +400,6 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         expect(guestAEvents.playbacks[1].kind).toBe('stop');
         expect(guestBEvents.playbacks[1].kind).toBe('stop');
 
-        // 5b. Track claiming & release sync across Host and Guests via RPC + control channel.
-        const claimed = await guestA.claimSlot('main.sl', 'track:bass', 'auto');
-        expect(claimed.ok).toBe(true);
-        await waitFor(
-            () =>
-                host.getSnapshot().claims?.['main.sl']?.['track:bass']
-                    ?.peerId === guestA.getSnapshot().selfId &&
-                guestB.getSnapshot().claims?.['main.sl']?.['track:bass']
-                    ?.peerId === guestA.getSnapshot().selfId,
-        );
-        // Last editor wins: auto-claim transfers ownership to the editing peer.
-        const autoTake = await guestB.claimSlot(
-            'main.sl',
-            'track:bass',
-            'auto',
-        );
-        expect(autoTake.ok).toBe(true);
-        await waitFor(
-            () =>
-                host.getSnapshot().claims?.['main.sl']?.['track:bass']
-                    ?.peerId === guestB.getSnapshot().selfId,
-        );
-        // Any peer may manually take over an existing claim as well.
-        const taken = await guestA.claimSlot(
-            'main.sl',
-            'track:bass',
-            'explicit',
-            true,
-        );
-        expect(taken.ok).toBe(true);
-        await waitFor(
-            () =>
-                host.getSnapshot().claims?.['main.sl']?.['track:bass']
-                    ?.peerId === guestA.getSnapshot().selfId,
-        );
-        expect(await guestA.releaseSlot('main.sl', 'track:bass')).toBe(true);
-        await waitFor(
-            () =>
-                !guestA.getSnapshot().claims?.['main.sl']?.['track:bass'] &&
-                !guestB.getSnapshot().claims?.['main.sl']?.['track:bass'],
-        );
-
         // 6. Rename & delete propagate onPathRenamed / onPathDeleted events to guests.
         await guestA.renamePath('extra.sl', 'lead.sl');
         await waitFor(() => guestBEvents.renamed.length >= 1);
@@ -1532,4 +1490,98 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         await waitFor(() => latePlaybacks.length >= 2);
         expect(lateSyncEvents.length).toBe(beforeCount);
     }, 30_000);
+
+    it('gives a guest who rejoins its peer id, color and pending edits back', async () => {
+        const testnet = await createTestnet(3);
+        cleanups.push(() => testnet.destroy());
+        process.env.MODULAR_SESSION_BOOTSTRAP = testnet.bootstrap
+            .map((b) => `${b.host}:${b.port}`)
+            .join(',');
+        const tmpRoot = await fsp.mkdtemp(
+            path.join(os.tmpdir(), 'shoreline-rejoin-test-'),
+        );
+        cleanups.push(() => fsp.rm(tmpRoot, { force: true, recursive: true }));
+        const hostWorkspace = path.join(tmpRoot, 'host-ws');
+        await fsp.mkdir(hostWorkspace, { recursive: true });
+        await fsp.writeFile(
+            path.join(hostWorkspace, 'song.sl'),
+            "bass: $saw('c2')\nlead: $sine('e4')\n",
+        );
+
+        const manager = (cache: string, identity?: string) => {
+            const m = new SessionManager({
+                cacheRoot: path.join(tmpRoot, cache),
+                getCodeStyle: () => DEFAULT_STYLE,
+                getHostWorkspaceRoot: () => (identity ? null : hostWorkspace),
+                getInstallIdentity: identity ? () => identity : undefined,
+                listWorkspaceTree: async (root) =>
+                    readWorkspaceTree(root).entries,
+                onClockConfig: () => {},
+                onFileSaved: () => {},
+                onPlaybackCommand: () => {},
+                onStateChange: () => {},
+                onYjsUpdate: () => {},
+            });
+            cleanups.push(() => m.leaveSession());
+            return m;
+        };
+        const host = manager('host-cache');
+        const { roomCode } = await host.hostSession({ displayName: 'Host' });
+        const join = async (guest: SessionManager) => {
+            const joined = guest.joinSession({
+                displayName: 'Guest',
+                roomCode: roomCode!,
+            });
+            await waitFor(
+                () => (host.getSnapshot().pendingJoinRequests ?? []).length > 0,
+            );
+            host.approveJoinRequest(
+                host.getSnapshot().pendingJoinRequests![0].id,
+            );
+            await joined;
+            return guest.getSnapshot();
+        };
+        const colorOf = (snap: SessionSnapshot) =>
+            snap.peers.find((p) => p.id === snap.selfId)?.color;
+        const ownersSeenBy = (m: SessionManager) =>
+            Object.values(m.getSnapshot().claims?.['song.sl'] ?? {}).map(
+                (rec) => rec.peerId,
+            );
+
+        const guest = manager('guest-cache', 'install-a');
+        const before = await join(guest);
+        await host.openFile('song.sl');
+        await host.requestPlaybackRun('song.sl', 'Immediate');
+        await guest.commitControlIntent({
+            action: { prop: 'solo', type: 'state', value: true },
+            bufferPath: 'song.sl',
+            codeOnly: true,
+            kind: 'mixer',
+            trackKey: 'bass',
+        });
+        await waitFor(() => ownersSeenBy(host).length === 1);
+        expect(ownersSeenBy(host)).toEqual([before.selfId]);
+
+        await guest.leaveSession();
+        await waitFor(() => host.getSnapshot().peers.length === 1);
+        expect(ownersSeenBy(host)).toEqual([before.selfId]);
+
+        const other = await join(manager('other-cache', 'install-b'));
+        expect(other.selfId).not.toBe(before.selfId);
+
+        // The same install, its app started again.
+        const again = manager('again-cache', 'install-a');
+        const after = await join(again);
+        expect(after.selfId).toBe(before.selfId);
+        expect(colorOf(after)).toBe(colorOf(before));
+        expect(ownersSeenBy(again)).toEqual([before.selfId]);
+
+        // A rejoin while the host still holds the old connection replaces it.
+        const twin = await join(manager('twin-cache', 'install-a'));
+        expect(twin.selfId).toBe(before.selfId);
+        await waitFor(() => !again.isConnected());
+        expect(
+            host.getSnapshot().peers.filter((p) => p.id === before.selfId),
+        ).toHaveLength(1);
+    }, 60_000);
 });

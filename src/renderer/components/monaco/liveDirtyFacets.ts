@@ -84,26 +84,25 @@ export function createDirtyFacetPusher(
         const claim = findOwnerClaim(claims, facetId);
         const peer = claim ? peerById.get(claim.peerId) : undefined;
         const isSelf = Boolean(claim && selfId && claim.peerId === selfId);
-        const ownerName = claim
-            ? isSelf
-                ? 'you'
-                : (peer?.name ?? 'Peer')
-            : null;
-        const message = isNewSlot
-            ? ownerName
-                ? `New slot · ${ownerName}`
-                : 'New slot (unapplied)'
+        const isOrphaned = Boolean(claim && !isSelf && !peer);
+        const ownerName = isSelf ? 'you' : (peer?.name ?? null);
+        const what = isNewSlot
+            ? 'New slot'
             : kind === 'removed'
-              ? ownerName
-                  ? `Removed ${label} · ${ownerName}`
-                  : `Removed ${label}`
-              : ownerName
-                ? `Unapplied ${label} edit · ${ownerName}`
-                : `Unapplied ${label} edit`;
+              ? `Removed ${label}`
+              : `Unapplied ${label} edit`;
+        const message = isOrphaned
+            ? `${what} · its performer left the session`
+            : ownerName
+              ? `${what} · ${ownerName}`
+              : isNewSlot
+                ? `${what} (unapplied)`
+                : what;
         dirtyFacets.push({
             endColumn: endPos.character + 1,
             endLine: endPos.line + 1,
             facetId,
+            isOrphaned,
             isSelf,
             kind,
             label,

@@ -77,7 +77,12 @@ describe('protomux protocol & zod schemas', () => {
             onYjs: (m) => recvYjs.push(m),
         });
 
-        chA.sendControl({ name: 'Alice', t0: 1234, type: 'hello' });
+        chA.sendControl({
+            guestKey: 'k',
+            name: 'Alice',
+            t0: 1234,
+            type: 'hello',
+        });
         chA.sendYjs({
             filePath: 'main.sl',
             payload: new Uint8Array([1, 2, 3, 4, 5]),
@@ -91,7 +96,7 @@ describe('protomux protocol & zod schemas', () => {
         await new Promise((r) => setTimeout(r, 20));
 
         expect(recvControl).toEqual([
-            { name: 'Alice', t0: 1234, type: 'hello' },
+            { guestKey: 'k', name: 'Alice', t0: 1234, type: 'hello' },
         ]);
         expect(recvYjs).toEqual([
             { filePath: 'main.sl', payload: new Uint8Array([1, 2, 3, 4, 5]) },
@@ -196,21 +201,15 @@ describe('protomux protocol & zod schemas', () => {
         const claims = {
             'main.sl': {
                 'stmt:level': {
-                    mode: 'auto' as const,
                     peerId: 'host-1',
-                    since: 100,
                     slotId: 'stmt:level',
                 },
                 [longFacetId]: {
-                    mode: 'auto' as const,
                     peerId: 'guest-1',
-                    since: 101,
                     slotId: longFacetId,
                 },
                 'track:keys::my facet': {
-                    mode: 'explicit' as const,
                     peerId: 'guest-1',
-                    since: 102,
                     slotId: 'track:keys::my facet',
                 },
             },

@@ -310,8 +310,8 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
                   pitch, gate, trigger and velocity for every note. The pattern repeats once \
                   per bar, overlapping notes get voices of their own so stacks play as \
                   chords, and note starts follow the global groove set with `$setGroove`. \
-                  Use pattern methods such as `.groove(...)`, `.velocity(...)`, `.ribbon(...)` \
-                  and `.playhead(...)` to customize how it plays.",
+                  A pattern used as a module plays through a `$cycle` of its own; call \
+                  `$cycle` to give one other settings.",
     categories: &[ReferenceCategory::Sequencer],
     sections: &[
         DocSection {
@@ -602,7 +602,7 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
         code: r#"
             $setGroove($swing(0.6))
             const hats = $`c5*8`
-            const bass = $`c2*4`.groove(0)
+            const bass = $cycle($`c2*4`, { groove: 0 })
             noise: $noise('white')
               .amp($perc(hats, { decay: 0.05 }))
               .amp(hats._velocity)

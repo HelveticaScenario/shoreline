@@ -1,10 +1,9 @@
-## TypeScript, structured by track
+## TypeScript, and a little more
 
-A patch is written in Shoreline — TypeScript with track labels and inline
-bindings. Everything TypeScript lets you write works (`const`, `let`, functions,
-loops, `if`, destructuring, arrays, objects, types, and interfaces), alongside
-top-level **track labels** (`lead: $saw('c3')`) that send audio into the mixer
-and global calls like `$setTempo(124)`.
+A patch is written in Shoreline, which is TypeScript with two additions:
+track labels and inline bindings. Anything TypeScript lets you write works in
+a patch: functions, loops, arrays, objects, enums, namespaces, and types. Types
+are checked as you type, and never change the sound.
 
 ```ts
 function voice(note: Signal, level: number = 3) {
@@ -17,33 +16,26 @@ chord: $mix([voice('c3'), voice('eb3'), voice('g3', 2)])
 Types are optional. Leave them out and the editor still knows what each module
 gives back, so completion and checking keep working.
 
-Because each top-level track and declaration is tracked by its dependencies, a
-syntax or runtime error in one track does not stop the rest of the patch from
-updating: the broken track keeps its previous audio playing while valid tracks
-apply their changes. If a shared binding or helper has an error, only the tracks
-that depend on it hold their previous state while unrelated tracks keep
-updating.
-
-A patch is one file, so it can't `import` or `export`, and `return` and `await`
-only work inside a function. To skip some tracks, comment them out.
+A patch is one file that runs from top to bottom, so it can't `import` or
+`export`, and `return` and `await` only work inside a function. To skip some
+tracks, comment them out.
 
 ## Naming as you go
 
 `name := value` names a value where you first write it, and the name can be
-used from there on inside the same track, `const`, or block. It saves writing a
-separate `const` line for a value you want to use twice, like a pattern that
-plays a note and shapes it:
+used from there on. It saves writing a separate `const` line for a value you
+want to use twice, like a pattern that plays a note and shapes it:
 
 ```js
 lead: $saw(notes := $`c3 eb3 g3 bb3`).amp($perc(notes))
 ```
 
-To share a pattern or value across more than one track, lift it to a top-level
-`const`:
+To use a value in more than one track, give it a `const` line instead:
 
 ```js
 const notes = $`c3 eb3 g3 bb3`
 lead: $saw(notes).amp($perc(notes))
+bass: $sine(notes.slow(2))
 ```
 
 `:=` always goes inside something larger, like a call, a list or a chain. A
@@ -57,19 +49,20 @@ as in `` $saw(seq: Pattern := $`c2 eb2`) ``. At the start of a line `seq:` is
 a track label, so write `` const seq: Pattern = $`c2 eb2` `` there.
 
 A name keeps its first value, and can only be used after the place that makes
-it. Each name is made once in its scope: a second `notes :=` beside the first,
-or a `const notes` or a function's `notes` parameter in the same block, is an
+it. Each name is made once in its track or block: a second `notes :=` beside
+the first, or a `const notes` or a function's `notes` parameter there, is an
 error.
 
 ## Where a name can be used
 
-A name made with `:=` belongs to the track, `const`, or block it is written in
-— it never leaks into sibling tracks. Inside a helper function each call makes
-its own:
+A name made with `:=` belongs to the track or `const` line it is written in, or
+to the body of the function or `if` around it, so two tracks can each have a
+`notes` of their own. Inside a function each call makes its own:
 
 ```js
-const pluck = (pattern) =>
-  $saw(n := pattern).amp($perc(n, { decay: 0.3 }))
+function pluck(pattern) {
+  return $saw(n := pattern).amp($perc(n, { decay: 0.3 }))
+}
 
 lead: pluck($`c4 eb4 g4`)
 bass: pluck($`c2 ~ c2 g1`)
@@ -80,9 +73,7 @@ its value is only made when that side plays:
 
 ```js
 const busy = true
-hats: busy
-  ? $tr808.hiHat(h := $`x*16`).amp($perc(h))
-  : $tr808.hiHat($`x*4`)
+hats: busy ? $tr808.hiHat(h := $`x*16`).amp($perc(h)) : $tr808.hiHat($`x*4`)
 ```
 
 A loop's condition, a function's default values and a class's fields can't

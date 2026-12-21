@@ -9,7 +9,7 @@ import { setUpDiagnostics } from '../../../lsp/__tests__/diagnosticsHarness';
 
 const { errorsIn, problemsIn } = setUpDiagnostics();
 
-const PROBE = "const _probe = 'probe' satisfies number";
+const PROBE = "'probe' satisfies number";
 const PROBE_ERROR = [
     1360,
     'satisfies',

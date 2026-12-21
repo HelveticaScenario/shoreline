@@ -26,10 +26,13 @@ export interface LiveDirtyFacetVisual {
     endLine: number;
     /** 1-based end column of the dirty code span. */
     endColumn: number;
-    /** Claiming peer metadata when in a multiplayer session; null if solo / unclaimed. */
+    /** The peer who last edited it in a multiplayer session; null if solo / unclaimed. */
     ownerPeerId: string | null;
+    /** Null when the owner is not in the session. */
     ownerName: string | null;
     isSelf: boolean;
+    /** Its owner left the session with the edit unapplied. */
+    isOrphaned: boolean;
     message: string;
 }
 

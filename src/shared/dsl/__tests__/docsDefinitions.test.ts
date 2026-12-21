@@ -38,7 +38,7 @@ describe('Go to Definition', () => {
         ["$wavMeta('a.wav').dura|tion", 'type WavMeta'],
         ['$phase.fo|ld(1)', 'type PhaseWarp'],
         ['$v.osc(8).hs|v().out()', 'video .hsv'],
-        ['out: $`c4`.sa|w()', 'module $saw'],
+        ['$`c4`.cy|cle().saw()', 'module $cycle'],
         ['out: $c(1, 2).pi|pe((all) => all.amp(2))', 'type Collection'],
         [
             'out: [$saw(1), $saw(2)].pi|pe((all) => $mix(all))',

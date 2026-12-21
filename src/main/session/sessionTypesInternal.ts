@@ -40,6 +40,12 @@ export interface PlayingPatch {
 
 export interface SessionHostBridge {
     cacheRoot: string;
+    /**
+     * A secret this install keeps across launches, from which a guest derives
+     * the key that restores its peer id. Without it, a guest is recognised
+     * only until its app quits.
+     */
+    getInstallIdentity?: () => string;
     getHostWorkspaceRoot: () => string | null;
     listWorkspaceTree: (root: string) => Promise<FileTreeEntry[]>;
     getCodeStyle: () => CodeStyle;

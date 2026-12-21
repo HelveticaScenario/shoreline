@@ -7,7 +7,6 @@ import type {
     SessionControlApplyEvent,
     SessionPlaybackCommand,
     SessionPlaybackRunResult,
-    SlotClaimResult,
 } from '../../shared/sessionTypes';
 import { sanitizeCursor } from './clockSync';
 import type { AssetProgressUpdate } from './hostAssetBarrier';
@@ -19,12 +18,10 @@ import {
     sanitizeControlApplyEvent,
 } from './protocolControlSchemas';
 import {
-    RpcClaimSlotParamSchema,
     RpcCreateUntitledParamSchema,
     RpcPathParamSchema,
     RpcPlaybackRunParamSchema,
     RpcPromoteUntitledParamSchema,
-    RpcReleaseSlotParamSchema,
     RpcRenamePathParamSchema,
     RpcWriteFileParamSchema,
     type ControlMessage,
@@ -92,18 +89,6 @@ export interface HostRpcTarget {
     ) => Promise<SessionPlaybackRunResult>;
     requestPlaybackStop: (senderId: string) => SessionPlaybackCommand;
     cancelAssetSync: () => boolean;
-    claimSlot: (
-        bufferPath: string,
-        slotId: string,
-        mode: 'auto' | 'explicit',
-        takeover: boolean,
-        senderId: string,
-    ) => SlotClaimResult;
-    releaseSlot: (
-        bufferPath: string,
-        slotId: string,
-        senderId: string,
-    ) => boolean;
     waitAssetManifest: () => Promise<AssetManifestEntry[]>;
     onAssetSyncProgress: (peerId: string, update: AssetProgressUpdate) => void;
     onControlApply: (event: SessionControlApplyEvent, senderId: string) => void;
@@ -244,23 +229,6 @@ export function registerHostRpcResponders(
     rpc.respond('playbackStop', () => target.requestPlaybackStop(peerId));
 
     rpc.respond('cancelAssetSync', () => ({ ok: target.cancelAssetSync() }));
-
-    rpc.respond('claimSlot', (params) => {
-        const { bufferPath, mode, slotId, takeover } =
-            RpcClaimSlotParamSchema.parse(params);
-        return target.claimSlot(
-            bufferPath,
-            slotId,
-            mode,
-            takeover ?? true,
-            peerId,
-        );
-    });
-
-    rpc.respond('releaseSlot', (params) => {
-        const { bufferPath, slotId } = RpcReleaseSlotParamSchema.parse(params);
-        return { ok: target.releaseSlot(bufferPath, slotId, peerId) };
-    });
 
     rpc.respond('waitManifest', async () => {
         const manifest = await target.waitAssetManifest();

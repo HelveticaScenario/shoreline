@@ -7,8 +7,8 @@ type RegisterIPCHandler = <T extends keyof typeof IPC_CHANNELS>(
 ) => void;
 
 /**
- * The session channels for shared and untitled editors, control locks, slot
- * claims, and cancelling an asset sync.
+ * The session channels for shared and untitled editors, control locks, and
+ * cancelling an asset sync.
  */
 export function registerSessionEditingHandlers(
     registerIPCHandler: RegisterIPCHandler,
@@ -36,13 +36,5 @@ export function registerSessionEditingHandlers(
     );
     registerIPCHandler('SESSION_CANCEL_ASSET_SYNC', () =>
         sessionManager.cancelAssetSync(),
-    );
-    registerIPCHandler(
-        'SESSION_CLAIM_SLOT',
-        (bufferPath, slotId, mode, takeover) =>
-            sessionManager.claimSlot(bufferPath, slotId, mode, takeover),
-    );
-    registerIPCHandler('SESSION_RELEASE_SLOT', (bufferPath, slotId) =>
-        sessionManager.releaseSlot(bufferPath, slotId),
     );
 }

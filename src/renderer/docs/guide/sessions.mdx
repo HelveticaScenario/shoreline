@@ -73,15 +73,15 @@ Once admitted, the host and every guest have the same editing and playback
 permissions. Multiple performers can edit different tracks—or even different
 parameters on the same track—without blocking each other's updates:
 
-- **Facet-level ownership and dirty outlines** — Editing a parameter, pattern,
-  module, or track claims that edit for you (last editor wins), and reverting it
-  back to the running value clears the claim. Uncommitted edits are outlined in
-  the editor in two colors so you can tell your pending changes apart from other
-  performers' edits at a glance.
+- **Whose edit is whose** — An edit to a parameter, pattern, module, or track
+  belongs to whoever made it last, until it is applied or put back to what is
+  playing. Pending edits are outlined in the editor in one color for yours and
+  another for other performers'.
+- **When someone leaves** — Their pending edits stay in the code, outlined in a
+  third color. If they rejoin, the edits are theirs again. Until then, editing
+  one makes it yours, and updating the patch with no pending edits of your own
+  applies them all.
 - **Selective updates** — When you update a patch, Shoreline commits only your
   own edits into the running audio while leaving other performers' uncommitted
   work untouched. Someone else's half-typed or broken code never stops your
-  update; an error in your own edits stops it, and only you see the error. You
-  can also manage track-level ownership manually
-  from the **Tracks** list in the Session panel or via **Claim Track at
-  Cursor**, **Release Track at Cursor**, and **Release All My Tracks**.
+  update; an error in your own edits stops it, and only you see the error.

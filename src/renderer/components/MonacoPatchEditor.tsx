@@ -124,7 +124,7 @@ export function MonacoPatchEditor({
         onRemoteBufferContent,
         openFiles,
     });
-    useSlotFolding({ editor, monaco });
+    useSlotFolding(monaco);
     useSlotDiffHighlights({ editor, monaco });
     useCodeDecorations({ editor, monaco, runningBufferId });
     useEditorContextKeys(editor);

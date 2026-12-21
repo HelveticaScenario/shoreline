@@ -29,8 +29,6 @@ import {
     parseTree,
     pruneStamps,
     resolveStamp,
-    spansOverlap,
-    ZERO_WIDTH_TOLERANCE,
     type BufferStampState,
     type EditStamp,
     type ResolvedStamp,
@@ -49,9 +47,8 @@ import type { DocTextMutation } from './docTextMutation';
  * - Each dirty facet the mutation changed (judged against the slot's last
  *   valid text) is attributed to the highest-`seq` stamp overlapping its span,
  *   surviving temporary syntax errors, concurrent multi-peer edits, and
- *   statement/offset shifts; a facet it left as it was keeps its owner. A
- *   stamp whose author disconnected or released it wins for nobody.
- * - Any `auto` claim whose facet matches committed audio (revert or Undo) is
+ *   statement/offset shifts; a facet it left as it was keeps its owner.
+ * - Any claim whose facet matches committed audio (revert or Undo) is
  *   immediately pruned, and stamps on clean regions are garbage-collected.
  */
 export class HostFacetTracker {
@@ -78,7 +75,6 @@ export class HostFacetTracker {
         let state = this.buffers.get(normalizedPath);
         if (!state) {
             state = {
-                deletedBySlot: new Map(),
                 lastTree: null,
                 nextSeq: 0,
                 stamps: [],
@@ -174,91 +170,8 @@ export class HostFacetTracker {
     }
 
     /**
-     * Hand the stamps inside an explicitly claimed slot/facet to its new
-     * owner, or abandon them when the claim was released: they keep winning
-     * their spans, so subsequent edits never undo explicit takeovers or
-     * resurrect released claims.
-     */
-    onClaimOverridden(
-        normalizedPath: string,
-        claimId: string,
-        ownerPeerId: string | null,
-        liveSource: string | null,
-        committedSources: ReadonlyMap<string, string> | null,
-        resolveRelPos?: (relPos: Uint8Array) => number | null,
-    ): void {
-        const state = this.buffers.get(normalizedPath);
-        if (!state) {
-            return;
-        }
-        const { facetKey, slotId } = parseFacetId(claimId);
-        if (facetKey === null || facetKey === 'delete') {
-            state.deletedBySlot.delete(slotId);
-        }
-        if (state.stamps.length === 0 || !liveSource || !resolveRelPos) {
-            return;
-        }
-        const liveTree = parseTree(liveSource);
-        const liveSlot = liveTree.byId.get(slotId);
-        if (!liveSlot) {
-            return;
-        }
-        const clearSpans: SourceSpan[] = [];
-        if (facetKey === null) {
-            clearSpans.push(liveSlot.span);
-        } else {
-            const committedText = committedSources?.get(slotId);
-            if (committedText !== undefined && isSlotValid(liveSlot)) {
-                const diff = diffSlotFacets(
-                    committedText,
-                    liveSlot.sourceText,
-                    slotId,
-                    liveSlot.span.start,
-                    this.paramResolver(),
-                );
-                for (const f of diff.facets) {
-                    if (facetCovers(claimId, f.facetId)) {
-                        clearSpans.push(f.span);
-                    }
-                }
-            }
-            if (clearSpans.length === 0) {
-                clearSpans.push(liveSlot.span);
-            }
-        }
-        const kept: EditStamp[] = [];
-        for (const stamp of state.stamps) {
-            const r = resolveStamp(stamp, resolveRelPos);
-            if (!r) {
-                continue;
-            }
-            // Only a zero-width facet reaches past its own edges, and never
-            // past its slot's: an edit beside a slot belongs to its neighbour.
-            const overridden =
-                spansOverlap(
-                    r.start,
-                    r.end,
-                    liveSlot.span.start,
-                    liveSlot.span.end,
-                    0,
-                ) &&
-                clearSpans.some((span) =>
-                    spansOverlap(
-                        r.start,
-                        r.end,
-                        span.start,
-                        span.end,
-                        span.start === span.end ? ZERO_WIDTH_TOLERANCE : 0,
-                    ),
-                );
-            kept.push(overridden ? { ...stamp, peerId: ownerPeerId } : stamp);
-        }
-        state.stamps = kept;
-    }
-
-    /**
      * Refresh claims and garbage-collect stamps after playback commits new
-     * slot snapshots. Returns `true` if any stale `auto` claims were pruned.
+     * slot snapshots. Returns `true` if any stale claims were pruned.
      */
     onPlaybackCommitted(
         normalizedPath: string,
@@ -270,16 +183,9 @@ export class HostFacetTracker {
         const state = this.getOrCreateBuffer(normalizedPath);
         if (!committedSources) {
             state.stamps.length = 0;
-            state.deletedBySlot.clear();
             this.lastFacets.delete(normalizedPath);
             return false;
         }
-        for (const deletedId of [...state.deletedBySlot.keys()]) {
-            if (!committedSources.has(deletedId)) {
-                state.deletedBySlot.delete(deletedId);
-            }
-        }
-
         if (liveSource === null) {
             state.stamps.length = 0;
             return false;
@@ -297,7 +203,6 @@ export class HostFacetTracker {
             if (!isSlotValid(slot)) {
                 continue;
             }
-            state.deletedBySlot.delete(slot.id);
             const committedText = committedSources.get(slot.id);
             if (committedText === undefined) {
                 lastFacets.delete(slot.id);
@@ -339,7 +244,7 @@ export class HostFacetTracker {
             state.stamps.length = 0;
         }
 
-        return claims.pruneCleanAutoClaims(normalizedPath, (claimId) => {
+        return claims.pruneClean(normalizedPath, (claimId) => {
             const { facetKey, slotId } = parseFacetId(claimId);
             const liveSlot = liveTree.byId.get(slotId);
             const committedText = committedSources.get(slotId);
@@ -355,20 +260,6 @@ export class HostFacetTracker {
             const dirtyFacets = dirtyBySlot.get(slotId) ?? [];
             return !dirtyFacets.some((f) => facetCovers(claimId, f.facetId));
         });
-    }
-
-    /** Abandons the peer's stamps, so nobody inherits its unfinished edits. */
-    onPeerDisconnected(peerId: string): void {
-        for (const state of this.buffers.values()) {
-            state.stamps = state.stamps.map((s) =>
-                s.peerId === peerId ? { ...s, peerId: null } : s,
-            );
-            for (const [slotId, owner] of [...state.deletedBySlot]) {
-                if (owner === peerId) {
-                    state.deletedBySlot.delete(slotId);
-                }
-            }
-        }
     }
 
     clearAll(): void {

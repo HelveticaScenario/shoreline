@@ -36,8 +36,7 @@ function slotsOf(source: string | null): string {
  * After every step: every doc matches the model; the running source holds
  * exactly the units committed so far, so no run carries another peer's
  * pending edit or touches units its sender does not own; every dirty unit is
- * claimed by its last editor, or by nobody once released or abandoned; and a
- * patch with nothing pending runs as written.
+ * claimed by its last editor, present or gone; and a patch with nothing pending runs as written.
  */
 function checkInvariants(driver: FuzzDriver): void {
     const { model, sim } = driver;

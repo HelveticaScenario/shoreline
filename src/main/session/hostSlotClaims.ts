@@ -1,10 +1,7 @@
 import type { ModuleSchema } from '@modular/core';
 import { belongsToSlot, type PatchDocumentTree } from '@shoreline/lang';
 import { controlLockIdForCommitIntent } from '../../shared/controlLockIds';
-import type {
-    SemanticControlIntent,
-    SlotClaimResult,
-} from '../../shared/sessionTypes';
+import type { SemanticControlIntent } from '../../shared/sessionTypes';
 import { HostClaimStore } from './hostClaims';
 import { HostControlLockStore } from './hostControlLocks';
 import { isSlotBroken } from './hostFacetStamps';
@@ -21,6 +18,8 @@ export interface HostSlotClaimsDeps {
     broadcastControl: (msg: ControlMessage) => void;
     emitState: () => void;
     isDisposed: () => boolean;
+    /** Whether `peerId` is in the session, rather than gone from it. */
+    isPresent: (peerId: string) => boolean;
     getSchemas: () => readonly ModuleSchema[] | undefined;
 }
 
@@ -32,7 +31,7 @@ export interface RunClaimScope {
 
 /**
  * The host's slot claims, control locks and the facet tracker that assigns
- * `auto` claims from edits, plus the broadcasts that keep peers in step.
+ * claims from edits, plus the broadcasts that keep peers in step.
  */
 export class HostSlotClaims {
     private readonly claims = new HostClaimStore();
@@ -132,53 +131,6 @@ export class HostSlotClaims {
         );
     }
 
-    claimSlot(
-        normalized: string,
-        slotId: string,
-        mode: 'auto' | 'explicit',
-        takeover: boolean,
-        senderId: string,
-    ): SlotClaimResult {
-        const result = this.claims.claim(
-            normalized,
-            slotId,
-            senderId,
-            mode,
-            takeover,
-        );
-        if (result.ok && mode === 'explicit') {
-            this.overrideFacetStamps(normalized, slotId, senderId);
-        }
-        if (result.changed) {
-            this.broadcastClaims();
-        }
-        return { ok: result.ok, ownerPeerId: result.ownerPeerId };
-    }
-
-    releaseSlot(normalized: string, slotId: string, senderId: string): boolean {
-        const changed = this.claims.release(normalized, slotId, senderId);
-        if (changed) {
-            this.overrideFacetStamps(normalized, slotId, null);
-            this.broadcastClaims();
-        }
-        return changed;
-    }
-
-    private overrideFacetStamps(
-        normalized: string,
-        slotId: string,
-        ownerPeerId: string | null,
-    ): void {
-        this.facetTracker.onClaimOverridden(
-            normalized,
-            slotId,
-            ownerPeerId,
-            this.deps.docs.getContent(normalized),
-            this.deps.playback.getCommittedSlotSources(normalized),
-            this.resolveRelPos(normalized),
-        );
-    }
-
     setControlLock(
         normalized: string,
         controlId: string,
@@ -218,8 +170,10 @@ export class HostSlotClaims {
     }
 
     /**
-     * Prunes claims for vanished slots and stale `auto` claims, then works out
-     * how a run from `senderId` is scoped by the claims peers hold.
+     * Prunes claims for vanished slots and reverted edits, then works out how
+     * a run from `senderId` is scoped by the claims peers hold. An edit whose
+     * owner left is nobody's: it waits for them, and a run by a performer
+     * with nothing of their own pending plays it.
      */
     scopeRun(
         normalized: string,
@@ -260,6 +214,7 @@ export class HostSlotClaims {
         const claimedByOthers = this.claims.slotsClaimedByOthers(
             normalized,
             senderId,
+            this.deps.isPresent,
         );
         // Host-authoritative default: if the sender holds claims in this
         // playing buffer, apply only their claimed edits; otherwise run
@@ -288,7 +243,7 @@ export class HostSlotClaims {
 
     /**
      * Settles claims after a run commits: switching to a different playing
-     * buffer clears stale facet stamps & auto claims left on prior buffers,
+     * buffer clears the facet stamps and claims left on prior buffers,
      * the sender's claims on slots that committed cleanly are released, and
      * the facet tracker's baseline syncs against the newly committed sources.
      */
@@ -301,7 +256,7 @@ export class HostSlotClaims {
         let claimsChanged = false;
         if (!playingThisBuffer) {
             this.facetTracker.clearExcept(normalized);
-            if (this.claims.clearAutoClaimsExcept(normalized)) {
+            if (this.claims.clearExcept(normalized)) {
                 claimsChanged = true;
             }
         }
@@ -316,10 +271,10 @@ export class HostSlotClaims {
         }
     }
 
-    /** Clears every facet stamp and `auto` claim when playback stops. */
+    /** Clears every facet stamp and claim when playback stops. */
     clearForStop(): void {
         this.facetTracker.clearAll();
-        if (this.claims.clearAutoClaims()) {
+        if (this.claims.clearExcept(null)) {
             this.broadcastClaims();
         }
     }
@@ -350,11 +305,7 @@ export class HostSlotClaims {
         }
     }
 
-    onPeerDisconnected(peerId: string): void {
-        this.facetTracker.onPeerDisconnected(peerId);
-        if (this.claims.releaseAllForPeer(peerId)) {
-            this.broadcastClaims();
-        }
+    releaseLocksOf(peerId: string): void {
         if (this.controlLocks.releaseAllForPeer(peerId)) {
             this.broadcastControlLocks();
         }

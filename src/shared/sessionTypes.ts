@@ -25,7 +25,6 @@ export type {
     SessionControlLocks,
     SessionSlotClaims,
     SlotClaimRecord,
-    SlotClaimResult,
 } from './sessionClaimTypes';
 
 export type SessionRole = 'host' | 'guest';

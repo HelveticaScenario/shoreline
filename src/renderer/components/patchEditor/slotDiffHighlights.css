@@ -59,6 +59,16 @@
         color-mix(in srgb, var(--session-warning) 72%, transparent);
 }
 
+.shoreline-dirty-span--orphaned {
+    background-color: color-mix(
+        in srgb,
+        var(--session-orphaned) 15%,
+        transparent
+    );
+    box-shadow: inset 0 0 0 1px
+        color-mix(in srgb, var(--session-orphaned) 72%, transparent);
+}
+
 .shoreline-dirty-span--unclaimed {
     background-color: color-mix(
         in srgb,
@@ -99,6 +109,17 @@
     color: color-mix(in srgb, var(--session-warning) 92%, transparent);
     outline: 1px dashed
         color-mix(in srgb, var(--session-warning) 72%, transparent);
+}
+
+.shoreline-dirty-removed--orphaned {
+    background-color: color-mix(
+        in srgb,
+        var(--session-orphaned) 13%,
+        transparent
+    );
+    color: color-mix(in srgb, var(--session-orphaned) 92%, transparent);
+    outline: 1px dashed
+        color-mix(in srgb, var(--session-orphaned) 72%, transparent);
 }
 
 .shoreline-dirty-removed--unclaimed {

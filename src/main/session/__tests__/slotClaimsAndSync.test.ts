@@ -6,59 +6,26 @@ import { runPlayback, runPlaybackValidated } from './playbackRun';
 import { makeBridge } from './sessionPeerDocs';
 
 describe('HostClaimStore', () => {
-    it('supports last-editor-wins auto-claim, explicit takeover, non-takeover guard, release, and disconnect cleanup', () => {
+    it('gives a slot to its last editor, whose claim outlasts them leaving', () => {
         const store = new HostClaimStore();
+        const others = (isPresent: (id: string) => boolean) => [
+            ...store.slotsClaimedByOthers('song.sl', 'host', isPresent),
+        ];
+        expect(store.claim('song.sl', 'track:bass', 'peer-a')).toBe(true);
+        expect(store.claim('song.sl', 'track:bass', 'peer-a')).toBe(false);
+        expect(store.claim('song.sl', 'track:bass', 'peer-b')).toBe(true);
+        expect(store.claim('song.sl', 'track:lead', 'peer-a')).toBe(true);
 
-        // Peer A auto-claims track:bass
-        expect(store.claim('song.sl', 'track:bass', 'peer-a', 'auto')).toEqual({
-            changed: true,
-            ok: true,
-            ownerPeerId: 'peer-a',
-        });
-
-        // Non-takeover claim respects existing owner
-        expect(
-            store.claim('song.sl', 'track:bass', 'peer-b', 'explicit', false),
-        ).toEqual({
-            changed: false,
-            ok: false,
-            ownerPeerId: 'peer-a',
-        });
-
-        // Last editor wins on auto-claim
-        expect(store.claim('song.sl', 'track:bass', 'peer-b', 'auto')).toEqual({
-            changed: true,
-            ok: true,
-            ownerPeerId: 'peer-b',
-        });
-
-        // Host explicit takeover succeeds
-        expect(
-            store.claim('song.sl', 'track:bass', 'host', 'explicit', true),
-        ).toEqual({
-            changed: true,
-            ok: true,
-            ownerPeerId: 'host',
-        });
-
-        // Peer B claims track:lead, then disconnects -> automatically released
-        expect(store.claim('song.sl', 'track:lead', 'peer-b', 'auto').ok).toBe(
-            true,
-        );
+        expect(others(() => true)).toEqual(['track:bass', 'track:lead']);
+        expect(others((id) => id !== 'peer-b')).toEqual(['track:lead']);
         expect(store.claimedSlotsForPeer('song.sl', 'peer-b')).toEqual([
-            'track:lead',
+            'track:bass',
         ]);
-        expect(store.releaseAllForPeer('peer-b')).toBe(true);
-        expect(store.claimedSlotsForPeer('song.sl', 'peer-b')).toEqual([]);
-        expect(store.getSnapshot()['song.sl']?.['track:lead']).toBeUndefined();
-        expect(store.getSnapshot()['song.sl']?.['track:bass']?.peerId).toBe(
-            'host',
-        );
     });
 
     it('remaps and deletes claims across file renames and deletions', () => {
         const store = new HostClaimStore();
-        store.claim('songs/a.sl', 'track:bass', 'peer-a', 'explicit');
+        store.claim('songs/a.sl', 'track:bass', 'peer-a');
 
         expect(store.remapPath('songs', 'sets')).toBe(true);
         expect(store.claimedSlotsForPeer('sets/a.sl', 'peer-a')).toEqual([
@@ -72,19 +39,13 @@ describe('HostClaimStore', () => {
     it('supports concurrent sibling semantic facets on the same track and selective facet apply', () => {
         const store = new HostClaimStore();
         expect(
-            store.claim('song.sl', 'track:kick::tr808.kick.0', 'peer-a', 'auto')
-                .ok,
+            store.claim('song.sl', 'track:kick::tr808.kick.0', 'peer-a'),
         ).toBe(true);
+        expect(store.claim('song.sl', 'track:kick::state', 'peer-b')).toBe(
+            true,
+        );
         expect(
-            store.claim('song.sl', 'track:kick::state', 'peer-b', 'auto').ok,
-        ).toBe(true);
-        expect(
-            store.claim(
-                'song.sl',
-                'track:kick::tr808.kick.tone',
-                'peer-b',
-                'auto',
-            ).ok,
+            store.claim('song.sl', 'track:kick::tr808.kick.tone', 'peer-b'),
         ).toBe(true);
 
         // Both peers hold disjoint sibling facets simultaneously
@@ -153,18 +114,10 @@ describe('HostClaimStore', () => {
 
     it('rejects invalid slotIds and prunes dead claims for deleted tracks', () => {
         const store = new HostClaimStore();
-        expect(
-            store.claim('song.sl', '__proto__', 'peer-a', 'explicit').ok,
-        ).toBe(false);
-        expect(
-            store.claim('song.sl', 'bad slot!', 'peer-a', 'explicit').ok,
-        ).toBe(false);
-        expect(
-            store.claim('song.sl', 'track:bass', 'peer-a', 'explicit').ok,
-        ).toBe(true);
-        expect(
-            store.claim('song.sl', 'track:lead', 'peer-b', 'explicit').ok,
-        ).toBe(true);
+        expect(store.claim('song.sl', '__proto__', 'peer-a')).toBe(false);
+        expect(store.claim('song.sl', 'bad slot!', 'peer-a')).toBe(false);
+        expect(store.claim('song.sl', 'track:bass', 'peer-a')).toBe(true);
+        expect(store.claim('song.sl', 'track:lead', 'peer-b')).toBe(true);
 
         expect(store.pruneBufferSlots('song.sl', new Set(['track:bass']))).toBe(
             true,
@@ -352,14 +305,13 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
         ).toBe(true);
     });
 
-    it('clears auto claims on stop while keeping explicit claims intact', () => {
+    it('clears every claim on stop, and those of other buffers on a switch', () => {
         const store = new HostClaimStore();
-        store.claim('song.sl', 'track:bass::saw.0', 'peer-a', 'auto');
-        store.claim('song.sl', 'track:lead', 'peer-b', 'explicit');
-        expect(store.clearAutoClaims()).toBe(true);
-        expect(store.claimedSlotsForPeer('song.sl', 'peer-a')).toEqual([]);
-        expect(store.claimedSlotsForPeer('song.sl', 'peer-b')).toEqual([
-            'track:lead',
-        ]);
+        store.claim('song.sl', 'track:bass::saw.0', 'peer-a');
+        store.claim('other.sl', 'track:lead', 'peer-b');
+        expect(store.clearExcept('song.sl')).toBe(true);
+        expect(Object.keys(store.getSnapshot())).toEqual(['song.sl']);
+        expect(store.clearExcept(null)).toBe(true);
+        expect(store.getSnapshot()).toEqual({});
     });
 });

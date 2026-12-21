@@ -16,6 +16,7 @@ const APPROVAL_WAIT_TIMEOUT_MS = 65_000;
 
 export interface GuestConnectionHooks {
     readonly roomCode: string;
+    readonly guestKey: string;
     readonly docs: WorkspaceDocStore;
     createSwarm: () => Hyperswarm;
     getDisplayName: () => string;
@@ -159,6 +160,7 @@ export class GuestConnection {
         this.channels = channels;
         this.hooks.markHelloSent();
         channels.sendControl({
+            guestKey: this.hooks.guestKey,
             name: this.hooks.getDisplayName(),
             t0: Date.now(),
             type: 'hello',

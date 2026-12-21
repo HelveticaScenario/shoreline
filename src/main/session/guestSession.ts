@@ -18,7 +18,6 @@ import type {
     SessionSlotClaims,
     SessionSnapshot,
     SessionStatus,
-    SlotClaimResult,
 } from '../../shared/sessionTypes';
 import { isLiveControlApplyEvent } from '../../shared/liveControlSlotSync';
 import { defaultClock, sanitizeCursor, sanitizeDisplayName } from './clockSync';
@@ -40,7 +39,7 @@ import {
 import { GuestTransport } from './guestTransport';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import { sanitizeControlApplyEvent } from './protocolControlSchemas';
-import { normalizeRoomCode } from './roomCode';
+import { guestKeyFor, normalizeRoomCode } from './roomCode';
 import type { SessionHostBridge } from './sessionTypesInternal';
 import { WorkspaceDocStore } from './workspaceDoc';
 
@@ -85,6 +84,7 @@ export class GuestSession implements GuestMessageContext {
         createSwarm: () => Hyperswarm,
         readonly onDisconnect: (reason: string) => void,
         options: JoinSessionOptions,
+        installIdentity: string,
     ) {
         this.roomCode = normalizeRoomCode(options.roomCode);
         this.selfName = sanitizeDisplayName(options.displayName, 'Guest');
@@ -117,6 +117,7 @@ export class GuestSession implements GuestMessageContext {
             createSwarm,
             docs: this.docs,
             getDisplayName: () => this.selfName,
+            guestKey: guestKeyFor(this.roomCode, installIdentity),
             isAwaitingApproval: () => this.awaitingApproval,
             isConnected: () => this.status === 'connected',
             isDisposed: () => this.disposed,
@@ -405,28 +406,6 @@ export class GuestSession implements GuestMessageContext {
             ...intent,
             bufferPath: normalizeRelativePath(intent.bufferPath),
         }) as Promise<ControlCommitResult>;
-    }
-
-    claimSlot(
-        bufferPath: string,
-        slotId: string,
-        mode: 'auto' | 'explicit' = 'explicit',
-        takeover = true,
-    ): Promise<SlotClaimResult> {
-        return this.transport.sendRpc('claimSlot', {
-            bufferPath: normalizeRelativePath(bufferPath),
-            mode,
-            slotId,
-            takeover,
-        }) as Promise<SlotClaimResult>;
-    }
-
-    async releaseSlot(bufferPath: string, slotId: string): Promise<boolean> {
-        const res = (await this.transport.sendRpc('releaseSlot', {
-            bufferPath: normalizeRelativePath(bufferPath),
-            slotId,
-        })) as { ok?: boolean } | null;
-        return Boolean(res?.ok);
     }
 
     requestPlaybackRun(

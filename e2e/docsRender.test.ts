@@ -178,6 +178,14 @@ function expectedMetas(module: Schema): string[] {
     return metas;
 }
 
+/** Whether a module takes a `config`: only one with non-positional params does. */
+function hasConfig(module: Schema): boolean {
+    const positional = new Set(module.positionalArgs.map(({ name }) => name));
+    return Object.keys(module.paramsSchema.properties ?? {}).some(
+        (name) => !positional.has(name),
+    );
+}
+
 /** Globals with type params, e.g. `$cartesian<A extends unknown[][]>`. */
 const GENERIC = new Set(
     GLOBALS.filter((fn) => /^[^(]*</.test(fn.declarations[0])).map(
@@ -234,7 +242,7 @@ const EDITOR_SPECS: EditorSpec[] = [
                     meta: paramMeta(module, name),
                     param: name,
                 })),
-                { param: 'config' },
+                ...(hasConfig(module) ? [{ param: 'config' }] : []),
             ],
         };
     }),

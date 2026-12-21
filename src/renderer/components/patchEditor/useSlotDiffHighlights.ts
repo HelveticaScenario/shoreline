@@ -30,7 +30,8 @@ interface UseSlotDiffHighlightsParams {
  * - In-code highlight + crisp outline on every dirty expression/facet
  *   (mute/solo, inline pattern, module param, slider, EQ, keyframes, track mix):
  *   one color for edits you own (`.shoreline-dirty-span--self`) and a distinct
- *   shared color for edits owned by any other peer (`.shoreline-dirty-span--other`).
+ *   shared color for edits owned by any other peer (`.shoreline-dirty-span--other`)
+ *   and another for edits whose owner left (`.shoreline-dirty-span--orphaned`).
  * - Transient 1.8s flash on slots just applied by a patch update, fading out.
  */
 export function useSlotDiffHighlights({
@@ -168,9 +169,11 @@ export function useSlotDiffHighlights({
             const overviewColorFor = (group: DirtyHighlightGroup): string =>
                 group === 'other'
                     ? tokens.color.session.warning
-                    : group === 'unclaimed'
-                      ? tokens.color.text.secondary
-                      : tokens.color.session.accent;
+                    : group === 'orphaned'
+                      ? tokens.color.session.orphaned
+                      : group === 'unclaimed'
+                        ? tokens.color.text.secondary
+                        : tokens.color.session.accent;
 
             const { removedMarkers, segments } = layoutDirtyHighlights(
                 dirtyFacets,

@@ -10,7 +10,6 @@ import {
     PREFIXES,
     brokenBy,
     commitRun,
-    coveringClaim,
     dirtyUnits,
     hasPendingAdd,
     hasPendingRemove,
@@ -54,9 +53,8 @@ export type Op =
       }
     | { k: 'fix'; peer: number; pick: number; val: number }
     | { k: 'undo'; peer: number }
-    | { k: 'takeover'; peer: number; track: number }
-    | { k: 'release'; peer: number; pick: number }
     | { k: 'disconnect'; peer: number }
+    | { k: 'reconnect'; pick: number }
     | { k: 'commit'; peer: number; trigger: number };
 
 const n = fc.nat({ max: 15 });
@@ -136,23 +134,11 @@ export const opArbitrary: fc.Arbitrary<Op> = fc.oneof(
         weight: 2,
     },
     {
-        arbitrary: fc.record({
-            k: fc.constant('takeover' as const),
-            peer,
-            track: n,
-        }),
-        weight: 1,
-    },
-    {
-        arbitrary: fc.record({
-            k: fc.constant('release' as const),
-            peer,
-            pick: n,
-        }),
-        weight: 1,
-    },
-    {
         arbitrary: fc.record({ k: fc.constant('disconnect' as const), peer }),
+        weight: 1,
+    },
+    {
+        arbitrary: fc.record({ k: fc.constant('reconnect' as const), pick: n }),
         weight: 1,
     },
     {
@@ -181,9 +167,22 @@ export class FuzzDriver {
         readonly model: Model,
     ) {}
 
-    private peerAt(i: number): string | null {
+    /** The host never leaves, so someone is always connected. */
+    private peerAt(i: number): string {
         const connected = PEERS.filter((p) => this.model.connected.has(p));
-        return connected.length > 0 ? connected[i % connected.length] : null;
+        return connected[i % connected.length];
+    }
+
+    private reconnect(pick: number): string | null {
+        const gone = PEERS.filter((p) => !this.model.connected.has(p));
+        if (gone.length === 0) {
+            return null;
+        }
+        const p = gone[pick % gone.length];
+        this.sim.reconnect(p);
+        this.model.connected.add(p);
+        this.undoStacks.set(p, []);
+        return `${p} reconnects`;
     }
 
     private edit(peerId: string, start: number, del: number, text: string) {
@@ -211,18 +210,20 @@ export class FuzzDriver {
 
     /** Applies `op`, returning a description, or `null` when it is skipped. */
     async apply(op: Op): Promise<string | null> {
-        const p = this.peerAt(op.peer);
-        if (p === null) {
-            return null;
-        }
-        const desc = await this.applyAs(op, p);
+        const desc =
+            op.k === 'reconnect'
+                ? this.reconnect(op.pick)
+                : await this.applyAs(op, this.peerAt(op.peer));
         if (desc !== null) {
             this.trace.push(desc);
         }
         return desc;
     }
 
-    private async applyAs(op: Op, p: string): Promise<string | null> {
+    private async applyAs(
+        op: Exclude<Op, { k: 'reconnect' }>,
+        p: string,
+    ): Promise<string | null> {
         const m = this.model;
         switch (op.k) {
             case 'value':
@@ -368,7 +369,7 @@ export class FuzzDriver {
                             .map((u) => [
                                 u.key,
                                 {
-                                    owner: m.owners.get(u.key) ?? null,
+                                    owner: m.owners.get(u.key)!,
                                     value: unitValue(t, u.key),
                                 },
                             ]),
@@ -391,39 +392,12 @@ export class FuzzDriver {
             }
             case 'undo':
                 return this.undo(p);
-            case 'takeover': {
-                const t = this.track(op.track);
-                if (t.broken) {
-                    return null;
-                }
-                this.sim.takeover(p, `track:${t.spec.name}`);
-                for (const u of dirtyUnits(m)) {
-                    if (u.track === t) {
-                        m.owners.set(u.key, p);
-                    }
-                }
-                return `${p} takes over track:${t.spec.name}`;
-            }
-            case 'release':
-                return this.release(op.pick, p);
             case 'disconnect': {
                 if (p === HOST) {
                     return null;
                 }
                 this.sim.disconnect(p);
                 m.connected.delete(p);
-                for (const [k, owner] of m.owners) {
-                    if (owner === p) {
-                        m.owners.set(k, null);
-                    }
-                }
-                for (const t of m.tracks) {
-                    for (const then of t.broken?.before.values() ?? []) {
-                        if (then.owner === p) {
-                            then.owner = null;
-                        }
-                    }
-                }
                 return `${p} disconnects`;
             }
             case 'commit':
@@ -574,31 +548,5 @@ export class FuzzDriver {
         top.restore();
         touch(this.model, top.key, p);
         return `${p} undoes ${top.key}`;
-    }
-
-    private release(pick: number, p: string): string | null {
-        const m = this.model;
-        const broken = new Set(
-            m.tracks.filter((t) => t.broken).map((t) => `track:${t.spec.name}`),
-        );
-        const mine = Object.entries(this.sim.claimOwners())
-            .filter(
-                ([id, owner]) => owner === p && !broken.has(id.split('::')[0]),
-            )
-            .map(([id]) => id)
-            .sort();
-        if (mine.length === 0) {
-            return null;
-        }
-        const claimId = mine[pick % mine.length];
-        const claims = this.sim.claimOwners();
-        const released = dirtyUnits(m).filter(
-            (u) => coveringClaim(claims, u.facetId) === claimId,
-        );
-        this.sim.release(p, claimId);
-        for (const u of released) {
-            m.owners.set(u.key, null);
-        }
-        return `${p} releases ${claimId}`;
     }
 }

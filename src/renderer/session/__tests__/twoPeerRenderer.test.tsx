@@ -18,7 +18,7 @@
  * - Tabs peers open at once stay open through the snapshots racing them.
  * - Undo takes back only the peer's own edits.
  * - A mixer drag commits once on release as one undo step of the dragging
- *   peer; claims and takeovers reach both.
+ *   peer.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -382,7 +382,7 @@ describe('two renderers in one session', () => {
         expect(host.text('main.sl')).toBe(MAIN);
     });
 
-    it('commits a mixer drag once on release and syncs claims and takeovers', async () => {
+    it('commits a mixer drag once on release', async () => {
         const { host, guest } = await inSession();
         guest.showMixerTrack('main.sl', 'bass');
         const hostUpdates = countDocUpdates(host, 'main.sl');
@@ -418,43 +418,6 @@ describe('two renderers in one session', () => {
                 host.manager.getDocContent('main.sl') === MAIN &&
                 guest.text('main.sl') === MAIN,
             'one undo takes back the mixer drag',
-        );
-
-        const claimed = await guest.run(() =>
-            guest.api.session.claimSlot('main.sl', 'track:bass', 'explicit'),
-        );
-        expect(claimed.ok).toBe(true);
-        const owner = (peer: Peer) =>
-            peer.snapshot().claims?.['main.sl']?.['track:bass']?.peerId;
-        await waitFor(
-            () =>
-                owner(host) === guest.snapshot().selfId &&
-                owner(guest) === guest.snapshot().selfId,
-            'the claim reaches both',
-        );
-        const refused = await host.run(() =>
-            host.api.session.claimSlot(
-                'main.sl',
-                'track:bass',
-                'explicit',
-                false,
-            ),
-        );
-        expect(refused.ok).toBe(false);
-        const taken = await host.run(() =>
-            host.api.session.claimSlot(
-                'main.sl',
-                'track:bass',
-                'explicit',
-                true,
-            ),
-        );
-        expect(taken.ok).toBe(true);
-        await waitFor(
-            () =>
-                owner(host) === host.snapshot().selfId &&
-                owner(guest) === host.snapshot().selfId,
-            'the takeover reaches both',
         );
     });
 });

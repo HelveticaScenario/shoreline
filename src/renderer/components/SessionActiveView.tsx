@@ -1,13 +1,10 @@
 import { Check, Copy, Dices, LogOut, Radio, UserCheck, X } from 'lucide-react';
 import type { SessionSnapshot } from '../../shared/sessionTypes';
-import { SessionTrackClaims } from './SessionTrackClaims';
 import './SessionActiveView.css';
 
 interface SessionActiveViewProps {
     snapshot: SessionSnapshot;
     diverged: boolean;
-    activeBufferId?: string | null;
-    activeCode?: string;
     displayName: string;
     copied: boolean;
     leaving: boolean;
@@ -24,8 +21,6 @@ interface SessionActiveViewProps {
 export function SessionActiveView({
     snapshot,
     diverged,
-    activeBufferId,
-    activeCode,
     displayName,
     copied,
     leaving,
@@ -203,12 +198,6 @@ export function SessionActiveView({
                     })}
                 </ul>
             </div>
-
-            <SessionTrackClaims
-                snapshot={snapshot}
-                activeBufferId={activeBufferId}
-                activeCode={activeCode}
-            />
 
             <div className="session-footer">
                 <button

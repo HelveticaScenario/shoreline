@@ -37,6 +37,7 @@ const SHARED_CSS_TOKENS: Readonly<Record<string, string>> = {
     '--session-accent': tokens.color.session.accent,
     '--session-error': tokens.color.session.error,
     '--session-ink': tokens.color.session.ink,
+    '--session-orphaned': tokens.color.session.orphaned,
     '--session-warning': tokens.color.session.warning,
     '--text-bright': tokens.color.text.bright,
     '--text-inverse': tokens.color.text.inverse,

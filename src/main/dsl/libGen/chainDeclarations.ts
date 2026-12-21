@@ -235,7 +235,7 @@ export function chainDeclarations(
             ...jsDocComment([
                 'The chain methods of a collection: every module whose first',
                 'argument is a {@link Poly<Signal>}, with the receiver as that argument.',
-                "@example tone: $sine(0).lpf('100hz')  // ≡ $lpf($sine(0), '100hz')",
+                "@example $sine(0).lpf('100hz')  // ≡ $lpf($sine(0), '100hz')",
             ]),
             ...renderChainInterface(root),
             ...renderBuiltChainMethods(builtModules),

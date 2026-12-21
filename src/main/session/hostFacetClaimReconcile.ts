@@ -43,27 +43,18 @@ export interface MutationClaimContext {
     paramResolver: FacetParamResolver | undefined;
 }
 
-function pruneSlotAutoClaims(
-    ctx: MutationClaimContext,
-    slotId: string,
-): boolean {
-    return ctx.claims.pruneCleanAutoClaims(ctx.normalizedPath, (claimId) =>
+function pruneSlotClaims(ctx: MutationClaimContext, slotId: string): boolean {
+    return ctx.claims.pruneClean(ctx.normalizedPath, (claimId) =>
         belongsToSlot(claimId, slotId),
     );
 }
 
-function claimAuto(
+function claimFor(
     ctx: MutationClaimContext,
     claimId: string,
     ownerPeerId: string,
 ): boolean {
-    return ctx.claims.claim(
-        ctx.normalizedPath,
-        claimId,
-        ownerPeerId,
-        'auto',
-        true,
-    ).changed;
+    return ctx.claims.claim(ctx.normalizedPath, claimId, ownerPeerId);
 }
 
 /** Reconcile claims for one valid slot of the post-mutation tree. */
@@ -73,7 +64,6 @@ export function reconcileSlotClaims(
 ): boolean {
     const slotId = afterSlot.id;
     const slotChanged = ctx.changedSlotIds.has(slotId);
-    ctx.state.deletedBySlot.delete(slotId);
     const committedText = ctx.committedSources.get(slotId);
 
     // A slot added since the last commit is dirty as a whole.
@@ -97,18 +87,15 @@ export function reconcileSlotClaims(
                 r.isDelete ? ZERO_WIDTH_TOLERANCE : 0,
             ),
         );
-        const ownerPeerId = winner
-            ? winner.peerId
-            : touchedSlot
-              ? ctx.authorPeerId
-              : null;
-        return ownerPeerId ? claimAuto(ctx, slotId, ownerPeerId) : false;
+        const ownerPeerId =
+            winner?.peerId ?? (touchedSlot ? ctx.authorPeerId : null);
+        return ownerPeerId ? claimFor(ctx, slotId, ownerPeerId) : false;
     }
 
     // A committed slot whose text matches its committed text is clean.
     if (committedText === afterSlot.sourceText) {
         ctx.lastFacets.set(slotId, new Map());
-        return slotChanged && pruneSlotAutoClaims(ctx, slotId);
+        return slotChanged && pruneSlotClaims(ctx, slotId);
     }
 
     const committedDiff = diffSlotFacets(
@@ -121,7 +108,7 @@ export function reconcileSlotClaims(
 
     if (committedDiff.facets.length === 0) {
         ctx.lastFacets.set(slotId, new Map());
-        return slotChanged && pruneSlotAutoClaims(ctx, slotId);
+        return slotChanged && pruneSlotClaims(ctx, slotId);
     }
 
     for (const dirtyFacet of committedDiff.facets) {
@@ -144,19 +131,16 @@ export function reconcileSlotClaims(
         facetStates(ctx.afterText, committedDiff.facets),
     );
 
-    // Immediately release any `auto` claim on this slot that reverted
+    // Immediately release any claim on this slot that reverted
     // back to matching committed audio (or stale `::delete` after Undo).
-    const pruned = ctx.claims.pruneCleanAutoClaims(
-        ctx.normalizedPath,
-        (claimId) => {
-            if (!belongsToSlot(claimId, slotId)) {
-                return false;
-            }
-            return !committedDiff.facets.some((f) =>
-                facetCovers(claimId, f.facetId),
-            );
-        },
-    );
+    const pruned = ctx.claims.pruneClean(ctx.normalizedPath, (claimId) => {
+        if (!belongsToSlot(claimId, slotId)) {
+            return false;
+        }
+        return !committedDiff.facets.some((f) =>
+            facetCovers(claimId, f.facetId),
+        );
+    });
     if (pruned) {
         claimsChanged = true;
     }
@@ -236,7 +220,7 @@ function claimDirtyFacets(
     afterSlot: PatchSlotNode,
     facets: readonly DirtySlotFacet[],
 ): boolean {
-    const existingClaimFor = (facetId: string) => {
+    const existingOwnerFor = (facetId: string): string | null => {
         const existingBufClaims = ctx.claims.getBufferClaims(
             ctx.normalizedPath,
         );
@@ -245,24 +229,21 @@ function claimDirtyFacets(
         }
         const exact = existingBufClaims.get(facetId);
         if (exact) {
-            return exact;
+            return exact.peerId;
         }
         for (const rec of existingBufClaims.values()) {
             if (facetCovers(rec.slotId, facetId)) {
-                return rec;
+                return rec.peerId;
             }
         }
         return null;
     };
-    const existingOwnerFor = (facetId: string): string | null =>
-        existingClaimFor(facetId)?.peerId ?? null;
 
     const before = dirtyFacetsBefore(ctx, afterSlot.id);
     const desiredFacets: Array<{
         facet: DirtySlotFacet;
         ownerPeerId: string;
     }> = [];
-    const abandoned = new Set<string>();
     for (const dirtyFacet of facets) {
         // A facet this mutation left as it was keeps its owner, or none.
         if (
@@ -296,20 +277,17 @@ function claimDirtyFacets(
                     : 0,
             ),
         );
-        // An abandoned stamp still wins its span, so nobody inherits it.
-        const ownerPeerId = stampWinner
-            ? stampWinner.peerId
-            : (existingOwnerFor(dirtyFacet.facetId) ??
-              (touchedFacet ? ctx.authorPeerId : null));
+        const ownerPeerId =
+            stampWinner?.peerId ??
+            existingOwnerFor(dirtyFacet.facetId) ??
+            (touchedFacet ? ctx.authorPeerId : null);
         if (ownerPeerId) {
             desiredFacets.push({ facet: dirtyFacet, ownerPeerId });
-        } else if (stampWinner) {
-            abandoned.add(dirtyFacet.facetId);
         }
     }
 
     // Apply facets whose owner differs from an existing covering claim
-    // first (so splitting an explicit whole-slot claim happens before
+    // first (so splitting a whole-slot claim happens before
     // re-claiming the original owner's dirty sibling facets).
     const splitFirst = [
         ...desiredFacets.filter(
@@ -323,28 +301,8 @@ function claimDirtyFacets(
     ];
     let claimsChanged = false;
     for (const { facet, ownerPeerId } of splitFirst) {
-        if (claimAuto(ctx, facet.facetId, ownerPeerId)) {
+        if (claimFor(ctx, facet.facetId, ownerPeerId)) {
             claimsChanged = true;
-        }
-    }
-    // An abandoned facet leaves the claim covering it, splitting a
-    // whole-slot claim into claims on its owner's other facets.
-    for (const facetId of abandoned) {
-        const covering = existingClaimFor(facetId);
-        if (
-            covering &&
-            ctx.claims.release(
-                ctx.normalizedPath,
-                covering.slotId,
-                covering.peerId,
-            )
-        ) {
-            claimsChanged = true;
-            for (const { facet, ownerPeerId } of desiredFacets) {
-                if (ownerPeerId === covering.peerId) {
-                    claimAuto(ctx, facet.facetId, ownerPeerId);
-                }
-            }
         }
     }
     return claimsChanged;
@@ -372,13 +330,8 @@ export function reconcileDeletedSlots(
         }
         const deleteClaimId = makeFacetId(committedSlotId, 'delete');
         const deletedInThisMutation = beforeSlotIds.has(committedSlotId);
-        const ownerPeerId =
-            (deletedInThisMutation ? ctx.authorPeerId : null) ??
-            ctx.state.deletedBySlot.get(committedSlotId) ??
-            null;
-        if (ownerPeerId && deletedInThisMutation) {
-            ctx.state.deletedBySlot.set(committedSlotId, ownerPeerId);
-            const clearedSubs = ctx.claims.pruneCleanAutoClaims(
+        if (ctx.authorPeerId && deletedInThisMutation) {
+            const clearedSubs = ctx.claims.pruneClean(
                 ctx.normalizedPath,
                 (claimId) =>
                     belongsToSlot(claimId, committedSlotId) &&
@@ -387,13 +340,13 @@ export function reconcileDeletedSlots(
             if (clearedSubs) {
                 claimsChanged = true;
             }
-            if (claimAuto(ctx, deleteClaimId, ownerPeerId)) {
+            if (claimFor(ctx, deleteClaimId, ctx.authorPeerId)) {
                 claimsChanged = true;
             }
         }
     }
-    // Prune `auto` claims for brand-new uncommitted slots that were deleted.
-    const prunedDeleted = ctx.claims.pruneCleanAutoClaims(
+    // Prune claims for brand-new uncommitted slots that were deleted.
+    const prunedDeleted = ctx.claims.pruneClean(
         ctx.normalizedPath,
         (claimId) => {
             const { slotId } = parseFacetId(claimId);

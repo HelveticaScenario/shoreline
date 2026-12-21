@@ -45,7 +45,10 @@ describe('facet attribution across peers', () => {
         edit('host', "'e4'", "'g4'");
         edit('host', "'g4'", '');
         edit('host', '$sine()', "$sine('c5')");
-        expect(s.claimOwners()).toEqual({ 'track:lead::sine.freq': 'host' });
+        expect(s.claimOwners()).toEqual({
+            'track:lead::hpf': 'g2',
+            'track:lead::sine.freq': 'host',
+        });
     });
 
     it('keeps each peer’s removal of adjacent modules', async () => {
@@ -82,38 +85,53 @@ describe('facet attribution across peers', () => {
         expect(s.claimOwners()).toEqual({ 'track:lead::sine.freq': 'g1' });
     });
 
-    it('lets nobody inherit an edit a peer made to a broken track before disconnecting', async () => {
+    it('keeps an edit a peer made to a broken track before disconnecting theirs', async () => {
         const s = await start(["bass: $saw('c2').reverb(2)"]);
-        edit('host', 'bass:', 's_bass:');
-        s.takeover('host', 'track:bass');
         edit('host', '(2)', '(2 +)');
         edit('g1', "'c2'", "'d2'");
-        edit('g2', 's_bass:', 's__bass:');
         s.disconnect('g1');
-        s.disconnect('g2');
         edit('host', '(2 +)', '(1)');
         expect(s.claimOwners()).toEqual({
             'track:bass::reverb.amount': 'host',
+            'track:bass::saw.freq': 'g1',
         });
     });
 
-    it('leaves the next track’s edits with their author when a track is taken over or released', async () => {
-        const s = await start([
-            "lead: $sine('e4').hpf(300)",
-            'kick: $tr808.kick($`x ~ x ~`).amp(4)',
-        ]);
-        edit('host', '(4)', '(4 +)');
-        edit('host', 'kick:', 's__kick:');
-        edit('host', 's__kick:', '_kick:');
-        edit('g1', '.hpf(300)', '');
-        s.release('g1', 'track:lead::hpf');
-        s.takeover('g1', 'track:lead');
-        edit('host', '(4 +)', '(1)');
+    it('gives a peer who reconnects its pending edits back', async () => {
+        const s = await start(["bass: $saw('c2').reverb(2)"]);
+        edit('g1', "'c2'", "'d2'");
+        s.disconnect('g1');
+        edit('host', '(2)', '(3)');
+        s.reconnect('g1');
         expect(s.claimOwners()).toEqual({
-            'track:kick::amp.factor': 'host',
-            'track:kick::state': 'host',
-            'track:lead': 'g1',
+            'track:bass::reverb.amount': 'host',
+            'track:bass::saw.freq': 'g1',
         });
+        const run = await s.run('g1');
+        expect(run.source).toBe("bass: $saw('d2').reverb(2)");
+    });
+
+    it('plays an absent peer’s edits only in a run by a peer with none of its own', async () => {
+        const s = await start(["bass: $saw('c2').reverb(2)"]);
+        edit('g1', "'c2'", "'d2'");
+        edit('g2', '(2)', '(3)');
+        s.disconnect('g1');
+        edit('host', 'bass:', '_bass:');
+        expect((await s.run('host')).source).toBe(
+            "_bass: $saw('c2').reverb(2)",
+        );
+        expect((await s.run('host')).source).toBe(
+            "_bass: $saw('d2').reverb(2)",
+        );
+        expect(s.claimOwners()).toEqual({ 'track:bass::reverb.amount': 'g2' });
+    });
+
+    it('gives an absent peer’s edit to whoever edits it next', async () => {
+        const s = await start(["bass: $saw('c2')"]);
+        edit('g1', "'c2'", "'d2'");
+        s.disconnect('g1');
+        edit('host', "'d2'", "'e2'");
+        expect(s.claimOwners()).toEqual({ 'track:bass::saw.freq': 'host' });
     });
 
     it.each(['', '.amp(4)'])(

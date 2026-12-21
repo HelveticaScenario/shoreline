@@ -81,11 +81,9 @@ export function createPeerDocs(options: {
     });
 
     docs.ensureDoc(filePath, options.initialSource);
-    const initialState = docs.encodeState(filePath)!;
-
     const addPeer = (peerId: string): SimPeer => {
         const doc = new Y.Doc();
-        Y.applyUpdate(doc, initialState, 'hydrate');
+        Y.applyUpdate(doc, docs.encodeState(filePath)!, 'hydrate');
         const text = doc.getText('content');
         const undo = new Y.UndoManager(text, {
             captureTimeout: options.undoCaptureTimeout ?? 0,
@@ -160,6 +158,15 @@ export function createPeerDocs(options: {
         disconnected.add(peerId);
     };
 
+    /** Brings a disconnected peer back with a fresh copy of the document. */
+    const reconnect = (peerId: string) => {
+        const old = peer(peerId);
+        old.undo.destroy();
+        old.doc.destroy();
+        disconnected.delete(peerId);
+        addPeer(peerId);
+    };
+
     const dispose = () => {
         for (const p of peers.values()) {
             p.undo.destroy();
@@ -175,5 +182,6 @@ export function createPeerDocs(options: {
         editAt,
         editReplace,
         peer,
+        reconnect,
     };
 }
