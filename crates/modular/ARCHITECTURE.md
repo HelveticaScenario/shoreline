@@ -32,8 +32,7 @@ The queues are lock-free and of fixed size (`src/commands.rs`):
 - **Errors** are logged.
 
 What the interface polls sits behind locks the two sides share. The callback
-tries a lock and moves on if it is taken. The one exception is the meter list,
-whose lock it waits for while swapping a patch.
+tries a lock and moves on if it is taken.
 
 ## An update, from graph to sound
 
@@ -113,7 +112,7 @@ The callback measures the meters' levels itself. For a scope it only stores
 samples and finds triggers; main copies the new samples and works out what to
 draw without holding the lock (`src/scope_buffer/`). When the lock is taken, the
 callback keeps one block aside to add later, and a swap plays without waiting for
-its new scopes (`src/scope_swap.rs`).
+its new scopes (`src/scope_swap.rs`) or meters.
 
 Recording takes the first output channel. A writer thread saves what the
 callback leaves in a ring buffer (`src/recording.rs`). A full ring drops samples.

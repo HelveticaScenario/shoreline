@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 
-import { mixerOn, track } from './mixerHarness';
+import { mixerOn, OTHER_SOURCE, track } from './mixerHarness';
 
 const SOURCE = "lead: $sine('c4')\nbass: $saw('c2')\n";
 const tracks = () => [track('lead'), track('bass')];
@@ -62,12 +62,28 @@ describe('a plain click', () => {
         expect(text()).toBe(SOURCE);
     });
 
-    test('reaches the audio alone while the editor shows another buffer', () => {
-        const { mixer, muteSoloCalls, text } = mixerOn(SOURCE, tracks());
-        mixer.edits.setVisibleBuffer('another-buffer');
+    test('edits its own buffer while the editor shows another', () => {
+        const { mixer, muteSoloCalls, other, showOther, text } = mixerOn(
+            SOURCE,
+            tracks(),
+        );
+        showOther();
         mixer.tracks.toggle('lead', 'mute', false);
         expect(muteSoloCalls).toHaveLength(1);
-        expect(text()).toBe(SOURCE);
+        expect(text()).toBe("_lead: $sine('c4')\nbass: $saw('c2')\n");
+        expect(other.text()).toBe(OTHER_SOURCE);
+    });
+
+    test('reaches the audio alone once its buffer is closed', () => {
+        const { mixer, model, muteSoloCalls, other, showOther } = mixerOn(
+            SOURCE,
+            tracks(),
+        );
+        showOther();
+        model.dispose();
+        mixer.tracks.toggle('lead', 'mute', false);
+        expect(muteSoloCalls).toHaveLength(1);
+        expect(other.text()).toBe(OTHER_SOURCE);
         expect(mixer.store.output('lead')?.mute).toBe(true);
     });
 });
@@ -92,8 +108,9 @@ describe('a code-only click', () => {
     });
 
     test('leaves no ghost when the source cannot be edited', () => {
-        const { mixer } = mixerOn(SOURCE, tracks());
-        mixer.edits.setVisibleBuffer('another-buffer');
+        const { mixer, model, showOther } = mixerOn(SOURCE, tracks());
+        showOther();
+        model.dispose();
         mixer.tracks.toggle('lead', 'mute', true);
         expect(mixer.store.ghost('lead')).toBeUndefined();
     });

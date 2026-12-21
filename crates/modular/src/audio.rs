@@ -2824,6 +2824,9 @@ struct AudioProcessor {
     /// `retry_pending_profile_seed`) so the audio thread never blocks on the
     /// profiler mutex. Normally `None`.
     pending_profile_shared_seed: Option<HashMap<String, ModuleProfileAccum>>,
+    /// The playing patch's meters while they wait for the meter lock, which
+    /// the main thread holds to read levels.
+    pending_meters: Option<Vec<VuMeterState>>,
     /// Profiler records for the playing patch, built on the main thread when
     /// the engine moves to another stream. The profiler keeps its records per
     /// audio thread, so the new stream's thread installs these on its first
@@ -2875,6 +2878,7 @@ impl AudioProcessor {
             external_clock: ExternalClock::new(),
             module_profile_collection: shared.module_profile_collection,
             pending_profile_shared_seed: None,
+            pending_meters: None,
             pending_profile_records_seed: None,
             midi_scratch: Vec::with_capacity(crate::midi::MIDI_BUFFER_SIZE),
         }
@@ -3099,13 +3103,17 @@ impl AudioProcessor {
                     }
                 }
                 GraphCommand::ClearPatch { mut fresh_patch } => {
-                    // Discard any pending queued update and any scope
-                    // membership still waiting for the cleared patch.
+                    // Discard any pending queued update, and any scope
+                    // membership and meters still waiting for the cleared
+                    // patch.
                     if let Some((old_update, _)) = self.queued_update.take() {
                         self.try_push_garbage_item(GarbageItem::PatchUpdate(old_update));
                     }
                     if let Some(pending) = self.pending_scope_swap.take() {
                         self.try_push_garbage_item(GarbageItem::PatchUpdate(pending.update));
+                    }
+                    if let Some(meters) = self.pending_meters.take() {
+                        self.try_push_garbage_item(GarbageItem::Meters(meters));
                     }
                     // Swap in the main-thread-built empty patch (hidden audio-in
                     // and message listeners already registered) and ship the
@@ -3217,13 +3225,9 @@ impl AudioProcessor {
             }
         }
 
-        // Swap in the complete new VU meter membership built on the main
-        // thread (running levels already carried over there); the displaced
-        // Vec rides the husk back for a main-thread drop.
-        {
-            let mut vu = self.vu_collection.lock();
-            std::mem::swap(&mut *vu, &mut update.vu_next);
-        }
+        // The complete new VU meter membership was built on the main thread,
+        // with running levels already carried over there.
+        self.queue_meter_swap(std::mem::take(&mut update.vu_next));
 
         // Restart the transport when this update switches playback to a different
         // buffer (song). Runs after the inserts/transfer/connect above so
@@ -3286,6 +3290,29 @@ impl AudioProcessor {
             carry_history,
         });
         self.try_install_pending_scope_swap();
+    }
+
+    /// Meter the playing patch with `next`, at once if the meter lock is free
+    /// and as soon as it is otherwise.
+    fn queue_meter_swap(&mut self, next: Vec<VuMeterState>) {
+        if let Some(superseded) = self.pending_meters.replace(next) {
+            self.try_push_garbage_item(GarbageItem::Meters(superseded));
+        }
+        self.try_install_pending_meters();
+    }
+
+    /// Install the pending meters if the meter lock is free, never blocking.
+    fn try_install_pending_meters(&mut self) {
+        let Some(mut meters) = self.pending_meters.take() else {
+            return;
+        };
+        let Some(mut live) = self.vu_collection.try_lock() else {
+            self.pending_meters = Some(meters);
+            return;
+        };
+        std::mem::swap(&mut *live, &mut meters);
+        drop(live);
+        self.try_push_garbage_item(GarbageItem::Meters(meters));
     }
 
     /// Install the pending scope membership if the scope lock is free,
@@ -3394,6 +3421,7 @@ impl AudioProcessor {
             return;
         }
         let membership_ready = self.try_install_pending_scope_swap();
+        self.try_install_pending_meters();
         let sampleables = &self.patch.sampleables;
         let bpm = self.transport_meter.read_bpm() as f32;
         let beats_per_bar = self.transport_meter.snapshot().time_sig_numerator;
@@ -3444,7 +3472,17 @@ impl AudioProcessor {
                 true
             });
         }
-        if let Some(mut meters) = self.vu_collection.try_lock() {
+        // Meters still waiting for the lock belong to the patch now playing, so
+        // they take its samples themselves.
+        let mut live_meters;
+        let meters = match self.pending_meters.as_mut() {
+            Some(pending) => Some(pending),
+            None => {
+                live_meters = self.vu_collection.try_lock();
+                live_meters.as_deref_mut()
+            }
+        };
+        if let Some(meters) = meters {
             for meter in meters.iter_mut() {
                 for ch in 0..meter.channels {
                     if let Some(tap) =
@@ -4158,6 +4196,7 @@ where
                     audio_processor.install_pending_profile_records();
                     audio_processor.retry_pending_profile_seed();
                     audio_processor.try_install_pending_scope_swap();
+                    audio_processor.try_install_pending_meters();
                     modular_core::profiling::flush_into(&audio_processor.module_profile_collection);
 
                     let elapsed_ns = callback_start.elapsed().as_nanos() as u64;
@@ -4667,6 +4706,9 @@ mod mixer_mute_solo;
 mod prepared_patch;
 pub(crate) use prepared_patch::{CommitTiming, PreparedPatch};
 
+#[cfg(test)]
+#[path = "meter_swap_tests.rs"]
+mod meter_swap_tests;
 #[cfg(test)]
 #[path = "scope_swap_tests.rs"]
 mod scope_swap_tests;
