@@ -6,9 +6,18 @@ use std::collections::{HashMap, HashSet};
 
 use modular_core::dsp::utils::{GATE_HIGH_VOLTAGE, GATE_LOW_VOLTAGE};
 use modular_core::types::{MixerStripSpec, ModuleSpec, PatchMixerSpec, StripKind};
+use napi_derive::napi;
 
 /// The module type of a strip's mute module, whose value is the strip's gate.
 pub(crate) const MUTE_TYPE: &str = "$signal";
+
+/// Whether a mixer strip is muted and whether it is soloed.
+#[napi(object)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MixerFlags {
+    pub mute: bool,
+    pub solo: bool,
+}
 
 /// Whether each strip, by key, is heard. With no solo anywhere a strip plays
 /// unless muted. Once any strip is soloed, a track or group plays if it is

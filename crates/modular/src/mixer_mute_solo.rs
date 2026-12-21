@@ -5,10 +5,12 @@
 
 use std::collections::HashMap;
 
-use modular_core::types::{PatchGraph, PatchMixerSpec};
+use modular_core::types::{MixerStripSpec, PatchGraph, PatchMixerSpec};
 
 use super::{AudioState, RebuiltModule};
-use crate::mixer_gates::{MUTE_TYPE, effective_strip_gates, mute_values, set_strip_flags};
+use crate::mixer_gates::{
+    MUTE_TYPE, MixerFlags, effective_strip_gates, mute_values, set_strip_flags,
+};
 use crate::param_edits::{ParamOp, PathKey};
 use crate::patch_edits::SettledPatch;
 
@@ -111,10 +113,10 @@ impl AudioState {
         rebuilt
     }
 
-    /// Whether each strip of update `update_id`'s patch is heard, by strip
-    /// key. `None` when that patch has no mixer or no edit can reach it any
-    /// more. Main thread.
-    pub(crate) fn mixer_gates(&self, update_id: u64) -> Option<HashMap<String, bool>> {
+    /// The mixer strips of update `update_id`'s patch, with every mute and
+    /// solo click it has taken. `None` when that patch has no mixer or no
+    /// edit can reach it any more. Main thread.
+    fn mixer_strips(&self, update_id: u64) -> Option<Vec<MixerStripSpec>> {
         let mut state = self.patch_edits.lock();
         if !self.prune_patches(&mut state) {
             return None;
@@ -123,8 +125,25 @@ impl AudioState {
             .patches
             .iter()
             .find(|patch| patch.update_id == update_id)?;
-        let mixer = patch.mixer.as_ref()?;
-        Some(effective_strip_gates(&mixer.strips))
+        Some(patch.mixer.as_ref()?.strips.clone())
+    }
+
+    /// Whether each strip of update `update_id`'s patch is heard, by strip
+    /// key, or `None` when [`Self::mixer_strips`] is. Main thread.
+    pub(crate) fn mixer_gates(&self, update_id: u64) -> Option<HashMap<String, bool>> {
+        Some(effective_strip_gates(&self.mixer_strips(update_id)?))
+    }
+
+    /// The mute and solo of each strip of update `update_id`'s patch, by
+    /// strip key, or `None` when [`Self::mixer_strips`] is. Main thread.
+    pub(crate) fn mixer_flags(&self, update_id: u64) -> Option<HashMap<String, MixerFlags>> {
+        let strips = self.mixer_strips(update_id)?;
+        let flags = strips.into_iter().map(
+            |MixerStripSpec {
+                 key, mute, solo, ..
+             }| { (key, MixerFlags { mute, solo }) },
+        );
+        Some(flags.collect())
     }
 
     /// Rebuild, in `patch`, each mute module whose value differs from the one

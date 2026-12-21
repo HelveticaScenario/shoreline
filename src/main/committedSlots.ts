@@ -3,16 +3,23 @@ import {
     assembleCommittedSource,
     SlotRegistry,
     type CommittedSlot,
-    type SlotMergePlan,
 } from './dsl/slotRegistry';
+import type { SlotSubprogramResult } from './dsl/slotExecutor';
 import {
     commitControlToRegistry,
     patchRunSource,
     type LiveControlCommitOptions,
 } from './session/hostCommittedControl';
 
+/** What a run submitted, from which its result for the renderer is made. */
+export interface SubmittedRun {
+    moduleIdRemap: Record<string, string>;
+    sub: Extract<SlotSubprogramResult, { status: 'ok' }>;
+}
+
 interface Submission {
     key: string;
+    run: SubmittedRun;
     snapshots: ReadonlyMap<string, CommittedSlot>;
     /** The source the update plays. */
     source: string;
@@ -26,6 +33,16 @@ export interface PlayedSubmission {
     /** The run's source, or its committed slots assembled when some were held. */
     source: string;
     snapshots: ReadonlyMap<string, CommittedSlot>;
+}
+
+/** An update the engine plays or holds for its bar. */
+export interface StandingSubmission {
+    run: SubmittedRun;
+    source: string;
+    sourceId: string | null;
+    updateId: number;
+    /** Whether the engine has yet to apply it. */
+    waiting: boolean;
 }
 
 /** Submissions older than this can no longer be the latest one standing. */
@@ -99,6 +116,31 @@ export class CommittedSlots {
     }
 
     /**
+     * The submission the engine plays and then the one it holds, given the
+     * last update ids it reports applied and cancelled.
+     */
+    standing(
+        lastAppliedUpdateId: number,
+        lastCancelledUpdateId: number,
+    ): StandingSubmission[] {
+        const playing =
+            this.submissions[
+                this.playedIndex(lastAppliedUpdateId, lastCancelledUpdateId)
+            ];
+        // A submission discards the queued one before it, so only the latest
+        // can still wait.
+        const latest = this.submissions.at(-1);
+        return [...new Set([playing, latest])].flatMap((submission) => {
+            if (!submission || submission.updateId === lastCancelledUpdateId) {
+                return [];
+            }
+            const { run, source, sourceId, updateId } = submission;
+            const waiting = updateId > lastAppliedUpdateId;
+            return [{ run, source, sourceId, updateId, waiting }];
+        });
+    }
+
+    /**
      * Commits a control edit the engine applied live into the playing
      * submission and the queued ones of its buffer, which the engine plays
      * with the edit too once they apply.
@@ -148,17 +190,19 @@ export class CommittedSlots {
     }
 
     /**
-     * Notes that the engine took `plan`'s merge of `source`, run from
-     * `sourceId`'s buffer, as update `updateId`.
+     * Notes that the engine took `run`, of `source` in `sourceId`'s buffer,
+     * as update `updateId`.
      */
     record(
         sourceId: string | undefined,
         source: string,
-        plan: SlotMergePlan,
+        run: SubmittedRun,
         updateId: number,
     ): void {
+        const { plan } = run.sub;
         this.submissions.push({
             key: slotSourceKey(sourceId),
+            run,
             snapshots: plan.nextCommitted,
             source: plan.isComplete
                 ? source

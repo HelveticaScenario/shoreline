@@ -1097,6 +1097,14 @@ impl Synthesizer {
         self.state.mixer_gates(update_id as u64)
     }
 
+    /// The mute and solo of each mixer strip of update `update_id`'s patch,
+    /// by key, with every click it has taken. `null` when that patch has no
+    /// mixer or has been replaced.
+    #[napi]
+    pub fn mixer_flags(&self, update_id: f64) -> Option<HashMap<String, mixer_gates::MixerFlags>> {
+        self.state.mixer_flags(update_id as u64)
+    }
+
     #[napi]
     pub fn start_recording(&mut self, path: Option<String>) -> Result<String> {
         if self.is_recording {

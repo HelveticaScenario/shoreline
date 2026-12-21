@@ -121,7 +121,7 @@ export function createPatchSubmission(host: SlotRunHost) {
             committedSlots.record(
                 request.sourceId,
                 request.source,
-                sub.plan,
+                { moduleIdRemap: outcome.moduleIdRemap, sub },
                 outcome.updateId,
             );
         }

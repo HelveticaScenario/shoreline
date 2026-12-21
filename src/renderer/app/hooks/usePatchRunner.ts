@@ -22,7 +22,7 @@ import type { KeyframesPanelController } from '../../keyframes/keyframesPanelCon
 import type { MixerController } from '../../mixer/MixerController';
 import type { EditorBuffer } from '../../types/editor';
 import { getErrorMessage } from '../../utils/errorUtils';
-import { getBufferId } from '../buffers';
+import { getBufferId, isUntitledId } from '../buffers';
 import { syncControls, syncOutput, syncedModuleIds } from '../engineSync';
 import {
     NO_PATCH_UI,
@@ -40,19 +40,21 @@ import {
     renameSlotRunBuffer,
 } from '../slotRunState';
 import { runActivity } from '../runActivity';
+import { type RunBuffer, saveRunBuffers } from '../runBuffers';
 import type { PatchErrors } from './usePatchErrors';
 
-/** The buffer the running patch came from: its path identity
- *  (`getBufferId`), which every consumer compares against the active
- *  buffer's, and its stable id, which survives saves and renames. */
-interface RunningBuffer {
-    bufferId: string | null;
-    sourceId: string | null;
-}
+/** The buffer the running patch came from, or nulls while none runs. */
+type RunningBuffer = { [Field in keyof RunBuffer]: RunBuffer[Field] | null };
 
 const NOT_RUNNING: RunningBuffer = { bufferId: null, sourceId: null };
 
-const UNTITLED_SOURCE_ID_RE = /^untitled-\d+$/;
+/** What a patch that was already playing changed. */
+const NO_CHANGES: PatchUpdateDiff = {
+    addedSlots: [],
+    removedSlots: [],
+    unchangedSlots: [],
+    updatedSlots: [],
+};
 
 function modelMatchesBuffer(
     model: editor.ITextModel | null | undefined,
@@ -69,6 +71,14 @@ function modelMatchesBuffer(
         unformatted === `/${target}` ||
         `/${unformatted}` === target
     );
+}
+
+/** The active editor, when it shows buffer `bufferId`. */
+export function editorShowing(
+    bufferId: string,
+): editor.IStandaloneCodeEditor | null {
+    const active = getActiveEditor();
+    return modelMatchesBuffer(active?.getModel(), bufferId) ? active : null;
 }
 
 /** `controls`, with `value` on the one module `moduleId` runs. */
@@ -144,6 +154,8 @@ export function usePatchRunner({
     /** Bumped by each show and stop, so a `getModuleParams` reply for an
      *  earlier show is ignored. */
     const syncGenRef = useRef(0);
+    /** Whether a run or a stop has settled what this window shows. */
+    const settledRef = useRef(false);
     const runningRef = useRef(running);
     useEffect(() => {
         const prev = runningRef.current;
@@ -158,6 +170,20 @@ export function usePatchRunner({
         }
         runningRef.current = running;
     }, [running]);
+    const shownSourceId = patchUi.sourceId;
+    useEffect(() => {
+        // Until then the buffers kept are the ones to pick up.
+        if (!settledRef.current) {
+            return;
+        }
+        const shown = { bufferId: shownBufferId, sourceId: shownSourceId };
+        saveRunBuffers(
+            [shown, running].filter(
+                (b): b is RunBuffer =>
+                    b.bufferId !== null && b.sourceId !== null,
+            ),
+        );
+    }, [running, shownBufferId, shownSourceId]);
     // The mixer shows the patch on screen until a queued one takes over.
     useEffect(() => {
         if (shownBufferId !== null) {
@@ -174,7 +200,7 @@ export function usePatchRunner({
         const buffer = buffers.find((b) => b.id === running.sourceId);
         if (buffer && getBufferId(buffer) !== running.bufferId) {
             setRunning({ ...running, bufferId: getBufferId(buffer) });
-        } else if (!buffer && UNTITLED_SOURCE_ID_RE.test(running.sourceId)) {
+        } else if (!buffer && isUntitledId(running.sourceId)) {
             setRunning(NOT_RUNNING);
         } else if (!buffer && running.bufferId !== null) {
             const opened = buffers.find(
@@ -251,6 +277,70 @@ export function usePatchRunner({
         mixer.edits.flush();
     };
 
+    /** Put a run the engine took on screen: at once, or when the audio
+     *  thread applies it if `result` says it is queued. */
+    const present = (
+        result: DSLExecuteResult,
+        {
+            bufferId,
+            clickMark,
+            diff,
+            slotRun,
+            source,
+            sourceId,
+        }: {
+            bufferId: string;
+            clickMark: number;
+            diff: PatchUpdateDiff | undefined;
+            slotRun: PendingSlotRun;
+            source: string;
+            sourceId: string | null;
+        },
+    ) => {
+        settledRef.current = true;
+        lastResultRef.current = result;
+        // While a queued update waits, the running marker already names its
+        // buffer; the patch that plays is the one that update would replace.
+        const previousRunning =
+            pendingRef.current?.previousRunning ?? runningRef.current;
+        setIsClockRunning(true);
+        setRunning({ bufferId, sourceId });
+        const played = { diff, source };
+
+        // Read at call time, so a run started as the editor mounts still
+        // decorates it, while never attaching decorations to a different tab.
+        const ui = buildPatchUi(
+            result,
+            editorShowing(bufferId),
+            eqController,
+            keyframesController,
+            bufferId,
+            sourceId,
+        );
+        // A queued update that was never applied gives way to this one.
+        if (pendingRef.current) {
+            disposePatchUi(pendingRef.current.ui);
+            dropSlotRun(pendingRef.current.slotRun);
+        }
+        if (result.queued && result.updateId != null) {
+            // The running patch's decorations stay until the update
+            // applies, so its view zones keep working meanwhile.
+            pendingRef.current = {
+                clickMark,
+                played,
+                previousRunning,
+                slotRun,
+                ui,
+                updateId: result.updateId,
+            };
+        } else {
+            pendingRef.current = null;
+            errors.clear();
+            recordSlotRun(slotRun, played);
+            show(ui, clickMark);
+        }
+    };
+
     const executeLocal = async (params: {
         bufferId: string;
         sourceId: string | null;
@@ -279,10 +369,7 @@ export function usePatchRunner({
         // A mute or solo click from here on is missing from the source this
         // run compiles, though the engine applies it on top of the patch.
         const clickMark = mixer.store.trackClickMark;
-        const activeModel = getActiveEditor()?.getModel();
-        const model = modelMatchesBuffer(activeModel, bufferId)
-            ? activeModel
-            : null;
+        const model = editorShowing(bufferId)?.getModel();
         if (model) {
             reportClosing(model);
         }
@@ -314,54 +401,59 @@ export function usePatchRunner({
             return;
         }
 
-        // While a queued update waits, the running marker already names its
-        // buffer; the patch that plays is the one that update would replace.
-        const previousRunning =
-            pendingRef.current?.previousRunning ?? runningRef.current;
-        setIsClockRunning(true);
-        setRunning({ bufferId, sourceId });
-        const played = { diff: result.slotDiff, source: code };
-
-        // Read at call time, so a run started as the editor mounts still
-        // decorates it, while never attaching decorations to a different tab.
-        const editorNow = getActiveEditor();
-        const matchingEditor = modelMatchesBuffer(
-            editorNow?.getModel(),
-            bufferId,
-        )
-            ? editorNow
-            : null;
-        const ui = buildPatchUi(
-            result,
-            matchingEditor,
-            eqController,
-            keyframesController,
-            bufferId,
-            sourceId,
-        );
-        // A queued update that was never applied gives way to this one.
-        if (pendingRef.current) {
-            disposePatchUi(pendingRef.current.ui);
-            dropSlotRun(pendingRef.current.slotRun);
-        }
         const queued =
             result.queued ?? (trigger === 'NextBar' || trigger === 'NextBeat');
-        if (queued && result.updateId != null) {
-            // The running patch's decorations stay until the update
-            // applies, so its view zones keep working meanwhile.
-            pendingRef.current = {
+        present(
+            { ...result, queued },
+            {
+                bufferId,
                 clickMark,
-                played,
-                previousRunning,
+                diff: result.slotDiff,
                 slotRun,
-                ui,
-                updateId: result.updateId,
-            };
-        } else {
-            pendingRef.current = null;
-            errors.clear();
-            recordSlotRun(slotRun, played);
-            show(ui, clickMark);
+                source: code,
+                sourceId,
+            },
+        );
+    };
+
+    /**
+     * Show the patches the engine plays and holds, run from `runBuffers`
+     * before this window loaded, unless this window has run or stopped one.
+     */
+    const pickUp = async (runBuffers: readonly RunBuffer[]) => {
+        const clickMark = mixer.store.trackClickMark;
+        const shown = runBuffers.find((b) => editorShowing(b.bufferId));
+        const model = shown && editorShowing(shown.bufferId)?.getModel();
+        const runs = await electronAPI.getStandingRuns(
+            shown && model
+                ? {
+                      editor: {
+                          source: model.getValue(),
+                          sourceId: shown.sourceId,
+                          uri: model.uri.toString(),
+                          version: model.getVersionId(),
+                      },
+                  }
+                : {},
+        );
+        if (settledRef.current) {
+            return;
+        }
+        if (model) {
+            reportClosing(model);
+        }
+        for (const { result, source, sourceId } of runs) {
+            const buffer = runBuffers.find((b) => b.sourceId === sourceId);
+            if (!buffer) {
+                continue;
+            }
+            present(result, {
+                ...buffer,
+                clickMark,
+                diff: result.queued ? result.slotDiff : NO_CHANGES,
+                slotRun: beginSlotRun(buffer.bufferId),
+                source,
+            });
         }
     };
 
@@ -464,6 +556,7 @@ export function usePatchRunner({
     };
 
     const stopLocal = async () => {
+        settledRef.current = true;
         syncGenRef.current++;
         clearSlotRunState();
         if (pendingRef.current) {
@@ -529,6 +622,7 @@ export function usePatchRunner({
         getLastResult: () => lastResultRef.current,
         isClockRunning,
         patchUi,
+        pickUp,
         renameRunningBuffer,
         running,
         runningBufferId: running.bufferId,

@@ -8,11 +8,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SessionClockConfig } from '@modular/core';
-import {
-    buildPatchDocumentTree,
-    codeStyleFromPrettier,
-    parseShoreline,
-} from '@shoreline/lang';
+import { codeStyleFromPrettier } from '@shoreline/lang';
 import { resolvePrettierOptions } from '../../../shared/dsl/prettierOptions';
 import type {
     HostSessionOptions,
@@ -21,11 +17,11 @@ import type {
     SessionSnapshot,
 } from '../../../shared/sessionTypes';
 import { CommittedSlots } from '../../committedSlots';
-import { SlotRegistry } from '../../dsl/slotRegistry';
 import { createPlayingPatchReader } from '../../playingPatch';
 import { readWorkspaceTree } from '../../workspaceTree';
 import { SessionManager } from '../sessionManager';
 import type { PlayingPatch } from '../sessionTypesInternal';
+import { submittedRun } from '../../__tests__/submittedRun';
 import { makeBridge } from './sessionPeerDocs';
 
 vi.mock('hyperswarm', async () => ({
@@ -68,9 +64,7 @@ afterEach(async () => {
 });
 
 function playingPatch(overrides: Partial<PlayingPatch> = {}): PlayingPatch {
-    const plan = new SlotRegistry().planMerge(
-        buildPatchDocumentTree(parseShoreline(PLAYING, { recover: true })),
-    );
+    const { plan } = submittedRun(PLAYING).sub;
     return {
         atMs: Date.now(),
         bar: 7.25,
@@ -223,14 +217,7 @@ describe('hosting while the engine plays', () => {
             "s: $sampler('loop.wav', $`x ~ x ~`)\n" +
             "bass: $saw('c2').lpf(cut)\n";
         const slots = new CommittedSlots();
-        slots.record(
-            'buffer-1',
-            ran,
-            new SlotRegistry().planMerge(
-                buildPatchDocumentTree(parseShoreline(ran, { recover: true })),
-            ),
-            1,
-        );
+        slots.record('buffer-1', ran, submittedRun(ran), 1);
         const live = (intent: SemanticControlIntent) =>
             slots.applyLiveControl(intent, { style: STYLE }, 1, 0);
         live({

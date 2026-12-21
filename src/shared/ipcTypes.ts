@@ -242,6 +242,19 @@ export interface DslExecuteRequest extends SlotRunRequest {
     version?: number;
 }
 
+/** The editor a reloaded window shows the playing patch in, if it has one. */
+export interface StandingRunsRequest {
+    editor?: { source: string; sourceId: string; uri: string; version: number };
+}
+
+/** A run the engine plays, or holds until its bar when `result.queued`. */
+export interface StandingRun {
+    result: DSLExecuteResult;
+    /** The source it plays, with the control edits made since. */
+    source: string;
+    sourceId: string | null;
+}
+
 /** Scope entry produced by the DSL with editor metadata attached. */
 export type AppliedScope = Scope & {
     sourceLocation?: PatchLocation;
@@ -406,6 +419,7 @@ export const IPC_CHANNELS = {
 
     // DSL operations
     DSL_EXECUTE: 'modular:dsl:execute',
+    DSL_STANDING_RUNS: 'modular:dsl:standing-runs',
     RUN_ACTIVITY: 'modular:dsl:run-activity',
 
     // Language server
@@ -589,6 +603,10 @@ export interface IPCHandlers extends SessionEditingIPCHandlers {
     [IPC_CHANNELS.DSL_EXECUTE]: (
         request: DslExecuteRequest,
     ) => Promise<DSLExecuteResult>;
+    /** The run the engine plays, then the one waiting for its bar. */
+    [IPC_CHANNELS.DSL_STANDING_RUNS]: (
+        request: StandingRunsRequest,
+    ) => StandingRun[];
     /** What the patch run in flight is doing; sent by Main. */
     [IPC_CHANNELS.RUN_ACTIVITY]: (activity: RunActivity) => void;
     /** Starts the language server or its type checker after either stopped. */

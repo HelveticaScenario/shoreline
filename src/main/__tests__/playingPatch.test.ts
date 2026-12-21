@@ -1,12 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { TransportSnapshot } from '@modular/core';
-import { buildPatchDocumentTree, parseShoreline } from '@shoreline/lang';
 import { CommittedSlots } from '../committedSlots';
-import { SlotRegistry } from '../dsl/slotRegistry';
 import { createPlayingPatchReader } from '../playingPatch';
-
-const treeOf = (source: string) =>
-    buildPatchDocumentTree(parseShoreline(source, { recover: true }));
+import { submittedRun } from './submittedRun';
 
 function engine(transport: Partial<TransportSnapshot>, stopped = false) {
     return {
@@ -31,18 +27,8 @@ describe('the patch the engine plays', () => {
         const slots = new CommittedSlots();
         const first = "bass: $saw('c2')\n";
         const second = "bass: $saw('e2')\n";
-        slots.record(
-            'a',
-            first,
-            new SlotRegistry().planMerge(treeOf(first)),
-            1,
-        );
-        slots.record(
-            'a',
-            second,
-            new SlotRegistry().planMerge(treeOf(second)),
-            2,
-        );
+        slots.record('a', first, submittedRun(first), 1);
+        slots.record('a', second, submittedRun(second), 2);
         const read = createPlayingPatchReader(
             engine({
                 bar: 3,
@@ -67,12 +53,7 @@ describe('the patch the engine plays', () => {
     it('is nothing while the engine is stopped or has applied no run', () => {
         const slots = new CommittedSlots();
         const source = "bass: $saw('c2')\n";
-        slots.record(
-            'a',
-            source,
-            new SlotRegistry().planMerge(treeOf(source)),
-            4,
-        );
+        slots.record('a', source, submittedRun(source), 4);
         expect(createPlayingPatchReader(engine({}, true), slots)()).toBeNull();
         expect(
             createPlayingPatchReader(

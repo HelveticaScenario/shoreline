@@ -176,6 +176,10 @@ fn a_click_reaches_a_queued_patch_by_that_patchs_own_gates() {
     let queued = state.mixer_gates(2).unwrap();
     assert!(!queued["pad"]);
     assert!(queued["lead"]);
+    let flags = state.mixer_flags(2).unwrap();
+    assert!(flags["lead"].solo);
+    assert!(!flags["pad"].mute, "a gate another's solo shuts is no mute");
+    assert!(state.mixer_flags(3).is_none());
 }
 
 #[test]

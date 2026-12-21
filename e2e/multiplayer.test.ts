@@ -131,6 +131,43 @@ async function launchInstance(
     };
 }
 
+type Instance = Awaited<ReturnType<typeof launchInstance>>;
+
+/** Opens `song.sl` on `host`, hosts a session, and admits `guest` to it.
+ *  Returns the session's room code. */
+async function connect(host: Instance, guest: Instance): Promise<string> {
+    await host.window.getByText('song.sl').first().click();
+    await expect(host.window.locator('.monaco-editor').first()).toBeVisible();
+
+    await host.window.getByRole('button', { name: /^Session/ }).click();
+    await host.window.getByRole('button', { name: 'Start Hosting' }).click();
+
+    const roomCodeBtn = host.window.getByRole('button', {
+        name: /^Copy room code /,
+    });
+    await expect(roomCodeBtn).toBeVisible({ timeout: 20_000 });
+    const roomCode = (await roomCodeBtn.innerText()).trim();
+
+    await guest.window.getByRole('button', { name: /^Session/ }).click();
+    await joinSession(guest.window, roomCode);
+
+    const admitBtn = host.window.getByRole('button', {
+        name: 'Admit',
+    });
+    await expect(admitBtn).toBeVisible({ timeout: 25_000 });
+    await admitBtn.click();
+
+    await expect(
+        guest.window.getByRole('button', { name: 'Leave Session' }),
+    ).toBeVisible({ timeout: 25_000 });
+
+    // Guest automatically receives Host's shared open `song.sl` editor on join!
+    await expect(guest.window.locator('.monaco-editor').first()).toBeVisible({
+        timeout: 10_000,
+    });
+    return roomCode;
+}
+
 /** Clicks the Monaco view-line containing `lineText`, moves to line end, and types `insertion`. */
 async function typeAtEndOfLine(
     window: Page,
@@ -199,43 +236,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
 
             try {
                 // ── 0. Connect Host + Guest ─────────────────────────────────
-                await host.window.getByText('song.sl').first().click();
-                await expect(
-                    host.window.locator('.monaco-editor').first(),
-                ).toBeVisible();
-
-                await host.window
-                    .getByRole('button', { name: /^Session/ })
-                    .click();
-                await host.window
-                    .getByRole('button', { name: 'Start Hosting' })
-                    .click();
-
-                const roomCodeBtn = host.window.getByRole('button', {
-                    name: /^Copy room code /,
-                });
-                await expect(roomCodeBtn).toBeVisible({ timeout: 20_000 });
-                const roomCode = (await roomCodeBtn.innerText()).trim();
-
-                await guest.window
-                    .getByRole('button', { name: /^Session/ })
-                    .click();
-                await joinSession(guest.window, roomCode);
-
-                const admitBtn = host.window.getByRole('button', {
-                    name: 'Admit',
-                });
-                await expect(admitBtn).toBeVisible({ timeout: 25_000 });
-                await admitBtn.click();
-
-                await expect(
-                    guest.window.getByRole('button', { name: 'Leave Session' }),
-                ).toBeVisible({ timeout: 25_000 });
-
-                // Guest automatically receives Host's shared open `song.sl` editor on join!
-                await expect(
-                    guest.window.locator('.monaco-editor').first(),
-                ).toBeVisible({ timeout: 10_000 });
+                const roomCode = await connect(host, guest);
                 await expect
                     .poll(
                         () =>
@@ -926,6 +927,9 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 ).toHaveCount(0);
 
                 await joinSession(guest.window, roomCode);
+                const admitBtn = host.window.getByRole('button', {
+                    name: 'Admit',
+                });
                 await expect(admitBtn).toBeVisible({ timeout: 25_000 });
                 await admitBtn.click();
                 await expect(
@@ -1003,6 +1007,93 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 await guest.close();
                 fs.rmSync(hostWs, { force: true, recursive: true });
                 fs.rmSync(guestWs, { force: true, recursive: true });
+            }
+        },
+    );
+
+    base(
+        'a window that reloads while playing keeps its mixer and hears its peers',
+        async () => {
+            const workspaces = ['host', 'guest'].map((tag) =>
+                fs.mkdtempSync(path.join(os.tmpdir(), `modular-mp-${tag}-ws-`)),
+            );
+            fs.writeFileSync(
+                path.join(workspaces[0], 'song.sl'),
+                [
+                    "bass: $saw('c2').track({ gain: 3 })",
+                    "lead: $saw('c3').track({ gain: 3 })",
+                    '',
+                ].join('\n'),
+                'utf8',
+            );
+            const [host, guest] = await Promise.all([
+                launchInstance('host', workspaces[0]),
+                launchInstance('guest', workspaces[1]),
+            ]);
+            /** The tracks `peer`'s mixer shows soloed; null without tracks. */
+            const soloed = ({ window }: Instance) =>
+                window.evaluate(() => {
+                    const outputs = window.__TEST_API__!.getVuOutputs();
+                    return outputs.length === 0
+                        ? null
+                        : outputs.filter((o) => o.solo).map((o) => o.key);
+                });
+            const toggleSolo = ({ window }: Instance, key: string) =>
+                window.evaluate(
+                    (track) => window.__TEST_API__!.toggleVuSolo(track),
+                    key,
+                );
+            const barReached = ({ window }: Instance) =>
+                window.evaluate(async () => {
+                    const { bar, barPhase } =
+                        await window.electronAPI.synthesizer.getTransportState();
+                    return bar + barPhase;
+                });
+            try {
+                await connect(host, guest);
+                await host.window.evaluate(() =>
+                    window.__TEST_API__!.executePatch(),
+                );
+                for (const peer of [host, guest]) {
+                    await expect
+                        .poll(() => soloed(peer), { timeout: 30_000 })
+                        .toEqual([]);
+                }
+
+                for (const [reloaded, other] of [
+                    [guest, host],
+                    [host, guest],
+                ]) {
+                    await toggleSolo(other, 'lead');
+                    await expect.poll(() => soloed(reloaded)).toEqual(['lead']);
+
+                    const barBefore = await barReached(reloaded);
+                    await reloaded.window.reload();
+                    await waitForAppReady(reloaded.window);
+                    await expect
+                        .poll(() => soloed(reloaded), { timeout: 10_000 })
+                        .toEqual(['lead']);
+
+                    await toggleSolo(other, 'lead');
+                    await expect.poll(() => soloed(reloaded)).toEqual([]);
+                    await toggleSolo(reloaded, 'bass');
+                    await expect.poll(() => soloed(other)).toEqual(['bass']);
+                    await toggleSolo(reloaded, 'bass');
+                    await expect.poll(() => soloed(other)).toEqual([]);
+
+                    // The next run goes on from the bar the patch reached.
+                    await reloaded.window.evaluate(() =>
+                        window.__TEST_API__!.executePatch(),
+                    );
+                    expect(await barReached(reloaded)).toBeGreaterThan(
+                        barBefore,
+                    );
+                }
+            } finally {
+                await Promise.all([host.close(), guest.close()]);
+                for (const ws of workspaces) {
+                    fs.rmSync(ws, { force: true, recursive: true });
+                }
             }
         },
     );

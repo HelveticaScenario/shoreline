@@ -185,7 +185,7 @@ export function createSlotRunCommit(
         committedSlots.record(
             request.sourceId,
             request.source,
-            sub.plan,
+            { moduleIdRemap, sub },
             updateId,
         );
         const queued = waitsForBar(

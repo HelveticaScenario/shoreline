@@ -162,6 +162,9 @@ export function useEditorBuffers({
         dispatch({ newPath, oldPath, type: 'remotePathRenamed' });
     };
 
+    const adoptBufferId = (filePath: string, id: string) =>
+        dispatch({ filePath, id, type: 'adoptId' });
+
     const applyRemotePathDeleted = (filePath: string) =>
         dispatch({ filePath, type: 'remotePathDeleted' });
 
@@ -170,6 +173,7 @@ export function useEditorBuffers({
         ...files,
         ...tabs,
         activeBufferId,
+        adoptBufferId,
         applyRemoteContent,
         applyRemotePathDeleted,
         applyRemotePathRenamed,

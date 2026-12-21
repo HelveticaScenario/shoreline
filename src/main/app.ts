@@ -110,6 +110,7 @@ import {
 } from './performanceWindow';
 import { CommittedSlots } from './committedSlots';
 import { createSlotRuns } from './slotRuns';
+import { createStandingRunsReader } from './standingRuns';
 import { PatchRuns } from './dsl/patchRuns';
 import { isQueued } from './patchUpdateRetry';
 import { editedValue, setValue } from '../shared/paramOps';
@@ -1190,6 +1191,11 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
         };
     }
 });
+
+registerIPCHandler(
+    'DSL_STANDING_RUNS',
+    createStandingRunsReader({ committedSlots, lspSupervisor, synth }),
+);
 
 registerIPCHandler('VIDEO_GET_SHADER', () => getVideoShader());
 setVideoTapSource({

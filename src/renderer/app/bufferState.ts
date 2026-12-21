@@ -54,6 +54,11 @@ export type BufferAction =
     | { type: 'edit'; bufferId: string | undefined; content: string }
     /** Apply a remote peer's Yjs edit without pinning a preview tab. */
     | { type: 'remoteEdit'; bufferId: string | undefined; content: string }
+    /**
+     * Give a file buffer the stable id its patch was run under, unless
+     * another buffer holds it, so its next run continues that patch.
+     */
+    | { type: 'adoptId'; filePath: string; id: string }
     /** End a buffer's preview so that opening another leaves it open. */
     | { type: 'keep'; bufferId: string }
     | { type: 'close'; bufferId: string }
@@ -238,6 +243,17 @@ export const bufferReducer = (
                     withBufferContent(b, action.content),
                 ),
             };
+        case 'adoptId':
+            return buffers.some((b) => b.id === action.id)
+                ? state
+                : {
+                      ...state,
+                      buffers: updateFileBuffer(
+                          buffers,
+                          action.filePath,
+                          (b) => ({ ...b, id: action.id }),
+                      ),
+                  };
         case 'keep':
             return {
                 ...state,

@@ -213,7 +213,7 @@ export function createSessionPatchStaging(
         committedSlots.record(
             request.sourceId,
             request.source,
-            staged.sub.plan,
+            { moduleIdRemap: placement.moduleIdRemap, sub: staged.sub },
             staged.updateId,
         );
         if (

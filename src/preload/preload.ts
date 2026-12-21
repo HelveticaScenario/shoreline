@@ -79,6 +79,10 @@ export interface ElectronAPI {
 
     // DSL operations
     executeDSL: (request: DslExecuteRequest) => Promise<DSLExecuteResult>;
+    /** The run the engine plays, then the one waiting for its bar. */
+    getStandingRuns: Promisify<
+        IPCHandlers[typeof IPC_CHANNELS.DSL_STANDING_RUNS]
+    >;
     /** Calls back with each stage of the patch run in flight. */
     onRunActivity: (callback: (activity: RunActivity) => void) => () => void;
     languageServer: {
@@ -420,6 +424,7 @@ const electronAPI: ElectronAPI = {
 
     // DSL operations
     executeDSL: (request) => invokeIPC('DSL_EXECUTE', request),
+    getStandingRuns: (request) => invokeIPC('DSL_STANDING_RUNS', request),
     onRunActivity: menuEventHandler<[RunActivity]>(IPC_CHANNELS.RUN_ACTIVITY),
     languageServer: {
         connect: (id) => ipcRenderer.send(LANGUAGE_SERVER_CONNECT_CHANNEL, id),

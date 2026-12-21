@@ -1,4 +1,10 @@
-import { useEffect, useEffectEvent, useRef, useSyncExternalStore } from 'react';
+import {
+    useEffect,
+    useEffectEvent,
+    useRef,
+    useState,
+    useSyncExternalStore,
+} from 'react';
 import {
     fromUntitledSessionPath,
     isSessionUntitledPath,
@@ -79,6 +85,9 @@ export function useSession({
         subscribeSessionBridge,
         getSessionBridgeState,
     );
+
+    /** Whether `snapshot` says which session, if any, the window is in. */
+    const [isLoaded, setIsLoaded] = useState(false);
 
     const prevRoleRef = useRef(snapshot.role);
     const prevStatusRef = useRef(snapshot.status);
@@ -268,7 +277,8 @@ export function useSession({
                     handleState(s);
                 }
             })
-            .catch(() => {});
+            .catch(() => {})
+            .finally(() => setIsLoaded(true));
 
         const offState = electronAPI.session.onState((s) => {
             receivedPushRef.current = true;
@@ -366,6 +376,7 @@ export function useSession({
         approveJoin,
         denyJoin,
         host,
+        isLoaded,
         join,
         leave,
         openSessionPath,

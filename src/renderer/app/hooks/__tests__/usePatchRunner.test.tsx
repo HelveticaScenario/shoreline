@@ -9,6 +9,7 @@ const { electronAPI, editorNow, inSession } = vi.hoisted(() => ({
     editorNow: { current: null as unknown },
     electronAPI: {
         executeDSL: vi.fn(),
+        getStandingRuns: vi.fn(),
         languageServer: { patchClosed: vi.fn() },
         session: { playbackRun: vi.fn() },
         synthesizer: { getModuleParams: vi.fn(), stop: vi.fn() },
@@ -39,6 +40,7 @@ import {
     getSlotRunState,
     syncCommittedControlIntent,
 } from '../../slotRunState';
+import { readRunBuffers } from '../../runBuffers';
 import { usePatchRunner } from '../usePatchRunner';
 
 const PATCH = 'file:///song.sl';
@@ -119,6 +121,7 @@ const transport = (applied: number, cancelled = 0) =>
 
 beforeEach(() => {
     vi.clearAllMocks();
+    window.sessionStorage.clear();
     electronAPI.synthesizer.getModuleParams.mockResolvedValue({});
     editorNow.current = null;
     inSession.current = false;
@@ -456,4 +459,70 @@ test('shows a solo clicked while the patch compiled once it plays', async () => 
     await submitted;
     expect(mixer.store.output('bass')?.solo).toBe(true);
     expect(mixer.store.output('lead')?.mute).toBe(false);
+});
+
+describe('a patch playing before the window loaded', () => {
+    const SONG = { bufferId: 'song.sl', sourceId: 'song' };
+    const OTHER = { bufferId: 'other.sl', sourceId: 'other' };
+    const standing = (result: DSLExecuteResult, sourceId = 'song') => ({
+        result,
+        source: 'kick: $saw(1)',
+        sourceId,
+    });
+
+    test('is shown as it plays, with none of its code marked as new', async () => {
+        const { runner } = opened();
+        const solo = { ...track('lead'), solo: true };
+        electronAPI.getStandingRuns.mockResolvedValue([
+            standing({
+                ...MIXED,
+                appliedPatch: { vuMeters: [solo] },
+                slotDiff: { addedSlots: ['kick'], updatedSlots: [] },
+            } as unknown as DSLExecuteResult),
+        ]);
+        await act(() => runner.pickUp([SONG]));
+        expect(electronAPI.getStandingRuns).toHaveBeenCalledWith({
+            editor: {
+                source: 'kick: $saw(1)',
+                sourceId: 'song',
+                uri: PATCH,
+                version: 1,
+            },
+        });
+        expect(mixer.store.outputs).toEqual([solo]);
+        expect(runner.shownBufferId).toBe('song.sl');
+        expect(runner.running).toEqual(SONG);
+        expect(getSlotRunState().changedSlotIds.size).toBe(0);
+        expect(readRunBuffers()).toEqual([SONG, SONG]);
+    });
+
+    test('gives way at its bar to the update that was waiting', async () => {
+        const { runner } = opened();
+        electronAPI.getStandingRuns.mockResolvedValue([
+            standing(MIXED),
+            standing({ ...PLAYED, queued: true }, 'other'),
+        ]);
+        await act(() => runner.pickUp([SONG, OTHER]));
+        expect(runner.shownBufferId).toBe('song.sl');
+        expect(readRunBuffers()).toEqual([SONG, OTHER]);
+        act(() => runner.settleQueuedUpdate(transport(QUEUED)));
+        expect(runner.shownBufferId).toBe('other.sl');
+    });
+
+    test('stays off screen once this window has run a patch', async () => {
+        const { runner } = opened();
+        let answer!: (runs: unknown[]) => void;
+        electronAPI.getStandingRuns.mockReturnValue(
+            new Promise((resolve) => {
+                answer = resolve;
+            }),
+        );
+        const pickedUp = runner.pickUp([SONG]);
+        electronAPI.executeDSL.mockResolvedValue(PLAYED);
+        await act(() => runner.submit());
+        answer([standing(MIXED)]);
+        await act(() => pickedUp);
+        expect(mixer.store.outputs).toEqual([]);
+        expect(runner.patchUi.sliderDefs).toEqual([SLIDER]);
+    });
 });

@@ -8,7 +8,8 @@ import {
 import type { editor } from 'monaco-editor';
 import './App.css';
 import { codeStyleFromPrettier } from '@shoreline/lang';
-import { formatBufferLabel, getBufferId } from './app/buffers';
+import { findBuffer } from './app/bufferList';
+import { formatBufferLabel, getBufferId, isUntitledId } from './app/buffers';
 import { useAppCommands } from './app/hooks/useAppCommands';
 import { useControlActions, useControlViews } from './app/hooks/useControls';
 import { useEditorBuffers } from './app/hooks/useEditorBuffers';
@@ -16,11 +17,13 @@ import { type EngineFrame, useEngineFrames } from './app/hooks/useEngineFrames';
 import { useFileActions } from './app/hooks/useFileActions';
 import { useLatestCode } from './app/hooks/useLatestCode';
 import { usePatchErrors } from './app/hooks/usePatchErrors';
+import { usePatchPickup } from './app/hooks/usePatchPickup';
 import { usePatchRunner } from './app/hooks/usePatchRunner';
 import { usePerformanceWindow } from './app/hooks/usePerformanceWindow';
 import { useRecording } from './app/hooks/useRecording';
 import { useTestApi } from './app/hooks/useTestApi';
 import { useWorkspace } from './app/hooks/useWorkspace';
+import type { RunBuffer } from './app/runBuffers';
 import { ScopeCanvases } from './app/scopeCanvases';
 import { applyRemoteControl } from './app/remoteControlApply';
 import { updateTransport } from './app/transportStore';
@@ -240,6 +243,24 @@ function App() {
             patch.applySessionPlayback(command);
         },
         workspaceRoot: workspace.root,
+    });
+    const openRunBuffer = async ({ bufferId, sourceId }: RunBuffer) => {
+        const sessionPath = toSessionBufferPath(bufferId);
+        if (isInMultiplayerSession() && sessionPath) {
+            await session.openSessionPath(sessionPath, true);
+        } else if (findBuffer(buffers, bufferId)) {
+            files.setActiveBufferId(bufferId);
+        } else if (!isUntitledId(bufferId)) {
+            await files.openAbsoluteFile(bufferId);
+        }
+        files.adoptBufferId(bufferId, sourceId);
+    };
+    usePatchPickup({
+        activeBufferId,
+        editorInstance,
+        isReady: workspace.isLoaded && session.isLoaded,
+        openBuffer: openRunBuffer,
+        pickUp: patch.pickUp,
     });
     const joinSession = async (options: Parameters<typeof session.join>[0]) => {
         if (!(await fileActions.settleDirtyFiles())) {
