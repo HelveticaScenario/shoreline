@@ -1,7 +1,7 @@
 /**
- * Tests a packaged app as a user gets it: its fuses, the type checker unpacked
- * beside the archive, one squiggle, one completion and one run in the real
- * window, and nothing left running after it quits.
+ * Tests a packaged app as a user gets it: its fuses, its UUID, the type checker
+ * unpacked beside the archive, one squiggle, one completion and one run in the
+ * real window, and nothing left running after it quits.
  *
  *     node scripts/test-packaged.mjs [folder] [--no-launch]
  *
@@ -23,6 +23,7 @@ import { FuseState, FuseV1Options, getCurrentFuseWire } from '@electron/fuses';
 import { chromium, expect } from '@playwright/test';
 import forgeConfig from '../forge.config.ts';
 import { resolveTscExecutable } from '../src/lsp/tscExecutable.ts';
+import { hasOwnMachoUuid } from './release/machoUuid.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { productName: PRODUCT } = JSON.parse(
@@ -144,6 +145,16 @@ async function checkFuses(app) {
         if (wire[fuse] !== want) {
             fail(`fuse ${FuseV1Options[fuse]} is not ${on ? 'on' : 'off'}`);
         }
+    }
+}
+
+/**
+ * macOS never offers the local network permission to an app that shares its
+ * UUID with another, so the package must not keep Electron's.
+ */
+function checkUuid(app) {
+    if (!hasOwnMachoUuid(app.executable)) {
+        fail(`${app.executable} still has Electron's UUID`);
     }
 }
 
@@ -320,6 +331,10 @@ async function testPackaged(source, { launches }) {
         console.log('ok  fuses');
         const tsc = checkTsc(app);
         console.log('ok  tsc is unpacked and runs');
+        if (platform === 'darwin') {
+            checkUuid(app);
+            console.log('ok  executable UUID');
+        }
         if (platform === 'darwin' && checkSignature(app)) {
             console.log('ok  signature');
         }
