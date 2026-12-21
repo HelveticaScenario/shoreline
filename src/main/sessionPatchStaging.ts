@@ -21,7 +21,7 @@ import {
 } from './enginePlacement';
 import { executeResultOf } from './executeResult';
 import type { PatchSubmission } from './patchSubmission';
-import { waitsForBar } from './patchUpdateRetry';
+import { stampToSend, waitsForBar } from './patchUpdateRetry';
 import { reportRunActivity } from './runActivity';
 import { slotsRunError, type SlotRunExecution } from './slotRunExecution';
 import type { SlotRunHost } from './slotRunHost';
@@ -147,7 +147,11 @@ export function createSessionPatchStaging(
         reportRunActivity({ kind: 'preparing' });
         const { errors, updateId } = await synth.preparePatchAsync(
             sub.execution.patch,
-            stamp,
+            stampToSend(
+                synth,
+                placement.playingSourceId !== null && !placement.reconciled,
+                stamp,
+            ),
         );
         if (errors.length > 0) {
             throw new Error(

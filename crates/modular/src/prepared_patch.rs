@@ -127,6 +127,7 @@ impl AudioState {
             update_id,
             immediate: matches!(trigger, QueuedTrigger::Immediate) && at_bar.is_none(),
             cancel_requested: false,
+            switches_buffer: reset_clock,
             settlement,
             modules,
             remaps,

@@ -6,7 +6,7 @@ import type { DSLExecutionResult } from './dsl/executor';
 import type { SlotSubprogramResult } from './dsl/slotExecutor';
 import type { EnginePlacer } from './enginePlacement';
 import { executeResultOf, type EngineOutcome } from './executeResult';
-import { prepareRetry, waitsForBar } from './patchUpdateRetry';
+import { prepareRetry, stampToSend, waitsForBar } from './patchUpdateRetry';
 import type { SlotRunHost } from './slotRunHost';
 import { updateVideoShader } from './videoBridge';
 
@@ -74,7 +74,7 @@ export function createPatchSubmission(host: SlotRunHost) {
                 patch,
                 trigger,
                 resetClock,
-                stamp,
+                stampToSend(synth, resetClock, stamp),
                 atBar,
             );
             const outcome = {

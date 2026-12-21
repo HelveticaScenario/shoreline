@@ -22,11 +22,7 @@ impl AudioState {
         if !self.prune_patches(&mut state) {
             return Vec::new();
         }
-        let Some(index) = state
-            .patches
-            .iter()
-            .position(|patch| patch.update_id == update_id && !patch.cancel_requested)
-        else {
+        let Some(index) = state.replay_index(update_id) else {
             return Vec::new();
         };
         let constructors = modular_core::dsp::get_constructors();

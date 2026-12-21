@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'Mute, solo and mixer moves made while another patch waits for its bar change only the patch still playing: they go into its code, reach everyone in a session at once, and no longer carry over to a track of the same name in the next patch.'
+time: 2026-12-20T22:50:00.019163-05:00

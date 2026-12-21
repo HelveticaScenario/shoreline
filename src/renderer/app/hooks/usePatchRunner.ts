@@ -157,10 +157,13 @@ export function usePatchRunner({
             renameSlotRunBuffer(prev.bufferId, running.bufferId);
         }
         runningRef.current = running;
-        if (running.bufferId !== null) {
-            mixer.edits.setBufferPath(running.bufferId);
+    }, [running]);
+    // The mixer shows the patch on screen until a queued one takes over.
+    useEffect(() => {
+        if (shownBufferId !== null) {
+            mixer.edits.setBufferPath(shownBufferId);
         }
-    }, [mixer, running]);
+    }, [mixer, shownBufferId]);
 
     // Saving an untitled buffer or renaming a file changes the running
     // buffer's path identity, which follows it here. An untitled buffer's
@@ -502,6 +505,9 @@ export function usePatchRunner({
             return;
         }
         renameSlotRunBuffer(oldBufferId, newBufferId);
+        setShownBufferId((shown) =>
+            shown === oldBufferId ? newBufferId : shown,
+        );
         const cur = runningRef.current;
         if (cur.bufferId === oldBufferId || cur.sourceId === oldBufferId) {
             const target = buffers.find((b) => getBufferId(b) === newBufferId);

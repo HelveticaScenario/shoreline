@@ -18,6 +18,8 @@ const { electronAPI, editorNow, inSession } = vi.hoisted(() => ({
 vi.mock('../../../electronAPI', () => ({ default: electronAPI }));
 vi.mock('../../../session/sessionBridge', async (importActual) => ({
     ...(await importActual<object>()),
+    activeSessionBufferPath: (bufferId: string) =>
+        inSession.current ? bufferId : null,
     isInMultiplayerSession: () => inSession.current,
     toSessionBufferPath: (bufferId: string) => bufferId,
 }));
@@ -63,7 +65,12 @@ const errors = {
     showFailure: vi.fn(),
     validationErrors: null,
 };
-const panel = { commit: vi.fn(), flushCode: vi.fn(), stage: () => [] };
+const panel = {
+    commit: vi.fn(),
+    discardPending: vi.fn(),
+    flushCode: vi.fn(),
+    stage: () => [],
+};
 
 /** The mixer of the runner `mountRunner` last mounted. */
 let mixer: MixerController;
@@ -302,6 +309,26 @@ describe('a run queued for the next bar', () => {
         expect(getSlotRunState().committedSources.get('track:kick')).toBe(
             level(3),
         );
+    });
+
+    test("keeps the mixer's edits on the playing patch's buffer until it applies", async () => {
+        inSession.current = true;
+        const runner = mountRunner();
+        electronAPI.executeDSL.mockResolvedValue(PLAYED);
+        const play = (bufferPath: string, trigger: 'Immediate' | 'NextBar') =>
+            act(async () =>
+                runner.applySessionPlayback({
+                    bufferPath,
+                    kind: 'run',
+                    source: 'kick: $saw(1)',
+                    trigger,
+                } as never),
+            );
+        await play('song.sl', 'Immediate');
+        await play('other.sl', 'NextBar');
+        expect(mixer.edits.getSessionBufferPath()).toBe('song.sl');
+        await act(async () => runner.settleQueuedUpdate(transport(QUEUED)));
+        expect(mixer.edits.getSessionBufferPath()).toBe('other.sl');
     });
 
     test("that is cancelled keeps the playing patch's errors", async () => {

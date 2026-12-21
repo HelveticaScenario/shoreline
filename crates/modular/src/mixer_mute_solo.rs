@@ -14,7 +14,7 @@ use crate::patch_edits::SettledPatch;
 
 impl AudioState {
     /// Set strip `key`'s mute and solo (each `None` left as it is) in the
-    /// playing patch and in any queued patch not being cancelled, rebuilding
+    /// playing patch and in the queued patch that takes its edits, rebuilding
     /// every mute module whose gate changes. Nothing changes unless every
     /// rebuild for the playing patch succeeds. Returns the playing patch's
     /// gates, by strip key, and the rebuilt modules to send. Main thread.
@@ -36,17 +36,14 @@ impl AudioState {
         let mut rebuilt = Vec::new();
         self.rebuild_mutes(&state.patches[0], &live, false, sample_rate, &mut rebuilt)?;
 
-        let queued_index = state.patches.len() - 1;
-        let queued = (queued_index > 0 && !state.patches[queued_index].cancel_requested)
-            .then(|| state.patches[queued_index].mixer.clone())
-            .flatten()
-            .and_then(|mut mixer| {
-                set_strip_flags(&mut mixer, key, mute, solo).ok()?;
-                Some(mixer)
-            });
-        if let Some(ref mixer) = queued {
+        let queued = state.queued_index().and_then(|index| {
+            let mut mixer = state.patches[index].mixer.clone()?;
+            set_strip_flags(&mut mixer, key, mute, solo).ok()?;
+            Some((index, mixer))
+        });
+        if let Some((index, ref mixer)) = queued {
             self.rebuild_mutes(
-                &state.patches[queued_index],
+                &state.patches[index],
                 mixer,
                 true,
                 sample_rate,
@@ -57,8 +54,8 @@ impl AudioState {
         state.commit(&rebuilt);
         let gates = effective_strip_gates(&live.strips);
         state.patches[0].mixer = Some(live);
-        if let Some(mixer) = queued {
-            state.patches[queued_index].mixer = Some(mixer);
+        if let Some((index, mixer)) = queued {
+            state.patches[index].mixer = Some(mixer);
         }
         let stamp = state.edits.next_stamp();
         state.mixer_edits.record(stamp, key, mute, solo);
@@ -89,11 +86,7 @@ impl AudioState {
         if !self.prune_patches(&mut state) {
             return Vec::new();
         }
-        let Some(index) = state
-            .patches
-            .iter()
-            .position(|patch| patch.update_id == update_id && !patch.cancel_requested)
-        else {
+        let Some(index) = state.replay_index(update_id) else {
             return Vec::new();
         };
         let Some(mut mixer) = state.patches[index].mixer.clone() else {

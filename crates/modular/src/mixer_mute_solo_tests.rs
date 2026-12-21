@@ -179,6 +179,30 @@ fn a_click_reaches_a_queued_patch_by_that_patchs_own_gates() {
 }
 
 #[test]
+fn a_click_on_the_playing_patch_leaves_a_queued_one_of_another_buffer() {
+    let state = create_test_audio_state();
+    let tracks = [("bass", false, false), ("lead", false, false)];
+    apply(&state, mixed(&tracks), 1, QueuedTrigger::Immediate);
+    let stamp = state.edit_stamp();
+    let switched = state.apply_patch(
+        submission(mixed(&tracks), 2),
+        CommitTiming {
+            reset_clock: true,
+            ..CommitTiming::on(QueuedTrigger::NextBar)
+        },
+        None,
+    );
+    assert!(switched.is_ok(), "the patch applies");
+    let (gates, rebuilt) = state
+        .edit_mixer_mute_solo("lead", None, Some(true), SR)
+        .unwrap();
+    assert!(!gates["bass"]);
+    assert!(rebuilt.iter().all(|r| r.update_id == 1));
+    assert!(state.replay_mixer_edits_since(2, stamp, SR).is_empty());
+    assert!(state.mixer_gates(2).unwrap()["bass"]);
+}
+
+#[test]
 fn the_playing_mixer_outlasts_a_cancelled_queued_patch_until_a_stop() {
     let state = create_test_audio_state();
     apply(

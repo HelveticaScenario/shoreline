@@ -17,7 +17,7 @@ import {
 import { executeResultOf } from './executeResult';
 import type { PatchSubmission } from './patchSubmission';
 import { reportRunActivity } from './runActivity';
-import { waitsForBar } from './patchUpdateRetry';
+import { stampToSend, waitsForBar } from './patchUpdateRetry';
 import { slotsRunError, type SlotRunExecution } from './slotRunExecution';
 import type { SlotRunHost } from './slotRunHost';
 
@@ -70,7 +70,11 @@ export function createSlotRunCommit(
             const placement = place();
             const { errors, updateId } = await synth.preparePatchAsync(
                 patch,
-                stamp,
+                stampToSend(
+                    synth,
+                    isBufferSwitch(placement.playingSourceId, sourceId),
+                    stamp,
+                ),
             );
             if (signal.aborted) {
                 synth.discardPreparedPatch(updateId);
