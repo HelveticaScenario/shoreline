@@ -1,0 +1,79 @@
+## What gets recorded
+
+Every patch in your workspace folder keeps its own history, so you can always
+get back to a sound you liked. Shoreline adds to it as you play:
+
+- **Updates.** Each update (<Key command="shoreline.updatePatch" />) that
+  changes what you hear adds a node, with the time, tempo and bar it landed
+  on. An update that plays the same code again, or one you cancel, adds
+  nothing.
+- **Live controls.** Moving a slider, pressing a toggle, or changing the
+  mixer, an EQ or keyframes adds a node too. A run of moves on one control
+  makes a single node once it settles.
+- **Saves.** Each save (<Key command="shoreline.save" />) adds a node holding
+  exactly what the buffer held, even code that doesn't run yet.
+
+An untitled buffer starts its history the first time you save it, and a patch
+outside the workspace folder keeps none. A patch keeps its history when you
+rename or move it in Shoreline, and when you do so elsewhere without changing
+it since its last save.
+
+## The History tab
+
+Open **History** in the sidebar to see the history of the patch you are
+editing. It has three views:
+
+| View            | Shows                                                    |
+| --------------- | -------------------------------------------------------- |
+| **Saves**       | every save, and edits kept before a Restore              |
+| **Tagged**      | the moments you starred, labelled or named as a scene    |
+| **All Updates** | every change in what played                              |
+
+Newest is at the top. When you go back to an earlier moment and carry on from
+there, the rows split onto a second rail, so each branch of your jam stays
+readable. A hollow dot is an update, a filled diamond a save, a hollow diamond
+edits kept before a Restore, and a ring marks what is playing right now. Each
+row names what changed: `+pad` for a new track, `−lead` for one taken out,
+`bass: cutoff 800` for a changed setting.
+
+## Stars, labels and scenes
+
+Each row's **⋯** menu stars it, gives it labels, or names it as a scene, such
+as `intro` or `drop`. A scene name points at one moment, so naming another
+moment `intro` moves the name there. Starred, labelled and scene moments all
+show in the **Tagged** view.
+
+## Previewing a moment
+
+Click a row to see its code over the editor, read only. Highlights show how it
+differs from your buffer: changed settings are outlined, tracks your buffer
+doesn't have are shaded, and tracks only your buffer has are named, struck
+through, where they would sit. Nothing you hear changes, and updating still
+plays your buffer. Press <Key command="shoreline.closePanel" /> or the **✕**
+button in the banner to return to it.
+
+## Restoring and branching
+
+**Restore** in the preview's banner puts that moment's code in your buffer as
+a single edit, so one undo brings your code back. If the buffer held edits
+that were neither playing nor saved, they are first kept as an **Unsaved
+edits** row in the Saves view, so nothing is lost.
+
+Restoring doesn't change the sound by itself: update when you are ready. That
+update, and the next save, carry on from the restored moment, starting a new
+branch beside the old one.
+
+## In a session
+
+In a multiplayer session the host's workspace keeps the history. It records
+everyone's updates, live control moves and saves, each under the name of the
+player who made it. Guests can browse and preview the history; only the host
+can star, label, name scenes or restore.
+
+## History and git
+
+Histories live in `.shoreline/history` inside the workspace folder, one file
+per patch. They are safe to commit: Shoreline also writes a
+`.shoreline/.gitattributes` that lets git merge two machines' histories, which
+then show as branches side by side. To keep them out of a repository, add
+`.shoreline/history/` to your `.gitignore`.

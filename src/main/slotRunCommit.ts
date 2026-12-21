@@ -44,9 +44,9 @@ export function createSlotRunCommit(
         executionOptions,
         lspSubprogramTranspiler,
     }: SlotRunExecution,
-    { noteRun, submitExecution }: PatchSubmission,
+    { noteRun, recordRun, submitExecution }: PatchSubmission,
 ) {
-    const { appliedPatch, committedSlots, maxBaselineRetries, synth } = host;
+    const { appliedPatch, maxBaselineRetries, synth } = host;
 
     /**
      * Place `sub`'s patch and prepare all Rust modules and `prepare_resources`
@@ -182,12 +182,7 @@ export function createSlotRunCommit(
             updateId,
         );
         noteRun(request, execution, updateId, placement.placedVideo);
-        committedSlots.record(
-            request.sourceId,
-            request.source,
-            { moduleIdRemap, sub },
-            updateId,
-        );
+        recordRun(request, { moduleIdRemap, sub }, updateId);
         const queued = waitsForBar(
             request.trigger,
             resetClock,

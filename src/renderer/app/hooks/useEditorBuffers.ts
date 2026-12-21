@@ -8,11 +8,8 @@ import {
     initialBufferState,
     type BufferState,
 } from '../bufferState';
-import {
-    DEFAULT_PATCH,
-    readUnsavedBuffers,
-    saveUnsavedBuffers,
-} from '../buffers';
+import { DEFAULT_PATCH } from '../../../shared/defaultPatch';
+import { readUnsavedBuffers, saveUnsavedBuffers } from '../buffers';
 import { createEditorViewStates } from '../editorViewStates';
 import { useBufferDiskSync } from './useBufferDiskSync';
 import { useBufferSaving } from './useBufferSaving';

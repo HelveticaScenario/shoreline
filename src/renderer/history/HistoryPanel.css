@@ -1,0 +1,324 @@
+.history-panel {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    font-size: var(--text-base);
+}
+
+.history-view-switcher {
+    display: flex;
+    gap: var(--space-1);
+    padding: var(--space-2);
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.history-view-switcher button {
+    flex: 1;
+    padding: var(--space-1) var(--space-2);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+    background: transparent;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+}
+
+.history-view-switcher button:hover {
+    color: var(--text-primary);
+    background: var(--bg-hover);
+}
+
+.history-view-switcher button.active {
+    color: var(--text-primary);
+    background: var(--bg-tertiary);
+    border-color: var(--border-strong);
+}
+
+.history-empty {
+    margin: var(--space-4) var(--space-3);
+    color: var(--text-muted);
+    font-size: var(--text-md);
+}
+
+.history-rows {
+    flex: 1;
+    margin: 0;
+    padding: var(--space-1) 0;
+    overflow-y: auto;
+    list-style: none;
+}
+
+/* Rows sit flush so each row's rails meet the next row's. */
+.history-row {
+    display: flex;
+    align-items: stretch;
+    min-height: 30px;
+    padding: 0 var(--space-2);
+    cursor: pointer;
+}
+
+.history-row:hover {
+    background: var(--bg-hover);
+}
+
+.history-row:focus-visible {
+    outline: 1px solid var(--color-focus-ring);
+    outline-offset: -1px;
+}
+
+/* The node shown over the editor. */
+.history-row[data-previewing] {
+    background: var(--bg-tertiary);
+    box-shadow: inset 2px 0 0 var(--palette-sky);
+}
+
+/* Size containment drops the SVG's default 150px height, so the rails take
+   the row's height rather than setting it. */
+.history-rails {
+    flex: none;
+    align-self: stretch;
+    contain: size;
+    overflow: visible;
+    stroke-width: 1.5;
+    fill: none;
+}
+
+/* Lane colours: the palette, muted toward the secondary text colour. */
+.history-lane-0 {
+    --rail: color-mix(
+        in oklch,
+        var(--palette-frost),
+        var(--text-secondary) 40%
+    );
+}
+.history-lane-1 {
+    --rail: color-mix(
+        in oklch,
+        var(--palette-mauve),
+        var(--text-secondary) 40%
+    );
+}
+.history-lane-2 {
+    --rail: color-mix(
+        in oklch,
+        var(--palette-apricot),
+        var(--text-secondary) 40%
+    );
+}
+.history-lane-3 {
+    --rail: color-mix(in oklch, var(--palette-sky), var(--text-secondary) 40%);
+}
+.history-lane-4 {
+    --rail: color-mix(
+        in oklch,
+        var(--palette-coral),
+        var(--text-secondary) 40%
+    );
+}
+.history-lane-5 {
+    --rail: color-mix(in oklch, var(--palette-teal), var(--text-secondary) 40%);
+}
+.history-lane-6 {
+    --rail: color-mix(
+        in oklch,
+        var(--palette-amber),
+        var(--text-secondary) 40%
+    );
+}
+.history-lane-7 {
+    --rail: color-mix(in oklch, var(--palette-gold), var(--text-secondary) 40%);
+}
+
+.history-rails line {
+    stroke: var(--rail);
+}
+
+.history-marker-update {
+    fill: var(--bg-secondary);
+    stroke: var(--rail);
+}
+
+.history-row:hover .history-marker-update {
+    fill: var(--bg-hover);
+}
+
+.history-row[data-previewing] .history-marker-update {
+    fill: var(--bg-tertiary);
+}
+
+.history-marker-save {
+    fill: var(--palette-sky);
+    stroke: none;
+}
+
+.history-marker-stash {
+    fill: var(--bg-secondary);
+    stroke: var(--palette-sky);
+}
+
+.history-marker-sounding {
+    fill: none;
+    stroke: var(--palette-teal);
+    stroke-width: 1.5;
+}
+
+.history-row-body {
+    flex: 1;
+    min-width: 0;
+    padding: var(--space-1) 0 var(--space-1) var(--space-2);
+}
+
+.history-row-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0 var(--space-2);
+    min-height: 16px;
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
+}
+
+.history-row-time {
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+}
+
+.history-row[data-sounding] .history-row-time {
+    color: var(--palette-teal);
+}
+
+.history-row-by {
+    color: var(--session-accent);
+}
+
+.history-row-star {
+    color: var(--palette-gold);
+    fill: var(--palette-gold);
+}
+
+.history-row-tags,
+.history-row-facets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    margin-top: var(--space-1);
+}
+
+.history-row-summary {
+    margin-top: 2px;
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+}
+
+.history-chip {
+    max-width: 100%;
+    padding: 0 var(--space-1);
+    overflow: hidden;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    line-height: 16px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+}
+
+.history-facet-added {
+    color: color-mix(in oklch, var(--palette-teal), var(--text-secondary) 40%);
+}
+
+.history-facet-removed {
+    color: color-mix(in oklch, var(--palette-coral), var(--text-secondary) 40%);
+}
+
+.history-facet-more {
+    color: var(--text-muted);
+    border-style: dashed;
+}
+
+.history-chip-label {
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+}
+
+.history-chip-scene {
+    color: var(--palette-gold);
+    border-color: color-mix(in oklch, var(--palette-gold), transparent 60%);
+}
+
+.history-row-menu {
+    position: relative;
+    margin-left: auto;
+}
+
+.history-row-menu-button {
+    display: flex;
+    padding: 0 var(--space-1);
+    color: var(--text-muted);
+    background: transparent;
+    border: none;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    opacity: 0;
+}
+
+.history-row:hover .history-row-menu-button,
+.history-row-menu-button:focus-visible,
+.history-row-menu-button[aria-expanded='true'] {
+    opacity: 1;
+}
+
+.history-row-menu-button:hover {
+    color: var(--text-primary);
+    background: var(--bg-surface);
+}
+
+.history-row-menu-popover {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    z-index: var(--z-popover);
+    display: flex;
+    flex-direction: column;
+    min-width: 22ch;
+    padding: var(--space-1);
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-popover);
+}
+
+.history-row-menu-popover button {
+    padding: var(--space-1) var(--space-2);
+    font-size: var(--text-md);
+    color: var(--text-primary);
+    text-align: left;
+    white-space: nowrap;
+    background: transparent;
+    border: none;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+}
+
+.history-row-menu-popover button:hover,
+.history-row-menu-popover button:focus-visible {
+    background: var(--bg-hover);
+}
+
+.history-row-menu-form input {
+    padding: var(--space-1) var(--space-2);
+    font-family: var(--font-mono);
+    font-size: var(--text-md);
+    color: var(--text-primary);
+    background: var(--bg-primary);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    outline: none;
+}
+
+.history-row-menu-form input:focus {
+    border-color: var(--color-focus-ring);
+}

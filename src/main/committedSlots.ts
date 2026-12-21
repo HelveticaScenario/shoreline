@@ -33,6 +33,7 @@ export interface PlayedSubmission {
     /** The run's source, or its committed slots assembled when some were held. */
     source: string;
     snapshots: ReadonlyMap<string, CommittedSlot>;
+    updateId: number;
 }
 
 /** An update the engine plays or holds for its bar. */
@@ -111,8 +112,8 @@ export class CommittedSlots {
         if (!applied) {
             return null;
         }
-        const { snapshots, source, sourceId } = applied;
-        return { snapshots, source, sourceId };
+        const { snapshots, source, sourceId, updateId } = applied;
+        return { snapshots, source, sourceId, updateId };
     }
 
     /**

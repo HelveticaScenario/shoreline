@@ -8,6 +8,7 @@ import type {
     SessionPlaybackCommand,
     SessionPlaybackRunResult,
 } from '../../shared/sessionTypes';
+import type { HistoryReader } from '../history/historyAccess';
 import { sanitizeCursor } from './clockSync';
 import type { AssetProgressUpdate } from './hostAssetBarrier';
 import type { ConnectedGuest, HostPeerRegistry } from './hostPeers';
@@ -19,6 +20,7 @@ import {
 } from './protocolControlSchemas';
 import {
     RpcCreateUntitledParamSchema,
+    RpcHistorySourceParamSchema,
     RpcPathParamSchema,
     RpcPlaybackRunParamSchema,
     RpcPromoteUntitledParamSchema,
@@ -52,7 +54,10 @@ export interface HostRpcTarget {
     loadFile: (
         normalizedPath: string,
     ) => Promise<{ content: string; savedContent: string; state: Uint8Array }>;
-    saveFile: (relativePath: string) => Promise<{ savedContent: string }>;
+    saveFile: (
+        relativePath: string,
+        senderId?: string,
+    ) => Promise<{ savedContent: string }>;
     writeFileContent: (
         relativePath: string,
         content: string,
@@ -69,7 +74,10 @@ export interface HostRpcTarget {
         untitledPath: string,
         filePath: string,
         content: string,
+        senderId?: string,
     ) => Promise<{ path: string; savedContent: string }>;
+    /** The host's patch histories, by workspace-relative path; none when it records none. */
+    readonly history: HistoryReader | undefined;
     createFolder: (relativePath: string) => Promise<{ path: string }>;
     renamePath: (
         oldPath: string,
@@ -165,6 +173,7 @@ export function registerHostRpcResponders(
             untitledPath,
             filePath,
             content,
+            peerId,
         );
         guest.openFiles.add(res.path);
         const step2 = target.docs.encodeSyncStep2(res.path);
@@ -176,7 +185,7 @@ export function registerHostRpcResponders(
 
     rpc.respond('saveFile', (params) => {
         const { path: rawPath } = RpcPathParamSchema.parse(params);
-        return target.saveFile(rawPath);
+        return target.saveFile(rawPath, peerId);
     });
 
     rpc.respond('writeFile', async (params) => {
@@ -190,6 +199,23 @@ export function registerHostRpcResponders(
             guest.channels.sendYjs({ filePath: normalized, payload: step2 });
         }
         return res;
+    });
+
+    rpc.respond('historyGet', async (params) => {
+        const { path: rawPath } = RpcPathParamSchema.parse(params);
+        return (
+            (await target.history?.view(normalizeRelativePath(rawPath))) ?? null
+        );
+    });
+
+    rpc.respond('historySource', async (params) => {
+        const { id, path: rawPath } = RpcHistorySourceParamSchema.parse(params);
+        return (
+            (await target.history?.source(
+                normalizeRelativePath(rawPath),
+                id,
+            )) ?? null
+        );
     });
 
     rpc.respond('createFolder', (params) => {

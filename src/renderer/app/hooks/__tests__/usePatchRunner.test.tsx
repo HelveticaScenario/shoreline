@@ -35,6 +35,7 @@ import type { VuMeterDef } from '../../../../shared/dsl/vuMeterTypes';
 import type { EqPanelController } from '../../../eq/eqPanelController';
 import type { KeyframesPanelController } from '../../../keyframes/keyframesPanelController';
 import { MixerController } from '../../../mixer/MixerController';
+import type { EditorBuffer } from '../../../types/editor';
 import {
     clearSlotRunState,
     getSlotRunState,
@@ -77,8 +78,11 @@ const panel = {
 /** The mixer of the runner `mountRunner` last mounted. */
 let mixer: MixerController;
 
-/** A mounted runner, whose fields follow each render. */
-function mountRunner(getCode = () => 'kick: $saw(1)') {
+/** A mounted runner over `buffers`, whose fields follow each render. */
+function mountRunner(
+    getCode = () => 'kick: $saw(1)',
+    buffers: EditorBuffer[] = [],
+) {
     const runner = {} as ReturnType<typeof usePatchRunner>;
     mixer = new MixerController({
         setMixerMuteSolo: () => Promise.resolve({}),
@@ -90,7 +94,7 @@ function mountRunner(getCode = () => 'kick: $saw(1)') {
             usePatchRunner({
                 activeBufferId: 'song.sl',
                 activeSourceId: 'song',
-                buffers: [],
+                buffers,
                 eqController: panel as unknown as EqPanelController,
                 errors,
                 getCode,
@@ -155,6 +159,29 @@ describe('a run', () => {
         await act(() => runner.submit());
         expect(electronAPI.executeDSL).toHaveBeenCalledWith(
             expect.objectContaining({ source: 'kick: $saw(2)' }),
+        );
+    });
+
+    test('names the patch file it runs, for its history', async () => {
+        const song = realTextModel('kick: $saw(1)', PATCH);
+        editorNow.current = { getModel: () => song.model };
+        const runner = mountRunner(undefined, [
+            {
+                content: 'kick: $saw(1)',
+                dirty: false,
+                filePath: 'song.sl',
+                id: 'song',
+                kind: 'file',
+                savedContent: 'kick: $saw(1)',
+            },
+        ]);
+        electronAPI.executeDSL.mockResolvedValue({
+            cancelled: true,
+            success: false,
+        });
+        await act(() => runner.submit());
+        expect(electronAPI.executeDSL).toHaveBeenCalledWith(
+            expect.objectContaining({ filePath: 'song.sl', sourceId: 'song' }),
         );
     });
 

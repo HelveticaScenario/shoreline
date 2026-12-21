@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { historyNodeIdSchema } from '../../shared/historySchemas';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type {
     AssetManifestEntry,
@@ -222,6 +223,10 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
         type: z.literal('pathDeleted'),
     }),
     z.object({
+        path: z.string().min(1).max(1024),
+        type: z.literal('historyChanged'),
+    }),
+    z.object({
         reqId: z.string().min(1).max(128),
         sha256: z.string().regex(/^[a-f0-9]{64}$/i),
         type: z.literal('assetReq'),
@@ -277,6 +282,11 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
 export type ControlMessage = z.infer<typeof ControlMessageSchema>;
 
 export const RpcPathParamSchema = z.object({
+    path: z.string().min(1).max(1024),
+});
+
+export const RpcHistorySourceParamSchema = z.object({
+    id: historyNodeIdSchema,
     path: z.string().min(1).max(1024),
 });
 

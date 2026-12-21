@@ -2,6 +2,7 @@ import type { PatchGraph } from '@modular/core';
 import type { DslExecuteRequest, DSLExecuteResult } from '../shared/ipcTypes';
 import type { CompiledVideoShader } from '../shared/video/videoGraph';
 import { isBufferSwitch } from './bufferSwitch';
+import type { SubmittedRun } from './committedSlots';
 import type { DSLExecutionResult } from './dsl/executor';
 import type { SlotSubprogramResult } from './dsl/slotExecutor';
 import type { EnginePlacer } from './enginePlacement';
@@ -15,10 +16,29 @@ export function createPatchSubmission(host: SlotRunHost) {
     const {
         appliedPatch,
         committedSlots,
+        history,
         lspSupervisor,
         maxBaselineRetries,
+        playedRuns,
         synth,
     } = host;
+
+    /** Records that the engine took `run`, of `request`, as update `updateId`. */
+    function recordRun(
+        request: DslExecuteRequest,
+        run: SubmittedRun,
+        updateId: number,
+    ): void {
+        const { editorSource, filePath, senderId, source, sourceId } = request;
+        history.noteSubmitted(updateId, {
+            bufferText: editorSource ?? source,
+            filePath,
+            senderId,
+            sourceId: sourceId ?? null,
+        });
+        committedSlots.record(sourceId, source, run, updateId);
+        playedRuns.submitted();
+    }
 
     /**
      * Sends the renderer and language server what `run` plays once the engine
@@ -118,9 +138,8 @@ export function createPatchSubmission(host: SlotRunHost) {
         const outcome = submitPlaced(run.patch, place, request, stamp);
         if (outcome.errors.length === 0) {
             noteRun(request, run, outcome.updateId, outcome.placedVideo);
-            committedSlots.record(
-                request.sourceId,
-                request.source,
+            recordRun(
+                request,
                 { moduleIdRemap: outcome.moduleIdRemap, sub },
                 outcome.updateId,
             );
@@ -128,7 +147,7 @@ export function createPatchSubmission(host: SlotRunHost) {
         return executeResultOf(run, outcome, sub);
     }
 
-    return { noteRun, submitExecution };
+    return { noteRun, recordRun, submitExecution };
 }
 
 export type PatchSubmission = ReturnType<typeof createPatchSubmission>;

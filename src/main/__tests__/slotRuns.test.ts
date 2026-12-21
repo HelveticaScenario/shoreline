@@ -97,13 +97,16 @@ function harness() {
         },
         updateRunRecords: vi.fn(),
     };
+    const history = { noteSubmitted: vi.fn() };
     const host = {
         activeWorkspaceRoot: () => '/ws',
         appliedPatch: new AppliedPatchState(),
         buildExecutionOptions: () => ({ sampleRate: 48_000 }),
         committedSlots,
+        history,
         lspSupervisor,
         maxBaselineRetries: 2,
+        playedRuns: { submitted: vi.fn() },
         remapOptions: {},
         synth: engine,
         videoTapSlots: new VideoTapSlots(),
@@ -111,11 +114,16 @@ function harness() {
     const runs = createSlotRuns(host);
 
     /** A DSL_EXECUTE of `lines` on buffer `song`. */
-    async function run(lines: string[], trigger?: QueuedTrigger) {
+    async function run(
+        lines: string[],
+        trigger?: QueuedTrigger,
+        extra: Partial<DslExecuteRequest> = {},
+    ) {
         const request: DslExecuteRequest = {
             source: lines.join('\n'),
             sourceId: 'song',
             trigger,
+            ...extra,
         };
         const staged = runs.tryCommitStagedSessionPatch(request);
         if (staged) {
@@ -129,7 +137,7 @@ function harness() {
         );
         return runs.commitPreparedSlotSubprogram(request, 0, prepared);
     }
-    return { compiledUris, engine, run, runs };
+    return { compiledUris, engine, history, run, runs };
 }
 
 describe('slot runs against the engine', () => {
@@ -187,6 +195,37 @@ describe('slot runs against the engine', () => {
 
         expect(result.success).toBe(true);
         expect(engine.committed).toEqual([staged]);
+    });
+
+    it('notes for the history the file, the sender and the buffer text of each run', async () => {
+        const { history, run } = harness();
+        const sent = await run(['bass: $saw("c2")'], undefined, {
+            editorSource: '// mine\nbass: $saw("c2")\n',
+            filePath: '/ws/song.sl',
+            senderId: 'ana',
+        });
+        await run(['bass: $saw("c3")']);
+
+        expect(history.noteSubmitted.mock.calls).toEqual([
+            [
+                sent.updateId,
+                {
+                    bufferText: '// mine\nbass: $saw("c2")\n',
+                    filePath: '/ws/song.sl',
+                    senderId: 'ana',
+                    sourceId: 'song',
+                },
+            ],
+            [
+                expect.any(Number),
+                {
+                    bufferText: 'bass: $saw("c3")',
+                    filePath: undefined,
+                    senderId: undefined,
+                    sourceId: 'song',
+                },
+            ],
+        ]);
     });
 
     it('leaves a staged session patch of other text and runs the slow way', async () => {

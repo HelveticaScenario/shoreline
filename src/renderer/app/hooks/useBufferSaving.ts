@@ -72,6 +72,8 @@ export function useBufferSaving({
             const result = await electronAPI.filesystem.writeFile(
                 filePath,
                 savedContent,
+                undefined,
+                buffer.id,
             );
             if (!result.success) {
                 throw fsError(result, SAVE_FAILED);

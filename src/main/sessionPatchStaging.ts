@@ -59,7 +59,7 @@ export function createSessionPatchStaging(
         executionOptions,
         lspSubprogramTranspiler,
     }: SlotRunExecution,
-    { noteRun }: PatchSubmission,
+    { noteRun, recordRun }: PatchSubmission,
 ) {
     const { activeWorkspaceRoot, appliedPatch, committedSlots, synth } = host;
 
@@ -210,9 +210,8 @@ export function createSessionPatchStaging(
             staged.updateId,
         );
         noteRun(request, execution, staged.updateId, placement.placedVideo);
-        committedSlots.record(
-            request.sourceId,
-            request.source,
+        recordRun(
+            request,
             { moduleIdRemap: placement.moduleIdRemap, sub: staged.sub },
             staged.updateId,
         );

@@ -1012,6 +1012,73 @@ base.describe('Multiplayer 2-instance E2E', () => {
     );
 
     base(
+        "a guest reads the host's history, with each run under its player's name",
+        async () => {
+            const workspaces = ['host', 'guest'].map((tag) =>
+                fs.mkdtempSync(path.join(os.tmpdir(), `modular-mp-${tag}-ws-`)),
+            );
+            fs.writeFileSync(
+                path.join(workspaces[0], 'song.sl'),
+                "bass: $saw('c2')\n",
+                'utf8',
+            );
+            const [host, guest] = await Promise.all([
+                launchInstance('host', workspaces[0]),
+                launchInstance('guest', workspaces[1]),
+            ]);
+            const play = async ({ window }: Instance, code: string) => {
+                await window.evaluate(async (text) => {
+                    window.__TEST_API__!.setEditorValue(text);
+                    await window.__TEST_API__!.executePatch();
+                }, code);
+            };
+            const nameOf = ({ window }: Instance) =>
+                window.evaluate(
+                    async () =>
+                        (await window.electronAPI.session.getState()).selfName,
+                );
+            try {
+                await connect(host, guest);
+                await play(host, "bass: $saw('c3')\n");
+                for (const { window } of [host, guest]) {
+                    await window
+                        .getByRole('button', { name: 'History' })
+                        .click();
+                    await window
+                        .getByRole('tab', { name: 'All Updates' })
+                        .click();
+                    await expect(window.locator('.history-row')).toHaveCount(2);
+                }
+                await play(guest, "bass: $saw('c3')\nlead: $sine('c5')\n");
+
+                const names = [await nameOf(guest), await nameOf(host)];
+                for (const { window } of [host, guest]) {
+                    const rows = window.locator('.history-row');
+                    await expect(rows).toHaveCount(3);
+                    await expect(rows.nth(0)).toContainText('+lead');
+                    await expect(rows.nth(0)).toContainText(names[0]);
+                    await expect(rows.nth(1)).toContainText(names[1]);
+                }
+
+                await guest.window.locator('.history-row').nth(1).click();
+                const preview = guest.window.getByLabel('History preview');
+                await expect(preview).toContainText("bass: $saw('c3')");
+                await expect(
+                    preview.getByRole('button', { name: 'Restore' }),
+                ).toHaveCount(0);
+                expect(
+                    fs.existsSync(path.join(workspaces[1], '.shoreline')),
+                ).toBe(false);
+            } finally {
+                await Promise.all([host.close(), guest.close()]);
+                for (const ws of workspaces) {
+                    fs.rmSync(ws, { force: true, recursive: true });
+                }
+            }
+        },
+    );
+
+    base(
         'a window that reloads while playing keeps its mixer and hears its peers',
         async () => {
             const workspaces = ['host', 'guest'].map((tag) =>

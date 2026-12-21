@@ -5,6 +5,7 @@
  * Shared between main and renderer processes.
  */
 
+import { HISTORY_CHANNELS, type HistoryIPCHandlers } from './historyIpc';
 import {
     SESSION_EDITING_CHANNELS,
     type SessionEditingIPCHandlers,
@@ -234,6 +235,10 @@ export interface SourceLocationInfo extends PatchLocation {
 export interface DslExecuteRequest extends SlotRunRequest {
     source: string;
     sourceId?: string;
+    /** The patch file of the buffer run, absolute; none for an untitled buffer. */
+    filePath?: string;
+    /** The id of the session peer who sent the run. */
+    senderId?: string;
     trigger?: QueuedTrigger;
     /** Target bar on the active multiplayer session clock, when synced. */
     atBar?: number;
@@ -564,6 +569,7 @@ export const IPC_CHANNELS = {
     SESSION_PLAYBACK_RUN: 'modular:session:playback-run',
     SESSION_PLAYBACK_STOP: 'modular:session:playback-stop',
     ...SESSION_EDITING_CHANNELS,
+    ...HISTORY_CHANNELS,
     SESSION_ON_STATE: 'modular:session:on-state',
     SESSION_ON_YJS_UPDATE: 'modular:session:on-yjs-update',
     SESSION_ON_CURSOR: 'modular:session:on-cursor',
@@ -595,7 +601,8 @@ export const MENU_CHANNELS = {
 /**
  * Type-safe request/response pairs for each IPC channel
  */
-export interface IPCHandlers extends SessionEditingIPCHandlers {
+export interface IPCHandlers
+    extends SessionEditingIPCHandlers, HistoryIPCHandlers {
     // Schema operations
     [IPC_CHANNELS.GET_SCHEMAS]: () => typeof schemas;
 
@@ -719,6 +726,8 @@ export interface IPCHandlers extends SessionEditingIPCHandlers {
         filePath: string,
         content: string,
         expectedDiskContent?: string,
+        /** The untitled buffer this save turns into the file, if any. */
+        untitledId?: string,
     ) => FSWriteResult;
     /** Replace the set of files reported through FS_ON_FILE_CHANGED. */
     [IPC_CHANNELS.FS_WATCH_OPEN_FILES]: (filePaths: string[]) => void;

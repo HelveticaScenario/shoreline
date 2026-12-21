@@ -95,7 +95,7 @@ export function applyHostControlEvent(
     }
     const isHostSender = senderId === deps.peerRegistry.selfId;
     if (!isHostSender) {
-        deps.bridge.onControlApply?.(event);
+        deps.bridge.onControlApply?.(event, senderId);
     }
     const excludePeerId = isHostSender ? undefined : senderId;
     if (isLive) {

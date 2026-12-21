@@ -111,6 +111,8 @@ describe('buffer identity is the absolute file path', () => {
         expect(api.filesystem.writeFile).toHaveBeenCalledWith(
             `${WORKSPACE}/newfile.mjs`,
             expect.any(String),
+            undefined,
+            expect.stringMatching(/^untitled-/),
         );
     });
 
@@ -276,6 +278,8 @@ describe('dirty tracking across an in-flight save', () => {
         expect(api.filesystem.writeFile).toHaveBeenCalledWith(
             `${WORKSPACE}/u.mjs`,
             'saved snapshot',
+            undefined,
+            expect.stringMatching(/^untitled-/),
         );
         const buffer = hookRef.current.buffers[0];
         expect(buffer.kind).toBe('file');
@@ -611,6 +615,8 @@ describe('closing a dirty untitled buffer with Save', () => {
         expect(api.filesystem.writeFile).toHaveBeenCalledWith(
             `${WORKSPACE}/kept.mjs`,
             'some content',
+            undefined,
+            'untitled-1',
         );
         expect(hookRef.current.buffers).toHaveLength(0);
         expect(hookRef.current.activeBufferId).toBeUndefined();

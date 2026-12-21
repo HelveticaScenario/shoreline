@@ -1,0 +1,83 @@
+import type { ModuleSchema } from '@modular/core';
+import { createFacetParamResolver } from '@shoreline/lang';
+import { describe, expect, it } from 'vitest';
+import { previewHighlights } from '../../../renderer/history/historyPreviewDecorations';
+import schemasJson from '../../../../crates/modular/schemas.json';
+import { summarizeFacets } from '../historyFacets';
+
+const resolve = createFacetParamResolver(
+    schemasJson as unknown as ModuleSchema[],
+);
+
+describe('summarizeFacets', () => {
+    it('names added and removed slots', () => {
+        expect(
+            summarizeFacets(
+                'bass: $saw("c2")\nlead: $sine("c4")',
+                'bass: $saw("c2")\npad: $tri("e3")',
+            ),
+        ).toEqual(['+pad', '−lead']);
+    });
+
+    it('lists every slot of the root as added', () => {
+        expect(summarizeFacets(null, 'bass: $saw("c2")')).toEqual(['+bass']);
+    });
+
+    it('labels a changed param by name with its short new text', () => {
+        expect(
+            summarizeFacets(
+                'bass: $saw("c2").lpf(400, 0.5)',
+                'bass: $saw("c3").lpf(800, 0.5).track({ gain: 3 })',
+                resolve,
+            ),
+        ).toEqual([
+            'bass: saw.freq "c3"',
+            'bass: lpf.cutoff 800',
+            'bass: track',
+        ]);
+    });
+
+    it('leaves out new text of 16 characters or more', () => {
+        expect(
+            summarizeFacets(
+                'bass: $saw("c2").lpf(400)',
+                'bass: $saw("c2").lpf(400 + 1234567890 + 12345)',
+                resolve,
+            ),
+        ).toEqual(['bass: lpf.cutoff']);
+    });
+
+    it('names a slot that changed shape', () => {
+        expect(summarizeFacets('const x = 1', 'const x = [1, 2]')).toEqual([
+            'x',
+        ]);
+    });
+
+    it('says nothing when nothing changed', () => {
+        expect(summarizeFacets('a: $sine(440)', 'a: $sine(440)')).toEqual([]);
+    });
+
+    it('shows six entries and how many more', () => {
+        const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+        const src = names.map((n) => `${n}: $sine(440)`).join('\n');
+        expect(summarizeFacets('', src)).toEqual([
+            '+a',
+            '+b',
+            '+c',
+            '+d',
+            '+e',
+            '+f',
+            '+2 more',
+        ]);
+    });
+
+    it('leaves out type declarations, as the preview does', () => {
+        const before = 'type Note = string\na: $sine(440)';
+        const after = 'type Note = number\na: $sine(440)';
+        expect(summarizeFacets(before, after)).toEqual([]);
+        expect(previewHighlights(before, after)).toEqual({
+            added: [],
+            changed: [],
+        });
+    });
+});
