@@ -96,6 +96,24 @@ describe('YjsModelBinding', () => {
         expect(model.getValue()).toBe('hello world');
         expect(sentPaths.at(-1)).toBe('b.sl');
     });
+
+    it('reports edits to a buffer the editor does not show', () => {
+        const onRemoteContent = vi.fn();
+        const shown = new FakeTextModel('shown');
+        const hidden = new FakeTextModel('hidden');
+        const binding = bindingOver(
+            { 'hidden.sl': hidden, 'shown.sl': shown },
+            { isActiveModel: (model) => model === shown, onRemoteContent },
+        );
+        for (const [id, model] of [
+            ['shown.sl', shown],
+            ['hidden.sl', hidden],
+        ] as const) {
+            binding.attachModel(id, model);
+            binding.applyLocalChanges(id, [model.userEdit(0, 0, 'un')]);
+        }
+        expect(onRemoteContent.mock.calls).toEqual([['hidden.sl', 'unhidden']]);
+    });
 });
 
 const SLIDER = "bass: $saw('c2').lpf($slider('cut', 100, 0, 1000))";

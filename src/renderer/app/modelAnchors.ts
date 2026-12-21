@@ -65,6 +65,7 @@ export function rangeOnLine(
 }
 
 export interface ModelAnchors {
+    readonly model: editor.ITextModel;
     /** The current offset of anchor `index`, or null when it has none. */
     offsetOf(index: number): number | null;
     clear: () => void;
@@ -81,6 +82,7 @@ export function createModelAnchors(
     );
     return {
         clear: ranges.clear,
+        model,
         offsetOf(index) {
             const range = ranges.getRange(index);
             return range && model.getOffsetAt(range.getStartPosition());

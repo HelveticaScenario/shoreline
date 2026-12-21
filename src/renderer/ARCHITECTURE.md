@@ -123,8 +123,8 @@ and pairs them with the running patch's modules (`app/controlBinding.ts`), so
 typing a number moves the slider. The mixer and the inline panels show the patch
 that is playing, and take new values when a run lands.
 
-Outside a session, the mixer writes code only while the editor shows the buffer
-its tracks came from. With another buffer showing, a move changes the sound alone.
+The mixer writes to the buffer its tracks came from, whichever one the editor
+shows. Once that buffer is closed, a move changes the sound alone.
 
 Ctrl/Cmd in the mixer or an EQ panel changes the code alone, and leaves a
 **ghost**: the code's value, drawn beside the one you hear.

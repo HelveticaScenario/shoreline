@@ -82,8 +82,8 @@ pub(crate) struct PatchUpdate {
 
     /// The complete next VU meter membership, built on the main thread with
     /// running levels carried over from matching current entries. The audio
-    /// thread swaps this in wholesale; the displaced Vec rides this update
-    /// back through the garbage queue.
+    /// thread swaps this in wholesale; the displaced Vec goes back through
+    /// the garbage queue.
     pub vu_next: Vec<VuMeterState>,
 
     /// Empty, main-thread-allocated storage for the audio thread's processing
@@ -333,6 +333,8 @@ pub(crate) enum GarbageItem {
     OrderIds(Vec<String>),
     /// Live Link resources removed from the audio thread.
     Link(Box<LinkResources>),
+    /// Meters displaced by a patch update, or never installed before the next.
+    Meters(Vec<VuMeterState>),
     /// Profiler records map evicted by `swap_records` / `try_swap_shared`.
     ProfileMap(HashMap<String, ModuleProfileAccum>),
 }
