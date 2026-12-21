@@ -16,6 +16,10 @@ import { MixerController } from '../MixerController';
 /** The buffer the harness's tracks are built from. */
 export const SOURCE_ID = 'buffer-1';
 
+/** The code of the other buffer the editor can show, whose track shares a
+ *  name with one of the tests' own. */
+export const OTHER_SOURCE = "lead: $tri('c5')\n";
+
 /** A track's meter with every control editable; `over` replaces fields. */
 export function track(key: string, over: Partial<VuMeterDef> = {}): VuMeterDef {
     return {
@@ -52,11 +56,14 @@ function labelPosition(model: editor.ITextModel, name: string) {
  * A mixer showing `outputs`, built from `source` in an editor that shows
  * that buffer. `calls` records the engine's `setModuleParam` calls,
  * `muteSoloCalls` its `setMixerMuteSolo` calls, which resolve to
- * `engine.gates`, and `text()` reads the editor's document.
+ * `engine.gates`, and `text()` reads the tracks' buffer. `showOther` switches
+ * the editor to the buffer `other`.
  */
 export function mixerOn(source: string, outputs: VuMeterDef[]) {
     const document = boundTextModel(source);
     const { model } = document;
+    const other = boundTextModel(OTHER_SOURCE, 'file:///other.sl');
+    let shown = model;
     const anchors = createModelAnchors(
         model,
         outputs.map(({ key }) => labelPosition(model, key)),
@@ -72,7 +79,7 @@ export function mixerOn(source: string, outputs: VuMeterDef[]) {
     );
     const mixer = new MixerController({ setMixerMuteSolo, setModuleParam });
     mixer.edits.attachEditor({
-        getModel: () => model,
+        getModel: () => shown,
         getSelections: () => null,
     } as unknown as editor.IStandaloneCodeEditor);
     mixer.edits.setCodeStyle(CODE_STYLE);
@@ -84,5 +91,10 @@ export function mixerOn(source: string, outputs: VuMeterDef[]) {
         engine,
         mixer,
         muteSoloCalls: setMixerMuteSolo.mock.calls,
+        other,
+        showOther: () => {
+            shown = other.model;
+            mixer.edits.setVisibleBuffer('buffer-2');
+        },
     };
 }
