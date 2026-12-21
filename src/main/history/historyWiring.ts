@@ -34,13 +34,14 @@ export interface HistoryWiringDeps {
 }
 
 const isGuest = (snapshot: SessionSnapshot): boolean =>
-    snapshot.role === 'guest' && snapshot.status !== 'disconnected';
+    snapshot.role === 'guest' && snapshot.status === 'connected';
 
 /**
  * The app's patch histories: the recorder, the workspace's store it records
- * into, and how a session shares them. A session guest records nothing, as
- * the host records every peer's runs, control edits and saves; it reads the
- * host's histories instead, and hears when they change.
+ * into, and how a session shares them. A guest records nothing from the moment
+ * it joins the session, as the host records every peer's runs, control edits
+ * and saves; it reads the host's histories instead, and hears when they
+ * change.
  */
 export function createHistoryWiring(deps: HistoryWiringDeps) {
     const snapshot = () => deps.session().getSnapshot();
@@ -103,6 +104,14 @@ export function createHistoryWiring(deps: HistoryWiringDeps) {
         noteSubmitted(updateId: number, origin: SubmittedRunOrigin): void {
             if (!isGuest(snapshot())) {
                 recorder.noteSubmitted(updateId, origin);
+            }
+        },
+
+        /** Notes that the editor model at `uri` closed. */
+        noteModelClosed(uri: string): void {
+            const untitled = /^file:\/\/\/(untitled-\d+)\.mts$/.exec(uri);
+            if (untitled) {
+                recorder.noteUntitledClosed(untitled[1]);
             }
         },
 

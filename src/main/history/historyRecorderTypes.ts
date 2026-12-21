@@ -39,6 +39,20 @@ export interface RecordedHistory {
     sounding: HeadNode | null;
 }
 
+/** A restored node the next run follows, once one submitted after run `after` lands. */
+export interface Branch {
+    node: HeadNode;
+    after: number;
+}
+
+/** Where a restore of node `id` put a history's next run and save, and where they were before. */
+export interface Restore {
+    id: string;
+    branch: Branch | undefined;
+    saveHead: HeadNode | undefined;
+    before: { branch: Branch | undefined; saveHead: HeadNode | null };
+}
+
 /** When a change in what plays was heard, and the control edit that made it. */
 export interface Heard {
     ts: number;

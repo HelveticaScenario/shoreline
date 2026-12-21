@@ -51,8 +51,15 @@ async function workspaceRoot(window: Page): Promise<string> {
     );
 }
 
-/** The texts in the only history file of the workspace at `root`. */
-function historyTexts(root: string): string[] {
+interface HistoryLine {
+    id: string;
+    prev?: string | null;
+    src?: string;
+    t: string;
+}
+
+/** The records in the only history file of the workspace at `root`. */
+function historyLines(root: string): HistoryLine[] {
     const dir = path.join(root, '.shoreline', 'history');
     const files = fs.readdirSync(dir).filter((name) => name.endsWith('.jsonl'));
     expect(files).toHaveLength(1);
@@ -60,7 +67,17 @@ function historyTexts(root: string): string[] {
         .readFileSync(path.join(dir, files[0]), 'utf8')
         .trim()
         .split('\n')
-        .flatMap((line) => (JSON.parse(line) as { src?: string }).src ?? []);
+        .map((line) => JSON.parse(line) as HistoryLine);
+}
+
+const historyTexts = (root: string): string[] =>
+    historyLines(root).flatMap(({ src }) => src ?? []);
+
+/** The text of the update that the one of `src` follows. */
+function parentText(root: string, src: string): string | undefined {
+    const updates = historyLines(root).filter(({ t }) => t === 'u');
+    const { prev } = updates.find((u) => u.src === src)!;
+    return updates.find(({ id }) => id === prev)?.src;
 }
 
 /**
@@ -164,10 +181,13 @@ test('a patch keeps what played and what was saved, and goes back to it', async 
     await expect.poll(() => bufferText(window)).toBe(FIRST);
 
     // The next run branches from the restored moment.
-    await setBuffer(window, FIRST.replace('c2', 'g2'));
+    const branched = FIRST.replace('c2', 'g2');
+    await setBuffer(window, branched);
     await run(window);
     await tab('All Updates').click();
     await expect(rows).toHaveCount(3);
+    await expect.poll(() => historyTexts(root)).toContain(branched);
+    expect(parentText(root, branched)).toBe(FIRST);
     await window.screenshot({ path: testInfo.outputPath('branches.png') });
 
     expect(historyTexts(root)).toContain(SECOND);
@@ -187,6 +207,16 @@ test('a run just before the window closes is kept', async ({
         .toBe(true);
     await setBuffer(window, SECOND);
     await run(window);
+    await expect
+        .poll(() =>
+            window.evaluate(async () => {
+                const { lastAppliedUpdateId } =
+                    await window.electronAPI.synthesizer.getTransportState();
+                const { updateId } = window.__TEST_API__!.getLastPatchResult()!;
+                return lastAppliedUpdateId >= updateId!;
+            }),
+        )
+        .toBe(true);
 
     const closed = electronApp.waitForEvent('close');
     await electronApp.evaluate(({ BrowserWindow }) => {
@@ -194,4 +224,59 @@ test('a run just before the window closes is kept', async ({
     });
     await closed;
     expect(historyTexts(root)).toContain(SECOND);
+});
+
+test('looking changes nothing, and an undone restore leaves no branch', async ({
+    electronApp,
+    window,
+}) => {
+    const root = await workspaceRoot(window);
+    const rows = window.locator('.history-row');
+    const preview = window.getByLabel('History preview');
+    fs.writeFileSync(path.join(root, 'song.sl'), FIRST);
+    await electronApp.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()[0].webContents.send(
+            'modular:fs:tree-on-change',
+        ),
+    );
+    await window.getByText('song.sl').first().click();
+    await expect.poll(() => bufferText(window)).toBe(FIRST);
+    await window.getByRole('button', { name: 'History' }).click();
+    await expect(window.locator('.history-panel')).toContainText(
+        'No history yet.',
+    );
+    expect(fs.existsSync(path.join(root, '.shoreline'))).toBe(false);
+
+    // A save made before its text plays is marked once it does.
+    const slider = "const cut = $slider('cut', 1, 0, 5);\n";
+    const second = `${slider}${SECOND}`;
+    await setBuffer(window, second);
+    await save(window);
+    await expect(rows).toHaveCount(1);
+    await run(window);
+    await expect(rows.first()).toHaveAttribute('data-sounding', 'true');
+
+    // Jumping to a control's code uncovers the buffer.
+    await rows.first().click();
+    await expect(preview).toBeVisible();
+    await window.getByRole('button', { name: 'Control' }).click();
+    await window
+        .getByText('cut', { exact: true })
+        .last()
+        .click({ modifiers: ['ControlOrMeta'] });
+    await expect(preview).toHaveCount(0);
+
+    await window.getByRole('button', { name: 'History' }).click();
+    await window.getByRole('tab', { name: 'All Updates' }).click();
+    await rows.last().click();
+    await preview.getByRole('button', { name: 'Restore' }).click();
+    await expect.poll(() => bufferText(window)).toBe(FIRST);
+    await window.locator('.monaco-editor').first().click();
+    await window.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => bufferText(window)).toBe(second);
+    const next = second.replace('c3', 'g3');
+    await setBuffer(window, next);
+    await run(window);
+    await expect.poll(() => historyTexts(root)).toContain(next);
+    expect(parentText(root, next)).toBe(second);
 });

@@ -16,8 +16,8 @@ export function HistoryContent({
     session: SessionSnapshot;
 }) {
     // The main process reads a guest's histories from the host from the
-    // moment it starts connecting.
-    const guest = session.role === 'guest' && session.status !== 'disconnected';
+    // moment it joins.
+    const guest = session.role === 'guest' && session.status === 'connected';
     return (
         <HistoryPanel
             target={historyTargetOf(buffers, activeBufferId, workspaceRoot)}

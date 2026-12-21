@@ -66,6 +66,12 @@ function PreviewOverlay({
         liveEditor.focus();
     };
     useClosePanel(true, close);
+    // Whatever takes the focus to the live editor, such as a jump to a
+    // control's code, is about code the preview covers.
+    useEffect(() => {
+        const focused = liveEditor.onDidFocusEditorText(closeHistoryPreview);
+        return () => focused.dispose();
+    }, [liveEditor]);
 
     const { text } = preview;
     useEffect(() => {
@@ -185,7 +191,7 @@ function PreviewOverlay({
  * The history node the History panel opened, read-only over the editor pane
  * with its differences from the live buffer marked. The live editor, its
  * model, scopes and runs stay as they are underneath; the preview closes
- * when the editor shows another buffer.
+ * when the editor shows another buffer or takes the focus.
  */
 export function HistoryPreview({
     liveEditor,

@@ -147,8 +147,8 @@ describe('host history over a session', () => {
         const update = rows.find((r) => r.kind === 'update' && r.prev);
         expect(update).toMatchObject({ bar: 4, bpm: 128 });
         expect(
-            rows.filter((r) => r.kind === 'save').map((r) => r.update),
-        ).toEqual([update!.id, undefined]);
+            rows.filter((r) => r.kind === 'save').map((r) => r.playing),
+        ).toEqual([true, undefined]);
     });
 
     it('records a guest’s save of an untitled buffer and follows a guest’s rename', async () => {
@@ -221,6 +221,12 @@ describe('host history over a session', () => {
                 SOURCE,
             ),
         ).rejects.toThrow('Only the session host');
+        await expect(
+            handlers.get('HISTORY_UNDO_RESTORE')!(
+                guestFile('song.sl'),
+                save.id,
+            ),
+        ).rejects.toThrow('Only the session host');
     });
 
     it('serves no file a link leads out of the workspace to', async () => {
@@ -229,6 +235,7 @@ describe('host history over a session', () => {
         try {
             fs.writeFileSync(path.join(outside, 's.sl'), SOURCE);
             fs.symlinkSync(outside, path.join(root, 'linked'), 'dir');
+            recorder.noteSave(path.join(root, 'linked', 's.sl'), SOURCE);
             const local = await localHistory(recorder).view(
                 path.join(root, 'linked', 's.sl'),
             );

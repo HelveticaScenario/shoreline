@@ -32,11 +32,12 @@ const s = (
 });
 
 describe('historyViewOf', () => {
-    it('lists every update and save with where the history stands', () => {
+    it('lists every update and save with where the history stands and which saves play', () => {
         const fold = foldHistory([
             u('root', 50, null),
             u('a', 10, 'root'),
-            s('s1', 15, null, 'a', 'a'),
+            s('s1', 5, null, 'a'),
+            s('s2', 15, 's1', 'b'),
         ]);
         const heads = { head: 'a', saveHead: 's1', sounding: 'a' };
         const view = historyViewOf(fold, heads);
@@ -44,11 +45,12 @@ describe('historyViewOf', () => {
         expect(
             [...view.rows]
                 .sort((a, b) => a.id.localeCompare(b.id))
-                .map((r) => [r.id, r.kind, r.prev, r.update]),
+                .map((r) => [r.id, r.kind, r.prev, r.playing]),
         ).toEqual([
             ['a', 'update', 'root', undefined],
             ['root', 'update', null, undefined],
-            ['s1', 'save', null, 'a'],
+            ['s1', 'save', null, true],
+            ['s2', 'save', 's1', undefined],
         ]);
     });
 });

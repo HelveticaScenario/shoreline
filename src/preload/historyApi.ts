@@ -18,6 +18,7 @@ export interface HistoryAPI {
     source: Handler<'HISTORY_SOURCE'>;
     tag: Handler<'HISTORY_TAG'>;
     restore: Handler<'HISTORY_RESTORE'>;
+    undoRestore: Handler<'HISTORY_UNDO_RESTORE'>;
     /** Calls back with a patch file's path when its history gains records. */
     onChange: (callback: (filePath: string) => void) => () => void;
 }
@@ -33,5 +34,7 @@ export function historyApi(
             invokeIPC('HISTORY_RESTORE', filePath, id, bufferText),
         source: (filePath, id) => invokeIPC('HISTORY_SOURCE', filePath, id),
         tag: (filePath, edit) => invokeIPC('HISTORY_TAG', filePath, edit),
+        undoRestore: (filePath, id) =>
+            invokeIPC('HISTORY_UNDO_RESTORE', filePath, id),
     };
 }

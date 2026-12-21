@@ -6,7 +6,8 @@ import { stopBufferUndoCapturing } from '../session/sessionBufferHooks';
  * Makes node `id` of `filePath`'s history what the next run and save follow,
  * and replaces `model`'s text with the node's as one undo step. The buffer's
  * text is kept as a save first unless history already holds it; so is text
- * typed while the restore was on its way. False when the history has no such node or the model went away
+ * typed while the restore was on its way. Undoing that step takes the restore
+ * back, and redoing it restores again. False when the history has no such node or the model went away
  * meanwhile.
  */
 export async function restoreNode({
@@ -15,7 +16,7 @@ export async function restoreNode({
     id,
     model,
 }: {
-    api: Pick<HistoryAPI, 'restore'>;
+    api: Pick<HistoryAPI, 'restore' | 'undoRestore'>;
     filePath: string;
     id: string;
     /** The live buffer's model. */
@@ -43,6 +44,20 @@ export async function restoreNode({
         );
         model.pushStackElement();
         stopBufferUndoCapturing(model.uri);
+        const restored = text;
+        let standing = true;
+        model.onDidChangeContent(() => {
+            if (model.getValue() !== (standing ? sent : restored)) {
+                return;
+            }
+            standing = !standing;
+            const followed = standing
+                ? api.restore(filePath, id, restored)
+                : api.undoRestore(filePath, id);
+            followed.catch((error: unknown) => {
+                console.error('Failed to follow the restore:', error);
+            });
+        });
     }
     return true;
 }

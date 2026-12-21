@@ -54,4 +54,10 @@ export function registerHistoryIpc(
             z.string().parse(bufferText),
         ),
     );
+    register('HISTORY_UNDO_RESTORE', async (filePath, node) =>
+        writer().undoRestore(
+            filePathSchema.parse(filePath),
+            historyNodeIdSchema.parse(node),
+        ),
+    );
 }

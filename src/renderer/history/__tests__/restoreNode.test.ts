@@ -14,6 +14,7 @@ function history(during: () => void = () => {}) {
             during();
             return id === 'n' ? NODE : null;
         }),
+        undoRestore: vi.fn(async (_file: string, _id: string) => {}),
     };
 }
 
@@ -64,6 +65,23 @@ describe('restoreNode', () => {
         expect(text()).toBe(edited);
         redo();
         expect(text()).toBe(NODE);
+    });
+
+    test('takes the restore back when its step is undone, and restores again when it is redone', async () => {
+        const api = history();
+        const { model, redo, type, undo } = realTextModel(PLAYING);
+        await restoreNode({ api, filePath: FILE, id: 'n', model });
+        type(0, '// edit\n');
+        expect(api.undoRestore).not.toHaveBeenCalled();
+        undo();
+        undo();
+        expect(model.getValue()).toBe(PLAYING);
+        expect(api.undoRestore.mock.calls).toEqual([[FILE, 'n']]);
+        expect(api.restore).toHaveBeenCalledTimes(1);
+        redo();
+        expect(api.restore.mock.calls.slice(1)).toEqual([[FILE, 'n', NODE]]);
+        undo();
+        expect(api.undoRestore).toHaveBeenCalledTimes(2);
     });
 
     test("closes the buffer CRDT's undo step on both sides of the replacement", async () => {

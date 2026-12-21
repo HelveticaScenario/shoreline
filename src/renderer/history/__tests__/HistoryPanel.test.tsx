@@ -67,7 +67,7 @@ const VIEW: HistoryView = {
     head: 'u2',
     rows: [
         row({ id: 'stash', kind: 'save', prev: 's2', stash: true, ts: 6 }),
-        row({ id: 's2', kind: 'save', prev: 's1', ts: 5, update: 'u2' }),
+        row({ id: 's2', kind: 'save', prev: 's1', ts: 5, playing: true }),
         row({
             bar: 9,
             bpm: 120,
@@ -299,6 +299,17 @@ describe('refetching', () => {
         await flush();
         expect(api.default.history.get).toHaveBeenCalledTimes(1);
         act(() => api.listeners.change.forEach((l) => l(FILE)));
+        await flush();
+        expect(api.default.history.get).toHaveBeenCalledTimes(2);
+    });
+
+    test('after a write named with the other slashes Windows allows', async () => {
+        await show({
+            target: { filePath: 'C:\\ws/songs/a.sl', kind: 'file' },
+        });
+        act(() =>
+            api.listeners.change.forEach((l) => l('C:\\ws\\songs\\a.sl')),
+        );
         await flush();
         expect(api.default.history.get).toHaveBeenCalledTimes(2);
     });

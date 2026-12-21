@@ -1,7 +1,6 @@
 import type { HistoryView, TagEdit } from '../../shared/historyTypes';
 import type { HistoryRecorder } from './historyRecorder';
 import { newId, stampAfter } from './historyRecords';
-import { headOf } from './historyHeads';
 import {
     historyViewOf,
     restoredHeads,
@@ -29,13 +28,18 @@ export interface HistoryAccess extends HistoryReader {
         id: string,
         bufferText: string,
     ): Promise<string | null>;
+    /**
+     * Takes back a restore of node `id` whose buffer edit was undone, so the
+     * next run and save follow what they did before it.
+     */
+    undoRestore(filePath: string, id: string): Promise<void>;
 }
 
 /** The histories `recorder` records into, each call in order with recording. */
 export function localHistory(
     recorder: Pick<
         HistoryRecorder,
-        'branchFrom' | 'read' | 'recorded' | 'withStore'
+        'read' | 'recorded' | 'restore' | 'undoRestore' | 'withStore'
     >,
 ): HistoryAccess {
     // Tags fold last-writer-wins by time, so two edits in one millisecond
@@ -65,12 +69,7 @@ export function localHistory(
                         ts: stampAfter(ts, history.saveHead),
                     });
                 }
-                if (heads.update) {
-                    recorder.branchFrom(history, headOf(heads.update));
-                }
-                if (heads.save) {
-                    history.saveHead = headOf(heads.save);
-                }
+                recorder.restore(history, id, heads);
                 await store.flush();
                 return sourceOf(fold, id);
             }, true);
@@ -92,6 +91,14 @@ export function localHistory(
                 }
                 await store.flush();
             }, true);
+        },
+        undoRestore: async (filePath, id) => {
+            await recorder.withStore(async (store) => {
+                const opened = await store.read(filePath);
+                if (opened) {
+                    recorder.undoRestore(opened.history, id);
+                }
+            });
         },
         view: async (filePath) => {
             const opened = await recorder.read(filePath);

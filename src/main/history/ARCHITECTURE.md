@@ -25,8 +25,11 @@ an edit made on each becomes two branches. The writer (`historyWriter.ts`) asks 
 for that in `.shoreline/.gitattributes`.
 
 The first record's ID, which names the file, is a hash of the patch's path and
-text, so two computers that open the same patch start the same history. When a file
-renamed away from that path already has the ID, the new file's is random.
+text, so two computers that start on the same patch start the same history. When a
+file renamed away from that path already has the ID, the new file's is random. That
+record holds the text the file had before anything was recorded, which may never have
+played. The first run or save writes it; looking at a patch without a history writes
+nothing.
 
 ## Recording
 
@@ -44,7 +47,9 @@ engine lands an update ─> played runs ─> recorder ─> store ─> writer
   the buffer it came from, comments and all.
 - `historyStore.ts` finds the history of a file. A patch renamed outside
   Shoreline is known by its last saved text. When Git brings records along with the
-  file's new text, the heads (`historyHeads.ts`) move to the newest of them.
+  file's new text, the heads (`historyHeads.ts`) move to the newest of them. When Git
+  takes records away, as switching branches can, the next one recorded writes them
+  back first, so the file never holds records without the path they belong to.
 
 `historyWiring.ts` joins these to the app.
 
@@ -52,12 +57,13 @@ engine lands an update ─> played runs ─> recorder ─> store ─> writer
 
 Restoring first saves the buffer's text, unless history already holds it. The
 moment's text then replaces it as one undo step, and the next run or save follows
-that moment, which starts a branch. Nothing plays until the next run.
+that moment, which starts a branch. Nothing plays until the next run. Undoing that
+step takes the restore back too: the next run or save follows what it would have.
 
 ## In a session
 
 The host records everyone's updates, control moves and saves. A guest records
-nothing: it reads the host's histories through the session
+nothing from the moment it joins: it reads the host's histories through the session
 (`src/main/session/guestHistoryClient.ts`), and cannot tag or restore. A restore
 replaces the whole shared buffer, so the host is asked first.
 
@@ -66,7 +72,7 @@ replaces the whole shared buffer, so the host is asked first.
 - **Never change or remove a line.** To undo a tag, add a record.
 - **Nothing waits for history.** A run, a control move or a save goes on at once.
   A failed write is tried again, and never fails what it recorded.
-- **An update's text is text the engine played.** Code that never ran reaches
-  history only through a save.
+- **An update's text is text the engine played**, except for a history's first
+  record. Other code that never ran reaches history only through a save.
 - **Skip what you cannot read.** A half-written line or a record from a newer
   version must not hide the rest.

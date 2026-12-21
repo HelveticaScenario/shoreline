@@ -6,6 +6,7 @@ export const HISTORY_CHANNELS = {
     HISTORY_SOURCE: 'modular:history:source',
     HISTORY_TAG: 'modular:history:tag',
     HISTORY_RESTORE: 'modular:history:restore',
+    HISTORY_UNDO_RESTORE: 'modular:history:undo-restore',
     HISTORY_ON_CHANGE: 'modular:history:on-change',
 } as const;
 
@@ -35,6 +36,14 @@ export interface HistoryIPCHandlers {
         id: string,
         bufferText: string,
     ) => Promise<string | null>;
-    /** Sent after new records of the file's history are written, on a session guest the host's. */
+    /**
+     * Takes back a restore of node `id` whose buffer edit was undone, so the
+     * next run and save follow what they did before it.
+     */
+    [HISTORY_CHANNELS.HISTORY_UNDO_RESTORE]: (
+        filePath: string,
+        id: string,
+    ) => Promise<void>;
+    /** Sent when the file's history gains records or what plays of it changes, on a session guest the host's. */
     [HISTORY_CHANNELS.HISTORY_ON_CHANGE]: (filePath: string) => void;
 }

@@ -16,6 +16,8 @@ export function historyViewOf(
         labels: [...(fold.labels.get(id) ?? [])],
         starred: fold.stars.has(id),
     });
+    const playing =
+        heads.sounding === null ? null : sourceOf(fold, heads.sounding);
     const updates = [...fold.updates.values()].map((u): HistoryRow => ({
         facets: u.facets,
         id: u.id,
@@ -34,7 +36,7 @@ export function historyViewOf(
         prev: s.prev,
         ts: s.ts,
         ...tags(s.id),
-        ...(s.u !== undefined ? { update: s.u } : {}),
+        ...(s.src === playing ? { playing: true } : {}),
         ...(s.stash ? { stash: true } : {}),
     }));
     return { ...heads, rows: [...updates, ...saves] };

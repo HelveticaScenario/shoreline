@@ -79,6 +79,13 @@ async function setup(options: { guest?: HistoryReader } = {}) {
 }
 
 describe('reading a history', () => {
+    it('starts none for a patch never run or saved', async () => {
+        const { recorder, view } = await setup();
+        expect(await view()).toBeNull();
+        await recorder.flush();
+        expect(fs.existsSync(path.join(root, '.shoreline'))).toBe(false);
+    });
+
     it('lists updates and saves, with what sounds and the heads', async () => {
         const { call, changed, nodes, play, recorder, view } = await setup();
         await play('bass: $saw("c3")');
@@ -96,7 +103,7 @@ describe('reading a history', () => {
             prev: rootNode.id,
             starred: false,
         });
-        expect(save.update).toBe(update.id);
+        expect(save.playing).toBe(true);
         expect({ head, saveHead, sounding }).toEqual({
             head: update.id,
             saveHead: save.id,
@@ -220,12 +227,15 @@ describe('restoring', () => {
         await play('bass: $saw("c4")');
         await recorder.flush();
         const save = (await view()).rows.find((r) => r.kind === 'save')!;
+        const played = (await records()).find(
+            (r) => r.t === 'u' && r.src === 'bass: $saw("c3")',
+        )!;
 
         expect(
             await call('HISTORY_RESTORE', file, save.id, 'bass: $saw("c4")'),
         ).toBe('bass: $saw("c3")');
         expect((await records()).filter((r) => r.t === 's')).toHaveLength(1);
-        expect((await view()).head).toBe(save.update);
+        expect((await view()).head).toBe(played.id);
         expect(await call('HISTORY_RESTORE', file, 'missing', 'x')).toBeNull();
     });
 });

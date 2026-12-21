@@ -26,7 +26,7 @@ describe('shownRows', () => {
                 row('root', 5, null),
                 row('a', 10, 'root'),
                 row('b', 20, 'a', { starred: false }),
-                row('s1', 25, null, { kind: 'save', update: 'b' }),
+                row('s1', 25, null, { kind: 'save', playing: true }),
                 row('c', 30, 'root'),
             ],
             saveHead: 's1',

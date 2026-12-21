@@ -34,8 +34,8 @@ export const defaultViewKind = (view: HistoryView): HistoryViewKind =>
 /** The rows `kind` shows of `view`, newest first, with their rails. */
 export function shownRows(view: HistoryView, kind: HistoryViewKind): ShownRows {
     const sounding = (row: HistoryRow) =>
-        view.sounding !== null &&
-        (row.id === view.sounding || row.update === view.sounding);
+        row.playing === true ||
+        (view.sounding !== null && row.id === view.sounding);
     if (kind === 'tagged') {
         return {
             rows: newestFirst(view.rows.filter(isTagged)).map((row) => ({

@@ -241,6 +241,86 @@ describe('HistoryStore', () => {
         });
     });
 
+    it('writes back what the file lost while the history was open', async () => {
+        const store = new HistoryStore(root);
+        const file = patch('songs/a.sl');
+        const save = async (id: string, prev: string | null) => {
+            const history = (await store.open(file))!;
+            store.append(history, {
+                id,
+                prev,
+                src: id,
+                t: 's',
+                ts: Date.now(),
+            });
+            await store.flush();
+            return history;
+        };
+        const { rootId } = await save('one', null);
+        const kept = fs.readFileSync(
+            historyFilePath(shoreline(), rootId),
+            'utf8',
+        );
+        await save('two', 'one');
+
+        // Git goes back to an older commit, then to one without the folder.
+        fs.writeFileSync(historyFilePath(shoreline(), rootId), kept);
+        await save('three', 'two');
+        expect(recordsOf(rootId).filter((r) => r.t === 's')).toHaveLength(3);
+        fs.rmSync(shoreline(), { recursive: true });
+        await save('four', 'three');
+
+        expect(recordsOf(rootId)).toHaveLength(6);
+        expect(fs.existsSync(path.join(shoreline(), '.gitattributes'))).toBe(
+            true,
+        );
+        const reopened = (await new HistoryStore(root).read(file))!;
+        expect(reopened.history.rootId).toBe(rootId);
+        expect([...reopened.fold.saves.keys()].sort()).toEqual([
+            'four',
+            'one',
+            'three',
+            'two',
+        ]);
+    });
+
+    it('names the path again in a history whose file went before it was opened', async () => {
+        const file = patch('songs/a.sl');
+        const first = new HistoryStore(root);
+        await first.open(file);
+        await first.flush();
+        const store = new HistoryStore(root);
+        await store.open(patch('songs/missing.sl'));
+        fs.rmSync(shoreline(), { recursive: true });
+        const { rootId } = (await store.open(file))!;
+        await store.flush();
+        expect(recordsOf(rootId).map((r) => r.t)).toEqual(['u', 'path']);
+    });
+
+    it('begins a history with the text its file held when first looked at', async () => {
+        const store = new HistoryStore(root);
+        const file = patch('songs/a.sl');
+        expect(await store.read(file)).toBeNull();
+        fs.writeFileSync(file, 'a: $sine(220)');
+        const { rootId } = (await store.open(file))!;
+        await store.flush();
+        expect(recordsOf(rootId)[0]).toMatchObject({
+            id: rootId,
+            src: 'a: $sine(440)',
+        });
+    });
+
+    it('starts a history to record into while a read finds none', async () => {
+        const store = new HistoryStore(root);
+        const file = patch('songs/a.sl');
+        const [read, opened] = await Promise.all([
+            store.read(file),
+            store.open(file),
+        ]);
+        expect(read).toBeNull();
+        expect(opened).not.toBeNull();
+    });
+
     it('finds the history that arrives with a new file', async () => {
         const store = new HistoryStore(root);
         await store.open(patch('songs/a.sl'));

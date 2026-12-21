@@ -128,6 +128,31 @@ describe('HistoryRecorder', () => {
         ]);
     });
 
+    it.each([
+        ['saved to a file', true],
+        ['closed unsaved', false],
+    ])(
+        'keeps what a buffer since %s plays out of the file of a new one with its id',
+        async (_case, saved) => {
+            const { land, recorder, run, store } = setup();
+            const other = '/ws/b.sl';
+            land(run(BASE, { file: undefined, sourceId: 'untitled-1' }));
+            if (saved) {
+                recorder.noteUntitledSaved('untitled-1', other);
+            }
+            recorder.noteUntitledClosed('untitled-1');
+            await recorder.flush();
+            const before = store.written('u').length;
+
+            recorder.noteUntitledSaved('untitled-1', FILE);
+            await recorder.flush();
+            expect(store.written('u').length).toBe(before);
+            expect(
+                store.written('u').filter(({ file }) => file === FILE),
+            ).toEqual([]);
+        },
+    );
+
     it('records what an untitled buffer plays into the file it was saved as after edits', async () => {
         const { control, land, recorder, run, written } = setup();
         const edited = { ...BASE, bass: 'b=1' };

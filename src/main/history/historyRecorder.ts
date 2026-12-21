@@ -7,12 +7,14 @@ import {
     type UpdateRecord,
 } from './historyRecords';
 import {
+    type Branch,
     CONTROL_WINDOW_MS,
     type Heard,
     type HistoryRecorderDeps,
     type PendingControl,
     type RecordedHistory,
     type RecorderStore,
+    type Restore,
     type SubmittedRunOrigin,
 } from './historyRecorderTypes';
 import { movedFile } from './historyRenames';
@@ -38,10 +40,9 @@ export class HistoryRecorder {
     private control: Heard['control'];
     private lastSubmitted = 0;
     /** Restored nodes the next run of each history follows, once a run submitted after `after` lands. */
-    private readonly branches = new WeakMap<
-        PatchHistory,
-        { node: HeadNode; after: number }
-    >();
+    private readonly branches = new WeakMap<PatchHistory, Branch>();
+    /** Restores of each history that can still be undone, oldest first. */
+    private readonly restores = new WeakMap<PatchHistory, Restore[]>();
     private work: Promise<void> = Promise.resolve();
 
     constructor(private readonly deps: HistoryRecorderDeps) {
@@ -128,7 +129,9 @@ export class HistoryRecorder {
      * belong to that file's history.
      */
     noteUntitledSaved(sourceId: string, absPath: string): void {
-        if (!this.files.has(sourceId)) {
+        // An id whose buffer has a file belongs to that file: a new untitled
+        // buffer takes the lowest id no open buffer has, and has not run.
+        if (this.files.get(sourceId) !== null) {
             return;
         }
         this.files.set(sourceId, absPath);
@@ -136,6 +139,13 @@ export class HistoryRecorder {
         if (played?.sourceId === sourceId) {
             const heard: Heard = { ts: Date.now(), ...this.deps.transport() };
             this.enqueue(() => this.notePlayed(played, absPath, heard));
+        }
+    }
+
+    /** Notes that buffer `sourceId` closed: a new untitled buffer may take its id. */
+    noteUntitledClosed(sourceId: string): void {
+        if (this.files.get(sourceId) === null) {
+            this.files.delete(sourceId);
         }
     }
 
@@ -158,12 +168,63 @@ export class HistoryRecorder {
     }
 
     /**
-     * Makes `node` what the next run of `history` follows, once a run
-     * submitted from now on lands; until then changes in what plays follow
-     * what plays.
+     * Makes `heads`, of restored node `id`, what the next run and save of
+     * `history` follow. The run is one submitted from now on; until it lands,
+     * changes in what plays follow what plays.
      */
-    branchFrom(history: PatchHistory, node: HeadNode): void {
-        this.branches.set(history, { after: this.lastSubmitted, node });
+    restore(
+        history: PatchHistory,
+        id: string,
+        { save, update }: { save?: HeadNode; update?: HeadNode },
+    ): void {
+        const branch = update && {
+            after: this.lastSubmitted,
+            node: headOf(update),
+        };
+        const saveHead = save && headOf(save);
+        const restores = this.restores.get(history) ?? [];
+        this.restores.set(history, restores);
+        restores.push({
+            before: {
+                branch: this.branches.get(history),
+                saveHead: history.saveHead,
+            },
+            branch,
+            id,
+            saveHead,
+        });
+        if (branch) {
+            this.branches.set(history, branch);
+        }
+        if (saveHead) {
+            history.saveHead = saveHead;
+        }
+    }
+
+    /**
+     * Takes back the last restore of node `id`, and any after it. A run or
+     * save made since keeps its place, and the next one follows it.
+     */
+    undoRestore(history: PatchHistory, id: string): void {
+        const restores = this.restores.get(history) ?? [];
+        const at = restores.findLastIndex((restore) => restore.id === id);
+        if (at === -1) {
+            return;
+        }
+        const undone = restores.splice(at);
+        const { before } = undone[0];
+        const branch = this.branches.get(history);
+        if (branch && undone.some((restore) => restore.branch === branch)) {
+            if (before.branch) {
+                this.branches.set(history, before.branch);
+            } else {
+                this.branches.delete(history);
+            }
+        }
+        const { saveHead } = history;
+        if (saveHead && undone.some((r) => r.saveHead === saveHead)) {
+            history.saveHead = before.saveHead;
+        }
     }
 
     /** The update the engine plays now and its history, or null when it plays none. */

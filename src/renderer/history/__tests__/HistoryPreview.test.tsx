@@ -58,6 +58,7 @@ const fakes = vi.hoisted(() => {
                 get: vi.fn(),
                 restore: vi.fn(),
                 source: vi.fn(),
+                undoRestore: vi.fn(async () => {}),
             },
         },
         created,
@@ -114,10 +115,15 @@ const ROW: HistoryRow = {
 function liveEditor() {
     const live = realTextModel(LIVE, formatPath(FILE));
     const swaps = new Set<() => void>();
+    const focuses = new Set<() => void>();
     let model: editor.ITextModel = live.model;
     const ed = {
         focus: vi.fn(),
         getModel: () => model,
+        onDidFocusEditorText: (callback: () => void) => {
+            focuses.add(callback);
+            return { dispose: () => focuses.delete(callback) };
+        },
         onDidChangeModel: (callback: () => void) => {
             swaps.add(callback);
             return { dispose: () => swaps.delete(callback) };
@@ -130,6 +136,8 @@ function liveEditor() {
     return {
         editor: ed as unknown as editor.IStandaloneCodeEditor,
         focus: ed.focus,
+        /** Something else gives the live editor the focus. */
+        takeFocus: () => focuses.forEach((callback) => callback()),
         live,
         swapTo,
     };
@@ -208,6 +216,15 @@ describe('HistoryPreview', () => {
         expect(banner()).toBeNull();
         expect(focus).toHaveBeenCalled();
         expect(live.text()).toBe(LIVE);
+    });
+
+    test('closes when the live editor takes the focus, so no typing goes unseen', async () => {
+        const { editor: ed, takeFocus } = liveEditor();
+        mount(<HistoryPreview liveEditor={ed} shared={false} />);
+        await open();
+        expect(banner()).not.toBeNull();
+        act(takeFocus);
+        expect(banner()).toBeNull();
     });
 
     test('offers no Restore to a session guest', async () => {

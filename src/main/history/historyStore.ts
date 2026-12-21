@@ -37,8 +37,10 @@ interface Loaded {
     fold: HistoryFold | null;
     /** The file's size and mtime as last read or appended by this store; null before it exists. */
     known: FileStamp | null;
-    /** Another writer appended since `known`, so the file is read again before use. */
+    /** Another writer changed the file since `known`, so the file is read again before use. */
     stale: boolean;
+    /** Records the file lost since they were in it, written back ahead of the next one. */
+    missing: HistoryRecord[];
 }
 
 export interface HistoryStoreOptions {
@@ -61,10 +63,10 @@ function foldOf(loaded: Loaded): HistoryFold {
 /**
  * The patch histories of one workspace folder, in its
  * `.shoreline/history/<root-id>.jsonl` files. It scans the folder in the
- * background for the path each history names, opens a patch's history on
- * first use, creating its root from the file's text when it has none, follows
+ * background for the path each history names, opens a patch's history for
+ * recording, creating its root from the file's text when it has none, follows
  * the files' renames, and reads a history file again once another writer
- * appended to it.
+ * changed it. Reading a patch without a history creates none.
  */
 export class HistoryStore {
     readonly writer: HistoryWriter;
@@ -75,6 +77,8 @@ export class HistoryStore {
      * file that is gone, not of the one there.
      */
     private readonly replaced = new Set<string>();
+    /** The text of each file read while it had no history: one started later begins with it. */
+    private readonly seen = new Map<string, string>();
     private readonly loaded = new Map<string, Promise<Loaded | null>>();
     private readonly byRoot = new Map<string, Loaded>();
     private readonly scanned: Promise<void>;
@@ -96,22 +100,23 @@ export class HistoryStore {
     }
 
     /**
-     * The history of the patch file at `absPath`, created on first use; null
+     * The history of the patch file at `absPath`, created when it has none; null
      * for a file outside the workspace or not a patch.
      */
     async open(absPath: string): Promise<PatchHistory | null> {
-        return (await this.openLoaded(absPath))?.history ?? null;
+        return (await this.openLoaded(absPath, true))?.history ?? null;
     }
 
     /**
      * The history of the patch file at `absPath` and its records folded,
-     * those not yet written and `extra`'s for it included.
+     * those not yet written and `extra`'s for it included; null while it has
+     * none.
      */
     async read(
         absPath: string,
         extra: (history: PatchHistory) => readonly HistoryRecord[] = () => [],
     ): Promise<{ history: PatchHistory; fold: HistoryFold } | null> {
-        const loaded = await this.openLoaded(absPath);
+        const loaded = await this.openLoaded(absPath, false);
         if (!loaded) {
             return null;
         }
@@ -131,6 +136,10 @@ export class HistoryStore {
 
     /** Queues `record` for `history`'s file. */
     append(history: PatchHistory, record: PendingRecord): void {
+        const loaded = this.byRoot.get(history.rootId);
+        for (const lost of loaded?.missing.splice(0) ?? []) {
+            this.writer.append(history.rootId, lost);
+        }
         this.writer.append(history.rootId, record);
     }
 
@@ -156,6 +165,7 @@ export class HistoryStore {
         if (from === null || to === null) {
             return;
         }
+        this.seen.clear();
         for (const rel of [
             ...this.contents.byPath().keys(),
             ...this.loaded.keys(),
@@ -191,25 +201,31 @@ export class HistoryStore {
         }
     }
 
-    private async openLoaded(absPath: string): Promise<Loaded | null> {
+    /** The history of the file at `absPath`; one is started for it only to `create`. */
+    private async openLoaded(
+        absPath: string,
+        create: boolean,
+    ): Promise<Loaded | null> {
         await this.scanned;
         const rel = this.relOf(absPath);
         if (rel === null || !isPatchPath(rel)) {
             return null;
         }
-        let loading = this.loaded.get(rel);
-        if (!loading) {
-            loading = this.load(rel, absPath);
-            this.loaded.set(rel, loading);
-        }
+        const underway = this.loaded.get(rel);
+        const loading = underway ?? this.load(rel, absPath, create);
+        this.loaded.set(rel, loading);
         let loaded: Loaded | null = null;
         try {
             loaded = await loading;
         } finally {
-            // A file that is missing or unreadable is looked up again next time.
+            // A file without a history is looked up again next time.
             if (!loaded && this.loaded.get(rel) === loading) {
                 this.loaded.delete(rel);
             }
+        }
+        if (!loaded && underway && create) {
+            // What was underway may have been a read, which starts none.
+            return this.openLoaded(absPath, create);
         }
         if (loaded) {
             const arrived = await this.refresh(loaded);
@@ -241,8 +257,13 @@ export class HistoryStore {
         return parts.join('/');
     }
 
-    private async load(rel: string, absPath: string): Promise<Loaded | null> {
+    private async load(
+        rel: string,
+        absPath: string,
+        create: boolean,
+    ): Promise<Loaded | null> {
         const diskText = await this.readText(absPath);
+        let rootText = diskText;
         let rootId = this.rootAt(rel);
         if (rootId === undefined) {
             // Another writer may have brought the file's history.
@@ -255,7 +276,13 @@ export class HistoryStore {
                 return null;
             }
             adopted = await this.adoptRenamed(rel, diskText);
-            rootId = adopted?.rootId ?? this.newRootId(rel, diskText);
+            rootText = this.seen.get(rel) ?? diskText;
+            if (!adopted && !create) {
+                this.seen.set(rel, rootText);
+                return null;
+            }
+            rootId = adopted?.rootId ?? this.newRootId(rel, rootText);
+            this.seen.delete(rel);
         }
         this.replaced.delete(rel);
         const held = this.byRoot.get(rootId);
@@ -263,17 +290,18 @@ export class HistoryStore {
             history: { rootId, saveHead: null, updateHead: null },
             fold: null,
             known: null,
+            missing: [],
             records: new Map(),
             stale: true,
         };
         this.byRoot.set(rootId, loaded);
         await this.refresh(loaded);
-        if (!loaded.records.has(rootId) && diskText !== null) {
+        if (!loaded.records.has(rootId) && rootText !== null) {
             this.write(loaded, {
                 facets: [],
                 id: rootId,
                 prev: null,
-                src: diskText,
+                src: rootText,
                 t: 'u',
                 ts: Date.now(),
             });
@@ -281,7 +309,10 @@ export class HistoryStore {
         if (adopted) {
             this.write(loaded, adopted.record);
         }
-        if (this.contents.pathOf(rootId) !== rel) {
+        const namesPath = [...loaded.records.values()].some(
+            ({ t }) => t === 'path',
+        );
+        if (!namesPath || this.contents.pathOf(rootId) !== rel) {
             this.write(loaded, this.contents.pathRecord(rootId, rel));
         }
         if (!held) {
@@ -343,10 +374,14 @@ export class HistoryStore {
     private write(loaded: Loaded, record: HistoryRecord): void {
         hold(loaded, record);
         this.contents.note(loaded.history.rootId, record);
-        this.writer.append(loaded.history.rootId, record);
+        this.append(loaded.history, record);
     }
 
-    /** Reads the file again when another writer appended to it, for the records that writer added. */
+    /**
+     * Reads the file again when another writer changed it, for the records
+     * that writer added. Records it took out, as switching Git branches does,
+     * stay in the history and are noted as missing from the file.
+     */
     private async refresh(loaded: Loaded): Promise<HistoryRecord[]> {
         const { rootId } = loaded.history;
         const file = historyFilePath(this.shorelineDir, rootId);
@@ -354,9 +389,16 @@ export class HistoryStore {
         if (!loaded.stale && sameStamp(now, loaded.known)) {
             return [];
         }
+        const pendingIds = () =>
+            this.writer.pending(rootId).map(({ id }) => id);
+        const queued = pendingIds();
         const { known, records } = await readHistoryFile(file);
+        if (now && !known) {
+            // Unreadable for now, which says nothing about what it holds.
+            return [];
+        }
         // This store's own appends stay pending until it hears of them.
-        const own = new Set(this.writer.pending(rootId).map(({ id }) => id));
+        const own = new Set([...queued, ...pendingIds()]);
         const arrived = records.filter(
             ({ id }) => !loaded.records.has(id) && !own.has(id),
         );
@@ -364,6 +406,10 @@ export class HistoryStore {
             hold(loaded, record);
             this.contents.note(rootId, record);
         }
+        const onDisk = new Set(records.map(({ id }) => id));
+        loaded.missing = [...loaded.records.values()].filter(
+            ({ id }) => !onDisk.has(id) && !own.has(id),
+        );
         loaded.known = known;
         loaded.stale = false;
         return arrived;

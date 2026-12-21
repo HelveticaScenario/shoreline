@@ -19,8 +19,8 @@ export const historyRowSchema = z.object({
     facets: z.array(z.string()),
     labels: z.array(z.string()),
     starred: z.boolean(),
-    /** On a save: the update playing when the saved text was what played. */
-    update: z.string().optional(),
+    /** On a save: its text is what plays now. */
+    playing: z.literal(true).optional(),
     /** On an update: a live control edit made it. */
     control: z.literal(true).optional(),
     /** On a save: buffer text kept before a restore replaced it. */

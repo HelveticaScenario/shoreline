@@ -181,11 +181,11 @@ export class HistoryWriter {
         let text: string;
         try {
             await fs.promises.mkdir(path.dirname(file), { recursive: true });
-            if (!this.attributesWritten) {
+            const tail = await tailOf(file);
+            if (!this.attributesWritten || tail.size === 0) {
                 await ensureGitAttributes(this.shorelineDir);
                 this.attributesWritten = true;
             }
-            const tail = await tailOf(file);
             sizeBefore = tail.size;
             text =
                 (tail.endsWithNewline ? '' : '\n') +

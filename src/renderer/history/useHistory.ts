@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { HistoryView, TagEdit } from '../../shared/historyTypes';
+import { isSamePath } from '../../shared/sessionPaths';
 import electronAPI from '../electronAPI';
 
 /** The buffer whose history the panel shows. */
@@ -55,7 +56,7 @@ export function useHistory(
             return;
         }
         return electronAPI.history.onChange((changed) => {
-            if (changed === filePath) {
+            if (isSamePath(changed, filePath)) {
                 setRevision((r) => r + 1);
             }
         });
