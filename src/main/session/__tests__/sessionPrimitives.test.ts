@@ -3,7 +3,7 @@ import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { Duplex } from 'node:stream';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import type { StreamBlobToWriter } from '../assetBlobWriter';
 import { cleanupStaleSessionMirrors } from '../assetHelpers';
@@ -58,10 +58,12 @@ describe('protomux protocol & zod schemas', () => {
         const recvAssets: AssetChunkMessage[] = [];
 
         const chA = attachSessionChannels(a, {
+            acceptsLargeControl: () => true,
             onControl: () => {},
             onYjs: () => {},
         });
         attachSessionChannels(b, {
+            acceptsLargeControl: () => true,
             onAssetChunk: (m) => recvAssets.push(m),
             onControl: (m) => recvControl.push(m),
             onYjs: (m) => recvYjs.push(m),
@@ -89,6 +91,128 @@ describe('protomux protocol & zod schemas', () => {
         expect(recvAssets).toEqual([
             { data: new Uint8Array([9, 8]), offset: 1024, reqId: 'req-1' },
         ]);
+        a.destroy();
+        b.destroy();
+    });
+
+    it('compresses and chunks large control messages (> 4 MiB welcome) without dropping the stream', async () => {
+        const [a, b] = createFramedPair();
+        const recvControl: ControlMessage[] = [];
+        let closedErr: Error | undefined;
+        let closed = false;
+
+        const chA = attachSessionChannels(a, {
+            acceptsLargeControl: () => true,
+            onControl: () => {},
+            onYjs: () => {},
+        });
+        attachSessionChannels(b, {
+            acceptsLargeControl: () => true,
+            onClose: (err) => {
+                closed = true;
+                closedErr = err;
+            },
+            onControl: (m) => recvControl.push(m),
+            onYjs: () => {},
+        });
+
+        // Build a ~5.5 MiB welcome payload (e.g., large sample library workspace).
+        const sha = 'a'.repeat(64);
+        const manifest = Array.from({ length: 32_000 }, (_, i) => ({
+            kind: 'wav' as const,
+            path: `samples/kit_${String(i).padStart(5, '0')}/kick_long_name_${i}.wav`,
+            sha256: sha,
+            size: 12345,
+        }));
+        const fileTree = Array.from({ length: 8_000 }, (_, i) => ({
+            fileType: 'wav' as const,
+            name: `kick_${i}.wav`,
+            path: `samples/kick_${i}.wav`,
+            type: 'file' as const,
+        }));
+        const welcome: ControlMessage = {
+            assignedColor: '#5ec2f2',
+            assignedPeerId: 'guest-1',
+            clock: {
+                denominator: 4,
+                numerator: 4,
+                originBar: 0,
+                originHostMs: 1000,
+                playing: false,
+                tempo: 120,
+            },
+            fileTree,
+            hostId: 'host-1',
+            hostName: 'Host',
+            lastPlayback: null,
+            manifest,
+            manifestReady: true,
+            peers: [
+                { color: '#5ec2f2', id: 'host-1', name: 'Host', role: 'host' },
+                {
+                    color: '#f29d5e',
+                    id: 'guest-1',
+                    name: 'Guest',
+                    role: 'guest',
+                },
+            ],
+            t0: 100,
+            t1: 105,
+            type: 'welcome',
+        };
+        expect(
+            Buffer.byteLength(JSON.stringify(welcome), 'utf8'),
+        ).toBeGreaterThan(5 * 1024 * 1024);
+
+        expect(chA.sendControl(welcome)).toBe(true);
+        await new Promise((r) => setTimeout(r, 150));
+
+        expect(closed).toBe(false);
+        expect(closedErr).toBeUndefined();
+        expect(recvControl).toHaveLength(1);
+        expect(recvControl[0].type).toBe('welcome');
+        if (recvControl[0].type === 'welcome') {
+            expect(recvControl[0].manifest).toHaveLength(32_000);
+            expect(recvControl[0].fileTree).toHaveLength(8_000);
+        }
+
+        const boom = new Error('ECONNRESET');
+        b.destroy(boom);
+        await new Promise((r) => setTimeout(r, 20));
+        expect(closed).toBe(true);
+        expect(closedErr?.message).toBe('ECONNRESET');
+        a.destroy();
+    });
+
+    it('leaves a large control message packed until its sender is accepted', async () => {
+        const [a, b] = createFramedPair();
+        const received: string[] = [];
+        let accepted = false;
+        const chA = attachSessionChannels(a, {
+            acceptsLargeControl: () => true,
+            onControl: () => {},
+            onYjs: () => {},
+        });
+        attachSessionChannels(b, {
+            acceptsLargeControl: () => accepted,
+            onControl: (m) => received.push(m.type),
+            onYjs: () => {},
+        });
+        const large: ControlMessage = {
+            manifest: Array.from({ length: 2_000 }, (_, i) => ({
+                kind: 'wav' as const,
+                path: `samples/${i}.wav`,
+                sha256: 'a'.repeat(64),
+                size: 1,
+            })),
+            type: 'manifest',
+        };
+        chA.sendControl(large);
+        await new Promise((r) => setTimeout(r, 50));
+        expect(received).toEqual([]);
+        accepted = true;
+        chA.sendControl(large);
+        await vi.waitFor(() => expect(received).toEqual(['manifest']));
         a.destroy();
         b.destroy();
     });
@@ -225,10 +349,12 @@ describe('protomux protocol & zod schemas', () => {
     it('resolves waitForDrain to false if the stream closes mid-transfer', async () => {
         const [a, b] = createFramedPair();
         const chA = attachSessionChannels(a, {
+            acceptsLargeControl: () => true,
             onControl: () => {},
             onYjs: () => {},
         });
         attachSessionChannels(b, {
+            acceptsLargeControl: () => true,
             onControl: () => {},
             onYjs: () => {},
         });

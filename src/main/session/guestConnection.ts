@@ -19,6 +19,7 @@ export interface GuestConnectionHooks {
     readonly docs: WorkspaceDocStore;
     createSwarm: () => Hyperswarm;
     getDisplayName: () => string;
+    isAwaitingApproval: () => boolean;
     isDisposed: () => boolean;
     isConnected: () => boolean;
     markHelloSent: () => void;
@@ -93,20 +94,32 @@ export class GuestConnection {
         let channels: SessionChannels;
         try {
             channels = attachSessionChannels(socket, {
+                acceptsLargeControl: () => true,
                 onAssetChunk: (msg) => {
                     this.hooks.onAssetChunk(msg);
                 },
-                onClose: () => {
+                onClose: (err) => {
                     if (this.channels?.socket !== socket) {
                         return;
                     }
                     this.channels = null;
                     if (this.welcomeWaiter) {
+                        if (!this.hooks.isAwaitingApproval()) {
+                            // Transient drop or stale DHT peer before the live
+                            // host acknowledged `hello`: keep waiting for
+                            // another peer until `CONNECT_TIMEOUT_MS`.
+                            console.warn(
+                                '[session] peer socket closed before approval; waiting for host:',
+                                err?.message ?? 'EOF',
+                            );
+                            return;
+                        }
                         const w = this.welcomeWaiter;
                         this.welcomeWaiter = null;
+                        const detail = err?.message ? ` (${err.message})` : '';
                         w.reject(
                             new Error(
-                                'Host closed connection during handshake',
+                                `Host closed connection during handshake${detail}`,
                             ),
                         );
                         return;

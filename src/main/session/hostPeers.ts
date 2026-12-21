@@ -237,6 +237,9 @@ export class HostPeerRegistry {
                     pendingJoinId === null &&
                     !socket.destroyed
                 ) {
+                    console.warn(
+                        '[session] host hello timeout; closing unauthenticated peer',
+                    );
                     socket.destroy();
                 }
             },
@@ -253,6 +256,8 @@ export class HostPeerRegistry {
         let channels: SessionChannels;
         try {
             channels = attachSessionChannels(socket, {
+                // A peer not admitted yet has only `hello` to send.
+                acceptsLargeControl: () => peerId !== null,
                 onClose: () => {
                     clearHelloTimer();
                     this.pendingSockets.delete(socket);
@@ -332,7 +337,11 @@ export class HostPeerRegistry {
                     });
                 },
             });
-        } catch {
+        } catch (err) {
+            console.warn(
+                '[session] host failed to attach session channels:',
+                err,
+            );
             clearHelloTimer();
             this.pendingSockets.delete(socket);
             socket.destroy();
