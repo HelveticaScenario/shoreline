@@ -63,6 +63,29 @@ describe('facet attribution across peers', () => {
         });
     });
 
+    it('keeps each peer’s commented-out neighbour module, in either order', async () => {
+        const apf = '  .apfOta(\n    300,\n  )';
+        const comp = '  .comp({\n    threshold: 1,\n  })';
+        const commented = (block: string) =>
+            block
+                .replaceAll('  .', '  // .')
+                .replaceAll(/^ {2}(?! *\/\/)/gm, '  // ');
+        for (const [first, second] of [
+            [comp, apf],
+            [apf, comp],
+        ]) {
+            const s = await start(["hat: $saw('c2')", apf, comp, '  .amp(3)']);
+            edit('host', first, commented(first));
+            edit('g1', second, commented(second));
+            expect(s.claimOwners()).toEqual({
+                'track:hat::apfOta': first === apf ? 'host' : 'g1',
+                'track:hat::comp': first === comp ? 'host' : 'g1',
+            });
+            s.dispose();
+            sim = null;
+        }
+    });
+
     it('keeps other peers’ pending edits when a track breaks and is fixed', async () => {
         const s = await start(["bass: $saw('c2').hpf(1).reverb(2).amp(3)"]);
         edit('g1', '.reverb(2)', '');

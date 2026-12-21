@@ -12,6 +12,7 @@ import type {
     SessionPeer,
 } from '../../../shared/sessionTypes';
 import { createDirtyFacetPusher } from './liveDirtyFacets';
+import { visibleRemovedSpans } from './removedFacetSpans';
 
 export interface LiveDirtyFacetVisual {
     slotId: string;
@@ -113,14 +114,16 @@ export function computeLiveBufferVisuals(
                 slot.span.start,
                 paramResolver,
             );
+            const removedSpans = visibleRemovedSpans(source, diff.facets);
             for (const facet of diff.facets) {
+                const span = removedSpans.get(facet) ?? facet.span;
                 pushDirtyFacet(
                     slot.id,
                     facet.facetId,
                     facet.kind,
                     facet.label,
-                    facet.span.start,
-                    facet.span.end,
+                    span.start,
+                    span.end,
                 );
             }
         }

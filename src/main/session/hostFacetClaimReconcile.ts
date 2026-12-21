@@ -147,10 +147,16 @@ export function reconcileSlotClaims(
     return claimsChanged;
 }
 
-/** Dirty facets by id, each as its kind and live text. */
+/**
+ * Dirty facets by id, each as its kind and live text. A removed facet has no
+ * live text: its span is a gap that other removed facets can share.
+ */
 export type FacetStates = ReadonlyMap<string, string>;
 
 function facetState(text: string, facet: DirtySlotFacet): string {
+    if (facet.kind === 'removed') {
+        return facet.kind;
+    }
     return `${facet.kind}\0${text.slice(facet.span.start, facet.span.end)}`;
 }
 
