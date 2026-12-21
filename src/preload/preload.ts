@@ -277,7 +277,7 @@ export interface ElectronAPI {
         /** Reads the taps that `restart` names from the engine's newest samples, the rest from where the last pull left off. */
         pull: (restart: VideoRestart) => Promise<VideoPull>;
         /** Asks the system for camera access when it has not been asked; whether it is allowed. */
-        requestCameraAccess: () => Promise<boolean>;
+        requestCameraAccess: () => Promise<string | null>;
         /** The capture source of display number `display`, counting from 1, or why there is none. */
         getScreenSource: (
             display: number,
@@ -337,7 +337,7 @@ export interface ElectronAPI {
         onAvailable: (
             callback: (info: UpdateAvailableInfo) => void,
         ) => () => void;
-        onDownloading: (callback: () => void) => () => void;
+        onDownloading: (callback: (version: string) => void) => () => void;
         onPreparing: (callback: () => void) => () => void;
         onDownloaded: (callback: () => void) => () => void;
         onError: (callback: (message: string) => void) => () => void;
@@ -676,7 +676,9 @@ const electronAPI: ElectronAPI = {
             IPC_CHANNELS.UPDATE_AVAILABLE,
         ),
         onDownloaded: menuEventHandler(IPC_CHANNELS.UPDATE_DOWNLOADED),
-        onDownloading: menuEventHandler(IPC_CHANNELS.UPDATE_DOWNLOADING),
+        onDownloading: menuEventHandler<[string]>(
+            IPC_CHANNELS.UPDATE_DOWNLOADING,
+        ),
         onPreparing: menuEventHandler(IPC_CHANNELS.UPDATE_PREPARING),
         onError: menuEventHandler<[string]>(IPC_CHANNELS.UPDATE_ERROR),
     },

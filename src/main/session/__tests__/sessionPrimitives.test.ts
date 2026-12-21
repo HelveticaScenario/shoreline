@@ -3,7 +3,7 @@ import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { Duplex } from 'node:stream';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import type { StreamBlobToWriter } from '../assetBlobWriter';
 import {
@@ -249,6 +249,39 @@ describe('protomux protocol & zod schemas', () => {
                 type: 'welcome',
             }).success,
         ).toBe(true);
+    });
+
+    it('leaves a large control message packed until its sender is accepted', async () => {
+        const [a, b] = createFramedPair();
+        const received: string[] = [];
+        let accepted = false;
+        const chA = attachSessionChannels(a, {
+            acceptsLargeControl: () => true,
+            onControl: () => {},
+            onYjs: () => {},
+        });
+        attachSessionChannels(b, {
+            acceptsLargeControl: () => accepted,
+            onControl: (m) => received.push(m.type),
+            onYjs: () => {},
+        });
+        const large: ControlMessage = {
+            manifest: Array.from({ length: 2_000 }, (_, i) => ({
+                kind: 'wav' as const,
+                path: `samples/${i}.wav`,
+                sha256: 'a'.repeat(64),
+                size: 1,
+            })),
+            type: 'manifest',
+        };
+        chA.sendControl(large);
+        await new Promise((r) => setTimeout(r, 50));
+        expect(received).toEqual([]);
+        accepted = true;
+        chA.sendControl(large);
+        await vi.waitFor(() => expect(received).toEqual(['manifest']));
+        a.destroy();
+        b.destroy();
     });
 
     it('rejects out-of-range clock tempo, invalid cursors, and unknown control message types', () => {

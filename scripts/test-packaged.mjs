@@ -25,6 +25,9 @@ import forgeConfig from '../forge.config.ts';
 import { resolveTscExecutable } from '../src/lsp/tscExecutable.ts';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const { productName: PRODUCT } = JSON.parse(
+    fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'),
+);
 const { arch, platform } = process;
 
 const LAUNCH_TIMEOUT_MS = 60_000;
@@ -119,9 +122,9 @@ function layout(folder) {
         bundle,
         executable:
             {
-                darwin: path.join(bundle, 'Contents', 'MacOS', 'Shoreline'),
-                win32: path.join(bundle, 'Shoreline.exe'),
-            }[platform] ?? path.join(bundle, 'Shoreline'),
+                darwin: path.join(bundle, 'Contents', 'MacOS', PRODUCT),
+                win32: path.join(bundle, `${PRODUCT}.exe`),
+            }[platform] ?? path.join(bundle, PRODUCT),
         resources:
             platform === 'darwin'
                 ? path.join(bundle, 'Contents', 'Resources')
@@ -358,7 +361,7 @@ async function testPackaged(source, { launches }) {
 const args = process.argv.slice(2);
 const folder =
     args.find((arg) => !arg.startsWith('--')) ??
-    path.join(ROOT, 'out', `Shoreline-${platform}-${arch}`);
+    path.join(ROOT, 'out', `${PRODUCT}-${platform}-${arch}`);
 await testPackaged(path.resolve(folder), {
     launches: !args.includes('--no-launch'),
 });
