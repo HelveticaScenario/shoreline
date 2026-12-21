@@ -47,6 +47,13 @@ describe('architecture pages', () => {
         expect([...new Set([...missingNames, ...missingLinks])]).toEqual([]);
     });
 
+    it('each say what they cover', () => {
+        const covers = /^\*\*Covers:\*\* `[^`]+`(?:, `[^`]+`)*$/m;
+        expect(PAGES.filter((p) => p !== MAP && !covers.test(read(p)))).toEqual(
+            [],
+        );
+    });
+
     it('are all linked from the map', () => {
         const linked = linkedPaths(MAP, read(MAP));
         expect(PAGES.filter((p) => p !== MAP && !linked.includes(p))).toEqual(

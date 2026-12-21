@@ -2,5 +2,17 @@
     "$schema": "https://json.schemastore.org/claude-code-settings.json",
     "permissions": {
         "allow": ["Bash(pnpm *)", "Bash(cargo *)", "Bash(npm *)", "Bash(npx *)"]
+    },
+    "hooks": {
+        "Stop": [
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "node \"$CLAUDE_PROJECT_DIR\"/scripts/architecture/stop-hook.mjs"
+                    }
+                ]
+            }
+        ]
     }
 }
