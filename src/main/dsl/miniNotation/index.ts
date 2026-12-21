@@ -731,8 +731,8 @@ function factorArgumentSpans(
 }
 
 /**
- * The pattern methods. Each name is reserved, so no collection member or
- * module takes it.
+ * The pattern methods. No collection member takes one of these names, and all
+ * but `groove`, `lanes` and `velocity` are reserved, so no module does either.
  */
 export const PATTERN_METHODS = [
     'cycle',

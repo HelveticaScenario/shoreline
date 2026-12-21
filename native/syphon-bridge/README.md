@@ -18,8 +18,8 @@ helper that can't launch.
 2. The helper finds that window via `SCShareableContent`, captures it with an
    `SCStream` (`SCContentFilter(desktopIndependentWindow:)`), and converts each
    IOSurface-backed frame to an `MTLTexture` zero-copy via `CVMetalTextureCache`.
-3. It publishes the texture through `SyphonMetalServer` under the name
-   `Shoreline`.
+3. It publishes the texture through `SyphonMetalServer` under the
+   app's name (`Shoreline`, or `Shoreline Canary`).
 
 The helper is spawned as a plain child of Shoreline, so macOS attributes the
 **Screen Recording** permission to the responsible process (Shoreline) — the user
@@ -86,7 +86,7 @@ workflow installs the Metal Toolchain before building.
 ## Packaging & signing
 
 `forge.config.ts`'s `packageAfterCopy` hook stages the helper into
-`Contents/MacOS/shoreline-syphon` and Syphon.framework into `Contents/Frameworks/`,
+`Contents/Resources/shoreline-syphon` and Syphon.framework into `Contents/Frameworks/`,
 then asserts via `lipo` that the helper covers every arch the app ships (so a
 single-arch helper can't slip into a universal build). `@electron/osx-sign` then
 signs both inside-out with the app's Developer ID under the hardened runtime
