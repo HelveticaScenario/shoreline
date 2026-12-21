@@ -250,6 +250,11 @@ export class YjsModelBinding {
         }
         this.gestures.noteLocalEdit(entry);
         applyLocalChangesToEntry(entry, changes);
+        const model = this.host.getModel(relPath);
+        if (model && !this.host.isActiveModel(model)) {
+            // The editor reports changes only of the buffer it shows.
+            this.host.onRemoteContent(relPath, normalizeLf(model.getValue()));
+        }
         this.host.onDocChanged(entry.path);
     }
 

@@ -14,7 +14,7 @@ export interface YjsModelBindingHost {
     ) => Promise<{ content: string; savedContent: string; state: Uint8Array }>;
     closeFile: (relPath: string) => void;
     sendUpdate: (relPath: string, update: Uint8Array) => void;
-    /** Called when a doc change or a live preview, not the user's typing, sets the model's text. */
+    /** Called when something other than typing in the editor sets the model's text. */
     onRemoteContent: (relPath: string, content: string) => void;
     onModelSynced: (content: string) => void;
     /** Called after `entry.doc` mutates (local edit, remote delta, or initial hydration). */

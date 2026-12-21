@@ -67,8 +67,7 @@ export class MixerSourceEdits {
     private tracksSourceId: string | null = null;
     /** The buffer path the tracks were built from, for multiplayer commits. */
     private tracksBufferPath: string | null = null;
-    /** The buffer the editor shows: edits reach the source only while it
-     *  is the one the tracks came from. */
+    /** The buffer the editor shows. */
     private visibleBufferId: string | undefined = undefined;
     /** The controls being dragged, keyed `<meterKey>:<control>`. */
     private readonly drags = new Map<string, ControlDrag>();
@@ -118,12 +117,21 @@ export class MixerSourceEdits {
      * another buffer than the tracks' own.
      */
     labelOffset(key: string): number | null {
+        return this.showsTracks() ? this.offsetInSource(key) : null;
+    }
+
+    /** Whether the editor shows the buffer the tracks were built from. */
+    private showsTracks(): boolean {
+        return (
+            this.tracksSourceId !== null &&
+            this.visibleBufferId === this.tracksSourceId
+        );
+    }
+
+    /** `labelOffset` in the tracks' own buffer, shown or not. */
+    private offsetInSource(key: string): number | null {
         const idx = this.store.outputs.findIndex((o) => o.key === key);
-        if (
-            idx === -1 ||
-            this.tracksSourceId === null ||
-            this.visibleBufferId !== this.tracksSourceId
-        ) {
+        if (idx === -1 || this.tracksSourceId === null) {
             return null;
         }
         return this.store.outputs[idx].main
@@ -138,9 +146,9 @@ export class MixerSourceEdits {
 
     /**
      * Write the edit `makeEdit` builds for the track named `key`, as one
-     * gesture. Returns whether an edit was written; skipped when the editor
-     * shows another buffer than the tracks' own, or when the track has no
-     * editable form for it (a non-literal value, a renamed label).
+     * gesture. Returns whether an edit was written; skipped when the tracks'
+     * buffer is closed, or when the track has no editable form for it (a
+     * non-literal value, a renamed label).
      */
     apply(
         key: string,
@@ -308,11 +316,7 @@ export class MixerSourceEdits {
         if (this.tracksBufferPath) {
             return activeSessionBufferPath(this.tracksBufferPath);
         }
-        if (
-            this.tracksSourceId !== null &&
-            this.visibleBufferId === this.tracksSourceId &&
-            isInMultiplayerSession()
-        ) {
+        if (this.showsTracks() && isInMultiplayerSession()) {
             return modelUriToSessionBufferPath(this.editor?.getModel()?.uri);
         }
         return null;
@@ -401,11 +405,15 @@ export class MixerSourceEdits {
     }
 
     /** The model that holds the code of the track named `key`, or null when
-     *  the editor shows another buffer. */
+     *  its buffer is closed. */
     private modelFor(key: string): editor.ITextModel | null {
-        return this.labelOffset(key) === null
-            ? null
-            : (this.editor?.getModel() ?? null);
+        if (this.offsetInSource(key) === null) {
+            return null;
+        }
+        const model = this.showsTracks()
+            ? this.editor?.getModel()
+            : this.anchors?.model;
+        return model && !model.isDisposed() ? model : null;
     }
 
     /** Replace the control's literal, or write it as the code has it. */
@@ -437,7 +445,7 @@ export class MixerSourceEdits {
         makeEdit: MakeTrackEdit,
     ): boolean {
         // The main strip's anchor is 0: its edit finds its own place.
-        const anchor = this.labelOffset(key);
+        const anchor = this.offsetInSource(key);
         const edit =
             anchor === null || !this.codeStyle
                 ? null
