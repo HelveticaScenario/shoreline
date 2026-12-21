@@ -99,6 +99,18 @@
     color: var(--text-primary);
 }
 
+.ui-btn--warning {
+    background: var(--tint-warning-bg);
+    border-color: var(--tint-warning-border);
+    color: var(--status-warning);
+}
+
+.ui-btn--warning:hover:not(:disabled) {
+    background: var(--tint-warning-hover);
+    border-color: var(--status-warning);
+    color: var(--status-warning);
+}
+
 .ui-btn--danger {
     background: var(--tint-error-bg);
     border-color: var(--tint-error-border);

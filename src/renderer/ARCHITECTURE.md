@@ -97,8 +97,10 @@ While the clock runs, `app/hooks/useEngineFrames.ts` asks main for scope samples
 and the transport, and for meters when the mixer is open. It asks again only once
 the last reply has arrived, so slow replies never pile up. Each frame goes to:
 
-- the scope, piano roll and meter canvases, drawn directly
-  (`app/scopeCanvases.ts`, `mixer/mixerMeters.ts`), and the EQ panels' spectra;
+- the scope, piano roll and meter canvases and the scopes' readouts, drawn
+  directly (`app/scopeCanvases.ts`, `mixer/mixerMeters.ts`), and the EQ panels'
+  spectra. A scope's buttons and menus are React (`app/ScopeControlsView.tsx`),
+  and render only when a value they show changes;
 - the transport store, which renders only the components that read it;
 - the patch runner, which watches for a waiting run to play.
 

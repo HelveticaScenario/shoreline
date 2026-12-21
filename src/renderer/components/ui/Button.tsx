@@ -4,6 +4,7 @@ export type ButtonVariant =
     | 'primary'
     | 'primary-soft'
     | 'secondary'
+    | 'warning'
     | 'danger'
     | 'danger-solid'
     | 'ghost';

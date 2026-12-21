@@ -60,6 +60,8 @@ export interface SelectProps {
     compact?: boolean;
     className?: string;
     placeholder?: string;
+    /** Tooltip, and the name read out unless a label is given. */
+    title?: string;
     onPointerEnter?: PointerEventHandler<HTMLButtonElement>;
     onFocus?: FocusEventHandler<HTMLButtonElement>;
     'aria-label'?: string;
@@ -74,6 +76,7 @@ export function Select({
     compact = false,
     className,
     placeholder,
+    title,
     onPointerEnter,
     onFocus,
     'aria-label': ariaLabel,
@@ -118,7 +121,8 @@ export function Select({
                 className={triggerClasses}
                 onPointerEnter={onPointerEnter}
                 onFocus={onFocus}
-                aria-label={ariaLabel}
+                title={title}
+                aria-label={ariaLabel ?? (ariaLabelledBy ? undefined : title)}
                 aria-labelledby={ariaLabelledBy}
             >
                 <BaseSelect.Value

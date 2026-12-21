@@ -7,7 +7,12 @@
  * - Headless `$eq` spectrum coexisting with visible `.scope({ timebase: 40 })`
  */
 
-import { test, expect, openUntitledBuffer } from '../fixtures';
+import {
+    chooseSelectOption,
+    test,
+    expect,
+    openUntitledBuffer,
+} from '../fixtures';
 
 const getCode = (window: import('@playwright/test').Page) =>
     window.evaluate(() => window.__TEST_API__!.getEditorValue());
@@ -122,7 +127,7 @@ test.describe('scope controls', () => {
 
         // Pick L as trigger source -> switches to TRIG with L=SRC, R=SYNC and writes triggerSource: 'L'.
         const trigSelect = groupBar.locator('.scope-overlay-trigger');
-        await trigSelect.selectOption({ label: 'L' });
+        await chooseSelectOption(window, trigSelect, 'L');
 
         await expect(panes.nth(0).locator('.scope-mode-label')).toHaveText(
             'SRC',
@@ -147,7 +152,7 @@ test.describe('scope controls', () => {
         );
 
         // Switch back to Per lane -> both show TRIG, triggerSource removed from code.
-        await trigSelect.selectOption('');
+        await chooseSelectOption(window, trigSelect, 'Per lane');
         await expect(panes.nth(0).locator('.scope-mode-label')).toHaveText(
             'TRIG',
             { timeout: 5_000 },
@@ -175,6 +180,18 @@ test.describe('scope controls', () => {
 
         // Stop playback; controls must continue updating the frozen full-rate ring.
         await window.getByRole('button', { name: /Stop/ }).click();
+
+        // Zoom the timebase from its menu, which Escape closes unchanged.
+        const timebase = wrap.locator('.scope-overlay-timebase');
+        await timebase.click();
+        await window.keyboard.press('Escape');
+        await expect(window.getByRole('option').first()).toBeHidden();
+        await expect(timebase).toHaveText('500 ms');
+        await chooseSelectOption(window, timebase, '20 ms');
+        await expect(timebase).toHaveText('20 ms');
+        await expect
+            .poll(() => getCode(window), { timeout: 5_000 })
+            .toMatch(/timebase:\s*20/);
 
         // Click Auto while paused -> fits timebase (5 or 10 ms), range ([-5, 5]), and TRIG.
         await wrap.locator('.scope-overlay-auto').click();

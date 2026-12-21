@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { ScopeBufferKey, ScopeStats } from '@modular/core';
 import type { ScopeConfigPatch } from '@shoreline/lang';
@@ -21,44 +22,6 @@ const synth = vi.hoisted(() => ({
 }));
 
 vi.mock('../electronAPI', () => ({ default: { synthesizer: synth } }));
-
-interface FakeElement {
-    className: string;
-    value: string;
-    children: FakeElement[];
-}
-
-function makeElement(): FakeElement {
-    const el = {
-        addEventListener: () => {},
-        appendChild(child: FakeElement) {
-            el.children.push(child);
-            return child;
-        },
-        children: [] as FakeElement[],
-        className: '',
-        dataset: {} as Record<string, string>,
-        getContext: () => null,
-        style: { setProperty: () => {} },
-        textContent: '',
-        title: '',
-        value: '',
-    };
-    return el;
-}
-
-function findByClass(root: FakeElement, cls: string): FakeElement | null {
-    if (root.className.split(' ').includes(cls)) {
-        return root;
-    }
-    for (const child of root.children) {
-        const found = findByClass(child, cls);
-        if (found) {
-            return found;
-        }
-    }
-    return null;
-}
 
 const VIEW_KEY = 'scope:0';
 const LANE_KEY = 'lane:0';
@@ -108,11 +71,10 @@ function mountPane(
     return { chrome, handlers };
 }
 
-function rangeSelectValue(chrome: ScopeChrome): string | undefined {
-    return findByClass(
-        chrome.root as unknown as FakeElement,
-        'scope-overlay-range',
-    )?.value;
+/** The range the pane's dropdown shows, once React has drawn it. */
+async function shownRange(chrome: ScopeChrome): Promise<string | undefined> {
+    await Promise.resolve();
+    return chrome.root.querySelector('.scope-overlay-range')?.textContent;
 }
 
 function framesOf(outputType: ScopeStats['outputType']): ScopeFrames {
@@ -130,11 +92,9 @@ function framesOf(outputType: ScopeStats['outputType']): ScopeFrames {
 
 describe('ScopeControls', () => {
     beforeEach(() => {
-        vi.stubGlobal('document', { createElement: () => makeElement() });
-        vi.stubGlobal('performance', { now: () => 0 });
-        vi.stubGlobal('getComputedStyle', () => ({
-            getPropertyValue: () => '',
-        }));
+        vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+            null,
+        );
         synth.updateScope.mockReset();
         synth.updateScope.mockImplementation(() => Promise.resolve());
         synth.autoScaleScope.mockReset();
@@ -142,10 +102,10 @@ describe('ScopeControls', () => {
     });
 
     afterEach(() => {
-        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
     });
 
-    test('a run whose code leaves out a range picked on the scope shows the code’s range', () => {
+    test('a run whose code leaves out a range picked on the scope shows the code’s range', async () => {
         const views = new ScopeViewRegistry();
         const controls = new ScopeControls(views, {
             draw: () => {},
@@ -162,14 +122,14 @@ describe('ScopeControls', () => {
         // with the previous state before the run's views arrive.
         views.removePane(VIEW_KEY);
         const second = mountPane(views, controls);
-        expect(rangeSelectValue(second.chrome)).toBe('v:2');
+        expect(await shownRange(second.chrome)).toBe('2V');
 
         views.setViews([scopeView()]);
         const state = views.getState(VIEW_KEY)!;
         expect(state.range).toEqual([-5, 5]);
         expect(state.rangeSettled).toBe(false);
         expect(state.timebaseOverride).toBeNull();
-        expect(rangeSelectValue(second.chrome)).toBe('v:5');
+        expect(await shownRange(second.chrome)).toBe('5V');
     });
 
     test('a run that keeps the scope’s config keeps its live state', () => {
@@ -187,7 +147,7 @@ describe('ScopeControls', () => {
         expect(views.getState(VIEW_KEY)).toBe(state);
     });
 
-    test('an unset range follows whether the lanes behind a view are gates', () => {
+    test('an unset range follows whether the lanes behind a view are gates', async () => {
         const views = new ScopeViewRegistry();
         const controls = new ScopeControls(views, {
             draw: () => {},
@@ -204,7 +164,7 @@ describe('ScopeControls', () => {
         expect(views.getState(VIEW_KEY)).toBe(state);
         drawScopeFrames(views, framesOf('cv'));
         expect(state.range).toEqual([-5, 5]);
-        expect(rangeSelectValue(chrome)).toBe('v:5');
+        expect(await shownRange(chrome)).toBe('5V');
 
         drawScopeFrames(views, framesOf('trig'));
         expect(state.range).toEqual([0, 5]);
@@ -367,5 +327,60 @@ describe('ScopeControls', () => {
         );
         expect(state.triggerThreshold).toBe(0);
         expect(state.dragStartThreshold).toBeNull();
+    });
+
+    test('the controls drive the scope and show what it answers', async () => {
+        const views = new ScopeViewRegistry();
+        const controls = new ScopeControls(views, {
+            draw: () => {},
+            redrawLast: () => {},
+        });
+        views.setViews([scopeView()]);
+        const writes: ScopeConfigPatch[] = [];
+        const { chrome } = mountPane(views, controls, (patch) =>
+            writes.push(patch),
+        );
+        await Promise.resolve();
+        const click = async (selector: string) => {
+            chrome.root
+                .querySelector<HTMLElement>(selector)!
+                .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+            await Promise.resolve();
+        };
+        const text = (selector: string) =>
+            chrome.root.querySelector(selector)?.textContent;
+
+        // Single-shot is only offered while triggered.
+        expect(text('.scope-mode-label')).toBe('ROLL');
+        expect(text('.scope-overlay-single')).toBeUndefined();
+        await click('.scope-mode-badge');
+        expect(text('.scope-mode-label')).toBe('TRIG');
+        expect(text('.scope-overlay-single')).toBe('Single');
+
+        await click('.scope-overlay-polarity');
+        expect(text('.scope-overlay-polarity')).toBe('+');
+        expect(writes).toEqual([{ trigger: true }, { range: [0, 5] }]);
+
+        // The live readouts sit beside the React controls.
+        expect(text('.scope-signal-line')).toBe('Freq unknown');
+
+        chrome.dispose();
+        await Promise.resolve();
+        expect(text('.scope-mode-label')).toBeUndefined();
+    });
+
+    test('a timebase or range that is no preset is still shown', async () => {
+        const chrome = new ScopeChrome({
+            flex: false,
+            heightPx: 128,
+            initialRange: [-2, 5],
+            initialTimebase: 35,
+        });
+        await Promise.resolve();
+        const text = (selector: string) =>
+            chrome.root.querySelector(selector)?.textContent;
+        expect(text('.scope-overlay-timebase')).toBe('35 ms');
+        expect(text('.scope-overlay-range')).toBe('-2..5V');
+        chrome.dispose();
     });
 });

@@ -20,15 +20,6 @@ export interface ScopeControlHandlers {
     ) => void;
 }
 
-export const suppressBtn = (e: Event) => {
-    e.stopPropagation();
-    e.preventDefault();
-};
-
-export const stopOnly = (e: Event) => {
-    e.stopPropagation();
-};
-
 export function setText(el: HTMLElement, text: string): void {
     if (el.textContent !== text) {
         el.textContent = text;
@@ -46,55 +37,6 @@ export function setVisible(el: HTMLElement, visible: boolean): void {
     if (el.style.display !== display) {
         el.style.display = display;
     }
-}
-
-export function makeButton(opts: {
-    className: string;
-    text?: string;
-    title?: string;
-    hidden?: boolean;
-    onClick: () => void;
-}): HTMLButtonElement {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = opts.className;
-    if (opts.text !== undefined) {
-        btn.textContent = opts.text;
-    }
-    if (opts.title !== undefined) {
-        btn.title = opts.title;
-    }
-    if (opts.hidden) {
-        btn.style.display = 'none';
-    }
-    btn.addEventListener?.('mousedown', suppressBtn);
-    btn.addEventListener?.('click', (e) => {
-        e.stopPropagation();
-        opts.onClick();
-    });
-    return btn;
-}
-
-export function makeSelect(opts: {
-    className: string;
-    title: string;
-    options: ReadonlyArray<{ value: string; label: string }>;
-    onChange: (value: string) => void;
-}): HTMLSelectElement {
-    const select = document.createElement('select');
-    select.className = opts.className;
-    select.title = opts.title;
-    for (const opt of opts.options) {
-        const el = document.createElement('option');
-        el.value = opt.value;
-        el.textContent = opt.label;
-        select.appendChild(el);
-    }
-    // Never preventDefault on <select> mousedown, or the native menu won't open.
-    select.addEventListener?.('mousedown', stopOnly);
-    select.addEventListener?.('click', stopOnly);
-    select.addEventListener?.('change', () => opts.onChange(select.value));
-    return select;
 }
 
 /**
