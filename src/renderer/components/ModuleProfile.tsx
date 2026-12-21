@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ModuleProfileSample } from '@modular/core';
 import type { SortingState } from '@tanstack/react-table';
 import electronAPI from '../electronAPI';
-import { useOverlayPanel } from '../hooks/useOverlayPanel';
+import { Dialog, SegmentedControl, Select } from './ui';
 import { ModuleProfileTable } from './moduleProfile/ModuleProfileTable';
 import {
     profileColumns,
@@ -17,10 +17,10 @@ interface ModuleProfileProps {
 }
 
 const SAMPLE_RATE_OPTIONS = [
-    { label: 'Every callback', value: 1 },
-    { label: '1 in 4', value: 4 },
-    { label: '1 in 16', value: 16 },
-    { label: '1 in 64', value: 64 },
+    { label: 'Every callback', value: '1' },
+    { label: '1 in 4', value: '4' },
+    { label: '1 in 16', value: '16' },
+    { label: '1 in 64', value: '64' },
 ];
 
 export function ModuleProfile({ isOpen, onClose }: ModuleProfileProps) {
@@ -32,7 +32,6 @@ export function ModuleProfile({ isOpen, onClose }: ModuleProfileProps) {
     const [unit, setUnit] = useState<Unit>('ns');
     const [sampleRateHz, setSampleRateHz] = useState(48000);
     const [bufferSize, setBufferSize] = useState(256);
-    const panelRef = useOverlayPanel(isOpen, onClose);
 
     useEffect(() => {
         if (!isOpen) return;
@@ -103,92 +102,66 @@ export function ModuleProfile({ isOpen, onClose }: ModuleProfileProps) {
     const data = rows ? toDisplayRows(rows) : [];
     const columns = profileColumns(data, unit, sampleRateHz);
 
-    if (!isOpen) return null;
+    const unitOptions = [
+        { label: 'ns', value: 'ns' as const },
+        {
+            label: '%',
+            title: `% of audio callback budget — ${bufferSize} frames at ${sampleRateHz} Hz = ${((bufferSize * 1e6) / sampleRateHz).toFixed(2)} ms per callback`,
+            value: 'pct' as const,
+        },
+    ];
 
     return (
-        <div className="module-profile-overlay" onClick={onClose}>
-            <div
-                className="module-profile-panel"
-                ref={panelRef}
-                tabIndex={-1}
-                onClick={(e) => e.stopPropagation()}
-            >
-                <div className="module-profile-header">
-                    <h2>Module Profile</h2>
-                    <div className="module-profile-controls">
-                        <div
-                            className="module-profile-unit-toggle"
-                            role="group"
-                            aria-label="Display unit"
-                        >
-                            <button
-                                type="button"
-                                className={unit === 'ns' ? 'active' : ''}
-                                onClick={() => setUnit('ns')}
-                            >
-                                ns
-                            </button>
-                            <button
-                                type="button"
-                                className={unit === 'pct' ? 'active' : ''}
-                                onClick={() => setUnit('pct')}
-                                title={`% of audio callback budget — ${bufferSize} frames at ${sampleRateHz} Hz = ${((bufferSize * 1e6) / sampleRateHz).toFixed(2)} ms per callback`}
-                            >
-                                %
-                            </button>
-                        </div>
-                        <label className="module-profile-rate-label">
-                            Sample
-                            <select
-                                className="module-profile-rate-select"
-                                value={sampleRate}
-                                onChange={(e) =>
-                                    setSampleRate(Number(e.target.value))
-                                }
-                            >
-                                {SAMPLE_RATE_OPTIONS.map((opt) => (
-                                    <option key={opt.value} value={opt.value}>
-                                        {opt.label}
-                                    </option>
-                                ))}
-                            </select>
-                        </label>
-                        <button
-                            className="module-profile-close-btn"
-                            onClick={onClose}
-                            aria-label="Close"
-                        >
-                            ×
-                        </button>
-                    </div>
-                </div>
-
-                <div className="module-profile-body">
-                    <p className="module-profile-legend">
-                        Per-sample averages. <strong>Self</strong>: time in this
-                        module's own DSP. <strong>Params</strong>: time fetching
-                        cable inputs from upstream (their cost shows in their
-                        own Self). <strong>Total</strong>: Self + Params.{' '}
-                        <strong>Mode</strong>: <em>sample</em> = in a feedback
-                        cycle (per-sample wrapper); <em>block</em> = acyclic
-                        (per-block wrapper).
-                    </p>
-                    {rows === null ? (
-                        <div className="module-profile-loading">Loading…</div>
-                    ) : data.length === 0 ? (
-                        <div className="module-profile-loading">
-                            No module activity yet.
-                        </div>
-                    ) : (
-                        <ModuleProfileTable
-                            data={data}
-                            columns={columns}
-                            sorting={sorting}
-                            onSortingChange={setSorting}
+        <Dialog
+            open={isOpen}
+            onClose={onClose}
+            title="Module Profile"
+            size="lg"
+            panelClassName="module-profile-panel"
+            headerActions={
+                <div className="module-profile-controls">
+                    <SegmentedControl
+                        options={unitOptions}
+                        value={unit}
+                        onChange={setUnit}
+                        size="sm"
+                        ariaLabel="Display unit"
+                    />
+                    <label className="module-profile-rate-label">
+                        Sample
+                        <Select
+                            compact
+                            aria-label="Sample rate"
+                            value={String(sampleRate)}
+                            options={SAMPLE_RATE_OPTIONS}
+                            onChange={(v) => setSampleRate(Number(v))}
                         />
-                    )}
+                    </label>
                 </div>
-            </div>
-        </div>
+            }
+        >
+            <p className="module-profile-legend">
+                Per-sample averages. <strong>Self</strong>: time in this
+                module's own DSP. <strong>Params</strong>: time fetching cable
+                inputs from upstream (their cost shows in their own Self).{' '}
+                <strong>Total</strong>: Self + Params. <strong>Mode</strong>:{' '}
+                <em>sample</em> = in a feedback cycle (per-sample wrapper);{' '}
+                <em>block</em> = acyclic (per-block wrapper).
+            </p>
+            {rows === null ? (
+                <div className="module-profile-loading">Loading…</div>
+            ) : data.length === 0 ? (
+                <div className="module-profile-loading">
+                    No module activity yet.
+                </div>
+            ) : (
+                <ModuleProfileTable
+                    data={data}
+                    columns={columns}
+                    sorting={sorting}
+                    onSortingChange={setSorting}
+                />
+            )}
+        </Dialog>
     );
 }

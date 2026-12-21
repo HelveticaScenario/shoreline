@@ -140,8 +140,10 @@ Ctrl/Cmd in the mixer or an EQ panel changes the code alone, and leaves a
   edits included.
 - **Commands** are registered by name (`keybindings/commands.ts`), and the menu,
   command palette and keymap run them from there.
-- **Colors** come from `design/tokens.css` for the page and `design/tokens.ts` for
-  Monaco and canvases.
+- **Look.** Colors, type sizes, spacing and corners come from `design/tokens.css`
+  for the page and `design/tokens.ts` for Monaco and canvases. Dialogs, buttons,
+  banners, tabs and form fields come from `components/ui/`, which wraps Base UI
+  where focus and keyboard handling are needed.
 
 ## Rules
 
@@ -161,5 +163,5 @@ Ctrl/Cmd in the mixer or an EQ panel changes the code alone, and leaves a
   memoization. It silently skips code it cannot handle, so `pnpm lint` fails on a
   skip. A function using a library object that changes in place opts out with
   `'use no memo'`.
-- **No raw colors in stylesheets, and shared tokens match.**
-  `design/tokens.test.ts` checks both.
+- **No raw colors, type sizes, corners or shadows in component styles, and shared
+  tokens match.** `design/tokens.test.ts` checks both, and text contrast.

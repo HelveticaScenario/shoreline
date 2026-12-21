@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Checkbox, Select } from '../ui';
 import type { TraceSettings } from './traceSettings';
 
 interface Props {
@@ -71,22 +72,21 @@ export function Choice<T extends string | number>({
     return (
         <label className="trace-field">
             <span className="trace-label">{label}</span>
-            <select
+            <Select
+                compact
                 value={String(value)}
                 aria-label={label}
-                onChange={(e) => {
+                options={options.map((o) => ({
+                    label: o.label,
+                    value: String(o.value),
+                }))}
+                onChange={(next) => {
                     const picked = options.find(
-                        (o) => String(o.value) === e.target.value,
+                        (o) => String(o.value) === next,
                     );
                     if (picked) onChange(picked.value);
                 }}
-            >
-                {options.map((o) => (
-                    <option key={String(o.value)} value={String(o.value)}>
-                        {o.label}
-                    </option>
-                ))}
-            </select>
+            />
         </label>
     );
 }
@@ -101,14 +101,12 @@ function Toggle({
     onChange: (value: boolean) => void;
 }) {
     return (
-        <label className="trace-field trace-toggle">
-            <input
-                type="checkbox"
-                checked={value}
-                onChange={(e) => onChange(e.target.checked)}
-            />
-            <span className="trace-label">{label}</span>
-        </label>
+        <Checkbox
+            checked={value}
+            onCheckedChange={onChange}
+            label={<span className="trace-label">{label}</span>}
+            wrapperClassName="trace-field trace-toggle"
+        />
     );
 }
 

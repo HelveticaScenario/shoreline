@@ -15,40 +15,46 @@
     display: flex;
     flex-wrap: wrap;
     flex-shrink: 0;
+    padding: 0 var(--space-2);
+    gap: var(--space-0-5);
     border-bottom: 1px solid var(--border-subtle);
 }
 
 .docs-pages button {
-    padding: var(--sp-half) var(--sp-2);
+    padding: var(--space-2) var(--space-3);
     background: none;
     border: none;
     border-bottom: 2px solid transparent;
-    color: var(--text-muted);
+    color: var(--text-secondary);
     font-family: var(--font-mono);
-    font-size: calc(var(--font-size) - 2px);
+    font-size: var(--text-md);
     cursor: pointer;
+    transition:
+        color var(--transition-fast),
+        border-color var(--transition-fast);
 }
 
 .docs-pages button:hover {
-    color: var(--text-secondary);
+    color: var(--text-primary);
 }
 
 .docs-pages button.active {
-    color: var(--text-primary);
-    border-bottom-color: var(--text-primary);
+    color: var(--accent-primary);
+    border-bottom-color: var(--accent-primary);
+    font-weight: 600;
 }
 
 .docs-pages button:focus-visible {
-    outline: 1px solid var(--text-secondary);
-    outline-offset: -1px;
+    outline: 1.5px solid var(--focus-ring);
+    outline-offset: -2px;
 }
 
 .docs-content {
     flex: 1;
     box-sizing: border-box;
-    font-size: max(11px, calc(var(--font-size) - 4px));
+    font-size: var(--text-base);
     min-height: 0;
-    padding: var(--sp-1);
+    padding: var(--space-3);
     overflow-y: auto;
 }
 
@@ -59,8 +65,8 @@
 
 .docs-panel h2,
 .docs-panel h3 {
-    margin: var(--sp-1) 0 var(--sp-half);
-    font-size: 1em;
+    margin: var(--space-3) 0 var(--space-1-5);
+    font-size: var(--text-lg);
 }
 
 .docs-panel h2 {
@@ -69,26 +75,28 @@
 
 .docs-panel h4,
 .docs-panel h5 {
-    margin: var(--sp-1) 0 var(--sp-half);
-    font-size: 0.85em;
+    margin: var(--space-3) 0 var(--space-1-5);
+    font-size: var(--text-md);
     color: var(--text-secondary);
 }
 
 .docs-panel pre {
     background: var(--bg-primary);
-    padding: 10px;
-    border-radius: 4px;
+    padding: var(--space-2-5);
+    border-radius: var(--radius-md);
     overflow-x: auto;
-    font-size: 0.85em;
+    font-size: var(--text-md);
 }
 
 .docs-panel .module-card {
     background: var(--bg-tertiary);
-    padding: 15px;
-    margin-bottom: 15px;
-    border-radius: 4px;
+    padding: var(--space-4);
+    margin-bottom: var(--space-4);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
     /* Long names and signatures break anywhere rather than widen the card. */
     overflow-wrap: anywhere;
+    container-type: inline-size;
 }
 
 .docs-panel .module-card pre {
@@ -97,20 +105,20 @@
 }
 
 .docs-panel .module-documentation {
-    margin: 8px 0 12px;
-    padding: 0 4px;
-    line-height: 1.5;
+    margin: var(--space-2) 0 var(--space-3);
+    padding: 0 var(--space-1);
+    line-height: var(--leading-normal);
     color: var(--text-primary);
 }
 
 .docs-panel .module-documentation pre {
-    padding: 8px 12px;
+    padding: var(--space-2) var(--space-3);
 }
 
 .docs-panel .module-documentation code {
     background: var(--bg-hover);
-    padding: 1px 4px;
-    border-radius: 3px;
+    padding: var(--space-0-5) var(--space-1);
+    border-radius: var(--radius-sm);
 }
 
 .docs-panel .module-documentation pre code {
@@ -119,13 +127,13 @@
 }
 
 .docs-panel .module-documentation p {
-    margin: 4px 0;
+    margin: var(--space-1) 0;
 }
 
 .docs-panel .module-documentation ul,
 .docs-panel .module-documentation ol {
-    margin: 4px 0;
-    padding-left: 20px;
+    margin: var(--space-1) 0;
+    padding-left: var(--space-5);
 }
 
 .docs-panel .type-link {
@@ -148,33 +156,35 @@
 
 .docs-panel .search-input {
     width: 100%;
-    padding: 8px;
+    padding: var(--space-1-5) var(--space-2-5);
     background: var(--bg-tertiary);
-    color: var(--text-bright);
+    color: var(--text-primary);
     border: 1px solid var(--border-default);
-    border-radius: 4px;
+    border-radius: var(--radius-md);
     font: inherit;
 }
 
 .docs-panel .search-input:focus {
     outline: none;
     border-color: var(--accent-primary);
+    box-shadow: 0 0 0 1px var(--accent-primary);
 }
 
 .docs-panel .types-intro {
-    margin-bottom: 20px;
+    margin-bottom: var(--space-5);
     color: var(--text-secondary);
 }
 
 .docs-panel .types-grid {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: var(--space-2-5);
 }
 
 .docs-panel .type-card {
     background: var(--bg-tertiary);
-    border-radius: 4px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
     overflow: hidden;
 }
 
@@ -182,7 +192,7 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 12px 15px;
+    padding: var(--space-3) var(--space-4);
     cursor: pointer;
     user-select: none;
 }
@@ -198,37 +208,37 @@
 }
 
 .docs-panel .expand-icon {
-    color: var(--text-muted);
-    font-size: 0.85em;
+    color: var(--text-tertiary);
+    font-size: var(--text-sm);
 }
 
 .docs-panel .type-description {
-    padding: 0 15px 12px;
+    padding: 0 var(--space-4) var(--space-3);
     margin: 0;
     color: var(--text-primary);
-    line-height: 1.5;
+    line-height: var(--leading-normal);
 }
 
 .docs-panel .type-card.expanded .type-description {
     border-bottom: 1px solid var(--border-default);
-    padding-bottom: 15px;
+    padding-bottom: var(--space-4);
 }
 
 .docs-panel .type-details {
-    padding: 15px;
+    padding: var(--space-4);
     background: var(--bg-secondary);
 }
 
 .docs-panel .type-details h4 {
-    margin: 0 0 8px;
+    margin: 0 0 var(--space-2);
     color: var(--text-secondary);
-    font-size: 0.85em;
+    font-size: var(--text-sm);
     text-transform: uppercase;
-    letter-spacing: 0.5px;
+    letter-spacing: 0.06em;
 }
 
 .docs-panel .type-details > div {
-    margin-bottom: 15px;
+    margin-bottom: var(--space-4);
 }
 
 .docs-panel .type-details > div:last-child {
@@ -238,9 +248,9 @@
 .docs-panel .type-definition code {
     display: block;
     background: var(--bg-primary);
-    padding: 10px;
-    border-radius: 4px;
-    color: var(--color-info);
+    padding: var(--space-2-5);
+    border-radius: var(--radius-md);
+    color: var(--status-info);
     font-family: var(--font-mono);
 }
 
@@ -250,9 +260,9 @@
 
 .docs-panel .method-card {
     background: var(--bg-primary);
-    padding: 12px;
-    border-radius: 4px;
-    margin-bottom: 10px;
+    padding: var(--space-3);
+    border-radius: var(--radius-md);
+    margin-bottom: var(--space-2-5);
 }
 
 .docs-panel .method-card:last-child {
@@ -261,13 +271,13 @@
 
 .docs-panel .method-signature {
     display: block;
-    color: var(--color-warning);
+    color: var(--status-warning);
     font-family: var(--font-mono);
-    margin-bottom: 8px;
+    margin-bottom: var(--space-2);
 }
 
 .docs-panel .method-card p {
-    margin: 0 0 8px;
+    margin: 0 0 var(--space-2);
     color: var(--text-primary);
 }
 
@@ -278,13 +288,13 @@
 .docs-panel .see-also-links {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: var(--space-2);
 }
 
 .docs-panel .see-also-links .type-link {
     background: var(--bg-primary);
-    padding: 4px 8px;
-    border-radius: 4px;
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--radius-md);
     text-decoration: none;
 }
 
@@ -293,35 +303,35 @@
 }
 
 .docs-panel .enum-variants {
-    margin: 4px 0 2px;
-    padding-left: 20px;
-    font-size: 0.85em;
+    margin: var(--space-1) 0 var(--space-0-5);
+    padding-left: var(--space-5);
+    font-size: var(--text-md);
     list-style: none;
 }
 
 .docs-panel .enum-variants ul {
-    margin: 4px 0 0;
+    margin: var(--space-1) 0 0;
     padding-left: 0;
     list-style: none;
 }
 
 .docs-panel .enum-variants li {
-    margin: 2px 0;
+    margin: var(--space-0-5) 0;
     color: var(--text-primary);
 }
 
 .docs-panel .enum-variants code {
     background: var(--bg-hover);
-    padding: 1px 5px;
-    border-radius: 3px;
-    color: var(--color-warning);
+    padding: var(--space-0-5) var(--space-1-5);
+    border-radius: var(--radius-sm);
+    color: var(--status-warning);
     font-family: var(--font-mono);
 }
 
 .docs-panel .enum-variants summary {
     cursor: pointer;
     color: var(--text-secondary);
-    margin: 4px 0;
+    margin: var(--space-1) 0;
 }
 
 .docs-panel .enum-variants summary:hover {
@@ -352,8 +362,8 @@
     flex: 0 0 auto;
     width: 200px;
     min-width: 120px;
-    gap: var(--sp-1);
-    padding: var(--sp-1);
+    gap: var(--space-2);
+    padding: var(--space-2-5);
     border-right: 1px solid var(--border-subtle);
 }
 
@@ -405,10 +415,10 @@
 .docs-panel .reference-index-list button,
 .docs-panel .guide-nav button {
     width: 100%;
-    padding: 2px 6px;
+    padding: var(--space-0-5) var(--space-1-5);
     background: none;
     border: none;
-    border-radius: 3px;
+    border-radius: var(--radius-sm);
     color: var(--text-secondary);
     font-family: var(--font-mono);
     font-size: inherit;
@@ -444,20 +454,23 @@
     display: flex;
     flex-wrap: wrap;
     flex-shrink: 0;
-    gap: 6px;
-    padding: var(--sp-1);
+    gap: var(--space-1-5);
+    padding: var(--space-2-5);
     border-bottom: 1px solid var(--border-subtle);
 }
 
 .docs-panel .reference-categories button {
-    padding: 2px 8px;
+    padding: var(--space-0-5) var(--space-2);
     background: var(--bg-tertiary);
     border: 1px solid var(--border-default);
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     color: var(--text-secondary);
     font-family: var(--font-mono);
-    font-size: 0.9em;
+    font-size: var(--text-md);
     cursor: pointer;
+    transition:
+        border-color var(--transition-fast),
+        color var(--transition-fast);
 }
 
 .docs-panel .reference-categories button:hover {
@@ -465,20 +478,21 @@
 }
 
 .docs-panel .reference-categories button.active {
-    border-color: var(--accent-primary);
+    border-color: var(--tint-accent-border);
+    background: var(--tint-accent-bg);
     color: var(--accent-primary);
 }
 
 .docs-panel .reference-cards {
     flex: 1;
     min-height: 0;
-    padding: var(--sp-1);
+    padding: var(--space-2-5);
     overflow-y: auto;
 }
 
 .docs-panel .reference-browser-empty {
     margin: 0;
-    color: var(--text-muted);
+    color: var(--text-secondary);
 }
 
 .docs-panel .reference-list {
@@ -499,57 +513,53 @@
 .docs-panel .param-meta {
     display: block;
     color: var(--text-secondary);
-    font-size: 0.9em;
+    font-size: var(--text-md);
     font-variant-numeric: tabular-nums;
 }
 
-.docs-panel .module-card {
-    container-type: inline-size;
-}
-
 .docs-panel .doc-summary {
-    margin: 2px 0 8px;
+    margin: var(--space-0-5) 0 var(--space-2);
     color: var(--text-secondary);
 }
 
 .docs-panel .doc-experimental {
-    margin: 0 0 8px;
-    padding-left: 8px;
-    border-left: 2px solid var(--color-warning);
+    margin: 0 0 var(--space-2);
+    padding-left: var(--space-2);
+    border-left: 2px solid var(--status-warning);
 }
 
 .docs-panel .doc-section h4 {
-    margin-top: 14px;
+    margin-top: var(--space-3);
 }
 
 .docs-panel .doc-example {
-    margin: 8px 0;
+    margin: var(--space-2) 0;
 }
 
 .docs-panel .doc-example figcaption {
     color: var(--text-secondary);
-    font-size: 0.9em;
-    margin-bottom: 4px;
+    font-size: var(--text-md);
+    margin-bottom: var(--space-1);
 }
 
 .docs-panel .doc-table {
     width: 100%;
     border-collapse: collapse;
-    margin: 8px 0;
-    font-size: 0.95em;
+    margin: var(--space-2) 0;
+    font-size: var(--text-md);
 }
 
 .docs-panel .doc-table th,
 .docs-panel .doc-table td {
     text-align: left;
     vertical-align: top;
-    padding: 4px 8px 4px 0;
+    padding: var(--space-1) var(--space-2) var(--space-1) 0;
     border-bottom: 1px solid var(--border-subtle);
 }
 
 .docs-panel .doc-table th {
     color: var(--text-secondary);
-    font-weight: normal;
+    font-weight: 500;
 }
 
 .docs-panel .doc-table td:first-child {
@@ -571,17 +581,17 @@
     }
 
     .docs-panel .doc-table tr {
-        padding: 6px 0;
+        padding: var(--space-1-5) 0;
         border-bottom: 1px solid var(--border-subtle);
     }
 
     .docs-panel .doc-table td {
         border: none;
-        padding: 1px 0;
+        padding: var(--space-0-5) 0;
     }
 
     .docs-panel .doc-table td:first-child {
-        font-weight: bold;
+        font-weight: 600;
         white-space: normal;
     }
 
@@ -600,7 +610,7 @@
 
 .docs-panel .guide-nav {
     flex: 0 0 200px;
-    padding: var(--sp-1);
+    padding: var(--space-2-5);
     overflow-y: auto;
     border-right: 1px solid var(--border-subtle);
 }
@@ -614,25 +624,25 @@
 
 .docs-panel .guide-nav button {
     display: flex;
-    gap: 8px;
+    gap: var(--space-2);
 }
 
 .docs-panel .guide-nav ul button {
-    padding-left: calc(6px + 2ch + 8px);
-    font-size: 0.9em;
-    color: var(--text-muted);
+    padding-left: calc(var(--space-1-5) + 2ch + var(--space-2));
+    font-size: var(--text-md);
+    color: var(--text-tertiary);
 }
 
 .docs-panel .guide-number {
     flex: 0 0 2ch;
     text-align: right;
-    color: var(--text-muted);
+    color: var(--text-tertiary);
 }
 
 .docs-panel .guide-page {
     flex: 1;
     min-width: 0;
-    padding: var(--sp-1) var(--sp-2);
+    padding: var(--space-3) var(--space-5);
     overflow-y: auto;
 }
 
@@ -641,17 +651,17 @@
 }
 
 .docs-panel .guide-header {
-    margin-bottom: var(--sp-2);
+    margin-bottom: var(--space-4);
 }
 
 .docs-panel .guide-header h2 {
-    margin: 2px 0 4px;
-    font-size: 1.4em;
+    margin: var(--space-0-5) 0 var(--space-1);
+    font-size: var(--text-xl);
 }
 
 .docs-panel .guide-eyebrow {
     color: var(--accent-primary);
-    font-size: 0.8em;
+    font-size: var(--text-xs);
     letter-spacing: 0.08em;
     text-transform: uppercase;
 }
@@ -662,8 +672,8 @@
 }
 
 .docs-panel .guide-page h3 {
-    margin-top: var(--sp-2);
-    font-size: 1.1em;
+    margin-top: var(--space-4);
+    font-size: var(--text-lg);
 }
 
 .docs-panel .guide-page .doc-table td::before {
@@ -671,36 +681,38 @@
 }
 
 .docs-panel .guide-tip {
-    margin: var(--sp-2) 0;
-    padding: var(--sp-1);
+    margin: var(--space-4) 0;
+    padding: var(--space-2-5) var(--space-3);
     border-left: 2px solid var(--accent-primary);
+    border-radius: var(--radius-sm);
     background: var(--bg-tertiary);
 }
 
 .docs-panel .guide-tip p {
-    margin: 4px 0 0;
+    margin: var(--space-1) 0 0;
 }
 
 .docs-panel .guide-pager {
     display: flex;
-    gap: var(--sp-1);
-    margin-top: var(--sp-2);
-    padding: var(--sp-1) 0;
+    gap: var(--space-2-5);
+    margin-top: var(--space-4);
+    padding: var(--space-2-5) 0;
     border-top: 1px solid var(--border-subtle);
 }
 
 .docs-panel .guide-pager button {
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    padding: 6px 10px;
+    gap: var(--space-0-5);
+    padding: var(--space-1-5) var(--space-2-5);
     background: none;
     border: 1px solid var(--border-default);
-    border-radius: 4px;
+    border-radius: var(--radius-md);
     color: var(--text-primary);
     font: inherit;
     text-align: left;
     cursor: pointer;
+    transition: background-color var(--transition-fast);
 }
 
 .docs-panel .guide-pager button:hover {

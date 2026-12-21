@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import electronAPI from '../electronAPI';
 import type { LanguageStatus } from '../../shared/languageTooling';
+import { Banner, Button } from './ui';
 import './LanguageStatusPill.css';
 
 interface Notice {
@@ -71,27 +72,37 @@ export function LanguageStatusPill() {
         return null;
     }
     const { banner, detail, retry, text } = notice;
-    return (
-        <div
-            className={banner ? 'language-status-banner' : 'language-status'}
-            role={banner ? 'alert' : 'status'}
-            title={banner ? undefined : detail}
+    const retryButton = retry && (
+        <Button
+            size="sm"
+            className="language-status-retry"
+            onClick={() =>
+                void electronAPI.languageServer.retry().catch(console.error)
+            }
         >
-            <span className="language-status-text">
-                {banner && detail ? `${text}: ${detail}` : text}
-            </span>
-            {retry && (
-                <button
-                    className="language-status-retry"
-                    onClick={() =>
-                        void electronAPI.languageServer
-                            .retry()
-                            .catch(console.error)
-                    }
-                >
-                    Retry
-                </button>
-            )}
+            Retry
+        </Button>
+    );
+
+    if (banner) {
+        return (
+            <Banner
+                tone="warning"
+                className="language-status-banner"
+                role="alert"
+                actions={retryButton}
+            >
+                <span className="language-status-text">
+                    {detail ? `${text}: ${detail}` : text}
+                </span>
+            </Banner>
+        );
+    }
+
+    return (
+        <div className="language-status" role="status" title={detail}>
+            <span className="language-status-text">{text}</span>
+            {retryButton}
         </div>
     );
 }

@@ -4,6 +4,7 @@ import { EditorSettingsTab } from './EditorSettingsTab';
 import { FormatterSettingsTab } from './FormatterSettingsTab';
 import { bindSettingsVisible } from '../keybindings/contextKeyBootstrap';
 import type { AppConfig } from '../../shared/ipcTypes';
+import { Tabs } from './ui';
 import './Settings.css';
 
 type SettingsTabId = 'editor' | 'audio' | 'formatter';
@@ -32,19 +33,12 @@ export function SettingsPanel({
 
     return (
         <div className="settings-sidebar" hidden={hidden}>
-            <div className="settings-tabs" role="tablist">
-                {TABS.map((tab) => (
-                    <button
-                        key={tab.id}
-                        role="tab"
-                        aria-selected={activeTab === tab.id}
-                        className={`settings-tab-btn${activeTab === tab.id ? ' active' : ''}`}
-                        onClick={() => setActiveTab(tab.id)}
-                    >
-                        {tab.label}
-                    </button>
-                ))}
-            </div>
+            <Tabs
+                tabs={TABS}
+                value={activeTab}
+                onChange={setActiveTab}
+                className="settings-tabs"
+            />
 
             <div className="settings-body">
                 {activeTab === 'editor' && (

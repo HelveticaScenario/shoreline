@@ -1,0 +1,288 @@
+// @vitest-environment jsdom
+
+/**
+ * Behaviour of the shared UI primitives built on Base UI, including
+ * `shoreline.closePanel` Escape routing across nested overlays.
+ */
+
+import { act, useState } from 'react';
+import { describe, expect, test, vi } from 'vitest';
+import { mount } from '../../__tests__/mount';
+import { runSurfaceCommand } from '../../keybindings/surfaceCommands';
+import { Dialog } from './Dialog';
+import { Checkbox, Select } from './Field';
+import { SegmentedControl, Tabs } from './SegmentedControl';
+
+function queryByRole(role: string, name?: string): HTMLElement | null {
+    const els = [
+        ...document.body.querySelectorAll<HTMLElement>(`[role="${role}"]`),
+    ];
+    if (!name) return els[0] ?? null;
+    return (
+        els.find((el) => {
+            const label = el.getAttribute('aria-label');
+            if (label === name) return true;
+            const labelledBy = el.getAttribute('aria-labelledby');
+            if (labelledBy) {
+                return (
+                    document.getElementById(labelledBy)?.textContent === name
+                );
+            }
+            return el.textContent?.trim() === name;
+        }) ?? null
+    );
+}
+
+describe('Dialog', () => {
+    test('renders title, role, and closes on close button and closePanel command', () => {
+        const onClose = vi.fn();
+        mount(
+            <Dialog open onClose={onClose} title="Engine Health">
+                <p>Body copy</p>
+            </Dialog>,
+        );
+
+        const dialog = queryByRole('dialog');
+        expect(dialog).not.toBeNull();
+        expect(dialog?.textContent).toContain('Engine Health');
+        expect(dialog?.textContent).toContain('Body copy');
+
+        act(() => {
+            expect(runSurfaceCommand('shoreline.closePanel', undefined)).toBe(
+                true,
+            );
+        });
+        expect(onClose).toHaveBeenCalledTimes(1);
+
+        const closeBtn = document.body.querySelector<HTMLButtonElement>(
+            'button[aria-label="Close"]',
+        );
+        expect(closeBtn).not.toBeNull();
+        act(() => closeBtn!.click());
+        expect(onClose).toHaveBeenCalledTimes(2);
+    });
+
+    test('renders alertdialog and ignores closePanel when non-dismissible', () => {
+        const onClose = vi.fn();
+        mount(
+            <Dialog
+                open
+                onClose={onClose}
+                dismissible={false}
+                role="alertdialog"
+                title="Audio engine crashed"
+            >
+                <p>Fatal error</p>
+            </Dialog>,
+        );
+
+        expect(queryByRole('alertdialog')).not.toBeNull();
+        expect(
+            document.body.querySelector('button[aria-label="Close"]'),
+        ).toBeNull();
+        act(() => {
+            expect(runSurfaceCommand('shoreline.closePanel', undefined)).toBe(
+                false,
+            );
+        });
+        expect(onClose).not.toHaveBeenCalled();
+    });
+});
+
+describe('Select', () => {
+    test('resolves empty-string labels, selects flat and grouped options, and fires approach callbacks', () => {
+        const onChange = vi.fn();
+        const onPointerEnter = vi.fn();
+        const onFocus = vi.fn();
+
+        function Harness() {
+            const [value, setValue] = useState('');
+            return (
+                <Select
+                    aria-label="Output"
+                    value={value}
+                    placeholder="Pick device"
+                    onPointerEnter={onPointerEnter}
+                    onFocus={onFocus}
+                    onChange={(next) => {
+                        setValue(next);
+                        onChange(next);
+                    }}
+                    options={[
+                        { label: 'System Default', value: '' },
+                        {
+                            label: 'Devices',
+                            options: [
+                                { label: 'Built-in Output', value: 'builtin' },
+                                { label: 'Interface', value: 'iface' },
+                            ],
+                        },
+                    ]}
+                />
+            );
+        }
+
+        mount(<Harness />);
+        const trigger = queryByRole('combobox', 'Output')!;
+        expect(trigger).not.toBeNull();
+        expect(trigger.textContent).toBe('System Default');
+
+        act(() => {
+            trigger.dispatchEvent(
+                new MouseEvent('pointerover', { bubbles: true }),
+            );
+            trigger.focus();
+        });
+        expect(onPointerEnter).toHaveBeenCalled();
+        expect(onFocus).toHaveBeenCalled();
+
+        act(() => trigger.click());
+        const iface = queryByRole('option', 'Interface');
+        expect(iface).not.toBeNull();
+        act(() => iface!.click());
+        expect(onChange).toHaveBeenCalledWith('iface');
+        expect(trigger.textContent).toBe('Interface');
+
+        act(() => trigger.click());
+        const sysDefault = queryByRole('option', 'System Default');
+        expect(sysDefault).not.toBeNull();
+        act(() => sysDefault!.click());
+        expect(onChange).toHaveBeenCalledWith('');
+        expect(trigger.textContent).toBe('System Default');
+    });
+
+    test('closePanel closes an open Select before its enclosing Dialog', () => {
+        const onDialogClose = vi.fn();
+        mount(
+            <Dialog open onClose={onDialogClose} title="Module Profile">
+                <Select
+                    aria-label="Sample rate"
+                    value="16"
+                    onChange={() => {}}
+                    options={[
+                        { label: 'Every callback', value: '1' },
+                        { label: '1 in 16', value: '16' },
+                    ]}
+                />
+            </Dialog>,
+        );
+
+        const trigger = queryByRole('combobox', 'Sample rate')!;
+        act(() => trigger.click());
+        expect(queryByRole('option', 'Every callback')).not.toBeNull();
+
+        act(() => {
+            expect(runSurfaceCommand('shoreline.closePanel', undefined)).toBe(
+                true,
+            );
+        });
+        expect(queryByRole('option', 'Every callback')).toBeNull();
+        expect(onDialogClose).not.toHaveBeenCalled();
+        expect(queryByRole('dialog')).not.toBeNull();
+
+        act(() => {
+            expect(runSurfaceCommand('shoreline.closePanel', undefined)).toBe(
+                true,
+            );
+        });
+        expect(onDialogClose).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('Checkbox', () => {
+    test('toggles from the checkbox control and from its wrapping label', () => {
+        function Harness() {
+            const [checked, setChecked] = useState(false);
+            return (
+                <Checkbox
+                    checked={checked}
+                    label="Enable ligatures"
+                    onCheckedChange={setChecked}
+                />
+            );
+        }
+
+        const container = mount(<Harness />);
+        const box = queryByRole('checkbox')!;
+        const label = container.querySelector('label')!;
+        expect(box.getAttribute('aria-checked')).toBe('false');
+
+        act(() => box.click());
+        expect(box.getAttribute('aria-checked')).toBe('true');
+
+        act(() => label.click());
+        expect(box.getAttribute('aria-checked')).toBe('false');
+    });
+});
+
+describe('Tabs', () => {
+    test('marks the active tab and invokes onChange', () => {
+        const onChange = vi.fn();
+        function Harness() {
+            const [tab, setTab] = useState<'editor' | 'audio'>('editor');
+            return (
+                <Tabs<'editor' | 'audio'>
+                    value={tab}
+                    onChange={(next) => {
+                        setTab(next);
+                        onChange(next);
+                    }}
+                    tabs={[
+                        { id: 'editor', label: 'Editor' },
+                        { id: 'audio', label: 'Audio' },
+                    ]}
+                />
+            );
+        }
+
+        mount(<Harness />);
+        const editorTab = queryByRole('tab', 'Editor')!;
+        const audioTab = queryByRole('tab', 'Audio')!;
+        expect(editorTab.getAttribute('aria-selected')).toBe('true');
+        expect(audioTab.getAttribute('aria-selected')).toBe('false');
+
+        act(() => audioTab.click());
+        expect(onChange).toHaveBeenCalledWith('audio');
+        expect(editorTab.getAttribute('aria-selected')).toBe('false');
+        expect(audioTab.getAttribute('aria-selected')).toBe('true');
+    });
+});
+
+describe('SegmentedControl', () => {
+    test('switches on unselected click and stays selected when clicking the active segment', () => {
+        const onChange = vi.fn();
+        function Harness() {
+            const [mode, setMode] = useState<'host' | 'join'>('host');
+            return (
+                <SegmentedControl<'host' | 'join'>
+                    ariaLabel="Session mode"
+                    value={mode}
+                    onChange={(next) => {
+                        setMode(next);
+                        onChange(next);
+                    }}
+                    options={[
+                        { label: 'Host', value: 'host' },
+                        { label: 'Join', value: 'join' },
+                    ]}
+                />
+            );
+        }
+
+        const container = mount(<Harness />);
+        const [hostBtn, joinBtn] = [
+            ...container.querySelectorAll<HTMLButtonElement>('button'),
+        ];
+        expect(hostBtn.getAttribute('aria-pressed')).toBe('true');
+        expect(joinBtn.getAttribute('aria-pressed')).toBe('false');
+
+        act(() => hostBtn.click());
+        expect(hostBtn.getAttribute('aria-pressed')).toBe('true');
+        expect(onChange).not.toHaveBeenCalled();
+
+        act(() => joinBtn.click());
+        expect(onChange).toHaveBeenCalledWith('join');
+        expect(hostBtn.getAttribute('aria-pressed')).toBe('false');
+        expect(joinBtn.getAttribute('aria-pressed')).toBe('true');
+    });
+});

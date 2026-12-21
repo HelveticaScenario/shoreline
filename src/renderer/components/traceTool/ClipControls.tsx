@@ -1,3 +1,4 @@
+import { Button } from '../ui';
 import { CLIP_FRAME_RATES, clipFrameTimes, type ClipSettings } from './clip';
 import { Choice, Group, Slider } from './TraceControls';
 import type { ClipTrace } from './useClipTrace';
@@ -75,22 +76,14 @@ export function ClipControls({
                             value={trace.progress.done}
                             aria-label="Frames traced"
                         />
-                        <button
-                            type="button"
-                            className="trace-btn"
-                            onClick={trace.cancel}
-                        >
+                        <Button size="sm" onClick={trace.cancel}>
                             Cancel
-                        </button>
+                        </Button>
                     </>
                 ) : (
-                    <button
-                        type="button"
-                        className="trace-btn"
-                        onClick={trace.run}
-                    >
+                    <Button size="sm" onClick={trace.run}>
                         Trace {frames} {frames === 1 ? 'frame' : 'frames'}
-                    </button>
+                    </Button>
                 )}
             </div>
         </Group>

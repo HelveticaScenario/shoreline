@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import electronAPI from '../../electronAPI';
+import { Badge, Button, Dialog, TextInput } from '../ui';
 import { tracedClipSnippet } from './clip';
 import { ClipControls } from './ClipControls';
 import { TraceControls } from './TraceControls';
@@ -90,15 +91,6 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
         return () => clearTimeout(timer);
     }, [copied]);
 
-    const onKeyDown = useEffectEvent((e: KeyboardEvent) => {
-        if (e.key === 'Escape') onClose();
-    });
-    useEffect(() => {
-        const listener = (e: KeyboardEvent) => onKeyDown(e);
-        window.addEventListener('keydown', listener);
-        return () => window.removeEventListener('keydown', listener);
-    }, []);
-
     const isVideo = source.duration !== null;
     const drawing = isVideo ? traced?.svg : result?.svg;
     // Generated SVG text is pure ASCII, so `.length` equals UTF-8 byte count.
@@ -166,50 +158,21 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
     ];
 
     return (
-        <div className="trace-overlay">
-            <div
-                className="trace-panel"
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="trace-title"
-            >
-                <header className="trace-header">
-                    <h2 id="trace-title">Trace to SVG</h2>
-                    <span className="trace-source">{path}</span>
-                    <span className="trace-tag">Experimental</span>
-                </header>
-
-                <div className="trace-body">
-                    <TracePreviews
-                        image={source.still}
-                        result={result}
-                        traced={traced}
-                    />
-                    <TraceControls
-                        settings={settings}
-                        onChange={change}
-                        before={
-                            source.duration !== null && (
-                                <ClipControls
-                                    duration={source.duration}
-                                    time={source.time}
-                                    onTime={source.setTime}
-                                    clip={clip}
-                                    onClip={(next) => {
-                                        edited();
-                                        setClipChoice((current) => ({
-                                            ...current,
-                                            ...next,
-                                        }));
-                                    }}
-                                    trace={clipTrace}
-                                />
-                            )
-                        }
-                    />
-                </div>
-
-                <footer className="trace-footer">
+        <Dialog
+            open
+            onClose={onClose}
+            size="xl"
+            title="Trace to SVG"
+            subtitle={path}
+            headerActions={
+                <Badge tone="warning" pill>
+                    Experimental
+                </Badge>
+            }
+            panelClassName="trace-panel"
+            bodyClassName="trace-body"
+            footer={
+                <div className="trace-footer-stack">
                     <div className="trace-readout" aria-live="polite">
                         {liveTrace.tracing && <span>Tracing…</span>}
                         {result && liveTrace.isCurrent && (
@@ -250,9 +213,8 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
                         <div className="trace-saved">
                             <span>Saved /{saved.path}. Play it with:</span>
                             <pre>{saved.snippet}</pre>
-                            <button
-                                type="button"
-                                className="trace-btn"
+                            <Button
+                                size="sm"
                                 onClick={() =>
                                     void electronAPI.clipboard
                                         .writeText(saved.snippet)
@@ -261,13 +223,13 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
                                 }
                             >
                                 {copied ? 'Copied' : 'Copy'}
-                            </button>
+                            </Button>
                         </div>
                     )}
                     <div className="trace-actions">
                         <label className="trace-output">
                             <span>Save as</span>
-                            <input
+                            <TextInput
                                 value={outputPath}
                                 aria-label="Save as"
                                 onChange={(e) => {
@@ -277,24 +239,46 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
                                 }}
                             />
                         </label>
-                        <button
-                            type="button"
-                            className="trace-btn"
-                            onClick={onClose}
-                        >
-                            Close
-                        </button>
-                        <button
-                            type="button"
-                            className="trace-btn trace-btn--primary"
+                        <Button onClick={onClose}>Close</Button>
+                        <Button
+                            variant="primary"
+                            className="trace-btn--primary"
                             disabled={!canSave}
                             onClick={() => void save()}
                         >
                             Save SVG
-                        </button>
+                        </Button>
                     </div>
-                </footer>
-            </div>
-        </div>
+                </div>
+            }
+        >
+            <TracePreviews
+                image={source.still}
+                result={result}
+                traced={traced}
+            />
+            <TraceControls
+                settings={settings}
+                onChange={change}
+                before={
+                    source.duration !== null && (
+                        <ClipControls
+                            duration={source.duration}
+                            time={source.time}
+                            onTime={source.setTime}
+                            clip={clip}
+                            onClip={(next) => {
+                                edited();
+                                setClipChoice((current) => ({
+                                    ...current,
+                                    ...next,
+                                }));
+                            }}
+                            trace={clipTrace}
+                        />
+                    )
+                }
+            />
+        </Dialog>
     );
 }

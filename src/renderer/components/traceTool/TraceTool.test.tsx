@@ -79,9 +79,9 @@ vi.mock('./TraceControls', () => ({
 import { TraceTool } from './TraceTool';
 
 function openDialog(): HTMLElement {
-    const container = mount(createElement(TraceTool));
+    mount(createElement(TraceTool));
     act(() => api.command!({ command: 'trace', path: 'pics/cat.png' }));
-    return container;
+    return document.body;
 }
 
 function click(container: HTMLElement, selector: string) {

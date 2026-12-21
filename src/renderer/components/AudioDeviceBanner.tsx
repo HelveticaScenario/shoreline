@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import electronAPI from '../electronAPI';
 import type { AudioDeviceNotice } from '../../shared/ipcTypes';
+import { Banner, Button } from './ui';
 import './AudioDeviceBanner.css';
 
 /** How long a notice stays up unless it persists. */
@@ -38,19 +39,19 @@ export function AudioDeviceBanner({ playing }: { playing: boolean }) {
         return null;
     }
     return (
-        <div
-            className={`audio-device-banner${notice.stopped ? ' audio-device-banner--stopped' : ''}`}
+        <Banner
+            tone={notice.stopped ? 'warning' : 'neutral'}
+            className="audio-device-banner"
             role={notice.persists ? 'alert' : 'status'}
+            actions={
+                <Button size="sm" onClick={() => setNotice(null)}>
+                    Dismiss
+                </Button>
+            }
         >
             <span className="audio-device-banner__message">
                 {notice.message}
             </span>
-            <button
-                className="audio-device-banner__dismiss"
-                onClick={() => setNotice(null)}
-            >
-                Dismiss
-            </button>
-        </div>
+        </Banner>
     );
 }

@@ -1,155 +1,146 @@
-const palette = {
+import { CHALK_PALETTE } from '../../shared/palette';
+
+const primitives = {
     black: '#000000',
     gray950: '#0a0a0a',
     gray900: '#111111',
     gray875: '#141414',
     gray850: '#161616',
-    gray800: '#1a1a1a',
+    gray800: '#1c1c1c',
     gray750: '#222222',
-    gray700: '#2a2a2a',
+    gray725: '#262626',
+    gray700: '#2c2c2c',
+    gray600: '#3d3d3d',
     gray500: '#555555',
-    gray400: '#888888',
+    gray450: '#808080',
+    gray400: '#8f8f8f',
+    gray300: '#b5b5b5',
     gray200: '#cccccc',
     gray150: '#d8d8d8',
     white: '#ffffff',
 
-    teal900: '#1f3a3a',
+    teal900: '#1b3230',
     teal700: '#2d6b5f',
     teal600: '#3d7b6f',
-    teal400: '#4ec9b0',
     cyan300: '#5ce1e6',
-    frost400: '#8fbcbb',
-
-    green400: '#3fb27f',
+    green400: '#52be8c',
     amber400: '#d4a855',
-    amber350: '#e5b567',
-    gold350: '#e5c07b',
-    apricot400: '#f0a45d',
-    red400: '#e05561',
-    coral400: '#e06c75',
-    mauve400: '#b48ead',
     blue400: '#61afef',
-    blue600: '#007acc',
-    sky350: '#6cb6ff',
+    sage400: '#9ec27a',
+    lavender400: '#a99cd9',
+
+    crimson500: '#b8434e',
+    crimsonInk: '#f2ecec',
 } as const;
 
 /**
- * Canonical Modular Dark design tokens for non-DOM surfaces (Monaco, Canvas 2D
- * renderers, Performance Window, video previews).
+ * Single source of truth for Shoreline's Phosphor Chalk design tokens.
  *
- * Shoreline is dark, soft, and inviting: chroma stays restrained (OKLCH
- * C ≈ 0.05–0.14, L ≈ 0.67–0.82) so accents feel soft, matte, and luminous—like
- * tinted phosphor or chalk on slate—against pure achromatic dark grounds.
+ * Dark, soft, and inviting: chromatic accents stay restrained (OKLCH
+ * C ≈ 0.05–0.145, L ≈ 0.67–0.83) against pure achromatic dark grounds so
+ * visualizations and UI chrome sit at balanced visual weight.
  *
- * Shared values (colors and `--font-mono`) are mirrored in `tokens.css` and
- * kept in lockstep by `tokens.test.ts`.
+ * CSS custom properties in `tokens.css` mirror these definitions and stay in
+ * lockstep via `tokens.test.ts`.
  */
 export const tokens = {
     color: {
         bg: {
             /** Pure black backing for video, performance output, and recessed cutouts. */
-            canvas: palette.black,
-            primary: palette.gray950,
-            secondary: palette.gray900,
-            tertiary: palette.gray850,
-            hover: palette.gray800,
-            active: palette.teal900,
+            canvas: primitives.black,
+            primary: primitives.gray950,
+            secondary: primitives.gray900,
+            tertiary: primitives.gray850,
+            hover: primitives.gray800,
+            active: primitives.teal900,
+            surface: primitives.gray725,
         },
         border: {
-            subtle: palette.gray750,
-            default: palette.gray700,
+            subtle: primitives.gray750,
+            default: primitives.gray700,
+            strong: primitives.gray600,
         },
         text: {
-            primary: palette.gray200,
-            secondary: palette.gray400,
-            muted: palette.gray500,
-            bright: palette.gray200,
-            white: palette.white,
-            inverse: palette.gray950,
+            primary: primitives.gray200,
+            secondary: primitives.gray400,
+            tertiary: primitives.gray450,
+            muted: primitives.gray500,
+            meter: primitives.gray300,
+            inverse: primitives.gray950,
+            white: primitives.white,
         },
         accent: {
-            primary: palette.teal400,
-            secondary: palette.blue600,
+            primary: CHALK_PALETTE.teal,
+            secondary: CHALK_PALETTE.sky,
             muted: 'rgba(78, 201, 176, 0.4)',
         },
-        /**
-         * Shared low-chroma accent hues tuned for dark grounds (tinted phosphor /
-         * chalk on slate).
-         */
-        palette: {
-            teal: palette.teal400,
-            apricot: palette.apricot400,
-            mauve: palette.mauve400,
-            sky: palette.sky350,
-            coral: palette.coral400,
-            frost: palette.frost400,
-            gold: palette.gold350,
-            amber: palette.amber350,
-        },
+        palette: CHALK_PALETTE,
         status: {
-            success: palette.green400,
-            warning: palette.amber400,
-            error: palette.red400,
-            info: palette.blue400,
+            success: primitives.green400,
+            warning: CHALK_PALETTE.amber,
+            error: CHALK_PALETTE.coral,
+            info: CHALK_PALETTE.sky,
+            dangerFill: primitives.crimson500,
+            dangerInk: primitives.crimsonInk,
         },
         syntax: {
-            comment: palette.gray500,
-            keyword: palette.teal400,
-            string: palette.amber400,
-            number: palette.cyan300,
-            function: palette.blue400,
-            variable: palette.gray200,
-            type: palette.teal400,
-            punctuation: palette.gray400,
-            constant: palette.cyan300,
+            comment: primitives.gray500,
+            keyword: CHALK_PALETTE.teal,
+            string: primitives.amber400,
+            number: primitives.cyan300,
+            function: primitives.blue400,
+            variable: primitives.gray200,
+            type: CHALK_PALETTE.teal,
+            punctuation: primitives.gray400,
+            constant: primitives.cyan300,
         },
         editor: {
-            foreground: palette.gray200,
-            lineHighlight: palette.gray900,
-            selection: palette.teal700,
-            inactiveSelection: palette.teal900,
+            transparent: '#00000000',
+            foreground: primitives.gray200,
+            lineHighlight: primitives.gray900,
+            selection: primitives.teal700,
+            inactiveSelection: primitives.teal900,
             bracketMatchBg: '#2d6b5f44',
-            bracketMatchBorder: palette.teal400,
-            buttonBg: palette.teal700,
-            buttonHover: palette.teal600,
-            cursor: palette.teal400,
-            lineNumber: palette.gray500,
-            lineNumberActive: palette.gray400,
+            bracketMatchBorder: CHALK_PALETTE.teal,
+            buttonBg: primitives.teal700,
+            buttonHover: primitives.teal600,
+            cursor: CHALK_PALETTE.teal,
+            lineNumber: primitives.gray500,
+            lineNumberActive: primitives.gray400,
             activeSeqStep: 'rgba(78, 201, 176, 0.25)',
         },
         session: {
             /** Your own unapplied edits in a multiplayer session. */
-            accent: '#5ec2f2',
+            accent: CHALK_PALETTE.sky,
             /** Another peer's unapplied edits. */
-            warning: '#f29d5e',
+            warning: CHALK_PALETTE.apricot,
             /** Unapplied edits of a peer who left. */
-            orphaned: '#b48ead',
-            error: '#f26d6d',
-            ink: '#0b0e14',
-            fallbackPeer: '#7dd3fc',
+            orphaned: CHALK_PALETTE.mauve,
+            ink: primitives.gray950,
+            fallbackPeer: CHALK_PALETTE.sky,
         },
         viz: {
             /** Trigger threshold line and trigger-mode amber accent on oscilloscopes. */
-            scopeTrigger: palette.amber350,
+            scopeTrigger: CHALK_PALETTE.amber,
             /** Complementary tints for additional overlaid scope lanes (stereo R / poly). */
             scopeLanes: [
-                palette.apricot400,
-                palette.mauve400,
-                palette.sky350,
-                palette.coral400,
-                palette.frost400,
-                palette.gold350,
+                CHALK_PALETTE.apricot,
+                CHALK_PALETTE.mauve,
+                CHALK_PALETTE.sky,
+                CHALK_PALETTE.coral,
+                CHALK_PALETTE.frost,
+                CHALK_PALETTE.gold,
             ] as const,
             /** Per-section node colors in the inline EQ panel, indexed by band. */
             eqBands: [
-                '#f0a04b',
-                '#5fb3f0',
-                '#d47fd8',
-                '#9fd94f',
-                '#f06a6a',
-                '#e8d26a',
-                '#6ae0c8',
-                '#b49cf5',
+                CHALK_PALETTE.apricot,
+                CHALK_PALETTE.sky,
+                CHALK_PALETTE.mauve,
+                primitives.sage400,
+                CHALK_PALETTE.coral,
+                CHALK_PALETTE.gold,
+                CHALK_PALETTE.teal,
+                primitives.lavender400,
             ] as const,
             /**
              * One hue per voice for pianoroll `color: 'rainbow'`: alike in
@@ -158,17 +149,17 @@ export const tokens = {
             pianorollRainbow: [
                 'oklch(0.80 0.12 175)',
                 'oklch(0.76 0.13 245)',
-                'oklch(0.74 0.15 305)',
-                'oklch(0.72 0.16 20)',
-                'oklch(0.85 0.13 88)',
-                'oklch(0.78 0.14 140)',
+                'oklch(0.74 0.14 305)',
+                'oklch(0.72 0.14 20)',
+                'oklch(0.82 0.12 88)',
+                'oklch(0.78 0.13 140)',
             ] as const,
             meter: {
-                track: palette.gray875,
-                low: palette.green400,
-                mid: palette.amber400,
-                hot: palette.red400,
-                peak: palette.gray150,
+                track: primitives.gray875,
+                low: primitives.green400,
+                mid: CHALK_PALETTE.amber,
+                hot: CHALK_PALETTE.coral,
+                peak: primitives.gray150,
                 /** Shades of `hot` for clipping bars (45% black, 20% black, 55% white). */
                 clipLow: '#7b2f35',
                 clipMid: '#b3444e',
@@ -178,11 +169,62 @@ export const tokens = {
             previewBorder: 'rgba(255, 255, 255, 0.15)',
             previewGraticule: 'rgba(255, 255, 255, 0.18)',
             /** Trace-tool preview stroke and XY beam colors. */
-            traceOverlay: '#ff5ab4',
-            traceBeam: '#5aff8c',
+            traceOverlay: '#d68bb8',
+            traceBeam: '#6bc992',
         },
     },
     font: {
         mono: "'Fira Code', 'SF Mono', 'Monaco', 'Inconsolata', monospace",
+    },
+    text: {
+        '2xs': '9px',
+        xs: '10px',
+        sm: '11px',
+        md: '12px',
+        base: '13px',
+        lg: '15px',
+        xl: '18px',
+    },
+    leading: {
+        none: '1',
+        tight: '1.25',
+        normal: '1.5',
+        relaxed: '1.6',
+    },
+    space: {
+        '0-5': '2px',
+        '1': '4px',
+        '1-5': '6px',
+        '2': '8px',
+        '2-5': '10px',
+        '3': '12px',
+        '4': '16px',
+        '5': '20px',
+        '6': '24px',
+    },
+    radius: {
+        xs: '2px',
+        sm: '3px',
+        md: '4px',
+        lg: '8px',
+        pill: '999px',
+    },
+    elevation: {
+        scrim: 'rgba(0, 0, 0, 0.55)',
+        shadowPopover: '0 6px 24px rgba(0, 0, 0, 0.45)',
+        shadowDialog: '0 12px 40px rgba(0, 0, 0, 0.55)',
+    },
+    z: {
+        sticky: '10',
+        sash: '20',
+        popover: '1000',
+        modal: '2000',
+        toast: '3000',
+        dropdown: '3500',
+        alert: '4000',
+    },
+    transition: {
+        fast: '100ms ease',
+        normal: '150ms ease',
     },
 } as const;
