@@ -11,6 +11,18 @@ import { FuseV1Options, FuseVersion } from '@electron/fuses';
 import * as fs from 'fs';
 import * as path from 'path';
 import { execFileSync } from 'child_process';
+import packageJson from './package.json' with { type: 'json' };
+
+const { productName } = packageJson;
+
+/**
+ * The canary's icon, without its extension. A canary build is the one
+ * `scripts/release/prepare.mjs --canary` gave a canary version.
+ */
+const CANARY_ICON = packageJson.version.includes('-canary')
+    ? path.resolve('assets', 'icons', 'canary')
+    : undefined;
+const LINUX_ICON = CANARY_ICON && { icon: `${CANARY_ICON}.png` };
 
 // if (process.env.APPLE_ID && process.env.APPLE_PASSWORD && process.env.APPLE_TEAM_ID) {
 
@@ -210,7 +222,8 @@ const config: ForgeConfig = {
             // run from inside the archive.
             unpackDir: 'node_modules/@typescript',
         },
-        executableName: 'Shoreline',
+        executableName: productName,
+        icon: CANARY_ICON,
         // Copied to Resources/builtin, where `builtin/` paths resolve.
         extraResource: ['assets/builtin'],
         extendInfo: {
@@ -438,20 +451,24 @@ const config: ForgeConfig = {
     },
     makers: [
         new MakerSquirrel({
-            name: 'Shoreline',
+            // Names the install folder and the .nupkg, and takes no spaces.
+            name: productName.replaceAll(' ', ''),
+            setupIcon: CANARY_ICON && `${CANARY_ICON}.ico`,
         }),
         new MakerZIP({}, ['darwin']),
         // The native module links libpipewire for cpal's PipeWire host, so
         // it does not load without it.
         new MakerRpm({
             options: {
-                bin: 'Shoreline',
+                bin: productName,
+                ...LINUX_ICON,
                 requires: ['libpipewire-0.3.so.0()(64bit)'],
             },
         }),
         new MakerDeb({
             options: {
-                bin: 'Shoreline',
+                bin: productName,
+                ...LINUX_ICON,
                 depends: ['libpipewire-0.3-0t64 | libpipewire-0.3-0'],
             },
         }),

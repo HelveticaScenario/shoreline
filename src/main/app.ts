@@ -69,8 +69,14 @@ import {
     pollAudioDevices,
     AUDIO_DEVICE_POLL_MS,
 } from './audioDevicePoll';
-import { bundledChangelog, fetchPublishedReleases } from './releaseNotesSource';
 import {
+    bundledChangelog,
+    fetchPublishedReleases,
+    type PublishedRelease,
+} from './releaseNotesSource';
+import { updateFeedUrl } from './updateFeed';
+import {
+    isCanaryVersion,
     isNewerVersion,
     mergeReleaseNotes,
     releasesInRange,
@@ -396,17 +402,13 @@ console.debug = createLogInterceptor('debug');
 
 const GITHUB_REPO = 'HelveticaScenario/shoreline';
 const FULL_CHANGELOG_URL = `https://github.com/${GITHUB_REPO}/blob/master/CHANGELOG.md`;
-const UPDATE_FEED_URL = `https://update.electronjs.org/${GITHUB_REPO}`;
 
 /** True on platforms where autoUpdater (Squirrel) is supported */
 const supportsAutoUpdater =
     process.platform === 'darwin' || process.platform === 'win32';
 
-/**
- * Latest release URL from the GitHub API check, stored so the Linux
- * fallback in UPDATE_DOWNLOAD can open it in the browser.
- */
-let latestReleaseUrl: string | null = null;
+/** The release the last check offered, which UPDATE_DOWNLOAD fetches. */
+let offeredRelease: PublishedRelease | null = null;
 
 function sendUpdateEvent(channel: string, ...args: unknown[]) {
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -423,12 +425,17 @@ function sendUpdateEvent(channel: string, ...args: unknown[]) {
 async function checkForUpdateAvailability(): Promise<void> {
     try {
         const releases = await fetchPublishedReleases(GITHUB_REPO);
-        const latest = releases?.[0];
-        if (!latest) {
+        const currentVersion = app.getVersion();
+        // The canary is a separate app, so each app updates to its own kind.
+        const latest = releases?.find(
+            (release) =>
+                isCanaryVersion(release.notes.version) ===
+                isCanaryVersion(currentVersion),
+        );
+        if (!releases || !latest) {
             return;
         }
         const latestVersion = latest.notes.version;
-        const currentVersion = app.getVersion();
         if (!isNewerVersion(latestVersion, currentVersion)) {
             return;
         }
@@ -438,7 +445,7 @@ async function checkForUpdateAvailability(): Promise<void> {
             return;
         }
 
-        latestReleaseUrl = latest.url;
+        offeredRelease = latest;
 
         const releaseNotes = releasesInRange(
             releases.map((release) => release.notes),
@@ -479,23 +486,13 @@ let updateFeedRetries = 0;
 let updateRetryTimer: NodeJS.Timeout | null = null;
 
 /**
- * Initialise the autoUpdater feed URL and event listeners.
+ * Initialise the autoUpdater event listeners.
  * Called once, after app.ready, only in packaged builds on supported platforms.
  */
 function initAutoUpdater(): void {
     if (!supportsAutoUpdater) {
         return;
     }
-
-    // Update.electronjs.org maps plain "darwin" to "darwin-x64", so we must
-    // Include the arch explicitly so it serves the arm64 asset on Apple Silicon.
-    const feedPlatform =
-        process.platform === 'darwin'
-            ? `darwin-${process.arch}` // E.g. "darwin-arm64" or "darwin-x64"
-            : process.platform;
-    autoUpdater.setFeedURL({
-        url: `${UPDATE_FEED_URL}/${feedPlatform}/${app.getVersion()}`,
-    });
 
     autoUpdater.on('update-downloaded', () => {
         updateDownloadActive = false;
@@ -2357,10 +2354,11 @@ ipcMain.handle(IPC_CHANNELS.UPDATE_CHECK, async () => {
 });
 
 ipcMain.handle(IPC_CHANNELS.UPDATE_DOWNLOAD, () => {
+    if (!offeredRelease) {
+        return;
+    }
     if (!supportsAutoUpdater) {
-        if (latestReleaseUrl) {
-            void shell.openExternal(latestReleaseUrl);
-        }
+        void shell.openExternal(offeredRelease.url);
         return;
     }
     if (updateRetryTimer) {
@@ -2370,6 +2368,15 @@ ipcMain.handle(IPC_CHANNELS.UPDATE_DOWNLOAD, () => {
     updateDownloadActive = true;
     updateFeedRetries = 0;
     sendUpdateEvent(IPC_CHANNELS.UPDATE_DOWNLOADING);
+    autoUpdater.setFeedURL({
+        url: updateFeedUrl({
+            arch: process.arch,
+            currentVersion: app.getVersion(),
+            platform: process.platform,
+            repo: GITHUB_REPO,
+            version: offeredRelease.notes.version,
+        }),
+    });
     autoUpdater.checkForUpdates();
 });
 
@@ -2395,7 +2402,10 @@ registerIPCHandler('RELEASE_NOTES_GET_ALL', async () => {
     let published: ReleaseNotes[] = [];
     try {
         const releases = await fetchPublishedReleases(GITHUB_REPO);
-        published = releases?.map((release) => release.notes) ?? [];
+        published =
+            releases
+                ?.map((release) => release.notes)
+                .filter((notes) => !isCanaryVersion(notes.version)) ?? [];
     } catch (err) {
         console.warn('[release-notes] Fetching releases failed:', err);
     }

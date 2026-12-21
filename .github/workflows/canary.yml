@@ -1,0 +1,147 @@
+name: Canary
+# Publishes merges to master as GitHub prereleases of Shoreline Canary, an app
+# that installs beside Shoreline and updates itself from them.
+# update.electronjs.org skips prereleases, so Shoreline never sees them.
+on:
+    push:
+        branches:
+            - master
+    workflow_dispatch:
+
+# A running build always finishes, and only the newest merge waits behind it,
+# so merges that land during a build share the next canary.
+concurrency:
+    group: canary
+    cancel-in-progress: false
+
+jobs:
+    draft:
+        name: Create draft canary
+        if: github.ref == 'refs/heads/master'
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        outputs:
+            build: ${{ steps.draft.outputs.build }}
+            version: ${{ steps.prepare.outputs.version }}
+        env:
+            HUSKY: 0
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@v7
+              with:
+                  fetch-depth: 2
+
+            # Merging the release PR ships that version itself.
+            - name: Check for a release commit
+              id: commit
+              run: |
+                  VERSION=$(node -p "require('./package.json').version")
+                  PARENT=$(git show HEAD^:package.json | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).version")
+                  if [ "$VERSION" = "$PARENT" ]; then
+                    echo "release=false" >> "$GITHUB_OUTPUT"
+                  else
+                    echo "release=true" >> "$GITHUB_OUTPUT"
+                  fi
+
+            - name: Setup Node.js and pnpm (pinned via mise.toml)
+              if: steps.commit.outputs.release == 'false'
+              uses: ./.github/actions/setup-node-pnpm
+              with:
+                  cache: false
+
+            - name: Install dependencies
+              if: steps.commit.outputs.release == 'false'
+              run: pnpm install --frozen-lockfile
+
+            - name: Prepare canary
+              id: prepare
+              if: steps.commit.outputs.release == 'false'
+              run: node scripts/release/prepare.mjs --canary
+
+            - name: Create draft canary
+              id: draft
+              if: steps.commit.outputs.release == 'false'
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  VERSION: ${{ steps.prepare.outputs.version }}
+              run: |
+                  IS_DRAFT=$(gh release view "v$VERSION" --json isDraft --jq .isDraft 2>/dev/null || echo missing)
+                  if [ "$IS_DRAFT" = "false" ]; then
+                    echo "v$VERSION is already published."
+                    echo "build=false" >> "$GITHUB_OUTPUT"
+                    exit 0
+                  fi
+                  if [ "$IS_DRAFT" = "missing" ]; then
+                    {
+                      echo "Shoreline Canary has new features before they are released, and can be unfinished. It installs beside Shoreline, with its own settings, and updates itself."
+                      echo
+                      echo "Built from $GITHUB_SHA. Everything below is new since the last release."
+                      echo
+                      tail -n +2 ".changes/v$VERSION.md"
+                    } > "$RUNNER_TEMP/notes.md"
+                    gh release create "v$VERSION" --draft --prerelease --target "$GITHUB_SHA" \
+                      --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+                  fi
+                  echo "build=true" >> "$GITHUB_OUTPUT"
+
+            - name: Share the prepared version with the builds
+              if: steps.draft.outputs.build == 'true'
+              uses: actions/upload-artifact@v7
+              with:
+                  name: canary-version
+                  path: |
+                      package.json
+                      CHANGELOG.md
+                  overwrite: true
+
+    build:
+        name: Build canary
+        needs: draft
+        if: needs.draft.outputs.build == 'true'
+        permissions:
+            contents: write
+        uses: ./.github/workflows/build-app.yml
+        with:
+            upload: true
+            version-artifact: canary-version
+        secrets: inherit
+
+    publish:
+        name: Publish canary
+        needs: [draft, build]
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        env:
+            GH_TOKEN: ${{ github.token }}
+            GH_REPO: ${{ github.repository }}
+            VERSION: ${{ needs.draft.outputs.version }}
+        steps:
+            # Squirrel.Mac installs the zip its feed names. Squirrel.Windows
+            # needs no feed file: it reads RELEASES among the release's assets.
+            # GitHub asset names have a dot for each space.
+            - name: Upload macOS update feeds
+              run: |
+                  for ARCH in arm64 x64; do
+                    jq -n --arg url "https://github.com/$GH_REPO/releases/download/v$VERSION/Shoreline.Canary-darwin-$ARCH-$VERSION.zip" \
+                      '{url: $url}' > "feed-darwin-$ARCH.json"
+                  done
+                  gh release upload "v$VERSION" feed-darwin-*.json --clobber
+
+            - name: Publish canary
+              run: gh release edit "v$VERSION" --draft=false --prerelease --latest=false
+
+            # Keeps the ten newest canaries, and no drafts from failed builds.
+            - name: Delete old canaries
+              run: |
+                  gh release list --limit 100 --json tagName,isDraft > releases.json
+                  CANARY='[.[] | select(.tagName | test("^v[0-9.]+-canary[0-9]+$"))]'
+                  jq -r "$CANARY | .[] | select(.isDraft) | .tagName" releases.json |
+                    while read -r TAG; do
+                      gh release delete "$TAG" --yes
+                    done
+                  jq -r "$CANARY | map(select(.isDraft | not)) | sort_by(.tagName | sub(\".*-canary\"; \"\")) | reverse | .[10:] | .[].tagName" releases.json |
+                    while read -r TAG; do
+                      gh release delete "$TAG" --yes --cleanup-tag
+                    done

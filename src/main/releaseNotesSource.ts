@@ -2,6 +2,7 @@ import { z } from 'zod';
 import changelogMarkdown from '../../CHANGELOG.md?raw';
 import {
     compareVersions,
+    isCanaryVersion,
     parseChangelog,
     parseReleaseBody,
     parseVersion,
@@ -43,8 +44,8 @@ function formatReleaseDate(isoDate: string | null | undefined): string | null {
 }
 
 /**
- * Published releases of `repo` with plain `X.Y.Z` tags, newest first. Drafts
- * and prereleases are excluded. Returns null when GitHub answers with an error
+ * Published releases of `repo` and its canary prereleases, newest first.
+ * Drafts and other prereleases are excluded. Returns null when GitHub answers with an error
  * or an unexpected shape; throws when the network is unreachable or the
  * request times out. Release bodies are untrusted network content.
  */
@@ -71,8 +72,8 @@ export async function fetchPublishedReleases(
         .filter(
             (release) =>
                 !release.draft &&
-                !release.prerelease &&
-                parseVersion(release.tag_name),
+                parseVersion(release.tag_name) &&
+                release.prerelease === isCanaryVersion(release.tag_name),
         )
         .map((release) => ({
             notes: {
