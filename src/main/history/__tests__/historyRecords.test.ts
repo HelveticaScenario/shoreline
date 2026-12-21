@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-    newId,
     parseLines,
     rootIdOf,
     serialize,
@@ -8,15 +7,14 @@ import {
 } from '../historyRecords';
 
 const RECORDS: HistoryRecord[] = [
-    { facets: [], id: 'root', p: [], src: 'a: $sine(440)', t: 'u', ts: 1 },
+    { facets: [], id: 'root', prev: null, src: 'a: $sine(440)', t: 'u', ts: 1 },
     {
         bar: 4,
         bpm: 120,
-        by: 'Ada',
         control: true,
         facets: ['a: freq 220'],
         id: 'u2',
-        p: ['root'],
+        prev: 'root',
         src: 'a: $sine(220)',
         t: 'u',
         ts: 2,
@@ -32,7 +30,15 @@ const RECORDS: HistoryRecord[] = [
         t: 'tag',
         ts: 5,
     },
-    { id: 't2', kind: 'scene', name: 'intro', op: 'del', t: 'tag', ts: 6 },
+    {
+        id: 't2',
+        kind: 'star',
+        name: '',
+        node: 'u2',
+        op: 'del',
+        t: 'tag',
+        ts: 6,
+    },
     { id: 'p1', path: 'songs/a.sl', t: 'path', ts: 7 },
 ];
 
@@ -54,27 +60,10 @@ describe('history records', () => {
         expect(parseLines(text)).toEqual(RECORDS.slice(0, 2));
     });
 
-    it('refuses a tag without its node, except a scene deletion', () => {
-        const lines = [
-            '{"t":"tag","id":"a","ts":1,"op":"set","kind":"scene","name":"x"}',
-            '{"t":"tag","id":"b","ts":1,"op":"del","kind":"star","name":""}',
-            '{"t":"tag","id":"c","ts":1,"op":"del","kind":"scene","name":"x","node":"n"}',
-        ].join('\n');
-        expect(parseLines(lines)).toEqual([]);
-    });
-
     it('reads CRLF lines', () => {
         expect(parseLines(RECORDS.map(serialize).join('\r\n'))).toEqual(
             RECORDS,
         );
-    });
-
-    it('draws 16 base32 characters for an id', () => {
-        const ids = new Set(Array.from({ length: 200 }, newId));
-        expect(ids.size).toBe(200);
-        for (const id of ids) {
-            expect(id).toMatch(/^[a-z2-7]{16}$/);
-        }
     });
 
     it('derives a stable root id from path and text', () => {

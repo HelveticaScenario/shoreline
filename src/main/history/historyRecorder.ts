@@ -1,10 +1,13 @@
 import type { PlayedSubmission } from '../committedSlots';
 import { withFacetSummary } from './historyFacets';
-import { newId, type UpdateRecord } from './historyRecords';
+import {
+    newId,
+    stampAfter,
+    type SaveRecord,
+    type UpdateRecord,
+} from './historyRecords';
 import {
     CONTROL_WINDOW_MS,
-    type ControlEdit,
-    type HeadNode,
     type Heard,
     type HistoryRecorderDeps,
     type PendingControl,
@@ -13,6 +16,7 @@ import {
     type SubmittedRunOrigin,
 } from './historyRecorderTypes';
 import { movedFile } from './historyRenames';
+import { headOf, type HeadNode } from './historyHeads';
 import type { PatchHistory } from './historyStore';
 import { playedText } from './playedText';
 
@@ -26,14 +30,11 @@ export class HistoryRecorder {
     private store: RecorderStore | null = null;
     /** The patch file of each buffer, by source id; null for an untitled buffer. */
     private readonly files = new Map<string, string | null>();
-    /** Who sent each run still to land, and the buffer text it was run from. */
-    private readonly runs = new Map<
-        number,
-        { author?: string; text?: string }
-    >();
+    /** The buffer text each run still to land was run from. */
+    private readonly runs = new Map<number, string>();
     private heardNode: { history: PatchHistory; node: HeadNode } | null = null;
     private pending: PendingControl | null = null;
-    /** The control edit being applied. */
+    /** The control being edited, as `controlEdit` is given it. */
     private control: Heard['control'];
     private lastSubmitted = 0;
     /** Restored nodes the next run of each history follows, once a run submitted after `after` lands. */
@@ -48,7 +49,7 @@ export class HistoryRecorder {
             const heard: Heard = {
                 ts: Date.now(),
                 ...deps.transport(),
-                ...(revised && this.control ? { control: this.control } : {}),
+                ...(revised ? { control: this.control } : {}),
             };
             const file = played?.sourceId
                 ? (this.files.get(played.sourceId) ?? null)
@@ -73,20 +74,18 @@ export class HistoryRecorder {
         if (origin.sourceId !== null) {
             this.files.set(origin.sourceId, origin.filePath ?? null);
         }
-        const author = this.authorOf(origin.senderId);
-        this.runs.set(updateId, {
-            ...(author === undefined ? {} : { author }),
-            ...(origin.bufferText === undefined
-                ? {}
-                : { text: origin.bufferText }),
-        });
+        if (origin.bufferText !== undefined) {
+            this.runs.set(updateId, origin.bufferText);
+        }
     }
 
-    /** Applies live control `edit`, crediting the change in what plays it causes to it. */
-    controlEdit<T>(edit: ControlEdit, apply: () => T): T {
+    /**
+     * Applies a live edit of the control `key` names (`controlKeyOf`), or one
+     * that leaves audio alone when it is null.
+     */
+    controlEdit<T>(key: string | null, apply: () => T): T {
         const outer = this.control;
-        const author = this.authorOf(edit.senderId);
-        this.control = { key: edit.key, ...(author ? { author } : {}) };
+        this.control = key;
         try {
             return apply();
         } finally {
@@ -94,10 +93,9 @@ export class HistoryRecorder {
         }
     }
 
-    /** Records a save of `content` to the patch file at `absPath`, by session peer `senderId`. */
-    noteSave(absPath: string, content: string, senderId?: string): void {
+    /** Records a save of `content` to the patch file at `absPath`. */
+    noteSave(absPath: string, content: string): void {
         const ts = Date.now();
-        const author = this.authorOf(senderId);
         this.enqueue(async () => {
             const store = this.store;
             const history = await store?.open(absPath);
@@ -108,19 +106,18 @@ export class HistoryRecorder {
             const playing = this.sounding;
             const linked =
                 playing?.history === history && playing.node.src === content
-                    ? playing.node.id
-                    : undefined;
-            const id = newId();
-            store.append(history, {
-                id,
-                prev: history.saveHead,
+                    ? playing.node
+                    : null;
+            const save: SaveRecord = {
+                id: newId(),
+                prev: history.saveHead?.id ?? null,
                 src: content,
                 t: 's',
-                ts,
-                ...(linked ? { u: linked } : {}),
-                ...(author ? { by: author } : {}),
-            });
-            history.saveHead = id;
+                ts: stampAfter(ts, history.saveHead, linked),
+                ...(linked ? { u: linked.id } : {}),
+            };
+            store.append(history, save);
+            history.saveHead = headOf(save);
             void store.flush();
         });
     }
@@ -269,19 +266,13 @@ export class HistoryRecorder {
         this.run(task).catch(() => {});
     }
 
-    private authorOf(senderId: string | undefined): string | undefined {
-        return senderId === undefined
-            ? undefined
-            : this.deps.peerName?.(senderId);
-    }
-
     private async notePlayed(
         played: PlayedSubmission | null,
         file: string | null,
         heard: Heard,
     ): Promise<void> {
         const { control, ts } = heard;
-        if (control?.key === null) {
+        if (control === null) {
             return;
         }
         const store = this.store;
@@ -299,12 +290,11 @@ export class HistoryRecorder {
             this.sounding = null;
             return;
         }
-        const run = this.runs.get(played.updateId);
-        const source = playedText(played, run?.text);
+        const source = playedText(played, this.runs.get(played.updateId));
         const pending = this.pending;
         if (
             pending?.history === history &&
-            pending.key === control?.key &&
+            pending.key === control &&
             ts - pending.lastTs <= CONTROL_WINDOW_MS
         ) {
             this.coalesce(pending, source, heard);
@@ -312,7 +302,7 @@ export class HistoryRecorder {
         }
         this.commitPending();
         const branch = this.branches.get(history);
-        if (branch && !control && played.updateId > branch.after) {
+        if (branch && control === undefined && played.updateId > branch.after) {
             this.branches.delete(history);
             history.updateHead = branch.node;
         }
@@ -321,27 +311,25 @@ export class HistoryRecorder {
             this.sounding = { history, node: head };
             return;
         }
-        const author = control ? control.author : run?.author;
         const node: UpdateRecord = {
             bar: heard.bar,
             bpm: heard.bpm,
             facets: [],
             id: newId(),
-            p: head ? [head.id] : [],
+            prev: head?.id ?? null,
             src: source,
             t: 'u',
-            ts,
-            ...(author ? { by: author } : {}),
-            ...(control ? { control: true } : {}),
+            ts: stampAfter(ts, head),
+            ...(control === undefined ? {} : { control: true }),
         };
         this.advance(history, node);
-        if (!control) {
+        if (control === undefined) {
             this.queue(store, history, node, head);
             return;
         }
         this.pending = {
             history,
-            key: control.key,
+            key: control,
             lastTs: ts,
             node,
             parent: head,
@@ -351,7 +339,7 @@ export class HistoryRecorder {
 
     /** Makes `node` the head of `history` and what sounds. */
     private advance(history: PatchHistory, node: HeadNode): void {
-        const head = { id: node.id, src: node.src };
+        const head = headOf(node);
         history.updateHead = head;
         this.sounding = { history, node: head };
     }
@@ -365,14 +353,13 @@ export class HistoryRecorder {
             this.sounding = { history: pending.history, node: pending.parent };
             return;
         }
-        const { bar, bpm, control, ts } = heard;
+        const { bar, bpm, ts } = heard;
         pending.node = {
             ...pending.node,
             bar,
             bpm,
             src: source,
-            ts,
-            ...(control?.author ? { by: control.author } : {}),
+            ts: stampAfter(ts, pending.parent),
         };
         pending.lastTs = ts;
         this.armCommit(pending);

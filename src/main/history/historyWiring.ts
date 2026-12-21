@@ -1,8 +1,6 @@
 import type { ModuleSchema } from '@modular/core';
-import { controlApplyEventToIntent } from '../../shared/liveControlSlotSync';
 import type {
     SemanticControlIntent,
-    SessionControlApplyEvent,
     SessionSnapshot,
 } from '../../shared/sessionTypes';
 import type { SessionManager } from '../session/sessionManager';
@@ -17,10 +15,7 @@ import type {
     SubmittedRunOrigin,
 } from './historyRecorderTypes';
 import { HistoryStore } from './historyStore';
-import { hostHistoryHooks, peerNameIn } from './sessionHistory';
-
-/** A peer's control edit counts toward the live control commit within this long of it. */
-const REMOTE_CONTROL_MS = 2_000;
+import { hostHistoryHooks } from './sessionHistory';
 
 export interface HistoryWiringDeps {
     playedRuns: HistoryRecorderDeps['playedRuns'];
@@ -51,7 +46,6 @@ export function createHistoryWiring(deps: HistoryWiringDeps) {
     const snapshot = () => deps.session().getSnapshot();
     const recorder = new HistoryRecorder({
         playedRuns: deps.playedRuns,
-        peerName: (peerId) => peerNameIn(snapshot(), peerId),
         resolveParamName: cachedFacetParamResolver(deps.schemas),
         transport: deps.transport,
     });
@@ -62,9 +56,6 @@ export function createHistoryWiring(deps: HistoryWiringDeps) {
     );
     let store: HistoryStore | null = null;
     let paused = false;
-    /** The peer whose edit of each control, by control key, the host relayed last. */
-    const remoteControls = new Map<string, { senderId: string; at: number }>();
-
     const changed = (filePath: string) => {
         deps.notifyWindow(filePath);
         if (snapshot().role === 'host') {
@@ -88,17 +79,6 @@ export function createHistoryWiring(deps: HistoryWiringDeps) {
                 const filePath = deps.sessionFilePath(relPath);
                 if (filePath !== null) {
                     deps.notifyWindow(filePath);
-                }
-            },
-            /** Notes who made a control edit the host relays to its window. */
-            onControlApply: (
-                event: SessionControlApplyEvent,
-                senderId?: string,
-            ) => {
-                const intent = controlApplyEventToIntent(event);
-                const key = intent && controlKeyOf(intent);
-                if (key && senderId !== undefined) {
-                    remoteControls.set(key, { at: Date.now(), senderId });
                 }
             },
         },
@@ -126,22 +106,11 @@ export function createHistoryWiring(deps: HistoryWiringDeps) {
             }
         },
 
-        /** Applies a live control edit the window committed, crediting whoever made it. */
-        commitLiveControl<T>(intent: SemanticControlIntent, apply: () => T): T {
-            const key = controlKeyOf(intent);
-            const remote = key === null ? undefined : remoteControls.get(key);
-            if (key !== null) {
-                remoteControls.delete(key);
-            }
-            const self = snapshot();
-            const senderId =
-                remote && Date.now() - remote.at <= REMOTE_CONTROL_MS
-                    ? remote.senderId
-                    : self.status === 'disconnected'
-                      ? undefined
-                      : (self.selfId ?? undefined);
-            return recorder.controlEdit({ key, senderId }, apply);
-        },
+        /** Applies a live control edit the window committed. */
+        commitLiveControl: <T>(
+            intent: SemanticControlIntent,
+            apply: () => T,
+        ): T => recorder.controlEdit(controlKeyOf(intent), apply),
 
         registerIpc(register: RegisterIPCHandler): void {
             registerHistoryIpc(register, local, () =>

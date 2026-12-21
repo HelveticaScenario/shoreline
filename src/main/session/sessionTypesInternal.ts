@@ -104,15 +104,10 @@ export interface SessionHostBridge {
     /** High-frequency peer cursor update (kept off `SessionSnapshot` to avoid React re-renders). */
     onCursor?: (event: SessionCursorEvent) => void;
     /** Remote live control apply (sliders/toggle/mixer/inline panels on commit, `$btn` on press/release). */
-    /** `senderId` is the peer who made the edit, given on the host only. */
-    onControlApply?: (
-        event: SessionControlApplyEvent,
-        senderId?: string,
-    ) => void;
+    onControlApply?: (event: SessionControlApplyEvent) => void;
     onPlaybackCommand: (command: SessionPlaybackCommand) => void;
     onClockConfig: (config: SessionClockConfig | null) => void;
-    /** `senderId` is the peer who saved, given on the host only. */
-    onFileSaved: (filePath: string, content: string, senderId?: string) => void;
+    onFileSaved: (filePath: string, content: string) => void;
     onPathRenamed?: (event: SessionPathRenamedEvent) => void;
     onPathDeleted?: (event: SessionPathDeletedEvent) => void;
     /** The host's patch histories, which guests read, by workspace-relative path. */

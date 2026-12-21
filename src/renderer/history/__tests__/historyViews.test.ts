@@ -5,30 +5,29 @@ import { shownRows } from '../historyViews';
 const row = (
     id: string,
     ts: number,
-    parents: string[],
+    prev: string | null,
     extra: Partial<HistoryRow> = {},
 ): HistoryRow => ({
     facets: [],
     id,
     kind: 'update',
     labels: [],
-    parents,
-    scenes: [],
+    prev,
     starred: true,
     ts,
     ...extra,
 });
 
 describe('shownRows', () => {
-    it('lists the Tagged view newest first, yet never a node above one that follows it', () => {
+    it('lists the tagged nodes newest first', () => {
         const view: HistoryView = {
             head: 'c',
             rows: [
-                row('root', 50, []),
-                row('a', 10, ['root']),
-                row('b', 20, ['a'], { starred: false }),
-                row('s1', 15, [], { kind: 'save', update: 'b' }),
-                row('c', 30, ['root']),
+                row('root', 5, null),
+                row('a', 10, 'root'),
+                row('b', 20, 'a', { starred: false }),
+                row('s1', 25, null, { kind: 'save', update: 'b' }),
+                row('c', 30, 'root'),
             ],
             saveHead: 's1',
             sounding: 'b',

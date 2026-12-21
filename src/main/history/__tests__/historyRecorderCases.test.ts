@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
     assembleSnapshots,
     playedRunsWithEngine,
@@ -12,7 +12,6 @@ import { MemoryStore } from './historyRecorderModel';
 const FILE = '/ws/a.sl';
 const BASE = { bass: 'b=0', 'const:cut': sliderText('cut', 0) };
 const DISK = new Map([[FILE, assembleSnapshots(snapshotsOf(BASE))]]);
-const NAMES: Record<string, string> = { ana: 'Ana', bo: 'Bo' };
 
 function setup(deps: Partial<HistoryRecorderDeps> = {}) {
     const {
@@ -23,7 +22,6 @@ function setup(deps: Partial<HistoryRecorderDeps> = {}) {
     } = playedRunsWithEngine();
     const store = new MemoryStore(DISK);
     const recorder = new HistoryRecorder({
-        peerName: (id) => NAMES[id],
         playedRuns,
         transport: () => ({ bar: 1, bpm: 120 }),
         ...deps,
@@ -33,13 +31,12 @@ function setup(deps: Partial<HistoryRecorderDeps> = {}) {
     /** Submits a whole run of `texts` from `sourceId`'s buffer; returns its id. */
     const run = (
         texts: Record<string, string>,
-        options: { sourceId?: string; file?: string; senderId?: string } = {},
+        options: { sourceId?: string; file?: string } = {},
     ) => {
         const id = nextId++;
         const sourceId = options.sourceId ?? 'a';
         recorder.noteSubmitted(id, {
             filePath: 'file' in options ? options.file : FILE,
-            senderId: options.senderId,
             sourceId,
         });
         submit(id, snapshotsOf(texts), sourceId);
@@ -50,8 +47,8 @@ function setup(deps: Partial<HistoryRecorderDeps> = {}) {
         playedRuns.played();
     };
     /** Moves the `cut` slider to `value`, keyed `key`. */
-    const control = (key: string | null, value: number, senderId?: string) =>
-        recorder.controlEdit({ key, senderId }, () => moveSlider('cut', value));
+    const control = (key: string | null, value: number) =>
+        recorder.controlEdit(key, () => moveSlider('cut', value));
     const written = async () => {
         await recorder.flush();
         return store.written('u');
@@ -91,15 +88,24 @@ describe('HistoryRecorder', () => {
         expect(await written()).toHaveLength(1);
     });
 
-    it('credits a control update to the peer who moved the control', async () => {
-        const { control, land, recorder, run, store } = setup();
-        land(run({ ...BASE, bass: 'b=1' }, { senderId: 'ana' }));
-        control('cut', 1, 'bo');
+    it('stamps a node after the one it follows when the clock runs back', async () => {
+        const { land, recorder, run, store } = setup();
+        const clock = vi.spyOn(Date, 'now');
+        clock.mockReturnValue(5_000);
+        land(run({ ...BASE, bass: 'b=1' }));
+        clock.mockReturnValue(1_000);
+        land(run({ ...BASE, bass: 'b=2' }));
+        recorder.noteSave(
+            FILE,
+            assembleSnapshots(snapshotsOf({ ...BASE, bass: 'b=2' })),
+        );
+        clock.mockRestore();
         await recorder.flush();
-        const records = store.records();
-        expect(
-            records.filter((r) => r.t === 'u').map((r) => 'by' in r && r.by),
-        ).toEqual(['Ana', 'Bo']);
+        expect(store.records().map(({ t, ts }) => [t, ts])).toEqual([
+            ['u', 5_000],
+            ['u', 5_001],
+            ['s', 5_002],
+        ]);
     });
 
     it('records an untitled buffer saved as it plays into the file it became', async () => {

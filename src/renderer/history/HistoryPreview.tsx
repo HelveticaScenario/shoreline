@@ -33,6 +33,9 @@ import './HistoryPreview.css';
 /** The live buffer's edits re-diff the preview once typing pauses. */
 const REDIFF_DEBOUNCE_MS = 150;
 
+const SHARED_RESTORE_WARNING =
+    "Restore this for everyone? It replaces all the code in the shared buffer, including other players' edits that haven't played yet. History keeps the replaced code as Unsaved edits.";
+
 const kindWord = (preview: HistoryPreviewState): string =>
     preview.row.kind === 'update'
         ? 'Update'
@@ -45,11 +48,13 @@ function PreviewOverlay({
     monaco,
     liveEditor,
     liveModel,
+    shared,
 }: {
     preview: HistoryPreviewState;
     monaco: Monaco;
     liveEditor: editor.IStandaloneCodeEditor;
     liveModel: editor.ITextModel;
+    shared: boolean;
 }) {
     const hostRef = useRef<HTMLDivElement>(null);
     const { cursorStyle, font, fontLigatures, fontSize } = useSettings();
@@ -116,6 +121,13 @@ function PreviewOverlay({
     ]);
 
     const restore = () => {
+        if (
+            shared &&
+            liveModel.getValue() !== text &&
+            !window.confirm(SHARED_RESTORE_WARNING)
+        ) {
+            return;
+        }
         setRestoring(true);
         restoreNode({
             api: electronAPI.history,
@@ -139,7 +151,6 @@ function PreviewOverlay({
                         {kindWord(preview)}
                     </span>
                     <span>{formatTime(row.ts)}</span>
-                    {row.by && <span className="history-row-by">{row.by}</span>}
                     <span className="history-preview-hint">
                         Read-only · Esc returns to the buffer
                     </span>
@@ -178,8 +189,11 @@ function PreviewOverlay({
  */
 export function HistoryPreview({
     liveEditor,
+    shared,
 }: {
     liveEditor: editor.IStandaloneCodeEditor | null;
+    /** Other players edit the live buffer too, so a restore asks first. */
+    shared: boolean;
 }) {
     const preview = useHistoryPreview();
     const monaco = useCustomMonaco();
@@ -213,6 +227,7 @@ export function HistoryPreview({
             monaco={monaco}
             liveEditor={liveEditor}
             liveModel={liveModel}
+            shared={shared}
         />
     );
 }

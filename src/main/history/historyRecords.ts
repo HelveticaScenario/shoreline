@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
 /**
@@ -10,18 +10,16 @@ import { z } from 'zod';
 const updateSchema = z.object({
     t: z.literal('u'),
     id: z.string().min(1),
-    /** Parent updates; empty for the root. */
-    p: z.array(z.string()),
+    /** The update this one follows; null for the root. */
+    prev: z.string().nullable(),
     ts: z.number(),
     /** The source the engine played. */
     src: z.string(),
-    /** What changed from the first parent, for display. */
+    /** What changed from `prev`, for display. */
     facets: z.array(z.string()),
     bpm: z.number().optional(),
     /** Bars completed on the transport, so the first bar is 0. */
     bar: z.number().optional(),
-    /** The session peer whose run this is. */
-    by: z.string().optional(),
     /** A live control edit made this change. */
     control: z.literal(true).optional(),
 });
@@ -36,7 +34,6 @@ const saveSchema = z.object({
     src: z.string(),
     /** The update playing when the saved text is what it plays. */
     u: z.string().optional(),
-    by: z.string().optional(),
     /** Unsaved buffer text kept before a restore replaced it. */
     stash: z.literal(true).optional(),
 });
@@ -46,10 +43,10 @@ const tagSchema = z.object({
     id: z.string().min(1),
     ts: z.number(),
     op: z.enum(['set', 'del']),
-    kind: z.enum(['label', 'star', 'scene']),
+    kind: z.enum(['label', 'star']),
     name: z.string(),
-    /** The tagged node; a scene's `del` names none. */
-    node: z.string().optional(),
+    /** The tagged node. */
+    node: z.string(),
 });
 
 const pathSchema = z.object({
@@ -60,15 +57,12 @@ const pathSchema = z.object({
     path: z.string().min(1),
 });
 
-/** Every tag names its node, except a scene's `del`, which clears the name. */
-const tagNamesNode = (tag: z.infer<typeof tagSchema>): boolean =>
-    tag.kind === 'scene' && tag.op === 'del'
-        ? tag.node === undefined
-        : tag.node !== undefined;
-
-const recordSchema = z
-    .discriminatedUnion('t', [updateSchema, saveSchema, tagSchema, pathSchema])
-    .refine((record) => record.t !== 'tag' || tagNamesNode(record));
+const recordSchema = z.discriminatedUnion('t', [
+    updateSchema,
+    saveSchema,
+    tagSchema,
+    pathSchema,
+]);
 
 export type UpdateRecord = z.infer<typeof updateSchema>;
 export type SaveRecord = z.infer<typeof saveSchema>;
@@ -107,24 +101,19 @@ export function serialize(record: HistoryRecord): string {
     return `${JSON.stringify(record)}\n`;
 }
 
-const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
+/** A random id for a record. */
+export const newId = (): string => randomUUID();
 
-/** A random id: 16 base32 characters, 80 bits. */
-export function newId(): string {
-    const bytes = randomBytes(10);
-    let bits = 0;
-    let value = 0;
-    let id = '';
-    for (const byte of bytes) {
-        value = (value << 8) | byte;
-        bits += 8;
-        while (bits >= 5) {
-            bits -= 5;
-            id += BASE32[(value >>> bits) & 31];
-        }
-    }
-    return id;
-}
+/**
+ * `now`, or just past the newest of `earlier` when a clock ran backwards:
+ * a record is always stamped after those it follows or links, so `(ts, id)`
+ * lists every history in order.
+ */
+export const stampAfter = (
+    now: number,
+    ...earlier: ({ ts: number } | null)[]
+): number =>
+    Math.max(now, ...earlier.map((node) => (node ? node.ts + 1 : now)));
 
 /**
  * The id of the root of the history of the file at workspace-relative

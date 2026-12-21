@@ -25,7 +25,7 @@ const NAMES = ['intro', 'drop', 'x'];
 const ts = fc.integer({ max: 4, min: 0 });
 
 type Draft =
-    | { t: 'u'; parents: number[]; ts: number }
+    | { t: 'u'; prev: number | null; ts: number }
     | { t: 's'; prev: number | null; ts: number }
     | {
           t: 'tag';
@@ -39,7 +39,7 @@ type Draft =
 
 const draftArb: fc.Arbitrary<Draft> = fc.oneof(
     fc.record({
-        parents: fc.array(fc.nat(10), { maxLength: 2 }),
+        prev: fc.option(fc.nat(10), { nil: null }),
         t: fc.constant('u' as const),
         ts,
     }),
@@ -49,7 +49,7 @@ const draftArb: fc.Arbitrary<Draft> = fc.oneof(
         ts,
     }),
     fc.record({
-        kind: fc.constantFrom('label', 'star', 'scene'),
+        kind: fc.constantFrom('label', 'star'),
         name: fc.constantFrom(...NAMES),
         node: fc.constantFrom(...NODES),
         op: fc.constantFrom('set', 'del'),
@@ -71,15 +71,12 @@ function build(drafts: Draft[]): HistoryRecord[] {
         const id = `r${String(index).padStart(2, '0')}`;
         switch (draft.t) {
             case 'u': {
-                const p = [
-                    ...new Set(
-                        draft.parents
-                            .filter((i) => i < updates.length)
-                            .map((i) => updates[i]),
-                    ),
-                ];
+                const prev =
+                    draft.prev !== null && draft.prev < updates.length
+                        ? updates[draft.prev]
+                        : null;
                 updates.push(id);
-                return { facets: [], id, p, src: id, t: 'u', ts: draft.ts };
+                return { facets: [], id, prev, src: id, t: 'u', ts: draft.ts };
             }
             case 's': {
                 const prev =
@@ -91,9 +88,7 @@ function build(drafts: Draft[]): HistoryRecord[] {
             }
             case 'tag': {
                 const { kind, name, node, op } = draft;
-                return kind === 'scene' && op === 'del'
-                    ? { id, kind, name, op, t: 'tag', ts: draft.ts }
-                    : { id, kind, name, node, op, t: 'tag', ts: draft.ts };
+                return { id, kind, name, node, op, t: 'tag', ts: draft.ts };
             }
             case 'path':
                 return { id, path: draft.path, t: 'path', ts: draft.ts };
@@ -104,30 +99,20 @@ function build(drafts: Draft[]): HistoryRecord[] {
 const byStamp = (a: HistoryRecord, b: HistoryRecord) =>
     a.ts - b.ts || (a.id < b.id ? -1 : 1);
 
-/** Replays tags and paths oldest first: the last writer stands. */
+/** Replays tags oldest first: the last writer stands. */
 function lastWriterModel(records: HistoryRecord[]) {
     const labels = new Map<string, Set<string>>();
     const stars = new Map<string, Set<string>>();
-    const scenes = new Map<string, string>();
-    let path: string | null = null;
     for (const record of [...records].sort(byStamp)) {
-        if (record.t === 'path') {
-            path = record.path;
-        } else if (record.t === 'tag' && record.kind === 'scene') {
-            if (record.op === 'set') {
-                scenes.set(record.name, record.node!);
-            } else {
-                scenes.delete(record.name);
-            }
-        } else if (record.t === 'tag') {
+        if (record.t === 'tag') {
             const sets = record.kind === 'star' ? stars : labels;
-            const names = sets.get(record.node!) ?? new Set();
+            const names = sets.get(record.node) ?? new Set();
             if (record.op === 'set') {
                 names.add(record.name);
             } else {
                 names.delete(record.name);
             }
-            sets.set(record.node!, names);
+            sets.set(record.node, names);
         }
     }
     return {
@@ -136,8 +121,6 @@ function lastWriterModel(records: HistoryRecord[]) {
                 .filter(([, names]) => names.size > 0)
                 .map(([node, names]) => [node, [...names].sort()]),
         ),
-        path,
-        scenes,
         stars: new Set(
             [...stars].filter(([, names]) => names.size > 0).map(([n]) => n),
         ),
@@ -147,9 +130,7 @@ function lastWriterModel(records: HistoryRecord[]) {
 function tipsModel(records: HistoryRecord[], t: 'u' | 's'): string[] {
     const nodes = records.filter((r) => r.t === t);
     const followed = new Set(
-        records.flatMap((r) =>
-            r.t === 'u' ? r.p : r.t === 's' && r.prev ? [r.prev] : [],
-        ),
+        records.flatMap((r) => ('prev' in r && r.prev ? [r.prev] : [])),
     );
     return nodes
         .filter((r) => !followed.has(r.id))
@@ -217,12 +198,14 @@ describe('foldHistory', () => {
                 expect(folded).toEqual(foldHistory([...distinct].reverse()));
 
                 const model = lastWriterModel(distinct);
-                expect(folded.path).toBe(model.path);
                 expect(folded.labels).toEqual(model.labels);
                 expect(folded.stars).toEqual(model.stars);
-                expect(folded.scenes).toEqual(model.scenes);
-                expect(folded.updateTips).toEqual(tipsModel(distinct, 'u'));
-                expect(folded.saveTips).toEqual(tipsModel(distinct, 's'));
+                expect(folded.updateTips.map(({ id }) => id)).toEqual(
+                    tipsModel(distinct, 'u'),
+                );
+                expect(folded.saveTips.map(({ id }) => id)).toEqual(
+                    tipsModel(distinct, 's'),
+                );
             }),
             {
                 numRuns: NUM_RUNS,

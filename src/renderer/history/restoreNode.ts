@@ -5,8 +5,8 @@ import { stopBufferUndoCapturing } from '../session/sessionBufferHooks';
 /**
  * Makes node `id` of `filePath`'s history what the next run and save follow,
  * and replaces `model`'s text with the node's as one undo step. The buffer's
- * text is kept as a save first unless history already holds it; so is text typed while the restore was
- * on its way. False when the history has no such node or the model went away
+ * text is kept as a save first unless history already holds it; so is text
+ * typed while the restore was on its way. False when the history has no such node or the model went away
  * meanwhile.
  */
 export async function restoreNode({

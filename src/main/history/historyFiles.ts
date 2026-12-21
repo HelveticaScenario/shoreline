@@ -20,6 +20,11 @@ export async function readPatchText(absPath: string): Promise<string | null> {
     }
 }
 
+export const sameStamp = (
+    a: FileStamp | null,
+    b: FileStamp | null | undefined,
+): boolean => a?.size === b?.size && a?.mtimeMs === b?.mtimeMs;
+
 /** `file`'s stamp, or null when it does not exist. */
 export async function statOf(file: string): Promise<FileStamp | null> {
     try {

@@ -55,7 +55,7 @@ export class MemoryStore {
             history = {
                 rootId,
                 saveHead: null,
-                updateHead: { id: rootId, src: text },
+                updateHead: { id: rootId, src: text, ts: 0 },
             };
             this.histories.set(absPath, history);
         }
@@ -108,7 +108,7 @@ export class MemoryStore {
                     bpm: u.bpm,
                     control: u.control === true,
                     file,
-                    parent: updateRef(u.p[0]),
+                    parent: updateRef(u.prev!),
                     src: u.src,
                 };
             });

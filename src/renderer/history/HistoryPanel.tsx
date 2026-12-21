@@ -1,17 +1,13 @@
-import { Star } from 'lucide-react';
 import { useState } from 'react';
-import type { HistoryRow, TagEdit } from '../../shared/historyTypes';
-import { formatTime } from './historyFormat';
-import { HistoryRowMenu } from './HistoryRowMenu';
+import type { HistoryRow } from '../../shared/historyTypes';
 import { openHistoryPreview, useHistoryPreview } from './historyPreviewStore';
+import { HistoryRows } from './HistoryRows';
 import {
+    defaultViewKind,
     HISTORY_VIEW_KINDS,
     type HistoryViewKind,
-    type ShownRow,
     shownRows,
 } from './historyViews';
-import { RowRails } from './RowRails';
-import { RowSummary } from './RowSummary';
 import {
     type HistoryState,
     type HistoryTarget,
@@ -21,110 +17,16 @@ import './HistoryPanel.css';
 
 const VIEW_STORAGE_KEY = 'modular_history_view';
 
-function readViewKind(): HistoryViewKind {
+/** The view last chosen, or null before any was. */
+function readViewKind(): HistoryViewKind | null {
     try {
         const stored = window.localStorage.getItem(VIEW_STORAGE_KEY);
         return (
-            HISTORY_VIEW_KINDS.find(({ kind }) => kind === stored)?.kind ??
-            'saves'
+            HISTORY_VIEW_KINDS.find(({ kind }) => kind === stored)?.kind ?? null
         );
     } catch {
-        return 'saves';
+        return null;
     }
-}
-
-function HistoryRowItem({
-    shown,
-    width,
-    guest,
-    previewing,
-    onTag,
-    onOpen,
-}: {
-    shown: ShownRow;
-    width: number;
-    guest: boolean;
-    /** The node is shown over the editor. */
-    previewing: boolean;
-    onTag: (edit: TagEdit) => void;
-    onOpen: (row: HistoryRow) => void;
-}) {
-    const { row, rail, sounding } = shown;
-    return (
-        <li
-            className="history-row"
-            data-id={row.id}
-            data-previewing={previewing || undefined}
-            tabIndex={0}
-            title="Preview against the buffer"
-            onClick={(event) => {
-                // The tag menu's clicks are its own.
-                if (!(event.target as Element).closest('.history-row-menu')) {
-                    onOpen(row);
-                }
-            }}
-            onKeyDown={(event) => {
-                if (
-                    event.target === event.currentTarget &&
-                    event.key === 'Enter'
-                ) {
-                    onOpen(row);
-                }
-            }}
-            data-kind={row.stash ? 'stash' : row.kind}
-            data-sounding={sounding || undefined}
-            aria-current={sounding || undefined}
-        >
-            <RowRails
-                rail={rail}
-                width={width}
-                marker={row.stash ? 'stash' : row.kind}
-                sounding={sounding}
-            />
-            <div className="history-row-body">
-                <div className="history-row-meta">
-                    <span className="history-row-time">
-                        {formatTime(row.ts)}
-                    </span>
-                    {row.bpm !== undefined && (
-                        <span>{Math.round(row.bpm * 10) / 10} bpm</span>
-                    )}
-                    {row.bar !== undefined && <span>bar {row.bar + 1}</span>}
-                    {row.by && <span className="history-row-by">{row.by}</span>}
-                    {row.starred && (
-                        <Star
-                            className="history-row-star"
-                            size={12}
-                            aria-label="Starred"
-                        />
-                    )}
-                    {!guest && <HistoryRowMenu row={row} onTag={onTag} />}
-                </div>
-                {(row.labels.length > 0 || row.scenes.length > 0) && (
-                    <div className="history-row-tags">
-                        {row.scenes.map((scene) => (
-                            <span
-                                key={`scene:${scene}`}
-                                className="history-chip history-chip-scene"
-                                title="Scene"
-                            >
-                                {scene}
-                            </span>
-                        ))}
-                        {row.labels.map((label) => (
-                            <span
-                                key={`label:${label}`}
-                                className="history-chip history-chip-label"
-                            >
-                                {label}
-                            </span>
-                        ))}
-                    </div>
-                )}
-                <RowSummary row={row} />
-            </div>
-        </li>
-    );
 }
 
 const EMPTY_MESSAGES: Record<
@@ -143,7 +45,7 @@ function emptyViewMessage(kind: HistoryViewKind, guest: boolean): string {
         case 'tagged':
             return guest
                 ? 'Nothing tagged yet.'
-                : "Nothing tagged yet. Star, label or name a scene from a row's menu.";
+                : 'Nothing tagged yet. Star or label a row from its menu.';
         case 'updates':
             return 'No updates yet.';
     }
@@ -171,9 +73,11 @@ export function HistoryPanel({
             );
         }
     };
-    const [kind, setKind] = useState(readViewKind);
+    const [chosen, setChosen] = useState(readViewKind);
+    const view = state.status === 'ready' ? state.view : null;
+    const kind = chosen ?? (view ? defaultViewKind(view) : 'saves');
     const chooseKind = (next: HistoryViewKind) => {
-        setKind(next);
+        setChosen(next);
         try {
             window.localStorage.setItem(VIEW_STORAGE_KEY, next);
         } catch {
@@ -186,35 +90,32 @@ export function HistoryPanel({
         body = null;
     } else if (state.status !== 'ready') {
         body = <p className="history-empty">{EMPTY_MESSAGES[state.status]}</p>;
-    } else if (state.view === null) {
+    } else if (view === null) {
         body = (
             <p className="history-empty">
                 No history yet. Running or saving this patch starts it.
             </p>
         );
     } else {
-        const shown = shownRows(state.view, kind);
+        const shown = shownRows(view, kind);
         body =
             shown.rows.length === 0 ? (
                 <p className="history-empty">{emptyViewMessage(kind, guest)}</p>
             ) : (
-                <ol className="history-rows" aria-label="History">
-                    {shown.rows.map((row) => (
-                        <HistoryRowItem
-                            key={row.row.id}
-                            shown={row}
-                            width={shown.width}
-                            guest={guest}
-                            previewing={
-                                target.kind === 'file' &&
-                                preview?.filePath === target.filePath &&
-                                preview.row.id === row.row.id
-                            }
-                            onTag={tag}
-                            onOpen={open}
-                        />
-                    ))}
-                </ol>
+                <HistoryRows
+                    // Another file or view starts from its newest row.
+                    key={JSON.stringify([target, kind])}
+                    shown={shown}
+                    guest={guest}
+                    previewing={
+                        target.kind === 'file' &&
+                        preview?.filePath === target.filePath
+                            ? preview.row.id
+                            : undefined
+                    }
+                    onTag={tag}
+                    onOpen={open}
+                />
             );
     }
 

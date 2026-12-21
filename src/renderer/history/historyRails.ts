@@ -1,11 +1,9 @@
-import { distinctEarlier, newestFirst } from '../../shared/historyOrder';
+import { compareStamps, type Stamped } from '../../shared/historyOrder';
 
-/** A node of a history DAG as the rails lay it out. */
-export interface RailNode {
-    id: string;
-    ts: number;
-    /** Nodes this one follows; ids missing from the layout are ignored. */
-    parents: readonly string[];
+/** A node of a history as the rails lay it out. */
+export interface RailNode extends Stamped {
+    /** The node this one follows; one missing from the layout is ignored. */
+    prev: string | null;
 }
 
 /**
@@ -20,64 +18,49 @@ export interface RailRow {
     into: number[];
     /** Lanes crossing the row without touching the node. */
     through: number[];
-    /** Lanes leaving the node downwards, one per parent in order. */
-    out: number[];
+    /** The node's lane leaves it downwards, to the node it follows. */
+    continues: boolean;
 }
 
 export interface RailLayout {
-    /** Newest first; a node always lists above the nodes it follows. */
+    /** Newest first. */
     rows: RailRow[];
     /** The number of lanes the widest row needs. */
     width: number;
 }
 
+/** `nodes` newest first; a node is stamped after the one it follows, so it lists above it. */
+export const newestFirst = <T extends Stamped>(nodes: readonly T[]): T[] =>
+    [...nodes].sort((a, b) => compareStamps(b, a));
+
 /**
- * Lays the DAG of `nodes` out on lanes, newest first. A node continues the
- * leftmost lane waiting for it, or opens the leftmost free lane when nothing
- * follows it; its first parent continues its lane and each further parent
- * joins a lane already waiting for it or opens one. A lane frees when it
- * reaches its node, so the layout needs no more lanes than the DAG has tips
- * plus further parents, and it depends only on the set of nodes.
+ * Lays `nodes` out on lanes, newest first. A node continues the leftmost
+ * lane waiting for it, or opens the leftmost free lane when nothing follows
+ * it. A lane frees when it reaches its first node, so the layout needs no
+ * more lanes than there are branches.
  */
 export function layoutRails(nodes: readonly RailNode[]): RailLayout {
     const ids = new Set(nodes.map((n) => n.id));
-    const parentsOf = new Map<string, string[]>();
-    for (const node of nodes) {
-        parentsOf.set(node.id, distinctEarlier(node.parents, node.id, ids));
-    }
+    /** The node each lane leads down to, or null while it is free. */
     const lanes: (string | null)[] = [];
-    const freeLane = (): number => {
-        const free = lanes.indexOf(null);
-        return free === -1 ? lanes.push(null) - 1 : free;
-    };
-    const rows: RailRow[] = [];
     let width = 0;
-    for (const node of newestFirst(nodes, (n) => parentsOf.get(n.id)!)) {
+    const rows = newestFirst(nodes).map(({ id, prev }): RailRow => {
         const into: number[] = [];
         const through: number[] = [];
-        lanes.forEach((expects, i) => {
-            if (expects === node.id) {
-                into.push(i);
-            } else if (expects !== null) {
-                through.push(i);
+        lanes.forEach((next, lane) => {
+            if (next === id) {
+                into.push(lane);
+                lanes[lane] = null;
+            } else if (next !== null) {
+                through.push(lane);
             }
         });
-        const lane = into[0] ?? freeLane();
-        for (const i of into) {
-            lanes[i] = null;
-        }
-        const out: number[] = [];
-        for (const [k, parent] of parentsOf.get(node.id)!.entries()) {
-            const joined = k === 0 ? -1 : lanes.indexOf(parent);
-            const target = k === 0 ? lane : joined === -1 ? freeLane() : joined;
-            lanes[target] = parent;
-            out.push(target);
-        }
-        width = Math.max(width, lanes.length, lane + 1);
-        while (lanes.length > 0 && lanes.at(-1) === null) {
-            lanes.pop();
-        }
-        rows.push({ id: node.id, into, lane, out, through });
-    }
+        const free = lanes.indexOf(null);
+        const lane = into[0] ?? (free === -1 ? lanes.length : free);
+        const continues = prev !== null && ids.has(prev);
+        lanes[lane] = continues ? prev : null;
+        width = Math.max(width, lanes.length);
+        return { continues, id, into, lane, through };
+    });
     return { rows, width };
 }

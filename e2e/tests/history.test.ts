@@ -63,11 +63,39 @@ function historyTexts(root: string): string[] {
         .flatMap((line) => (JSON.parse(line) as { src?: string }).src ?? []);
 }
 
+/**
+ * Keeps native menus off the screen: `choose` clicks an item of the one last
+ * opened, by its label.
+ */
+async function nativeMenus(electronApp: ElectronApplication) {
+    await electronApp.evaluate(({ Menu }) => {
+        Menu.prototype.popup = function (this: Electron.Menu) {
+            (globalThis as { lastMenu?: Electron.Menu }).lastMenu = this;
+        };
+    });
+    return {
+        choose: (label: string) =>
+            expect
+                .poll(() =>
+                    electronApp.evaluate((_electron, wanted) => {
+                        const held = globalThis as { lastMenu?: Electron.Menu };
+                        const item = held.lastMenu?.items.find(
+                            (i) => i.label === wanted,
+                        );
+                        item?.click();
+                        return item !== undefined;
+                    }, label),
+                )
+                .toBe(true),
+    };
+}
+
 test('a patch keeps what played and what was saved, and goes back to it', async ({
     electronApp,
     window,
 }, testInfo) => {
     await acceptSaveDialogs(electronApp);
+    const menus = await nativeMenus(electronApp);
     const root = await workspaceRoot(window);
     const rows = window.locator('.history-row');
     const tab = (name: string) => window.getByRole('tab', { name });
@@ -99,8 +127,9 @@ test('a patch keeps what played and what was saved, and goes back to it', async 
     await expect(rows).toHaveCount(2);
 
     // Tag the first run.
-    await rows.nth(1).getByLabel('Tag this node').click();
-    await window.getByRole('menuitem', { name: 'Name as scene…' }).click();
+    await rows.nth(1).getByLabel('Star or label').click();
+    await menus.choose('Add label…');
+    await expect(window.getByLabel('Label', { exact: true })).toBeFocused();
     await window.keyboard.type('intro');
     await window.keyboard.press('Enter');
     await tab('Tagged').click();

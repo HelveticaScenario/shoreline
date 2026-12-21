@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { parseLines, rootIdOf, serialize } from '../historyRecords';
+import {
+    parseLines,
+    rootIdOf,
+    serialize,
+    type HistoryRecord,
+} from '../historyRecords';
 import { HistoryStore } from '../historyStore';
 import { historyFilePath } from '../historyWriter';
 
@@ -31,12 +36,16 @@ describe('HistoryStore', () => {
         expect(history).toEqual({
             rootId,
             saveHead: null,
-            updateHead: { id: rootId, src: 'a: $sine(440)' },
+            updateHead: {
+                id: rootId,
+                src: 'a: $sine(440)',
+                ts: expect.any(Number),
+            },
         });
         expect(recordsOf(rootId)).toEqual([
             expect.objectContaining({
                 id: rootId,
-                p: [],
+                prev: null,
                 src: 'a: $sine(440)',
                 t: 'u',
             }),
@@ -61,7 +70,7 @@ describe('HistoryStore', () => {
         first.append(history, {
             facets: [],
             id: 'next',
-            p: [history.updateHead!.id],
+            prev: history.updateHead!.id,
             src: 'a: $sine(220)',
             t: 'u',
             ts: Date.now() + 1,
@@ -77,9 +86,9 @@ describe('HistoryStore', () => {
         fs.writeFileSync(patch('songs/a.sl'), 'a: $sine(220)');
 
         const reopened = await new HistoryStore(root).open(patch('songs/a.sl'));
-        expect(reopened).toEqual({
+        expect(reopened).toMatchObject({
             rootId: history.rootId,
-            saveHead: 'save',
+            saveHead: { id: 'save' },
             updateHead: { id: 'next', src: 'a: $sine(220)' },
         });
     });
@@ -92,7 +101,7 @@ describe('HistoryStore', () => {
             store.append(history, {
                 facets: [],
                 id,
-                p: [rootNode],
+                prev: rootNode,
                 src,
                 t: 'u',
                 ts,
@@ -105,12 +114,12 @@ describe('HistoryStore', () => {
         expect(
             (await new HistoryStore(root).open(patch('songs/a.sl')))!
                 .updateHead,
-        ).toEqual({ id: 'old', src: 'a: $sine(440) // old' });
+        ).toMatchObject({ id: 'old', src: 'a: $sine(440) // old' });
         fs.writeFileSync(patch('songs/a.sl'), 'a: $sine(440) // merged');
         expect(
             (await new HistoryStore(root).open(patch('songs/a.sl')))!
                 .updateHead,
-        ).toEqual({ id: 'new', src: 'a: $sine(440) // new' });
+        ).toMatchObject({ id: 'new', src: 'a: $sine(440) // new' });
     });
 
     it('joins the history another machine started for the same file', async () => {
@@ -122,7 +131,7 @@ describe('HistoryStore', () => {
             serialize({
                 facets: [],
                 id: rootId,
-                p: [],
+                prev: null,
                 src: 'a: $sine(440)',
                 t: 'u',
                 ts: 1,
@@ -163,6 +172,87 @@ describe('HistoryStore', () => {
             'elsewhere',
             'mine',
         ]);
+    });
+
+    describe('once another writer adds to a history', () => {
+        const NEXT = 'a: $sine(220)';
+        /** Opens the file, then appends an update, and a save holding `saved`, as a pull does. */
+        async function pull(saved: string) {
+            const store = new HistoryStore(root);
+            const history = (await store.open(patch('songs/a.sl')))!;
+            await store.flush();
+            const mine = history.updateHead!;
+            const pulled: HistoryRecord[] = [
+                {
+                    id: 'their save',
+                    prev: null,
+                    src: saved,
+                    t: 's',
+                    ts: mine.ts + 1,
+                },
+                {
+                    facets: [],
+                    id: 'their update',
+                    prev: mine.id,
+                    src: 'a: $sine(110)',
+                    t: 'u',
+                    ts: mine.ts + 2,
+                },
+            ];
+            fs.appendFileSync(
+                historyFilePath(shoreline(), history.rootId),
+                pulled.map(serialize).join(''),
+            );
+            return { history, mine, store };
+        }
+
+        it('follows its newest nodes when the file’s text came with them', async () => {
+            const { history, store } = await pull(NEXT);
+            fs.writeFileSync(patch('songs/a.sl'), NEXT);
+            expect(await store.open(patch('songs/a.sl'))).toBe(history);
+            expect(history.updateHead?.id).toBe('their update');
+            expect(history.saveHead?.id).toBe('their save');
+        });
+
+        it('stays where it is while the file does', async () => {
+            const { history, mine, store } = await pull(NEXT);
+            await store.open(patch('songs/a.sl'));
+            expect(history.updateHead).toEqual(mine);
+            expect(history.saveHead).toBeNull();
+        });
+
+        it('stays where it is after its own appends', async () => {
+            const store = new HistoryStore(root);
+            const history = (await store.open(patch('songs/a.sl')))!;
+            const mine = history.updateHead;
+            store.append(history, {
+                facets: [],
+                id: 'own',
+                prev: mine!.id,
+                src: 'a: $sine(440)',
+                t: 'u',
+                ts: mine!.ts + 1,
+            });
+            const flushed = store.flush();
+            await store.open(patch('songs/a.sl'));
+            await flushed;
+            await store.open(patch('songs/a.sl'));
+            expect(history.updateHead).toBe(mine);
+        });
+    });
+
+    it('finds the history that arrives with a new file', async () => {
+        const store = new HistoryStore(root);
+        await store.open(patch('songs/a.sl'));
+        await store.flush();
+        fs.writeFileSync(patch('songs/pulled.sl'), 'c: $sine(2)');
+        fs.writeFileSync(
+            historyFilePath(shoreline(), 'theirs'),
+            serialize({ id: 'at', path: 'songs/pulled.sl', t: 'path', ts: 1 }),
+        );
+        expect((await store.open(patch('songs/pulled.sl')))?.rootId).toBe(
+            'theirs',
+        );
     });
 
     it('opens a file that was missing the first time once it is there', async () => {

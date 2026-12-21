@@ -54,10 +54,7 @@ export interface HostRpcTarget {
     loadFile: (
         normalizedPath: string,
     ) => Promise<{ content: string; savedContent: string; state: Uint8Array }>;
-    saveFile: (
-        relativePath: string,
-        senderId?: string,
-    ) => Promise<{ savedContent: string }>;
+    saveFile: (relativePath: string) => Promise<{ savedContent: string }>;
     writeFileContent: (
         relativePath: string,
         content: string,
@@ -74,7 +71,6 @@ export interface HostRpcTarget {
         untitledPath: string,
         filePath: string,
         content: string,
-        senderId?: string,
     ) => Promise<{ path: string; savedContent: string }>;
     /** The host's patch histories, by workspace-relative path; none when it records none. */
     readonly history: HistoryReader | undefined;
@@ -173,7 +169,6 @@ export function registerHostRpcResponders(
             untitledPath,
             filePath,
             content,
-            peerId,
         );
         guest.openFiles.add(res.path);
         const step2 = target.docs.encodeSyncStep2(res.path);
@@ -185,7 +180,7 @@ export function registerHostRpcResponders(
 
     rpc.respond('saveFile', (params) => {
         const { path: rawPath } = RpcPathParamSchema.parse(params);
-        return target.saveFile(rawPath, peerId);
+        return target.saveFile(rawPath);
     });
 
     rpc.respond('writeFile', async (params) => {

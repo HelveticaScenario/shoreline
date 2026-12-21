@@ -2979,8 +2979,7 @@ const sessionManager = new SessionManager({
             console.warn('Failed to update session clock:', err);
         }
     },
-    onControlApply: (event, senderId) => {
-        histories.bridge.onControlApply(event, senderId);
+    onControlApply: (event) => {
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_CONTROL_APPLY, event);
     },
     onCursor: (event) => {
@@ -2988,8 +2987,8 @@ const sessionManager = new SessionManager({
     },
     history: histories.bridge.history,
     onHistoryChanged: histories.bridge.onHistoryChanged,
-    onFileSaved: (filePath, content, senderId) => {
-        histories.bridge.onFileSaved(filePath, content, senderId);
+    onFileSaved: (filePath, content) => {
+        histories.bridge.onFileSaved(filePath, content);
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_FILE_SAVED, {
             content,
             filePath,

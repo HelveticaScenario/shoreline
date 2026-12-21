@@ -44,12 +44,12 @@ describe('HistoryRecorder on disk', () => {
                 'utf8',
             ),
         );
-        const update = records.find((r) => r.t === 'u' && r.p.length > 0);
+        const update = records.find((r) => r.t === 'u' && r.prev !== null);
         expect(update).toMatchObject({
             bar: 7,
             bpm: 96,
             facets: ['+pad'],
-            p: [history.rootId],
+            prev: history.rootId,
             src: source,
         });
         expect(records.find((r) => r.t === 's')).toMatchObject({

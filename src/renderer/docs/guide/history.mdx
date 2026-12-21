@@ -21,12 +21,13 @@ it since its last save.
 ## The History tab
 
 Open **History** in the sidebar to see the history of the patch you are
-editing. It has three views:
+editing. It opens on your saves, or on every update until you have saved once.
+It has three views:
 
 | View            | Shows                                                    |
 | --------------- | -------------------------------------------------------- |
 | **Saves**       | every save, and edits kept before a Restore              |
-| **Tagged**      | the moments you starred, labelled or named as a scene    |
+| **Tagged**      | the moments you starred or labelled                       |
 | **All Updates** | every change in what played                              |
 
 Newest is at the top. When you go back to an earlier moment and carry on from
@@ -36,12 +37,10 @@ edits kept before a Restore, and a ring marks what is playing right now. Each
 row names what changed: `+pad` for a new track, `−lead` for one taken out,
 `bass: cutoff 800` for a changed setting.
 
-## Stars, labels and scenes
+## Stars and labels
 
-Each row's **⋯** menu stars it, gives it labels, or names it as a scene, such
-as `intro` or `drop`. A scene name points at one moment, so naming another
-moment `intro` moves the name there. Starred, labelled and scene moments all
-show in the **Tagged** view.
+Each row's **⋯** menu stars it or gives it a label, such as `intro` or
+`better bass`. Starred and labelled moments show in the **Tagged** view.
 
 ## Previewing a moment
 
@@ -66,9 +65,10 @@ branch beside the old one.
 ## In a session
 
 In a multiplayer session the host's workspace keeps the history. It records
-everyone's updates, live control moves and saves, each under the name of the
-player who made it. Guests can browse and preview the history; only the host
-can star, label, name scenes or restore.
+everyone's updates, live control moves and saves. Guests can browse and preview
+the history; only the host can star, label or restore. Restore replaces all the
+code in the shared buffer, including edits other players haven't played yet, so
+Shoreline asks first and keeps that code as an **Unsaved edits** row.
 
 ## History and git
 

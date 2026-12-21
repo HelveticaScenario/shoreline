@@ -197,12 +197,11 @@ describe('slot runs against the engine', () => {
         expect(engine.committed).toEqual([staged]);
     });
 
-    it('notes for the history the file, the sender and the buffer text of each run', async () => {
+    it('notes for the history the file and the buffer text of each run', async () => {
         const { history, run } = harness();
         const sent = await run(['bass: $saw("c2")'], undefined, {
             editorSource: '// mine\nbass: $saw("c2")\n',
             filePath: '/ws/song.sl',
-            senderId: 'ana',
         });
         await run(['bass: $saw("c3")']);
 
@@ -212,7 +211,6 @@ describe('slot runs against the engine', () => {
                 {
                     bufferText: '// mine\nbass: $saw("c2")\n',
                     filePath: '/ws/song.sl',
-                    senderId: 'ana',
                     sourceId: 'song',
                 },
             ],
@@ -221,7 +219,6 @@ describe('slot runs against the engine', () => {
                 {
                     bufferText: 'bass: $saw("c3")',
                     filePath: undefined,
-                    senderId: undefined,
                     sourceId: 'song',
                 },
             ],

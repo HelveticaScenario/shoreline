@@ -484,11 +484,8 @@ export class HostSession implements HostRpcTarget {
         this.slotClaims.setControlLock(normalized, controlId, locked, senderId);
     }
 
-    saveFile(
-        relativePath: string,
-        senderId = this.peerRegistry.selfId,
-    ): Promise<{ savedContent: string }> {
-        return this.files.saveFile(relativePath, senderId);
+    saveFile(relativePath: string): Promise<{ savedContent: string }> {
+        return this.files.saveFile(relativePath);
     }
 
     writeFileContent(
@@ -555,13 +552,11 @@ export class HostSession implements HostRpcTarget {
         untitledPath: string,
         filePath: string,
         rawContent: string,
-        senderId = this.peerRegistry.selfId,
     ): Promise<{ path: string; savedContent: string }> {
         return this.files.promoteUntitledToFile(
             untitledPath,
             filePath,
             rawContent,
-            senderId,
         );
     }
 

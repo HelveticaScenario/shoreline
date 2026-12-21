@@ -70,9 +70,9 @@ async function setup(options: { guest?: HistoryReader } = {}) {
         const newest = (keep: (row: HistoryRow) => boolean) =>
             rows.filter(keep).sort((a, b) => b.ts - a.ts)[0];
         return {
-            rootNode: newest((r) => r.kind === 'update' && !r.parents.length),
+            rootNode: newest((r) => r.kind === 'update' && r.prev === null),
             save: newest((r) => r.kind === 'save'),
-            update: newest((r) => r.kind === 'update' && !!r.parents.length),
+            update: newest((r) => r.kind === 'update' && r.prev !== null),
         };
     };
     return { call, changed, nodes, play, recorder, records, view };
@@ -93,8 +93,7 @@ describe('reading a history', () => {
             bpm: 100,
             facets: ['bass: saw.0 "c3"'],
             labels: [],
-            parents: [rootNode.id],
-            scenes: [],
+            prev: rootNode.id,
             starred: false,
         });
         expect(save.update).toBe(update.id);
@@ -119,10 +118,10 @@ describe('reading a history', () => {
 });
 
 describe('tagging', () => {
-    it('stars, labels, renames labels and moves scene names', async () => {
+    it('stars, labels and renames labels', async () => {
         const { call, nodes, play, view } = await setup();
         await play('bass: $saw("c3")');
-        const { rootNode, update } = await nodes();
+        const { update } = await nodes();
         const row = async (id: string) =>
             (await view()).rows.find((r) => r.id === id)!;
 
@@ -144,30 +143,11 @@ describe('tagging', () => {
             op: 'rename',
             to: 'big drop',
         });
-        await call('HISTORY_TAG', file, {
-            kind: 'scene',
-            name: 'intro',
-            node: rootNode.id,
-            op: 'set',
-        });
-        await call('HISTORY_TAG', file, {
-            kind: 'scene',
-            name: 'intro',
-            node: update.id,
-            op: 'set',
-        });
         expect(await row(update.id)).toMatchObject({
             labels: ['big drop'],
-            scenes: ['intro'],
             starred: true,
         });
-        expect((await row(rootNode.id)).scenes).toEqual([]);
 
-        await call('HISTORY_TAG', file, {
-            kind: 'scene',
-            name: 'intro',
-            op: 'del',
-        });
         await call('HISTORY_TAG', file, {
             kind: 'star',
             node: update.id,
@@ -175,7 +155,6 @@ describe('tagging', () => {
         });
         expect(await row(update.id)).toMatchObject({
             labels: ['big drop'],
-            scenes: [],
             starred: false,
         });
     });
@@ -209,7 +188,7 @@ describe('restoring', () => {
         await recorder.flush();
         const before = await view();
         const rootNode = before.rows.find(
-            (r) => r.kind === 'update' && r.parents.length === 0,
+            (r) => r.kind === 'update' && r.prev === null,
         )!;
         const firstSave = before.rows.find((r) => r.kind === 'save')!;
 
@@ -228,7 +207,7 @@ describe('restoring', () => {
         const after = await records();
         expect(
             after.find((r) => r.t === 'u' && r.src.includes('e2')),
-        ).toMatchObject({ p: [rootNode.id] });
+        ).toMatchObject({ prev: rootNode.id });
         expect(
             after.find((r) => r.t === 's' && r.src.includes('e2')),
         ).toMatchObject({ prev: firstSave.id });

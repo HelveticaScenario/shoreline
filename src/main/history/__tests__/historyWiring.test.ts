@@ -87,26 +87,4 @@ describe('history wiring', () => {
             path.join(root, 'songs/a.sl'),
         );
     });
-
-    it('credits a live control commit to the peer whose edit the host relayed, else to itself', () => {
-        const slider = {
-            bufferPath: 'song.sl',
-            group: ['g'],
-            kind: 'slider' as const,
-            label: 'cut',
-            value: 1,
-        };
-        const { become, wiring } = setup(inSession('host'));
-        const edits = vi.spyOn(wiring.recorder, 'controlEdit');
-        wiring.bridge.onControlApply(slider, 'gus');
-        wiring.commitLiveControl(slider, () => {});
-        wiring.commitLiveControl(slider, () => {});
-        become(SOLO);
-        wiring.commitLiveControl(slider, () => {});
-        expect(edits.mock.calls.map(([edit]) => edit.senderId)).toEqual([
-            'gus',
-            'me',
-            undefined,
-        ]);
-    });
 });

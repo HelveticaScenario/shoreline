@@ -29,11 +29,10 @@ export function createPatchSubmission(host: SlotRunHost) {
         run: SubmittedRun,
         updateId: number,
     ): void {
-        const { editorSource, filePath, senderId, source, sourceId } = request;
+        const { editorSource, filePath, source, sourceId } = request;
         history.noteSubmitted(updateId, {
             bufferText: editorSource ?? source,
             filePath,
-            senderId,
             sourceId: sourceId ?? null,
         });
         committedSlots.record(sourceId, source, run, updateId);

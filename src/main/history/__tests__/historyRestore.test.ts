@@ -56,8 +56,7 @@ function setup() {
         await recorder.flush();
     };
     /** Moves the slider of `PLAYED` to 2, which then plays `TWEAKED`. */
-    const tweak = () =>
-        recorder.controlEdit({ key: 'cut' }, () => moveSlider('cut', 2));
+    const tweak = () => recorder.controlEdit('cut', () => moveSlider('cut', 2));
     const updates = async (): Promise<UpdateRecord[]> => {
         await recorder.flush();
         const { rootId } = (await store.open(file))!;
@@ -74,7 +73,7 @@ function setup() {
 }
 
 const parentOf = (all: UpdateRecord[], src: string) =>
-    all.find((u) => u.src === src)!.p;
+    all.find((u) => u.src === src)!.prev;
 
 describe('restoring a node while another plays', () => {
     it('keeps what plays the parent of its control edits until a later run lands', async () => {
@@ -89,8 +88,8 @@ describe('restoring a node while another plays', () => {
         await land(submit('bass: $saw("e2")'));
 
         const all = await updates();
-        expect(parentOf(all, TWEAKED)).toEqual([playing]);
-        expect(parentOf(all, 'bass: $saw("e2")')).toEqual([rootId]);
+        expect(parentOf(all, TWEAKED)).toBe(playing);
+        expect(parentOf(all, 'bass: $saw("e2")')).toBe(rootId);
     });
 
     it('follows what plays with a run submitted before the restore that lands after it', async () => {
@@ -105,8 +104,8 @@ describe('restoring a node while another plays', () => {
         await land(submit('bass: $saw("e2")'));
 
         const all = await updates();
-        expect(parentOf(all, 'bass: $saw("d3")')).toEqual([playing]);
-        expect(parentOf(all, 'bass: $saw("e2")')).toEqual([rootId]);
+        expect(parentOf(all, 'bass: $saw("d3")')).toBe(playing);
+        expect(parentOf(all, 'bass: $saw("e2")')).toBe(rootId);
     });
 });
 

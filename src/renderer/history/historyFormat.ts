@@ -24,7 +24,7 @@ export function changeSummary(row: HistoryRow): string[] | string {
     if (row.kind === 'save') {
         return row.stash ? 'Unsaved edits' : 'Saved';
     }
-    if (row.parents.length === 0) {
+    if (row.prev === null) {
         return 'Start';
     }
     return row.facets.length > 0 ? row.facets : 'No named changes';

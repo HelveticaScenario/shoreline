@@ -1,18 +1,12 @@
 import {
     applyEdits,
-    buildPatchDocumentTree,
-    parseShoreline,
     type PatchSlotNode,
     type SourceEdit,
 } from '@shoreline/lang';
+import { slotsOf } from '../../shared/historySlots';
 import type { PlayedSubmission } from '../committedSlots';
 
 type Played = Pick<PlayedSubmission, 'snapshots' | 'source'>;
-
-const slotsOf = (text: string): PatchSlotNode[] =>
-    buildPatchDocumentTree(
-        parseShoreline(text, { cache: false, recover: true }),
-    ).slots.filter((slot) => slot.kind !== 'type');
 
 /** Whether `slots` play exactly what `snapshots` do. */
 const playsAs = (

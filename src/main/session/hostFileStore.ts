@@ -167,11 +167,7 @@ export class HostFileStore {
         return task;
     }
 
-    /** `senderId` is the peer saving, whom the bridge's save hook is told. */
-    async saveFile(
-        relativePath: string,
-        senderId: string,
-    ): Promise<{ savedContent: string }> {
+    async saveFile(relativePath: string): Promise<{ savedContent: string }> {
         const normalized = normalizeRelativePath(relativePath);
         const loaded = await this.loadFile(normalized);
         const content =
@@ -182,7 +178,7 @@ export class HostFileStore {
         );
         await writeDiskFromEditor(absPath, content, this.hooks.bridge);
         this.hooks.docs.markSaved(normalized, content);
-        this.hooks.bridge.onFileSaved(normalized, content, senderId);
+        this.hooks.bridge.onFileSaved(normalized, content);
         this.hooks.onFileSaved(normalized, content);
         return { savedContent: content };
     }
@@ -191,7 +187,6 @@ export class HostFileStore {
         untitledPath: string,
         filePath: string,
         rawContent: string,
-        senderId: string,
     ): Promise<{ path: string; savedContent: string }> {
         const untitledNorm = normalizeRelativePath(untitledPath);
         const fileNorm = normalizeRelativePath(filePath);
@@ -227,7 +222,7 @@ export class HostFileStore {
             oldPath: untitledNorm,
         });
         this.hooks.onPathRenamed(untitledNorm, fileNorm);
-        this.hooks.bridge.onFileSaved(fileNorm, content, senderId);
+        this.hooks.bridge.onFileSaved(fileNorm, content);
         this.hooks.onFileSaved(fileNorm, content);
         if (!existedOnDisk) {
             await this.refreshWorkspace();
@@ -239,7 +234,7 @@ export class HostFileStore {
     async writeFileContent(
         relativePath: string,
         rawContent: string,
-        senderId: string,
+        authorPeerId: string,
     ): Promise<{ path: string; savedContent: string }> {
         const normalized = normalizeRelativePath(relativePath);
         const content = normalizeLf(rawContent);
@@ -250,12 +245,12 @@ export class HostFileStore {
         const existedOnDisk = fs.existsSync(absPath);
         await writeDiskFromEditor(absPath, content, this.hooks.bridge);
         if (this.hooks.docs.has(normalized)) {
-            this.hooks.docs.syncFromDisk(normalized, content, senderId);
+            this.hooks.docs.syncFromDisk(normalized, content, authorPeerId);
         } else {
             this.hooks.docs.ensureDoc(normalized, content);
             this.hooks.docs.markSaved(normalized, content);
         }
-        this.hooks.bridge.onFileSaved(normalized, content, senderId);
+        this.hooks.bridge.onFileSaved(normalized, content);
         this.hooks.onFileSaved(normalized, content);
         if (!existedOnDisk) {
             await this.refreshWorkspace();

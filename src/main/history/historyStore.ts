@@ -4,12 +4,14 @@ import { isPatchPath } from '../../shared/patchFiles';
 import {
     readHistoryFile,
     readPatchText,
+    sameStamp,
     statOf,
     type FileStamp,
 } from './historyFiles';
-import { compareStamps } from '../../shared/historyOrder';
 import { foldHistory, type HistoryFold } from './historyFold';
+import { headsAfter, headsOf, type Heads } from './historyHeads';
 import {
+    newId,
     rootIdOf,
     type HistoryRecord,
     type PathRecord,
@@ -23,12 +25,8 @@ import {
 } from './historyWriter';
 
 /** The live state of one patch's history: where new updates and saves attach. */
-export interface PatchHistory {
+export interface PatchHistory extends Heads {
     readonly rootId: string;
-    /** The update the next update follows, and the text it plays. */
-    updateHead: { id: string; src: string } | null;
-    /** The save the next save follows. */
-    saveHead: string | null;
 }
 
 interface Loaded {
@@ -71,9 +69,12 @@ function foldOf(loaded: Loaded): HistoryFold {
 export class HistoryStore {
     readonly writer: HistoryWriter;
     private readonly shorelineDir: string;
-    /** The root id of each workspace-relative patch path with a history. */
-    private readonly index = new Map<string, string>();
-    private readonly contents = new HistoryContents();
+    private readonly contents: HistoryContents;
+    /**
+     * Paths whose file a move replaced: the history naming one is of the
+     * file that is gone, not of the one there.
+     */
+    private readonly replaced = new Set<string>();
     private readonly loaded = new Map<string, Promise<Loaded | null>>();
     private readonly byRoot = new Map<string, Loaded>();
     private readonly scanned: Promise<void>;
@@ -90,7 +91,8 @@ export class HistoryStore {
         this.writer = new HistoryWriter(this.shorelineDir, (result) =>
             this.absorb(result),
         );
-        this.scanned = this.scan();
+        this.contents = new HistoryContents(this.shorelineDir);
+        this.scanned = this.contents.scan();
     }
 
     /**
@@ -154,24 +156,24 @@ export class HistoryStore {
         if (from === null || to === null) {
             return;
         }
-        // Files the move replaced are gone, so their histories leave the path.
-        for (const held of [this.index, this.loaded]) {
-            for (const rel of [...held.keys()]) {
-                if (
-                    movedPath(rel, to, to) !== null &&
-                    movedPath(rel, from, to) === null
-                ) {
-                    held.delete(rel);
-                }
+        for (const rel of [
+            ...this.contents.byPath().keys(),
+            ...this.loaded.keys(),
+        ]) {
+            if (
+                movedPath(rel, to, to) !== null &&
+                movedPath(rel, from, to) === null
+            ) {
+                this.loaded.delete(rel);
+                this.replaced.add(rel);
             }
         }
-        for (const [rel, rootId] of [...this.index]) {
+        for (const [rel, { rootId }] of this.contents.byPath()) {
             const next = movedPath(rel, from, to);
             if (next === null) {
                 continue;
             }
-            this.index.delete(rel);
-            this.index.set(next, rootId);
+            this.replaced.delete(next);
             const record = this.contents.pathRecord(rootId, next);
             const loaded = this.byRoot.get(rootId);
             if (loaded) {
@@ -210,7 +212,15 @@ export class HistoryStore {
             }
         }
         if (loaded) {
-            await this.refresh(loaded);
+            const arrived = await this.refresh(loaded);
+            if (arrived.length > 0) {
+                const diskText = await this.readText(absPath);
+                const { history } = loaded;
+                Object.assign(
+                    history,
+                    headsAfter(history, foldOf(loaded), arrived, diskText),
+                );
+            }
         }
         return loaded;
     }
@@ -231,46 +241,23 @@ export class HistoryStore {
         return parts.join('/');
     }
 
-    private async scan(): Promise<void> {
-        const dir = path.join(this.shorelineDir, 'history');
-        let names: string[];
-        try {
-            names = await fs.promises.readdir(dir);
-        } catch {
-            return;
-        }
-        const newest = new Map<string, { rootId: string; last: PathRecord }>();
-        for (const name of names.filter((n) => n.endsWith('.jsonl'))) {
-            const rootId = name.slice(0, -'.jsonl'.length);
-            const { records } = await readHistoryFile(path.join(dir, name));
-            for (const record of records) {
-                this.contents.note(rootId, record);
-            }
-            const last = records
-                .filter((r): r is PathRecord => r.t === 'path')
-                .sort(compareStamps)
-                .at(-1);
-            const held = last && newest.get(last.path);
-            if (last && (!held || compareStamps(held.last, last) < 0)) {
-                newest.set(last.path, { last, rootId });
-            }
-        }
-        for (const [rel, { rootId }] of newest) {
-            this.index.set(rel, rootId);
-        }
-    }
-
     private async load(rel: string, absPath: string): Promise<Loaded | null> {
         const diskText = await this.readText(absPath);
-        let rootId = this.index.get(rel);
+        let rootId = this.rootAt(rel);
+        if (rootId === undefined) {
+            // Another writer may have brought the file's history.
+            await this.contents.scan();
+            rootId = this.rootAt(rel);
+        }
         let adopted: { rootId: string; record: PathRecord } | null = null;
         if (rootId === undefined) {
             if (diskText === null) {
                 return null;
             }
             adopted = await this.adoptRenamed(rel, diskText);
-            rootId = adopted ? adopted.rootId : rootIdOf(rel, diskText);
+            rootId = adopted?.rootId ?? this.newRootId(rel, diskText);
         }
+        this.replaced.delete(rel);
         const held = this.byRoot.get(rootId);
         const loaded: Loaded = held ?? {
             history: { rootId, saveHead: null, updateHead: null },
@@ -280,13 +267,12 @@ export class HistoryStore {
             stale: true,
         };
         this.byRoot.set(rootId, loaded);
-        this.index.set(rel, rootId);
         await this.refresh(loaded);
         if (!loaded.records.has(rootId) && diskText !== null) {
             this.write(loaded, {
                 facets: [],
                 id: rootId,
-                p: [],
+                prev: null,
                 src: diskText,
                 t: 'u',
                 ts: Date.now(),
@@ -295,13 +281,29 @@ export class HistoryStore {
         if (adopted) {
             this.write(loaded, adopted.record);
         }
-        if (foldOf(loaded).path !== rel) {
+        if (this.contents.pathOf(rootId) !== rel) {
             this.write(loaded, this.contents.pathRecord(rootId, rel));
         }
         if (!held) {
-            this.pickHeads(loaded, diskText);
+            Object.assign(loaded.history, headsOf(foldOf(loaded), diskText));
         }
         return loaded;
+    }
+
+    /** The id of the history of the file at `rel`, if known. */
+    private rootAt(rel: string): string | undefined {
+        return this.replaced.has(rel)
+            ? undefined
+            : this.contents.byPath().get(rel)?.rootId;
+    }
+
+    /**
+     * The id of a new history for the file at `rel` holding `text`: one other
+     * machines derive too, unless a file since renamed away from `rel` has it.
+     */
+    private newRootId(rel: string, text: string): string {
+        const derived = rootIdOf(rel, text);
+        return this.contents.pathOf(derived) === null ? derived : newId();
     }
 
     /**
@@ -325,11 +327,12 @@ export class HistoryStore {
                 return null;
             }
             const from = this.contents.pathOf(rootId);
-            if (from !== null && this.index.get(from) === rootId) {
-                this.index.delete(from);
+            if (
+                from !== null &&
+                this.contents.byPath().get(from)?.rootId === rootId
+            ) {
                 this.loaded.delete(from);
             }
-            this.index.set(rel, rootId);
             return { record: this.contents.pathRecord(rootId, rel), rootId };
         });
         this.adopting = adopted.catch(() => {});
@@ -343,42 +346,27 @@ export class HistoryStore {
         this.writer.append(loaded.history.rootId, record);
     }
 
-    /**
-     * The update head is the tip playing the file's text, else the newest
-     * tip; the save head likewise among the save tips.
-     */
-    private pickHeads(loaded: Loaded, diskText: string | null): void {
-        const fold = foldOf(loaded);
-        const pick = <T extends { src: string }>(
-            tips: readonly string[],
-            nodes: ReadonlyMap<string, T>,
-        ) => tips.find((id) => nodes.get(id)!.src === diskText) ?? tips.at(-1);
-        const update = pick(fold.updateTips, fold.updates);
-        loaded.history.updateHead = update
-            ? { id: update, src: fold.updates.get(update)!.src }
-            : null;
-        loaded.history.saveHead = pick(fold.saveTips, fold.saves) ?? null;
-    }
-
-    /** Reads the file again when another writer appended to it. */
-    private async refresh(loaded: Loaded): Promise<void> {
+    /** Reads the file again when another writer appended to it, for the records that writer added. */
+    private async refresh(loaded: Loaded): Promise<HistoryRecord[]> {
         const { rootId } = loaded.history;
         const file = historyFilePath(this.shorelineDir, rootId);
         const now = await statOf(file);
-        if (
-            !loaded.stale &&
-            now?.size === loaded.known?.size &&
-            now?.mtimeMs === loaded.known?.mtimeMs
-        ) {
-            return;
+        if (!loaded.stale && sameStamp(now, loaded.known)) {
+            return [];
         }
         const { known, records } = await readHistoryFile(file);
+        // This store's own appends stay pending until it hears of them.
+        const own = new Set(this.writer.pending(rootId).map(({ id }) => id));
+        const arrived = records.filter(
+            ({ id }) => !loaded.records.has(id) && !own.has(id),
+        );
         for (const record of records) {
             hold(loaded, record);
             this.contents.note(rootId, record);
         }
         loaded.known = known;
         loaded.stale = false;
+        return arrived;
     }
 
     private notify(rootId: string): void {

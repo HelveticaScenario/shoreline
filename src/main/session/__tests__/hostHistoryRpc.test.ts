@@ -6,12 +6,10 @@ import type { HistoryView } from '../../../shared/historyTypes';
 import type { SessionSnapshot } from '../../../shared/sessionTypes';
 import { playedRunsWithEngine } from '../../__tests__/playedRunsFixture';
 import { localHistory } from '../../history/historyAccess';
-import { foldHistory } from '../../history/historyFold';
 import { registerHistoryIpc } from '../../history/historyIpc';
 import { HistoryRecorder } from '../../history/historyRecorder';
-import { parseLines } from '../../history/historyRecords';
 import { HistoryStore } from '../../history/historyStore';
-import { hostHistoryHooks, peerNameIn } from '../../history/sessionHistory';
+import { hostHistoryHooks } from '../../history/sessionHistory';
 import { guestHistoryClient } from '../guestHistoryClient';
 import type { ConnectedGuest } from '../hostPeers';
 import { registerHostRpcResponders } from '../hostRpc';
@@ -47,7 +45,6 @@ function setup() {
         throw new Error('no session yet');
     };
     const recorder = new HistoryRecorder({
-        peerName: (peerId) => peerNameIn(snapshot(), peerId),
         playedRuns,
         transport: () => ({ bar: 4, bpm: 128 }),
     });
@@ -111,7 +108,7 @@ function setup() {
 }
 
 describe('host history over a session', () => {
-    it('records a guest’s run and saves under the guest’s name', async () => {
+    it('records a guest’s run and everyone’s saves', async () => {
         const {
             host,
             land,
@@ -134,7 +131,6 @@ describe('host history over a session', () => {
 
         recorder.noteSubmitted(1, {
             filePath: file,
-            senderId: command.senderId,
             sourceId: 'song',
         });
         recordSource('song', command.source, 1);
@@ -148,20 +144,14 @@ describe('host history over a session', () => {
         await recorder.flush();
 
         const { rows } = (await local.view(file))!;
-        const update = rows.find((r) => r.kind === 'update' && r.by);
-        expect(update).toMatchObject({ bar: 4, bpm: 128, by: 'Gus' });
+        const update = rows.find((r) => r.kind === 'update' && r.prev);
+        expect(update).toMatchObject({ bar: 4, bpm: 128 });
         expect(
-            rows
-                .filter((r) => r.kind === 'save')
-                .sort((a, b) => a.by!.localeCompare(b.by!))
-                .map((r) => [r.by, r.update]),
-        ).toEqual([
-            ['Gus', update!.id],
-            ['Hana', undefined],
-        ]);
+            rows.filter((r) => r.kind === 'save').map((r) => r.update),
+        ).toEqual([update!.id, undefined]);
     });
 
-    it('credits a guest’s save of an untitled buffer and follows a guest’s rename', async () => {
+    it('records a guest’s save of an untitled buffer and follows a guest’s rename', async () => {
         const { local, recorder, sendRpc } = setup();
         const { path: untitled } = (await sendRpc('createUntitled', {
             content: '',
@@ -175,14 +165,9 @@ describe('host history over a session', () => {
         await recorder.flush();
 
         const dir = path.join(root, '.shoreline', 'history');
-        const files = fs.readdirSync(dir);
-        expect(files).toHaveLength(1);
-        const records = parseLines(
-            fs.readFileSync(path.join(dir, files[0]), 'utf8'),
-        );
-        expect(foldHistory(records).path).toBe('pads.sl');
         const view = (await local.view(path.join(root, 'pads.sl')))!;
-        expect(view.rows.find((r) => r.kind === 'save')?.by).toBe('Gus');
+        expect(view.rows.filter((r) => r.kind === 'save')).toHaveLength(1);
+        expect(fs.readdirSync(dir)).toHaveLength(1);
     });
 
     it('lets a guest read views and sources, and nothing more', async () => {
@@ -287,7 +272,7 @@ describe('host history over a session', () => {
                     workspaceRoot: root,
                 }) as unknown as SessionSnapshot,
         );
-        hooks.onFileSaved('song.sl', SOURCE, GUEST);
+        hooks.onFileSaved('song.sl', SOURCE);
         hooks.onPathRenamed({ newPath: 'b.sl', oldPath: 'song.sl' });
         expect(recorder.noteSave).not.toHaveBeenCalled();
         expect(recorder.notePathMoved).not.toHaveBeenCalled();

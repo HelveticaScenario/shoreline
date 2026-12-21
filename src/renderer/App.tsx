@@ -507,7 +507,12 @@ function App() {
                                 onRemoteBufferContent={files.applyRemoteContent}
                             />
                             <PerformancePreview />
-                            <HistoryPreview liveEditor={editorInstance} />
+                            <HistoryPreview
+                                liveEditor={editorInstance}
+                                shared={session.snapshot.peers.some(
+                                    ({ id }) => id !== session.snapshot.selfId,
+                                )}
+                            />
                         </div>
                     )}
                     <BottomPanel

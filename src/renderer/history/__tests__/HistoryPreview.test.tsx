@@ -101,13 +101,11 @@ import {
 const ROW: HistoryRow = {
     bar: 9,
     bpm: 120,
-    by: 'Ada',
     facets: ['+pad', 'bass: cutoff 1200'],
     id: 'n',
     kind: 'update',
     labels: [],
-    parents: ['u0'],
-    scenes: [],
+    prev: 'u0',
     starred: false,
     ts: Date.now(),
 };
@@ -157,12 +155,11 @@ afterEach(() => {
 describe('HistoryPreview', () => {
     test("shows the node read-only under a banner naming it, the buffer's differences marked", async () => {
         const { editor: ed } = liveEditor();
-        mount(<HistoryPreview liveEditor={ed} />);
+        mount(<HistoryPreview liveEditor={ed} shared={false} />);
         expect(banner()).toBeNull();
         await open();
 
         expect(banner()?.textContent).toContain('Update');
-        expect(banner()?.textContent).toContain('Ada');
         expect(
             [...banner()!.querySelectorAll('.history-chip')].map(
                 (c) => c.textContent,
@@ -184,7 +181,7 @@ describe('HistoryPreview', () => {
     test('Esc closes it, focusing the live editor, whose model never changed', async () => {
         const { editor: ed, focus, live } = liveEditor();
         const version = live.model.getAlternativeVersionId();
-        mount(<HistoryPreview liveEditor={ed} />);
+        mount(<HistoryPreview liveEditor={ed} shared={false} />);
         await open();
 
         act(() => {
@@ -205,7 +202,7 @@ describe('HistoryPreview', () => {
 
     test('Close returns to the buffer too', async () => {
         const { editor: ed, focus, live } = liveEditor();
-        mount(<HistoryPreview liveEditor={ed} />);
+        mount(<HistoryPreview liveEditor={ed} shared={false} />);
         await open();
         act(() => button('Close preview')!.click());
         expect(banner()).toBeNull();
@@ -215,7 +212,7 @@ describe('HistoryPreview', () => {
 
     test('offers no Restore to a session guest', async () => {
         const { editor: ed } = liveEditor();
-        mount(<HistoryPreview liveEditor={ed} />);
+        mount(<HistoryPreview liveEditor={ed} shared={false} />);
         await open(true);
         expect(banner()).not.toBeNull();
         expect(button('Restore')).toBeUndefined();
@@ -225,7 +222,7 @@ describe('HistoryPreview', () => {
         const { editor: ed, live } = liveEditor();
         fakes.api.history.get.mockResolvedValue(null);
         fakes.api.history.restore.mockResolvedValue(NODE);
-        mount(<HistoryPreview liveEditor={ed} />);
+        mount(<HistoryPreview liveEditor={ed} shared={false} />);
         await open();
         await act(async () => button('Restore')!.click());
         expect(fakes.api.history.restore).toHaveBeenCalledWith(FILE, 'n', LIVE);
@@ -233,9 +230,27 @@ describe('HistoryPreview', () => {
         expect(banner()).toBeNull();
     });
 
+    test('asks before a Restore replaces a buffer other players edit', async () => {
+        const { editor: ed, live } = liveEditor();
+        fakes.api.history.restore.mockResolvedValue(NODE);
+        const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+        mount(<HistoryPreview liveEditor={ed} shared />);
+        await open();
+        await act(async () => button('Restore')!.click());
+        expect(confirm).toHaveBeenCalledOnce();
+        expect(fakes.api.history.restore).not.toHaveBeenCalled();
+        expect(live.text()).toBe(LIVE);
+        expect(banner()).not.toBeNull();
+
+        confirm.mockReturnValue(true);
+        await act(async () => button('Restore')!.click());
+        expect(live.text()).toBe(NODE);
+        confirm.mockRestore();
+    });
+
     test('closes when the editor shows another buffer', async () => {
         const { editor: ed, swapTo } = liveEditor();
-        mount(<HistoryPreview liveEditor={ed} />);
+        mount(<HistoryPreview liveEditor={ed} shared={false} />);
         await open();
         expect(banner()).not.toBeNull();
         act(() => swapTo(realTextModel('', formatPath('/ws/other.sl')).model));

@@ -55,32 +55,14 @@ export function RowRails({
                     y2={MARKER_Y}
                 />
             ))}
-            {rail?.out.map((l) =>
-                l === lane ? (
-                    <line
-                        key={`o${l}`}
-                        className={laneClass(l)}
-                        x1={cx}
-                        y1={MARKER_Y}
-                        x2={cx}
-                        y2="100%"
-                    />
-                ) : (
-                    <g key={`o${l}`} className={laneClass(l)}>
-                        <line
-                            x1={cx}
-                            y1={MARKER_Y}
-                            x2={x(l)}
-                            y2={MARKER_Y + LANE}
-                        />
-                        <line
-                            x1={x(l)}
-                            y1={MARKER_Y + LANE}
-                            x2={x(l)}
-                            y2="100%"
-                        />
-                    </g>
-                ),
+            {rail?.continues && (
+                <line
+                    className={laneClass(lane)}
+                    x1={cx}
+                    y1={MARKER_Y}
+                    x2={cx}
+                    y2="100%"
+                />
             )}
             {sounding && (
                 <circle

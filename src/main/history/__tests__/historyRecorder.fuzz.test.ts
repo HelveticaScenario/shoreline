@@ -197,9 +197,7 @@ async function runScenario(ops: Op[]): Promise<void> {
             }
             case 'control':
                 key = op.codeOnly ? null : op.key;
-                recorder.controlEdit({ key }, () =>
-                    moveSlider(op.key, op.value),
-                );
+                recorder.controlEdit(key, () => moveSlider(op.key, op.value));
                 key = undefined;
                 break;
             case 'poll':

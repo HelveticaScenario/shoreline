@@ -12,35 +12,28 @@ export function historyViewOf(
     fold: HistoryFold,
     heads: Pick<HistoryView, 'head' | 'saveHead' | 'sounding'>,
 ): HistoryView {
-    const scenesOf = new Map<string, string[]>();
-    for (const [name, node] of fold.scenes) {
-        scenesOf.set(node, [...(scenesOf.get(node) ?? []), name].sort());
-    }
     const tags = (id: string) => ({
         labels: [...(fold.labels.get(id) ?? [])],
-        scenes: scenesOf.get(id) ?? [],
         starred: fold.stars.has(id),
     });
     const updates = [...fold.updates.values()].map((u): HistoryRow => ({
         facets: u.facets,
         id: u.id,
         kind: 'update',
-        parents: u.p,
+        prev: u.prev,
         ts: u.ts,
         ...tags(u.id),
         ...(u.bpm !== undefined ? { bpm: u.bpm } : {}),
         ...(u.bar !== undefined ? { bar: u.bar } : {}),
-        ...(u.by !== undefined ? { by: u.by } : {}),
         ...(u.control ? { control: true } : {}),
     }));
     const saves = [...fold.saves.values()].map((s): HistoryRow => ({
         facets: [],
         id: s.id,
         kind: 'save',
-        parents: s.prev ? [s.prev] : [],
+        prev: s.prev,
         ts: s.ts,
         ...tags(s.id),
-        ...(s.by !== undefined ? { by: s.by } : {}),
         ...(s.u !== undefined ? { update: s.u } : {}),
         ...(s.stash ? { stash: true } : {}),
     }));
@@ -59,9 +52,9 @@ const newestOf = <T extends { id: string; ts: number }>(
 
 /**
  * Where the next run and save attach once node `id` is restored: an update
- * heads the update DAG and the newest save of its text the save spine; a
- * save heads the spine and the update it links, or else the newest playing
- * its text, the update DAG. A head with no such node is left as it is.
+ * heads the updates and the newest save of its text the saves; a
+ * save heads the saves and the update it links, or else the newest playing
+ * its text, the updates. A head with no such node is left as it is.
  */
 export function restoredHeads(
     fold: HistoryFold,
@@ -94,34 +87,19 @@ export function tagRecordsOf(
     ts: number,
     newId: () => string,
 ): TagRecord[] {
-    const record = (
-        op: 'set' | 'del',
-        name: string,
-        node?: string,
-    ): TagRecord => ({
+    const record = (op: 'set' | 'del', name: string): TagRecord => ({
         id: newId(),
         kind: edit.kind,
         name,
+        node: edit.node,
         op,
         t: 'tag',
         ts,
-        ...(node !== undefined ? { node } : {}),
     });
-    switch (edit.kind) {
-        case 'star':
-            return [record(edit.op, '', edit.node)];
-        case 'scene':
-            return [
-                edit.op === 'set'
-                    ? record('set', edit.name, edit.node)
-                    : record('del', edit.name),
-            ];
-        case 'label':
-            return edit.op === 'rename'
-                ? [
-                      record('del', edit.name, edit.node),
-                      record('set', edit.to, edit.node),
-                  ]
-                : [record(edit.op, edit.name, edit.node)];
+    if (edit.kind === 'star') {
+        return [record(edit.op, '')];
     }
+    return edit.op === 'rename'
+        ? [record('del', edit.name), record('set', edit.to)]
+        : [record(edit.op, edit.name)];
 }

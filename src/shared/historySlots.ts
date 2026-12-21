@@ -26,7 +26,7 @@ export interface SlotChanges {
 }
 
 /** The slots of `source` history compares: all but type declarations, which make no sound. */
-const slotsOf = (source: string): PatchSlotNode[] =>
+export const slotsOf = (source: string): PatchSlotNode[] =>
     buildPatchDocumentTree(
         parseShoreline(source, { cache: false, recover: true }),
     ).slots.filter((slot) => slot.kind !== 'type');

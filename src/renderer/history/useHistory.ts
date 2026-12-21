@@ -17,7 +17,7 @@ export type HistoryState =
 /**
  * The history of `target`, fetched while the panel shows and fetched again
  * after each write to it, on a session guest the host's. `tag` changes a
- * node's labels, star or scenes.
+ * node's labels or star.
  */
 export function useHistory(
     target: HistoryTarget,

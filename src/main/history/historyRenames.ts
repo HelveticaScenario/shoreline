@@ -1,8 +1,21 @@
 import { createHash } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { compareStamps } from '../../shared/historyOrder';
 import { DEFAULT_PATCH } from '../../shared/defaultPatch';
-import { newId, type HistoryRecord, type PathRecord } from './historyRecords';
+import {
+    readHistoryFile,
+    sameStamp,
+    statOf,
+    type FileStamp,
+} from './historyFiles';
+import {
+    newId,
+    stampAfter,
+    type HistoryRecord,
+    type PathRecord,
+} from './historyRecords';
+import { historyFilePath } from './historyWriter';
 
 /** The hash a patch file's text is matched by. */
 export function contentHashOf(text: string): string {
@@ -56,6 +69,36 @@ interface Known {
  */
 export class HistoryContents {
     private readonly byRoot = new Map<string, Known>();
+    /** Each history file's stamp when `scan` last read it, by root id. */
+    private readonly scanned = new Map<string, FileStamp>();
+
+    constructor(private readonly shorelineDir: string) {}
+
+    /** Notes what every history file new or changed since the last scan holds. */
+    async scan(): Promise<void> {
+        let names: string[];
+        try {
+            names = await fs.promises.readdir(
+                path.join(this.shorelineDir, 'history'),
+            );
+        } catch {
+            return;
+        }
+        for (const name of names.filter((n) => n.endsWith('.jsonl'))) {
+            const rootId = name.slice(0, -'.jsonl'.length);
+            const file = historyFilePath(this.shorelineDir, rootId);
+            if (sameStamp(await statOf(file), this.scanned.get(rootId))) {
+                continue;
+            }
+            const { known, records } = await readHistoryFile(file);
+            for (const record of records) {
+                this.note(rootId, record);
+            }
+            if (known) {
+                this.scanned.set(rootId, known);
+            }
+        }
+    }
 
     note(rootId: string, record: HistoryRecord): void {
         let known = this.byRoot.get(rootId);
@@ -85,20 +128,34 @@ export class HistoryContents {
      * wins even when they fall in one millisecond.
      */
     pathRecord(rootId: string, rel: string): PathRecord {
-        let last = this.byRoot.get(rootId)?.path?.ts ?? -Infinity;
-        for (const { path: named } of this.byRoot.values()) {
-            if (named?.path === rel) {
-                last = Math.max(last, named.ts);
-            }
-        }
+        const last = this.byRoot.get(rootId)?.path ?? null;
         const record: PathRecord = {
             id: newId(),
             path: rel,
             t: 'path',
-            ts: Math.max(Date.now(), last + 1),
+            ts: stampAfter(
+                Date.now(),
+                last,
+                this.byPath().get(rel)?.record ?? null,
+            ),
         };
         this.note(rootId, record);
         return record;
+    }
+
+    /** The history of each path: of those whose path it is, the one that named it last. */
+    byPath(): Map<string, { rootId: string; record: PathRecord }> {
+        const newest = new Map<
+            string,
+            { rootId: string; record: PathRecord }
+        >();
+        for (const [rootId, { path: record }] of this.byRoot) {
+            const held = record && newest.get(record.path);
+            if (record && (!held || compareStamps(record, held.record) > 0)) {
+                newest.set(record.path, { record, rootId });
+            }
+        }
+        return newest;
     }
 
     /** The path history `rootId` names last, or null when it names none. */

@@ -237,8 +237,6 @@ export interface DslExecuteRequest extends SlotRunRequest {
     sourceId?: string;
     /** The patch file of the buffer run, absolute; none for an untitled buffer. */
     filePath?: string;
-    /** The id of the session peer who sent the run. */
-    senderId?: string;
     trigger?: QueuedTrigger;
     /** Target bar on the active multiplayer session clock, when synced. */
     atBar?: number;
@@ -386,21 +384,27 @@ export interface EditorContextMenuOptions {
     type: 'editor';
     /** Items in display order; a `null` entry renders as a separator. */
     items: (ContextMenuItemDescriptor | null)[];
-    /** The editor the chosen item acts on. */
-    target: 'editor' | 'docsExample';
+    /** What the chosen item acts on. */
+    target: 'editor' | 'docsExample' | 'historyRow';
 }
 
 export type ContextMenuOptions =
     FileContextMenuOptions | EditorContextMenuOptions;
 
 export type ContextMenuCommand =
-    'save' | 'rename' | 'delete' | 'editor' | 'docsExample' | 'trace';
+    | 'save'
+    | 'rename'
+    | 'delete'
+    | 'editor'
+    | 'docsExample'
+    | 'historyRow'
+    | 'trace';
 
 export interface ContextMenuAction {
     command: ContextMenuCommand;
     path?: string;
     bufferId?: string;
-    /** Set for `editor` and `docsExample`: the id to dispatch in the renderer. */
+    /** Set for `editor`, `docsExample` and `historyRow`: the id to dispatch in the renderer. */
     commandId?: string;
 }
 

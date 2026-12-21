@@ -1,13 +1,26 @@
 // @vitest-environment jsdom
 
 import { act } from 'react';
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import {
+    afterAll,
+    beforeAll,
+    beforeEach,
+    describe,
+    expect,
+    test,
+    vi,
+} from 'vitest';
+import type {
+    ContextMenuAction,
+    ContextMenuOptions,
+} from '../../../shared/ipcTypes';
 import type { HistoryRow, HistoryView } from '../../../shared/historyTypes';
 import { mount, unmount } from '../../__tests__/mount';
 
 const api = vi.hoisted(() => {
     const listeners = {
         change: new Set<(filePath: string) => void>(),
+        menu: new Set<(action: ContextMenuAction) => void>(),
     };
     const subscribe =
         <T,>(set: Set<T>) =>
@@ -17,6 +30,8 @@ const api = vi.hoisted(() => {
         };
     return {
         default: {
+            onContextMenuCommand: subscribe(listeners.menu),
+            showContextMenu: vi.fn<(options: ContextMenuOptions) => void>(),
             history: {
                 get: vi.fn(),
                 onChange: subscribe(listeners.change),
@@ -41,8 +56,7 @@ const row = (over: Partial<HistoryRow> & Pick<HistoryRow, 'id' | 'kind'>) =>
     ({
         facets: [],
         labels: [],
-        parents: [],
-        scenes: [],
+        prev: null,
         starred: false,
         ts: 0,
         ...over,
@@ -52,30 +66,28 @@ const row = (over: Partial<HistoryRow> & Pick<HistoryRow, 'id' | 'kind'>) =>
 const VIEW: HistoryView = {
     head: 'u2',
     rows: [
-        row({ id: 'stash', kind: 'save', parents: ['s2'], stash: true, ts: 6 }),
-        row({ id: 's2', kind: 'save', parents: ['s1'], ts: 5, update: 'u2' }),
+        row({ id: 'stash', kind: 'save', prev: 's2', stash: true, ts: 6 }),
+        row({ id: 's2', kind: 'save', prev: 's1', ts: 5, update: 'u2' }),
         row({
             bar: 9,
             bpm: 120,
-            by: 'Ada',
             facets: ['+pad', 'bass: cutoff 800', '+2 more'],
             id: 'u2',
             kind: 'update',
             labels: ['chorus'],
-            parents: ['u0'],
+            prev: 'u0',
             ts: 4,
         }),
         row({
             facets: ['−lead'],
             id: 'u1',
             kind: 'update',
-            parents: ['u0'],
-            scenes: ['intro'],
+            prev: 'u0',
             starred: true,
             ts: 3,
         }),
-        row({ id: 's1', kind: 'save', parents: [], ts: 2 }),
-        row({ id: 'u0', kind: 'update', parents: [], ts: 1 }),
+        row({ id: 's1', kind: 'save', prev: null, ts: 2 }),
+        row({ id: 'u0', kind: 'update', prev: null, ts: 1 }),
     ],
     saveHead: 'stash',
     sounding: 'u2',
@@ -110,7 +122,26 @@ const ids = (container: HTMLElement) =>
 const rowEl = (container: HTMLElement, id: string) =>
     container.querySelector(`.history-row[data-id="${id}"]`) as HTMLElement;
 
+// jsdom lays nothing out: the list is 600 px tall and a row 40.
+beforeAll(() => {
+    vi.stubGlobal(
+        'ResizeObserver',
+        class {
+            observe() {}
+            unobserve() {}
+            disconnect() {}
+        },
+    );
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(40);
+});
+afterAll(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+});
+
 beforeEach(() => {
+    api.default.showContextMenu.mockClear();
     window.localStorage.clear();
     api.default.history.get.mockReset().mockResolvedValue(VIEW);
     api.default.history.tag.mockReset().mockResolvedValue(undefined);
@@ -152,7 +183,6 @@ describe('views', () => {
         expect(u2.querySelector('.history-marker-sounding')).not.toBeNull();
         expect(u2.textContent).toContain('120 bpm');
         expect(u2.textContent).toContain('bar 10');
-        expect(u2.textContent).toContain('Ada');
         expect(
             [...u2.querySelectorAll('.history-row-facets .history-chip')].map(
                 (c) => [c.textContent, c.className.split('history-facet-')[1]],
@@ -174,7 +204,7 @@ describe('views', () => {
         expect(lanes).toEqual(['0', '1', '0']);
     });
 
-    test('Tagged lists starred, labelled and scene nodes without rails', async () => {
+    test('Tagged lists starred and labelled nodes without rails', async () => {
         const container = await show();
         chooseView(container, 'Tagged');
         expect(ids(container)).toEqual(['u2', 'u1']);
@@ -183,9 +213,6 @@ describe('views', () => {
         );
         const u1 = rowEl(container, 'u1');
         expect(u1.querySelector('.history-row-star')).not.toBeNull();
-        expect(u1.querySelector('.history-chip-scene')?.textContent).toBe(
-            'intro',
-        );
         expect(
             rowEl(container, 'u2').querySelector('.history-chip-label')
                 ?.textContent,
@@ -203,6 +230,43 @@ describe('views', () => {
             'All Updates',
         );
     });
+});
+
+describe('the view a panel opens on', () => {
+    test('is All Updates while the patch has no save, until one is chosen', async () => {
+        api.default.history.get.mockResolvedValue({
+            ...VIEW,
+            rows: VIEW.rows.filter((r) => r.kind === 'update'),
+        });
+        const container = await show();
+        expect(ids(container)).toEqual(['u2', 'u1', 'u0']);
+        chooseView(container, 'Saves');
+        expect(container.textContent).toContain('No saves yet');
+    });
+});
+
+test('a long history mounts only the rows near the viewport', async () => {
+    const count = 5_000;
+    api.default.history.get.mockResolvedValue({
+        ...VIEW,
+        rows: Array.from({ length: count }, (_, i) =>
+            row({
+                id: `n${i}`,
+                kind: 'update',
+                prev: i > 0 ? `n${i - 1}` : null,
+                ts: i,
+            }),
+        ),
+    });
+    const container = await show();
+    const shown = ids(container);
+    expect(shown[0]).toBe(`n${count - 1}`);
+    expect(shown.length).toBeLessThan(50);
+    expect(
+        container
+            .querySelector('[role="listitem"]')!
+            .getAttribute('aria-setsize'),
+    ).toBe(String(count));
 });
 
 describe('empty states', () => {
@@ -248,7 +312,29 @@ describe('refetching', () => {
     });
 });
 
-describe('tag menu', () => {
+describe('row menu', () => {
+    /** The labels of the native menu last opened, and choosing one. */
+    function menu() {
+        const options = api.default.showContextMenu.mock.lastCall![0];
+        const items =
+            options.type === 'editor'
+                ? options.items.flatMap((item) =>
+                      item?.kind === 'command' ? [item] : [],
+                  )
+                : [];
+        return {
+            choose: (label: string) => {
+                const { commandId } = items.find((i) => i.label === label)!;
+                act(() =>
+                    api.listeners.menu.forEach((l) =>
+                        l({ command: 'historyRow', commandId }),
+                    ),
+                );
+            },
+            labels: items.map(({ label }) => label),
+        };
+    }
+
     async function openMenu(id: string): Promise<HTMLElement> {
         const container = await show();
         chooseView(container, 'All Updates');
@@ -259,30 +345,30 @@ describe('tag menu', () => {
         return container;
     }
 
-    const item = (container: HTMLElement, label: string) =>
-        [...container.querySelectorAll('[role="menuitem"]')].find(
-            (b) => b.textContent === label,
-        ) as HTMLButtonElement;
+    const field = (container: HTMLElement) =>
+        container.querySelector('.history-label-field') as HTMLInputElement;
 
-    async function enterName(container: HTMLElement, name: string) {
-        const input = container.querySelector(
-            '.history-row-menu-form input',
-        ) as HTMLInputElement;
+    async function type(container: HTMLElement, name: string, key = 'Enter') {
+        const input = field(container);
         input.value = name;
-        act(() => input.form!.requestSubmit());
+        act(() => {
+            input.dispatchEvent(
+                new KeyboardEvent('keydown', { bubbles: true, key }),
+            );
+        });
         await flush();
     }
 
     test('stars and unstars', async () => {
-        let container = await openMenu('u2');
-        act(() => item(container, 'Star').click());
+        await openMenu('u2');
+        menu().choose('Star');
         expect(api.default.history.tag).toHaveBeenLastCalledWith(FILE, {
             kind: 'star',
             node: 'u2',
             op: 'set',
         });
-        container = await openMenu('u1');
-        act(() => item(container, 'Remove star').click());
+        await openMenu('u1');
+        menu().choose('Remove star');
         expect(api.default.history.tag).toHaveBeenLastCalledWith(FILE, {
             kind: 'star',
             node: 'u1',
@@ -291,18 +377,25 @@ describe('tag menu', () => {
     });
 
     test('adds, renames and removes a label', async () => {
-        let container = await openMenu('u2');
-        act(() => item(container, 'Add label…').click());
-        await enterName(container, '  drop  ');
+        const container = await openMenu('u2');
+        expect(menu().labels).toEqual([
+            'Star',
+            'Add label…',
+            'Rename “chorus”…',
+            'Remove “chorus”',
+        ]);
+        menu().choose('Add label…');
+        await type(container, '  drop  ');
         expect(api.default.history.tag).toHaveBeenLastCalledWith(FILE, {
             kind: 'label',
             name: 'drop',
             node: 'u2',
             op: 'set',
         });
-        container = await openMenu('u2');
-        act(() => item(container, 'Rename “chorus”…').click());
-        await enterName(container, 'hook');
+        expect(field(container)).toBeNull();
+        menu().choose('Rename “chorus”…');
+        expect(field(container).value).toBe('chorus');
+        await type(container, 'hook');
         expect(api.default.history.tag).toHaveBeenLastCalledWith(FILE, {
             kind: 'label',
             name: 'chorus',
@@ -310,8 +403,7 @@ describe('tag menu', () => {
             op: 'rename',
             to: 'hook',
         });
-        container = await openMenu('u2');
-        act(() => item(container, 'Remove “chorus”').click());
+        menu().choose('Remove “chorus”');
         expect(api.default.history.tag).toHaveBeenLastCalledWith(FILE, {
             kind: 'label',
             name: 'chorus',
@@ -320,50 +412,40 @@ describe('tag menu', () => {
         });
     });
 
-    test('names a scene and removes one', async () => {
-        let container = await openMenu('u2');
-        act(() => item(container, 'Name as scene…').click());
-        await enterName(container, 'drop');
-        expect(api.default.history.tag).toHaveBeenLastCalledWith(FILE, {
-            kind: 'scene',
-            name: 'drop',
-            node: 'u2',
-            op: 'set',
-        });
-        container = await openMenu('u1');
-        act(() => item(container, 'Remove scene “intro”').click());
-        expect(api.default.history.tag).toHaveBeenLastCalledWith(FILE, {
-            kind: 'scene',
-            name: 'intro',
-            op: 'del',
-        });
+    test.each([
+        ['an empty name', '   ', 'Enter'],
+        ['Escape', 'drop', 'Escape'],
+    ])('%s labels nothing', async (_case, name, key) => {
+        const container = await openMenu('u2');
+        menu().choose('Add label…');
+        await type(container, name, key);
+        expect(field(container)).toBeNull();
+        expect(api.default.history.tag).not.toHaveBeenCalled();
+        expect(api.default.history.source).not.toHaveBeenCalled();
     });
 
-    test('an empty name tags nothing, and a tag refetches the history', async () => {
-        const container = await openMenu('u2');
-        act(() => item(container, 'Add label…').click());
-        await enterName(container, '   ');
-        expect(api.default.history.tag).not.toHaveBeenCalled();
-        expect(container.querySelector('[role="menu"]')).toBeNull();
-        const before = api.default.history.get.mock.calls.length;
+    test('a tag refetches the history', async () => {
         await openMenu('u2');
-        act(() => item(document.body, 'Star').click());
+        const before = api.default.history.get.mock.calls.length;
+        menu().choose('Star');
         await flush();
         expect(api.default.history.get.mock.calls.length).toBe(before + 1);
     });
 
-    test('a guest sees no tag menu', async () => {
+    test('a guest gets no menu', async () => {
         const container = await show({ guest: true });
-        chooseView(container, 'All Updates');
         expect(container.querySelector('.history-row-menu-button')).toBeNull();
-        chooseView(container, 'Tagged');
-        expect(ids(container)).toEqual(['u2', 'u1']);
-        expect(container.querySelector('.history-row-menu-button')).toBeNull();
+        act(() => {
+            rowEl(container, 's1').dispatchEvent(
+                new MouseEvent('contextmenu', { bubbles: true }),
+            );
+        });
+        expect(api.default.showContextMenu).not.toHaveBeenCalled();
     });
 });
 
 describe('preview', () => {
-    test("clicking a row previews its node and marks the row; the tag menu's clicks do not", async () => {
+    test('clicking a row previews its node and marks the row; its menu button does not', async () => {
         const container = await show();
         const menuButton = rowEl(container, 's2').querySelector(
             '.history-row-menu-button',

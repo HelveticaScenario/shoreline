@@ -47,7 +47,17 @@
     margin: 0;
     padding: var(--space-1) 0;
     overflow-y: auto;
-    list-style: none;
+}
+
+.history-rows-all {
+    position: relative;
+}
+
+.history-rows-item {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
 }
 
 /* Rows sit flush so each row's rails meet the next row's. */
@@ -189,10 +199,6 @@
     color: var(--palette-teal);
 }
 
-.history-row-by {
-    color: var(--session-accent);
-}
-
 .history-row-star {
     color: var(--palette-gold);
     fill: var(--palette-gold);
@@ -244,18 +250,9 @@
     border-color: var(--border-strong);
 }
 
-.history-chip-scene {
-    color: var(--palette-gold);
-    border-color: color-mix(in oklch, var(--palette-gold), transparent 60%);
-}
-
-.history-row-menu {
-    position: relative;
-    margin-left: auto;
-}
-
 .history-row-menu-button {
     display: flex;
+    margin-left: auto;
     padding: 0 var(--space-1);
     color: var(--text-muted);
     background: transparent;
@@ -266,8 +263,7 @@
 }
 
 .history-row:hover .history-row-menu-button,
-.history-row-menu-button:focus-visible,
-.history-row-menu-button[aria-expanded='true'] {
+.history-row-menu-button:focus-visible {
     opacity: 1;
 }
 
@@ -276,49 +272,14 @@
     background: var(--bg-surface);
 }
 
-.history-row-menu-popover {
-    position: absolute;
-    top: 100%;
-    right: 0;
-    z-index: var(--z-popover);
-    display: flex;
-    flex-direction: column;
-    min-width: 22ch;
-    padding: var(--space-1);
-    background: var(--bg-tertiary);
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-md);
-    box-shadow: var(--shadow-popover);
-}
-
-.history-row-menu-popover button {
-    padding: var(--space-1) var(--space-2);
-    font-size: var(--text-md);
-    color: var(--text-primary);
-    text-align: left;
-    white-space: nowrap;
-    background: transparent;
-    border: none;
-    border-radius: var(--radius-sm);
-    cursor: pointer;
-}
-
-.history-row-menu-popover button:hover,
-.history-row-menu-popover button:focus-visible {
-    background: var(--bg-hover);
-}
-
-.history-row-menu-form input {
-    padding: var(--space-1) var(--space-2);
+.history-label-field {
+    width: 100%;
+    padding: 0 var(--space-1);
     font-family: var(--font-mono);
-    font-size: var(--text-md);
+    font-size: var(--text-sm);
     color: var(--text-primary);
     background: var(--bg-primary);
-    border: 1px solid var(--border-default);
+    border: 1px solid var(--color-focus-ring);
     border-radius: var(--radius-sm);
     outline: none;
-}
-
-.history-row-menu-form input:focus {
-    border-color: var(--color-focus-ring);
 }

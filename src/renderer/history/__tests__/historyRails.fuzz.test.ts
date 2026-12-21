@@ -14,77 +14,64 @@ const SEED = SEED_ENV === 'random' ? undefined : Number(SEED_ENV);
 const PATH = process.env.SHORELINE_FUZZ_PATH;
 const params = { numRuns: NUM_RUNS, path: PATH, seed: SEED };
 
-/**
- * A history DAG: node `i` follows up to `maxParents` earlier nodes, and its
- * timestamp is drawn from a few values in any order, so clocks that ran
- * backwards and ties broken by id both occur.
- */
-const dagArb = (maxParents: number): fc.Arbitrary<RailNode[]> =>
-    fc
-        .array(
-            fc.record({
-                parents: fc.uniqueArray(fc.nat(40), { maxLength: maxParents }),
-                ts: fc.integer({ max: 6, min: 0 }),
-            }),
-            { maxLength: 30, minLength: 1 },
-        )
-        .map((drafts) =>
-            drafts.map((draft, i) => ({
+/** A history: node `i` follows an earlier node or none, stamped after it. */
+const treeArb: fc.Arbitrary<RailNode[]> = fc
+    .array(
+        fc.record({
+            after: fc.integer({ max: 3, min: 1 }),
+            prev: fc.option(fc.nat(40), { freq: 8, nil: null }),
+        }),
+        { maxLength: 30, minLength: 1 },
+    )
+    .map((drafts) => {
+        const nodes: RailNode[] = [];
+        drafts.forEach(({ after, prev }, i) => {
+            const parent = prev === null || i === 0 ? null : nodes[prev % i];
+            nodes.push({
                 id: `n${String(i).padStart(2, '0')}`,
-                parents:
-                    i === 0
-                        ? []
-                        : draft.parents.map(
-                              (p) => `n${String(p % i).padStart(2, '0')}`,
-                          ),
-                ts: draft.ts,
-            })),
-        );
+                prev: parent?.id ?? null,
+                ts: (parent?.ts ?? 0) + after,
+            });
+        });
+        return nodes;
+    });
 
 const tipsOf = (nodes: RailNode[]) => {
-    const followed = new Set(nodes.flatMap((n) => n.parents));
+    const followed = new Set(nodes.map((n) => n.prev));
     return nodes.filter((n) => !followed.has(n.id)).length;
 };
 
 /**
- * Every parent edge runs from its child's row down to its parent's row on
- * one lane, and every line crossing a row belongs to such an edge.
+ * Every edge runs from its node's row down to the row of the node it follows
+ * on one lane, and every line crossing a row belongs to such an edge.
  */
 function checkEdges(nodes: RailNode[], layout: RailLayout): void {
     const index = new Map(layout.rows.map((row, i) => [row.id, i]));
     const crossing = layout.rows.map(() => new Set<number>());
-    for (const node of nodes) {
-        const from = index.get(node.id)!;
-        const child = layout.rows[from];
-        for (const parent of new Set(node.parents)) {
-            const to = index.get(parent)!;
-            expect(to, `${parent} lists below ${node.id}`).toBeGreaterThan(
-                from,
-            );
-            const lane = child.out.find(
-                (l) =>
-                    layout.rows
-                        .slice(from + 1, to)
-                        .every((row) => row.through.includes(l)) &&
-                    layout.rows[to].into.includes(l),
-            );
-            expect(lane, `edge ${node.id} -> ${parent}`).toBeDefined();
-            for (let r = from + 1; r < to; r++) {
-                crossing[r].add(lane!);
-            }
+    for (const { id, prev } of nodes) {
+        const from = index.get(id)!;
+        const { continues, lane } = layout.rows[from];
+        expect(continues).toBe(prev !== null);
+        if (prev === null) {
+            continue;
+        }
+        const to = index.get(prev)!;
+        expect(to, `${prev} lists below ${id}`).toBeGreaterThan(from);
+        expect(layout.rows[to].into).toContain(lane);
+        for (let r = from + 1; r < to; r++) {
+            crossing[r].add(lane);
         }
     }
     layout.rows.forEach((row, r) => {
         expect(new Set(row.through), `lines crossing ${row.id}`).toEqual(
             crossing[r],
         );
-        expect(row.out.length).toBe(new Set(row.out).size);
     });
 }
 
 function checkLanes(layout: RailLayout): void {
     for (const row of layout.rows) {
-        const lanes = [row.lane, ...row.into, ...row.through, ...row.out];
+        const lanes = [row.lane, ...row.into, ...row.through];
         expect(Math.max(...lanes)).toBeLessThan(layout.width);
         expect(row.through).not.toContain(row.lane);
         expect(row.into.length === 0 || row.into[0] === row.lane).toBe(true);
@@ -92,9 +79,9 @@ function checkLanes(layout: RailLayout): void {
 }
 
 describe('layoutRails', () => {
-    it('joins every edge and needs no more lanes than tips on a tree', async () => {
+    it('joins every edge and needs no more lanes than branches', async () => {
         await fc.assert(
-            fc.property(dagArb(1), (nodes) => {
+            fc.property(treeArb, (nodes) => {
                 const layout = layoutRails(nodes);
                 expect(layout.rows.map((r) => r.id).sort()).toEqual(
                     nodes.map((n) => n.id).sort(),
@@ -107,28 +94,10 @@ describe('layoutRails', () => {
         );
     });
 
-    it('opens a lane only for a tip or a further parent', async () => {
-        await fc.assert(
-            fc.property(dagArb(3), (nodes) => {
-                const layout = layoutRails(nodes);
-                checkEdges(nodes, layout);
-                checkLanes(layout);
-                const further = nodes.reduce(
-                    (sum, n) => sum + Math.max(0, new Set(n.parents).size - 1),
-                    0,
-                );
-                expect(layout.width).toBeLessThanOrEqual(
-                    tipsOf(nodes) + further,
-                );
-            }),
-            params,
-        );
-    });
-
     it('depends only on the set of nodes', async () => {
         await fc.assert(
             fc.property(
-                dagArb(2).chain((nodes) =>
+                treeArb.chain((nodes) =>
                     fc.tuple(
                         fc.constant(nodes),
                         fc.shuffledSubarray(nodes, {
@@ -145,34 +114,31 @@ describe('layoutRails', () => {
         );
     });
 
-    it('lists newest first by (ts, id) where no edge forbids it', async () => {
-        await fc.assert(
-            fc.property(dagArb(0), (nodes) => {
-                const order = layoutRails(nodes).rows.map((r) => r.id);
-                const expected = [...nodes]
-                    .sort((a, b) =>
-                        a.ts !== b.ts ? b.ts - a.ts : a.id < b.id ? 1 : -1,
-                    )
-                    .map((n) => n.id);
-                expect(order).toEqual(expected);
-            }),
-            params,
-        );
-    });
-
-    it('ignores parents outside the layout and lays a branch beside its trunk', () => {
+    it('ignores a node outside the layout and lays a branch beside its trunk', () => {
         const layout = layoutRails([
-            { id: 'root', parents: ['gone'], ts: 0 },
-            { id: 'a', parents: ['root'], ts: 1 },
-            { id: 'b', parents: ['a'], ts: 2 },
-            { id: 'fork', parents: ['a'], ts: 3 },
+            { id: 'root', prev: 'gone', ts: 0 },
+            { id: 'a', prev: 'root', ts: 1 },
+            { id: 'b', prev: 'a', ts: 2 },
+            { id: 'fork', prev: 'a', ts: 3 },
         ]);
         expect(layout).toEqual({
             rows: [
-                { id: 'fork', into: [], lane: 0, out: [0], through: [] },
-                { id: 'b', into: [], lane: 1, out: [1], through: [0] },
-                { id: 'a', into: [0, 1], lane: 0, out: [0], through: [] },
-                { id: 'root', into: [0], lane: 0, out: [], through: [] },
+                { continues: true, id: 'fork', into: [], lane: 0, through: [] },
+                { continues: true, id: 'b', into: [], lane: 1, through: [0] },
+                {
+                    continues: true,
+                    id: 'a',
+                    into: [0, 1],
+                    lane: 0,
+                    through: [],
+                },
+                {
+                    continues: false,
+                    id: 'root',
+                    into: [0],
+                    lane: 0,
+                    through: [],
+                },
             ],
             width: 2,
         });

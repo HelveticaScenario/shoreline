@@ -1012,7 +1012,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
     );
 
     base(
-        "a guest reads the host's history, with each run under its player's name",
+        "a guest reads the host's history, and restoring into the shared buffer asks first",
         async () => {
             const workspaces = ['host', 'guest'].map((tag) =>
                 fs.mkdtempSync(path.join(os.tmpdir(), `modular-mp-${tag}-ws-`)),
@@ -1032,11 +1032,6 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     await window.__TEST_API__!.executePatch();
                 }, code);
             };
-            const nameOf = ({ window }: Instance) =>
-                window.evaluate(
-                    async () =>
-                        (await window.electronAPI.session.getState()).selfName,
-                );
             try {
                 await connect(host, guest);
                 await play(host, "bass: $saw('c3')\n");
@@ -1051,13 +1046,10 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 }
                 await play(guest, "bass: $saw('c3')\nlead: $sine('c5')\n");
 
-                const names = [await nameOf(guest), await nameOf(host)];
                 for (const { window } of [host, guest]) {
                     const rows = window.locator('.history-row');
                     await expect(rows).toHaveCount(3);
                     await expect(rows.nth(0)).toContainText('+lead');
-                    await expect(rows.nth(0)).toContainText(names[0]);
-                    await expect(rows.nth(1)).toContainText(names[1]);
                 }
 
                 await guest.window.locator('.history-row').nth(1).click();
@@ -1066,6 +1058,31 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 await expect(
                     preview.getByRole('button', { name: 'Restore' }),
                 ).toHaveCount(0);
+
+                // The guest's sketch hasn't played; the host may keep it.
+                const sketch =
+                    "bass: $saw('c3')\nlead: $sine('c5')\npad: $sine('e4')\n";
+                const text = ({ window }: Instance) =>
+                    window.evaluate(() =>
+                        window.__TEST_API__!.getEditorValue(),
+                    );
+                await guest.window.keyboard.press('Escape');
+                await expect(preview).toHaveCount(0);
+                await guest.window.evaluate(
+                    (code) => window.__TEST_API__!.setEditorValue(code),
+                    sketch,
+                );
+                await expect.poll(() => text(host)).toBe(sketch);
+                await host.window.locator('.history-row').nth(2).click();
+                const restore = host.window
+                    .getByLabel('History preview')
+                    .getByRole('button', { name: 'Restore' });
+                host.window.once('dialog', (dialog) => dialog.dismiss());
+                await restore.click();
+                expect(await text(host)).toBe(sketch);
+                host.window.once('dialog', (dialog) => dialog.accept());
+                await restore.click();
+                await expect.poll(() => text(guest)).toBe("bass: $saw('c2')\n");
                 expect(
                     fs.existsSync(path.join(workspaces[1], '.shoreline')),
                 ).toBe(false);

@@ -10,20 +10,23 @@ it, shows any moment against the live buffer, and puts one back in the editor.
 
 Each line is one JSON record (`historyRecords.ts`), and lines are only ever added:
 
-| Record     | Holds                                                                                       |
-| ---------- | ------------------------------------------------------------------------------------------- |
-| **Update** | The text that played, the update before it, the tempo and bar, who made it and what changed |
-| **Save**   | The text saved, the save before it, and the update playing the same text                    |
-| **Tag**    | A star, label or scene name set on a record, or taken off                                   |
-| **Path**   | Where the patch is, so that a rename does not move the history                              |
+| Record     | Holds                                                                           |
+| ---------- | ------------------------------------------------------------------------------- |
+| **Update** | The text that played, the update before it, the tempo and bar, and what changed |
+| **Save**   | The text saved, the save before it, and the update playing the same text        |
+| **Tag**    | A star or label set on a record, or taken off                                   |
+| **Path**   | Where the patch is, so that a rename does not move the history                  |
 
-IDs are random, and folding the records (`historyFold.ts`) gives the same answer
-in any order and with any line twice. So Git can join two computers' histories by
-keeping both sets of lines, and an edit made on each becomes two branches. The
-writer (`historyWriter.ts`) asks Git for that in `.shoreline/.gitattributes`.
+A record is stamped later than the one it follows, even when the clock ran back, so
+sorting by time and ID lists a history in order. IDs are random, and folding the
+records (`historyFold.ts`) gives the same answer in any order and with any line
+twice. So Git can join two computers' histories by keeping both sets of lines, and
+an edit made on each becomes two branches. The writer (`historyWriter.ts`) asks Git
+for that in `.shoreline/.gitattributes`.
 
 The first record's ID, which names the file, is a hash of the patch's path and
-text, so two computers that open the same patch start the same history.
+text, so two computers that open the same patch start the same history. When a file
+renamed away from that path already has the ID, the new file's is random.
 
 ## Recording
 
@@ -40,7 +43,8 @@ engine lands an update ─> played runs ─> recorder ─> store ─> writer
   edits and is made of bare statements, so its text goes back into the layout of
   the buffer it came from, comments and all.
 - `historyStore.ts` finds the history of a file. A patch renamed outside
-  Shoreline is known by its last saved text.
+  Shoreline is known by its last saved text. When Git brings records along with the
+  file's new text, the heads (`historyHeads.ts`) move to the newest of them.
 
 `historyWiring.ts` joins these to the app.
 
@@ -52,9 +56,10 @@ that moment, which starts a branch. Nothing plays until the next run.
 
 ## In a session
 
-The host records everyone's updates, control moves and saves under their names. A
-guest records nothing: it reads the host's histories through the session
-(`src/main/session/guestHistoryClient.ts`), and cannot tag or restore.
+The host records everyone's updates, control moves and saves. A guest records
+nothing: it reads the host's histories through the session
+(`src/main/session/guestHistoryClient.ts`), and cannot tag or restore. A restore
+replaces the whole shared buffer, so the host is asked first.
 
 ## Rules
 

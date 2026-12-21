@@ -1,8 +1,7 @@
 import type { HistoryRow, HistoryView } from '../../shared/historyTypes';
-import { distinctEarlier, newestFirst } from '../../shared/historyOrder';
-import { layoutRails, type RailRow } from './historyRails';
+import { layoutRails, newestFirst, type RailRow } from './historyRails';
 
-/** The History panel's views: the save spine, tagged nodes, every update. */
+/** The History panel's views: the saves, tagged nodes, every update. */
 export type HistoryViewKind = 'saves' | 'tagged' | 'updates';
 
 export const HISTORY_VIEW_KINDS: { kind: HistoryViewKind; label: string }[] = [
@@ -26,7 +25,11 @@ export interface ShownRows {
 }
 
 const isTagged = (row: HistoryRow): boolean =>
-    row.starred || row.labels.length > 0 || row.scenes.length > 0;
+    row.starred || row.labels.length > 0;
+
+/** The view a history opens on: its updates until it has a save. */
+export const defaultViewKind = (view: HistoryView): HistoryViewKind =>
+    view.rows.some((row) => row.kind === 'save') ? 'saves' : 'updates';
 
 /** The rows `kind` shows of `view`, newest first, with their rails. */
 export function shownRows(view: HistoryView, kind: HistoryViewKind): ShownRows {
@@ -34,24 +37,12 @@ export function shownRows(view: HistoryView, kind: HistoryViewKind): ShownRows {
         view.sounding !== null &&
         (row.id === view.sounding || row.update === view.sounding);
     if (kind === 'tagged') {
-        // Ordered among every row, so a save lists above the update it keeps.
-        const ids = new Set(view.rows.map((row) => row.id));
-        const earlier = new Map(
-            view.rows.map((row) => [
-                row.id,
-                distinctEarlier(
-                    row.update === undefined
-                        ? row.parents
-                        : [...row.parents, row.update],
-                    row.id,
-                    ids,
-                ),
-            ]),
-        );
         return {
-            rows: newestFirst(view.rows, (row) => earlier.get(row.id)!)
-                .filter(isTagged)
-                .map((row) => ({ rail: null, row, sounding: sounding(row) })),
+            rows: newestFirst(view.rows.filter(isTagged)).map((row) => ({
+                rail: null,
+                row,
+                sounding: sounding(row),
+            })),
             width: 1,
         };
     }

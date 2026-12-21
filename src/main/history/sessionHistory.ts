@@ -11,16 +11,6 @@ import { resolveInsideWorkspace } from '../session/hostWorkspaceFs';
 import type { HistoryReader } from './historyAccess';
 import type { HistoryRecorder } from './historyRecorder';
 
-/** The name session peer `peerId` goes by in `snapshot`. */
-export function peerNameIn(
-    snapshot: SessionSnapshot,
-    peerId: string,
-): string | undefined {
-    return peerId === snapshot.selfId
-        ? snapshot.selfName
-        : snapshot.peers.find((peer) => peer.id === peerId)?.name;
-}
-
 /**
  * The session bridge hooks through which a host records every peer's saves
  * and renames into its own histories and serves them to its guests. Paths
@@ -68,10 +58,10 @@ export function hostHistoryHooks(
                 return file === null ? null : local.view(file);
             },
         } satisfies HistoryReader,
-        onFileSaved: (rel: string, content: string, senderId?: string) => {
+        onFileSaved: (rel: string, content: string) => {
             const file = hostPath(rel);
             if (file !== null) {
-                recorder.noteSave(file, content, senderId);
+                recorder.noteSave(file, content);
             }
         },
         onPathRenamed: ({ newPath, oldPath }: SessionPathRenamedEvent) => {

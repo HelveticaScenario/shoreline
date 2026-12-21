@@ -1,6 +1,7 @@
 import type { HistoryView, TagEdit } from '../../shared/historyTypes';
 import type { HistoryRecorder } from './historyRecorder';
-import { newId } from './historyRecords';
+import { newId, stampAfter } from './historyRecords';
+import { headOf } from './historyHeads';
 import {
     historyViewOf,
     restoredHeads,
@@ -57,19 +58,18 @@ export function localHistory(
                 if (!held) {
                     store.append(history, {
                         id: newId(),
-                        prev: history.saveHead,
+                        prev: history.saveHead?.id ?? null,
                         src: bufferText,
                         stash: true,
                         t: 's',
-                        ts,
+                        ts: stampAfter(ts, history.saveHead),
                     });
                 }
                 if (heads.update) {
-                    const { id: head, src } = heads.update;
-                    recorder.branchFrom(history, { id: head, src });
+                    recorder.branchFrom(history, headOf(heads.update));
                 }
                 if (heads.save) {
-                    history.saveHead = heads.save.id;
+                    history.saveHead = headOf(heads.save);
                 }
                 await store.flush();
                 return sourceOf(fold, id);
@@ -84,11 +84,7 @@ export function localHistory(
             const ts = (lastTagTs = Math.max(Date.now(), lastTagTs + 1));
             await recorder.withStore(async (store) => {
                 const opened = await store.read(filePath);
-                const node = 'node' in edit ? edit.node : null;
-                if (
-                    !opened ||
-                    (node !== null && sourceOf(opened.fold, node) === null)
-                ) {
+                if (!opened || sourceOf(opened.fold, edit.node) === null) {
                     throw new Error('No such history node');
                 }
                 for (const record of tagRecordsOf(edit, ts, newId)) {
@@ -102,7 +98,7 @@ export function localHistory(
             return opened
                 ? historyViewOf(opened.fold, {
                       head: opened.head,
-                      saveHead: opened.history.saveHead,
+                      saveHead: opened.history.saveHead?.id ?? null,
                       sounding: opened.sounding?.id ?? null,
                   })
                 : null;

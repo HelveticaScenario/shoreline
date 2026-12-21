@@ -3,7 +3,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { playedRunsWithEngine } from '../../__tests__/playedRunsFixture';
-import { foldHistory } from '../historyFold';
 import { HistoryRecorder } from '../historyRecorder';
 import { parseLines, type HistoryRecord } from '../historyRecords';
 import {
@@ -35,7 +34,13 @@ const recordsOf = (rootId: string) =>
             'utf8',
         ),
     );
-const pathOf = (rootId: string) => foldHistory(recordsOf(rootId)).path;
+const pathOf = (rootId: string) => {
+    const contents = new HistoryContents(path.join(root, '.shoreline'));
+    for (const record of recordsOf(rootId)) {
+        contents.note(rootId, record);
+    }
+    return contents.pathOf(rootId);
+};
 
 describe('moved paths', () => {
     it('follows a file or folder move to the paths under it, and only those', () => {
@@ -56,7 +61,7 @@ describe('moved paths', () => {
 
 describe('HistoryContents', () => {
     const records: HistoryRecord[] = [
-        { facets: [], id: 'r', p: [], src: 'root', t: 'u', ts: 1 },
+        { facets: [], id: 'r', prev: null, src: 'root', t: 'u', ts: 1 },
         { id: 'p1', path: 'a.sl', t: 'path', ts: 1 },
         { id: 's1', prev: null, src: 'one', t: 's', ts: 2 },
         { id: 's2', prev: 's1', src: 'two', t: 's', ts: 3 },
@@ -66,7 +71,7 @@ describe('HistoryContents', () => {
 
     it('names the newest path and the newest disk save, in any order', () => {
         for (const order of [records, [...records].reverse()]) {
-            const contents = new HistoryContents();
+            const contents = new HistoryContents(root);
             for (const record of [...order, ...order]) {
                 contents.note('r', record);
             }
@@ -78,7 +83,7 @@ describe('HistoryContents', () => {
     });
 
     it('matches a history with no save by its root text', () => {
-        const contents = new HistoryContents();
+        const contents = new HistoryContents(root);
         contents.note('r', records[0]);
         expect(contents.matching(contentHashOf('root'))).toEqual(['r']);
     });
@@ -100,6 +105,29 @@ describe('renames inside the app', () => {
         );
     });
 
+    it.each(['a: $sine(440)', DEFAULT_PATCH])(
+        'keeps the history of a renamed file apart from a new file of its old name and text %j',
+        async (text) => {
+            fs.writeFileSync(patch('songs/a.sl'), text);
+            const store = new HistoryStore(root);
+            const renamed = (await store.open(patch('songs/a.sl')))!;
+            fs.renameSync(patch('songs/a.sl'), patch('songs/b.sl'));
+            await store.moved(patch('songs/a.sl'), patch('songs/b.sl'));
+            fs.writeFileSync(patch('songs/a.sl'), text);
+            const fresh = (await store.open(patch('songs/a.sl')))!;
+            expect(fresh.rootId).not.toBe(renamed.rootId);
+            await store.flush();
+
+            const reopened = new HistoryStore(root);
+            expect((await reopened.open(patch('songs/a.sl')))!.rootId).toBe(
+                fresh.rootId,
+            );
+            expect((await reopened.open(patch('songs/b.sl')))!.rootId).toBe(
+                renamed.rootId,
+            );
+        },
+    );
+
     it('leaves behind the history of a deleted file whose name it takes', async () => {
         fs.writeFileSync(patch('songs/b.sl'), 'b: $saw(1)');
         await new HistoryStore(root).open(patch('songs/a.sl'));
@@ -118,7 +146,7 @@ describe('renames inside the app', () => {
 
     it('stamps a path after every history that named it, within one millisecond', () => {
         vi.useFakeTimers();
-        const contents = new HistoryContents();
+        const contents = new HistoryContents(root);
         const deleted = contents.pathRecord('deleted', 'songs/b.sl');
         const moved = contents.pathRecord('moved', 'songs/b.sl');
         vi.useRealTimers();
@@ -166,7 +194,7 @@ describe('renames inside the app', () => {
         await recorder.flush();
 
         const records = recordsOf(history.rootId);
-        const update = records.find((r) => r.t === 'u' && r.p.length > 0);
+        const update = records.find((r) => r.t === 'u' && r.prev !== null);
         expect(update).toMatchObject({ src: 'a: $sine(220)' });
         expect(records.find((r) => r.t === 's')).toMatchObject({
             u: update!.id,
@@ -200,7 +228,7 @@ describe('renames outside the app', () => {
         await store.flush();
 
         expect(history?.rootId).toBe(rootId);
-        expect(history?.saveHead).toBe('save');
+        expect(history?.saveHead?.id).toBe('save');
         expect(pathOf(rootId)).toBe('songs/moved.sl');
         expect(
             fs.readdirSync(path.join(root, '.shoreline', 'history')),
