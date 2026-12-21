@@ -21,6 +21,7 @@ vi.mock('hyperswarm', async () => ({
     default: (await import('../../../renderer/session/__tests__/inMemorySwarm'))
         .InMemorySwarm,
 }));
+vi.mock('../localNetworkPermission', () => ({ askForLocalNetwork: () => {} }));
 
 const ROOM = 'tide-6161-test';
 const SONG = "bass: $saw('c2')\nlead: $sine('e4')\n";

@@ -135,7 +135,7 @@ export class GuestConnection {
                         if (!this.hooks.isAwaitingApproval()) {
                             // Transient drop or stale DHT peer before the live
                             // host acknowledged `hello`: keep waiting for
-                            // another peer until `CONNECT_TIMEOUT_MS`.
+                            // another peer until the connect times out.
                             console.warn(
                                 '[session] peer socket closed before approval; waiting for host:',
                                 err?.message ?? 'EOF',

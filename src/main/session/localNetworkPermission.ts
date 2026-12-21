@@ -61,8 +61,8 @@ export function askForLocalNetwork(): void {
         dns.getServers(),
     )) {
         const socket = dgram.createSocket('udp4');
-        // The connect fails while the permission is missing.
         socket.on('error', () => {});
+        // Runs whether or not the connect succeeds.
         socket.connect(DISCARD_PORT, address, () => socket.close());
     }
 }
