@@ -17,10 +17,19 @@ import type {
     SessionYjsUpdateEvent,
 } from '../../shared/sessionTypes';
 
+/** The tempo and time signature a patch sets. */
+export interface PatchTransport {
+    tempo: number;
+    numerator: number;
+    denominator: number;
+}
+
 export interface PlaybackValidationResult {
     accessedAssets?: readonly string[];
     /** The merge the validation ran; the Host commits it as validated. */
     plan?: SlotMergePlan;
+    /** What the patch set when it ran, which the session clock follows. */
+    transport?: PatchTransport;
 }
 
 /** The patch the engine plays and where its transport stands. */
