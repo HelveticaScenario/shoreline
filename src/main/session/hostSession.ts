@@ -1,5 +1,5 @@
 import type { Duplex } from 'node:stream';
-import type { QueuedTrigger } from '@modular/core';
+import type { DeviceMidiMessage, QueuedTrigger } from '@modular/core';
 import type Hyperswarm from 'hyperswarm';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import { isSessionUntitledPath } from '../../shared/sessionPaths';
@@ -22,6 +22,7 @@ import { HostControlCommitQueue } from './hostControlQueue';
 import { HostFileStore } from './hostFileStore';
 import { HostHeldGates } from './hostHeldGates';
 import { applyHostControlEvent, liveAnchorFor } from './hostLiveControl';
+import { HostMidi } from './hostMidi';
 import { HostOpenEditors } from './hostOpenEditors';
 import { HostPeerRegistry } from './hostPeers';
 import { HostPlaybackController } from './hostPlayback';
@@ -70,6 +71,7 @@ export class HostSession implements HostRpcTarget {
     private readonly runner: HostPlaybackRunner;
     private readonly controlQueue: HostControlCommitQueue;
     private readonly heldGates = new HostHeldGates();
+    private readonly midi: HostMidi;
     private readonly initialPlaying: HostSessionOptions['initialPlaying'];
 
     private disposed = false;
@@ -237,9 +239,14 @@ export class HostSession implements HostRpcTarget {
                     for (const release of this.heldGates.releaseAll(peerId)) {
                         this.onControlApply(release, peerId);
                     }
+                    this.midi.onGuestLeft(peerId);
                 },
             },
         );
+        this.midi = new HostMidi({
+            bridge,
+            getGuests: () => this.peerRegistry.guests,
+        });
         this.runner = new HostPlaybackRunner({
             assetBarrier: this.assetBarrier,
             assetStore: this.assetStore,
@@ -365,6 +372,7 @@ export class HostSession implements HostRpcTarget {
     }
 
     private async runDispose(): Promise<void> {
+        this.midi.dispose();
         this.slotClaims.dispose();
         this.runner.abortHostPrepare();
         this.assetBarrier.cancel();
@@ -462,6 +470,16 @@ export class HostSession implements HostRpcTarget {
             return;
         }
         this.onControlApply(sanitized, this.peerRegistry.selfId);
+    }
+
+    sendMidi(messages: readonly DeviceMidiMessage[]): void {
+        if (this.isConnected()) {
+            this.midi.send(this.peerRegistry.selfId, messages);
+        }
+    }
+
+    onGuestMidi(peerId: string, messages: readonly DeviceMidiMessage[]): void {
+        this.midi.onGuestMidi(peerId, messages);
     }
 
     setControlLock(

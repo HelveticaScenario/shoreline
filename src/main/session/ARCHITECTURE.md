@@ -3,7 +3,7 @@
 A session lets several people edit and play one patch, each on their own
 computer. One of them is the **host**, whose workspace folder, text and clock
 everyone shares; the rest are **guests**. Every computer compiles the patch and
-makes the sound itself. Text, control moves and samples cross the network,
+makes the sound itself. Text, control moves, MIDI and samples cross the network,
 never audio.
 
 **Covers:** `src/main/session/`, `src/renderer/session/`, `src/shared/sessionTypes.ts`, `src/shared/sessionClaimTypes.ts`, `src/shared/sessionAssetSyncTypes.ts`, `src/shared/sessionEditingIpc.ts`, `src/shared/sessionPaths.ts`, `src/shared/controlCommit.ts`, `src/shared/liveControlSlotSync.ts`
@@ -39,7 +39,7 @@ Each connection carries four channels (`protocol.ts`):
 
 | Channel   | Carries                                                                            |
 | --------- | ---------------------------------------------------------------------------------- |
-| `control` | JSON messages: peers, tabs, edit owners, control moves, runs, clock pings          |
+| `control` | JSON messages: peers, tabs, edit owners, control moves, MIDI, runs, clock pings    |
 | `yjs`     | Edits to the shared text                                                           |
 | `assets`  | Samples, images and video, in pieces                                               |
 | `rpc`     | A guest's requests to the host: open, save, rename, write a control change, update |
@@ -137,6 +137,31 @@ code.
 - **A held `$btn`** is let go for everyone if its holder leaves
   (`hostHeldGates.ts`).
 
+## MIDI
+
+What anyone plays on a controller or the computer keyboard plays for everyone:
+
+```
+device → sender's engine, at once
+       → sender's main → host → host's engine and every other guest's engine
+```
+
+- **Out.** While a session is connected, the engine collects what the computer's
+  own devices play. `localMidiCapture.ts` takes it after a moment too short to
+  hear, so that a chord crosses in one message. What peers play is not
+  collected, so nothing comes back.
+- **Across.** Notes and pedals always go at once and in order. While a link is
+  backed up, knobs, bends and pressure wait a moment and only their latest value
+  goes (`midiFlow.ts`).
+- **In.** Messages keep their device's name, so a module that names no device
+  hears everyone, and one that names a controller hears everyone's controller of
+  that name. The engine keeps track of what each person holds on each device
+  (`crates/modular/src/midi/held.rs`), and a note two of them hold ends when the
+  last lets go.
+- **Leaving.** The host lets go of what a leaving guest holds, and the other
+  guests do so when that guest is gone from the list of peers. Whoever leaves
+  lets go of what everyone else holds.
+
 ## Samples
 
 The host lists its workspace's samples, images and video by the hash of their
@@ -151,8 +176,8 @@ them in a folder laid out like the host's, so patches need no changes.
 - **Nothing from the network is trusted.** Every message is size-limited and
   checked against a schema (`protocolSchemas.ts`, `protocolControlSchemas.ts`),
   and every path must stay inside the workspace (`hostWorkspaceFs.ts`).
-- **A peer that vanishes cannot hold anything up.** Its locks, held buttons and
-  place in a preparing update all end when it leaves.
+- **A peer that vanishes cannot hold anything up.** Its locks, held buttons,
+  held notes and place in a preparing update all end when it leaves.
 - **All peers run the same version.** A change to the messages changes the topic
   in `roomCode.ts`, so different versions never meet.
 - **Slow work stays off the main thread**, since a stalled one drops

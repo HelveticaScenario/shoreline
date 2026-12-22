@@ -1,15 +1,15 @@
 //! Raw MIDI byte parsing and the shared parse state it feeds: the pending
-//! message queue, 14-bit CC MSB tracking, and held-note bookkeeping.
+//! message queue, 14-bit CC MSB tracking, and what each player holds.
 
+use super::held::{HeldInputs, NoteRelease, Player};
 use super::{MIDI_BUFFER_SIZE, TimestampedMessage};
 use modular_core::types::{
     DeviceName, Message, MidiChannelPressure, MidiControlChange, MidiControlChange14Bit,
     MidiNoteOff, MidiNoteOn, MidiPitchBend, MidiPolyPressure,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-/// State for tracking 14-bit CC MSB values per device
-/// Key: (device_name, channel, cc_msb), Value: msb_value
+/// The 14-bit CC MSB values of one player's device
 #[derive(Debug, Default)]
 pub(super) struct MidiCcState {
     /// MSB values waiting for LSB: [channel][cc] -> msb_value
@@ -41,11 +41,11 @@ pub(super) struct MidiParseState {
     pub(super) messages: Vec<TimestampedMessage>,
     /// Next value for [`TimestampedMessage::seq`]
     next_seq: u64,
-    /// 14-bit CC state per device
-    cc_state: HashMap<String, MidiCcState>,
-    /// Notes currently held per device, as (channel, note). Consulted when a
-    /// device closes to synthesize the note-offs it can no longer send.
-    pub(super) held_notes: HashMap<String, HashSet<(u8, u8)>>,
+    /// 14-bit CC state by player and device
+    cc_state: HashMap<Player, HashMap<String, MidiCcState>>,
+    /// What each player holds, let go of when a device closes or a peer
+    /// leaves and can no longer do it.
+    pub(super) held: HeldInputs,
 }
 
 impl MidiParseState {
@@ -54,29 +54,28 @@ impl MidiParseState {
             messages: Vec::with_capacity(MIDI_BUFFER_SIZE),
             next_seq: 0,
             cc_state: HashMap::new(),
-            held_notes: HashMap::new(),
+            held: HeldInputs::default(),
         }
     }
 
-    /// Queue a parsed message, dropping it if the buffer is at capacity.
-    /// The cap is enforced here — not only per packet in the connection
-    /// callbacks — because one packet can produce two messages (the 14-bit CC
-    /// path), and device input must never grow the buffer past
-    /// `MIDI_BUFFER_SIZE`.
-    pub(super) fn push(&mut self, timestamp_us: u64, message: Message) {
+    /// Queue a parsed message, or drop it and return false if the buffer is at
+    /// capacity. One packet can produce two messages (the 14-bit CC path), so
+    /// the cap is checked for each.
+    pub(super) fn push(&mut self, timestamp_us: u64, message: Message) -> bool {
         if self.messages.len() >= MIDI_BUFFER_SIZE {
-            return;
+            return false;
         }
         self.push_unchecked(timestamp_us, message);
+        true
     }
 
-    /// Queue a message bypassing the capacity cap. Reserved for the note-offs
-    /// synthesized when a device closes: dropping one would leave a note
-    /// latched forever with no device left to release it. The overage is
-    /// bounded by the device's held-note set, and any growth allocates on the
-    /// thread doing the close — the audio thread only ever swaps the buffer
-    /// out, so it never reallocates or frees it.
-    pub(super) fn push_unchecked(&mut self, timestamp_us: u64, message: Message) {
+    /// Queue a message bypassing the capacity cap. Reserved for messages that
+    /// let go of something held: dropping one could leave a note latched with
+    /// nothing left to release it. The overage is bounded by what is held,
+    /// since only a message queued under the cap can hold anything, and any
+    /// growth allocates on the thread that pushes — the audio thread only ever
+    /// swaps the buffer out, so it never reallocates or frees it.
+    fn push_unchecked(&mut self, timestamp_us: u64, message: Message) {
         let seq = self.next_seq;
         self.next_seq += 1;
         self.messages.push(TimestampedMessage {
@@ -95,21 +94,42 @@ impl MidiParseState {
             .unwrap_or(0)
     }
 
-    fn get_cc_state(&mut self, device: &str) -> &mut MidiCcState {
-        self.cc_state.entry(device.to_string()).or_default()
-    }
-
-    fn track_note_on(&mut self, device: &str, channel: u8, note: u8) {
-        self.held_notes
+    fn cc_state(&mut self, player: &Player, device: &str) -> &mut MidiCcState {
+        self.cc_state
+            .entry(player.clone())
+            .or_default()
             .entry(device.to_string())
             .or_default()
-            .insert((channel, note));
     }
 
-    fn track_note_off(&mut self, device: &str, channel: u8, note: u8) {
-        if let Some(held) = self.held_notes.get_mut(device) {
-            held.remove(&(channel, note));
+    /// Let go of everything `player` holds on `device`, after whatever is
+    /// already queued, and return the raw messages that did it.
+    pub(super) fn release(&mut self, player: &Player, device: &str) -> Vec<[u8; 3]> {
+        let releases = self.held.releases(player, device);
+        if !releases.is_empty() {
+            let timestamp_us = self.newest_timestamp();
+            let name = DeviceName::intern(device);
+            for data in &releases {
+                parse_midi_message(data, player, &name, timestamp_us, self);
+            }
         }
+        self.held.forget(player, device);
+        releases
+    }
+
+    /// Drop the 14-bit CC state of a player who left.
+    pub(super) fn forget_player(&mut self, player: &Player) {
+        self.cc_state.remove(player);
+    }
+}
+
+/// Whether a message carries one step of a movement that its next message
+/// replaces: a knob, bend or pressure, but not a note, a pedal, a parameter
+/// number or a mode change.
+pub(super) fn is_continuous(data: &[u8]) -> bool {
+    match (data[0] & 0xF0, data.get(1)) {
+        (0xB0, Some(cc)) => !matches!(cc, 6 | 38 | 64..=69 | 96..=101 | 120..=127),
+        (status, _) => matches!(status, 0xA0 | 0xD0 | 0xE0),
     }
 }
 
@@ -117,6 +137,7 @@ impl MidiParseState {
 /// Handles 14-bit CC by tracking MSB (CC 0-31) and combining with LSB (CC 32-63).
 pub(super) fn parse_midi_message(
     data: &[u8],
+    player: &Player,
     device: &DeviceName,
     timestamp_us: u64,
     state: &mut MidiParseState,
@@ -141,29 +162,45 @@ pub(super) fn parse_midi_message(
     let message = match status {
         0x90 if data2 > 0 => {
             // Note On
-            state.track_note_on(device.as_str(), channel, data1);
-            Some(Message::MidiNoteOn(MidiNoteOn {
+            let note_on = Message::MidiNoteOn(MidiNoteOn {
                 device: device_opt,
                 channel,
                 note: data1,
                 velocity: data2,
-            }))
+            });
+            if state.push(timestamp_us, note_on) {
+                state.held.press(player, device.as_str(), (channel, data1));
+            }
+            return;
         }
         0x80 | 0x90 => {
             // Note Off (or Note On with velocity 0)
-            state.track_note_off(device.as_str(), channel, data1);
-            Some(Message::MidiNoteOff(MidiNoteOff {
-                device: device_opt,
-                channel,
-                note: data1,
-                velocity: data2,
-            }))
+            let note = (channel, data1);
+            let was_held = state.held.holds(player, device.as_str(), note);
+            let NoteRelease::LetGo(count) = state.held.release(player, device.as_str(), note)
+            else {
+                return;
+            };
+            for _ in 0..count {
+                let note_off = Message::MidiNoteOff(MidiNoteOff {
+                    device: device_opt.clone(),
+                    channel,
+                    note: data1,
+                    velocity: data2,
+                });
+                if was_held {
+                    state.push_unchecked(timestamp_us, note_off);
+                } else {
+                    state.push(timestamp_us, note_off);
+                }
+            }
+            return;
         }
         0xB0 => {
             // Control Change - handle 14-bit CC
             let cc = data1;
             let value = data2;
-            let cc_state = state.get_cc_state(device.as_str());
+            let cc_state = state.cc_state(player, device.as_str());
 
             if cc < 32 {
                 // MSB for 14-bit CC (CC 0-31)
@@ -248,6 +285,12 @@ pub(super) fn parse_midi_message(
     };
 
     if let Some(msg) = message {
-        state.push(timestamp_us, msg);
+        let data = [status_byte, data1, data2];
+        if state.held.returns_to_rest(player, device.as_str(), data) {
+            state.push_unchecked(timestamp_us, msg);
+        } else if !state.push(timestamp_us, msg) {
+            return;
+        }
+        state.held.move_control(player, device.as_str(), data);
     }
 }

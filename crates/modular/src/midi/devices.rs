@@ -77,6 +77,18 @@ pub(super) fn plan_reconnects(
         .collect()
 }
 
+/// The open ports that are no longer plugged in.
+pub(super) fn plan_unplugged<'a>(
+    available: &[String],
+    connected: impl IntoIterator<Item = &'a String>,
+) -> Vec<String> {
+    connected
+        .into_iter()
+        .filter(|name| !available.contains(name))
+        .cloned()
+        .collect()
+}
+
 /// Pure bookkeeping for `prune_disconnects`: drain and return deferred devices
 /// whose dropping update has applied (`uid <= applied`) and that the current
 /// patch does not want. The `desired` guard covers the explicit `connect()`

@@ -1,4 +1,4 @@
-import type { QueuedTrigger } from '@modular/core';
+import type { DeviceMidiMessage, QueuedTrigger } from '@modular/core';
 import type {
     AssetManifestEntry,
     ControlCommitResult,
@@ -95,6 +95,10 @@ export interface HostRpcTarget {
         controlId: string,
         locked: boolean,
         senderId: string,
+    ) => void;
+    onGuestMidi: (
+        peerId: string,
+        messages: readonly DeviceMidiMessage[],
     ) => void;
     onCursor: (peerId: string, cursor: RemoteCursorState | null) => void;
 }
@@ -273,6 +277,9 @@ export function handleGuestControlMessage(
             );
             break;
         }
+        case 'midi':
+            target.onGuestMidi(peerId, msg.messages);
+            break;
         case 'cursor': {
             const sanitized = sanitizeCursor(msg.cursor);
             target.peerRegistry.updatePeerActiveFile(

@@ -45,6 +45,16 @@ everyone.
 Ableton Link is off while you are in a session and becomes available again once
 you leave.
 
+## Playing MIDI
+
+What anyone plays on a MIDI controller or the computer keyboard plays for
+everyone. You hear your own notes at once, and the others hear them as soon as
+they cross the network.
+
+A `$midiCV` or `$midiCC` with no `device` hears everyone together. One with
+`device: 'Launchkey'` hears every Launchkey in the session, whoever plays it.
+When someone leaves, the notes they hold end.
+
 ## Moving controls
 
 Everyone hears you move a slider, button, mixer fader, EQ band or keyframe:

@@ -1,4 +1,4 @@
-import type { QueuedTrigger } from '@modular/core';
+import type { DeviceMidiMessage, QueuedTrigger } from '@modular/core';
 import Hyperswarm from 'hyperswarm';
 import type {
     ControlCommitResult,
@@ -392,6 +392,11 @@ export class SessionManager {
 
     sendLiveControl(event: SessionControlApplyEvent): void {
         this.active?.sendLiveControl(event);
+    }
+
+    /** Sends everyone else what this computer's MIDI devices play. */
+    sendMidi(messages: readonly DeviceMidiMessage[]): void {
+        this.active?.sendMidi(messages);
     }
 
     setControlLock(
