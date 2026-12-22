@@ -72,7 +72,10 @@ Playing pattern steps are decorations too
 are in the text that ran. Once the patch plays, each step's place is carried over the
 edits made since, and follows later edits as anchors do
 (`components/monaco/stepAnchors.ts`). A step that no longer reads as it did when it
-ran has no highlight until an undo puts it back.
+ran has no highlight until an undo puts it back: it is then looked for from the last
+text in which every step had a place. Either way places go from statement to statement
+(`components/monaco/statementCarry.ts`), and only where it is sure which one a
+statement is: no highlight is better than one on a statement that isn't playing.
 
 The marks on code that differs from what is playing
 (`components/patchEditor/useSlotDiffHighlights.ts`) are decorations as well.

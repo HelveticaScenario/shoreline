@@ -8,7 +8,10 @@ import {
     type SourceSpan,
 } from '@shoreline/lang';
 
-/** A `${...}` of a template and the part of the template's text it gives. */
+/**
+ * A `${...}` of a template, or several with no text between them, and the part
+ * of the template's text it gives.
+ */
 interface InterpolationRegion {
     /** From the `${` to the `}`, counted from after the opening backtick. */
     source: SourceSpan;
@@ -38,7 +41,16 @@ function regionsByText(
     evaluated: string,
 ): InterpolationRegion[] | null {
     const content = literal.slice(1, -1);
-    const spans = interpolationsOf(literal);
+    const spans: SourceSpan[] = [];
+    for (const span of interpolationsOf(literal)) {
+        const last = spans.at(-1);
+        // Nothing tells where one value ends and the next begins.
+        if (last?.end === span.start) {
+            last.end = span.end;
+        } else {
+            spans.push(span);
+        }
+    }
     const textAfter = (i: number) =>
         content.slice(spans[i]?.end ?? 0, spans[i + 1]?.start);
     if (spans.length === 0 || !evaluated.startsWith(textAfter(-1))) {
@@ -78,16 +90,22 @@ function regionsByResolution(
 }
 
 /**
- * The offset in a template, counted from after its opening backtick, of an
- * offset in the text it gives; null for one inside a value's text.
+ * The offset in a template, counted from after its opening backtick, of the
+ * `edge` of a span at an offset in the text it gives; null for one inside a
+ * value's text. A value that gives no text is outside a span at either edge.
  */
 function toSourceOffset(
     regions: readonly InterpolationRegion[],
     evaluated: number,
+    edge: 'start' | 'end',
 ): number | null {
     let shift = 0;
     for (const { evaluatedLength, evaluatedStart, source } of regions) {
-        if (evaluated < evaluatedStart) {
+        const isAtStart = evaluated === evaluatedStart;
+        if (
+            evaluated < evaluatedStart ||
+            (isAtStart && (evaluatedLength > 0 || edge === 'end'))
+        ) {
             break;
         }
         const evaluatedEnd = evaluatedStart + evaluatedLength;
@@ -119,26 +137,30 @@ function fits(
     return evaluated.slice(at) === content.slice(source);
 }
 
-/** Where a step is written. */
-interface StepPlace extends SourceSpan {
-    /** The literal it is in, with its quotes. */
-    literal: SourceSpan;
-}
-
 /** Finds where a span of the text a literal gives is written. */
-type SpanLocator = (start: number, end: number) => StepPlace | null;
+type SpanLocator = (start: number, end: number) => SourceSpan | null;
 
 /** The locator of the text a literal holds, outside any named value in it. */
 function ownTextLocator(
     literalSpan: SourceSpan,
     evaluated: string,
     resolutions: readonly ResolvedInterpolation[],
-    literal: string,
+    text: string,
 ): SpanLocator {
-    const placeAt = (from: number, to: number): StepPlace => ({
-        end: literalSpan.start + 1 + to,
-        literal: literalSpan,
-        start: literalSpan.start + 1 + from,
+    // A template gives each line break as LF, whichever the file has.
+    const literal = text.replace(/\r\n/g, '\n');
+    const crlfs = Array.from(
+        text.matchAll(/\r\n/g),
+        ({ index }, i) => index - i,
+    );
+    const inPatch = (offset: number) =>
+        literalSpan.start +
+        1 +
+        offset +
+        crlfs.filter((at) => at < offset + 1).length;
+    const placeAt = (from: number, to: number): SourceSpan => ({
+        end: inPatch(to),
+        start: inPatch(from),
     });
     if (interpolationsOf(literal).length === 0) {
         const content = literal.slice(1, -1);
@@ -154,8 +176,8 @@ function ownTextLocator(
         return () => null;
     }
     return (start, end) => {
-        const from = toSourceOffset(regions, start);
-        const to = toSourceOffset(regions, end);
+        const from = toSourceOffset(regions, start, 'start');
+        const to = toSourceOffset(regions, end, 'end');
         return from === null || to === null ? null : placeAt(from, to);
     };
 }

@@ -1239,8 +1239,7 @@ ${jsCode}
         }
         throw error;
     } finally {
-        // The spans are baked into module state via ARGUMENT_SPANS_KEY, and
-        // patterns play only while the script runs.
+        // Patterns play only while the script runs.
         setRunningPatch(null);
         setActiveCycleFactory(null);
     }

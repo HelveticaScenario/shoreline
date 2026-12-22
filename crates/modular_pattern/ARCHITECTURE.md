@@ -140,10 +140,11 @@ of one symbol at the same moment are an error.
 2. The audio thread copies the spans of the sounding notes into a fixed-size
    slot, made for it in advance (`crates/modular_mod_core/src/seq/highlight.rs`).
 3. When the editor polls, the engine joins them with what never changes while
-   playing: each source's text, all its spans, and where it sits in the patch.
+   playing: each source's text and all its spans.
 4. The editor (`src/renderer/components/monaco/moduleStateTracking.ts`) ties
-   each span to a range in the document the first time it sees the pattern, and
-   the ranges follow your edits.
+   each span to a range in the document the first time it sees the pattern, by
+   where the run's result says its strings were written, and the ranges follow
+   your edits.
 
 ## Rules
 

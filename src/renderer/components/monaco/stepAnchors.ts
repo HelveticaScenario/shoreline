@@ -9,18 +9,12 @@
  */
 
 import type { editor, IRange } from 'monaco-editor';
-import {
-    buildPatchDocumentTree,
-    offsetAfter,
-    parseShoreline,
-    type SourceEdit,
-    type SourceSpan,
-    tokenEdits,
-} from '@shoreline/lang';
+import type { SourceSpan } from '@shoreline/lang';
 import type { StepLocations } from '../../../shared/ipcTypes';
 import { createModelRanges, type ModelRanges } from '../../app/modelAnchors';
 import { spanLocator } from './interpolationMapping';
 import { rangeOfSpan } from './positions';
+import { anyQuotes, carryBetween, PatchText } from './statementCarry';
 
 /** The steps of one pattern source, as the engine reports them. */
 export interface PlayingSteps {
@@ -33,85 +27,65 @@ export interface PlayingSteps {
 }
 
 /** How a step was written in the text that ran. */
-interface WrittenStep extends SourceSpan {
-    literal: SourceSpan;
+interface WrittenStep {
     text: string;
     /** Whether a character that could be part of it touched it. */
     touchesBefore: boolean;
     touchesAfter: boolean;
 }
 
+type Places = readonly (SourceSpan | null)[];
+
 /** The anchors of one pattern source's steps. */
 interface StepAnchors {
     /** The text the anchors are for. */
     source: string;
-    steps: (WrittenStep | null)[];
+    /** Null for a step with no place in the text that ran. */
+    steps: readonly (WrittenStep | null)[];
     /** Which step each span is. */
     indexOfSpan: Map<string, number>;
     ranges: ModelRanges;
     /** Where each step is in the model at `version`. */
-    places: (IRange | null)[];
+    places: Places;
     version: number;
+    /**
+     * The last text in which every step had a place, and those places. A step
+     * that loses its place is looked for from here.
+     */
+    base: { text: PatchText; places: Places };
 }
 
 const spanId = ([start, end]: [number, number]) => `${start}:${end}`;
 
-const STEP_CHARACTER = /[\w#^%.-]/;
-
-const touches = (text: string, offset: number) =>
-    STEP_CHARACTER.test(text.charAt(offset));
+/** Characters that become part of the step they are written against. */
+const JOINS_BEFORE = /[\w#^%.}-]/;
+const JOINS_AFTER = /[\w#^%.$-]/;
 
 /** `text` as a formatter may leave it: any quotes, any spaces in a value. */
 const sameHoweverFormatted = (text: string) =>
     anyQuotes(text).replace(/\$\{[^]*\}/, (value) => value.replace(/\s/g, ''));
 
-const anyQuotes = (text: string) => text.replace(/["`]/g, "'");
+const isSameSpan = (a: SourceSpan, b: SourceSpan) =>
+    a.start === b.start && a.end === b.end;
 
-/**
- * Where offsets of `source` are in `live`, or null for one whose text or
- * whole statement is gone. Statements are matched by what they declare, so
- * one that moves keeps its places, and never takes those of another.
- */
-function carrier(
-    source: string,
-    live: string,
-): (offset: number) => number | null {
-    const { slots } = buildPatchDocumentTree(parseShoreline(source));
-    const { byId } = buildPatchDocumentTree(parseShoreline(live));
-    const editsOf = new Map<string, SourceEdit[]>();
-    return (offset) => {
-        const slot = slots.find(
-            ({ span }) => span.start <= offset && offset < span.end,
-        );
-        const now = slot && byId.get(slot.id);
-        if (!now) {
-            return null;
-        }
-        let edits = editsOf.get(slot.id);
-        if (!edits) {
-            edits = tokenEdits(
-                anyQuotes(slot.sourceText),
-                anyQuotes(now.sourceText),
-            );
-            editsOf.set(slot.id, edits);
-        }
-        const carried = offsetAfter(edits, offset - slot.span.start);
-        return carried === null ? null : now.span.start + carried;
-    };
-}
+const overlaps = (a: SourceSpan, b: SourceSpan) =>
+    a.start < b.end && b.start < a.end;
+
+const touches = (a: SourceSpan, b: SourceSpan | null) =>
+    b !== null && a.start <= b.end && b.start <= a.end;
 
 /** The anchors of the steps of a playing patch in one model. */
 export class PatchStepAnchors {
     private readonly byParam = new Map<string, StepAnchors>();
-    private carriedTo: {
-        carry: (offset: number) => number | null;
-        version: number;
-    } | null = null;
+    private readonly ran: PatchText;
+    private live: { text: PatchText; version: number } | null = null;
 
     constructor(
         readonly model: editor.ITextModel,
         private readonly locations: StepLocations,
-    ) {}
+    ) {
+        this.ran = new PatchText(locations.source);
+    }
 
     /** Where the steps that play in `param` of module `moduleId` are. */
     playing(moduleId: string, param: string, state: PlayingSteps): IRange[] {
@@ -134,7 +108,7 @@ export class PatchStepAnchors {
         return state.spans.flatMap((span) => {
             const index = indexOfSpan.get(spanId(span));
             const place = index === undefined ? null : places[index];
-            return place ? [place] : [];
+            return place ? [rangeOfSpan(this.model, place)] : [];
         });
     }
 
@@ -143,6 +117,15 @@ export class PatchStepAnchors {
             ranges.clear();
         }
         this.byParam.clear();
+    }
+
+    /** The model's text at its current version. */
+    private liveText(): PatchText {
+        const version = this.model.getVersionId();
+        if (this.live?.version !== version) {
+            this.live = { text: new PatchText(this.model.getValue()), version };
+        }
+        return this.live.text;
     }
 
     private anchor(literal: SourceSpan, state: PlayingSteps): StepAnchors {
@@ -155,108 +138,157 @@ export class PatchStepAnchors {
             textIn,
         );
         const spans = state.all_spans ?? [];
-        const steps = spans.map(([start, end]): WrittenStep | null => {
-            const place = locate(start, end);
-            return (
+        const written = spans.map(([start, end]) => locate(start, end));
+        const steps = written.map(
+            (place): WrittenStep | null =>
                 place && {
-                    ...place,
                     text: textIn(place),
-                    touchesAfter: touches(source, place.end),
-                    touchesBefore: touches(source, place.start - 1),
-                }
-            );
-        });
-        const places = steps.map((step) => this.carried(step));
-        return {
+                    touchesAfter: JOINS_AFTER.test(source.charAt(place.end)),
+                    touchesBefore: JOINS_BEFORE.test(
+                        source.charAt(place.start - 1),
+                    ),
+                },
+        );
+        const carry = carryBetween(this.ran, this.liveText(), [], false);
+        const places = written.map((place, i) =>
+            this.reading(steps[i], place && carry(place)),
+        );
+        const anchors = {
+            base: { places: written, text: this.ran },
             indexOfSpan: new Map(spans.map((span, i) => [spanId(span), i])),
             places,
-            ranges: createModelRanges(this.model, places),
+            ranges: this.rangesOver(places),
             source: state.source,
             steps,
             version: this.model.getVersionId(),
         };
+        this.rebase(anchors);
+        return anchors;
+    }
+
+    private rangesOver(places: Places): ModelRanges {
+        return createModelRanges(
+            this.model,
+            places.map((place) => place && rangeOfSpan(this.model, place)),
+        );
     }
 
     /** Bring the places up to date with the model's edits. */
     private follow(anchors: StepAnchors): void {
         const { ranges, steps } = anchors;
-        const count = (places: (IRange | null)[]) =>
-            places.filter((place) => place !== null).length;
+        const tracked = steps.map((_, i) => this.spanOf(ranges.getRange(i)));
         anchors.version = this.model.getVersionId();
-        anchors.places = steps.map((step, i) =>
-            this.reading(step, ranges.getRange(i)),
-        );
-        if (count(anchors.places) === steps.filter(Boolean).length) {
+        anchors.places = steps.map((step, i) => this.reading(step, tracked[i]));
+        if (this.rebase(anchors)) {
             return;
         }
         // Text put back, by an undo or by hand, is outside the range that was
         // over it.
-        const carried = steps.map((step) => this.carried(step));
-        if (count(carried) > count(anchors.places)) {
+        const places = this.withRestored(anchors, tracked);
+        if (places.some((place, i) => place && !anchors.places[i])) {
             ranges.clear();
-            anchors.places = carried;
-            anchors.ranges = createModelRanges(this.model, carried);
+            anchors.places = places;
+            anchors.ranges = this.rangesOver(
+                places.map((place, i) => place ?? tracked[i]),
+            );
+            this.rebase(anchors);
         }
     }
 
-    /** Where `step` is, found from its place in the text that ran. */
-    private carried(step: WrittenStep | null): IRange | null {
-        if (!step) {
-            return null;
+    /** Makes the live text the base when every step has a place in it. */
+    private rebase(anchors: StepAnchors): boolean {
+        const { places, steps } = anchors;
+        const isWhole = steps.every((step, i) => !step || places[i]);
+        if (isWhole) {
+            anchors.base = { places, text: this.liveText() };
         }
-        const version = this.model.getVersionId();
-        if (this.carriedTo?.version !== version) {
-            const carry = carrier(this.locations.source, this.model.getValue());
-            this.carriedTo = { carry, version };
-        }
-        const { carry } = this.carriedTo;
-        const { end, literal, start } = step;
-        const from = carry(start);
-        const last = carry(end - 1);
-        // Without its literal's quotes, the same text is not a step.
-        const isInLiteral =
-            carry(literal.start) !== null && carry(literal.end - 1) !== null;
-        return from === null || last === null || !isInLiteral
-            ? null
-            : this.reading(
-                  step,
-                  rangeOfSpan(this.model, { end: last + 1, start: from }),
-              );
+        return isWhole;
     }
 
-    /** The part of `range` that reads as `step`, or null when none does. */
+    /**
+     * The places, with each step that has none given the one it has when
+     * carried from the base, unless another step is there. In a statement that
+     * reads differently that must be where its range in `tracked` is, since a
+     * step that reads the same may have been written elsewhere.
+     */
+    private withRestored(
+        { base, places, steps }: StepAnchors,
+        tracked: Places,
+    ): Places {
+        const known = places.flatMap((place, i) => {
+            const before = base.places[i];
+            return place && before
+                ? [{ after: place.start, before: before.start }]
+                : [];
+        });
+        const carry = carryBetween(base.text, this.liveText(), known, true);
+        const restored = [...places];
+        for (const [i, step] of steps.entries()) {
+            const before = base.places[i];
+            if (restored[i] || !before) {
+                continue;
+            }
+            const carried = carry(before);
+            const last = tracked[i];
+            if (!carried?.isInSameText && last && !touches(last, carried)) {
+                continue;
+            }
+            const place = this.reading(step, carried);
+            // A value used twice in a pattern gives two steps one place.
+            const isFree =
+                place &&
+                restored.every((other, j) => {
+                    const otherBefore = base.places[j];
+                    return (
+                        !other ||
+                        !overlaps(place, other) ||
+                        (otherBefore !== null &&
+                            isSameSpan(before, otherBefore))
+                    );
+                });
+            if (isFree) {
+                restored[i] = place;
+            }
+        }
+        return restored;
+    }
+
+    private spanOf(range: IRange | null): SourceSpan | null {
+        return (
+            range && {
+                end: this.model.getOffsetAt({
+                    column: range.endColumn,
+                    lineNumber: range.endLineNumber,
+                }),
+                start: this.model.getOffsetAt({
+                    column: range.startColumn,
+                    lineNumber: range.startLineNumber,
+                }),
+            }
+        );
+    }
+
+    /** The part of `span` that reads as `step`, or null when none does. */
     private reading(
         step: WrittenStep | null,
-        range: IRange | null,
-    ): IRange | null {
-        if (!step || !range) {
+        span: SourceSpan | null,
+    ): SourceSpan | null {
+        if (!step || !span) {
             return null;
         }
-        const { model } = this;
-        const text = model.getValueInRange(range);
+        const { text: live } = this.liveText();
+        const { start } = span;
         const wanted = sameHoweverFormatted(step.text);
         // A format that changes a pattern's quotes leaves the last step's
         // range over the closing one.
-        const length = [text.length, text.length - 1].find(
-            (n) => sameHoweverFormatted(text.slice(0, n)) === wanted,
+        const end = [span.end, span.end - 1].find(
+            (to) => sameHoweverFormatted(live.slice(start, to)) === wanted,
         );
-        if (length === undefined) {
-            return null;
-        }
-        const start = model.getOffsetAt({
-            column: range.startColumn,
-            lineNumber: range.startLineNumber,
-        });
-        const end = start + length;
-        const near = (offset: number) =>
-            offset < 0
-                ? ''
-                : model.getValueInRange(
-                      rangeOfSpan(model, { end: offset + 1, start: offset }),
-                  );
-        return (!step.touchesBefore && touches(near(start - 1), 0)) ||
-            (!step.touchesAfter && touches(near(end), 0))
+        return end === undefined ||
+            (!step.touchesBefore &&
+                JOINS_BEFORE.test(live.charAt(start - 1))) ||
+            (!step.touchesAfter && JOINS_AFTER.test(live.charAt(end)))
             ? null
-            : rangeOfSpan(model, { end, start });
+            : { end, start };
     }
 }
