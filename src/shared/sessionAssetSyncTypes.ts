@@ -1,4 +1,7 @@
-/** Per-peer download progress during a pre-playback asset sync barrier. */
+/**
+ * One peer's download. A peer that has every byte but is not `done` is still
+ * preparing the patch.
+ */
 export interface SessionPeerAssetProgress {
     peerId: string;
     name: string;
@@ -11,8 +14,5 @@ export interface SessionPeerAssetProgress {
 /** Live progress while the Host waits for all peers to cache assets before starting playback. */
 export interface SessionAssetSyncState {
     syncId: string;
-    assetCount: number;
-    bytesDone: number;
-    bytesTotal: number;
     peers: SessionPeerAssetProgress[];
 }

@@ -39,8 +39,6 @@ export interface AssetProgressUpdate {
 
 interface ActiveBarrier {
     syncId: string;
-    /** The most assets any guest is downloading. */
-    assetCount: number;
     revealed: boolean;
     peers: Map<string, SessionPeerAssetProgress>;
     guests: Map<string, ConnectedGuest>;
@@ -117,7 +115,6 @@ export class HostAssetBarrier {
 
         return new Promise<AssetBarrierResult>((resolve) => {
             const barrier: ActiveBarrier = {
-                assetCount: 0,
                 emitThrottle: createProgressThrottle(() => {
                     if (this.active === barrier) {
                         this.broadcastState(this.buildSnapshot(barrier));
@@ -181,7 +178,6 @@ export class HostAssetBarrier {
         if (update.error) {
             peer.error = update.error;
         }
-        barrier.assetCount = Math.max(barrier.assetCount, update.assetCount);
 
         const justRevealed = !barrier.revealed && update.assetCount > 0;
         if (justRevealed) {
@@ -331,19 +327,8 @@ export class HostAssetBarrier {
     }
 
     private buildSnapshot(barrier: ActiveBarrier): SessionAssetSyncState {
-        let bytesDone = 0;
-        let bytesTotal = 0;
-        const peers: SessionPeerAssetProgress[] = [];
-        for (const peer of barrier.peers.values()) {
-            bytesDone += peer.bytesDone;
-            bytesTotal += peer.bytesTotal;
-            peers.push({ ...peer });
-        }
         return {
-            assetCount: barrier.assetCount,
-            bytesDone,
-            bytesTotal,
-            peers,
+            peers: Array.from(barrier.peers.values(), (peer) => ({ ...peer })),
             syncId: barrier.syncId,
         };
     }

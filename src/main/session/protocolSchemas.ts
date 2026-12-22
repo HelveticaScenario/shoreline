@@ -49,9 +49,6 @@ const SessionPeerAssetProgressSchema: z.ZodType<SessionPeerAssetProgress> =
     });
 
 const SessionAssetSyncStateSchema: z.ZodType<SessionAssetSyncState> = z.object({
-    assetCount: z.number().int().nonnegative(),
-    bytesDone: z.number().int().nonnegative(),
-    bytesTotal: z.number().int().nonnegative(),
     peers: z.array(SessionPeerAssetProgressSchema),
     syncId: z.string().min(1).max(128),
 });

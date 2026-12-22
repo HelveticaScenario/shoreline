@@ -172,10 +172,23 @@ describe('HostAssetBarrier', () => {
             done: false,
             syncId,
         });
-        expect(states[0]).toMatchObject({
-            assetCount: 1,
-            bytesDone: 0,
-            bytesTotal: 4000,
+        expect(states[0]).toEqual({
+            peers: [
+                {
+                    bytesDone: 0,
+                    bytesTotal: 0,
+                    done: true,
+                    name: 'Alex',
+                    peerId: 'peer-a',
+                },
+                {
+                    bytesDone: 0,
+                    bytesTotal: 4000,
+                    done: false,
+                    name: 'Sam',
+                    peerId: 'peer-b',
+                },
+            ],
             syncId,
         });
 
@@ -187,8 +200,10 @@ describe('HostAssetBarrier', () => {
             done: false,
             syncId,
         });
-        expect(barrier.getState()?.bytesDone).toBe(2500);
-        expect(barrier.getState()?.bytesTotal).toBe(4000);
+        expect(barrier.getState()?.peers[1]).toMatchObject({
+            bytesDone: 2500,
+            bytesTotal: 4000,
+        });
 
         barrier.handlePeerProgress('peer-b', {
             assetCount: 1,

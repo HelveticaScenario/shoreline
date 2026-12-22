@@ -144,6 +144,12 @@ contents (`hostAssetStore.ts`). A guest downloads what a patch uses, checks it
 against its hash and keeps it for later sessions (`guestAssetCache.ts`). It sees
 them in a folder laid out like the host's, so patches need no changes.
 
+Guests download at the same time, each over their own connection. A slow one
+delays the update it is preparing for, but nobody else's download. Each guest
+reports its progress to the host, which shows everyone's to everyone. What a
+guest fetches for itself, such as the playing patch's samples when it joins,
+only that guest sees.
+
 ## Rules
 
 - **The host decides.** A guest asks and shows the answer; it never changes

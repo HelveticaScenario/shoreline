@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import type { SessionPeerAssetProgress } from '../../shared/sessionTypes';
 import {
     getSessionBridgeState,
     subscribeSessionBridge,
@@ -22,9 +23,77 @@ function formatBytes(bytes: number): string {
     return `${bytes} B`;
 }
 
+interface PeerStatus {
+    kind: 'downloading' | 'preparing' | 'ready' | 'error';
+    pct: number;
+    text: string;
+}
+
+function peerStatus(progress: SessionPeerAssetProgress): PeerStatus {
+    const { bytesDone, bytesTotal, done, error } = progress;
+    // Short of 100 until every byte is in, when the state changes too.
+    const pct =
+        bytesDone < bytesTotal
+            ? Math.floor((bytesDone / bytesTotal) * 100)
+            : 100;
+    if (error) {
+        return { kind: 'error', pct, text: error };
+    }
+    if (done) {
+        return { kind: 'ready', pct, text: 'Ready' };
+    }
+    if (pct === 100) {
+        return { kind: 'preparing', pct, text: 'Getting ready…' };
+    }
+    return {
+        kind: 'downloading',
+        pct,
+        text: `${pct}% · ${formatBytes(bytesDone)} / ${formatBytes(bytesTotal)}`,
+    };
+}
+
+function PeerRow({
+    color,
+    name,
+    progress,
+}: {
+    color: string | undefined;
+    name: string;
+    progress: SessionPeerAssetProgress;
+}) {
+    const { kind, pct, text } = peerStatus(progress);
+    return (
+        <li className={`session-asset-sync-peer ${kind}`}>
+            <span className="session-asset-sync-name" title={name}>
+                {name}
+            </span>
+            <div
+                className="session-asset-sync-track"
+                role="progressbar"
+                aria-label={name}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={pct}
+                aria-valuetext={text}
+            >
+                <div
+                    className="session-asset-sync-fill"
+                    style={{ backgroundColor: color, width: `${pct}%` }}
+                />
+            </div>
+            <span
+                className="session-asset-sync-state"
+                title={kind === 'error' ? text : undefined}
+            >
+                {text}
+            </span>
+        </li>
+    );
+}
+
 /**
- * Shown across all session peers while starting a patch from stopped is held
- * until every guest finishes caching the patch's referenced assets.
+ * Shows each person's own download side by side, while an update waits for
+ * everyone or while this guest fetches files for itself.
  */
 export function SessionAssetSyncBanner({
     onCancel,
@@ -38,52 +107,33 @@ export function SessionAssetSyncBanner({
         return null;
     }
 
-    const pct =
-        sync.bytesTotal > 0
-            ? Math.min(
-                  100,
-                  Math.round((sync.bytesDone / sync.bytesTotal) * 100),
-              )
-            : 100;
-    const errored = sync.peers.find((p) => p.error);
-    const waiting = sync.peers.filter((p) => !p.done);
-    const waitingLabel = errored
-        ? `${errored.name}: ${errored.error}`
-        : waiting.length === 1
-          ? `Waiting on ${waiting[0].name}`
-          : waiting.length > 1
-            ? `Waiting on ${waiting.length} peers`
-            : 'Applying patch…';
-
-    const assetLabel = `${sync.assetCount} asset${sync.assetCount === 1 ? '' : 's'}`;
+    const colors = new Map(snapshot.peers.map((peer) => [peer.id, peer.color]));
+    const ready = sync.peers.filter((p) => p.done && !p.error).length;
 
     return (
-        <div
-            className="session-asset-sync-banner"
-            role="status"
-            aria-live="polite"
-        >
-            <div className="session-asset-sync-main">
-                <span className="session-asset-sync-label">
-                    Syncing {assetLabel} — {pct}%
-                </span>
-                <span className="session-asset-sync-detail">
-                    {formatBytes(sync.bytesDone)} /{' '}
-                    {formatBytes(sync.bytesTotal)} · {waitingLabel}
-                </span>
-                <div
-                    className="session-asset-sync-track"
-                    role="progressbar"
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={pct}
-                >
-                    <div
-                        className="session-asset-sync-fill"
-                        style={{ width: `${pct}%` }}
-                    />
-                </div>
+        <div className="session-asset-sync-banner">
+            <div className="session-asset-sync-summary" role="status">
+                <span className="session-asset-sync-label">Syncing files</span>
+                {sync.peers.length > 1 && (
+                    <span className="session-asset-sync-count">
+                        {ready} of {sync.peers.length} ready
+                    </span>
+                )}
             </div>
+            <ul className="session-asset-sync-peers">
+                {sync.peers.map((progress) => (
+                    <PeerRow
+                        key={progress.peerId}
+                        color={colors.get(progress.peerId)}
+                        name={
+                            progress.peerId === snapshot.selfId
+                                ? 'You'
+                                : progress.name
+                        }
+                        progress={progress}
+                    />
+                ))}
+            </ul>
             <button
                 type="button"
                 className="session-asset-sync-cancel"

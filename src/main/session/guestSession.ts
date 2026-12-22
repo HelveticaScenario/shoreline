@@ -151,7 +151,7 @@ export class GuestSession implements GuestMessageContext {
 
     getSnapshot(): SessionSnapshot {
         return {
-            assetSync: this.assetSync ?? this.localAssets.getOwnDownload(),
+            assetSync: this.localAssets.withOwnDownload(this.assetSync),
             awaitingApproval: this.awaitingApproval,
             claims: this.claims,
             clockOffsetMs: this.clockSync.roundedOffsetMs,

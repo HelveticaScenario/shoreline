@@ -209,7 +209,7 @@ describe('hosting while the engine plays', () => {
                 !guest.manager.getSnapshot().assetSync,
             "the guest's sample sync",
         );
-        expect(guest.syncs[0].bytesTotal).toBe(SAMPLE.byteLength);
+        expect(guest.syncs[0].peers[0].bytesTotal).toBe(SAMPLE.byteLength);
     });
 
     it('hands a joining guest the controls the host changed since its last run', async () => {

@@ -41,9 +41,21 @@ export class GuestAssetSync {
 
     constructor(private readonly deps: GuestAssetSyncDeps) {}
 
-    /** The banner state of a download this guest started itself; the host reports a barrier's. */
-    getOwnDownload(): SessionAssetSyncState | null {
-        return this.ownDownload;
+    /**
+     * The downloads to show here: everyone's in the host's barrier, `shared`,
+     * beside one this guest started itself, which only it knows of.
+     */
+    withOwnDownload(
+        shared: SessionAssetSyncState | null,
+    ): SessionAssetSyncState | null {
+        const own = this.ownDownload;
+        if (!own || !shared) {
+            return shared ?? own;
+        }
+        const { peerId } = this.deps.getSelf();
+        return shared.peers.some((p) => p.peerId === peerId)
+            ? shared
+            : { ...shared, peers: [...shared.peers, ...own.peers] };
     }
 
     private setOwnDownload(state: SessionAssetSyncState | null): void {
@@ -53,15 +65,11 @@ export class GuestAssetSync {
 
     private ownDownloadState(
         syncId: string,
-        assetCount: number,
         bytesDone: number,
         bytesTotal: number,
     ): SessionAssetSyncState {
         const { name, peerId } = this.deps.getSelf();
         return {
-            assetCount,
-            bytesDone,
-            bytesTotal,
             peers: [{ bytesDone, bytesTotal, done: false, name, peerId }],
             syncId,
         };
@@ -116,8 +124,7 @@ export class GuestAssetSync {
     ): Promise<void> {
         const { assetCache, isDisposed, streamBlob } = this.deps;
         const entries = partitionCached(assetCache, assets);
-        const assetCount = entries.missing.length;
-        if (assetCount === 0) {
+        if (entries.missing.length === 0) {
             await assetCache.ensureAssetsWithProgress(assets, streamBlob);
             return;
         }
@@ -131,12 +138,7 @@ export class GuestAssetSync {
                     return;
                 }
                 this.setOwnDownload(
-                    this.ownDownloadState(
-                        syncId,
-                        assetCount,
-                        p.bytesDone,
-                        p.bytesTotal,
-                    ),
+                    this.ownDownloadState(syncId, p.bytesDone, p.bytesTotal),
                 );
             },
             PROGRESS_INTERVAL_MS,
