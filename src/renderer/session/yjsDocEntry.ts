@@ -1,5 +1,6 @@
 import * as Y from 'yjs';
 import { normalizeLf } from '../../shared/sessionPaths';
+import type { LiteralRoom } from './literalRooms';
 import type { LocalContentChange } from './yjsModelOps';
 import type { PreviewRegion } from './yjsPreviewRegions';
 
@@ -23,6 +24,8 @@ export interface RendererDocEntry {
     preHydrateText: string | null;
     /** The uncommitted previews the model shows over the doc. */
     previewRegions: readonly PreviewRegion[];
+    /** The room the model gives each literal a control is writing. */
+    literalRooms: readonly LiteralRoom[];
     pendingLocal: Array<readonly LocalContentChange[]>;
     pendingRemote: Uint8Array[];
     disposed: boolean;
@@ -53,6 +56,7 @@ export function createDocEntry(
         hydrateGen: 0,
         hydrating: false,
         lastEditKind: null,
+        literalRooms: [],
         path: relPath,
         pendingLocal: [],
         pendingRemote: [],

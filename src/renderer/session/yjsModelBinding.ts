@@ -329,6 +329,8 @@ export class YjsModelBinding {
     }
 
     private disposeEntry(entry: RendererDocEntry): void {
+        entry.previewRegions = [];
+        this.previews.closeIdleRooms(entry);
         entry.disposed = true;
         entry.hydrateGen += 1;
         entry.undoManager.destroy();
@@ -390,6 +392,7 @@ export class YjsModelBinding {
 
             if (state && state.byteLength > 0) {
                 entry.previewRegions = [];
+                this.previews.closeIdleRooms(entry);
                 const currentDocText = entry.text.toJSON();
                 const model = this.host.getModel(entry.path);
                 if (model && !model.isDisposed()) {
@@ -466,6 +469,7 @@ export class YjsModelBinding {
         } else {
             entry.previewRegions = [];
         }
+        this.previews.closeIdleRooms(entry);
         this.host.onRemoteContent(relPath, shown);
         this.host.onDocChanged(relPath);
     }

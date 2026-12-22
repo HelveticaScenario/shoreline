@@ -71,6 +71,11 @@ Playing pattern steps are decorations too
 (`components/monaco/moduleStateTracking.ts`), and so are the marks on code that
 differs from what is playing (`components/patchEditor/useSlotDiffHighlights.ts`).
 
+The labels after a signal, such as `._cv`, are hints from the language server.
+Monaco moves them with the text and replaces them with each answer. So
+`components/monaco/languageServer/middleware.ts` drops an answer the text has
+moved past, and asks for none while a control is writing a literal.
+
 ## Pressing Update
 
 `app/hooks/usePatchRunner.ts` owns a run:
@@ -115,6 +120,9 @@ The mixer (`mixer/MixerController.ts`), the control panel
 1. **Engine.** Send the value to the module that plays it.
 2. **Code.** Replace the value in the model, found through its anchor or its name.
    `app/editGesture.ts` makes the whole drag one undo step.
+   While it lasts, the literal keeps the width of the widest value
+   (`session/literalRooms.ts`), so the code after it holds still. A peer's drag
+   does the same.
 3. **Record.** Tell `app/slotRunState.ts` the engine already plays this edit, so
    the code is not marked as waiting for an update.
 

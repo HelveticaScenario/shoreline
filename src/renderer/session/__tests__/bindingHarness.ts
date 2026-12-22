@@ -33,6 +33,20 @@ export class FakeTextModel implements BindableTextModel {
         return this.text;
     }
 
+    /** This model does not count versions. */
+    getVersionId(): number {
+        return 1;
+    }
+
+    /** This model holds no decorations. */
+    getDecorationRange(): null {
+        return null;
+    }
+
+    deltaDecorations(_oldIds: string[], added: unknown[]): string[] {
+        return added.map(() => '');
+    }
+
     getFullModelRange() {
         const end = this.getPositionAt(this.text.length);
         return {

@@ -12,6 +12,7 @@ import {
     start,
 } from './clientHarness';
 import { OPEN_DOCS_COMMAND } from '../../../../../shared/languageTooling';
+import { writeWithRooms } from '../../../../session/literalRooms';
 import { createMiddleware } from '../middleware';
 import { CONTENT_MODIFIED, Refusal } from './fakeLanguageServer';
 import { fakeVscode } from './fakeVscode';
@@ -102,6 +103,116 @@ test('completions the text outran are asked for again', async () => {
     expect(items.map((i: vscode.CompletionItem) => [i.label, i.range])).toEqual(
         [['$saw', new fakeVscode.module.Range(0, 0, 0, 0)]],
     );
+});
+
+describe('inlay hints', () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    const HINTS = [{ label: '._cv' }];
+
+    /** Asks for the open patch's hints, which `next` answers. */
+    const ask = (next: () => unknown) => {
+        const source = new CancellationTokenSource();
+        const answered = vi.fn();
+        const answer = Promise.resolve(
+            createMiddleware(editor.monaco).provideInlayHints!(
+                openPatch(),
+                {} as never,
+                source.token as never,
+                next as never,
+            ),
+        );
+        void answer.then(answered, () => {});
+        return { answer, answered, cancel: () => source.cancel() };
+    };
+
+    const patchModel = () =>
+        editor.monaco.editor.getModel(editor.monaco.Uri.parse(PATCH))!;
+
+    /** Puts `text` over `length` characters of the first line. */
+    const edit = (text: string, from = 0, length = 0) =>
+        patchModel().applyEdits([
+            {
+                range: {
+                    endColumn: from + length + 1,
+                    endLineNumber: 1,
+                    startColumn: from + 1,
+                    startLineNumber: 1,
+                },
+                text,
+            },
+        ]);
+
+    test('for the text shown are given at once', async () => {
+        expect(await ask(() => HINTS).answer).toBe(HINTS);
+    });
+
+    test.each([
+        ['are for', HINTS],
+        ['failed on', null],
+    ])('that %s text since changed are never given', async (_name, hints) => {
+        const { answer, answered, cancel } = ask(() => {
+            edit(' ');
+            return hints;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(answered).not.toHaveBeenCalled();
+        cancel();
+        await expect(answer).rejects.toThrow();
+    });
+
+    describe('after a control writes a literal', () => {
+        /** Asks `after` ms after a control has put `'c3'` over `'c2'`. */
+        const askAfterWrite = (after: number, then: () => void = () => {}) => {
+            vi.useFakeTimers();
+            openPatch();
+            const from = PATCH_TEXT.indexOf("'c2'");
+            writeWithRooms(
+                patchModel(),
+                [],
+                'local',
+                [{ end: from + 4, start: from, text: "'c3'" }],
+                () => edit("'c3'", from, 4),
+            );
+            then();
+            vi.advanceTimersByTime(after);
+            const next = vi.fn(() => HINTS);
+            const typing = new CancellationTokenSource();
+            const answer = createMiddleware(editor.monaco).provideInlayHints!(
+                { uri: patchModel().uri, version: 2 } as never,
+                {} as never,
+                typing.token as never,
+                next as never,
+            );
+            Promise.resolve(answer).catch(() => {});
+            return { cancel: () => typing.cancel(), next };
+        };
+
+        test('are asked for once the code has rested', () => {
+            expect(askAfterWrite(800).next).toHaveBeenCalledOnce();
+        });
+
+        test('are left as they are until then', async () => {
+            const { cancel, next } = askAfterWrite(30);
+            await vi.advanceTimersByTimeAsync(770);
+            cancel();
+            await vi.advanceTimersByTimeAsync(5000);
+            expect(next).not.toHaveBeenCalled();
+        });
+
+        test('are asked for in the end when nothing asks again', async () => {
+            const { next } = askAfterWrite(30);
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(next).toHaveBeenCalledOnce();
+        });
+
+        test('are asked for at once when the user has typed since', () => {
+            const { next } = askAfterWrite(30, () => edit(' '));
+            expect(next).toHaveBeenCalledOnce();
+        });
+    });
 });
 
 describe('docs links run only the docs command', () => {

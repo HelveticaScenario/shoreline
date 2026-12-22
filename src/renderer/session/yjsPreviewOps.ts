@@ -1,4 +1,5 @@
 import { normalizeLf } from '../../shared/sessionPaths';
+import { closeRooms, writeWithRooms } from './literalRooms';
 import type { RendererDocEntry } from './yjsDocEntry';
 import type { YjsModelBindingHost } from './yjsModelBindingHost';
 import {
@@ -70,11 +71,23 @@ export class YjsDocPreviews {
                 regionsAfterPreviewEdit(docText, regions, owner, edit),
             entry.previewRegions,
         );
-        if (write) {
-            this.withApplyingRemote(write);
-        } else {
-            applyPreviewEditsToModel(model, edits, this.withApplyingRemote);
-        }
+        entry.literalRooms = writeWithRooms(
+            model,
+            entry.literalRooms,
+            owner,
+            edits,
+            () => {
+                if (write) {
+                    this.withApplyingRemote(write);
+                } else {
+                    applyPreviewEditsToModel(
+                        model,
+                        edits,
+                        this.withApplyingRemote,
+                    );
+                }
+            },
+        );
         this.notifyPreview(relPath, model);
         return true;
     }
@@ -83,6 +96,13 @@ export class YjsDocPreviews {
     revertPreview(relPath: string, owner: string): void {
         const entry = this.hydrated(relPath);
         const model = this.modelOf(relPath);
+        if (entry) {
+            entry.literalRooms = closeRooms(
+                model,
+                entry.literalRooms,
+                (o) => o === owner,
+            );
+        }
         if (!entry?.previewRegions.some((r) => r.owners.includes(owner))) {
             return;
         }
@@ -158,9 +178,15 @@ export class YjsDocPreviews {
      */
     syncLocalPreviewToYjs(relPath: string): boolean {
         const entry = this.hydrated(relPath);
-        if (!entry || !this.modelOf(relPath)) {
+        const model = this.modelOf(relPath);
+        if (!entry || !model) {
             return false;
         }
+        entry.literalRooms = closeRooms(
+            model,
+            entry.literalRooms,
+            (owner) => owner === LOCAL_PREVIEW_OWNER,
+        );
         if (commitLocalPreview(entry)) {
             this.host.onDocChanged(entry.path);
         }
@@ -174,6 +200,7 @@ export class YjsDocPreviews {
             return;
         }
         entry.previewRegions = [];
+        this.closeIdleRooms(entry);
         const model = this.modelOf(relPath);
         const text = entry.text.toJSON();
         if (model && normalizeLf(model.getValue()) !== text) {
@@ -183,6 +210,16 @@ export class YjsDocPreviews {
             }
             this.host.onRemoteContent(relPath, text);
         }
+    }
+
+    /** Close the rooms of controls `entry`'s model shows no preview of. */
+    closeIdleRooms(entry: RendererDocEntry): void {
+        const { literalRooms, path, previewRegions } = entry;
+        entry.literalRooms = closeRooms(
+            this.modelOf(path),
+            literalRooms,
+            (owner) => !previewRegions.some((r) => r.owners.includes(owner)),
+        );
     }
 
     private hydrated(relPath: string): RendererDocEntry | null {
