@@ -36,6 +36,12 @@ export interface BufferEdits {
     readonly deletedBy: Map<string, string | null>;
 }
 
+/** The owners of each buffer's pending edits at one moment, by path. */
+export type PendingOwners = ReadonlyMap<
+    string,
+    Pick<BufferEdits, 'deletedBy' | 'pending'>
+>;
+
 /** What one edit is judged against. */
 export interface EditContext {
     readonly buffer: BufferEdits;

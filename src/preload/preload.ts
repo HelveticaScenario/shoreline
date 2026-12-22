@@ -42,6 +42,7 @@ import type {
     SemanticControlIntent,
     SessionControlApplyEvent,
     SessionCursorEvent,
+    SessionNotice,
     SessionPathDeletedEvent,
     SessionPathRenamedEvent,
     SessionPlaybackCommand,
@@ -262,10 +263,6 @@ export interface ElectronAPI {
         callback: (action: ContextMenuAction) => void,
     ) => () => void;
     showUnsavedChangesDialog: (fileName: string) => Promise<number>;
-    /** Ask a guest whether to close a shared buffer only the host can save. */
-    showCloseSharedDialog: Promisify<
-        IPCHandlers[typeof IPC_CHANNELS.SHOW_CLOSE_SHARED_DIALOG]
-    >;
 
     // Performance window
     performanceWindow: {
@@ -405,6 +402,7 @@ export interface ElectronAPI {
         onPathRenamed: (
             callback: (event: SessionPathRenamedEvent) => void,
         ) => () => void;
+        onNotice: (callback: (notice: SessionNotice) => void) => () => void;
         onPathDeleted: (
             callback: (event: SessionPathDeletedEvent) => void,
         ) => () => void;
@@ -614,8 +612,6 @@ const electronAPI: ElectronAPI = {
     ),
     showUnsavedChangesDialog: (fileName) =>
         invokeIPC('SHOW_UNSAVED_CHANGES_DIALOG', fileName),
-    showCloseSharedDialog: (name, kind) =>
-        invokeIPC('SHOW_CLOSE_SHARED_DIALOG', name, kind),
 
     // Performance window
     performanceWindow: {
@@ -745,6 +741,9 @@ const electronAPI: ElectronAPI = {
         ),
         onPathRenamed: menuEventHandler<[SessionPathRenamedEvent]>(
             IPC_CHANNELS.SESSION_ON_PATH_RENAMED,
+        ),
+        onNotice: menuEventHandler<[SessionNotice]>(
+            IPC_CHANNELS.SESSION_ON_NOTICE,
         ),
         onPathDeleted: menuEventHandler<[SessionPathDeletedEvent]>(
             IPC_CHANNELS.SESSION_ON_PATH_DELETED,

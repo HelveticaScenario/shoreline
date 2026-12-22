@@ -6,9 +6,12 @@ import { isSessionUntitledPath } from '../../shared/sessionPaths';
 import type {
     ControlCommitResult,
     HostSessionOptions,
+    InitialHostBuffer,
     RemoteCursorState,
     SemanticControlIntent,
+    SessionCancelRunResult,
     SessionControlApplyEvent,
+    SessionNotice,
     SessionPlaybackCommand,
     SessionPlaybackRunResult,
     SessionSnapshot,
@@ -249,6 +252,12 @@ export class HostSession implements HostRpcTarget {
             files: this.files,
             isDisposed: () => this.disposed,
             peerRegistry: this.peerRegistry,
+            onRunsDropped: (senderIds, cancelledBy) => {
+                const by = this.nameOf(cancelledBy);
+                for (const senderId of senderIds) {
+                    this.notify(senderId, { by, kind: 'updateDropped' });
+                }
+            },
             playback: this.playback,
             slotClaims: this.slotClaims,
         });
@@ -267,6 +276,7 @@ export class HostSession implements HostRpcTarget {
             hostName: this.peerRegistry.selfName,
             ...this.editors.getState(),
             peers: this.peerRegistry.getPeersSnapshot(),
+            closeRequests: this.editors.getCloseRequests(),
             pendingJoinRequests: this.peerRegistry.getPendingJoinRequests(),
             role: 'host',
             roomCode: this.roomCode,
@@ -511,16 +521,83 @@ export class HostSession implements HostRpcTarget {
         return { path: this.editors.createUntitled(this.docs, content) };
     }
 
-    closeSharedEditor(relativePath: string): void {
+    /** Shares a buffer the host opened before the session could list it. */
+    shareBuffer(buffer: InitialHostBuffer): void {
+        this.files.seedInitialBuffers([buffer]);
+        this.editors.open(normalizeRelativePath(buffer.path));
+    }
+
+    /**
+     * Closes a tab for everyone. An untitled buffer goes with its text;
+     * `discard` puts a file's text back to what was last saved.
+     */
+    closeSharedEditor(relativePath: string, discard = false): void {
         const normalized = normalizeRelativePath(relativePath);
         this.editors.close(normalized, () => {
             if (!isSessionUntitledPath(normalized)) {
+                const saved = this.docs.getSavedContent(normalized);
+                if (discard && saved !== null) {
+                    this.syncHostFileFromDisk(normalized, saved);
+                }
                 return;
             }
             const wasPlaying = this.playback.isPlayingBuffer(normalized);
             this.docs.delete(normalized);
             this.forgetPath(normalized, wasPlaying);
         });
+    }
+
+    /**
+     * Closes a tab for a guest, or asks the host first when that gives up
+     * unsaved edits. Returns whether the host was asked.
+     */
+    requestEditorClose(relativePath: string, peerId: string): boolean {
+        const normalized = normalizeRelativePath(relativePath);
+        if (!this.editors.isOpen(normalized)) {
+            return false;
+        }
+        if (!this.hasUnsavedEdits(normalized)) {
+            this.closeSharedEditor(normalized);
+            return false;
+        }
+        this.editors.requestClose(normalized, peerId, this.nameOf(peerId));
+        this.emitState();
+        return true;
+    }
+
+    private hasUnsavedEdits(normalized: string): boolean {
+        const content = this.docs.getContent(normalized);
+        return (
+            content !== null &&
+            content !== this.docs.getSavedContent(normalized) &&
+            !(isSessionUntitledPath(normalized) && content.trim() === '')
+        );
+    }
+
+    /** Keeps a tab guests asked to close, and tells them. */
+    declineClose(relativePath: string): void {
+        const path = normalizeRelativePath(relativePath);
+        for (const peerId of this.editors.takeCloseRequest(path)) {
+            this.notify(peerId, { kind: 'closeDeclined', path });
+        }
+        this.emitState();
+    }
+
+    private nameOf(peerId: string): string {
+        return (
+            this.peerRegistry.getPeersSnapshot().find((p) => p.id === peerId)
+                ?.name ?? 'Someone'
+        );
+    }
+
+    private notify(peerId: string, notice: SessionNotice): void {
+        if (peerId === this.peerRegistry.selfId) {
+            this.bridge.onNotice?.(notice);
+        } else {
+            this.peerRegistry.guests
+                .get(peerId)
+                ?.channels.sendControl({ notice, type: 'notice' });
+        }
     }
 
     /**
@@ -584,6 +661,12 @@ export class HostSession implements HostRpcTarget {
         senderId = this.peerRegistry.selfId,
     ): Promise<SessionPlaybackRunResult> {
         return this.runner.run(bufferPath, trigger, senderId);
+    }
+
+    cancelQueuedRun(
+        senderId = this.peerRegistry.selfId,
+    ): SessionCancelRunResult {
+        return this.runner.cancelQueued(senderId);
     }
 
     cancelAssetSync(): boolean {

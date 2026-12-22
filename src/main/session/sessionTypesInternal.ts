@@ -10,6 +10,7 @@ import type {
     AssetManifestEntry,
     SessionControlApplyEvent,
     SessionCursorEvent,
+    SessionNotice,
     SessionPathDeletedEvent,
     SessionPathRenamedEvent,
     SessionPlaybackCommand,
@@ -109,4 +110,6 @@ export interface SessionHostBridge {
     onFileSaved: (filePath: string, content: string) => void;
     onPathRenamed?: (event: SessionPathRenamedEvent) => void;
     onPathDeleted?: (event: SessionPathDeletedEvent) => void;
+    /** Something to tell this peer's user in passing. */
+    onNotice?: (notice: SessionNotice) => void;
 }

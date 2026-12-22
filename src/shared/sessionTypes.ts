@@ -112,7 +112,35 @@ export type SessionPlaybackCommand =
           clock: SessionClockState;
           senderId: string;
           seq: number;
+      }
+    | {
+          /** Takes back the update waiting for its bar. */
+          kind: 'cancel';
+          clock: SessionClockState;
+          senderId: string;
+          seq: number;
+          /** What goes on playing, for a peer whose engine already took the update. */
+          playing: { bufferPath: string; source: string } | null;
       };
+
+/**
+ * What cancelling one's own queued update came to: `late` when it lands too
+ * soon for every peer to hear of it, `none` when nothing of theirs waits.
+ */
+export type SessionCancelRunResult = 'cancelled' | 'late' | 'none';
+
+/** Something the host tells one peer, to show in passing. */
+export type SessionNotice =
+    | { kind: 'closeDeclined'; path: string }
+    /** The peer's queued update could not play without one `by` cancelled. */
+    | { kind: 'updateDropped'; by: string };
+
+/** A tab with unsaved edits that guests asked the host to close. */
+export interface SessionCloseRequest {
+    path: string;
+    /** The names of the guests who asked. */
+    names: string[];
+}
 
 /**
  * What a run request settles to: the command every peer applies, or
@@ -335,6 +363,8 @@ export interface SessionSnapshot {
     peers: SessionPeer[];
     /** Guests currently waiting for the Host to let them into the session. */
     pendingJoinRequests?: PendingJoinRequest[];
+    /** On the Host, tabs with unsaved edits that guests asked it to close. */
+    closeRequests?: SessionCloseRequest[];
     /** True on a Guest while connected to the Host and waiting to be admitted. */
     awaitingApproval?: boolean;
     clockOffsetMs: number;
@@ -371,6 +401,8 @@ export interface HostSessionOptions {
      * path and the stable buffer id its run was sent with.
      */
     initialPlaying?: { path: string; sourceId: string | null } | null;
+    /** The highest `untitled:<n>` number any of the host's buffers was opened under. */
+    lastUntitled?: number;
 }
 
 export interface JoinSessionOptions {

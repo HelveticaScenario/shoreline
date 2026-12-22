@@ -6,6 +6,7 @@ import type {
     SessionClockState,
     SessionControlLock,
     SessionControlLocks,
+    SessionNotice,
     SessionPeer,
     SessionPeerAssetProgress,
     SessionPlaybackCommand,
@@ -121,7 +122,30 @@ const SessionPlaybackCommandSchema: z.ZodType<SessionPlaybackCommand> =
             senderId: z.string(),
             seq: z.number().int().nonnegative(),
         }),
+        z.object({
+            clock: SessionClockStateSchema,
+            kind: z.literal('cancel'),
+            playing: z
+                .object({ bufferPath: z.string(), source: z.string() })
+                .nullable(),
+            senderId: z.string(),
+            seq: z.number().int().nonnegative(),
+        }),
     ]);
+
+const SessionNoticeSchema: z.ZodType<SessionNotice> = z.discriminatedUnion(
+    'kind',
+    [
+        z.object({
+            kind: z.literal('closeDeclined'),
+            path: z.string().min(1).max(1024),
+        }),
+        z.object({
+            by: z.string().max(64),
+            kind: z.literal('updateDropped'),
+        }),
+    ],
+);
 
 export const ControlMessageSchema = z.discriminatedUnion('type', [
     z.object({
@@ -268,6 +292,10 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
     z.object({
         reason: z.string().max(256).optional(),
         type: z.literal('joinDenied'),
+    }),
+    z.object({
+        notice: SessionNoticeSchema,
+        type: z.literal('notice'),
     }),
     z.object({
         type: z.literal('hostLeaving'),

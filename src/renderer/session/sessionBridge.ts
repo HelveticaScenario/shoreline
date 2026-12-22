@@ -78,6 +78,15 @@ export function isInMultiplayerSession(): boolean {
     );
 }
 
+/**
+ * Names the session this window is in, or null outside one. Compare it across
+ * an await: in another session the same buffer id can name another buffer.
+ */
+export function currentSessionKey(): string | null {
+    const { roomCode, selfId } = state.snapshot;
+    return isInMultiplayerSession() ? `${roomCode}/${selfId}` : null;
+}
+
 export function isGuestSession(): boolean {
     return (
         state.snapshot.status === 'connected' && state.snapshot.role === 'guest'

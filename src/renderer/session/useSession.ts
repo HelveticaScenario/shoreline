@@ -12,8 +12,10 @@ import {
 } from '../../shared/sessionPaths';
 import type {
     HostSessionOptions,
+    InitialHostBuffer,
     JoinSessionOptions,
     SessionControlApplyEvent,
+    SessionNotice,
     SessionPathDeletedEvent,
     SessionPathRenamedEvent,
     SessionPlaybackCommand,
@@ -54,10 +56,34 @@ interface UseSessionParams {
         activate: boolean,
     ) => void;
     onRemoteBufferClosed: (bufferId: string) => void;
+    onNotice: (notice: SessionNotice) => void;
     onGuestSessionEnter: () => void;
     onGuestSessionLeave: () => void;
     onError?: (message: string) => void;
 }
+
+/** `buf` as the host shares it under the session path `path`. */
+function toHostBuffer(buf: EditorBuffer, path: string): InitialHostBuffer {
+    const yjsState = encodeBufferYjsState(getBufferId(buf), buf.content);
+    const unsaved = buf.kind === 'untitled' && buf.dirty ? '' : buf.content;
+    return {
+        content: buf.content,
+        path,
+        savedContent:
+            buf.kind === 'file' ? (buf.savedContent ?? buf.content) : unsaved,
+        ...(yjsState ? { yjsState } : {}),
+    };
+}
+
+/**
+ * The highest number any buffer's id takes. A file saved from an untitled
+ * buffer keeps the id, so a new untitled buffer must not take it.
+ */
+const lastUntitledNumber = (buffers: readonly EditorBuffer[]): number =>
+    Math.max(
+        0,
+        ...buffers.map((b) => Number(/^untitled-(\d+)$/.exec(b.id)?.[1] ?? 0)),
+    );
 
 /**
  * Connects the renderer to the main-process `SessionManager`, keeping
@@ -77,6 +103,7 @@ export function useSession({
     onRemoteFileOpened,
     onRemoteUntitledOpened,
     onRemoteBufferClosed,
+    onNotice,
     onGuestSessionEnter,
     onGuestSessionLeave,
     onError,
@@ -95,6 +122,8 @@ export function useSession({
     const receivedPushRef = useRef(false);
     const inFlightRemoteOpensRef = useRef(new Set<string>());
     const syncGenRef = useRef(0);
+    /** Every tab this session has listed. */
+    const listedRef = useRef(new Set<string>());
 
     const handleState = useEffectEvent((next: typeof snapshot) => {
         const prevRole = prevRoleRef.current;
@@ -105,6 +134,9 @@ export function useSession({
         prevErrorRef.current = next.error;
 
         setSessionSnapshot(next);
+        if (next.status !== 'connected') {
+            listedRef.current.clear();
+        }
 
         const enteredGuest =
             next.status === 'connected' &&
@@ -142,6 +174,10 @@ export function useSession({
 
     const handlePlayback = useEffectEvent((command: SessionPlaybackCommand) => {
         onRemotePlayback(command);
+    });
+
+    const handleNotice = useEffectEvent((notice: SessionNotice) => {
+        onNotice(notice);
     });
 
     const handleSaved = useEffectEvent(
@@ -213,9 +249,21 @@ export function useSession({
                 }
             }
 
-            // 1. Close local session buffers removed from the shared openEditors list.
+            // 1. Close local session buffers removed from the shared list. One
+            // the host opened before the session connected was never listed.
+            for (const rel of openEditors) {
+                listedRef.current.add(rel);
+            }
             for (const [rel, buf] of localByRel) {
-                if (!targetSet.has(rel)) {
+                if (targetSet.has(rel)) {
+                    continue;
+                }
+                if (snapshot.role === 'host' && !listedRef.current.has(rel)) {
+                    listedRef.current.add(rel);
+                    void electronAPI.session
+                        .shareBuffer(toHostBuffer(buf, rel))
+                        .catch(() => {});
+                } else {
                     onRemoteBufferClosed(getBufferId(buf));
                 }
             }
@@ -252,14 +300,14 @@ export function useSession({
     const openEditorsKey =
         snapshot.status === 'connected' && snapshot.openEditors
             ? snapshot.openEditors.join('\n')
-            : '';
+            : null;
 
     useEffect(() => {
-        if (snapshot.status !== 'connected' || !openEditorsKey) {
+        if (snapshot.status !== 'connected' || openEditorsKey === null) {
             return;
         }
         reconcileOpenEditors(
-            openEditorsKey.split('\n'),
+            openEditorsKey === '' ? [] : openEditorsKey.split('\n'),
             snapshot.hostActiveEditor ?? null,
         );
     }, [
@@ -293,6 +341,9 @@ export function useSession({
         const offPlayback = electronAPI.session.onPlayback((cmd) =>
             handlePlayback(cmd),
         );
+        const offNotice = electronAPI.session.onNotice((notice) =>
+            handleNotice(notice),
+        );
         const offSaved = electronAPI.session.onFileSaved((ev) =>
             handleSaved(ev),
         );
@@ -307,6 +358,7 @@ export function useSession({
             offCursor();
             offControlApply();
             offPlayback();
+            offNotice();
             offSaved();
             offRenamed();
             offDeleted();
@@ -325,16 +377,7 @@ export function useSession({
                 continue;
             }
             initialOpenEditors.push(rel);
-            const yjsState = encodeBufferYjsState(bufId, buf.content);
-            initialBuffers.push({
-                content: buf.content,
-                path: rel,
-                savedContent:
-                    buf.kind === 'file'
-                        ? (buf.savedContent ?? buf.content)
-                        : '',
-                ...(yjsState ? { yjsState } : {}),
-            });
+            initialBuffers.push(toHostBuffer(buf, rel));
         }
         const initialActiveEditor = activeBufferId
             ? toSessionRelativePath(workspaceRoot, activeBufferId)
@@ -350,6 +393,7 @@ export function useSession({
             initialPlaying: playingPath
                 ? { path: playingPath, sourceId: running.sourceId }
                 : null,
+            lastUntitled: lastUntitledNumber(buffers),
         });
     };
 

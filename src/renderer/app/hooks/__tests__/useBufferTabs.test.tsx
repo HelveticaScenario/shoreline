@@ -62,6 +62,7 @@ test('a session tab opens only once the Host lists its shared editor', async () 
             defaultPatch: '',
             dispatch,
             saveFile: async () => undefined,
+            showNotice: () => {},
             workspaceRoot: '/ws',
         });
         return null;

@@ -25,6 +25,7 @@ export async function loadRendererModules() {
         patchRunner,
         mixer,
         remoteApply,
+        notices,
     ] = await Promise.all([
         import('../sessionBridge'),
         import('../sessionControlDrag'),
@@ -35,12 +36,14 @@ export async function loadRendererModules() {
         import('../../app/hooks/usePatchRunner'),
         import('../../mixer/MixerController'),
         import('../../app/remoteControlApply'),
+        import('../sessionNotices'),
     ]);
     return {
         applyRemoteControl: remoteApply.applyRemoteControl,
         bridge,
         controlDrag,
         MixerController: mixer.MixerController,
+        noticeMessage: notices.noticeMessage,
         useControlActions: controls.useControlActions,
         useControlViews: controls.useControlViews,
         useEditorBuffers: editorBuffers.useEditorBuffers,
@@ -86,6 +89,7 @@ export function PeerApp({ peer }: { peer: Peer }): ReactElement | null {
     const files = m.useEditorBuffers({
         quotes: 'single',
         refreshFileTree: async () => {},
+        showNotice: (message) => peer.notices.push(message),
         workspaceRoot,
     });
     const openFiles = files.buffers.map((b) =>
@@ -125,6 +129,7 @@ export function PeerApp({ peer }: { peer: Peer }): ReactElement | null {
         running: runner.running,
         onGuestSessionEnter: files.enterGuestSession,
         onGuestSessionLeave: files.leaveGuestSession,
+        onNotice: (notice) => peer.notices.push(m.noticeMessage(notice)),
         onRemoteBufferClosed: files.closeRemoteBuffer,
         onRemoteControlApply: (event) =>
             m.applyRemoteControl(event, {

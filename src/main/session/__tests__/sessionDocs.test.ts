@@ -9,6 +9,7 @@ import * as path from 'node:path';
 import type { Duplex } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
+import type { SessionNotice } from '../../../shared/sessionTypes';
 import { InMemorySwarm } from '../../../renderer/session/__tests__/inMemorySwarm';
 import { readWorkspaceTree } from '../../workspaceTree';
 import * as controlChunks from '../controlChunks';
@@ -46,17 +47,19 @@ afterEach(async () => {
 function member(name: string, workspace: string | null) {
     const onPathRenamed = vi.fn<() => void>();
     const onFileSaved = vi.fn<(file: string, content: string) => void>();
+    const onNotice = vi.fn<(notice: SessionNotice) => void>();
     const manager = new SessionManager(
         makeBridge({
             cacheRoot: path.join(tmp, `${name}-cache`),
             getHostWorkspaceRoot: () => workspace,
             listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
             onFileSaved,
+            onNotice,
             onPathRenamed,
         }),
     );
     cleanups.push(() => manager.leaveSession());
-    return { manager, onFileSaved, onPathRenamed };
+    return { manager, onFileSaved, onNotice, onPathRenamed };
 }
 
 async function session() {
@@ -171,7 +174,8 @@ describe('an untitled number names one buffer for the whole session', () => {
     it.each([
         [
             'closed',
-            (host: SessionManager) => host.closeSharedEditor('untitled:1'),
+            (host: SessionManager) =>
+                host.closeSharedEditor('untitled:1', false),
         ],
         [
             'saved to a file',
@@ -187,7 +191,7 @@ describe('an untitled number names one buffer for the whole session', () => {
             const next = await host.manager.createUntitledBuffer(SONG);
             expect(next.path).toBe('untitled:2');
 
-            await guest.manager.closeSharedEditor('untitled:1');
+            await guest.manager.requestEditorClose('untitled:1');
             expect(host.manager.getSnapshot().openEditors).toContain(next.path);
             expect(host.manager.getDocContent(next.path)).toBe(SONG);
         },
@@ -202,9 +206,32 @@ describe('an untitled number names one buffer for the whole session', () => {
             ],
             roomCode: ROOM,
         });
-        await manager.closeSharedEditor('untitled:3');
+        await manager.closeSharedEditor('untitled:3', false);
         const { path: next } = await manager.createUntitledBuffer(SONG);
         expect(next).toBe('untitled:4');
+    });
+
+    it('counts on from a file the host saved an untitled buffer to', async () => {
+        const { manager } = member('host', path.join(tmp, 'ws'));
+        await manager.hostSession({
+            displayName: 'Host',
+            lastUntitled: 7,
+            roomCode: ROOM,
+        });
+        const { path: next } = await manager.createUntitledBuffer(SONG);
+        expect(next).toBe('untitled:8');
+    });
+
+    it('a guest opens none that the host has not', async () => {
+        const { guest, host } = await session();
+        for (const file of ['untitled:1', 'untitled:9007199254740991']) {
+            await expect(guest.manager.openSharedEditor(file)).rejects.toThrow(
+                'No longer open',
+            );
+        }
+        expect((await host.manager.createUntitledBuffer(SONG)).path).toBe(
+            'untitled:1',
+        );
     });
 });
 
@@ -252,6 +279,7 @@ describe("a guest and the host's files", () => {
             manager.renamePath('song.sl', 'verse.sl'),
             manager.deletePath('song.sl'),
             manager.promoteUntitled('untitled:1', 'new.sl', SONG),
+            manager.closeSharedEditor('untitled:1', false),
         ]) {
             await expect(change).rejects.toThrow('Only the host');
         }
@@ -273,8 +301,9 @@ describe("a guest and the host's files", () => {
             trackKey: 'bass',
         });
         await manager.requestPlaybackStop();
-        await manager.closeSharedEditor('song.sl');
-        await manager.closeSharedEditor(untitled);
+        await manager.cancelQueuedRun();
+        await manager.requestEditorClose('song.sl');
+        await manager.requestEditorClose(untitled);
         await manager.leaveSession();
         expect(await hostDisk()).toEqual({ 'song.sl': SONG });
     });
@@ -293,22 +322,90 @@ describe("a guest and the host's files", () => {
             expect(guest.onFileSaved).toHaveBeenCalledWith('song.sl', edited),
         );
     });
+});
 
-    it('edits to a file a guest closed are there when it opens again', async () => {
+describe('a guest asks the host to close a tab', () => {
+    /** A session whose guest has typed into `song.sl` and an untitled buffer. */
+    async function edited() {
+        const { guest, host } = await session();
+        const { path: untitled } =
+            await guest.manager.createUntitledBuffer(SONG);
+        await guest.manager.openSharedEditor('song.sl');
+        for (const file of ['song.sl', untitled]) {
+            await guest.manager.openFile(file);
+            typeAtStart(guest.manager, file, '// ');
+            await vi.waitFor(() =>
+                expect(host.manager.getDocContent(file)).toBe(`// ${SONG}`),
+            );
+        }
+        return { guest, host };
+    }
+    const openIn = ({ manager }: { manager: SessionManager }) =>
+        manager.getSnapshot().openEditors;
+    const requests = ({ manager }: { manager: SessionManager }) =>
+        manager.getSnapshot().closeRequests;
+
+    it('one without unsaved edits closes for everyone', async () => {
         const { guest, host } = await session();
         await guest.manager.openSharedEditor('song.sl');
-        await guest.manager.openFile('song.sl');
-        typeAtStart(guest.manager, 'song.sl', '// ');
-        await vi.waitFor(() =>
-            expect(host.manager.getDocContent('song.sl')).toBe(`// ${SONG}`),
-        );
-        await guest.manager.closeSharedEditor('song.sl');
-        expect(host.manager.getSnapshot().openEditors).toEqual([]);
-        const reopened = await host.manager.openFile('song.sl');
-        expect(reopened).toMatchObject({
-            content: `// ${SONG}`,
+        const { path: untitled } =
+            await guest.manager.createUntitledBuffer(SONG);
+        for (const file of ['song.sl', untitled]) {
+            expect(await guest.manager.requestEditorClose(file)).toBe(false);
+        }
+        expect(openIn(host)).toEqual([]);
+        expect(openIn(guest)).toEqual([]);
+        expect(requests(host)).toEqual([]);
+    });
+
+    it.each(['song.sl', 'untitled:1'])(
+        'the host is asked once about %s, which stays open',
+        async (file) => {
+            const { guest, host } = await edited();
+            expect(await guest.manager.requestEditorClose(file)).toBe(true);
+            expect(await guest.manager.requestEditorClose(file)).toBe(true);
+            expect(requests(host)).toEqual([{ names: ['Guest'], path: file }]);
+            expect(openIn(host)).toContain(file);
+            expect(openIn(guest)).toContain(file);
+
+            host.manager.declineClose(file);
+            await vi.waitFor(() =>
+                expect(guest.onNotice).toHaveBeenCalledWith({
+                    kind: 'closeDeclined',
+                    path: file,
+                }),
+            );
+            expect(host.onNotice).not.toHaveBeenCalled();
+            expect(requests(host)).toEqual([]);
+            expect(openIn(host)).toContain(file);
+        },
+    );
+
+    it('the edits go when the host closes it without saving', async () => {
+        const { guest, host } = await edited();
+        await guest.manager.requestEditorClose('song.sl');
+        await host.manager.closeSharedEditor('song.sl', true);
+        expect(requests(host)).toEqual([]);
+        await vi.waitFor(() => expect(openIn(guest)).toEqual(['untitled:1']));
+        expect(await host.manager.openFile('song.sl')).toMatchObject({
+            content: SONG,
             savedContent: SONG,
         });
+        await vi.waitFor(() =>
+            expect(guest.manager.getDocContent('song.sl')).toBe(SONG),
+        );
+    });
+
+    it('the request follows an untitled buffer the host saves', async () => {
+        const { guest, host } = await edited();
+        await guest.manager.requestEditorClose('untitled:1');
+        await host.manager.promoteUntitled('untitled:1', 'verse.sl', SONG);
+        expect(requests(host)).toEqual([
+            { names: ['Guest'], path: 'verse.sl' },
+        ]);
+        await host.manager.closeSharedEditor('verse.sl', false);
+        expect(requests(host)).toEqual([]);
+        expect(guest.onNotice).not.toHaveBeenCalled();
     });
 });
 

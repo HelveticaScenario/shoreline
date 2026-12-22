@@ -4,6 +4,7 @@ import type {
     ControlCommitResult,
     RemoteCursorState,
     SemanticControlIntent,
+    SessionCancelRunResult,
     SessionControlApplyEvent,
     SessionPlaybackCommand,
     SessionPlaybackRunResult,
@@ -51,7 +52,7 @@ export interface HostRpcTarget {
     ) => Promise<{ content: string; savedContent: string; state: Uint8Array }>;
     openSharedEditor: (relativePath: string) => Promise<void>;
     createUntitledBuffer: (content: string) => { path: string };
-    closeSharedEditor: (relativePath: string) => void;
+    requestEditorClose: (relativePath: string, peerId: string) => boolean;
     getOpenEditorsState: () => {
         openEditors: string[];
         openEditorsRev: number;
@@ -65,6 +66,7 @@ export interface HostRpcTarget {
         trigger: QueuedTrigger,
         senderId: string,
     ) => Promise<SessionPlaybackRunResult>;
+    cancelQueuedRun: (senderId: string) => SessionCancelRunResult;
     requestPlaybackStop: (senderId: string) => SessionPlaybackCommand;
     cancelAssetSync: () => boolean;
     waitAssetManifest: () => Promise<AssetManifestEntry[]>;
@@ -136,8 +138,8 @@ export function registerHostRpcResponders(
 
     rpc.respond('closeSharedEditor', (params) => {
         const { path: rawPath } = RpcPathParamSchema.parse(params);
-        target.closeSharedEditor(rawPath);
-        return { ok: true, ...target.getOpenEditorsState() };
+        const asked = target.requestEditorClose(rawPath, peerId);
+        return { asked, ...target.getOpenEditorsState() };
     });
 
     rpc.respond('controlCommit', (params) => {
@@ -153,6 +155,8 @@ export function registerHostRpcResponders(
             peerId,
         );
     });
+
+    rpc.respond('playbackCancel', () => target.cancelQueuedRun(peerId));
 
     rpc.respond('playbackStop', () => target.requestPlaybackStop(peerId));
 

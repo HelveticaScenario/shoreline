@@ -67,6 +67,8 @@ function makeRunner({
         playback: {
             finalizeRun,
             forgetPrepared: vi.fn(),
+            getOwed: () => null,
+            hasQueued: () => false,
             isPlayingBuffer: () => false,
             prepareRun,
             resetSwitchLandingMs,
@@ -79,6 +81,7 @@ function makeRunner({
             },
         },
         slotClaims: {
+            captureOwners: () => new Map(),
             settleCommittedRun: vi.fn(),
             treeOf: (_path: string, text: string) =>
                 buildPatchDocumentTree(parseShoreline(text, { recover: true })),

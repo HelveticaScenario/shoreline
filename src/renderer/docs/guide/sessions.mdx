@@ -34,13 +34,13 @@ Everyone works in the host's workspace folder, on the same open tabs:
 | Undo and redo                             | Only your own edits are undone, never someone else's                        |
 | Saving (<Key command="shoreline.save" />) | Host only: the file is saved on the host's computer, with everyone's edits  |
 | Renaming, moving or deleting a file       | Host only: it changes on the host's computer and for every guest            |
-| Closing a tab                             | It closes for everyone                                                      |
+| Closing a tab                             | It closes for everyone, once the host agrees if it has unsaved edits        |
 | Samples, images and video                 | Guests download them from the host when a patch needs them                  |
 
-Guests can start untitled patches, but only the host can save them. Closing an
-untitled patch can't be undone, so if you're a guest and want to keep one, ask the
-host to save it first. Unsaved edits to a file are lost when the session ends,
-unless the host saves them. Shoreline warns a guest before closing either.
+Guests can start untitled patches, but only the host can save them. When a guest
+closes a tab with unsaved edits, the host is asked whether to save them, drop them
+or keep the tab open. The tab stays open for everyone until the host answers, and
+the music carries on.
 
 ## Playing together
 
@@ -49,6 +49,10 @@ Updating a patch (<Key command="shoreline.updatePatch" /> or
 (<Key command="shoreline.stop" />) applies to everyone in the room. The sound is
 made on each computer, all following one clock, so bars and patterns line up for
 everyone.
+
+**Cancel Queued Update** (<Key command="shoreline.cancelQueuedUpdate" />) takes
+back only your own update. Anyone else's queued with it still plays, though it can
+move to a later bar. An update about to play can't be cancelled.
 
 Ableton Link is off while you are in a session and becomes available again once
 you leave.

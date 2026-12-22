@@ -597,7 +597,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         );
 
         // Closing a shared editor removes it for all peers
-        await guestA.closeSharedEditor('promoted.sl');
+        await guestA.requestEditorClose('promoted.sl');
         await waitFor(
             () =>
                 !(host.getSnapshot().openEditors ?? []).includes(

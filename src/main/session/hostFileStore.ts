@@ -101,9 +101,7 @@ export class HostFileStore {
             try {
                 const norm = normalizeRelativePath(buf.path);
                 this.hooks.docs.ensureDoc(norm, buf.content, buf.yjsState);
-                if (!isSessionUntitledPath(norm)) {
-                    this.hooks.docs.markSaved(norm, buf.savedContent);
-                }
+                this.hooks.docs.markSaved(norm, buf.savedContent);
             } catch {
                 // Skip paths outside the workspace.
             }
@@ -126,9 +124,7 @@ export class HostFileStore {
             };
         }
         if (isSessionUntitledPath(normalizedPath)) {
-            docs.ensureDoc(normalizedPath, '');
-            const state = docs.encodeState(normalizedPath)!;
-            return { content: '', savedContent: '', state };
+            throw new Error(`No longer open: ${normalizedPath}`);
         }
         const inFlight = this.inFlightOpens.get(normalizedPath);
         if (inFlight) {

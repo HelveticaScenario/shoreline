@@ -53,6 +53,7 @@ function renderBuffersHook() {
     function Probe() {
         const hook = useEditorBuffers({
             quotes: 'single',
+            showNotice: () => {},
             refreshFileTree: async () => {},
             workspaceRoot: WORKSPACE,
         });

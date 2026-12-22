@@ -4,7 +4,10 @@ import {
     applyLiveControlIntentToSlotSources,
     type LiveControlAnchor,
 } from '../../shared/liveControlSlotSync';
-import type { SemanticControlIntent } from '../../shared/sessionTypes';
+import type {
+    SemanticControlIntent,
+    SessionPlaybackCommand,
+} from '../../shared/sessionTypes';
 import type { SlotRegistry } from '../dsl/slotRegistry';
 
 export interface LiveControlCommitOptions {
@@ -103,4 +106,19 @@ export function patchRunSource(
     return committed.previousText !== null
         ? replaceUniqueSlice(source, committed.previousText, committed.nextText)
         : settingCommitSource(source, intent, options);
+}
+
+/** `playback` of buffer `path` with a committed control edit in its source. */
+export function withControl(
+    playback: SessionPlaybackCommand | null,
+    path: string,
+    committed: { previousText: string | null; nextText: string },
+    intent: SemanticControlIntent,
+    options: LiveControlCommitOptions,
+): SessionPlaybackCommand | null {
+    if (playback?.kind !== 'run' || playback.bufferPath !== path) {
+        return playback;
+    }
+    const source = patchRunSource(playback.source, committed, intent, options);
+    return source === null ? playback : { ...playback, source };
 }

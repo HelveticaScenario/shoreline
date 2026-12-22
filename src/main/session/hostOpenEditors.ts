@@ -1,7 +1,15 @@
-import type { HostSessionOptions } from '../../shared/sessionTypes';
+import type {
+    HostSessionOptions,
+    SessionCloseRequest,
+} from '../../shared/sessionTypes';
 import { normalizeLf } from '../../shared/sessionPaths';
 import { normalizeRelativePath } from './hostWorkspaceFs';
-import { matchesOrUnder, remapPath } from './sessionPathMaps';
+import {
+    deleteMapKeysUnder,
+    matchesOrUnder,
+    remapMapKeys,
+    remapPath,
+} from './sessionPathMaps';
 import type { WorkspaceDocStore } from './workspaceDoc';
 
 export interface OpenEditorsState {
@@ -17,16 +25,22 @@ export class HostOpenEditors {
     private openEditors: string[] = [];
     private openEditorsRev = 0;
     private activeEditor: string | null = null;
-    /** The highest `untitled:N` this session has opened. */
-    private lastUntitled = 0;
+    /** The highest `untitled:N` this session or the host's buffers have used. */
+    private lastUntitled: number;
+    /** The guests who asked the host to close each tab: names by peer id. */
+    private readonly closeRequests = new Map<string, Map<string, string>>();
 
     constructor(
         options: Pick<
             HostSessionOptions,
-            'initialActiveEditor' | 'initialBuffers' | 'initialOpenEditors'
+            | 'initialActiveEditor'
+            | 'initialBuffers'
+            | 'initialOpenEditors'
+            | 'lastUntitled'
         >,
         private readonly broadcast: (state: OpenEditorsState) => void,
     ) {
+        this.lastUntitled = options.lastUntitled ?? 0;
         const seedPaths =
             options.initialOpenEditors ??
             options.initialBuffers?.map((b) => b.path) ??
@@ -56,6 +70,30 @@ export class HostOpenEditors {
             openEditors: [...this.openEditors],
             openEditorsRev: this.openEditorsRev,
         };
+    }
+
+    isOpen(path: string): boolean {
+        return this.openEditors.includes(path);
+    }
+
+    requestClose(path: string, peerId: string, name: string): void {
+        const asking = this.closeRequests.get(path) ?? new Map();
+        asking.set(peerId, name);
+        this.closeRequests.set(path, asking);
+    }
+
+    getCloseRequests(): SessionCloseRequest[] {
+        return [...this.closeRequests].map(([path, asking]) => ({
+            names: [...asking.values()],
+            path,
+        }));
+    }
+
+    /** Ends the request to close `path`, returning who asked. */
+    takeCloseRequest(path: string): string[] {
+        const asking = this.closeRequests.get(path);
+        this.closeRequests.delete(path);
+        return [...(asking?.keys() ?? [])];
     }
 
     getActiveEditor(): string | null {
@@ -96,15 +134,11 @@ export class HostOpenEditors {
 
     /**
      * Opens a fresh `untitled:N` buffer holding `content`. A number names one
-     * buffer for the whole session, so a peer acting late on a closed or saved
-     * one never reaches another.
+     * buffer for the whole session, so a peer still holding a closed one, or
+     * acting late on it, never takes another for it.
      */
     createUntitled(docs: WorkspaceDocStore, content: string): string {
-        let n = this.lastUntitled + 1;
-        while (docs.has(`untitled:${n}`)) {
-            n += 1;
-        }
-        const path = `untitled:${n}`;
+        const path = `untitled:${this.lastUntitled + 1}`;
         docs.ensureDoc(path, normalizeLf(content));
         this.add(path);
         this.publish();
@@ -117,6 +151,7 @@ export class HostOpenEditors {
             return false;
         }
         this.openEditors = this.openEditors.filter((p) => p !== normalized);
+        this.closeRequests.delete(normalized);
         if (this.activeEditor === normalized) {
             this.activeEditor = this.openEditors[0] ?? null;
         }
@@ -128,6 +163,7 @@ export class HostOpenEditors {
     /** Drops every tab at or under a deleted path; returns whether the list changed. */
     deletePath(normalized: string): boolean {
         const prevEditorsLen = this.openEditors.length;
+        deleteMapKeysUnder(this.closeRequests, normalized);
         this.openEditors = this.openEditors.filter(
             (p) => !matchesOrUnder(p, normalized),
         );
@@ -146,6 +182,7 @@ export class HostOpenEditors {
      */
     remapPath(oldNorm: string, newNorm: string): boolean {
         let editorsChanged = false;
+        remapMapKeys(this.closeRequests, oldNorm, newNorm);
         const nextEditors: string[] = [];
         for (const p of this.openEditors) {
             const remapped = remapPath(p, oldNorm, newNorm);

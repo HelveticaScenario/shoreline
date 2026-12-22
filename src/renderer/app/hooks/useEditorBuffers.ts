@@ -26,6 +26,8 @@ interface UseEditorBuffersParams {
     onFileSaved?: (filePath: string) => void;
     /** The quote style a new untitled buffer's patch is written in. */
     quotes: QuoteStyle;
+    /** Says something in passing. */
+    showNotice: (message: string) => void;
 }
 
 export function useEditorBuffers({
@@ -33,6 +35,7 @@ export function useEditorBuffers({
     refreshFileTree,
     onFileSaved,
     quotes,
+    showNotice,
 }: UseEditorBuffersParams) {
     const defaultPatch = requote(DEFAULT_PATCH, quotes);
     const [restoredBuffers] = useState(readUnsavedBuffers);
@@ -81,6 +84,7 @@ export function useEditorBuffers({
         ...shared,
         defaultPatch,
         saveFile: saving.saveFile,
+        showNotice,
     });
 
     const applyRemoteContent = (filePath: string, content: string) =>

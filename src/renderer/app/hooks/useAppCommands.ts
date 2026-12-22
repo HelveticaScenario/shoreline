@@ -13,6 +13,7 @@ import { performanceOutput } from '../../video/PerformanceOutput';
 export interface AppCommandHandlers {
     submit: (trigger: QueuedTrigger) => void;
     stop: () => void;
+    cancelQueuedUpdate: () => void;
     newFile: () => void;
     closeActiveBuffer: () => void;
     save: () => void;
@@ -98,7 +99,7 @@ export function useAppCommands(
             ],
             [
                 'shoreline.cancelQueuedUpdate',
-                () => void electronAPI.synthesizer.cancelQueuedUpdate(),
+                () => run('cancelQueuedUpdate'),
                 {
                     category: 'Patch',
                     label: 'Cancel Queued Update',

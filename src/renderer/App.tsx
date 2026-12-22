@@ -48,6 +48,7 @@ import { MonacoPatchEditor as PatchEditor } from './components/MonacoPatchEditor
 import { PerformancePanel } from './components/PerformancePanel';
 import { SaveConflicts } from './components/SaveConflicts';
 import { SessionAssetSyncBanner } from './components/SessionAssetSyncBanner';
+import { SessionCloseRequests } from './components/SessionCloseRequests';
 import { SessionControls } from './components/SessionControls';
 import { Sidebar } from './components/Sidebar';
 import { StatusNotice, type Notice } from './components/StatusNotice';
@@ -67,10 +68,12 @@ import { MixerController } from './mixer/MixerController';
 import { fetchModuleStates } from './app/moduleStates';
 import { useMixerJump } from './mixer/useMixerJump';
 import {
+    fromSessionBufferPath,
     isInMultiplayerSession,
     isManagedByHost,
     toSessionBufferPath,
 } from './session/sessionBridge';
+import { noticeMessage } from './session/sessionNotices';
 import { useSession } from './session/useSession';
 import { useSettings } from './settings/SettingsContext';
 import type { EditorBuffer } from './types/editor';
@@ -135,11 +138,13 @@ function App() {
 
     const errors = usePatchErrors();
     const [statusNotice, setStatusNotice] = useState<Notice | null>(null);
+    const showNotice = (message: string) => setStatusNotice({ message });
     const workspace = useWorkspace();
     const keybindingsFile = useKeybindingsFile();
     const files = useEditorBuffers({
         onFileSaved: keybindingsFile.onFileSaved,
         quotes: prettierOptions.quotes,
+        showNotice,
         refreshFileTree: workspace.refreshFileTree,
         workspaceRoot: workspace.root,
     });
@@ -154,7 +159,7 @@ function App() {
         ensureKeybindingsFile: keybindingsFile.ensureFile,
         files,
         showError: errors.show,
-        showNotice: (message) => setStatusNotice({ message }),
+        showNotice,
     });
 
     const { getCode, handleEditorChange } = useLatestCode(
@@ -192,6 +197,7 @@ function App() {
             files.leaveGuestSession();
             void patch.stopLocal();
         },
+        onNotice: (notice) => showNotice(noticeMessage(notice)),
         onRemoteBufferClosed: (bufferId) => {
             files.closeRemoteBuffer(bufferId);
         },
@@ -378,6 +384,25 @@ function App() {
         [],
     );
 
+    const cancelQueuedUpdate = async () => {
+        try {
+            const refusal = await patch.cancelQueuedUpdate();
+            if (refusal) {
+                showNotice(refusal);
+            }
+        } catch {
+            showNotice("Couldn't cancel the update");
+        }
+    };
+    /** Runs `settle` on the buffer open on a session path. */
+    const onSessionBuffer =
+        (settle: (bufferId: string) => unknown) => (path: string) => {
+            const bufferId = fromSessionBufferPath(path);
+            if (bufferId) {
+                void settle(bufferId);
+            }
+        };
+
     const canSave = !isManagedByHost(activeBufferId, session.snapshot);
     useAppCommands(canSave, {
         closeActiveBuffer: () => {
@@ -385,6 +410,7 @@ function App() {
                 void files.closeBuffer(activeBufferId);
             }
         },
+        cancelQueuedUpdate: () => void cancelQueuedUpdate(),
         newFile: files.createUntitledFile,
         openEngineHealth: () => setIsEngineHealthOpen(true),
         openKeybindings: () => void fileActions.openKeybindings(),
@@ -585,6 +611,14 @@ function App() {
                 tab={bottomPanel.tab}
                 onToggle={bottomPanel.toggle}
                 docsLocation={bottomPanel.docs.location}
+            />
+            <SessionCloseRequests
+                requests={session.snapshot.closeRequests ?? []}
+                onSave={onSessionBuffer(files.saveAndClose)}
+                onDiscard={onSessionBuffer(files.discardAndClose)}
+                onDecline={(path) =>
+                    void electronAPI.session.declineClose(path)
+                }
             />
             <SaveConflicts files={files} showError={errors.show} />
             <AppUpdates />

@@ -2,6 +2,7 @@ import type { QueuedTrigger } from '@modular/core';
 import type { FacetParamResolver, PatchDocumentTree } from '@shoreline/lang';
 import type {
     SemanticControlIntent,
+    SessionCancelRunResult,
     SessionClockState,
     SessionPlaybackCommand,
 } from '../../shared/sessionTypes';
@@ -18,10 +19,13 @@ import type { AdoptedRun } from './hostAdoptPlaying';
 import {
     commitControlToRegistry,
     patchRunSource,
+    withControl,
     type LiveControlCommitOptions,
 } from './hostCommittedControl';
+import { remapPlayback, type PlayingState } from './hostQueuedRuns';
 import { resetSwitchToAwait, scheduleRunClock } from './hostRunClock';
 import { buildRunCommand } from './hostRunCommand';
+import { HostRunQueue } from './hostRunQueue';
 import {
     mergedRunSource,
     prepareScopedRun,
@@ -69,6 +73,7 @@ export class HostPlaybackController {
         }>;
     } | null = null;
 
+    private readonly queue: HostRunQueue;
     private readonly paramResolver: () => FacetParamResolver | undefined;
 
     constructor(
@@ -78,6 +83,10 @@ export class HostPlaybackController {
         ) => void,
     ) {
         this.paramResolver = cachedFacetParamResolver(bridge.getSchemas);
+        this.queue = new HostRunQueue(
+            () => this.landingMs(),
+            this.paramResolver,
+        );
     }
 
     getClock(): SessionClockState {
@@ -166,6 +175,109 @@ export class HostPlaybackController {
         this.committedRegistries.clear();
         this.committedRegistries.set(run.bufferPath, run.registry);
         this.lastPlayback = { ...run.command, seq: ++this.playbackSeq };
+        this.queue.forget();
+    }
+
+    /** Whether an update waits for its bar. */
+    hasQueued(): boolean {
+        return this.queue.waiting(Date.now()) !== null;
+    }
+
+    /** When the last run lands, or landed. */
+    private landingMs(): number {
+        const last = this.lastPlayback;
+        return last?.kind === 'run' && last.atBar !== undefined
+            ? hostMsAtBar(last.clock, last.atBar)
+            : 0;
+    }
+
+    getOwed(): ReturnType<HostRunQueue['getOwed']> {
+        return this.queue.getOwed();
+    }
+
+    forgetOwed(): void {
+        this.queue.forgetOwed();
+    }
+
+    /** What the last committed run plays. */
+    private committedState(): PlayingState {
+        const bufferPath = this.activeBufferPath;
+        const registry = new SlotRegistry();
+        registry.commit(
+            (bufferPath !== null &&
+                this.committedRegistries.get(bufferPath)?.snapshots) ||
+                new Map(),
+        );
+        return {
+            bufferPath,
+            clock: this.clock,
+            lastPlayback: this.lastPlayback,
+            registry,
+        };
+    }
+
+    /**
+     * Takes `senderId`'s runs out of the update waiting for its bar. The
+     * engines drop that update, what plays becomes the baseline again, and
+     * everyone else's runs in it are owed. `changed` says whether that
+     * happened, or the owed runs changed.
+     */
+    cancelQueued(senderId: string): {
+        outcome: SessionCancelRunResult;
+        changed: boolean;
+    } {
+        const now = Date.now();
+        const { changed, outcome, restored } = this.queue.cancel(
+            senderId,
+            this.activeBufferPath,
+            now,
+        );
+        if (!restored) {
+            return { changed, outcome };
+        }
+        const { bufferPath, clock, lastPlayback, registry } = restored;
+        this.activeBufferPath = bufferPath;
+        this.lastPlayback = lastPlayback;
+        this.clock = settleClockAtHostMs(clock, now);
+        this.committedRegistries.clear();
+        if (bufferPath !== null) {
+            this.committedRegistries.set(bufferPath, registry);
+        }
+        const command: SessionPlaybackCommand = {
+            clock: { ...this.clock },
+            kind: 'cancel',
+            playing:
+                lastPlayback?.kind === 'run'
+                    ? {
+                          bufferPath: lastPlayback.bufferPath,
+                          source: lastPlayback.source,
+                      }
+                    : null,
+            senderId,
+            seq: ++this.playbackSeq,
+        };
+        this.bridge.onClockConfig(toLocalClockConfig(this.clock, 0));
+        this.broadcastPlayback(command);
+        this.bridge.onPlaybackCommand(command);
+        return { changed, outcome };
+    }
+
+    /** The run that queues the owed ones again: their merge, with no new text. */
+    prepareOwed(): PreparedRun {
+        const { path, prepared } = this.queue.prepareOwed(
+            this.committedState(),
+        );
+        this.controlsSincePrepare = { edits: [], path, prepared };
+        return prepared;
+    }
+
+    /** The baseline a run of `path` merges onto, with the owed runs in it. */
+    private registryFor(path: string): SlotRegistry {
+        return (
+            this.queue.registryWithOwed(path, this.committedState()) ??
+            this.committedRegistries.get(path) ??
+            new SlotRegistry()
+        );
     }
 
     publishInitialClock(): void {
@@ -180,17 +292,9 @@ export class HostPlaybackController {
                 newNorm,
             );
         }
-        if (this.lastPlayback?.kind === 'run') {
-            this.lastPlayback = {
-                ...this.lastPlayback,
-                bufferPath: remapPath(
-                    this.lastPlayback.bufferPath,
-                    oldNorm,
-                    newNorm,
-                ),
-            };
-        }
+        this.lastPlayback = remapPlayback(this.lastPlayback, oldNorm, newNorm);
         remapMapKeys(this.committedRegistries, oldNorm, newNorm);
+        this.queue.remapPath(oldNorm, newNorm);
     }
 
     deletePath(normalized: string): void {
@@ -207,6 +311,7 @@ export class HostPlaybackController {
             this.lastPlayback = null;
         }
         deleteMapKeysUnder(this.committedRegistries, normalized);
+        this.queue.deletePath(normalized);
     }
 
     getCommittedSlotSources(
@@ -248,23 +353,14 @@ export class HostPlaybackController {
         if (this.controlsSincePrepare?.path === normalizedPath) {
             this.controlsSincePrepare.edits.push({ intent, options });
         }
-        if (
-            this.lastPlayback?.kind === 'run' &&
-            this.lastPlayback.bufferPath === normalizedPath
-        ) {
-            const nextSource = patchRunSource(
-                this.lastPlayback.source,
-                committed,
-                intent,
-                options,
-            );
-            if (nextSource !== null) {
-                this.lastPlayback = {
-                    ...this.lastPlayback,
-                    source: nextSource,
-                };
-            }
-        }
+        this.lastPlayback = withControl(
+            this.lastPlayback,
+            normalizedPath,
+            committed,
+            intent,
+            options,
+        );
+        this.queue.applyControl(normalizedPath, intent, options);
         return true;
     }
 
@@ -278,8 +374,7 @@ export class HostPlaybackController {
         // A buffer without a baseline gets a detached registry that joins
         // `committedRegistries` only when `finalizeRun` commits it, so a run
         // that fails or is superseded leaves every baseline untouched.
-        const registry =
-            this.committedRegistries.get(normalizedPath) ?? new SlotRegistry();
+        const registry = this.registryFor(normalizedPath);
         const prepared = prepareScopedRun(
             registry,
             source,
@@ -324,6 +419,16 @@ export class HostPlaybackController {
     ): SessionPlaybackCommand {
         const merged = this.resolveMerge(prepared);
         const { plan } = merged;
+        const now = Date.now();
+        const playing =
+            this.queue.waiting(now)?.playing ?? this.committedState();
+        const runs = this.queue.takeRuns(prepared, {
+            after: plan.nextCommitted,
+            before: prepared.registry.snapshots,
+            bufferPath: normalizedPath,
+            senderId,
+            trigger,
+        });
         prepared.registry.commit(plan.nextCommitted);
         let effectiveSource = merged.effectiveSource;
         const replayed =
@@ -351,7 +456,6 @@ export class HostPlaybackController {
         this.committedRegistries.clear();
         this.committedRegistries.set(normalizedPath, prepared.registry);
 
-        const now = Date.now();
         const settled = settleClockAtHostMs(this.clock, now);
         const scheduled = scheduleRunClock(
             settled,
@@ -361,6 +465,11 @@ export class HostPlaybackController {
             this.isSwitchingTo(settled, normalizedPath),
         );
         this.clock = scheduled.clock;
+        const isWaiting =
+            settled.playing &&
+            trigger !== 'Immediate' &&
+            scheduled.atBar !== undefined;
+        this.queue.setQueued(isWaiting ? { playing, runs } : null);
 
         const command = buildRunCommand({
             atBar: scheduled.atBar,
@@ -402,6 +511,7 @@ export class HostPlaybackController {
     stop(senderId: string): SessionPlaybackCommand {
         this.activeBufferPath = null;
         this.committedRegistries.clear();
+        this.queue.forget();
         const now = Date.now();
         const settled = settleClockAtHostMs(this.clock, now);
         this.clock = {

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * A guest edits the host's files but never saves them: Save says so, and a
- * close that gives up work asks first, without offering to save. Files on the
- * guest's own computer keep every command.
+ * A guest edits the host's files but never saves or closes them: Save says so,
+ * and a close asks the host. Files on the guest's own computer keep every
+ * command.
  */
 
 import { act, createElement } from 'react';
@@ -13,8 +13,11 @@ import type { EditorBuffer } from '../../../types/editor';
 
 const api = vi.hoisted(() => ({
     onContextMenuCommand: vi.fn(() => () => {}),
-    session: { closeSharedEditor: vi.fn(async () => {}) },
-    showCloseSharedDialog: vi.fn(),
+    session: {
+        closeSharedEditor: vi.fn(async () => {}),
+        createUntitled: vi.fn(),
+        requestEditorClose: vi.fn(),
+    },
     showUnsavedChangesDialog: vi.fn(),
 }));
 vi.mock('../../../electronAPI', () => ({ default: api }));
@@ -81,6 +84,7 @@ function render(buffers: EditorBuffer[], activeBufferId?: string) {
             defaultPatch: DEFAULT,
             dispatch,
             saveFile,
+            showNotice,
             workspaceRoot: '/cache/ws',
         });
         const actions = useFileActions({
@@ -154,68 +158,60 @@ describe('saving as a guest', () => {
     });
 });
 
+/** Ways the session a request was made in is over when its answer comes. */
+const SESSION_CHANGES = [
+    ['the session ends', () => setRole(null)],
+    [
+        'the host starts the room again',
+        () => setRole('guest', { selfId: 'me-again' }),
+    ],
+    [
+        'the guest joins another room',
+        () => setRole('guest', { roomCode: 'tide-2' }),
+    ],
+    [
+        'the guest hosts a session',
+        () => setRole('host', { selfId: 'me-again' }),
+    ],
+] as const;
+
 describe('closing as a guest', () => {
-    test.each([
-        ['an untitled buffer', untitled('bass', true), 'untitled-1'],
-        // What others typed before this guest joined does not make it dirty.
-        [
-            'a clean untitled buffer with work in it',
-            untitled('bass'),
-            'untitled-1',
-        ],
-        ['a file with unsaved edits', file(SONG, true), 'song.sl'],
-    ])(
-        '%s asks first, without offering to save',
-        async (_what, buffer, name) => {
-            api.showCloseSharedDialog.mockResolvedValue(false);
-            expect(await close(buffer)).toBe(false);
-            expect(api.session.closeSharedEditor).not.toHaveBeenCalled();
-
-            api.showCloseSharedDialog.mockResolvedValue(true);
-            expect(await close(buffer)).toBe(true);
-            expect(api.session.closeSharedEditor).toHaveBeenCalledTimes(1);
-
-            expect(api.showCloseSharedDialog).toHaveBeenCalledWith(
-                name,
-                buffer.kind,
-            );
-            expect(api.showUnsavedChangesDialog).not.toHaveBeenCalled();
-            expect(saveFile).not.toHaveBeenCalled();
-        },
-    );
-
-    test.each([
-        ['an emptied untitled buffer', untitled(' \n', true)],
-        ['an untouched new buffer', untitled(DEFAULT)],
-        ['a saved file', file(SONG, false)],
-    ])('%s closes without asking', async (_what, buffer) => {
-        expect(await close(buffer)).toBe(true);
-        expect(api.showCloseSharedDialog).not.toHaveBeenCalled();
+    test('leaves the tab open while the host decides', async () => {
+        api.session.requestEditorClose.mockResolvedValue(true);
+        expect(await close(file(SONG, true))).toBe(false);
+        expect(api.session.requestEditorClose).toHaveBeenCalledWith('song.sl');
+        expect(api.session.closeSharedEditor).not.toHaveBeenCalled();
+        expect(api.showUnsavedChangesDialog).not.toHaveBeenCalled();
+        expect(showNotice).toHaveBeenCalledWith(
+            'Asked the host to close song.sl',
+        );
     });
 
-    test.each([
-        ['the session ends', () => setRole(null)],
-        [
-            'the host starts the room again',
-            () => setRole('guest', { selfId: 'me-again' }),
-        ],
-        [
-            'the guest joins another room',
-            () => setRole('guest', { roomCode: 'tide-2' }),
-        ],
-        [
-            'the guest hosts a session',
-            () => setRole('host', { selfId: 'me-again' }),
-        ],
-    ])(
-        'an answer closes nothing once %s while it is asked',
+    test('closes the tab once the host has', async () => {
+        api.session.requestEditorClose.mockResolvedValue(false);
+        expect(await close(untitled(DEFAULT))).toBe(true);
+        expect(api.session.requestEditorClose).toHaveBeenCalledWith(
+            'untitled:1',
+        );
+        expect(api.session.closeSharedEditor).not.toHaveBeenCalled();
+        expect(showNotice).not.toHaveBeenCalled();
+    });
+
+    test('says so when the host cannot be asked', async () => {
+        api.session.requestEditorClose.mockRejectedValue(new Error('gone'));
+        expect(await close(file(SONG, false))).toBe(false);
+        expect(showNotice).toHaveBeenCalledWith("Couldn't close song.sl");
+    });
+
+    test.each(SESSION_CHANGES)(
+        'an answer closes nothing once %s',
         async (_what, change) => {
-            api.showCloseSharedDialog.mockImplementation(async () => {
+            api.session.requestEditorClose.mockImplementation(async () => {
                 change();
-                return true;
+                return false;
             });
             expect(await close(untitled('bass', true))).toBe(false);
-            expect(api.session.closeSharedEditor).not.toHaveBeenCalled();
+            expect(showNotice).not.toHaveBeenCalled();
         },
     );
 
@@ -223,7 +219,78 @@ describe('closing as a guest', () => {
         api.showUnsavedChangesDialog.mockResolvedValue(0);
         expect(await close(file(KEYBINDINGS, true))).toBe(true);
         expect(saveFile).toHaveBeenCalledWith(KEYBINDINGS);
-        expect(api.showCloseSharedDialog).not.toHaveBeenCalled();
+        expect(api.session.requestEditorClose).not.toHaveBeenCalled();
+    });
+});
+
+describe('closing with unsaved edits', () => {
+    test('the host’s Don’t Save drops the edits for everyone', async () => {
+        setRole('host');
+        api.showUnsavedChangesDialog.mockResolvedValue(1);
+        expect(await close(file(SONG, true))).toBe(true);
+        expect(api.session.closeSharedEditor).toHaveBeenCalledWith(
+            'song.sl',
+            true,
+        );
+    });
+
+    test('the host’s Save keeps them', async () => {
+        setRole('host');
+        api.showUnsavedChangesDialog.mockResolvedValue(0);
+        expect(await close(file(SONG, true))).toBe(true);
+        expect(api.session.closeSharedEditor).toHaveBeenCalledWith(
+            'song.sl',
+            false,
+        );
+    });
+
+    test('an answer given after joining a session closes nothing', async () => {
+        setRole(null);
+        api.showUnsavedChangesDialog.mockImplementation(async () => {
+            setRole('guest');
+            return 1;
+        });
+        expect(await close(untitled('bass', true))).toBe(false);
+        expect(api.session.closeSharedEditor).not.toHaveBeenCalled();
+    });
+});
+
+describe('a new untitled buffer in a session', () => {
+    const openNew = async () => {
+        const { tabs } = render([]);
+        await act(async () => tabs.createUntitledFile());
+        return dispatch.mock.calls.map(([action]) => action);
+    };
+
+    test('is the one the host opened', async () => {
+        api.session.createUntitled.mockResolvedValue({ path: 'untitled:4' });
+        expect(await openNew()).toEqual([
+            {
+                activate: true,
+                content: DEFAULT,
+                id: 'untitled-4',
+                type: 'openRemoteUntitled',
+            },
+        ]);
+    });
+
+    test('opens nowhere when the host cannot open it', async () => {
+        api.session.createUntitled.mockRejectedValue(new Error('timed out'));
+        expect(await openNew()).toEqual([]);
+        expect(showNotice).toHaveBeenCalledWith(
+            "Couldn't open a new patch in this session",
+        );
+    });
+
+    test('is the user’s own once the session is over', async () => {
+        api.session.createUntitled.mockImplementation(async () => {
+            setRole(null);
+            throw new Error('session ended');
+        });
+        expect(await openNew()).toEqual([
+            { content: DEFAULT, type: 'createUntitled' },
+        ]);
+        expect(showNotice).not.toHaveBeenCalled();
     });
 });
 

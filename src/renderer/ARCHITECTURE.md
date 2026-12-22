@@ -54,8 +54,8 @@ them, and its next save reports a conflict (`components/SaveConflicts.tsx`).
 A session's files belong to its host, so a guest cannot save, rename or delete
 them. `isManagedByHost` in `session/sessionBridge.ts` says which buffers those
 are: Save is off in the menus, its shortcut shows a notice
-(`components/StatusNotice.tsx`), and closing a buffer with unsaved work warns
-instead of offering to save.
+(`components/StatusNotice.tsx`), and closing a buffer asks the host, which
+answers in `components/SessionCloseRequests.tsx`.
 
 ## The editor
 

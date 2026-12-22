@@ -8,6 +8,7 @@ import type {
     RemoteCursorState,
     SemanticControlIntent,
     SessionAssetSyncState,
+    SessionCancelRunResult,
     SessionClockState,
     SessionControlApplyEvent,
     SessionControlLocks,
@@ -32,7 +33,8 @@ import {
 } from './guestControlHandler';
 import { GuestFileClient } from './guestFileClient';
 import {
-    requestEditorTabChange,
+    requestEditorClose,
+    requestEditorOpen,
     requestUntitledBuffer,
 } from './guestOpenEditors';
 import type { GuestPrepareRequest } from './guestPrepareAssets';
@@ -359,15 +361,15 @@ export class GuestSession implements GuestMessageContext {
     }
 
     openSharedEditor(relativePath: string): Promise<void> {
-        return requestEditorTabChange(this, 'openSharedEditor', relativePath);
+        return requestEditorOpen(this, relativePath);
     }
 
     createUntitledBuffer(content: string): Promise<{ path: string }> {
         return requestUntitledBuffer(this, content);
     }
 
-    closeSharedEditor(relativePath: string): Promise<void> {
-        return requestEditorTabChange(this, 'closeSharedEditor', relativePath);
+    requestEditorClose(relativePath: string): Promise<boolean> {
+        return requestEditorClose(this, relativePath);
     }
 
     commitControlIntent(
@@ -400,6 +402,13 @@ export class GuestSession implements GuestMessageContext {
             'playbackStop',
             {},
         ) as Promise<SessionPlaybackCommand>;
+    }
+
+    cancelQueuedRun(): Promise<SessionCancelRunResult> {
+        return this.transport.sendRpc(
+            'playbackCancel',
+            {},
+        ) as Promise<SessionCancelRunResult>;
     }
 
     async cancelAssetSync(): Promise<boolean> {

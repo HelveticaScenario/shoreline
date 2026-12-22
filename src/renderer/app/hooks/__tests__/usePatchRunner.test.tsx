@@ -11,8 +11,12 @@ const { electronAPI, editorNow, inSession } = vi.hoisted(() => ({
         executeDSL: vi.fn(),
         getStandingRuns: vi.fn(),
         languageServer: { patchClosed: vi.fn() },
-        session: { playbackRun: vi.fn() },
-        synthesizer: { getModuleParams: vi.fn(), stop: vi.fn() },
+        session: { cancelQueuedRun: vi.fn(), playbackRun: vi.fn() },
+        synthesizer: {
+            cancelQueuedUpdate: vi.fn(),
+            getModuleParams: vi.fn(),
+            stop: vi.fn(),
+        },
     },
     inSession: { current: false },
 }));
@@ -249,6 +253,105 @@ describe('a run in a session', () => {
         expect(errors.fail).toHaveBeenCalledWith(
             'Asset sync failed for Guest: disk full',
         );
+    });
+});
+
+describe('cancelling the queued update', () => {
+    const run = {
+        atBar: 4,
+        bufferPath: 'song.sl',
+        clock: {} as never,
+        kind: 'run',
+        senderId: 'sam',
+        seq: 1,
+        source: 'kick: $saw(2)',
+        trigger: 'NextBar',
+    } as const;
+    const cancel = {
+        clock: {} as never,
+        kind: 'cancel',
+        playing: { bufferPath: 'song.sl', source: 'kick: $saw(1)' },
+        senderId: 'sam',
+        seq: 2,
+    } as const;
+    const returnedTo = () =>
+        electronAPI.executeDSL.mock.calls
+            .map(([params]) => params)
+            .filter((params) => params.trigger === 'Immediate')
+            .map((params) => params.source);
+
+    beforeEach(() => {
+        electronAPI.executeDSL.mockResolvedValue(PLAYED);
+        electronAPI.synthesizer.cancelQueuedUpdate.mockResolvedValue(undefined);
+    });
+
+    test('drops it on every peer, which play on', async () => {
+        inSession.current = true;
+        const runner = mountRunner();
+        await act(async () => runner.applySessionPlayback(run));
+        await act(async () => runner.applySessionPlayback(cancel));
+        expect(
+            electronAPI.synthesizer.cancelQueuedUpdate,
+        ).toHaveBeenCalledOnce();
+        await act(async () => runner.settleQueuedUpdate(transport(0, QUEUED)));
+        expect(returnedTo()).toEqual([]);
+        expect(runner.runningBufferId).toBeNull();
+    });
+
+    test('returns to what played when the engine applied it first', async () => {
+        inSession.current = true;
+        const runner = mountRunner();
+        await act(async () => runner.applySessionPlayback(run));
+        await act(async () => runner.applySessionPlayback(cancel));
+        await act(async () => runner.settleQueuedUpdate(transport(QUEUED)));
+        expect(returnedTo()).toEqual(['kick: $saw(1)']);
+    });
+
+    test('returns to what played when it already plays here', async () => {
+        inSession.current = true;
+        const runner = mountRunner();
+        await act(async () => runner.applySessionPlayback(run));
+        await act(async () => runner.settleQueuedUpdate(transport(QUEUED)));
+        await act(async () => runner.applySessionPlayback(cancel));
+        expect(returnedTo()).toEqual(['kick: $saw(1)']);
+        expect(
+            electronAPI.synthesizer.cancelQueuedUpdate,
+        ).not.toHaveBeenCalled();
+    });
+
+    test('a later run is not taken back', async () => {
+        inSession.current = true;
+        const runner = mountRunner();
+        await act(async () => runner.applySessionPlayback(run));
+        await act(async () => runner.applySessionPlayback(cancel));
+        electronAPI.executeDSL.mockResolvedValue({ ...PLAYED, updateId: 8 });
+        await act(async () => runner.applySessionPlayback({ ...run, seq: 3 }));
+        await act(async () => runner.settleQueuedUpdate(transport(8)));
+        expect(returnedTo()).toEqual([]);
+    });
+
+    test.each([
+        ['cancelled', null],
+        ['late', 'Too late to cancel: the update is about to play'],
+        ['none', 'You can only cancel your own updates'],
+    ])('asks the host in a session: %s', async (outcome, told) => {
+        inSession.current = true;
+        const runner = mountRunner();
+        await act(async () => runner.applySessionPlayback(run));
+        electronAPI.session.cancelQueuedRun.mockResolvedValue(outcome);
+        expect(await runner.cancelQueuedUpdate()).toBe(told);
+        expect(
+            electronAPI.synthesizer.cancelQueuedUpdate,
+        ).not.toHaveBeenCalled();
+    });
+
+    test('is the engine’s own outside one', async () => {
+        const runner = mountRunner();
+        expect(await runner.cancelQueuedUpdate()).toBeNull();
+        expect(
+            electronAPI.synthesizer.cancelQueuedUpdate,
+        ).toHaveBeenCalledOnce();
+        expect(electronAPI.session.cancelQueuedRun).not.toHaveBeenCalled();
     });
 });
 

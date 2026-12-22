@@ -2157,24 +2157,6 @@ registerIPCHandler('SHOW_UNSAVED_CHANGES_DIALOG', async (fileName: string) => {
     return result.response; // Returns the button index: 0=Save, 1=Don't Save, 2=Cancel
 });
 
-registerIPCHandler(
-    'SHOW_CLOSE_SHARED_DIALOG',
-    async (name: string, kind: 'file' | 'untitled') => {
-        const result = await dialog.showMessageBox({
-            type: 'warning',
-            buttons: ['Close Anyway', 'Cancel'],
-            defaultId: 1,
-            cancelId: 1,
-            message: `Close ${name} for everyone?`,
-            detail:
-                kind === 'untitled'
-                    ? "This can't be undone. To keep it, ask the host to save it first."
-                    : 'It has unsaved edits. To keep them, ask the host to save it first. Otherwise they are lost when the session ends.',
-        });
-        return result.response === 0;
-    },
-);
-
 // Config IPC handlers
 registerIPCHandler('CONFIG_READ', () => {
     configStore.ensureExists();
@@ -2982,6 +2964,9 @@ const sessionManager = new SessionManager({
             content,
             filePath,
         });
+    },
+    onNotice: (notice) => {
+        sendToMainWindow(IPC_CHANNELS.SESSION_ON_NOTICE, notice);
     },
     onPathDeleted: (event) => {
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_PATH_DELETED, event);

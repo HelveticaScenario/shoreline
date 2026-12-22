@@ -35,7 +35,12 @@ export function createSessionSim(options: {
             return Promise.resolve({});
         },
     });
-    const playback = new HostPlaybackController(bridge, () => {});
+    /** Everything the host told the engines, in order. */
+    const commands: SessionPlaybackCommand[] = [];
+    const dropped: Array<{ by: string; senderIds: readonly string[] }> = [];
+    const playback = new HostPlaybackController(bridge, (command) => {
+        commands.push(command);
+    });
     let slotClaims: HostSlotClaims | null = null;
 
     const peerDocs = createPeerDocs({
@@ -77,6 +82,7 @@ export function createSessionSim(options: {
         docs,
         files: {} as HostFileStore,
         isDisposed: () => false,
+        onRunsDropped: (senderIds, by) => dropped.push({ by, senderIds }),
         peerRegistry: { guests: new Map() } as unknown as HostPeerRegistry,
         playback,
         slotClaims,
@@ -108,13 +114,16 @@ export function createSessionSim(options: {
     };
 
     return {
+        cancel: (senderId: string) => runner.cancelQueued(senderId),
         claimOwners,
+        commands,
         committedSource,
         dispose: peerDocs.dispose,
         disconnect: (peerId: string) => {
             peerDocs.disconnect(peerId);
             claims.releaseLocksOf(peerId);
         },
+        dropped,
         docText: () => docs.getContent(filePath) ?? '',
         editAt: peerDocs.editAt,
         editReplace: peerDocs.editReplace,

@@ -12,7 +12,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { vi } from 'vitest';
 import { URI } from '@codingame/monaco-vscode-api/vscode/vs/base/common/uri';
 import type {
+    InitialHostBuffer,
     SessionControlApplyEvent,
+    SessionNotice,
     SessionPlaybackCommand,
     SessionSnapshot,
 } from '../../../shared/sessionTypes';
@@ -60,6 +62,8 @@ export class Peer {
     readonly playbacks: SessionPlaybackCommand[] = [];
     /** The patch this peer runs and its engine. */
     readonly engine = new RunningPatchStub();
+    /** What this peer's user was told in passing. */
+    readonly notices: string[] = [];
     /** The session path of every Yjs update main sent this renderer. */
     readonly yjsUpdates: string[] = [];
     manager!: SessionManager;
@@ -72,6 +76,7 @@ export class Peer {
         controlApply: new RendererEvent<SessionControlApplyEvent>(),
         cursor: new RendererEvent<never>(),
         fileSaved: new RendererEvent<never>(),
+        notice: new RendererEvent<SessionNotice>(),
         pathDeleted: new RendererEvent<never>(),
         pathRenamed: new RendererEvent<never>(),
         playback: new RendererEvent<SessionPlaybackCommand>(),
@@ -137,10 +142,14 @@ export class Peer {
                 this.invoke(() => this.manager.approveJoinRequest(id)),
             closeFile: (rel: string) =>
                 this.invoke(() => this.manager.closeFile(rel)),
-            closeSharedEditor: (rel: string) =>
-                this.invoke(() => this.manager.closeSharedEditor(rel)),
+            closeSharedEditor: (rel: string, discard: boolean) =>
+                this.invoke(() => this.manager.closeSharedEditor(rel, discard)),
             commitControl: (intent: never) =>
                 this.invoke(() => this.manager.commitControlIntent(intent)),
+            createUntitled: (content: string) =>
+                this.invoke(() => this.manager.createUntitledBuffer(content)),
+            declineClose: (rel: string) =>
+                this.invoke(() => this.manager.declineClose(rel)),
             getDocState: (rel: string) =>
                 this.invoke(() => this.manager.getDocState(rel)),
             getState: () => this.invoke(() => this.manager.getSnapshot()),
@@ -152,6 +161,7 @@ export class Peer {
             onControlApply: this.events.controlApply.subscribe,
             onCursor: this.events.cursor.subscribe,
             onFileSaved: this.events.fileSaved.subscribe,
+            onNotice: this.events.notice.subscribe,
             onPathDeleted: this.events.pathDeleted.subscribe,
             onPathRenamed: this.events.pathRenamed.subscribe,
             onPlayback: this.events.playback.subscribe,
@@ -167,10 +177,14 @@ export class Peer {
                 ),
             playbackStop: () =>
                 this.invoke(() => this.manager.requestPlaybackStop()),
+            requestEditorClose: (rel: string) =>
+                this.invoke(() => this.manager.requestEditorClose(rel)),
             sendLiveControl: (event: never) =>
                 this.invoke(() => this.manager.sendLiveControl(event)),
             setControlLock: (rel: string, id: string, locked: boolean) =>
                 this.invoke(() => this.manager.setControlLock(rel, id, locked)),
+            shareBuffer: (buffer: InitialHostBuffer) =>
+                this.invoke(() => this.manager.shareBuffer(buffer)),
             updateCursor: (cursor: never) =>
                 this.invoke(() => this.manager.updateLocalCursor(cursor)),
         },
@@ -192,6 +206,7 @@ export class Peer {
             onClockConfig: () => {},
             onControlApply: (e) => this.send(this.events.controlApply, e),
             onFileSaved: () => {},
+            onNotice: (notice) => this.send(this.events.notice, notice),
             onPlaybackCommand: (cmd) => this.send(this.events.playback, cmd),
             onStateChange: (s) => this.send(this.events.state, s),
             onYjsUpdate: (e) => {

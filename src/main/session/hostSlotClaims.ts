@@ -8,6 +8,7 @@ import { HostFacetTracker } from './hostFacetTracker';
 import type { HostPlaybackController } from './hostPlayback';
 import { isSlotBroken } from './hostSlotTree';
 import { normalizeRelativePath } from './hostWorkspaceFs';
+import type { PendingOwners } from './pendingFacets';
 import type { ControlMessage } from './protocolSchemas';
 import type { DocTextMutation } from './docTextMutation';
 import type { WorkspaceDocStore } from './workspaceDoc';
@@ -168,8 +169,8 @@ export class HostSlotClaims {
     }
 
     /**
-     * Settles claims after a run commits: those of other buffers end, and
-     * the edits that now play stop being pending.
+     * Settles claims once `normalized` plays: those of other buffers end, and
+     * the edits that play stop being pending.
      */
     settleCommittedRun(normalized: string): void {
         this.facetTracker.clearExcept(normalized);
@@ -178,6 +179,28 @@ export class HostSlotClaims {
         if (cleared || settled) {
             this.broadcastClaims();
         }
+    }
+
+    captureOwners(): PendingOwners {
+        return this.facetTracker.captureOwners();
+    }
+
+    /**
+     * Settles claims after a queued update is cancelled: its edits are
+     * pending again, in the buffer that goes on playing, for who made them.
+     * `ownersBefore` is who owned them before each run it held, oldest first.
+     */
+    settleCancelledRun(
+        normalized: string,
+        ownersBefore: readonly PendingOwners[],
+    ): void {
+        const text = this.deps.docs.getContent(normalized);
+        if (text !== null) {
+            for (const owners of ownersBefore.toReversed()) {
+                this.facetTracker.restoreOwners(normalized, text, owners);
+            }
+        }
+        this.settleCommittedRun(normalized);
     }
 
     /** Forgets every edit and claim when playback stops. */

@@ -37,12 +37,12 @@ color and its pending edits back, and no host can recognise it in another room.
 
 Each connection carries four channels (`protocol.ts`):
 
-| Channel   | Carries                                                                             |
-| --------- | ----------------------------------------------------------------------------------- |
-| `control` | JSON messages: peers, tabs, edit owners, control moves, runs, clock pings           |
-| `yjs`     | Edits to the shared text                                                            |
-| `assets`  | Samples, images and video, in pieces                                                |
-| `rpc`     | A guest's requests to the host: open or close a tab, write a control change, update |
+| Channel   | Carries                                                                                           |
+| --------- | ------------------------------------------------------------------------------------------------- |
+| `control` | JSON messages: peers, tabs, edit owners, control moves, runs, clock pings                         |
+| `yjs`     | Edits to the shared text                                                                          |
+| `assets`  | Samples, images and video, in pieces                                                              |
+| `rpc`     | A guest's requests to the host: open or close a tab, write a control change, update or cancel one |
 
 A `control` message too big to send whole goes compressed and in pieces
 (`controlChunks.ts`).
@@ -63,10 +63,15 @@ that changes on the host's disk during a session counts as the host's edit.
 A guest edits, and leaves the files to the host: it cannot save, create, rename,
 move or delete one. The host answers no request that would
 (`hostRpc.ts`), and the guest's own `sessionManager.ts` and interface refuse
-first. A guest can open an untitled buffer, which is shared text until the host
-saves it. Closing one drops its text for everyone, while a closed file's edits
-stay in the host's copy until the session ends. The host never gives an untitled
-number out twice in a session, so a late close can't reach a newer buffer.
+first.
+
+The host also owns the list of open tabs (`hostOpenEditors.ts`). A guest asks for
+a new untitled buffer or a close, and its own tabs change when the host's list
+does. A tab without unsaved edits closes at once. Otherwise the host's user is
+asked to save, drop or keep the edits
+(`src/renderer/components/SessionCloseRequests.tsx`), and a guest hears if the
+tab is kept. The host never gives an untitled number out twice in a session, as a
+guest may still hold the text of a closed one.
 
 The editor uses a Yjs document outside a session too, so undo works the same
 alone and together: it takes back only your own edits.
@@ -109,6 +114,14 @@ Whoever presses Update, the host does the work (`hostPlaybackRunner.ts`):
    patch and swaps it in when the position comes.
 
 A newer update or a stop takes the place of one still being prepared.
+
+Cancelling takes back only the canceller's own updates. An update waiting for its
+bar can hold several people's, so the host keeps what each one changed and what
+plays until they land (`hostRunQueue.ts`, `hostQueuedRuns.ts`). On a cancel it
+tells every engine to drop the update, returns to what plays, and queues the
+others' changes again, perhaps for a later bar. If those no longer run on their
+own, whoever made them is told. A cancel too close to the bar for every peer to
+hear of it is refused.
 
 ## One clock
 
@@ -155,7 +168,8 @@ them in a folder laid out like the host's, so patches need no changes.
 ## Rules
 
 - **The host decides.** A guest asks and shows the answer; it never changes
-  shared state on its own, apart from typing.
+  shared state on its own, apart from typing and the sound of a control or MIDI
+  note it plays.
 - **Nothing from the network is trusted.** Every message is size-limited and
   checked against a schema (`protocolSchemas.ts`, `protocolControlSchemas.ts`),
   and every path must stay inside the workspace (`hostWorkspaceFs.ts`).

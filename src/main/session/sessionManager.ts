@@ -3,9 +3,11 @@ import Hyperswarm from 'hyperswarm';
 import type {
     ControlCommitResult,
     HostSessionOptions,
+    InitialHostBuffer,
     JoinSessionOptions,
     RemoteCursorState,
     SemanticControlIntent,
+    SessionCancelRunResult,
     SessionControlApplyEvent,
     SessionPlaybackCommand,
     SessionPlaybackRunResult,
@@ -89,11 +91,11 @@ export class SessionManager {
         return this.active;
     }
 
-    /** The hosted session, for changes to the workspace folder's files. */
+    /** The hosted session, for what only the host does. */
     private requireHost(): HostSession {
         const active = this.requireActive();
         if (!(active instanceof HostSession)) {
-            throw new Error('Only the host can change files in this session');
+            throw new Error('Only the host can do that in this session');
         }
         return active;
     }
@@ -317,9 +319,36 @@ export class SessionManager {
         );
     }
 
-    closeSharedEditor(relativePath: string): Promise<void> {
+    /** Closes a tab for everyone; `discard` drops a file's unsaved edits. */
+    closeSharedEditor(relativePath: string, discard: boolean): Promise<void> {
         return Promise.resolve().then(() =>
-            this.requireActive().closeSharedEditor(relativePath),
+            this.requireHost().closeSharedEditor(relativePath, discard),
+        );
+    }
+
+    /**
+     * Asks the host to close a tab. Returns whether the host's user has to
+     * decide, which they do when it has unsaved edits.
+     */
+    requestEditorClose(relativePath: string): Promise<boolean> {
+        return Promise.resolve().then(() => {
+            const active = this.requireActive();
+            if (!(active instanceof GuestSession)) {
+                throw new Error('Only a guest asks the host to close a tab');
+            }
+            return active.requestEditorClose(relativePath);
+        });
+    }
+
+    declineClose(relativePath: string): void {
+        if (this.active instanceof HostSession) {
+            this.active.declineClose(relativePath);
+        }
+    }
+
+    shareBuffer(buffer: InitialHostBuffer): Promise<void> {
+        return Promise.resolve().then(() =>
+            this.requireHost().shareBuffer(buffer),
         );
     }
 
@@ -419,6 +448,12 @@ export class SessionManager {
     requestPlaybackStop(): Promise<SessionPlaybackCommand> {
         return Promise.resolve().then(() =>
             this.requireActive().requestPlaybackStop(),
+        );
+    }
+
+    cancelQueuedRun(): Promise<SessionCancelRunResult> {
+        return Promise.resolve().then(() =>
+            this.requireActive().cancelQueuedRun(),
         );
     }
 
