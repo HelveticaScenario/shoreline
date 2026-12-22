@@ -192,8 +192,7 @@ pub(super) fn parse_midi_message(
 
     let message = match status {
         0x90 if data2 > 0 => {
-            // Note On, ending the note first if this player already holds it
-            state.lift(player, device, timestamp_us, (channel, data1, 0));
+            let held = state.held.holds(player, device.as_str(), (channel, data1));
             let note_on = Message::MidiNoteOn(MidiNoteOn {
                 device: device_opt,
                 channel,
@@ -201,6 +200,11 @@ pub(super) fn parse_midi_message(
                 velocity: data2,
             });
             if state.push(timestamp_us, note_on) {
+                if held {
+                    // End the earlier strike once the new one sounds, so that
+                    // the note carries on without a gap.
+                    state.lift(player, device, timestamp_us, (channel, data1, 0));
+                }
                 state.held.press(player, device.as_str(), (channel, data1));
             }
             return;
@@ -300,6 +304,12 @@ pub(super) fn parse_midi_message(
 
     if let Some(msg) = message {
         let data = [status_byte, data1, data2];
+        // A pedal two people press on one device name comes up with the last.
+        let pedal_lift = status == 0xB0 && data1 == 64 && data2 < 64;
+        if pedal_lift && state.held.others_hold(player, device.as_str(), data) {
+            state.held.move_control(player, device.as_str(), data);
+            return;
+        }
         if state.held.returns_to_rest(player, device.as_str(), data) {
             state.push_unchecked(timestamp_us, msg);
         } else if !state.push(timestamp_us, msg) {

@@ -157,7 +157,8 @@ device → sender's engine, at once
   hears everyone, and one that names a controller hears everyone's controller of
   that name. The engine keeps track of what each person holds on each device
   (`crates/modular/src/midi/held.rs`), so each of them ends only their own
-  notes.
+  notes. A pedal pressed by several people on one device name comes up for the
+  modules when the last of them lifts it.
 - **Leaving.** The host lets go of what a leaving guest holds, and the other
   guests do so when that guest is gone from the list of peers. Whoever leaves
   lets go of what everyone else holds.

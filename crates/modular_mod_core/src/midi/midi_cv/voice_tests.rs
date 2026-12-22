@@ -1,24 +1,30 @@
 //! Which voices sound as keys and pedals go down and come up.
 
 use super::*;
+use modular_runtime::types::PatchUpdateHandler;
 
-const KEYS: &str = "Launchkey";
-const OTHER_KEYS: &str = "Keystep";
+pub(super) const KEYS: &str = "Launchkey";
+pub(super) const OTHER_KEYS: &str = "Keystep";
 
-struct Player(MidiCv);
+pub(super) struct Player(pub(super) MidiCv);
 
 impl Player {
-    fn new(lanes: usize, poly_mode: PolyMode, mono_mode: MonoMode) -> Self {
+    pub(super) fn new(lanes: usize, poly_mode: PolyMode, mono_mode: MonoMode) -> Self {
+        Self::with(MidiCvParams {
+            device: None,
+            lanes,
+            channel: None,
+            poly_mode,
+            mono_mode,
+            pitch_bend_range: 2,
+        })
+    }
+
+    fn with(params: MidiCvParams) -> Self {
+        let lanes = params.lanes;
         Self(MidiCv {
             outputs: MidiCvOutputs::default(),
-            params: MidiCvParams {
-                device: None,
-                lanes,
-                channel: None,
-                poly_mode,
-                mono_mode,
-                pitch_bend_range: 2,
-            },
+            params,
             state: MidiCvState::default(),
             lane_state: vec![MidiCvLane::default(); lanes].into(),
             _block_index: Default::default(),
@@ -28,26 +34,43 @@ impl Player {
         })
     }
 
-    fn poly(poly_mode: PolyMode) -> Self {
+    /// Update the patch with some params changed, handing the held notes on as
+    /// a swap does.
+    pub(super) fn edit(&mut self, change: impl FnOnce(&mut MidiCvParams)) {
+        let mut params = self.0.params.clone();
+        change(&mut params);
+        let mut next = Self::with(params).0;
+        std::mem::swap(&mut next.state, &mut self.0.state);
+        let shared = next.lane_state.len().min(self.0.lane_state.len());
+        next.lane_state[..shared].swap_with_slice(&mut self.0.lane_state[..shared]);
+        next.on_patch_update();
+        self.0 = next;
+    }
+
+    pub(super) fn poly(poly_mode: PolyMode) -> Self {
         Self::new(4, poly_mode, MonoMode::Last)
     }
 
-    fn mono(mono_mode: MonoMode) -> Self {
+    pub(super) fn mono(mono_mode: MonoMode) -> Self {
         Self::new(1, PolyMode::Rotate, mono_mode)
     }
 
-    fn on_from(&mut self, device: &str, channel: u8, note: u8) {
+    pub(super) fn on_from(&mut self, device: &str, channel: u8, note: u8) {
+        self.strike_from(device, channel, note, 100);
+    }
+
+    fn strike_from(&mut self, device: &str, channel: u8, note: u8, velocity: u8) {
         self.0
             .on_midi_note_on(&MidiNoteOn {
                 device: Some(DeviceName::intern(device)),
                 channel,
                 note,
-                velocity: 100,
+                velocity,
             })
             .unwrap();
     }
 
-    fn off_from(&mut self, device: &str, channel: u8, note: u8) {
+    pub(super) fn off_from(&mut self, device: &str, channel: u8, note: u8) {
         self.0
             .on_midi_note_off(&MidiNoteOff {
                 device: Some(DeviceName::intern(device)),
@@ -58,26 +81,30 @@ impl Player {
             .unwrap();
     }
 
-    fn on(&mut self, note: u8) {
+    pub(super) fn on(&mut self, note: u8) {
         self.on_from(KEYS, 0, note);
     }
 
-    fn off(&mut self, note: u8) {
+    pub(super) fn off(&mut self, note: u8) {
         self.off_from(KEYS, 0, note);
     }
 
-    fn pedal(&mut self, down: bool) {
+    pub(super) fn pedal(&mut self, down: bool) {
+        self.pedal_from(KEYS, 0, down);
+    }
+
+    pub(super) fn pedal_from(&mut self, device: &str, channel: u8, down: bool) {
         self.0
             .on_midi_cc(&MidiControlChange {
-                device: Some(DeviceName::intern(KEYS)),
-                channel: 0,
+                device: Some(DeviceName::intern(device)),
+                channel,
                 cc: 64,
                 value: if down { 127 } else { 0 },
             })
             .unwrap();
     }
 
-    fn press(&mut self, channel: u8, note: u8, pressure: u8) {
+    pub(super) fn press(&mut self, channel: u8, note: u8, pressure: u8) {
         self.0
             .on_midi_poly_pressure(&MidiPolyPressure {
                 device: Some(DeviceName::intern(KEYS)),
@@ -89,7 +116,7 @@ impl Player {
     }
 
     /// The note each voice plays, or `None` while its gate is low.
-    fn voices(&self) -> Vec<Option<u8>> {
+    pub(super) fn voices(&self) -> Vec<Option<u8>> {
         self.0
             .lane_state
             .iter()
@@ -97,12 +124,12 @@ impl Player {
             .collect()
     }
 
-    fn sounding(&self) -> Vec<u8> {
+    pub(super) fn sounding(&self) -> Vec<u8> {
         self.voices().into_iter().flatten().collect()
     }
 
     /// Whether the first voice retriggered since the last call.
-    fn retriggered(&mut self) -> bool {
+    pub(super) fn retriggered(&mut self) -> bool {
         let gate = &mut self.0.lane_state[0].retrigger_gate;
         let fired = gate.process() > GATE_LOW_VOLTAGE;
         gate.set_state(TempGateState::Low, TempGateState::Low, 0);
@@ -290,4 +317,70 @@ fn mpe_channels_release_their_own_voice() {
     assert_eq!(keys.0.lane_state[1].voice.aftertouch, 90);
     keys.off_from(KEYS, 2, 60);
     assert_eq!(keys.voices(), [Some(60), None, None, None]);
+}
+
+#[test]
+fn a_note_that_lost_its_voice_leaves_someone_elses_playing() {
+    for pedal in [false, true] {
+        let mut keys = Player::poly(PolyMode::Rotate);
+        for note in [60, 60, 64, 67, 72] {
+            keys.on(note);
+        }
+        assert_eq!(keys.voices(), [Some(72), Some(60), Some(64), Some(67)]);
+        keys.pedal(pedal);
+        keys.off(60);
+        keys.pedal(false);
+        assert_eq!(keys.voices(), [Some(72), Some(60), Some(64), Some(67)]);
+        keys.off(60);
+        assert_eq!(keys.voices(), [Some(72), None, Some(64), Some(67)]);
+    }
+}
+
+#[test]
+fn a_channel_is_sustained_until_its_last_pedal_comes_up() {
+    for mut keys in [Player::poly(PolyMode::Rotate), Player::mono(MonoMode::Last)] {
+        keys.pedal(true);
+        keys.pedal_from(OTHER_KEYS, 0, true);
+        keys.on(60);
+        keys.off(60);
+        keys.pedal_from(OTHER_KEYS, 0, false);
+        assert_eq!(keys.sounding(), [60]);
+        // A pedal nobody pressed changes nothing, and one pedal sustains
+        // every device on its channel.
+        keys.pedal_from("Stray", 0, false);
+        keys.on_from(OTHER_KEYS, 0, 60);
+        keys.off_from(OTHER_KEYS, 0, 60);
+        keys.pedal_from(OTHER_KEYS, 1, false);
+        assert!(!keys.sounding().is_empty());
+        keys.pedal(false);
+        assert!(keys.sounding().is_empty());
+    }
+}
+
+/// The input layer ends the earlier strike right after a repeated note-on.
+#[test]
+fn a_repeated_note_carries_on_without_a_gap() {
+    let mut mono = Player::mono(MonoMode::Last);
+    mono.on(60);
+    assert!(mono.retriggered());
+    mono.on(60);
+    mono.off(60);
+    assert!(!mono.retriggered());
+    assert_eq!(mono.sounding(), [60]);
+
+    // Whichever note has priority, it plays at the velocity last struck.
+    for mode in [MonoMode::First, MonoMode::Lowest, MonoMode::Highest] {
+        let mut mono = Player::mono(mode);
+        mono.strike_from(KEYS, 0, 60, 30);
+        mono.strike_from(KEYS, 0, 60, 90);
+        assert_eq!(mono.0.lane_state[0].voice.velocity, 90, "{mode:?}");
+    }
+
+    let mut reuse = Player::poly(PolyMode::Reuse);
+    reuse.on(60);
+    reuse.on(60);
+    reuse.off(60);
+    assert_eq!(reuse.voices(), [Some(60), None, None, None]);
+    reuse.off(60);
+    assert!(reuse.sounding().is_empty());
 }

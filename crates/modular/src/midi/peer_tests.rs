@@ -165,7 +165,7 @@ fn each_person_ends_their_own_note_on_a_shared_device_name() {
 }
 
 #[test]
-fn a_note_struck_twice_without_letting_go_ends_before_it_starts_again() {
+fn a_note_struck_twice_without_letting_go_ends_once_for_each_strike() {
     let manager = MidiInputManager::new();
     play(&manager, "a", KEYS, &[&[0x90, 60, 100], &[0x90, 60, 90]]);
     play(&manager, "a", KEYS, &[&[0x80, 60, 0]]);
@@ -173,11 +173,53 @@ fn a_note_struck_twice_without_letting_go_ends_before_it_starts_again() {
         drain(&manager),
         [
             "Launchkey: on 0.60",
-            "Launchkey: off 0.60",
             "Launchkey: on 0.60",
+            "Launchkey: off 0.60",
             "Launchkey: off 0.60",
         ]
     );
+}
+
+#[test]
+fn a_repeated_note_with_no_room_leaves_the_first_playing() {
+    let manager = MidiInputManager::new();
+    play(&manager, "a", KEYS, &[&[0x90, 60, 100]]);
+    for index in 1..MIDI_BUFFER_SIZE {
+        let status = 0x91 + (index / 128) as u8;
+        play(&manager, "a", KEYS, &[&[status, (index % 128) as u8, 100]]);
+    }
+    play(&manager, "a", KEYS, &[&[0x90, 60, 90]]);
+    assert_eq!(drain(&manager).len(), MIDI_BUFFER_SIZE);
+    play(&manager, "a", KEYS, &[&[0x80, 60, 0]]);
+    assert_eq!(drain(&manager), ["Launchkey: off 0.60"]);
+}
+
+#[test]
+fn a_shared_pedal_comes_up_with_the_last_foot() {
+    let manager = MidiInputManager::new();
+    play(&manager, "a", KEYS, &[&[0xB0, 64, 127]]);
+    play(&manager, "b", KEYS, &[&[0xB0, 64, 127]]);
+    play(&manager, "b", "Keystep", &[&[0xB0, 64, 127]]);
+    drain(&manager);
+    // Anything below 64 is up.
+    play(&manager, "b", KEYS, &[&[0xB0, 64, 63]]);
+    assert!(drain(&manager).is_empty());
+    play(&manager, "b", "Keystep", &[&[0xB0, 64, 0]]);
+    assert_eq!(drain(&manager), ["Keystep: cc 0.64=0"]);
+    play(&manager, "a", KEYS, &[&[0xB0, 64, 0]]);
+    assert_eq!(drain(&manager), ["Launchkey: cc 0.64=0"]);
+    manager.release_peer(None);
+    assert!(drain(&manager).is_empty());
+}
+
+#[test]
+fn a_leaving_peer_leaves_both_halves_of_a_mod_wheel_someone_else_holds() {
+    let manager = MidiInputManager::new();
+    play(&manager, "a", KEYS, &[&[0xB0, 1, 90]]);
+    play(&manager, "b", KEYS, &[&[0xB0, 1, 40], &[0xB0, 33, 5]]);
+    drain(&manager);
+    manager.release_peer(Some("a"));
+    assert!(drain(&manager).is_empty());
 }
 
 #[test]

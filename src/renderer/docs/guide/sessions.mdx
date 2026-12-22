@@ -49,7 +49,9 @@ you leave.
 
 What anyone plays on a MIDI controller or the computer keyboard plays for
 everyone. You hear your own notes at once, and the others hear them as soon as
-they cross the network.
+they cross the network. A note sounds until everyone holding it lets go, and a
+sustain pedal holds everyone's notes on its MIDI channel until the last pedal on
+that channel comes up.
 
 A `$midiCV` or `$midiCC` with no `device` hears everyone together. One that names
 a `device` hears everyone whose controller has exactly that name. The same

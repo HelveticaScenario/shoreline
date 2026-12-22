@@ -8,7 +8,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use modular_core::types::{
-    DeviceName, Message, MidiControlChange, MidiNoteOff, MidiNoteOn, ProcessingMode,
+    DeviceName, Message, MidiControlChange, MidiNoteOff, MidiNoteOn, ProcessingMode, SameIds,
 };
 use serde_json::json;
 
@@ -41,19 +41,19 @@ static GLOBAL: CountingAllocator = CountingAllocator;
 
 #[test]
 fn playing_midi_cv_is_allocation_free() {
-    let (mut patch, _) = insert(
-        [(
-            "keys",
-            "$midiCV",
-            json!({ "lanes": 4 }),
-            ProcessingMode::Block,
-        )],
-        48000.0,
-        1,
-    )
-    .expect("insert_modules failed");
-    patch.rebuild_message_listeners();
-    patch.connect_all();
+    let keys = |params| {
+        let modules = [("keys", "$midiCV", params, ProcessingMode::Block)];
+        let (mut patch, _) = insert(modules, 48000.0, 1).expect("insert_modules failed");
+        patch.rebuild_message_listeners();
+        patch.connect_all();
+        patch
+    };
+    let mut patch = keys(json!({ "lanes": 4 }));
+    // Edits that keep some of what is held and turn the rest down.
+    let edits = [
+        keys(json!({ "lanes": 2, "device": "Keystep" })),
+        keys(json!({ "lanes": 1, "channel": 2 })),
+    ];
 
     let mut messages = Vec::new();
     for name in ["Launchkey", "Keystep"] {
@@ -87,10 +87,19 @@ fn playing_midi_cv_is_allocation_free() {
         }
         messages.push(pedal(0));
     }
+    // The last pedal stays down, so that the edits have notes to carry over.
+    messages.pop();
 
     COUNTING.store(true, Ordering::SeqCst);
     for message in &messages {
         patch.dispatch_message(message).unwrap();
+    }
+    let mut current = &patch;
+    for edited in &edits {
+        let module = &edited.sampleables["keys"];
+        module.transfer_state_from(current.sampleables["keys"].as_ref(), &SameIds);
+        module.on_patch_update();
+        current = edited;
     }
     COUNTING.store(false, Ordering::SeqCst);
 

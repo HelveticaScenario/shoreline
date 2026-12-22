@@ -46,6 +46,11 @@ impl HeldInputs {
         self.entry(player, device).notes.insert(note);
     }
 
+    pub(super) fn holds(&self, player: &Player, device: &str, note: (u8, u8)) -> bool {
+        self.get(player, device)
+            .is_some_and(|held| held.notes.contains(&note))
+    }
+
     /// `player` lets go of a note, returning whether they held it.
     pub(super) fn lift(&mut self, player: &Player, device: &str, note: (u8, u8)) -> bool {
         self.held
@@ -126,8 +131,13 @@ impl HeldInputs {
     }
 
     /// Whether someone else, on a device named `device`, holds the control
-    /// that `data` moves away from rest.
+    /// that `data` moves. The fine half of the mod wheel goes with the wheel, as
+    /// on its own it would pair with where `player` left the coarse half.
     pub(super) fn others_hold(&self, player: &Player, device: &str, data: [u8; 3]) -> bool {
+        let data = match data {
+            [status @ 0xB0..=0xBF, 33, _] => [status, 1, 0],
+            other => other,
+        };
         let Some((control, _)) = resting_control(data) else {
             return false;
         };
@@ -151,10 +161,11 @@ impl HeldInputs {
 /// The control a message moves and whether it moves it to rest, for the
 /// controls that keep shaping a sound once nobody touches them: the mod wheel,
 /// the sustain pedal, pitch bend and pressure. Other controllers are knobs
-/// that stay where they are left.
+/// that stay where they are left. The pedal is up below 64, as `$midiCV` has it.
 fn resting_control([status, data1, data2]: [u8; 3]) -> Option<(Control, bool)> {
     match (status & 0xF0, data1) {
-        (0xB0, 1 | 64) | (0xA0, _) => Some(((status, data1), data2 == 0)),
+        (0xB0, 64) => Some(((status, data1), data2 < 64)),
+        (0xB0, 1) | (0xA0, _) => Some(((status, data1), data2 == 0)),
         (0xD0, _) => Some(((status, 0), data1 == 0)),
         (0xE0, _) => Some(((status, 0), (data1, data2) == (0, 0x40))),
         _ => None,
