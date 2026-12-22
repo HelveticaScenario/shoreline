@@ -21,11 +21,13 @@ pub(super) type Moved = (Option<DeviceName>, u8, u8);
 
 /// What a captured message moves, if it is a movement.
 pub(super) fn raw_movement(RawMidi { device, data }: &RawMidi) -> Option<Moved> {
-    let selector = match data[0] & 0xF0 {
+    // A device that closed left no bytes.
+    let status = *data.first()?;
+    let selector = match status & 0xF0 {
         0xA0 | 0xB0 => data[1],
         _ => 0,
     };
-    is_continuous(data).then(|| (Some(device.clone()), data[0], selector))
+    is_continuous(data).then(|| (Some(device.clone()), status, selector))
 }
 
 /// What a parsed message moves, if it is a movement.

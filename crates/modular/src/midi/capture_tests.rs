@@ -128,3 +128,18 @@ fn a_closing_device_tells_peers_though_someone_else_holds_its_control() {
     assert!(drain(&manager).is_empty());
     assert_eq!(manager.take_captured(), [raw(KEYBOARD_DEVICE, &[])]);
 }
+
+#[test]
+fn a_device_that_closes_in_a_full_capture_still_tells_peers() {
+    let manager = MidiInputManager::new();
+    counting_wake(&manager);
+    manager.push_keyboard(&[0x90, 60, 100]);
+    manager.release_device(KEYBOARD_DEVICE);
+    for step in 0..6000u32 {
+        manager.push_keyboard(&[0xE0, 0, (step % 100) as u8]);
+    }
+    let captured = manager.take_captured();
+    assert!(captured.len() < 5000);
+    assert_eq!(captured[1], raw(KEYBOARD_DEVICE, &[]));
+    assert_eq!(captured.last(), Some(&raw(KEYBOARD_DEVICE, &[0xE0, 0, 99])));
+}
