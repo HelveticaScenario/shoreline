@@ -103,11 +103,35 @@ export function tokenEdits(before: string, after: string): SourceEdit[] {
     }
     const a = tokensOf(before);
     const b = tokensOf(after);
-    const runs = commonRuns(
-        a.length,
-        b.length,
-        (i, j) => a[i].text === b[j].text,
+    const isSame = (i: number, j: number) => a[i]?.text === b[j]?.text;
+    const shorter = Math.min(a.length, b.length);
+    // What the ends share is left alone, so that a word replaced by one like
+    // its neighbour is not read as the neighbour moving.
+    let head = 0;
+    while (head < shorter && isSame(head, head)) {
+        head++;
+    }
+    let tail = 0;
+    while (
+        tail < shorter - head &&
+        isSame(a.length - 1 - tail, b.length - 1 - tail)
+    ) {
+        tail++;
+    }
+    const inner = commonRuns(
+        a.length - head - tail,
+        b.length - head - tail,
+        (i, j) => isSame(head + i, head + j),
     );
+    const runs = [
+        { i: 0, j: 0, length: head },
+        ...(inner ?? []).map(({ i, j, length }) => ({
+            i: head + i,
+            j: head + j,
+            length,
+        })),
+        { i: a.length - tail, j: b.length - tail, length: tail },
+    ];
 
     const edits: SourceEdit[] = [];
     let from = 0;
@@ -122,7 +146,7 @@ export function tokenEdits(before: string, after: string): SourceEdit[] {
             edits.push(edit);
         }
     };
-    for (const { i, j, length } of runs ?? []) {
+    for (const { i, j, length } of runs) {
         for (let at = 0; at < length; at++) {
             const token = a[i + at];
             const { start } = b[j + at];

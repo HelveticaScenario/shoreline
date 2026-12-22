@@ -40,6 +40,12 @@ describe('tokenEdits', () => {
         expect(edit).toEqual({ end: 2, start: 0, text: '\u{1F601}' });
     });
 
+    test('a word replaced by one like its neighbour leaves the neighbour', () => {
+        expect(tokenEdits('c2 g2 c2', 'g2 g2 c2')).toEqual([
+            { end: 1, start: 0, text: 'g' },
+        ]);
+    });
+
     test('the edits of any two texts turn one into the other', () => {
         const random = seededRandom(7);
         const pieces = [

@@ -118,8 +118,7 @@ pub type ParamsDeserializer =
 // Utilities
 // ---------------------------------------------------------------------------
 
-/// Remove `__argument_spans` (the deserializers reject it). The spans are read
-/// from the raw params elsewhere, so they aren't returned here.
+/// Remove `__argument_spans`, which the deserializers reject.
 pub fn strip_argument_spans(params: serde_json::Value) -> serde_json::Value {
     match params {
         serde_json::Value::Object(mut obj) => {

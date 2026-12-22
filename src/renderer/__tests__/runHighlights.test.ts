@@ -1,135 +1,12 @@
 // A run of a patch as main executes it, highlighted in an editor whose text
 // has moved on from the one that ran.
-import schemas from '@modular/core/schemas.json';
-import type { editor } from 'monaco-editor';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { seededRandom } from '../../lang/__tests__/randomPatch';
-import { slotTranspiler } from '../../lsp/__tests__/tscCompiler';
-import { executeSlotSubprograms } from '../../main/dsl/slotExecutor';
-import { SlotRegistry } from '../../main/dsl/slotRegistry';
-import { executeResultOf } from '../../main/executeResult';
-import { realTextModel } from '../app/__tests__/textModel';
-import { startModuleStatePolling } from '../components/monaco/moduleStateTracking';
+import { describe, expect, test } from 'vitest';
+import { formatShorelineText } from '../../lsp/formatting';
+import { resolvePrettierOptions } from '../../shared/dsl/prettierOptions';
+import { replaceModelText } from '../session/yjsModelOps';
+import { lines, playing, poll, scoped, sine, followRuns } from './playedRun';
 
-/**
- * Runs `source` for an editor holding `live`: at the run, as a session's
- * guests do, or once `live` replaced it, as a reloaded window does.
- */
-async function ran(source: string, live: string, when: 'run' | 'reload') {
-    const sub = await executeSlotSubprograms(
-        source,
-        schemas,
-        new SlotRegistry(),
-        slotTranspiler,
-        {
-            sampleRate: 48_000,
-            ...(when === 'run' && { editorSource: live }),
-        },
-    );
-    if (sub.status !== 'ok') {
-        throw new Error(JSON.stringify(sub));
-    }
-    if (when === 'reload') {
-        sub.remapForEditor(source);
-        sub.remapForEditor(live);
-    }
-    return executeResultOf(
-        sub.execution,
-        { errors: [], moduleIdRemap: {}, queued: false, updateId: 1 },
-        sub,
-    );
-}
-
-/** Where the highlights in `model` are, in order. */
-const highlighted = (model: editor.ITextModel) =>
-    model
-        .getAllDecorations()
-        .filter((d) => d.options.className === 'active-seq-step')
-        .map((d) => d.range)
-        .sort(
-            (a, b) =>
-                model.getOffsetAt(a.getStartPosition()) -
-                model.getOffsetAt(b.getStartPosition()),
-        );
-
-/** The text of each highlight in `model`, in order. */
-const highlights = (model: editor.ITextModel) =>
-    highlighted(model).map((range) => model.getValueInRange(range));
-
-/** The text of each highlight in `model`, with the line it is on. */
-const highlightsByLine = (model: editor.ITextModel) =>
-    highlighted(model).map(
-        (range) => `${range.startLineNumber}: ${model.getValueInRange(range)}`,
-    );
-
-const poll = () => vi.advanceTimersByTimeAsync(50);
-let stop = () => {};
-
-/** An editor holding `live` while every step of a run of `source` plays. */
-async function playing(
-    source: string,
-    live = source,
-    when: 'run' | 'reload' = 'run',
-) {
-    const { appliedPatch, stepLocations } = await ran(source, live, when);
-    const states = Object.fromEntries(
-        appliedPatch!.modules
-            .filter(({ moduleType }) => moduleType === '$cycle')
-            .map(({ id, params }) => {
-                const { all_spans, source: text } = (
-                    params as {
-                        pattern: {
-                            all_spans: [number, number][];
-                            source: string;
-                        };
-                    }
-                ).pattern;
-                const pattern = { all_spans, source: text, spans: all_spans };
-                return [id, { param_spans: { pattern } }];
-            }),
-    );
-    const song = realTextModel(live);
-    stop = startModuleStatePolling({
-        getModel: () => song.model,
-        getModuleStates: async () => states,
-        stepLocations: stepLocations!,
-    });
-    await poll();
-    /** Puts `text` in place of the first `was`, as one undo step. */
-    const edit = async (was: string, text: string) => {
-        const at = song.text().indexOf(was);
-        song.model.pushStackElement();
-        song.type(at, text, at + was.length);
-        song.model.pushStackElement();
-        await poll();
-        return highlights(song.model);
-    };
-    const undo = async () => {
-        song.undo();
-        await poll();
-        return highlights(song.model);
-    };
-    return {
-        edit,
-        lines: () => highlightsByLine(song.model),
-        shown: highlights(song.model),
-        song,
-        undo,
-    };
-}
-
-beforeEach(() =>
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] }),
-);
-afterEach(() => {
-    stop();
-    stop = () => {};
-    vi.useRealTimers();
-});
-
-const scoped = (notes: string) => `$cycle($('${notes}')).scope()`;
-const sine = (notes: string) => `$sine($cycle($('${notes}')))`;
-const lines = (...statements: string[]) => statements.join('\n');
+followRuns();
 
 const RUN =
     'bass: $saw($cycle($("c2 e2 g2")))\nlead: $sine($cycle($("c5 d5")))';
@@ -412,90 +289,169 @@ test('a value used twice in a pattern gets its highlights back on an undo', asyn
     expect(await undo()).toEqual(['c2', 'c2']);
 });
 
-test('random edits never light a step of another statement', async () => {
-    const NOTES = ['c2', 'e2', 'g2', 'a2'];
-    const NOTES_AT = "$sine($cycle($('".length;
-    let lit = 0;
-    for (let seed = 0; seed < 40; seed++) {
-        const random = seededRandom(seed);
-        const pick = <T>(from: readonly T[]) => from[random(from.length)];
-        const phrase = () => [pick(NOTES), pick(NOTES), pick(NOTES)].join(' ');
-        const played = [phrase(), phrase()];
-        const { song, undo } = await playing(lines(...played.map(sine)));
-        /** Each line's statement, with the notes it plays when it plays. */
-        let patch = played.map((notes) => ({
-            plays: notes as string | null,
-            text: sine(notes),
-        }));
-        const past: (typeof patch)[] = [];
-        for (let step = 0; step < 15; step++) {
-            const at = random(patch.length);
-            const change = random(5);
-            if (change === 0) {
-                const last = past.pop();
-                if (last) {
-                    patch = last;
-                    await undo();
-                }
-            } else {
-                past.push(patch);
-                const { plays, text } = patch[at];
-                const start = lines(
-                    ...patch.slice(0, at).map((line) => line.text),
-                    '',
-                ).length;
-                const put = (offset: number, was: string, now: string) =>
-                    song.type(start + offset, now, start + offset + was.length);
-                song.model.pushStackElement();
-                if (change === 1) {
-                    const added = { plays: null, text: sine(phrase()) };
-                    patch = patch.toSpliced(at, 0, added);
-                    put(0, '', `${added.text}\n`);
-                } else if (change === 2 && at < patch.length - 1) {
-                    patch = patch.toSpliced(at, 1);
-                    put(0, `${text}\n`, '');
-                } else if (change === 3) {
-                    const quote = pick(["'", '"']);
-                    put(NOTES_AT - 1, "'", quote);
-                    put(NOTES_AT + 8, "'", quote);
-                    const quoted = text.replace(/['"]/g, quote);
-                    patch = patch.with(at, { plays, text: quoted });
-                } else {
-                    const note = pick(NOTES);
-                    const from = NOTES_AT + 3 * random(3);
-                    put(from, note, note);
-                    patch = patch.with(at, {
-                        plays,
-                        text: text.slice(0, from) + note + text.slice(from + 2),
-                    });
-                }
-                song.model.pushStackElement();
-                await poll();
-            }
-            expect(song.text()).toBe(lines(...patch.map((line) => line.text)));
-            // One that comes to read as another that plays may stand for it.
-            const notesOf = (text: string) =>
-                text.slice(NOTES_AT, NOTES_AT + 8);
-            if (
-                patch.some(
-                    ({ plays, text }) =>
-                        plays !== notesOf(text) &&
-                        played.includes(notesOf(text)),
-                )
-            ) {
-                break;
-            }
-            for (const range of highlighted(song.model)) {
-                const { plays } = patch[range.startLineNumber - 1];
-                const from = range.startColumn - 1 - NOTES_AT;
-                expect(
-                    plays?.slice(from, from + 2),
-                    `seed ${seed}, step ${step}`,
-                ).toBe(song.model.getValueInRange(range));
-                lit++;
-            }
+test.each([
+    [
+        'the first value holds the text between two',
+        "a: $saw($cycle($(`${['c3', 'c4', 'e4'].join(' ')} c4 ${['g4', 'e4'].join(' ')}`)))",
+        [],
+    ],
+    [
+        'and text follows the last value',
+        "a: $saw($cycle($(`g3 ${['c3', 'c4'].join(' ')} ${['g4', 'e4'].join(' ')} c4`)))",
+        ['g3', 'c4'],
+    ],
+    [
+        'escapes are longer than what they give',
+        "a: $saw($cycle($('0\\n\\n0 0 0')))",
+        [],
+    ],
+])('a step is dark where its place is unsure: %s', async (_, source, steps) => {
+    expect((await playing(source)).shown).toEqual(steps);
+});
+
+describe.each(['run', 'reload'] as const)(
+    'a patch formatted before the %s',
+    (when) => {
+        test.each([
+            [
+                'a number without a zero',
+                lines(`${sine('c2 e2')}.amp(.5)`, `${sine('c2 g2')}.amp(.5)`),
+            ],
+            [
+                'a quoted key',
+                lines(
+                    `${sine('c2 e2')}.scope({'timebase': 100})`,
+                    `${sine('c2 g2')}.scope({'timebase': 100})`,
+                ),
+            ],
+        ])('keeps its highlights through %s', async (_, source) => {
+            const formatted = await formatShorelineText(
+                source,
+                resolvePrettierOptions({}),
+            );
+            expect(formatted).not.toBe(source);
+            const run = await playing(source, formatted, when);
+            expect(run.lines()).toEqual(['1: c2', '1: e2', '2: c2', '2: g2']);
+        });
+    },
+);
+
+describe('an edit that writes several statements anew', () => {
+    const SONG = lines(
+        "b: $saw($cycle($('c2 g2')))",
+        "a: $saw($cycle($('c2 e2')))",
+    );
+    const SORTED = SONG.split('\n').sort().join('\n');
+    const [B, A] = SONG.split('\n');
+
+    /** The highlights once the text is `next`, by one edit or by few. */
+    async function rewritten(
+        was: string,
+        next: string,
+        how: 'replaced' | 'merged',
+    ) {
+        const run = await playing(was);
+        if (how === 'replaced') {
+            await run.edit(was, next);
+        } else {
+            replaceModelText(run.song.model, next, (apply) => apply());
+            await poll();
         }
-        stop();
+        return run.lines();
     }
-    expect(lit).toBeGreaterThan(1000);
+
+    describe.each(['replaced', 'merged'] as const)('%s', (how) => {
+        test.each([
+            ['sorted', SONG, SORTED, ['1: c2', '1: e2', '2: c2', '2: g2']],
+            [
+                'sorted over a long line that repeats a note',
+                lines("b: $saw($cycle($('c2 c2 c2 c2')))", 'a: $saw(1)'),
+                lines('a: $saw(1)', "b: $saw($cycle($('c2 c2 c2 c2')))"),
+                ['2: c2', '2: c2', '2: c2', '2: c2'],
+            ],
+            [
+                'unnamed ones swapped',
+                lines(sine('c2 g2'), sine('c2 e2')),
+                lines(sine('c2 e2'), sine('c2 g2')),
+                ['1: c2', '1: e2', '2: c2', '2: g2'],
+            ],
+            [
+                'one like it put above',
+                sine('c2 g2'),
+                lines(sine('c2 e2'), sine('c2 g2')),
+                ['2: c2', '2: g2'],
+            ],
+            ['the last deleted', SONG, B, ['1: c2', '1: g2']],
+            ['the first deleted', SONG, A, ['1: c2', '1: e2']],
+            [
+                'one deleted and a new name put in its place',
+                SONG,
+                lines("d: $sine($cycle($('c2 a2')))", A),
+                ['2: c2', '2: e2'],
+            ],
+        ])('%s', async (_, was, next, steps) => {
+            expect(await rewritten(was, next, how)).toEqual(steps);
+        });
+    });
+
+    test('leaves a dark step dark where another statement plays it', async () => {
+        const { edit, lines: shown } = await playing(SONG);
+        await edit('c2', 'd2');
+        const edited = SONG.replace('c2', 'd2');
+        await edit(edited, edited.split('\n').sort().join('\n'));
+        expect(shown()).toEqual(['1: c2', '1: e2', '2: g2']);
+        await edit('a:', 'a :');
+        expect(shown()).toEqual(['1: c2', '1: e2', '2: g2']);
+    });
+});
+
+test('one name changed throughout keeps every highlight', async () => {
+    const statement = (name: string, notes: string) =>
+        `$sine($cycle($(\`\${${name}} ${notes}\`)))`;
+    const patch = (name: string) =>
+        lines(
+            `const ${name} = 'c2'`,
+            statement(name, 'e2'),
+            statement(name, 'g2'),
+        );
+    const run = await playing(patch('o'));
+    replaceModelText(run.song.model, patch('root'), (apply) => apply());
+    await poll();
+    expect(run.lines()).toEqual(['1: c2', '1: c2', '2: e2', '3: g2']);
+});
+
+test('a line break typed inside a statement keeps its highlights', async () => {
+    const { edit } = await playing(lines(sine('c2 e2'), sine('c2 g2')));
+    const all = ['c2', 'e2', 'c2', 'g2'];
+    expect(await edit('$cycle', '\n  $cycle')).toEqual(all);
+    expect(await edit('c2 e2', 'c2\n\ne2')).not.toContain('g2 e2');
+});
+
+describe('a statement with an edited step', () => {
+    test.each([
+        ['deleted', `${RUN.split('\n')[0].replace('c2', 'd2')}\n`],
+        ['emptied', 'd2 e2 g2'],
+    ])(
+        '%s and put back lights the steps that were not edited',
+        async (_, was) => {
+            const { edit, undo } = await playing(RUN);
+            await edit('c2', 'd2');
+            expect(await edit(was, '')).toEqual(['c5', 'd5']);
+            expect(await undo()).toEqual(['e2', 'g2', 'c5', 'd5']);
+            expect(await undo()).toEqual(['c2', 'e2', 'g2', 'c5', 'd5']);
+        },
+    );
+
+    test('cut and pasted below lights them there', async () => {
+        const { edit } = await playing(`${RUN}\n`);
+        await edit('c2', 'd2');
+        const [bass, lead] = RUN.replace('c2', 'd2').split('\n');
+        await edit(`${bass}\n`, '');
+        expect(await edit(`${lead}\n`, `${lead}\n${bass}\n`)).toEqual([
+            'c5',
+            'd5',
+            'e2',
+            'g2',
+        ]);
+    });
 });

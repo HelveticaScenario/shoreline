@@ -506,7 +506,7 @@ export class DSLContext {
             }
 
             // The spans place the steps of a pattern in the patch
-            // (`stepLocations`) and the errors of a param.
+            // (`stepLocations`).
             if (Object.keys(mergedArgumentSpans).length > 0) {
                 params[ARGUMENT_SPANS_KEY] = mergedArgumentSpans;
             }

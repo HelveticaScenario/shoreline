@@ -25,6 +25,7 @@ export {
 export * from './topLevelStatements';
 export * from './slotTree';
 export * from './semanticFacets';
+export { canonicalFingerprint } from './facets/syntax';
 export { lcsPairs } from './lcs';
 export * from './sourceMap';
 export * from './astLiterals';

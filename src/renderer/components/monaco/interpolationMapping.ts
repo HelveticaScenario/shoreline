@@ -32,14 +32,15 @@ function interpolationsOf(literal: string): SourceSpan[] {
 }
 
 /**
- * The regions of a template, found by the text between them. Text that a value
- * happens to hold too can be taken for the template's own, so this is for a
- * template whose values only a run can tell.
+ * The regions of a template, found by the text between them, for one whose
+ * values only a run can tell. A value may hold that text too, so these are
+ * the regions with that text as early as it can be, and as late. A place the
+ * two agree on is sure.
  */
 function regionsByText(
     literal: string,
     evaluated: string,
-): InterpolationRegion[] | null {
+): InterpolationRegion[][] {
     const content = literal.slice(1, -1);
     const spans: SourceSpan[] = [];
     for (const span of interpolationsOf(literal)) {
@@ -51,27 +52,35 @@ function regionsByText(
             spans.push(span);
         }
     }
-    const textAfter = (i: number) =>
-        content.slice(spans[i]?.end ?? 0, spans[i + 1]?.start);
-    if (spans.length === 0 || !evaluated.startsWith(textAfter(-1))) {
-        return null;
+    const first = spans[0].start;
+    const last = evaluated.length - (content.length - spans.at(-1)!.end);
+    const between = spans
+        .slice(1)
+        .map(({ start }, i) => content.slice(spans[i].end, start));
+    const early: number[] = [];
+    let at = first;
+    for (const text of between) {
+        const found = evaluated.indexOf(text, at);
+        early.push(found);
+        at = found + text.length;
     }
-    const regions: InterpolationRegion[] = [];
-    let evaluatedStart = textAfter(-1).length;
-    for (const [i, source] of spans.entries()) {
-        const text = textAfter(i);
-        const next =
-            i === spans.length - 1
-                ? evaluated.lastIndexOf(text)
-                : evaluated.indexOf(text, evaluatedStart);
-        if (next < evaluatedStart) {
-            return null;
-        }
-        const evaluatedLength = next - evaluatedStart;
-        regions.push({ evaluatedLength, evaluatedStart, source });
-        evaluatedStart = next + text.length;
+    const late: number[] = [];
+    at = last;
+    for (const text of between.toReversed()) {
+        at = evaluated.lastIndexOf(text, at - text.length);
+        late.unshift(at);
     }
-    return regions;
+    return [early, late].map((starts) =>
+        spans.map((source, i) => {
+            const evaluatedStart =
+                i === 0 ? first : starts[i - 1] + between[i - 1].length;
+            return {
+                evaluatedLength: (starts[i] ?? last) - evaluatedStart,
+                evaluatedStart,
+                source,
+            };
+        }),
+    );
 }
 
 /** The regions of a template whose every value has a known place. */
@@ -127,6 +136,9 @@ function fits(
     let source = 0;
     let at = 0;
     for (const region of regions) {
+        if (region.evaluatedLength < 0) {
+            return false;
+        }
         const text = content.slice(source, region.source.start);
         if (evaluated.slice(at, region.evaluatedStart) !== text) {
             return false;
@@ -164,20 +176,22 @@ function ownTextLocator(
     });
     if (interpolationsOf(literal).length === 0) {
         const content = literal.slice(1, -1);
-        return (start, end) =>
-            content.slice(start, end) === evaluated.slice(start, end)
-                ? placeAt(start, end)
-                : null;
+        return content === evaluated ? placeAt : () => null;
     }
-    const regions =
-        regionsByResolution(literal, resolutions) ??
-        regionsByText(literal, evaluated);
-    if (!regions || !fits(literal, regions, evaluated)) {
+    const resolved = regionsByResolution(literal, resolutions);
+    const [regions, others = regions] = resolved
+        ? [resolved]
+        : regionsByText(literal, evaluated);
+    if (![regions, others].every((found) => fits(literal, found, evaluated))) {
         return () => null;
     }
+    const sourceOffset = (offset: number, edge: 'start' | 'end') => {
+        const found = toSourceOffset(regions, offset, edge);
+        return found === toSourceOffset(others, offset, edge) ? found : null;
+    };
     return (start, end) => {
-        const from = toSourceOffset(regions, start, 'start');
-        const to = toSourceOffset(regions, end, 'end');
+        const from = sourceOffset(start, 'start');
+        const to = sourceOffset(end, 'end');
         return from === null || to === null ? null : placeAt(from, to);
     };
 }

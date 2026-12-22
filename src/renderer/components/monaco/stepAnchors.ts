@@ -9,12 +9,20 @@
  */
 
 import type { editor, IRange } from 'monaco-editor';
-import type { SourceSpan } from '@shoreline/lang';
+import { isSameSpan, overlaps, type SourceSpan } from '@shoreline/lang';
 import type { StepLocations } from '../../../shared/ipcTypes';
 import { createModelRanges, type ModelRanges } from '../../app/modelAnchors';
 import { spanLocator } from './interpolationMapping';
 import { rangeOfSpan } from './positions';
-import { anyQuotes, carryBetween, PatchText } from './statementCarry';
+import {
+    anyQuotes,
+    carryByText,
+    carryLost,
+    carryTracked,
+    isEditWithinStatement,
+    type KnownPlace,
+    PatchText,
+} from './statementCarry';
 
 /** The steps of one pattern source, as the engine reports them. */
 export interface PlayingSteps {
@@ -36,6 +44,12 @@ interface WrittenStep {
 
 type Places = readonly (SourceSpan | null)[];
 
+/** A text and where each step is in it. */
+interface PlacedText {
+    text: PatchText;
+    places: Places;
+}
+
 /** The anchors of one pattern source's steps. */
 interface StepAnchors {
     /** The text the anchors are for. */
@@ -45,14 +59,19 @@ interface StepAnchors {
     /** Which step each span is. */
     indexOfSpan: Map<string, number>;
     ranges: ModelRanges;
-    /** Where each step is in the model at `version`. */
-    places: Places;
+    /** The model's text when it was last read, and where each step is in it. */
+    now: PlacedText & {
+        /**
+         * Where each step's range is: its place, or, for one that has none,
+         * where it was lost. Null once that is not known either.
+         */
+        spans: Places;
+    };
     version: number;
-    /**
-     * The last text in which every step had a place, and those places. A step
-     * that loses its place is looked for from here.
-     */
-    base: { text: PatchText; places: Places };
+    /** The last text in which every step had a place. */
+    whole: PlacedText;
+    /** The last text before a step lost its place, or null when none has. */
+    beforeLoss: PlacedText | null;
 }
 
 const spanId = ([start, end]: [number, number]) => `${start}:${end}`;
@@ -65,14 +84,12 @@ const JOINS_AFTER = /[\w#^%.$-]/;
 const sameHoweverFormatted = (text: string) =>
     anyQuotes(text).replace(/\$\{[^]*\}/, (value) => value.replace(/\s/g, ''));
 
-const isSameSpan = (a: SourceSpan, b: SourceSpan) =>
-    a.start === b.start && a.end === b.end;
-
-const overlaps = (a: SourceSpan, b: SourceSpan) =>
-    a.start < b.end && b.start < a.end;
-
 const touches = (a: SourceSpan, b: SourceSpan | null) =>
     b !== null && a.start <= b.end && b.start <= a.end;
+
+/** Whether every step that can have a place has one. */
+const isWhole = (steps: StepAnchors['steps'], places: Places) =>
+    steps.every((step, i) => !step || places[i]);
 
 /** The anchors of the steps of a playing patch in one model. */
 export class PatchStepAnchors {
@@ -104,7 +121,10 @@ export class PatchStepAnchors {
         } else if (anchors.version !== this.model.getVersionId()) {
             this.follow(anchors);
         }
-        const { indexOfSpan, places } = anchors;
+        const {
+            indexOfSpan,
+            now: { places },
+        } = anchors;
         return state.spans.flatMap((span) => {
             const index = indexOfSpan.get(spanId(span));
             const place = index === undefined ? null : places[index];
@@ -149,21 +169,23 @@ export class PatchStepAnchors {
                     ),
                 },
         );
-        const carry = carryBetween(this.ran, this.liveText(), [], false);
+        const carry = carryByText(this.ran, this.liveText());
         const places = written.map((place, i) =>
             this.reading(steps[i], place && carry(place)),
         );
-        const anchors = {
-            base: { places: written, text: this.ran },
+        const now = { places, spans: places, text: this.liveText() };
+        return {
+            beforeLoss: null,
             indexOfSpan: new Map(spans.map((span, i) => [spanId(span), i])),
-            places,
+            now,
             ranges: this.rangesOver(places),
             source: state.source,
             steps,
             version: this.model.getVersionId(),
+            whole: isWhole(steps, places)
+                ? now
+                : { places: written, text: this.ran },
         };
-        this.rebase(anchors);
-        return anchors;
     }
 
     private rangesOver(places: Places): ModelRanges {
@@ -175,45 +197,93 @@ export class PatchStepAnchors {
 
     /** Bring the places up to date with the model's edits. */
     private follow(anchors: StepAnchors): void {
-        const { ranges, steps } = anchors;
-        const tracked = steps.map((_, i) => this.spanOf(ranges.getRange(i)));
+        const { now: last, ranges, steps } = anchors;
+        const text = this.liveText();
         anchors.version = this.model.getVersionId();
-        anchors.places = steps.map((step, i) => this.reading(step, tracked[i]));
-        if (this.rebase(anchors)) {
-            return;
+        const tracked = steps.map((_, i) => this.spanOf(ranges.getRange(i)));
+        const followed = tracked.flatMap((after, i) => {
+            const before = last.spans[i];
+            return after && before
+                ? [{ after: after.start, before: before.start }]
+                : [];
+        });
+        const isInStatement = isEditWithinStatement(last.text, text, followed);
+        const kept = isInStatement
+            ? steps.map((step, i) => this.reading(step, tracked[i]))
+            : null;
+        const moved = kept
+            ? { places: kept, spans: tracked }
+            : this.moved(anchors, tracked, followed);
+        const { spans } = moved;
+        let { places } = moved;
+        if (last.places.some((place, i) => place && !places[i])) {
+            anchors.beforeLoss = last;
         }
         // Text put back, by an undo or by hand, is outside the range that was
         // over it.
-        const places = this.withRestored(anchors, tracked);
-        if (places.some((place, i) => place && !anchors.places[i])) {
+        for (const from of [anchors.beforeLoss, anchors.whole]) {
+            if (from && !isWhole(steps, places)) {
+                places = this.withRestored(steps, { places, spans }, from);
+            }
+        }
+        anchors.now = {
+            places,
+            spans: places.map((place, i) => place ?? spans[i]),
+            text,
+        };
+        if (places !== kept) {
             ranges.clear();
-            anchors.places = places;
-            anchors.ranges = this.rangesOver(
-                places.map((place, i) => place ?? tracked[i]),
-            );
-            this.rebase(anchors);
+            anchors.ranges = this.rangesOver(anchors.now.spans);
+        }
+        if (isWhole(steps, places)) {
+            anchors.whole = anchors.now;
+            anchors.beforeLoss = null;
         }
     }
 
-    /** Makes the live text the base when every step has a place in it. */
-    private rebase(anchors: StepAnchors): boolean {
-        const { places, steps } = anchors;
-        const isWhole = steps.every((step, i) => !step || places[i]);
-        if (isWhole) {
-            anchors.base = { places, text: this.liveText() };
-        }
-        return isWhole;
+    /**
+     * Where each step and its range are after an edit that may have moved,
+     * added or removed statements. In one that reads the same each is where it
+     * was. In any other it must be where the editor moved it too.
+     */
+    private moved(
+        { now: last, steps }: StepAnchors,
+        tracked: Places,
+        followed: readonly KnownPlace[],
+    ): { places: Places; spans: Places } {
+        const carry = carryTracked(last.text, this.liveText(), followed);
+        const spans = last.spans.map((span, i): SourceSpan | null => {
+            // A range with nothing left in it is carried by what follows it.
+            const isEmpty = span?.start === span?.end;
+            const carried =
+                span && carry(isEmpty ? { ...span, end: span.end + 1 } : span);
+            if (
+                !carried ||
+                !(carried.isInSameText || carried.start === tracked[i]?.start)
+            ) {
+                return null;
+            }
+            const { end, start } = carried;
+            return { end: isEmpty ? start : end, start };
+        });
+        return {
+            places: steps.map((step, i) =>
+                last.places[i] ? this.reading(step, spans[i]) : null,
+            ),
+            spans,
+        };
     }
 
     /**
      * The places, with each step that has none given the one it has when
-     * carried from the base, unless another step is there. In a statement that
-     * reads differently that must be where its range in `tracked` is, since a
-     * step that reads the same may have been written elsewhere.
+     * carried from `base`, unless another step is there. In a statement that
+     * reads differently that must be where it was lost, since a step that
+     * reads the same may have been written elsewhere.
      */
     private withRestored(
-        { base, places, steps }: StepAnchors,
-        tracked: Places,
+        steps: StepAnchors['steps'],
+        { places, spans }: { places: Places; spans: Places },
+        base: PlacedText,
     ): Places {
         const known = places.flatMap((place, i) => {
             const before = base.places[i];
@@ -221,7 +291,7 @@ export class PatchStepAnchors {
                 ? [{ after: place.start, before: before.start }]
                 : [];
         });
-        const carry = carryBetween(base.text, this.liveText(), known, true);
+        const carry = carryLost(base.text, this.liveText(), known);
         const restored = [...places];
         for (const [i, step] of steps.entries()) {
             const before = base.places[i];
@@ -229,8 +299,11 @@ export class PatchStepAnchors {
                 continue;
             }
             const carried = carry(before);
-            const last = tracked[i];
-            if (!carried?.isInSameText && last && !touches(last, carried)) {
+            const lostAt = spans[i];
+            if (
+                !carried?.isInSameText &&
+                !(lostAt && touches(lostAt, carried))
+            ) {
                 continue;
             }
             const place = this.reading(step, carried);
