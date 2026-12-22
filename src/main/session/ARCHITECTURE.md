@@ -71,7 +71,8 @@ passes cursors on, so everyone repeats theirs when someone joins.
 
 Clicking a participant jumps to their cursor, and following one keeps it in view
 until the user takes the editor back (`src/renderer/session/peerFollowView.ts`).
-Both wait for the file to open and its shared text to load. Following never
+Both open only files among the shared tabs, as a cursor can outlive its file's
+tab for a moment, and wait for the shared text to load. Following never
 moves your own caret, and the others keep seeing it where you left it, so two
 people who follow each other cannot drag each other from file to file.
 

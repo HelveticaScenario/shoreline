@@ -1,8 +1,12 @@
 import type { editor, IPosition } from 'monaco-editor';
 import type { RemoteCursorState } from '../../shared/sessionTypes';
 import type { Monaco } from '../hooks/useCustomMonaco';
-import { EDITOR_COMMAND_SOURCE } from '../keybindings/dispatch';
-import { getPeerTarget, releasePeer, subscribePeerTarget } from './peerFollow';
+import {
+    getPeerTarget,
+    releasePeer,
+    subscribePeerTarget,
+    type PeerTarget,
+} from './peerFollow';
 import {
     getSessionBridgeState,
     getSessionCursors,
@@ -16,16 +20,25 @@ import {
     subscribeSessionDocs,
 } from './sessionEditorBinding';
 
-/** The sources of a selection change the user made with the mouse or keys. */
-const USER_SOURCES = new Set(['mouse', 'keyboard', EDITOR_COMMAND_SOURCE]);
+/**
+ * The sources of a selection change that follows from an edit, a fold or a
+ * buffer being shown. Any other means the user moved the caret, by hand or by a
+ * jump: to a track, a definition or a search result.
+ */
+const PASSIVE_SOURCES = new Set([
+    'model',
+    'modelChange',
+    'restoreState',
+    'viewModel',
+]);
 
 export interface PeerFollowHost {
     /**
      * Show the session file at `path`, opening it if needed. A file that took
-     * a while to open is shown only if `isWanted` still holds.
+     * a while to load is opened and shown only if `isWanted` still holds.
      */
     showFile: (path: string, isWanted: () => boolean) => Promise<void>;
-    onJumpFailed: () => void;
+    onJumpFailed: (peerName: string, path: string) => void;
 }
 
 /** Null while the shared text has yet to load or to reach the cursor. */
@@ -38,6 +51,13 @@ function cursorPosition(
     }
     const offset = resolveSessionRelPos(cursor.filePath, cursor.relPos);
     return offset === null ? null : model.getPositionAt(offset);
+}
+
+/** Whether `path` is a tab everyone has. A cursor can outlive its file's tab
+ *  for a moment, and opening that file would give this user a tab of their own. */
+function isShared(path: string): boolean {
+    const { openEditors } = getSessionBridgeState().snapshot;
+    return openEditors?.includes(path) ?? false;
 }
 
 /** Release the peer once the user takes the editor into their own hands. */
@@ -53,7 +73,7 @@ function releaseOnUserInput(
             }
         }),
         editor.onDidChangeCursorSelection(({ source }) => {
-            if (USER_SOURCES.has(source)) {
+            if (!PASSIVE_SOURCES.has(source) && !isSessionApplyingRemote()) {
                 releasePeer();
             }
         }),
@@ -82,23 +102,28 @@ export function attachPeerFollow(
      *  the followed cursor moves. */
     let revealed: { target: unknown; position: IPosition } | null = null;
 
-    const show = (path: string): void => {
-        const target = getPeerTarget();
-        if (!target || opening === path) {
+    const show = (target: PeerTarget, peerName: string, path: string): void => {
+        const fail = () => {
+            if (target.mode === 'jump' && getPeerTarget() === target) {
+                releasePeer();
+                host.onJumpFailed(peerName, path);
+            }
+        };
+        if (!isShared(path)) {
+            fail();
+            return;
+        }
+        if (opening === path) {
             return;
         }
         opening = path;
         const isWanted = () =>
             getPeerTarget() === target &&
+            isShared(path) &&
             getSessionCursors().get(target.peerId)?.filePath === path;
         void host
             .showFile(path, isWanted)
-            .catch(() => {
-                if (target.mode === 'jump' && getPeerTarget() === target) {
-                    releasePeer();
-                    host.onJumpFailed();
-                }
-            })
+            .catch(fail)
             .finally(() => {
                 if (opening === path) {
                     opening = null;
@@ -112,10 +137,8 @@ export function attachPeerFollow(
             return;
         }
         const { snapshot } = getSessionBridgeState();
-        if (
-            snapshot.status !== 'connected' ||
-            !snapshot.peers.some((p) => p.id === target.peerId)
-        ) {
+        const peer = snapshot.peers.find((p) => p.id === target.peerId);
+        if (snapshot.status !== 'connected' || !peer) {
             releasePeer();
             return;
         }
@@ -132,7 +155,7 @@ export function attachPeerFollow(
             !model ||
             modelUriToSessionBufferPath(model.uri) !== cursor.filePath
         ) {
-            show(cursor.filePath);
+            show(target, peer.name, cursor.filePath);
             return;
         }
         const position = cursorPosition(model, cursor);

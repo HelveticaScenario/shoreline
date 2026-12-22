@@ -18,9 +18,6 @@ import { executeCommand, getCommand } from './commands';
 import { isSurfaceCommand, runSurfaceCommand } from './surfaceCommands';
 import { runSessionUndoRedo } from '../session/sessionBridge';
 
-/** The source Monaco reports for what a command dispatched here changes. */
-export const EDITOR_COMMAND_SOURCE = 'shoreline.keybinding';
-
 let activeEditor: editor.IStandaloneCodeEditor | null = null;
 
 export function setActiveEditor(ed: editor.IStandaloneCodeEditor | null): void {
@@ -73,7 +70,8 @@ export function dispatchCommand(
         return true;
     }
     // `trigger` routes editor actions (incl. registerAction2 commands via the
-    // command service), core editor commands, and clipboard.
-    ed.trigger(EDITOR_COMMAND_SOURCE, id, args);
+    // command service), core editor commands, and clipboard; the source
+    // string is informational only.
+    ed.trigger('shoreline.keybinding', id, args);
     return true;
 }

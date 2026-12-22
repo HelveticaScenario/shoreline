@@ -27,6 +27,7 @@ import {
     sendSessionLiveControl,
     subscribeSessionBridge,
 } from '../../session/sessionBridge';
+import { releasePeer } from '../../session/peerFollow';
 import { modelUriToBufferId } from '../../session/sessionEditorBinding';
 import { setActiveSliderFlushHandler } from '../../session/sessionControlDrag';
 import { isRemotelyLocked, SliderDrags } from './sliderDrags';
@@ -469,6 +470,7 @@ export function useControlActions({
         if (!editorInstance || !textModel) {
             return;
         }
+        releasePeer();
         const position = textModel.getPositionAt(offset);
         editorInstance.setPosition(position);
         editorInstance.revealPositionInCenterIfOutsideViewport(position);

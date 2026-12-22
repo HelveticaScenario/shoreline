@@ -34,7 +34,11 @@ export class CursorBroadcast {
     /** What the others were last told; undefined before the first time. */
     private sent: RemoteCursorState | null | undefined;
     private pending: RemoteCursorState | undefined;
+    /** The held caret whose file left the shared tabs, which a rename also
+     *  does: a guest hears of the new tabs before the rename. */
+    private closed: RemoteCursorState | null = null;
     private peerIds = new Set<string>();
+    private sharedPaths: readonly string[] = [];
     private readonly disposables: Array<() => void>;
 
     constructor(
@@ -52,9 +56,9 @@ export class CursorBroadcast {
                 this.lastSentAt = performance.now();
                 this.emit();
             }),
-            subscribeSessionBridge(this.greetNewPeers),
+            subscribeSessionBridge(this.onSessionChange),
         ];
-        this.greetNewPeers();
+        this.onSessionChange();
         this.emit();
     }
 
@@ -87,16 +91,14 @@ export class CursorBroadcast {
 
     /** Carry a caret the user left in a renamed file or folder to its new path. */
     renamePath({ oldPath, newPath }: SessionPathRenamedEvent): void {
-        const path = this.sent?.filePath;
-        if (
-            this.sent &&
-            path &&
-            (path === oldPath || path.startsWith(`${oldPath}/`))
-        ) {
-            this.send({
-                ...this.sent,
-                filePath: `${newPath}${path.slice(oldPath.length)}`,
-            });
+        const held = this.sent ?? this.closed;
+        const path = held?.filePath;
+        if (!path || (path !== oldPath && !path.startsWith(`${oldPath}/`))) {
+            return;
+        }
+        const filePath = `${newPath}${path.slice(oldPath.length)}`;
+        if (this.sent || this.sharedPaths.includes(filePath)) {
+            this.send({ ...held, filePath });
         }
     }
 
@@ -110,8 +112,32 @@ export class CursorBroadcast {
         }
     }
 
+    private readonly onSessionChange = (): void => {
+        this.dropClosedFile();
+        this.greetNewPeers();
+    };
+
+    /** A follow holds the caret in a file that may close meanwhile; the others
+     *  are then told of none until the follow ends. */
+    private dropClosedFile(): void {
+        const before = this.sharedPaths;
+        this.sharedPaths = getSessionBridgeState().snapshot.openEditors ?? [];
+        const path = this.sent?.filePath;
+        if (
+            path &&
+            getFollowedPeerId() !== null &&
+            before.includes(path) &&
+            !this.sharedPaths.includes(path)
+        ) {
+            const closed = this.sent ?? null;
+            this.cancelPending();
+            this.send(null);
+            this.closed = closed;
+        }
+    }
+
     /** The host keeps no cursors, so whoever joins hears of this one again. */
-    private readonly greetNewPeers = (): void => {
+    private greetNewPeers(): void {
         const ids = new Set(
             getSessionBridgeState().snapshot.peers.map((p) => p.id),
         );
@@ -120,7 +146,7 @@ export class CursorBroadcast {
         if (hasNew && this.sent) {
             this.send(this.sent);
         }
-    };
+    }
 
     private readonly flush = (): void => {
         this.timer = null;
@@ -143,6 +169,7 @@ export class CursorBroadcast {
     private send(cursor: RemoteCursorState | null): void {
         if (isInMultiplayerSession()) {
             this.sent = cursor;
+            this.closed = null;
             void electronAPI.session.updateCursor(cursor);
         }
     }

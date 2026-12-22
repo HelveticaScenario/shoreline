@@ -1,7 +1,8 @@
 .follow-indicator {
     position: absolute;
-    top: var(--space-2);
-    right: var(--space-4);
+    bottom: var(--space-4);
+    left: 50%;
+    transform: translateX(-50%);
     z-index: 5;
     display: flex;
     align-items: center;

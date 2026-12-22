@@ -18,7 +18,11 @@ export function usePeerFollow({
     editorInstance: editor.IStandaloneCodeEditor | null;
     buffers: EditorBuffer[];
     activeBufferId: string | undefined;
-    openSessionPath: (path: string, activate: boolean) => Promise<void>;
+    openSessionPath: (
+        path: string,
+        activate: boolean,
+        isWanted: () => boolean,
+    ) => Promise<void>;
     /** Show an open buffer without it counting as the user's own switch. */
     showBuffer: (bufferId: string) => void;
     showError: (message: string) => void;
@@ -32,7 +36,7 @@ export function usePeerFollow({
                 return;
             }
             if (!findBuffer(buffers, bufferId)) {
-                await openSessionPath(path, false);
+                await openSessionPath(path, false, isWanted);
                 if (!isWanted()) {
                     return;
                 }
@@ -40,8 +44,8 @@ export function usePeerFollow({
             showBuffer(bufferId);
         },
     );
-    const onJumpFailed = useEffectEvent(() =>
-        showError('Failed to open the file they are in'),
+    const onJumpFailed = useEffectEvent((peerName: string, path: string) =>
+        showError(`Failed to open the file ${peerName} is in: ${path}`),
     );
 
     // Attaches again for each buffer shown: this effect runs after the editor
@@ -49,7 +53,7 @@ export function usePeerFollow({
     useEffect(
         () =>
             attachPeerFollow(editorInstance, monaco, {
-                onJumpFailed: () => onJumpFailed(),
+                onJumpFailed: (peerName, path) => onJumpFailed(peerName, path),
                 showFile: (path, isWanted) => showFile(path, isWanted),
             }),
         [editorInstance, monaco, activeBufferId],

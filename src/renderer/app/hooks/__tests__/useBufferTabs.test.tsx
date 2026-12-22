@@ -19,11 +19,18 @@ vi.mock('../../../electronAPI', () => ({
     },
 }));
 
+import {
+    followPeer,
+    getFollowedPeerId,
+    releasePeer,
+} from '../../../session/peerFollow';
 import { setSessionSnapshot } from '../../../session/sessionBridge';
+import type { EditorBuffer } from '../../../types/editor';
 import { useBufferTabs } from '../useBufferTabs';
 
 afterEach(() => {
     calls.length = 0;
+    releasePeer();
     setSessionSnapshot({
         clockOffsetMs: 0,
         fileTree: [],
@@ -75,4 +82,31 @@ test('a session tab opens only once the Host lists its shared editor', async () 
         'openSharedEditor b.sl',
         'dispatch',
     ]);
+});
+
+test('closing the shown tab ends a follow before the tab closes; closing another does not', async () => {
+    const followedAtClose: (string | null)[] = [];
+    let tabs: ReturnType<typeof useBufferTabs> | null = null;
+    const buffers = ['untitled-1', 'untitled-2'].map((id): EditorBuffer => ({
+        content: '',
+        dirty: false,
+        id,
+        kind: 'untitled',
+    }));
+    function Probe() {
+        tabs = useBufferTabs({
+            activeBufferId: 'untitled-1',
+            buffers,
+            defaultPatch: '',
+            dispatch: () => followedAtClose.push(getFollowedPeerId()),
+            saveFile: async () => undefined,
+            workspaceRoot: '/ws',
+        });
+        return null;
+    }
+    mount(createElement(Probe));
+    followPeer('ana');
+    await act(() => tabs!.closeBuffer('untitled-2'));
+    await act(() => tabs!.closeBuffer('untitled-1'));
+    expect(followedAtClose).toEqual(['ana', null]);
 });

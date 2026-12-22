@@ -21,6 +21,7 @@ import { NO_PATCH_UI, type RunningPatchUi } from '../../patchUi';
 import { useControlActions, useControlViews } from '../useControls';
 import { CODE_STYLE } from '../../../../lang/edits/__tests__/codeStyle';
 import type { SessionControlApplyEvent } from '../../../../shared/sessionTypes';
+import { followPeer, getPeerTarget } from '../../../session/peerFollow';
 import { setSessionSnapshot } from '../../../session/sessionBridge';
 import { setSessionEditorBinding } from '../../../session/sessionEditorBinding';
 
@@ -555,4 +556,11 @@ test('streams throttled live slider moves, acquires/releases lock, and commits o
             });
         });
     }
+});
+
+test('jumping to a control ends a follow, even with the caret there already', () => {
+    const { shown, slider } = panelOn(SOURCE);
+    followPeer('ana');
+    shown.jumpTo(slider('pitch').callStart);
+    expect(getPeerTarget()).toBeNull();
 });

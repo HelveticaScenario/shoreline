@@ -3,7 +3,8 @@ import type { SessionPeer } from '../../shared/sessionTypes';
 import { releasePeer, useFollowedPeerId } from '../session/peerFollow';
 import './FollowIndicator.css';
 
-/** Names the followed peer in the editor's corner; clicking it stops following. */
+/** Names the followed peer at the foot of the editor, clear of the
+ *  find box and the performance preview; clicking it stops following. */
 export function FollowIndicator({ peers }: { peers: readonly SessionPeer[] }) {
     const followedId = useFollowedPeerId();
     const peer = peers.find((p) => p.id === followedId);

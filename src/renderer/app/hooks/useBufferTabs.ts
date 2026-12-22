@@ -154,6 +154,9 @@ export function useBufferTabs({
 
     const closeBuffer = async (bufferId: string) => {
         const finishClose = (idToClose: string) => {
+            if (bufferId === activeBufferId) {
+                releasePeer();
+            }
             dispatch({ bufferId: idToClose, type: 'close' });
             if (!isInMultiplayerSession()) {
                 return;

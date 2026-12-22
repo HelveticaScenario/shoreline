@@ -172,15 +172,16 @@ export function useSession({
         },
     );
 
-    /** Open the session editor `rel` as a local tab, unless a newer
-     *  session sync starts while its content loads. */
+    /** Open the session editor `rel` as a local tab, unless a newer session
+     *  sync starts, or `isWanted` stops holding, while its content loads. */
     const openSessionPath = async (
         rel: string,
         activate: boolean,
+        isWanted: () => boolean = () => true,
     ): Promise<void> => {
         const gen = syncGenRef.current;
         const loaded = await electronAPI.session.openFile(rel);
-        if (syncGenRef.current !== gen) {
+        if (syncGenRef.current !== gen || !isWanted()) {
             return;
         }
         if (isSessionUntitledPath(rel)) {

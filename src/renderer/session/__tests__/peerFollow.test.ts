@@ -92,9 +92,13 @@ const monaco = {
     editor: { MouseTargetType: { CONTENT_EMPTY: 7, CONTENT_TEXT } },
 } as never;
 
+/** The tabs everyone in the session has open. */
+let shared: string[];
+
 const connect = (...ids: string[]) =>
     setSessionSnapshot({
         ...getSessionBridgeState().snapshot,
+        openEditors: shared,
         peers: ['me', ...ids].map((id) => ({
             color: '#ffffff',
             id,
@@ -132,6 +136,7 @@ beforeEach(() => {
     showFile.mockReset().mockResolvedValue();
     onJumpFailed.mockReset();
     updateCursor.mockReset();
+    shared = ['a.sl', 'b.sl', 'c.sl'];
     editor = new FakeEditor();
     connect('ana', 'ben');
     attach();
@@ -186,8 +191,38 @@ describe('jumping to a peer', () => {
         showFile.mockRejectedValue(new Error('gone'));
         cursorAt('ana', 3, 'b.sl');
         jumpToPeer('ana');
-        await vi.waitFor(() => expect(onJumpFailed).toHaveBeenCalledOnce());
+        await vi.waitFor(() =>
+            expect(onJumpFailed).toHaveBeenCalledWith('ana', 'b.sl'),
+        );
         expect(getPeerTarget()).toBeNull();
+    });
+});
+
+describe('a file that is no tab of the session', () => {
+    beforeEach(() => {
+        shared = ['a.sl'];
+        connect('ana', 'ben');
+        cursorAt('ana', 5, 'b.sl');
+    });
+
+    it('is not opened by a jump, which says so', () => {
+        jumpToPeer('ana');
+        expect(showFile).not.toHaveBeenCalled();
+        expect(onJumpFailed).toHaveBeenCalledWith('ana', 'b.sl');
+        expect(getPeerTarget()).toBeNull();
+    });
+
+    it('is opened by a follow once it is shared', () => {
+        followPeer('ana');
+        expect(showFile).not.toHaveBeenCalled();
+        shared = ['a.sl', 'b.sl'];
+        connect('ana', 'ben');
+        expect(showFile).toHaveBeenCalledOnce();
+        const [, isWanted] = showFile.mock.calls[0];
+        expect(isWanted()).toBe(true);
+        shared = ['a.sl'];
+        connect('ana', 'ben');
+        expect(isWanted()).toBe(false);
     });
 });
 
@@ -234,6 +269,7 @@ describe('following a peer', () => {
     it.each([
         ['a click in the text', 'mouse', { target: { type: CONTENT_TEXT } }],
         ['a caret moved by key', 'selection', { source: 'keyboard' }],
+        ['a jump inside the file', 'selection', { source: 'api' }],
     ])('ends with %s', (_, name, event) => {
         followPeer('ana');
         editor.fire(name, event);
@@ -252,10 +288,15 @@ describe('following a peer', () => {
         expect(getFollowedPeerId()).toBeNull();
     });
 
-    it('goes on through scrolling and selections the app makes', () => {
+    it('goes on through scrolling, edits, folds and a buffer being shown', () => {
         followPeer('ana');
         editor.fire('mouse', { target: { type: SCROLLBAR } });
-        for (const source of ['api', 'model', 'modelChange', 'restoreState']) {
+        for (const source of [
+            'model',
+            'modelChange',
+            'restoreState',
+            'viewModel',
+        ]) {
             editor.fire('selection', { source });
         }
         expect(getFollowedPeerId()).toBe('ana');
@@ -300,6 +341,22 @@ describe("telling the others about this user's caret", () => {
         expect(lastSent()).toMatchObject({ column: 9, filePath: 'b.sl' });
         own.dispose();
         expect(lastSent()).toBeNull();
+    });
+
+    it('takes it back when its file leaves the shared tabs', () => {
+        const own = broadcast();
+        followPeer('ana');
+        shared = ['b.sl', 'z.sl'];
+        connect('ana', 'ben', 'cy');
+        expect(lastSent()).toBeNull();
+        updateCursor.mockClear();
+        connect('ana', 'ben', 'cy', 'dee');
+        own.renamePath({ newPath: 'elsewhere.sl', oldPath: 'a.sl' });
+        expect(updateCursor).not.toHaveBeenCalled();
+        // The tabs may be renamed before the file is.
+        own.renamePath({ newPath: 'z.sl', oldPath: 'a.sl' });
+        expect(lastSent()).toMatchObject({ filePath: 'z.sl' });
+        own.dispose();
     });
 
     it('repeats it for someone who joins', () => {

@@ -333,6 +333,15 @@ describe('two renderers in one session', () => {
         expect(host.manager.getDocContent('main.sl')).toBe(MAIN);
     });
 
+    it('opens no tab for a file unwanted by the time it has loaded', async () => {
+        const { guest } = await inSession();
+        await guest.run(() =>
+            guest.ui.session.openSessionPath('third.sl', false, () => false),
+        );
+        await settle();
+        expect(guest.ui.files.buffers).toHaveLength(1);
+    });
+
     it('keeps the tabs both peers open at once through the snapshots racing them', async () => {
         const { host, guest } = await inSession();
         // Each open changes the shared tab list, so each peer's open races a

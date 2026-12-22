@@ -1110,6 +1110,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
             );
         fs.writeFileSync(path.join(workspaces[0], 'song.sl'), lines('song'));
         fs.writeFileSync(path.join(workspaces[0], 'other.sl'), lines('other'));
+        fs.writeFileSync(path.join(workspaces[0], 'third.sl'), lines('third'));
         const [host, guest] = await Promise.all([
             launchInstance('host', workspaces[0]),
             launchInstance('guest', workspaces[1]),
@@ -1153,6 +1154,29 @@ base.describe('Multiplayer 2-instance E2E', () => {
             await window.getByRole('button', { name: 'Explorer' }).click();
             await window.getByText(name).first().click();
             await window.getByRole('button', { name: /^Session/ }).click();
+        };
+        const tab = ({ window }: Instance, name: string) =>
+            window.locator('.buffer-item', { hasText: name });
+        const closeTab = async (peer: Instance, name: string) => {
+            await peer.window.getByRole('button', { name: 'Explorer' }).click();
+            await tab(peer, name).hover();
+            await tab(peer, name).locator('.close-button').click();
+        };
+        /** Both peers go without a tab for `name`, and keep to that. */
+        const expectNoTab = async (name: string) => {
+            for (const peer of [host, guest]) {
+                await peer.window
+                    .getByRole('button', { name: 'Explorer' })
+                    .click();
+                await expect(tab(peer, name)).toHaveCount(0);
+            }
+            await host.window.waitForTimeout(500);
+            for (const peer of [host, guest]) {
+                await expect(tab(peer, name)).toHaveCount(0);
+                await peer.window
+                    .getByRole('button', { name: /^Session/ })
+                    .click();
+            }
         };
         const jump = (peer: Instance) =>
             peer.window.getByTitle(/^Go to .*'s cursor$/);
@@ -1243,6 +1267,25 @@ base.describe('Multiplayer 2-instance E2E', () => {
             );
             await guest.window.keyboard.type('y');
             await expect(pill(guest)).toHaveCount(0);
+
+            // Closing the followed file ends the follow for whoever closes it.
+            await expect(pill(host)).toBeVisible();
+            await openFile(guest, 'third.sl');
+            await expect
+                .poll(async () => (await view(host)).file)
+                .toBe('third');
+            await closeTab(host, 'third.sl');
+            await expect(pill(host)).toHaveCount(0);
+            await expectNoTab('third.sl');
+
+            // When the peer closes it, the follow goes on without it.
+            await follow(host).click();
+            await openFile(guest, 'third.sl');
+            await expect
+                .poll(async () => (await view(host)).file)
+                .toBe('third');
+            await closeTab(guest, 'third.sl');
+            await expectNoTab('third.sl');
 
             // Leaving ends it for whoever was following.
             await expect(pill(host)).toBeVisible();
