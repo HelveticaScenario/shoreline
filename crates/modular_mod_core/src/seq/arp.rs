@@ -205,8 +205,9 @@ struct LaneState {
     dip: u32,
     /// Whether the last sample's `gate` output was high.
     high: bool,
-    /// Samples left in which the lane reads its inputs. It stops at the first
-    /// that finds `index_gate` high.
+    /// Samples left in which the lane reads its inputs. It picks its note at
+    /// the first that finds `index_gate` and every note's gate high, and at
+    /// the last from the notes held by then.
     reads: u32,
 }
 
@@ -228,7 +229,11 @@ impl Arp {
         self.state.picked_lanes = lanes;
         if reads > 0 {
             for lane in &mut self.state.lanes[..lanes] {
-                lane.reads = reads;
+                // An edge while a lane still reads doesn't start it over, so
+                // it picks a note however fast the edges come.
+                if lane.reads == 0 {
+                    lane.reads = reads;
+                }
             }
         }
         if lanes > picked_lanes || self.state.lanes[..lanes].iter().any(|l| l.reads > 0) {
@@ -248,8 +253,8 @@ impl Arp {
         }
     }
 
-    /// Picks the first note of each lane from `picked_lanes` up, then the note
-    /// of every lane with `reads` left whose `index_gate` is high.
+    /// Picks the first note of each lane from `picked_lanes` up, then moves
+    /// every lane with `reads` left towards its next note.
     fn read(&mut self, lanes: usize, picked_lanes: usize, sample_rate: f32) {
         let Self { params, state, .. } = self;
         let mut notes = [0.0; PORT_MAX_LANES];
@@ -261,6 +266,7 @@ impl Arp {
             &mut notes,
         );
         let notes = &notes[..held];
+        let all_held = held == params.input.lanes().clamp(1, PORT_MAX_LANES);
 
         for (i, lane) in state.lanes[..lanes].iter_mut().enumerate() {
             if i >= picked_lanes {
@@ -276,29 +282,42 @@ impl Arp {
                 Some(gate) => lane.index_gate.process_with_edge(gate.get_value(i)).0,
                 None => true,
             };
-            if step_on {
+            if step_on && all_held {
                 lane.reads = 0;
             }
-            lane.playing = step_on && held > 0;
-            if !lane.playing {
+            let moved = if !step_on || held == 0 {
+                lane.playing = false;
                 lane.dip = 0;
-            } else if lane.pick(params, i, notes) && lane.high {
-                // Only a high gate drops, so it rises between dips however
-                // fast `index` moves.
+                false
+            } else if lane.reads == 0 {
+                lane.playing = true;
+                lane.pick(params, i, notes)
+            } else {
+                // Some notes may be starting a step of their own: keep the
+                // last note rather than pick from an incomplete chord.
+                step(params, i).is_some_and(|index| index != lane.index)
+            };
+            // Only a high gate drops, so it rises between dips however fast
+            // `index` moves.
+            if moved && lane.high {
                 lane.dip = min_gate_samples(sample_rate);
             }
         }
     }
 }
 
+/// The whole index of lane `i`, unless it is not finite.
+fn step(params: &ArpParams, i: usize) -> Option<f32> {
+    Some(params.index.get_value(i).floor()).filter(|index| index.is_finite())
+}
+
 impl LaneState {
     /// Picks lane `i`'s note from `notes`, returning whether `index` moved to
     /// another whole number.
     fn pick(&mut self, params: &ArpParams, i: usize, notes: &[f32]) -> bool {
-        let index = params.index.get_value(i).floor();
-        if notes.is_empty() || !index.is_finite() {
+        let Some(index) = step(params, i).filter(|_| !notes.is_empty()) else {
             return false;
-        }
+        };
         let octaves = params.octaves.value_or(i, ArpParams::OCTAVES_DEFAULT);
         let octaves = if octaves.is_finite() {
             octaves.floor().clamp(1.0, MAX_OCTAVES)
@@ -438,7 +457,7 @@ mod tests {
         arp.params.gate = Some(poly(&[5.0, 0.0, 5.0]));
         arp.params.index = poly(&[1.0]);
         set_trigger(&mut arp, 5.0);
-        arp.update(SR);
+        gates(&mut arp, DIP + 1);
         assert_eq!(
             arp.outputs.output.get(0),
             G + 1.0,
@@ -630,6 +649,66 @@ mod tests {
         arp.update(SR);
         set_trigger(&mut arp, 5.0);
         assert_eq!(gates(&mut arp, 5), vec![true; 5]);
+    }
+
+    #[test]
+    fn a_trigger_waits_for_every_note_of_a_chord() {
+        let mut arp = make_arp(&[0.0]);
+        // Lanes hold G, C and E.
+        arp.params.gate = Some(poly(&[5.0, 5.0, 5.0]));
+        set_trigger(&mut arp, 5.0);
+        arp.update(SR);
+        set_trigger(&mut arp, 0.0);
+        arp.update(SR);
+
+        // C starts another step as the edge lands, moving to D.
+        let next = [G, 2.0 / 12.0, E];
+        arp.params.input = poly(&next);
+        arp.params.gate = Some(poly(&[5.0, 0.0, 5.0]));
+        set_trigger(&mut arp, 5.0);
+        for _ in 0..DIP {
+            arp.update(SR);
+            assert_eq!(arp.outputs.output.get(0), C, "the last note holds");
+            assert_eq!(arp.outputs.gate.get(0), GATE_HIGH_VOLTAGE);
+        }
+        arp.params.gate = Some(poly(&[5.0, 5.0, 5.0]));
+        assert_eq!(gates(&mut arp, 1), vec![true]);
+        assert_eq!(arp.outputs.output.get(0), next[1]);
+    }
+
+    #[test]
+    fn a_trigger_restarts_the_gate_at_once_while_notes_start() {
+        let mut arp = make_arp(&[0.0]);
+        arp.params.gate = Some(poly(&[5.0, 5.0, 5.0]));
+        set_trigger(&mut arp, 5.0);
+        arp.update(SR);
+        set_trigger(&mut arp, 0.0);
+        arp.update(SR);
+        arp.params.gate = Some(poly(&[5.0, 0.0, 5.0]));
+        arp.params.index = poly(&[1.0]);
+        set_trigger(&mut arp, 5.0);
+        assert_eq!(gates(&mut arp, DIP), vec![false; DIP]);
+        assert_eq!(arp.outputs.output.get(0), C);
+        assert_eq!(gates(&mut arp, 3), vec![true; 3]);
+        assert_eq!(arp.outputs.output.get(0), G, "from E and G");
+    }
+
+    #[test]
+    fn fast_triggers_still_pick_with_a_note_released() {
+        let mut arp = make_arp(&[0.0]);
+        arp.params.gate = Some(poly(&[5.0, 0.0, 5.0]));
+        for i in 0..40 {
+            set_trigger(&mut arp, if i % 4 < 2 { 5.0 } else { 0.0 });
+            arp.update(SR);
+        }
+        assert_eq!(arp.outputs.output.get(0), E);
+        assert_eq!(arp.outputs.gate.get(0), GATE_HIGH_VOLTAGE);
+        arp.params.gate = Some(poly(&[0.0]));
+        for i in 0..40 {
+            set_trigger(&mut arp, if i % 4 < 2 { 5.0 } else { 0.0 });
+            arp.update(SR);
+        }
+        assert_eq!(arp.outputs.gate.get(0), GATE_LOW_VOLTAGE);
     }
 
     #[test]

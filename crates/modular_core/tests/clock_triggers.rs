@@ -158,3 +158,64 @@ fn triggers_follow_an_external_timeline_onto_pattern_steps() {
         }
     }
 }
+
+/// In every meter, each PPQ step fires once, on the first sample to reach it,
+/// so one that shares a beat fires with it.
+#[test]
+fn ppq_steps_fire_on_time_in_any_meter() {
+    let rate = 48_000.0;
+    // At 480 BPM every PPQ step falls exactly on a sample. A bar can cut its
+    // last step short, but at these tempos never as short as a trigger.
+    for tempo in [480.0, 555.5] {
+        for meter in (1..=16).flat_map(|n| (1..=24).map(move |d| (n, d))) {
+            let clock = make_module(
+                "_clock",
+                "clock",
+                json!({ "tempo": tempo, "numerator": meter.0, "denominator": meter.1 }),
+            );
+            let (n, d) = (meter.0 as f64, meter.1 as f64);
+            let bar = samples_per_bar(tempo, meter, rate);
+            let ports = [("beatTrigger", n), ("ppqTrigger", 48.0 * n / d)];
+            let mut rises = [Vec::new(), Vec::new()];
+            let mut high = [false; 2];
+            for sample in 0..(bar * 2.0) as usize - 1 {
+                clock.start_block();
+                clock.ensure_processed();
+                for (k, (port, _)) in ports.iter().enumerate() {
+                    let now = clock.get_value_at(port, 0, 0) > 2.5;
+                    if now && !high[k] {
+                        rises[k].push(sample);
+                    }
+                    high[k] = now;
+                }
+            }
+            for (rises, (port, steps)) in rises.iter().zip(ports) {
+                let per_bar = (steps - 1e-9).ceil() as usize;
+                let starts: Vec<f64> = (0..2 * per_bar)
+                    .map(|i| ((i / per_bar) as f64 + (i % per_bar) as f64 / steps) * bar)
+                    .collect();
+                let name = format!("{port}, {meter:?}, {tempo} BPM");
+                assert_eq!(rises.len(), starts.len(), "{name}");
+                for (i, (&rise, start)) in rises.iter().zip(starts).enumerate() {
+                    // The first sample is one sample into the first bar.
+                    let late = (rise + 1) as f64 - start;
+                    assert!(
+                        (-0.01..1.01).contains(&late),
+                        "step {i} is {late} samples late, {name}"
+                    );
+                }
+            }
+            for beat in 0..2 * meter.0 as usize {
+                let in_bar = beat as u32 % meter.0;
+                // Beats after the downbeat that start on a PPQ step.
+                if in_bar > 0 && (in_bar * 48).is_multiple_of(meter.1) {
+                    let rise = rises[0][beat];
+                    assert!(
+                        rises[1].contains(&rise),
+                        "beat {beat} at {rise} has no PPQ trigger, {meter:?}, {tempo} BPM"
+                    );
+                }
+            }
+        }
+    }
+}

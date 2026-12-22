@@ -64,17 +64,15 @@ fn settle(phase: f64, steps: f64, phase_increment: f64) -> f64 {
     }
 }
 
-/// The step of a bar's `steps` equal steps that `phase` is in.
+/// How much rounding may take off a position counted in steps, as a share of
+/// it. Far finer than [`SETTLE_SAMPLES`], so no step starts early.
+const STEP_ROUNDING: f64 = 1e-14;
+
+/// The step of a bar's `steps` equal steps, the last cut short when `steps`
+/// isn't whole, that `phase` in `[0, 1)` is in.
 fn step_at(phase: f64, steps: f64) -> f64 {
-    let step = (phase * steps).floor();
-    // The product rounds, so compare with where the steps start.
-    if (step + 1.0) / steps <= phase {
-        step + 1.0
-    } else if step / steps > phase {
-        step - 1.0
-    } else {
-        step
-    }
+    let last = (steps * (1.0 - STEP_ROUNDING)).ceil() - 1.0;
+    (phase * steps * (1.0 + STEP_ROUNDING)).floor().min(last)
 }
 
 /// The grid of a bar.
@@ -473,6 +471,14 @@ impl Default for Clock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_phase_just_short_of_the_bar_is_in_its_last_step() {
+        let end = 1.0_f64.next_down();
+        for (steps, last) in [(1.0, 0.0), (7.0, 6.0), (48.0, 47.0), (67.2, 67.0)] {
+            assert_eq!(step_at(end, steps), last, "{steps} steps");
+        }
+    }
 
     #[test]
     fn clock_start_stop_via_message() {
