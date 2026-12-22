@@ -1,7 +1,7 @@
 /**
  * The shared text of a session: an edit survives a rename it crosses, an edit
- * written to the host's disk has an author, and a peer waiting to be let in
- * can send nothing large.
+ * written to the host's disk has an author, a guest changes the text but never
+ * the host's files, and a peer waiting to be let in can send nothing large.
  */
 import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
@@ -12,6 +12,7 @@ import * as Y from 'yjs';
 import { InMemorySwarm } from '../../../renderer/session/__tests__/inMemorySwarm';
 import { readWorkspaceTree } from '../../workspaceTree';
 import * as controlChunks from '../controlChunks';
+import { GuestTransport } from '../guestTransport';
 import { attachSessionChannels } from '../protocol';
 import { topicFromRoomCode } from '../roomCode';
 import { SessionManager } from '../sessionManager';
@@ -44,16 +45,18 @@ afterEach(async () => {
 
 function member(name: string, workspace: string | null) {
     const onPathRenamed = vi.fn<() => void>();
+    const onFileSaved = vi.fn<(file: string, content: string) => void>();
     const manager = new SessionManager(
         makeBridge({
             cacheRoot: path.join(tmp, `${name}-cache`),
             getHostWorkspaceRoot: () => workspace,
             listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
+            onFileSaved,
             onPathRenamed,
         }),
     );
     cleanups.push(() => manager.leaveSession());
-    return { manager, onPathRenamed };
+    return { manager, onFileSaved, onPathRenamed };
 }
 
 async function session() {
@@ -131,21 +134,6 @@ describe('a change written over the playing buffer', () => {
             (claim) => claim.peerId,
         );
 
-    it('belongs to the guest whose Save As wrote it', async () => {
-        const { guest, host } = await session();
-        await host.manager.openFile('song.sl');
-        await host.manager.requestPlaybackRun('song.sl', 'Immediate');
-        await guest.manager.writeFileContent(
-            'song.sl',
-            SONG.replace('c2', 'g2'),
-        );
-        await vi.waitFor(() =>
-            expect(ownersOf(host.manager)).toEqual([
-                guest.manager.getSnapshot().selfId,
-            ]),
-        );
-    });
-
     it('belongs to the host when another program changed the file', async () => {
         const { host } = await session();
         await host.manager.openFile('song.sl');
@@ -156,6 +144,130 @@ describe('a change written over the playing buffer', () => {
                 host.manager.getSnapshot().selfId,
             ]),
         );
+    });
+});
+
+/** Every path under the host's workspace, with each file's content. */
+async function hostDisk(): Promise<Record<string, string | null>> {
+    const root = path.join(tmp, 'ws');
+    const entries = await fsp.readdir(root, {
+        recursive: true,
+        withFileTypes: true,
+    });
+    return Object.fromEntries(
+        await Promise.all(
+            entries.map(async (entry) => {
+                const full = path.join(entry.parentPath, entry.name);
+                return [
+                    path.relative(root, full),
+                    entry.isFile() ? await fsp.readFile(full, 'utf8') : null,
+                ];
+            }),
+        ),
+    ) as Record<string, string | null>;
+}
+
+describe("a guest and the host's files", () => {
+    it.each([
+        ['saveFile', { path: 'song.sl' }],
+        ['writeFile', { content: 'x', path: 'song.sl' }],
+        ['writeFile', { content: 'x', path: 'new.sl' }],
+        ['createFolder', { path: 'sets' }],
+        ['renamePath', { newPath: 'verse.sl', oldPath: 'song.sl' }],
+        ['deletePath', { path: 'song.sl' }],
+        [
+            'promoteUntitled',
+            { content: 'x', filePath: 'new.sl', untitledPath: 'untitled:1' },
+        ],
+    ])(
+        'the host refuses a guest that asks for %s %j',
+        async (method, params) => {
+            const sent = vi.spyOn(GuestTransport.prototype, 'sendRpc');
+            const { guest, host } = await session();
+            await guest.manager.createUntitledBuffer(SONG);
+            await guest.manager.openFile('song.sl');
+            typeAtStart(guest.manager, 'song.sl', '// ');
+            await vi.waitFor(() =>
+                expect(host.manager.getDocContent('song.sl')).toBe(
+                    `// ${SONG}`,
+                ),
+            );
+
+            const transport = sent.mock.contexts[0] as GuestTransport;
+            sent.mockRestore();
+            await expect(transport.sendRpc(method, params)).rejects.toThrow();
+            expect(await hostDisk()).toEqual({ 'song.sl': SONG });
+        },
+    );
+
+    it('every file change is refused on the guest itself', async () => {
+        const { guest } = await session();
+        const { manager } = guest;
+        await manager.createUntitledBuffer(SONG);
+        for (const change of [
+            manager.saveFile('song.sl'),
+            manager.writeFileContent('new.sl', SONG),
+            manager.createFolder('sets'),
+            manager.renamePath('song.sl', 'verse.sl'),
+            manager.deletePath('song.sl'),
+            manager.promoteUntitled('untitled:1', 'new.sl', SONG),
+        ]) {
+            await expect(change).rejects.toThrow('Only the host');
+        }
+        expect(await hostDisk()).toEqual({ 'song.sl': SONG });
+    });
+
+    it('everything a guest may do leaves the files alone', async () => {
+        const { guest } = await session();
+        const { manager } = guest;
+        await manager.openSharedEditor('song.sl');
+        await manager.openFile('song.sl');
+        typeAtStart(manager, 'song.sl', '// ');
+        const { path: untitled } = await manager.createUntitledBuffer(SONG);
+        await manager.requestPlaybackRun('song.sl', 'Immediate');
+        await manager.commitControlIntent({
+            action: { type: 'gain', value: 4 },
+            bufferPath: 'song.sl',
+            kind: 'mixer',
+            trackKey: 'bass',
+        });
+        await manager.requestPlaybackStop();
+        await manager.closeSharedEditor('song.sl');
+        await manager.closeSharedEditor(untitled);
+        await manager.leaveSession();
+        expect(await hostDisk()).toEqual({ 'song.sl': SONG });
+    });
+
+    it("the host's save holds a guest's edits and reaches the guest", async () => {
+        const { guest, host } = await session();
+        await guest.manager.openFile('song.sl');
+        typeAtStart(guest.manager, 'song.sl', '// ');
+        const edited = `// ${SONG}`;
+        await vi.waitFor(() =>
+            expect(host.manager.getDocContent('song.sl')).toBe(edited),
+        );
+        await host.manager.saveFile('song.sl');
+        expect(await hostDisk()).toEqual({ 'song.sl': edited });
+        await vi.waitFor(() =>
+            expect(guest.onFileSaved).toHaveBeenCalledWith('song.sl', edited),
+        );
+    });
+
+    it('edits to a file a guest closed are there when it opens again', async () => {
+        const { guest, host } = await session();
+        await guest.manager.openSharedEditor('song.sl');
+        await guest.manager.openFile('song.sl');
+        typeAtStart(guest.manager, 'song.sl', '// ');
+        await vi.waitFor(() =>
+            expect(host.manager.getDocContent('song.sl')).toBe(`// ${SONG}`),
+        );
+        await guest.manager.closeSharedEditor('song.sl');
+        expect(host.manager.getSnapshot().openEditors).toEqual([]);
+        const reopened = await host.manager.openFile('song.sl');
+        expect(reopened).toMatchObject({
+            content: `// ${SONG}`,
+            savedContent: SONG,
+        });
     });
 });
 

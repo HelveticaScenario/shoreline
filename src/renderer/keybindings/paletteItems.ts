@@ -2,7 +2,8 @@
  * Build the unified command-palette item list shown by `CommandPalette`.
  *
  * Sources merged each time the palette opens:
- *   1. Every entry in the Shoreline command registry (label + category).
+ *   1. Every entry in the Shoreline command registry (label + category) whose
+ *      `when` clause holds.
  *   2. When a Monaco editor instance exists, every action returned by
  *      `editor.getSupportedActions()` that reports `isSupported() === true`.
  *
@@ -13,6 +14,7 @@
 import type { editor } from 'monaco-editor';
 
 import { executeCommand, listCommands, type CommandMetadata } from './commands';
+import { evaluateWhen } from './contextKey';
 import { getCommandBinding } from './keymap';
 
 /**
@@ -28,7 +30,6 @@ export type PaletteItem =
           category?: string;
           /** Resolved tinykeys binding, if any (chord-capable, e.g. `Meta+k Meta+i`). */
           keybinding?: string;
-          when?: string;
           run: () => void;
       }
     | {
@@ -50,7 +51,6 @@ function shorelineItem(
         label: metadata?.label ?? id,
         category: metadata?.category,
         keybinding: getCommandBinding(id),
-        when: metadata?.when,
         run: () => {
             executeCommand(id);
         },
@@ -92,7 +92,9 @@ export function buildPaletteItems(
     const items: PaletteItem[] = [];
 
     for (const { id, metadata } of listCommands()) {
-        items.push(shorelineItem(id, metadata));
+        if (evaluateWhen(metadata?.when)) {
+            items.push(shorelineItem(id, metadata));
+        }
     }
 
     if (activeEditor) {

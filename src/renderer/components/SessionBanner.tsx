@@ -53,9 +53,9 @@ export function ExperimentalBanner() {
                 <ShieldAlert size={13} aria-hidden="true" />
                 <span>
                     <strong>Only join or host with people you trust.</strong>{' '}
-                    Session peers can edit and save files in the host&apos;s
-                    workspace, and synced patches execute JavaScript on every
-                    participant&apos;s machine.
+                    Everyone can edit the host&apos;s files, though only the
+                    host can save them, and synced patches execute JavaScript on
+                    every participant&apos;s machine.
                 </span>
             </div>
         </div>

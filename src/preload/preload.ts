@@ -262,6 +262,10 @@ export interface ElectronAPI {
         callback: (action: ContextMenuAction) => void,
     ) => () => void;
     showUnsavedChangesDialog: (fileName: string) => Promise<number>;
+    /** Ask a guest whether to close a shared buffer only the host can save. */
+    showCloseSharedDialog: Promisify<
+        IPCHandlers[typeof IPC_CHANNELS.SHOW_CLOSE_SHARED_DIALOG]
+    >;
 
     // Performance window
     performanceWindow: {
@@ -319,6 +323,8 @@ export interface ElectronAPI {
     menu: {
         /** Push command -> accelerator so the app menu shows live shortcuts. */
         setAccelerators: (accelerators: Record<string, string>) => void;
+        /** Enable or grey out the app menu's Save item. */
+        setSaveEnabled: (enabled: boolean) => void;
     };
 
     // Main process log forwarding
@@ -608,6 +614,8 @@ const electronAPI: ElectronAPI = {
     ),
     showUnsavedChangesDialog: (fileName) =>
         invokeIPC('SHOW_UNSAVED_CHANGES_DIALOG', fileName),
+    showCloseSharedDialog: (name, kind) =>
+        invokeIPC('SHOW_CLOSE_SHARED_DIALOG', name, kind),
 
     // Performance window
     performanceWindow: {
@@ -656,6 +664,9 @@ const electronAPI: ElectronAPI = {
     menu: {
         setAccelerators: (accelerators) => {
             void invokeIPC('MENU_SET_ACCELERATORS', accelerators);
+        },
+        setSaveEnabled: (enabled) => {
+            void invokeIPC('MENU_SET_SAVE_ENABLED', enabled);
         },
     },
 

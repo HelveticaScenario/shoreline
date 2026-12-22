@@ -1,8 +1,10 @@
 <Tip title="Experimental — only session with people you trust">
 
-Sessions are an early preview. Everyone you admit can read, change and save the
-files in the host's workspace, and a patch anyone plays runs as code on every
-computer in the session. Only host or join sessions with people you trust.
+Sessions are an early preview. Everyone you admit can read the host's workspace
+and edit its patches. Only the host can save, rename or delete files, but a patch
+anyone plays runs as code on every computer in the session, so that is no
+protection from someone who means harm. Only host or join sessions with people
+you trust.
 
 </Tip>
 
@@ -30,9 +32,15 @@ Everyone works in the host's workspace folder, on the same open tabs:
 | Opening a tab, even an untitled one       | It opens for everyone                                                       |
 | Typing in a file                          | Everyone sees it as you type, with your cursor and selection in your color  |
 | Undo and redo                             | Only your own edits are undone, never someone else's                        |
-| Saving (<Key command="shoreline.save" />) | The file is saved on the host's computer, with everyone's edits             |
-| Renaming, moving or deleting a file       | It changes on the host's computer and for every guest                       |
+| Saving (<Key command="shoreline.save" />) | Host only: the file is saved on the host's computer, with everyone's edits  |
+| Renaming, moving or deleting a file       | Host only: it changes on the host's computer and for every guest            |
+| Closing a tab                             | It closes for everyone                                                      |
 | Samples, images and video                 | Guests download them from the host when a patch needs them                  |
+
+Guests can start untitled patches, but only the host can save them. Closing an
+untitled patch can't be undone, so if you're a guest and want to keep one, ask the
+host to save it first. Unsaved edits to a file are lost when the session ends,
+unless the host saves them. Shoreline warns a guest before closing either.
 
 ## Playing together
 

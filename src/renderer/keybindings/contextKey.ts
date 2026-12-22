@@ -13,6 +13,7 @@
  *   - findWidgetVisible      (Monaco find widget open)
  *   - settingsVisible        (settings panel showing in the sidebar)
  *   - fileExplorerFocused    (file explorer tree has focus)
+ *   - savedByHost            (only a session's host can save the open buffer)
  */
 
 import { parseWhen, type IContextReader, type WhenExpr } from './whenParser';

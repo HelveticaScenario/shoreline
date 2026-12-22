@@ -500,7 +500,9 @@ export const IPC_CHANNELS = {
     SHOW_CONTEXT_MENU: 'ui:show-context-menu',
     ON_CONTEXT_MENU_COMMAND: 'ui:on-context-menu-command',
     MENU_SET_ACCELERATORS: 'ui:menu-set-accelerators',
+    MENU_SET_SAVE_ENABLED: 'ui:menu-set-save-enabled',
     SHOW_UNSAVED_CHANGES_DIALOG: 'ui:show-unsaved-changes-dialog',
+    SHOW_CLOSE_SHARED_DIALOG: 'ui:show-close-shared-dialog',
 
     // Config operations
     CONFIG_READ: 'modular:config:read',
@@ -767,9 +769,18 @@ export interface IPCHandlers extends SessionEditingIPCHandlers {
     [IPC_CHANNELS.MENU_SET_ACCELERATORS]: (
         accelerators: Record<string, string>,
     ) => void;
+    [IPC_CHANNELS.MENU_SET_SAVE_ENABLED]: (enabled: boolean) => void;
     [IPC_CHANNELS.SHOW_UNSAVED_CHANGES_DIALOG]: (
         fileName: string,
     ) => Promise<number>;
+    /**
+     * Asks a guest whether to close a shared buffer holding work only the
+     * host can save. Resolves to whether to close it.
+     */
+    [IPC_CHANNELS.SHOW_CLOSE_SHARED_DIALOG]: (
+        name: string,
+        kind: 'file' | 'untitled',
+    ) => Promise<boolean>;
 
     // Config operations
     [IPC_CHANNELS.CONFIG_READ]: () => AppConfig;

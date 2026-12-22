@@ -89,6 +89,15 @@ export class SessionManager {
         return this.active;
     }
 
+    /** The hosted session, for changes to the workspace folder's files. */
+    private requireHost(): HostSession {
+        const active = this.requireActive();
+        if (!(active instanceof HostSession)) {
+            throw new Error('Only the host can change files in this session');
+        }
+        return active;
+    }
+
     getSnapshot(): SessionSnapshot {
         if (this.active) {
             const snap = this.active.getSnapshot();
@@ -320,11 +329,7 @@ export class SessionManager {
         content: string,
     ): Promise<{ path: string; savedContent: string }> {
         return Promise.resolve().then(() =>
-            this.requireActive().promoteUntitled(
-                untitledPath,
-                filePath,
-                content,
-            ),
+            this.requireHost().promoteUntitled(untitledPath, filePath, content),
         );
     }
 
@@ -348,7 +353,7 @@ export class SessionManager {
 
     saveFile(relativePath: string): Promise<{ savedContent: string }> {
         return Promise.resolve().then(() =>
-            this.requireActive().saveFile(relativePath),
+            this.requireHost().saveFile(relativePath),
         );
     }
 
@@ -357,13 +362,13 @@ export class SessionManager {
         content: string,
     ): Promise<{ path: string; savedContent: string }> {
         return Promise.resolve().then(() =>
-            this.requireActive().writeFileContent(relativePath, content),
+            this.requireHost().writeFileContent(relativePath, content),
         );
     }
 
     createFolder(relativePath: string): Promise<{ path: string }> {
         return Promise.resolve().then(() =>
-            this.requireActive().createFolder(relativePath),
+            this.requireHost().createFolder(relativePath),
         );
     }
 
@@ -372,13 +377,13 @@ export class SessionManager {
         newPath: string,
     ): Promise<{ oldPath: string; newPath: string }> {
         return Promise.resolve().then(() =>
-            this.requireActive().renamePath(oldPath, newPath),
+            this.requireHost().renamePath(oldPath, newPath),
         );
     }
 
     deletePath(relativePath: string): Promise<void> {
         return Promise.resolve().then(() =>
-            this.requireActive().deletePath(relativePath),
+            this.requireHost().deletePath(relativePath),
         );
     }
 

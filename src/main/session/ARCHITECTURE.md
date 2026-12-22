@@ -37,12 +37,12 @@ color and its pending edits back, and no host can recognise it in another room.
 
 Each connection carries four channels (`protocol.ts`):
 
-| Channel   | Carries                                                                            |
-| --------- | ---------------------------------------------------------------------------------- |
-| `control` | JSON messages: peers, tabs, edit owners, control moves, runs, clock pings          |
-| `yjs`     | Edits to the shared text                                                           |
-| `assets`  | Samples, images and video, in pieces                                               |
-| `rpc`     | A guest's requests to the host: open, save, rename, write a control change, update |
+| Channel   | Carries                                                                             |
+| --------- | ----------------------------------------------------------------------------------- |
+| `control` | JSON messages: peers, tabs, edit owners, control moves, runs, clock pings           |
+| `yjs`     | Edits to the shared text                                                            |
+| `assets`  | Samples, images and video, in pieces                                                |
+| `rpc`     | A guest's requests to the host: open or close a tab, write a control change, update |
 
 A `control` message too big to send whole goes compressed and in pieces
 (`controlChunks.ts`).
@@ -59,6 +59,13 @@ editor → renderer's document → main → host → every other guest with the 
 `workspaceDoc.ts` keeps main's copies on both sides. The host's copy is the one
 that counts, and only the host writes files to disk (`hostFileStore.ts`). A file
 that changes on the host's disk during a session counts as the host's edit.
+
+A guest edits, and leaves the files to the host: it cannot save, create, rename,
+move or delete one. The host answers no request that would
+(`hostRpc.ts`), and the guest's own `sessionManager.ts` and interface refuse
+first. A guest can open an untitled buffer, which is shared text until the host
+saves it. Closing one drops its text for everyone, while a closed file's edits
+stay in the host's copy until the session ends.
 
 The editor uses a Yjs document outside a session too, so undo works the same
 alone and together: it takes back only your own edits.
@@ -151,6 +158,8 @@ them in a folder laid out like the host's, so patches need no changes.
 - **Nothing from the network is trusted.** Every message is size-limited and
   checked against a schema (`protocolSchemas.ts`, `protocolControlSchemas.ts`),
   and every path must stay inside the workspace (`hostWorkspaceFs.ts`).
+- **Only the host changes files.** Give a guest no request that writes, creates,
+  renames or deletes anything in the workspace folder.
 - **A peer that vanishes cannot hold anything up.** Its locks, held buttons and
   place in a preparing update all end when it leaves.
 - **All peers run the same version.** A change to the messages changes the topic

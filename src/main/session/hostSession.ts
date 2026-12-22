@@ -489,9 +489,12 @@ export class HostSession implements HostRpcTarget {
     writeFileContent(
         relativePath: string,
         rawContent: string,
-        senderId = this.peerRegistry.selfId,
     ): Promise<{ path: string; savedContent: string }> {
-        return this.files.writeFileContent(relativePath, rawContent, senderId);
+        return this.files.writeFileContent(
+            relativePath,
+            rawContent,
+            this.peerRegistry.selfId,
+        );
     }
 
     getOpenEditorsState(): { openEditors: string[]; openEditorsRev: number } {

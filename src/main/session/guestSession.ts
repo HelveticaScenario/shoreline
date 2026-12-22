@@ -33,7 +33,6 @@ import {
 import { GuestFileClient } from './guestFileClient';
 import {
     requestEditorTabChange,
-    requestPromoteUntitled,
     requestUntitledBuffer,
 } from './guestOpenEditors';
 import type { GuestPrepareRequest } from './guestPrepareAssets';
@@ -359,17 +358,6 @@ export class GuestSession implements GuestMessageContext {
         }
     }
 
-    saveFile(relativePath: string): Promise<{ savedContent: string }> {
-        return this.files.saveFile(relativePath);
-    }
-
-    writeFileContent(
-        relativePath: string,
-        content: string,
-    ): Promise<{ path: string; savedContent: string }> {
-        return this.files.writeFileContent(relativePath, content);
-    }
-
     openSharedEditor(relativePath: string): Promise<void> {
         return requestEditorTabChange(this, 'openSharedEditor', relativePath);
     }
@@ -380,29 +368,6 @@ export class GuestSession implements GuestMessageContext {
 
     closeSharedEditor(relativePath: string): Promise<void> {
         return requestEditorTabChange(this, 'closeSharedEditor', relativePath);
-    }
-
-    promoteUntitled(
-        untitledPath: string,
-        filePath: string,
-        content: string,
-    ): Promise<{ path: string; savedContent: string }> {
-        return requestPromoteUntitled(this, untitledPath, filePath, content);
-    }
-
-    createFolder(relativePath: string): Promise<{ path: string }> {
-        return this.files.createFolder(relativePath);
-    }
-
-    renamePath(
-        oldPath: string,
-        newPath: string,
-    ): Promise<{ oldPath: string; newPath: string }> {
-        return this.files.renamePath(oldPath, newPath);
-    }
-
-    deletePath(relativePath: string): Promise<void> {
-        return this.files.deletePath(relativePath);
     }
 
     commitControlIntent(

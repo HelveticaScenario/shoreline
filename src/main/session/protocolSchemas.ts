@@ -280,24 +280,8 @@ export const RpcPathParamSchema = z.object({
     path: z.string().min(1).max(1024),
 });
 
-export const RpcWriteFileParamSchema = z.object({
-    content: z.string(),
-    path: z.string().min(1).max(1024),
-});
-
 export const RpcCreateUntitledParamSchema = z.object({
     content: z.string().max(4 * 1024 * 1024),
-});
-
-export const RpcPromoteUntitledParamSchema = z.object({
-    content: z.string().max(4 * 1024 * 1024),
-    filePath: z.string().min(1).max(1024),
-    untitledPath: z.string().min(1).max(1024),
-});
-
-export const RpcRenamePathParamSchema = z.object({
-    newPath: z.string().min(1).max(1024),
-    oldPath: z.string().min(1).max(1024),
 });
 
 export const RpcPlaybackRunParamSchema = z.object({

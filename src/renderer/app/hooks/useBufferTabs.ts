@@ -3,6 +3,7 @@ import { fromUntitledSessionPath } from '../../../shared/sessionPaths';
 import electronAPI from '../../electronAPI';
 import {
     isInMultiplayerSession,
+    isManagedByHost,
     toSessionBufferPath,
 } from '../../session/sessionBridge';
 import type { EditorBuffer } from '../../types/editor';
@@ -143,6 +144,23 @@ export function useBufferTabs({
             });
     };
 
+    /**
+     * Whether closing a guest's shared `buffer` gives up work. An untitled one
+     * may hold what others typed before this guest joined, which `dirty` misses.
+     */
+    const holdsUnsavedWork = (buffer: EditorBuffer) =>
+        buffer.kind === 'file'
+            ? buffer.dirty
+            : buffer.content.trim() !== '' && buffer.content !== defaultPatch;
+
+    const confirmSharedClose = (buffer: EditorBuffer) =>
+        electronAPI.showCloseSharedDialog(
+            buffer.kind === 'file'
+                ? (toSessionBufferPath(buffer.filePath) ?? buffer.filePath)
+                : buffer.id,
+            buffer.kind,
+        );
+
     const closeBuffer = async (bufferId: string) => {
         const finishClose = (idToClose: string) => {
             dispatch({ bufferId: idToClose, type: 'close' });
@@ -157,6 +175,15 @@ export function useBufferTabs({
         };
         const buffer = findBuffer(buffers, bufferId);
         if (!buffer) {
+            return;
+        }
+        if (isManagedByHost(bufferId)) {
+            if (
+                !holdsUnsavedWork(buffer) ||
+                (await confirmSharedClose(buffer))
+            ) {
+                finishClose(bufferId);
+            }
             return;
         }
         if (!buffer.dirty) {
@@ -190,7 +217,8 @@ export function useBufferTabs({
         }
     };
 
-    const discardUnsavedFiles = () => dispatch({ type: 'discardUnsavedFiles' });
+    const discardUnsavedFiles = (filePaths: readonly string[]) =>
+        dispatch({ filePaths, type: 'discardUnsavedFiles' });
 
     return {
         closeBuffer,

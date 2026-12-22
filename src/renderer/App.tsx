@@ -50,6 +50,7 @@ import { SaveConflicts } from './components/SaveConflicts';
 import { SessionAssetSyncBanner } from './components/SessionAssetSyncBanner';
 import { SessionControls } from './components/SessionControls';
 import { Sidebar } from './components/Sidebar';
+import { StatusNotice, type Notice } from './components/StatusNotice';
 import { TransportDisplay } from './components/TransportDisplay';
 import { useKeyboardMidi } from './keyboardMidi/useKeyboardMidi';
 import { VuMeterPanel } from './components/VuMeterPanel';
@@ -67,6 +68,7 @@ import { fetchModuleStates } from './app/moduleStates';
 import { useMixerJump } from './mixer/useMixerJump';
 import {
     isInMultiplayerSession,
+    isManagedByHost,
     toSessionBufferPath,
 } from './session/sessionBridge';
 import { useSession } from './session/useSession';
@@ -132,6 +134,7 @@ function App() {
     const isMixerVisible = bottomPanel.tab === 'mixer';
 
     const errors = usePatchErrors();
+    const [statusNotice, setStatusNotice] = useState<Notice | null>(null);
     const workspace = useWorkspace();
     const keybindingsFile = useKeybindingsFile();
     const files = useEditorBuffers({
@@ -151,6 +154,7 @@ function App() {
         ensureKeybindingsFile: keybindingsFile.ensureFile,
         files,
         showError: errors.show,
+        showNotice: (message) => setStatusNotice({ message }),
     });
 
     const { getCode, handleEditorChange } = useLatestCode(
@@ -374,7 +378,8 @@ function App() {
         [],
     );
 
-    useAppCommands({
+    const canSave = !isManagedByHost(activeBufferId, session.snapshot);
+    useAppCommands(canSave, {
         closeActiveBuffer: () => {
             if (activeBufferId) {
                 void files.closeBuffer(activeBufferId);
@@ -453,6 +458,10 @@ function App() {
             <AudioPanicDialog />
             <AudioDeviceBanner playing={isClockRunning} />
             <LanguageStatusPill />
+            <StatusNotice
+                notice={statusNotice}
+                onExpire={() => setStatusNotice(null)}
+            />
             <CommandPalette
                 open={isPaletteOpen}
                 onOpenChange={setIsPaletteOpen}
