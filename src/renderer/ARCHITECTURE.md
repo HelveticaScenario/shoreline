@@ -30,7 +30,8 @@ State lives in five places:
 
 A **store** is a snapshot with subscribers. Only components that read it, through
 `useSyncExternalStore`, render when it changes. Examples are
-`app/transportStore.ts`, `mixer/mixerStore.ts` and `app/slotRunState.ts`.
+`app/transportStore.ts`, `mixer/mixerStore.ts`, `app/slotRunState.ts` and
+`session/peerFollow.ts`, which names the session peer the editor follows.
 
 ## Talking to main
 

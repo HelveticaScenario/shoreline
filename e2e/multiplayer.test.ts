@@ -9,6 +9,8 @@
  *  5. Collaborative Undo/Redo (Cmd+Z / Cmd+Shift+Z) across interleaved peer edits.
  *  6. A syntax error refuses only the update of the peer who made it.
  *  7. A guest who leaves orphans its edits, and gets them back on rejoining.
+ *  8. Clicking a participant jumps to their cursor; following one keeps it in
+ *     view across files until the user takes the editor back.
  */
 
 import { test as base, expect, type Page } from '@playwright/test';
@@ -1097,4 +1099,162 @@ base.describe('Multiplayer 2-instance E2E', () => {
             }
         },
     );
+
+    base('jumps to a peer and follows their cursor', async () => {
+        const workspaces = ['host', 'guest'].map((tag) =>
+            fs.mkdtempSync(path.join(os.tmpdir(), `modular-mp-${tag}-ws-`)),
+        );
+        const lines = (tag: string) =>
+            Array.from({ length: 200 }, (_, i) => `// ${tag} ${i + 1}`).join(
+                '\n',
+            );
+        fs.writeFileSync(path.join(workspaces[0], 'song.sl'), lines('song'));
+        fs.writeFileSync(path.join(workspaces[0], 'other.sl'), lines('other'));
+        const [host, guest] = await Promise.all([
+            launchInstance('host', workspaces[0]),
+            launchInstance('guest', workspaces[1]),
+        ]);
+
+        /** The file `peer` shows, its caret's line and whether `line` is in view. */
+        const view = ({ window }: Instance, line = 1) =>
+            window.evaluate((n) => {
+                const ed = window.monaco.editor
+                    .getEditors()
+                    .find((e) => e.getModel()?.uri.path.includes('.sl'))!;
+                return {
+                    caret: ed.getPosition()!.lineNumber,
+                    file: ed.getModel()!.uri.path.match(/(\w+)\.sl/)![1],
+                    sees: ed
+                        .getVisibleRanges()
+                        .some(
+                            (r) =>
+                                r.startLineNumber <= n && n <= r.endLineNumber,
+                        ),
+                };
+            }, line);
+        /** Click `peer`'s own text at `line`, wherever it is. */
+        const clickLine = async ({ window }: Instance, line: number) => {
+            await window.evaluate((n) => {
+                window.monaco.editor
+                    .getEditors()
+                    .find((e) => e.getModel()?.uri.path.includes('.sl'))!
+                    .revealLineInCenter(n, 1);
+            }, line);
+            await window
+                .locator('.view-line')
+                .filter({ hasText: new RegExp(`\\s${line}$`) })
+                .first()
+                .click();
+            await expect
+                .poll(async () => (await view({ window } as Instance)).caret)
+                .toBe(line);
+        };
+        const openFile = async ({ window }: Instance, name: string) => {
+            await window.getByRole('button', { name: 'Explorer' }).click();
+            await window.getByText(name).first().click();
+            await window.getByRole('button', { name: /^Session/ }).click();
+        };
+        const jump = (peer: Instance) =>
+            peer.window.getByTitle(/^Go to .*'s cursor$/);
+        const follow = (peer: Instance) =>
+            peer.window.getByRole('button', { name: /^Follow / });
+        const pill = (peer: Instance) =>
+            peer.window.getByRole('button', { name: /^Following / });
+
+        try {
+            await connect(host, guest);
+
+            // The guest knows the host's cursor without the host moving it.
+            await expect(jump(guest)).toBeEnabled({ timeout: 10_000 });
+
+            // A jump opens the peer's file and brings the caret along.
+            await openFile(host, 'other.sl');
+            await expect
+                .poll(async () => (await view(host)).file)
+                .toBe('other');
+            await clickLine(host, 150);
+            expect((await view(guest)).file).toBe('song');
+            await jump(guest).click();
+            await expect
+                .poll(() => view(guest, 150))
+                .toEqual({ caret: 150, file: 'other', sees: true });
+            await expect(pill(guest)).toHaveCount(0);
+
+            // A follow scrolls and switches files, and leaves the caret alone.
+            await clickLine(guest, 140);
+            await follow(guest).click();
+            await expect(pill(guest)).toBeVisible();
+            await expect(follow(guest)).toHaveAttribute('aria-pressed', 'true');
+            await clickLine(host, 10);
+            await expect
+                .poll(() => view(guest, 10))
+                .toEqual({ caret: 140, file: 'other', sees: true });
+            await openFile(host, 'song.sl');
+            await clickLine(host, 180);
+            await expect
+                .poll(async () => {
+                    const { file, sees } = await view(guest, 180);
+                    return { file, sees };
+                })
+                .toEqual({ file: 'song', sees: true });
+            await expect(pill(guest)).toBeVisible();
+
+            // Scrolling keeps the follow; typing by the peer moves the view.
+            await guest.window
+                .locator('.monaco-editor .view-lines')
+                .filter({ hasText: 'song' })
+                .dispatchEvent('wheel', { deltaY: -3000 });
+            await expect
+                .poll(async () => (await view(guest, 180)).sees)
+                .toBe(false);
+            await expect(pill(guest)).toBeVisible();
+            await host.window.keyboard.type('x');
+            await expect
+                .poll(async () => (await view(guest, 180)).sees)
+                .toBe(true);
+            await expect(pill(guest)).toBeVisible();
+
+            // Following each other, both editors settle where they are.
+            await follow(host).click();
+            await expect
+                .poll(async () => (await view(host, 140)).file)
+                .toBe('other');
+            await expect
+                .poll(async () => (await view(host, 140)).sees)
+                .toBe(true);
+            await host.window.waitForTimeout(500);
+            expect((await view(host)).file).toBe('other');
+            expect((await view(guest)).file).toBe('song');
+            await expect(pill(host)).toBeVisible();
+            await expect(pill(guest)).toBeVisible();
+
+            // A click in the text ends the follow, and so does typing.
+            await clickLine(guest, 170);
+            await expect(pill(guest)).toHaveCount(0);
+            await expect
+                .poll(() => view(host, 170))
+                .toMatchObject({ file: 'song', sees: true });
+            await follow(guest).click();
+            await guest.window.evaluate(() =>
+                window.monaco.editor
+                    .getEditors()
+                    .find((e) => e.getModel()?.uri.path.includes('.sl'))!
+                    .focus(),
+            );
+            await guest.window.keyboard.type('y');
+            await expect(pill(guest)).toHaveCount(0);
+
+            // Leaving ends it for whoever was following.
+            await expect(pill(host)).toBeVisible();
+            await guest.window
+                .getByRole('button', { name: 'Leave Session' })
+                .click();
+            await expect(pill(host)).toHaveCount(0);
+        } finally {
+            await Promise.all([host.close(), guest.close()]);
+            for (const ws of workspaces) {
+                fs.rmSync(ws, { force: true, recursive: true });
+            }
+        }
+    });
 });

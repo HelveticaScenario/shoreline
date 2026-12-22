@@ -1,6 +1,7 @@
 import { useState, type Dispatch } from 'react';
 import { fromUntitledSessionPath } from '../../../shared/sessionPaths';
 import electronAPI from '../../electronAPI';
+import { releasePeer } from '../../session/peerFollow';
 import {
     isInMultiplayerSession,
     toSessionBufferPath,
@@ -49,8 +50,14 @@ export function useBufferTabs({
 }: UseBufferTabsParams) {
     const [readFile] = useState(createFileReader);
 
-    const setActiveBufferId = (bufferId: string) =>
+    const showBuffer = (bufferId: string) =>
         dispatch({ bufferId, type: 'setActive' });
+
+    /** The user's own switch to a buffer, which ends any follow of a peer. */
+    const setActiveBufferId = (bufferId: string) => {
+        releasePeer();
+        showBuffer(bufferId);
+    };
 
     const handlePatchChange = (value: string) =>
         dispatch({ bufferId: activeBufferId, content: value, type: 'edit' });
@@ -60,6 +67,7 @@ export function useBufferTabs({
 
     /** Show the buffer open on `absPath`, reading the file if none is. */
     const openPath = async (absPath: string, preview: boolean | undefined) => {
+        releasePeer();
         const keep = preview === false;
         const sessionRel = isInMultiplayerSession()
             ? toSessionBufferPath(absPath)
@@ -120,6 +128,7 @@ export function useBufferTabs({
     const openAbsoluteFile = (absPath: string) => openPath(absPath, undefined);
 
     const createUntitledFile = () => {
+        releasePeer();
         if (!isInMultiplayerSession()) {
             dispatch({ content: defaultPatch, type: 'createUntitled' });
             return;
@@ -201,5 +210,6 @@ export function useBufferTabs({
         openAbsoluteFile,
         openFile,
         setActiveBufferId,
+        showBuffer,
     };
 }

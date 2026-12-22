@@ -6,27 +6,27 @@ import {
     useSyncExternalStore,
 } from 'react';
 import type { editor } from 'monaco-editor';
-import type { RemoteCursorState } from '../../shared/sessionTypes';
 import electronAPI from '../electronAPI';
 import { formatPath } from '../components/monaco/monacoHelpers';
 import type { Monaco } from '../hooks/useCustomMonaco';
+import { CursorBroadcast } from './cursorBroadcast';
+import { releasePeer } from './peerFollow';
 import { RemoteCursorOverlay } from './remoteCursorOverlay';
 import {
     fromSessionBufferPath,
     getSessionBridgeState,
-    isInMultiplayerSession,
-    modelUriToSessionBufferPath,
     setSessionUndoRedoHandler,
     subscribeSessionBridge,
 } from './sessionBridge';
-import { setSessionEditorBinding } from './sessionEditorBinding';
+import {
+    notifySessionDocChanged,
+    setSessionEditorBinding,
+} from './sessionEditorBinding';
 import type { YjsModelBinding } from './yjsModelBinding';
 import { createEditorYjsBinding, trackOpenModels } from './editorYjsBinding';
 import { registerBufferHooks, uriToBufferId } from './registerBufferHooks';
 import { useRemoteLockPreviewResync } from './useRemoteLockPreviewResync';
 import { runYjsHistory } from './yjsUndoCommand';
-
-const CURSOR_THROTTLE_MS = 50;
 
 interface UseSessionEditorSyncParams {
     editor: editor.IStandaloneCodeEditor | null;
@@ -101,6 +101,7 @@ export function useSessionEditorSync({
         const binding = createEditorYjsBinding(editor, monaco, {
             onDocChanged: (bufferId, hydratedNow) => {
                 onDocChangedRef.current?.(bufferId, hydratedNow);
+                notifySessionDocChanged();
             },
             onModelSynced: (content) => handleModelSynced(content),
             onRemoteContent: (bufferId, content) =>
@@ -116,6 +117,7 @@ export function useSessionEditorSync({
         // Undo and redo, by key, menu or panel, reach the buffer's doc.
         setSessionUndoRedoHandler((command) => {
             const bufferId = resolveActiveBufferId();
+            releasePeer();
             return (
                 bufferId !== null &&
                 runYjsHistory(editor, binding, bufferId, command)
@@ -166,7 +168,7 @@ export function useSessionEditorSync({
 
         binding.attachSession();
 
-        let emitSelectionRef: (() => void) | null = null;
+        let cursorBroadcast: CursorBroadcast | null = null;
         const overlay = new RemoteCursorOverlay(editor, monaco, {
             resolveRelPos: (relPath, bytes) => {
                 const absPath = fromSessionBufferPath(relPath);
@@ -182,7 +184,7 @@ export function useSessionEditorSync({
             if (activeId === bufferId) {
                 overlay.render();
                 if (hydratedNow) {
-                    emitSelectionRef?.();
+                    cursorBroadcast?.emit();
                 }
             }
         };
@@ -199,102 +201,18 @@ export function useSessionEditorSync({
             if (oldAbs && newAbs) {
                 binding.rename(oldAbs, newAbs);
             }
+            cursorBroadcast?.renamePath(ev);
         });
 
-        // Leading + trailing throttled local cursor broadcast with RelativePositions.
-        let cursorTimer: ReturnType<typeof setTimeout> | null = null;
-        let lastSentAt = 0;
-        let lastSentNull = false;
-        let pendingPayload: RemoteCursorState | null | undefined;
-
-        const flushCursor = () => {
-            cursorTimer = null;
-            if (pendingPayload === undefined) {
-                return;
-            }
-            const payload = pendingPayload;
-            pendingPayload = undefined;
-            lastSentAt = performance.now();
-            lastSentNull = payload === null;
-            if (isInMultiplayerSession()) {
-                void electronAPI.session.updateCursor(payload);
-            }
-        };
-
-        const emitSelection = () => {
-            const model = editor.getModel();
-            const sel = editor.getSelection();
-            const relPath = model
-                ? modelUriToSessionBufferPath(model.uri)
-                : null;
-            const bufferId = model
-                ? uriToBufferId(model.uri, idByUriRef.current)
-                : null;
-            if (!model || !sel || !relPath || !bufferId) {
-                pendingPayload = undefined;
-                if (cursorTimer) {
-                    clearTimeout(cursorTimer);
-                    cursorTimer = null;
-                }
-                if (!lastSentNull && isInMultiplayerSession()) {
-                    lastSentNull = true;
-                    void electronAPI.session.updateCursor(null);
-                }
-                return;
-            }
-            const pos = editor.getPosition() ?? sel.getPosition();
-            const posOffset = model.getOffsetAt(pos);
-            const payload: RemoteCursorState = {
-                column: pos.column,
-                filePath: relPath,
-                lineNumber: pos.lineNumber,
-                relPos: binding.encodeRelPos(bufferId, posOffset),
-            };
-            if (!sel.isEmpty()) {
-                payload.selection = {
-                    endColumn: sel.endColumn,
-                    endLineNumber: sel.endLineNumber,
-                    startColumn: sel.startColumn,
-                    startLineNumber: sel.startLineNumber,
-                };
-                payload.selectionStartRelPos = binding.encodeRelPos(
-                    bufferId,
-                    model.getOffsetAt(sel.getStartPosition()),
-                );
-                payload.selectionEndRelPos = binding.encodeRelPos(
-                    bufferId,
-                    model.getOffsetAt(sel.getEndPosition()),
-                );
-            }
-            lastSentNull = false;
-            pendingPayload = payload;
-            const elapsed = performance.now() - lastSentAt;
-            if (elapsed >= CURSOR_THROTTLE_MS && !cursorTimer) {
-                flushCursor();
-            } else if (!cursorTimer) {
-                cursorTimer = setTimeout(
-                    flushCursor,
-                    Math.max(10, CURSOR_THROTTLE_MS - elapsed),
-                );
-            }
-        };
-        emitSelectionRef = emitSelection;
-
-        emitSelection();
-        const subSel = editor.onDidChangeCursorSelection(emitSelection);
-        const subCursorModel = editor.onDidChangeModel(emitSelection);
+        cursorBroadcast = new CursorBroadcast(editor, {
+            bufferIdOf: (uri) => uriToBufferId(uri, idByUriRef.current),
+            encodeRelPos: (bufferId, offset) =>
+                binding.encodeRelPos(bufferId, offset),
+        });
 
         return () => {
-            emitSelectionRef = null;
             onDocChangedRef.current = null;
-            if (cursorTimer) {
-                clearTimeout(cursorTimer);
-            }
-            subSel.dispose();
-            subCursorModel.dispose();
-            if (!lastSentNull && isInMultiplayerSession()) {
-                void electronAPI.session.updateCursor(null);
-            }
+            cursorBroadcast?.dispose();
             offYjs();
             offRenamed();
             overlay.dispose();

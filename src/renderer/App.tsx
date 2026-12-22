@@ -41,6 +41,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { ControlPanel } from './components/ControlPanel';
 import { EngineHealth } from './components/EngineHealth';
 import { ErrorDisplay } from './components/ErrorDisplay';
+import { FollowIndicator } from './components/FollowIndicator';
 import { FileExplorer } from './components/FileExplorer';
 import { LanguageStatusPill } from './components/LanguageStatusPill';
 import { ModuleProfile } from './components/ModuleProfile';
@@ -69,6 +70,7 @@ import {
     isInMultiplayerSession,
     toSessionBufferPath,
 } from './session/sessionBridge';
+import { usePeerFollow } from './session/usePeerFollow';
 import { useSession } from './session/useSession';
 import { useSettings } from './settings/SettingsContext';
 import type { EditorBuffer } from './types/editor';
@@ -261,6 +263,14 @@ function App() {
         isReady: workspace.isLoaded && session.isLoaded,
         openBuffer: openRunBuffer,
         pickUp: patch.pickUp,
+    });
+    usePeerFollow({
+        activeBufferId,
+        buffers,
+        editorInstance,
+        openSessionPath: session.openSessionPath,
+        showBuffer: files.showBuffer,
+        showError: errors.show,
     });
     const joinSession = async (options: Parameters<typeof session.join>[0]) => {
         if (!(await fileActions.settleDirtyFiles())) {
@@ -497,6 +507,7 @@ function App() {
                                 onRemoteBufferContent={files.applyRemoteContent}
                             />
                             <PerformancePreview />
+                            <FollowIndicator peers={session.snapshot.peers} />
                         </div>
                     )}
                     <BottomPanel

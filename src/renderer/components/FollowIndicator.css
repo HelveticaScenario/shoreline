@@ -1,0 +1,32 @@
+.follow-indicator {
+    position: absolute;
+    top: var(--space-2);
+    right: var(--space-4);
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    max-width: 40%;
+    padding: var(--space-1) var(--space-2);
+    border: none;
+    border-radius: var(--radius-pill);
+    color: var(--session-ink);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.follow-indicator svg {
+    flex-shrink: 0;
+}
+
+.follow-indicator:focus-visible {
+    outline: 1px solid var(--color-focus-ring);
+    outline-offset: 2px;
+}
+
+.follow-indicator-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

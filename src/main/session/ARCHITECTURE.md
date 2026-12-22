@@ -63,6 +63,18 @@ that changes on the host's disk during a session counts as the host's edit.
 The editor uses a Yjs document outside a session too, so undo works the same
 alone and together: it takes back only your own edits.
 
+## Cursors
+
+Each editor tells the others where its caret is, as a place in the shared text
+that moves with edits (`src/renderer/session/cursorBroadcast.ts`). The host only
+passes cursors on, so everyone repeats theirs when someone joins.
+
+Clicking a participant jumps to their cursor, and following one keeps it in view
+until the user takes the editor back (`src/renderer/session/peerFollowView.ts`).
+Both wait for the file to open and its shared text to load. Following never
+moves your own caret, and the others keep seeing it where you left it, so two
+people who follow each other cannot drag each other from file to file.
+
 ## Whose edit is whose
 
 An update plays only its sender's edits, so the host has to know who made each

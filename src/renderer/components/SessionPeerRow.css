@@ -1,0 +1,51 @@
+.session-peer-jump {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.session-peer-jump:disabled {
+    cursor: default;
+}
+
+.session-peer-row:has(.session-peer-jump:enabled:hover) {
+    background: var(--bg-hover);
+}
+
+.session-peer-follow {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 24px;
+    height: 24px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.session-peer-follow:hover {
+    background: var(--bg-surface);
+    color: var(--text-primary);
+}
+
+.session-peer-follow[aria-pressed='true'] {
+    border-color: currentcolor;
+}
+
+.session-peer-jump:focus-visible,
+.session-peer-follow:focus-visible {
+    outline: 1px solid var(--color-focus-ring);
+    outline-offset: 2px;
+}

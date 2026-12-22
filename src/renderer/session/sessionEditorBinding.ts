@@ -48,6 +48,22 @@ export function setSessionEditorBinding(
     editorBinding = binding;
 }
 
+const docListeners = new Set<() => void>();
+
+/** Hear of every change to a buffer's `Y.Doc`, and of its text first loading. */
+export function subscribeSessionDocs(listener: () => void): () => void {
+    docListeners.add(listener);
+    return () => {
+        docListeners.delete(listener);
+    };
+}
+
+export function notifySessionDocChanged(): void {
+    for (const listener of docListeners) {
+        listener();
+    }
+}
+
 function bufferIdOf(pathOrBufferId: string): string {
     return fromSessionBufferPath(pathOrBufferId) ?? pathOrBufferId;
 }
