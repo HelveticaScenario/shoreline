@@ -293,6 +293,58 @@ describe('two renderers in one session', () => {
         );
     });
 
+    it('leaves no room for a keyframe back where it began when the peer dragging it leaves', async () => {
+        const code = 'env: $keyframes([[3, 0], [1, 1]], 1)\n';
+        const { dispose, guest, host } = await startSession(
+            { 'main.sl': code },
+            'main.sl',
+        );
+        cleanup = dispose;
+        const { model } = host.model('main.sl');
+        const rooms = () =>
+            model.getAllDecorations().filter(({ options }) => options.after);
+        for (const value of [-10.5, 3]) {
+            const params = {
+                keyframes: [
+                    [value, 0],
+                    [1, 1],
+                ],
+            };
+            guest.run(() =>
+                guest.modules.bridge.sendSessionLiveControl({
+                    bufferPath: 'main.sl',
+                    kind: 'inlinePanel',
+                    live: true,
+                    panelIndex: 0,
+                    panelKind: 'keyframes',
+                    params,
+                    previewIntent: {
+                        anchorOffset: code.indexOf('$keyframes'),
+                        bufferPath: 'main.sl',
+                        expectedCount: 2,
+                        kind: 'keyframes',
+                        ops: [
+                            {
+                                field: 'value',
+                                index: 0,
+                                kind: 'setLiteral',
+                                lane: 0,
+                                text: `${value}`,
+                            },
+                        ],
+                    },
+                }),
+            );
+            await waitFor(
+                () => model.getValue() === code.replace('3', `${value}`),
+                `${value} on the host`,
+            );
+        }
+        expect(rooms()).toHaveLength(1);
+        await guest.run(() => guest.ui.session.leave());
+        await waitFor(() => rooms().length === 0, 'the room closes');
+    });
+
     it("drops only the released lock's preview while another lock on the file stays", async () => {
         const { host, guest } = await inSession();
         streamLive(guest, CUTOFF_LOCK);

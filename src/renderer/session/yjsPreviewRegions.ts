@@ -19,6 +19,9 @@ export function textDiff(from: string, to: string): TextEdit | null {
 /** The owner of the previews this peer's own controls show. */
 export const LOCAL_PREVIEW_OWNER = 'local';
 
+/** The owner of the previews of peers' controls that hold no lock. */
+export const UNLOCKED_PREVIEW_OWNER = 'remote';
+
 /**
  * An uncommitted preview: the model shows `text` in place of the doc's
  * `[docStart, docEnd)`. A doc's regions are sorted and never meet, and the

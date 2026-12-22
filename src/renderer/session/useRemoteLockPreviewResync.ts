@@ -21,7 +21,8 @@ const lockKey = (relPath: string, controlId: string) =>
  * from the model after a brief grace window, keeping every other preview.
  * Pending drops outlive snapshot changes: a later snapshot (another peer's
  * claim, a join request) must not cancel one, so they are keyed by control
- * and cleared only when that control is locked again or on unmount.
+ * and cleared only when that control is locked again or on unmount. A peer
+ * that leaves also settles the controls it moved without a lock.
  */
 export function useRemoteLockPreviewResync(
     connected: boolean,
@@ -78,4 +79,13 @@ export function useRemoteLockPreviewResync(
         }
         prevLocksRef.current = current;
     }, [bindingRef, connected, snapshot.controlLocks, snapshot.selfId]);
+
+    const peerIdsRef = useRef<readonly string[]>([]);
+    useEffect(() => {
+        const ids = connected ? snapshot.peers.map((peer) => peer.id) : [];
+        if (peerIdsRef.current.some((id) => !ids.includes(id))) {
+            bindingRef.current?.settleUnlockedPreviews();
+        }
+        peerIdsRef.current = ids;
+    }, [bindingRef, connected, snapshot.peers]);
 }

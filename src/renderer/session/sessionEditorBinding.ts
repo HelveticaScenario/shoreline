@@ -32,6 +32,7 @@ export interface SessionEditorBinding {
         edits: readonly TextEdit[],
         options?: PreviewOptions,
     ): boolean;
+    settleUnlockedPreviews(bufferId: string): void;
     getModelText(bufferId: string): string | null;
     encodeRelPos(bufferId: string, offset: number): number[] | undefined;
     resolveRelPos(
@@ -81,6 +82,12 @@ export function applySessionCodePreview(
             { owner },
         ) ?? false
     );
+}
+
+/** A peer's control that holds no lock has settled in the buffer. Its commit
+ *  may still be on the way, so a preview still showing stays. */
+export function settleUnlockedPreviews(pathOrBufferId: string): void {
+    editorBinding?.settleUnlockedPreviews(bufferIdOf(pathOrBufferId));
 }
 
 /** Read a buffer's current Monaco model text (including any active live preview). */

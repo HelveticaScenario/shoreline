@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { editor } from 'monaco-editor';
 import '../../app/__tests__/realTextModel';
+import { stubFrames } from '../../app/__tests__/stubFrames';
+import { applyRemoteCodePreview } from '../../app/remoteControlPreview';
+import { eqOn } from '../../eq/__tests__/eqHarness';
+import { changeSection } from '../../eq/eqPanelOps';
+import type { SessionControlApplyEvent } from '../../../shared/sessionTypes';
 import { applySliderChange } from '../../app/sliderChange';
 import {
     positionToVolts,
@@ -9,8 +14,11 @@ import {
 import { EditGesture } from '../../app/editGesture';
 import { extractControls, isIncomplete } from '@shoreline/lang';
 import { msSinceLiteralWrite } from '../literalRooms';
+import { getSessionBridgeState, setSessionSnapshot } from '../sessionBridge';
+import { setSessionEditorBinding } from '../sessionEditorBinding';
 import { bindingOver } from './bindingHarness';
 import { boundTextModel } from './boundTextModel';
+import { CODE_STYLE } from './peerApp';
 
 /** Characters line 1 of `model` is drawn with. */
 function drawnWidth(model: editor.ITextModel): number {
@@ -88,6 +96,36 @@ describe('a slider drag', () => {
     });
 });
 
+describe('a note range of any size', () => {
+    /** Writes `text` over the `c4` of a slider reaching up to `max`. */
+    const widthTo = (max: string, text: string) => {
+        const { model } = boundTextModel(`$slider('x', 'c4', 'c-1', '${max}')`);
+        const gesture = new EditGesture(model);
+        gesture.writeLiterals([{ key: 'x', text: () => text }], (source) => {
+            const start = source.indexOf("'c4'");
+            return new Map([['x', { end: start + 4, start }]]);
+        });
+        const blanks = drawnWidth(model) - model.getLineLength(1);
+        gesture.end();
+        return text.length + blanks;
+    };
+
+    it.each([
+        ['c10', "'a#-1'"],
+        ['c11', "'a#10'"],
+        ['c999999', "'a#999998'"],
+    ])('has room for the longest name up to %s', (max, longest) => {
+        expect(widthTo(max, "'d4'")).toBe(longest.length);
+    });
+
+    it.each([`c${'9'.repeat(25)}`, `c${'9'.repeat(400)}`])(
+        'past counting has room for what is written',
+        (max) => {
+            expect(widthTo(max, "'d#4'")).toBe("'d#4'".length);
+        },
+    );
+});
+
 describe('the room of another control', () => {
     const write = (gesture: EditGesture, text: string) =>
         gesture.writeLiterals([{ key: 'gain', text: () => text }], (source) => {
@@ -153,5 +191,96 @@ describe("a peer's drag", () => {
         expect(msSinceLiteralWrite(model)).toBeLessThan(1000);
         type(0, ' ');
         expect(msSinceLiteralWrite(model)).toBeNull();
+    });
+});
+
+describe("a peer's EQ drag", () => {
+    const SOURCE =
+        "bass: $eq($saw('c2'), { sections: [{ freq: '1000hz', gain: 3 }] })";
+    const PATH = '/workspace/song.sl';
+    const solo = getSessionBridgeState().snapshot;
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+    });
+    afterEach(() => {
+        setSessionEditorBinding(null);
+        setSessionSnapshot(solo);
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
+    });
+
+    /** The events a peer's drag of the gain through `gains` sends. */
+    const eventsOf = (gains: readonly number[]) => {
+        const sent: SessionControlApplyEvent[] = [];
+        const frames = stubFrames();
+        vi.stubGlobal('window', {
+            electronAPI: {
+                session: {
+                    commitControl: async () => ({ applied: true }),
+                    sendLiveControl: async (event: SessionControlApplyEvent) =>
+                        void sent.push(event),
+                    setControlLock: async () => {},
+                },
+                synthesizer: { commitLiveControl: async () => {} },
+            },
+        });
+        setSessionSnapshot({
+            ...solo,
+            role: 'host',
+            selfId: 'peer-1',
+            status: 'connected',
+            workspaceRoot: '/workspace',
+        });
+        const { ctx, panel } = eqOn(
+            SOURCE,
+            { sections: [{ freq: '1000hz', gain: 3 }] },
+            `file://${PATH}.mts`,
+        );
+        for (const gainDb of gains) {
+            changeSection(ctx, panel, 0, { gainDb }, 'move', false);
+            frames.next();
+            vi.advanceTimersByTime(100);
+        }
+        changeSection(ctx, panel, 0, {}, 'commit', false);
+        return sent;
+    };
+
+    /** This window's model of the buffer, taking events as they arrive. */
+    const receiver = () => {
+        const { model } = boundTextModel(SOURCE);
+        const binding = bindingOver({ [PATH]: model as never });
+        binding.attachModel(PATH, model as never);
+        setSessionEditorBinding(binding);
+        const take = (event: SessionControlApplyEvent) =>
+            applyRemoteCodePreview(event, null, CODE_STYLE);
+        return { binding, model, take };
+    };
+
+    it('that ends where it began leaves no room', () => {
+        const events = eventsOf([-10.5, 3]);
+        expect(events.map((e) => 'live' in e && e.live === true)).toEqual([
+            true,
+            true,
+            false,
+        ]);
+        const { model, take } = receiver();
+        take(events[0]);
+        expect(model.getValue()).toBe(SOURCE.replace('3 }', '-10.5 }'));
+        const width = drawnWidth(model);
+        take(events[1]);
+        expect(model.getValue()).toBe(SOURCE);
+        expect(drawnWidth(model)).toBe(width);
+        take(events[2]);
+        expect(roomsOf(model)).toEqual([]);
+    });
+
+    it('keeps its room on release until its commit arrives', () => {
+        const [move, release] = eventsOf([-10.5]);
+        const { model, take } = receiver();
+        take(move);
+        take(release);
+        expect(model.getValue()).toBe(SOURCE.replace('3 }', '-10.5 }'));
+        expect(roomsOf(model)).toHaveLength(1);
     });
 });

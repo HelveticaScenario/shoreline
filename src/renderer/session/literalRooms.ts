@@ -12,6 +12,8 @@ import {
     stringLiteral,
 } from '@shoreline/lang';
 import { sliderLiteral } from '../../shared/dsl/sliderLiteral';
+import type { SliderUnit } from '../../shared/dsl/sliderUnits';
+import { Stickiness } from '../app/modelAnchors';
 import { positionToVolts, sliderPositionCount } from '../app/sliderPositions';
 import { rangeBetween, type BindableTextModel } from './yjsModelOps';
 import type { TextEdit } from './yjsPreviewRegions';
@@ -26,8 +28,6 @@ export interface LiteralRoom {
 }
 
 const BLANK = '\u00a0';
-/** Monaco's TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges. */
-const NEVER_GROWS = 1;
 /** Monaco's InjectedTextCursorStops.Left: the cursor rests at the literal. */
 const CURSOR_BEFORE = 2;
 
@@ -54,8 +54,17 @@ function isValueLiteral(text: string): boolean {
     );
 }
 
+/** Positions holding the longest text of a slider with `count` steps. A note's
+ *  name is longest within an octave of either end of the range. */
+function positionsToMeasure(unit: SliderUnit, count: number): number[] {
+    const every = unit !== 'note' || count < 24;
+    return every
+        ? Array.from({ length: count + 1 }, (_, i) => i)
+        : Array.from({ length: 12 }, (_, i) => [i, count - i]).flat();
+}
+
 /** The longest text a `$slider` whose value starts at `offset` of `source`
- *  writes, or 0 when no slider's value does. */
+ *  writes, or 0 when no slider's value does or its range is past counting. */
 function widestSliderText(source: string, offset: number): number {
     if (!source.includes('$slider')) {
         return 0;
@@ -64,13 +73,16 @@ function widestSliderText(source: string, offset: number): number {
         if (isIncomplete(slider) || slider.valueRange.start !== offset) {
             continue;
         }
-        let widest = 0;
-        for (let i = sliderPositionCount(slider); i >= 0; i--) {
-            const volts = positionToVolts(i, slider);
-            const { text } = sliderLiteral(slider.unit, volts, source[offset]);
-            widest = Math.max(widest, text.length);
+        const { unit } = slider;
+        const count = sliderPositionCount(slider);
+        if (!Number.isSafeInteger(count)) {
+            return 0;
         }
-        return widest;
+        const lengths = positionsToMeasure(unit, count).map((position) => {
+            const volts = positionToVolts(position, slider);
+            return sliderLiteral(unit, volts, source[offset]).text.length;
+        });
+        return Math.max(...lengths);
     }
     return 0;
 }
@@ -143,7 +155,7 @@ export function writeWithRooms(
                     cursorStops: CURSOR_BEFORE,
                 },
                 description: 'literal-room',
-                stickiness: NEVER_GROWS,
+                stickiness: Stickiness.NeverGrows,
             },
             range: rangeBetween(model, start, start + length),
         })),

@@ -24,7 +24,11 @@ import {
     type LocalContentChange,
 } from './yjsModelOps';
 import { applyLocalChangesToEntry } from './yjsPreview';
-import { composePreview, type TextEdit } from './yjsPreviewRegions';
+import {
+    composePreview,
+    UNLOCKED_PREVIEW_OWNER,
+    type TextEdit,
+} from './yjsPreviewRegions';
 import { YjsDocPreviews, type PreviewOptions } from './yjsPreviewOps';
 import { YjsSessionAttach } from './yjsSessionAttach';
 import { UndoGestures } from './yjsUndoGestures';
@@ -85,6 +89,16 @@ export class YjsModelBinding {
     /** See `YjsDocPreviews.revertPreview`. */
     revertPreview(relPath: string, owner: string): void {
         this.previews.revertPreview(relPath, owner);
+    }
+
+    /** An unlocked control of a peer has settled in `relPath`, or in any doc:
+     *  close the rooms of those whose preview is gone. */
+    settleUnlockedPreviews(relPath?: string): void {
+        for (const [path, entry] of this.docs) {
+            if (relPath === undefined || path === relPath) {
+                this.previews.closeIdleRooms(entry, UNLOCKED_PREVIEW_OWNER);
+            }
+        }
     }
 
     /** Ensure a renderer Y.Doc exists for `relPath` and seed/hydrate it. */

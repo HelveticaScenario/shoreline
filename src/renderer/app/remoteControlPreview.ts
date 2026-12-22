@@ -10,11 +10,10 @@ import {
     getSessionModelText,
     previewSemanticIntent,
     resolveSessionRelPos,
+    settleUnlockedPreviews,
 } from '../session/sessionEditorBinding';
+import { UNLOCKED_PREVIEW_OWNER } from '../session/yjsPreviewRegions';
 import { syncCommittedControlEvent } from './slotRunState';
-
-/** The preview owner of a peer's live control that holds no lock. */
-const REMOTE_PREVIEW_OWNER = 'remote';
 
 /**
  * Show a peer's live control value in the buffer's model as a preview owned
@@ -36,10 +35,12 @@ export function applyRemoteCodePreview(
             : undefined;
     if (intent && isLiveControlApplyEvent(event)) {
         previewSemanticIntent(event.bufferPath, intent, {
-            owner: controlLockIdForApplyEvent(event) ?? REMOTE_PREVIEW_OWNER,
+            owner: controlLockIdForApplyEvent(event) ?? UNLOCKED_PREVIEW_OWNER,
             resolvedAnchor,
             style: codeStyle,
         });
+    } else if (event.kind === 'inlinePanel') {
+        settleUnlockedPreviews(event.bufferPath);
     }
     const source =
         resolvedAnchor === undefined

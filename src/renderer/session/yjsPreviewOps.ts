@@ -212,13 +212,16 @@ export class YjsDocPreviews {
         }
     }
 
-    /** Close the rooms of controls `entry`'s model shows no preview of. */
-    closeIdleRooms(entry: RendererDocEntry): void {
+    /** Close the rooms of controls `entry`'s model shows no preview of: those
+     *  of `only`, or of every owner. */
+    closeIdleRooms(entry: RendererDocEntry, only?: string): void {
         const { literalRooms, path, previewRegions } = entry;
         entry.literalRooms = closeRooms(
             this.modelOf(path),
             literalRooms,
-            (owner) => !previewRegions.some((r) => r.owners.includes(owner)),
+            (owner) =>
+                (only === undefined || owner === only) &&
+                !previewRegions.some((r) => r.owners.includes(owner)),
         );
     }
 
