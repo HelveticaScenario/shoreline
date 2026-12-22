@@ -4,11 +4,8 @@ import {
     parseShoreline,
     type PatchDocumentTree,
     type PatchLocation,
-    type ResolvedInterpolation,
-    type SourceSpan,
 } from '@shoreline/lang';
 import type { DSLExecutionResult } from '../executor';
-import { ARGUMENT_SPANS_KEY } from '../factories';
 import type { AssembledSlotRange, CommittedSlot } from '../slotRegistry';
 import { buildOffsetMapper } from './offsetMapper';
 
@@ -34,31 +31,6 @@ export function treeFrame(tree: PatchDocumentTree): LocationFrame {
     };
 }
 
-/**
- * `parts` with the literals they name moved by `mapSpan`, without any whose
- * literal, or one named inside it, has no place.
- */
-function remapInterpolations(
-    parts: readonly ResolvedInterpolation[],
-    mapSpan: (start: number, end: number) => SourceSpan | null,
-): ResolvedInterpolation[] {
-    return parts.flatMap(({ constLiteralSpan, nestedResolutions, ...part }) => {
-        const mapped = mapSpan(constLiteralSpan.start, constLiteralSpan.end);
-        const nested =
-            nestedResolutions &&
-            remapInterpolations(nestedResolutions, mapSpan);
-        return mapped && nested?.length === nestedResolutions?.length
-            ? [
-                  {
-                      ...part,
-                      constLiteralSpan: mapped,
-                      ...(nested && { nestedResolutions: nested }),
-                  },
-              ]
-            : [];
-    });
-}
-
 export function editorTreeOf(source: string): PatchDocumentTree {
     return buildPatchDocumentTree(parseShoreline(source));
 }
@@ -66,7 +38,8 @@ export function editorTreeOf(source: string): PatchDocumentTree {
 /**
  * Remaps the source offsets and lines of `execution`, which are in `from`'s
  * program, onto `to.source`. Locations in slots `to` lacks, or in changed
- * text that cannot be aligned, are dropped.
+ * text that cannot be aligned, are dropped. Its `stepLocations` name the text
+ * they are in and stay as they are.
  */
 export function remapLocations(
     execution: DSLExecutionResult,
@@ -74,7 +47,6 @@ export function remapLocations(
     to: PatchDocumentTree,
 ): void {
     const { mapOffset, mapSpan } = buildOffsetMapper(from, to);
-    execution.locatedIn = to.source;
     const toLines = new LineIndex(to.source);
 
     const remapLoc = <T extends PatchLocation>(loc: T): T | undefined => {
@@ -116,8 +88,7 @@ export function remapLocations(
         while (callEnd > anchor && /\s/.test(from.text[callEnd - 1])) {
             callEnd -= 1;
         }
-        const mappedCall =
-            callEnd > anchor ? mapSpan(anchor, callEnd, false) : null;
+        const mappedCall = callEnd > anchor ? mapSpan(anchor, callEnd) : null;
         nextCallEndLines[mapped] = mappedCall
             ? toLines.positionAt(mappedCall.end).line + 1
             : endLine +
@@ -125,19 +96,6 @@ export function remapLocations(
                   fromLines.positionAt(anchor).line);
     }
     execution.callEndLines = nextCallEndLines;
-
-    const nextInterpolations: typeof execution.interpolationResolutions = {};
-    for (const [spanKey, parts] of Object.entries(
-        execution.interpolationResolutions,
-    )) {
-        const [startStr, endStr] = spanKey.split(':');
-        const mapped = mapSpan(Number(startStr), Number(endStr));
-        if (mapped !== null) {
-            nextInterpolations[`${mapped.start}:${mapped.end}`] =
-                remapInterpolations(parts, mapSpan);
-        }
-    }
-    execution.interpolationResolutions = nextInterpolations;
 
     for (const meter of execution.patch.vuMeters) {
         const withLoc = meter as { sourceLocation?: PatchLocation };
@@ -190,39 +148,4 @@ export function remapLocations(
         const mapped = mapOffset(rec.callAnchor);
         return mapped !== null ? [{ ...rec, callAnchor: mapped }] : [];
     });
-
-    for (const mod of execution.patch.modules) {
-        const params = mod.params as Record<string, unknown> | undefined;
-        if (!params || !(ARGUMENT_SPANS_KEY in params)) {
-            continue;
-        }
-        const rawSpans = params[ARGUMENT_SPANS_KEY];
-        if (!rawSpans || typeof rawSpans !== 'object') {
-            continue;
-        }
-        const nextSpans: Record<string, { start: number; end: number }> = {};
-        let count = 0;
-        for (const [key, value] of Object.entries(
-            rawSpans as Record<string, unknown>,
-        )) {
-            if (
-                value &&
-                typeof value === 'object' &&
-                typeof (value as { start?: unknown }).start === 'number' &&
-                typeof (value as { end?: unknown }).end === 'number'
-            ) {
-                const span = value as { start: number; end: number };
-                const mapped = mapSpan(span.start, span.end);
-                if (mapped !== null) {
-                    nextSpans[key] = mapped;
-                    count += 1;
-                }
-            }
-        }
-        if (count > 0) {
-            params[ARGUMENT_SPANS_KEY] = nextSpans;
-        } else {
-            delete params[ARGUMENT_SPANS_KEY];
-        }
-    }
 }

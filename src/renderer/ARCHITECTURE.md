@@ -69,9 +69,13 @@ What a patch shows inside its code has two parts:
 
 Playing pattern steps are decorations too
 (`components/monaco/moduleStateTracking.ts`). A run's result says where its patterns
-were in the text it was given. Once the patch plays, those places are carried over
-the edits made since, and follow later edits as anchors do. A step whose text is
-gone has no highlight. The marks on code that differs from what is playing (`components/patchEditor/useSlotDiffHighlights.ts`) are decorations as well.
+are in the text that ran. Once the patch plays, each step's place is carried over the
+edits made since, and follows later edits as anchors do
+(`components/monaco/stepAnchors.ts`). A step that no longer reads as it did when it
+ran has no highlight until an undo puts it back.
+
+The marks on code that differs from what is playing
+(`components/patchEditor/useSlotDiffHighlights.ts`) are decorations as well.
 
 ## Pressing Update
 

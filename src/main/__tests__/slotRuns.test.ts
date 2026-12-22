@@ -198,23 +198,23 @@ describe('slot runs against the engine', () => {
     });
 
     it.each(['staged ahead of its bar', 'not staged'])(
-        'places what a session patch %s plays in the text the editor shows',
+        'places the steps of a session patch %s in its own text, and the rest in the editor',
         async (how) => {
             const { engine, lspSupervisor, run, runs } = harness();
             const played = [
                 "const root = 'c2'",
                 'bass: $saw($cycle($(`${root} e2`)))',
-                "lead: $sine($cycle($('0 1 4')))",
+                'lead: $sine($cycle($("0 1 4")))',
             ];
             // A peer formatted the patch and is typing in a track of theirs.
             const editorSource = [
                 '// ours',
-                "const root = 'c2'",
+                'const root = `c2`',
                 'pad: $noise("white")',
                 'bass: $saw(',
                 '  $cycle($(`${root} e2`)),',
                 ')',
-                "lead: $sine($cycle($('0 1 4')))",
+                "lead: $sine($cycle($('0 1 5')))",
             ].join('\n');
             if (how !== 'not staged') {
                 await runs.prepareSessionPatch(
@@ -226,32 +226,23 @@ describe('slot runs against the engine', () => {
             }
             const { staged } = engine;
 
-            const { stepLocations } = await run(played, undefined, {
-                editorSource,
-                uri: 'file:///song.sl',
-                version: 3,
-            });
+            const { sourceLocationMap, stepLocations } = await run(
+                played,
+                undefined,
+                { editorSource, uri: 'file:///song.sl', version: 3 },
+            );
 
             if (staged !== null) {
                 expect(engine.committed).toEqual([staged]);
             }
-            const { interpolations, literals, source } = stepLocations!;
-            expect(source).toBe(editorSource);
-            const read = ({ end, start }: { end: number; start: number }) =>
-                editorSource.slice(start, end);
-            const patterns = Object.values(literals).flatMap(({ pattern }) =>
-                pattern ? [read(pattern)] : [],
-            );
-            expect(patterns.toSorted()).toEqual(["'0 1 4'", '`${root} e2`']);
+            const { literals, source } = stepLocations!;
+            expect(source).toBe(played.join('\n'));
             expect(
-                Object.entries(interpolations).map(([span, parts]) => {
-                    const [start, end] = span.split(':').map(Number);
-                    return [
-                        read({ end, start }),
-                        parts.map((p) => read(p.constLiteralSpan)),
-                    ];
-                }),
-            ).toEqual([['`${root} e2`', ["'c2'"]]]);
+                Object.values(literals).flatMap(({ pattern }) =>
+                    pattern ? [source.slice(pattern.start, pattern.end)] : [],
+                ),
+            ).toEqual(['`${root} e2`', '"0 1 4"']);
+            expect(sourceLocationMap!['bass/$saw-1'].line).toBe(4);
             const [records] =
                 lspSupervisor.updateRunRecords.mock.lastCall ?? [];
             expect(

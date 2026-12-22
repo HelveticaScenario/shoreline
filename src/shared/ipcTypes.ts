@@ -282,10 +282,7 @@ export interface ScopeIpcUpdate {
 
 /** The literals a run's patterns come from. */
 export interface StepLocations {
-    /**
-     * The text these are places in: the editor's as the run was submitted,
-     * which may differ from the text that plays and from the editor's since.
-     */
+    /** The text that ran, which these are places in. */
     source: string;
     /**
      * The literals given to each module, by its id and then by the param or

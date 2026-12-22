@@ -9,7 +9,7 @@ import {
 } from '@shoreline/lang';
 
 /** A `${...}` of a template and the part of the template's text it gives. */
-export interface InterpolationRegion {
+interface InterpolationRegion {
     /** From the `${` to the `}`, counted from after the opening backtick. */
     source: SourceSpan;
     evaluatedStart: number;
@@ -33,7 +33,7 @@ function interpolationsOf(literal: string): SourceSpan[] {
  * happens to hold too can be taken for the template's own, so this is for a
  * template whose values only a run can tell.
  */
-export function regionsByText(
+function regionsByText(
     literal: string,
     evaluated: string,
 ): InterpolationRegion[] | null {
@@ -81,7 +81,7 @@ function regionsByResolution(
  * The offset in a template, counted from after its opening backtick, of an
  * offset in the text it gives; null for one inside a value's text.
  */
-export function toSourceOffset(
+function toSourceOffset(
     regions: readonly InterpolationRegion[],
     evaluated: number,
 ): number | null {
@@ -99,75 +99,119 @@ export function toSourceOffset(
     return evaluated + shift;
 }
 
-/**
- * The place in the patch of an offset inside a named value's text: in the
- * literal the name holds, or in one that literal names in turn. An offset
- * between two values' texts belongs to the one that begins there when it is
- * the start of a span, and to the one that ends there when it is the end.
- */
-function placeInValue(
-    evaluated: number,
+/** Whether a template gives `evaluated` when its values fill `regions`. */
+function fits(
+    literal: string,
+    regions: readonly InterpolationRegion[],
+    evaluated: string,
+): boolean {
+    const content = literal.slice(1, -1);
+    let source = 0;
+    let at = 0;
+    for (const region of regions) {
+        const text = content.slice(source, region.source.start);
+        if (evaluated.slice(at, region.evaluatedStart) !== text) {
+            return false;
+        }
+        source = region.source.end;
+        at = region.evaluatedStart + region.evaluatedLength;
+    }
+    return evaluated.slice(at) === content.slice(source);
+}
+
+/** Where a step is written. */
+interface StepPlace extends SourceSpan {
+    /** The literal it is in, with its quotes. */
+    literal: SourceSpan;
+}
+
+/** Finds where a span of the text a literal gives is written. */
+type SpanLocator = (start: number, end: number) => StepPlace | null;
+
+/** The locator of the text a literal holds, outside any named value in it. */
+function ownTextLocator(
+    literalSpan: SourceSpan,
+    evaluated: string,
     resolutions: readonly ResolvedInterpolation[],
-    textIn: (span: SourceSpan) => string,
-    edge: 'start' | 'end',
-): number | null {
-    const found = resolutions.find(({ evaluatedLength, evaluatedStart }) => {
-        const offset = evaluated - evaluatedStart;
-        return edge === 'start'
-            ? offset >= 0 && offset < evaluatedLength
-            : offset > 0 && offset <= evaluatedLength;
+    literal: string,
+): SpanLocator {
+    const placeAt = (from: number, to: number): StepPlace => ({
+        end: literalSpan.start + 1 + to,
+        literal: literalSpan,
+        start: literalSpan.start + 1 + from,
     });
-    if (!found) {
-        return null;
+    if (interpolationsOf(literal).length === 0) {
+        const content = literal.slice(1, -1);
+        return (start, end) =>
+            content.slice(start, end) === evaluated.slice(start, end)
+                ? placeAt(start, end)
+                : null;
     }
-    const { constLiteralSpan, nestedResolutions = [] } = found;
-    const offset = evaluated - found.evaluatedStart;
-    const nested = placeInValue(offset, nestedResolutions, textIn, edge);
-    if (nested !== null) {
-        return nested;
+    const regions =
+        regionsByResolution(literal, resolutions) ??
+        regionsByText(literal, evaluated);
+    if (!regions || !fits(literal, regions, evaluated)) {
+        return () => null;
     }
-    const regions = regionsByResolution(
-        textIn(constLiteralSpan),
-        nestedResolutions,
-    );
-    const inLiteral = regions && toSourceOffset(regions, offset);
-    return constLiteralSpan.start + 1 + (inLiteral ?? offset);
+    return (start, end) => {
+        const from = toSourceOffset(regions, start);
+        const to = toSourceOffset(regions, end);
+        return from === null || to === null ? null : placeAt(from, to);
+    };
 }
 
 /**
  * Finds the place in the patch of each span of the text `evaluated` that the
- * literal at `literalSpan` gives; null for one with no place.
+ * literal at `literalSpan` gives: in the literal a named value holds when that
+ * gives all of it, or else in this one, where it may take in a `${...}`. Null
+ * for a span with no place, as every one has when the literal cannot give
+ * that text.
  */
 export function spanLocator(
     literalSpan: SourceSpan,
     evaluated: string,
     resolutions: readonly ResolvedInterpolation[],
     textIn: (span: SourceSpan) => string,
-): (start: number, end: number) => SourceSpan | null {
-    const literal = textIn(literalSpan);
-    const contentStart = literalSpan.start + 1;
-    if (interpolationsOf(literal).length === 0) {
-        return (start, end) => ({
-            end: contentStart + end,
-            start: contentStart + start,
-        });
-    }
-    const regions =
-        regionsByResolution(literal, resolutions) ??
-        regionsByText(literal, evaluated);
+): SpanLocator {
+    const own = ownTextLocator(
+        literalSpan,
+        evaluated,
+        resolutions,
+        textIn(literalSpan),
+    );
+    const values = resolutions.map(
+        ({
+            constLiteralSpan,
+            evaluatedLength,
+            evaluatedStart,
+            nestedResolutions = [],
+        }) => {
+            const evaluatedEnd = evaluatedStart + evaluatedLength;
+            return {
+                evaluatedEnd,
+                evaluatedStart,
+                locate: spanLocator(
+                    constLiteralSpan,
+                    evaluated.slice(evaluatedStart, evaluatedEnd),
+                    nestedResolutions,
+                    textIn,
+                ),
+            };
+        },
+    );
     return (start, end) => {
-        if (!regions) {
+        if (start >= end) {
             return null;
         }
-        const from = toSourceOffset(regions, start);
-        const to = toSourceOffset(regions, end);
-        if (from !== null && to !== null) {
-            return { end: contentStart + to, start: contentStart + from };
-        }
-        const valueStart = placeInValue(start, resolutions, textIn, 'start');
-        const valueEnd = placeInValue(end, resolutions, textIn, 'end');
-        return valueStart === null || valueEnd === null
-            ? null
-            : { end: valueEnd, start: valueStart };
+        const value = values.find(
+            ({ evaluatedEnd, evaluatedStart }) =>
+                evaluatedStart <= start && end <= evaluatedEnd,
+        );
+        return value
+            ? value.locate(
+                  start - value.evaluatedStart,
+                  end - value.evaluatedStart,
+              )
+            : own(start, end);
     };
 }

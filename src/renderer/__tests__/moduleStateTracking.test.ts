@@ -169,7 +169,7 @@ describe('a pattern', () => {
 
     test('follows a text that changed after it was run and before it plays', async () => {
         const song = realTextModel(SONG);
-        song.type(0, "// '0 1 4'\nbass: ");
+        song.type(0, "// '0 1 4'\n");
         song.type(song.text().indexOf('1 4', 12), '7 ');
         const { poll, stop } = track(song, ran(SONG, LITERAL), () =>
             playing('0 1 4', [[2, 3]], STEPS),
