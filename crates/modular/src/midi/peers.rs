@@ -11,7 +11,8 @@ use modular_core::types::DeviceName;
 /// name lives as long as the process does, so its count needs a bound.
 pub(super) const MAX_PEER_DEVICE_NAMES: usize = 256;
 /// Continuous controllers from the network stop filling the queue here, which
-/// leaves room for notes and for this computer's own devices.
+/// leaves room for notes and for this computer's own devices. One that brings
+/// a control back to rest always gets in.
 const PEER_CONTINUOUS_LIMIT: usize = MIDI_BUFFER_SIZE / 2;
 
 impl MidiInputManager {
@@ -51,7 +52,13 @@ impl MidiInputManager {
             let Some(data) = channel_voice(data) else {
                 continue;
             };
-            if is_continuous(data) && state.messages.len() >= PEER_CONTINUOUS_LIMIT {
+            let data2 = data.get(2).copied().unwrap_or(0);
+            if is_continuous(data)
+                && state.messages.len() >= PEER_CONTINUOUS_LIMIT
+                && !state
+                    .held
+                    .returns_to_rest(&player, device, [data[0], data[1], data2])
+            {
                 continue;
             }
             if let Some(device) = self.peer_device(device) {
@@ -72,6 +79,9 @@ impl MidiInputManager {
                 state.release(&player, &device);
             }
             state.forget_player(&player);
+        }
+        if peer_id.is_none() {
+            state.forget_peers();
         }
     }
 }

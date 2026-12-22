@@ -1,7 +1,6 @@
 //! What each player holds on each device, so that it can be let go of when the
 //! device closes or the player leaves the session.
 
-use modular_core::poly::PORT_MAX_LANES;
 use std::collections::{HashMap, HashSet};
 
 /// Who plays a device. Two people can play the same controller, so what one
@@ -28,18 +27,6 @@ struct Held {
 #[derive(Debug, Default)]
 pub(super) struct HeldInputs {
     held: HashMap<Player, HashMap<String, Held>>,
-    /// Releases kept back because another player still held the note on a
-    /// device of the same name, as (channel, note) by device.
-    kept_back: HashMap<String, HashMap<(u8, u8), usize>>,
-}
-
-/// What to do with a note-off.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum NoteRelease {
-    /// Someone else holds the note, so it goes on.
-    KeepBack,
-    /// Deliver this many note-offs, one per player who let go.
-    LetGo(usize),
 }
 
 impl HeldInputs {
@@ -55,53 +42,16 @@ impl HeldInputs {
         self.held.get(player)?.get(device)
     }
 
-    /// What everyone except `player` holds on devices named `device`.
-    fn others<'a>(&'a self, player: &'a Player, device: &'a str) -> impl Iterator<Item = &'a Held> {
-        self.held
-            .iter()
-            .filter(move |(other, _)| *other != player)
-            .filter_map(move |(_, devices)| devices.get(device))
-    }
-
     pub(super) fn press(&mut self, player: &Player, device: &str, note: (u8, u8)) {
         self.entry(player, device).notes.insert(note);
     }
 
-    pub(super) fn holds(&self, player: &Player, device: &str, note: (u8, u8)) -> bool {
-        self.get(player, device)
-            .is_some_and(|held| held.notes.contains(&note))
-    }
-
-    /// `player` lets go of a note. The last player to let go releases it for
-    /// everyone, since a polyphonic module gave each of them a voice.
-    pub(super) fn release(&mut self, player: &Player, device: &str, note: (u8, u8)) -> NoteRelease {
-        let was_held = self
-            .held
+    /// `player` lets go of a note, returning whether they held it.
+    pub(super) fn lift(&mut self, player: &Player, device: &str, note: (u8, u8)) -> bool {
+        self.held
             .get_mut(player)
             .and_then(|devices| devices.get_mut(device))
-            .is_some_and(|held| held.notes.remove(&note));
-        if self
-            .others(player, device)
-            .any(|held| held.notes.contains(&note))
-        {
-            if was_held {
-                let kept_back = self
-                    .kept_back
-                    .entry(device.to_string())
-                    .or_default()
-                    .entry(note)
-                    .or_default();
-                // No module has more voices than this to let go of.
-                *kept_back = (*kept_back + 1).min(PORT_MAX_LANES);
-            }
-            return NoteRelease::KeepBack;
-        }
-        let kept_back = self
-            .kept_back
-            .get_mut(device)
-            .and_then(|notes| notes.remove(&note))
-            .unwrap_or(0);
-        NoteRelease::LetGo(1 + kept_back)
+            .is_some_and(|held| held.notes.remove(&note))
     }
 
     /// Whether a message brings a control `player` holds back to rest.
@@ -144,32 +94,48 @@ impl HeldInputs {
             .collect()
     }
 
-    /// The messages that let go of everything `player` holds on `device`:
-    /// notes first, so a sustain pedal coming up releases them too. A control
-    /// someone else holds away from rest on a device of that name stays put.
+    /// The messages that let go of everything `player` holds on `device`. The
+    /// pressure on a key goes before the key, since it reaches only a sounding
+    /// note, and the pedal goes after the notes it holds.
     pub(super) fn releases(&self, player: &Player, device: &str) -> Vec<[u8; 3]> {
         let Some(held) = self.get(player, device) else {
             return Vec::new();
         };
-        let notes = held
-            .notes
-            .iter()
-            .map(|(channel, note)| [0x80 | channel, *note, 0]);
-        let controls = held
+        let (pressures, controls): (Vec<Control>, Vec<Control>) = held
             .controls
             .iter()
-            .filter(|control| {
-                !self
-                    .others(player, device)
-                    .any(|other| other.controls.contains(control))
-            })
-            .flat_map(|(status, selector)| match (status & 0xF0, selector) {
-                (0xE0, _) => vec![[*status, 0, 0x40]],
+            .partition(|(status, _)| status & 0xF0 == 0xA0);
+        let mut releases: Vec<[u8; 3]> = pressures
+            .into_iter()
+            .map(|(status, note)| [status, note, 0])
+            .collect();
+        releases.extend(
+            held.notes
+                .iter()
+                .map(|(channel, note)| [0x80 | channel, *note, 0]),
+        );
+        for (status, selector) in controls {
+            match (status & 0xF0, selector) {
+                (0xE0, _) => releases.push([status, 0, 0x40]),
                 // The fine half too, which a high-resolution reader waits for.
-                (0xB0, 1) => vec![[*status, 1, 0], [*status, 33, 0]],
-                _ => vec![[*status, *selector, 0]],
-            });
-        notes.chain(controls).collect()
+                (0xB0, 1) => releases.extend([[status, 1, 0], [status, 33, 0]]),
+                _ => releases.push([status, selector, 0]),
+            }
+        }
+        releases
+    }
+
+    /// Whether someone else, on a device named `device`, holds the control
+    /// that `data` moves away from rest.
+    pub(super) fn others_hold(&self, player: &Player, device: &str, data: [u8; 3]) -> bool {
+        let Some((control, _)) = resting_control(data) else {
+            return false;
+        };
+        self.held
+            .iter()
+            .filter(|(other, _)| *other != player)
+            .filter_map(|(_, devices)| devices.get(device))
+            .any(|held| held.controls.contains(&control))
     }
 
     pub(super) fn forget(&mut self, player: &Player, device: &str) {

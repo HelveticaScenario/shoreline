@@ -51,9 +51,13 @@ What anyone plays on a MIDI controller or the computer keyboard plays for
 everyone. You hear your own notes at once, and the others hear them as soon as
 they cross the network.
 
-A `$midiCV` or `$midiCC` with no `device` hears everyone together. One with
-`device: 'Launchkey'` hears every Launchkey in the session, whoever plays it.
-When someone leaves, the notes they hold end.
+A `$midiCV` or `$midiCC` with no `device` hears everyone together. One that names
+a `device` hears everyone whose controller has exactly that name. The same
+controller can have a different name on another computer, mostly between macOS,
+Windows and Linux, so leave `device` out to be sure of hearing everybody.
+
+On Windows, a controller plays only when the patch names it. When someone leaves,
+the notes they hold end.
 
 ## Moving controls
 

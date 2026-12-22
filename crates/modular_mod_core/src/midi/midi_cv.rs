@@ -8,6 +8,7 @@ use modular_runtime::napi::Result;
 use schemars::JsonSchema;
 use serde::Serialize;
 
+use super::holds::{Hold, Holds, Key};
 use modular_dsp_common::utils::{
     GATE_HIGH_VOLTAGE, GATE_LOW_VOLTAGE, TempGate, TempGateState, min_gate_samples,
 };
@@ -185,17 +186,14 @@ struct MidiCvLane {
 struct MidiCvState {
     sample_rate: f32,
 
-    /// Held notes (order preserved for priority modes)
-    held_notes: Vec<(u8, u8, u8)>, // (note, velocity, midi_channel)
+    /// Every strike held by its key or by a sustain pedal
+    holds: Holds,
 
     /// Current rotation index for voice allocation
     rotate_index: usize,
 
     /// Sustain pedal state per MIDI channel
     sustain: [bool; 16],
-
-    /// Notes held by sustain (note, velocity, midi_channel)
-    sustained_notes: Vec<(u8, u8, u8)>,
 
     /// Global pitch wheel (for non-MPE mode)
     global_pitch_wheel: i16,
@@ -211,13 +209,9 @@ impl Default for MidiCvState {
     fn default() -> Self {
         Self {
             sample_rate: 48000.0,
-            // Both note lists are deduped by note value on every push, so 256
-            // (the full u8 note domain) bounds their length — the audio-thread
-            // message handlers never grow them past this capacity.
-            held_notes: Vec::with_capacity(256),
+            holds: Holds::default(),
             rotate_index: 0,
             sustain: [false; 16],
-            sustained_notes: Vec::with_capacity(256),
             global_pitch_wheel: 0,
             global_mod_wheel: 0,
             global_aftertouch: 0,
@@ -317,36 +311,27 @@ impl MidiCv {
         idx
     }
 
-    /// Find which voice is playing a note
-    fn find_voice_for_note(&self, note: u8) -> Option<usize> {
-        let num_voices = self.params.lanes.clamp(1, PORT_MAX_LANES);
-        (0..num_voices).find(|&i| {
-            let voice = &self.lane_state[i].voice;
-            voice.gate && voice.note == note
-        })
-    }
-
     /// Get the note to play in monophonic mode based on priority
     fn get_mono_note(&self) -> Option<(u8, u8)> {
-        if self.state.held_notes.is_empty() {
-            return None;
-        }
-
+        let mut pressed = self.state.holds.pressed();
         match self.params.mono_mode {
-            MonoMode::Last => self.state.held_notes.last().map(|&(n, v, _)| (n, v)),
-            MonoMode::First => self.state.held_notes.first().map(|&(n, v, _)| (n, v)),
-            MonoMode::Lowest => self
-                .state
-                .held_notes
-                .iter()
-                .min_by_key(|&&(n, _, _)| n)
-                .map(|&(n, v, _)| (n, v)),
-            MonoMode::Highest => self
-                .state
-                .held_notes
-                .iter()
-                .max_by_key(|&&(n, _, _)| n)
-                .map(|&(n, v, _)| (n, v)),
+            MonoMode::Last => pressed.next_back(),
+            MonoMode::First => pressed.next(),
+            MonoMode::Lowest => pressed.min_by_key(|hold| hold.key.note),
+            MonoMode::Highest => pressed.max_by_key(|hold| hold.key.note),
+        }
+        .map(|hold| (hold.key.note, hold.velocity))
+    }
+
+    /// Close the gate of the voice a strike was given, unless another strike
+    /// holds the same note on it or the voice has moved on to another note.
+    fn end_strike(&mut self, ended: &Hold) {
+        let note = ended.key.note;
+        if ended.voice < self.lane_state.len()
+            && self.lane_state[ended.voice].voice.note == note
+            && !self.state.holds.holds(ended.voice, note)
+        {
+            self.lane_state[ended.voice].voice.gate = false;
         }
     }
 
@@ -362,11 +347,27 @@ impl MidiCv {
         let velocity = msg.velocity;
         let midi_channel = msg.channel;
 
-        // Remove from held_notes if already present (shouldn't happen but be safe)
-        self.state.held_notes.retain(|&(n, _, _)| n != note);
-        self.state.held_notes.push((note, velocity, midi_channel));
-
         let num_voices = self.params.lanes.clamp(1, PORT_MAX_LANES);
+        let voice_idx = if num_voices == 1 {
+            0
+        } else {
+            let voice_idx = self.allocate_voice(note, midi_channel);
+            self.state.holds.take_voice(voice_idx, note);
+            voice_idx
+        };
+        let dropped = self.state.holds.strike(Hold {
+            key: Key {
+                device: msg.device.clone(),
+                channel: midi_channel,
+                note,
+            },
+            velocity,
+            voice: voice_idx,
+            parked: false,
+        });
+        if let Some(dropped) = dropped {
+            self.end_strike(&dropped);
+        }
 
         if num_voices == 1 {
             // Monophonic mode
@@ -386,7 +387,6 @@ impl MidiCv {
             }
         } else {
             // Polyphonic mode
-            let voice_idx = self.allocate_voice(note, midi_channel);
             let voice = &mut self.lane_state[voice_idx].voice;
             voice.note = note;
             voice.velocity = velocity;
@@ -409,32 +409,22 @@ impl MidiCv {
             return Ok(());
         }
 
-        let note = msg.note;
-        let midi_channel = msg.channel;
+        let key = Key {
+            device: msg.device.clone(),
+            channel: msg.channel,
+            note: msg.note,
+        };
 
-        // Check if sustain pedal is held for this MIDI channel
-        let ch_idx = midi_channel as usize;
+        // Leave the note to the sustain pedal of its MIDI channel
+        let ch_idx = msg.channel as usize;
         if ch_idx < 16 && self.state.sustain[ch_idx] {
-            // Move to sustained notes instead of releasing
-            if let Some(idx) = self
-                .state
-                .held_notes
-                .iter()
-                .position(|&(n, _, _)| n == note)
-            {
-                let (n, v, c) = self.state.held_notes.remove(idx);
-                // A re-struck note may already be parked here; keeping one
-                // entry per note bounds the list to its pre-allocated
-                // capacity, so the push never grows it on the audio thread.
-                self.state.sustained_notes.retain(|&(sn, _, _)| sn != n);
-                self.state.sustained_notes.push((n, v, c));
-            }
+            self.state.holds.park(&key);
             return Ok(());
         }
 
-        // Remove from held notes
-        self.state.held_notes.retain(|&(n, _, _)| n != note);
-        self.state.sustained_notes.retain(|&(n, _, _)| n != note);
+        let Some(ended) = self.state.holds.release(&key) else {
+            return Ok(());
+        };
 
         let num_voices = self.params.lanes.clamp(1, PORT_MAX_LANES);
 
@@ -451,14 +441,12 @@ impl MidiCv {
                         min_gate_samples(self.state.sample_rate),
                     );
                 }
-            } else {
+            } else if !self.state.holds.holds(0, self.lane_state[0].voice.note) {
                 self.lane_state[0].voice.gate = false;
             }
         } else {
             // Polyphonic: release the specific voice
-            if let Some(voice_idx) = self.find_voice_for_note(note) {
-                self.lane_state[voice_idx].voice.gate = false;
-            }
+            self.end_strike(&ended);
         }
 
         Ok(())
@@ -491,22 +479,10 @@ impl MidiCv {
                     let was_held = self.state.sustain[ch_idx];
                     self.state.sustain[ch_idx] = held;
 
-                    // When sustain is released, release all sustained notes for
-                    // this channel — in place, so this message handler (which
-                    // runs on the audio thread) never builds an intermediate
-                    // list.
+                    // When sustain is released, end every note it holds.
                     if was_held && !held {
-                        let mut i = 0;
-                        while i < self.state.sustained_notes.len() {
-                            let (n, _, c) = self.state.sustained_notes[i];
-                            if c == msg.channel {
-                                if let Some(voice_idx) = self.find_voice_for_note(n) {
-                                    self.lane_state[voice_idx].voice.gate = false;
-                                }
-                                self.state.sustained_notes.remove(i);
-                            } else {
-                                i += 1;
-                            }
+                        while let Some(ended) = self.state.holds.unpark(msg.channel) {
+                            self.end_strike(&ended);
                         }
                     }
                 }
@@ -564,8 +540,17 @@ impl MidiCv {
         }
 
         // Find voice playing this note and update its aftertouch
-        if let Some(voice_idx) = self.find_voice_for_note(msg.note) {
-            self.lane_state[voice_idx].voice.aftertouch = msg.pressure;
+        let key = Key {
+            device: msg.device.clone(),
+            channel: msg.channel,
+            note: msg.note,
+        };
+        if let Some(index) = self.state.holds.voice_of(&key)
+            && let Some(lane) = self.lane_state.get_mut(index)
+            && lane.voice.gate
+            && lane.voice.note == msg.note
+        {
+            lane.voice.aftertouch = msg.pressure;
         }
 
         Ok(())
@@ -573,8 +558,7 @@ impl MidiCv {
 
     /// Handle MIDI panic
     fn on_midi_panic(&mut self) -> Result<()> {
-        self.state.held_notes.clear();
-        self.state.sustained_notes.clear();
+        self.state.holds.clear();
         self.state.rotate_index = 0;
         self.state.global_pitch_wheel = 0;
         self.state.global_mod_wheel = 0;
@@ -668,6 +652,9 @@ message_handlers!(impl MidiCv {
     MidiPolyPressure(m) => MidiCv::on_midi_poly_pressure,
     MidiPanic => MidiCv::on_midi_panic,
 });
+
+#[cfg(test)]
+mod voice_tests;
 
 #[cfg(test)]
 mod tests {

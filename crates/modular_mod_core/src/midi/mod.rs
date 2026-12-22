@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use modular_runtime::params::ParamsDeserializer;
 use modular_runtime::types::{Module, ModuleSchema, SampleableConstructor};
 
+mod holds;
 pub mod midi_cc;
 pub mod midi_cv;
 

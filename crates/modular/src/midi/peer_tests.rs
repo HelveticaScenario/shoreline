@@ -1,7 +1,6 @@
 use super::capture::RawMidi;
 use super::peers::MAX_PEER_DEVICE_NAMES;
 use super::{KEYBOARD_DEVICE, MIDI_BUFFER_SIZE, MidiInputManager, TimestampedMessage};
-use modular_core::poly::PORT_MAX_LANES;
 use modular_core::types::{DeviceName, Message};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -154,36 +153,31 @@ fn ending_the_session_releases_every_peer_but_not_this_computer() {
 }
 
 #[test]
-fn a_note_two_people_hold_on_one_device_name_ends_with_the_last() {
+fn each_person_ends_their_own_note_on_a_shared_device_name() {
     let manager = MidiInputManager::new();
     play(&manager, "a", KEYS, &[&[0x90, 60, 100]]);
     play(&manager, "b", KEYS, &[&[0x90, 60, 100]]);
     drain(&manager);
-    play(&manager, "a", KEYS, &[&[0x80, 60, 0]]);
-    assert!(drain(&manager).is_empty());
-    // One release for each voice the two of them started.
-    play(&manager, "b", KEYS, &[&[0x80, 60, 0]]);
-    assert_eq!(
-        drain(&manager),
-        ["Launchkey: off 0.60", "Launchkey: off 0.60"]
-    );
-    play(&manager, "b", KEYS, &[&[0x90, 60, 100], &[0x80, 60, 0]]);
-    assert_eq!(
-        drain(&manager),
-        ["Launchkey: on 0.60", "Launchkey: off 0.60"]
-    );
+    for peer in ["a", "b"] {
+        play(&manager, peer, KEYS, &[&[0x80, 60, 0], &[0x80, 60, 0]]);
+        assert_eq!(drain(&manager), ["Launchkey: off 0.60"]);
+    }
 }
 
 #[test]
-fn a_note_repeated_while_someone_holds_it_ends_with_a_bounded_release() {
+fn a_note_struck_twice_without_letting_go_ends_before_it_starts_again() {
     let manager = MidiInputManager::new();
-    play(&manager, "b", KEYS, &[&[0x90, 60, 100]]);
-    for _ in 0..200 {
-        play(&manager, "a", KEYS, &[&[0x90, 60, 100], &[0x80, 60, 0]]);
-    }
-    drain(&manager);
-    manager.release_peer(Some("b"));
-    assert_eq!(drain(&manager).len(), 1 + PORT_MAX_LANES);
+    play(&manager, "a", KEYS, &[&[0x90, 60, 100], &[0x90, 60, 90]]);
+    play(&manager, "a", KEYS, &[&[0x80, 60, 0]]);
+    assert_eq!(
+        drain(&manager),
+        [
+            "Launchkey: on 0.60",
+            "Launchkey: off 0.60",
+            "Launchkey: on 0.60",
+            "Launchkey: off 0.60",
+        ]
+    );
 }
 
 #[test]
@@ -195,6 +189,63 @@ fn a_note_off_from_someone_not_holding_the_note_leaves_it_playing() {
     assert!(drain(&manager).is_empty());
     manager.release_peer(Some("a"));
     assert_eq!(drain(&manager), ["Launchkey: off 0.60"]);
+}
+
+#[test]
+fn key_pressure_is_released_before_its_note() {
+    let manager = MidiInputManager::new();
+    play(&manager, "a", KEYS, &[&[0x90, 60, 100], &[0xA0, 60, 90]]);
+    drain(&manager);
+    manager.release_peer(Some("a"));
+    assert_eq!(
+        drain(&manager),
+        ["Launchkey: press 0.60=0", "Launchkey: off 0.60"]
+    );
+}
+
+#[test]
+fn a_peers_control_returns_to_rest_through_a_flood() {
+    let manager = MidiInputManager::new();
+    for value in 0..MIDI_BUFFER_SIZE {
+        play(&manager, "a", KEYS, &[&[0xE0, 1, (value % 128) as u8]]);
+    }
+    play(&manager, "a", KEYS, &[&[0xE0, 0, 0x40]]);
+    assert_eq!(drain(&manager).last().unwrap(), "Launchkey: bend 0=0");
+}
+
+#[test]
+fn the_end_of_a_session_forgets_peers_who_only_turned_knobs() {
+    let manager = MidiInputManager::new();
+    manager.push_keyboard(&[0xB0, 7, 1]);
+    play(&manager, "a", KEYS, &[&[0xB0, 7, 1]]);
+    manager.release_peer(None);
+    drain(&manager);
+    manager.push_keyboard(&[0xB0, 39, 5]);
+    play(&manager, "a", KEYS, &[&[0xB0, 39, 5]]);
+    assert_eq!(
+        drain(&manager),
+        [
+            "Computer Keyboard: cc 0.39=5",
+            "Computer Keyboard: cc14 0.7=133",
+            "Launchkey: cc 0.39=5",
+        ]
+    );
+}
+
+#[test]
+fn a_closing_device_tells_peers_of_a_control_someone_else_holds() {
+    let manager = MidiInputManager::new();
+    counting_wake(&manager);
+    manager.push_keyboard(&[0xB0, 64, 127]);
+    play(&manager, "a", KEYBOARD_DEVICE, &[&[0xB0, 64, 127]]);
+    manager.take_captured();
+    drain(&manager);
+    manager.release_device(KEYBOARD_DEVICE);
+    assert!(drain(&manager).is_empty());
+    assert_eq!(
+        manager.take_captured(),
+        [raw(KEYBOARD_DEVICE, &[0xB0, 64, 0])]
+    );
 }
 
 #[test]
@@ -231,13 +282,14 @@ fn a_flood_of_controllers_leaves_room_for_notes_and_their_releases() {
         play(&manager, "a", KEYS, &[&[0xB0, 74, 1]]);
     }
     play(&manager, "a", KEYS, &[&[0x90, 60, 100]]);
-    for note in 0..4 * MIDI_BUFFER_SIZE {
-        play(&manager, "a", KEYS, &[&[0x91, (note % 128) as u8, 100]]);
+    for index in 0..MIDI_BUFFER_SIZE {
+        let status = 0x91 + (index / 128) as u8;
+        play(&manager, "a", KEYS, &[&[status, (index % 128) as u8, 100]]);
     }
     let full = manager.parse_state.lock().messages.len();
     assert_eq!(full, MIDI_BUFFER_SIZE);
     // A note dropped for want of room has nothing to let go of.
-    play(&manager, "a", KEYS, &[&[0x92, 60, 100], &[0x82, 60, 0]]);
+    play(&manager, "a", KEYS, &[&[0x9F, 60, 100], &[0x8F, 60, 0]]);
     play(&manager, "a", KEYS, &[&[0x80, 60, 0]]);
     let queued = drain(&manager);
     assert_eq!(queued.len(), MIDI_BUFFER_SIZE + 1);

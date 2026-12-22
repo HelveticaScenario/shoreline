@@ -156,8 +156,8 @@ device → sender's engine, at once
 - **In.** Messages keep their device's name, so a module that names no device
   hears everyone, and one that names a controller hears everyone's controller of
   that name. The engine keeps track of what each person holds on each device
-  (`crates/modular/src/midi/held.rs`), and a note two of them hold ends when the
-  last lets go.
+  (`crates/modular/src/midi/held.rs`), so each of them ends only their own
+  notes.
 - **Leaving.** The host lets go of what a leaving guest holds, and the other
   guests do so when that guest is gone from the list of peers. Whoever leaves
   lets go of what everyone else holds.

@@ -1,0 +1,104 @@
+//! `$midiCV` takes messages on the audio thread, so no amount of playing may
+//! make it touch the heap.
+//!
+//! Lives in its own test binary: the counting `#[global_allocator]` is
+//! process-wide.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use modular_core::types::{
+    DeviceName, Message, MidiControlChange, MidiNoteOff, MidiNoteOn, ProcessingMode,
+};
+use serde_json::json;
+
+mod common;
+use common::insert;
+
+struct CountingAllocator;
+
+static COUNTING: AtomicBool = AtomicBool::new(false);
+static ALLOCS: AtomicUsize = AtomicUsize::new(0);
+static DEALLOCS: AtomicUsize = AtomicUsize::new(0);
+
+unsafe impl GlobalAlloc for CountingAllocator {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if COUNTING.load(Ordering::Relaxed) {
+            ALLOCS.fetch_add(1, Ordering::Relaxed);
+        }
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        if COUNTING.load(Ordering::Relaxed) {
+            DEALLOCS.fetch_add(1, Ordering::Relaxed);
+        }
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static GLOBAL: CountingAllocator = CountingAllocator;
+
+#[test]
+fn playing_midi_cv_is_allocation_free() {
+    let (mut patch, _) = insert(
+        [(
+            "keys",
+            "$midiCV",
+            json!({ "lanes": 4 }),
+            ProcessingMode::Block,
+        )],
+        48000.0,
+        1,
+    )
+    .expect("insert_modules failed");
+    patch.rebuild_message_listeners();
+    patch.connect_all();
+
+    let mut messages = Vec::new();
+    for name in ["Launchkey", "Keystep"] {
+        let device = Some(DeviceName::intern(name));
+        let pedal = |value| {
+            Message::MidiCC(MidiControlChange {
+                device: device.clone(),
+                channel: 0,
+                cc: 64,
+                value,
+            })
+        };
+        messages.push(pedal(127));
+        // More keys than a strike list holds, some of them left to the pedal.
+        for key in 0..512u16 {
+            let (channel, note) = ((key / 128) as u8, (key % 128) as u8);
+            messages.push(Message::MidiNoteOn(MidiNoteOn {
+                device: device.clone(),
+                channel,
+                note,
+                velocity: 100,
+            }));
+            if key % 3 == 0 {
+                messages.push(Message::MidiNoteOff(MidiNoteOff {
+                    device: device.clone(),
+                    channel,
+                    note,
+                    velocity: 0,
+                }));
+            }
+        }
+        messages.push(pedal(0));
+    }
+
+    COUNTING.store(true, Ordering::SeqCst);
+    for message in &messages {
+        patch.dispatch_message(message).unwrap();
+    }
+    COUNTING.store(false, Ordering::SeqCst);
+
+    assert_eq!(
+        (
+            ALLOCS.load(Ordering::SeqCst),
+            DEALLOCS.load(Ordering::SeqCst)
+        ),
+        (0, 0)
+    );
+}

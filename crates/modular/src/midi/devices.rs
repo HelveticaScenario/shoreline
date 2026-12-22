@@ -77,15 +77,16 @@ pub(super) fn plan_reconnects(
         .collect()
 }
 
-/// The open ports that are no longer plugged in.
+/// The names of the open ports that are no longer plugged in, given the id of
+/// each port. Two controllers can share a name, but not an id.
 pub(super) fn plan_unplugged<'a>(
-    available: &[String],
-    connected: impl IntoIterator<Item = &'a String>,
+    available: &HashSet<&str>,
+    connected: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> Vec<String> {
     connected
         .into_iter()
-        .filter(|name| !available.contains(name))
-        .cloned()
+        .filter(|(_, id)| !available.contains(id))
+        .map(|(name, _)| name.to_string())
         .collect()
 }
 

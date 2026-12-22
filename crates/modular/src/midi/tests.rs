@@ -353,7 +353,11 @@ fn a_module_naming_no_device_wants_them_all() {
 
 #[test]
 fn unplugged_ports_are_the_open_ones_no_longer_listed() {
-    let connected = names(&["Keystep", "Arturia"]);
-    let unplugged = plan_unplugged(&names(&["Arturia", "Other"]), &connected);
+    // A second Keystep, with an id of its own, is still plugged in.
+    let listed = HashSet::from(["arturia-1", "keystep-2"]);
+    let unplugged = plan_unplugged(
+        &listed,
+        [("Keystep", "keystep-1"), ("Arturia", "arturia-1")],
+    );
     assert_eq!(unplugged, names(&["Keystep"]));
 }

@@ -55,13 +55,21 @@ pub(crate) struct TimestampedMessage {
 #[derive(Debug, Clone)]
 pub(crate) struct MidiPortInfo {
     pub name: String,
+    /// The system's id for the port, which no other port shares
+    pub id: String,
     pub index: usize,
+}
+
+/// A connection to a port, closed when dropped
+struct OpenPort {
+    id: String,
+    _connection: MidiInputConnection<()>,
 }
 
 /// Manages multiple MIDI input connections
 pub(crate) struct MidiInputManager {
     /// Active connections keyed by device name
-    connections: Mutex<HashMap<String, MidiInputConnection<()>>>,
+    connections: Mutex<HashMap<String, OpenPort>>,
     /// Shared parse state (messages, 14-bit CC and held-input tracking)
     parse_state: Arc<Mutex<MidiParseState>>,
     /// What this computer's devices play, for the other people in a session
@@ -104,10 +112,11 @@ impl MidiInputManager {
             .iter()
             .enumerate()
             .filter_map(|(index, port)| {
-                midi_in
-                    .port_name(port)
-                    .ok()
-                    .map(|name| MidiPortInfo { name, index })
+                midi_in.port_name(port).ok().map(|name| MidiPortInfo {
+                    name,
+                    id: port.id(),
+                    index,
+                })
             })
             .collect();
         Some(ports)
@@ -167,9 +176,13 @@ impl MidiInputManager {
             )
             .map_err(|e| format!("Failed to connect to MIDI port '{}': {}", port_name, e))?;
 
-        self.connections
-            .lock()
-            .insert(port_name.to_string(), connection);
+        self.connections.lock().insert(
+            port_name.to_string(),
+            OpenPort {
+                id: port.id(),
+                _connection: connection,
+            },
+        );
         println!("[MIDI] Connected to: {}", port_name);
 
         Ok(())
@@ -275,7 +288,7 @@ impl MidiInputManager {
             return;
         }
 
-        let mut doomed: Vec<(String, MidiInputConnection<()>)> = Vec::new();
+        let mut doomed: Vec<(String, OpenPort)> = Vec::new();
         {
             let mut connections = self.connections.lock();
             for name in &to_close {
@@ -310,10 +323,16 @@ impl MidiInputManager {
 
     /// Close connections to ports that are gone, letting go of what was held
     /// on them, so that the device opens again when it is plugged back in.
-    fn close_unplugged(&self, available: &[String]) {
-        let unplugged: Vec<(String, MidiInputConnection<()>)> = {
+    fn close_unplugged(&self, ports: &[MidiPortInfo]) {
+        let available: HashSet<&str> = ports.iter().map(|port| port.id.as_str()).collect();
+        let unplugged: Vec<(String, OpenPort)> = {
             let mut connections = self.connections.lock();
-            let names = plan_unplugged(available, connections.keys());
+            let names = plan_unplugged(
+                &available,
+                connections
+                    .iter()
+                    .map(|(name, open)| (name.as_str(), open.id.as_str())),
+            );
             names
                 .into_iter()
                 .filter_map(|name| connections.remove_entry(&name))
@@ -340,8 +359,8 @@ impl MidiInputManager {
         let Some(ports) = Self::list_ports() else {
             return;
         };
+        self.close_unplugged(&ports);
         let available: Vec<String> = ports.into_iter().map(|p| p.name).collect();
-        self.close_unplugged(&available);
         let to_open = {
             let connected: HashSet<String> = self.connections.lock().keys().cloned().collect();
             let desired = self.desired_devices.lock();

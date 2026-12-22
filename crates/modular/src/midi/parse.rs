@@ -1,7 +1,7 @@
 //! Raw MIDI byte parsing and the shared parse state it feeds: the pending
 //! message queue, 14-bit CC MSB tracking, and what each player holds.
 
-use super::held::{HeldInputs, NoteRelease, Player};
+use super::held::{HeldInputs, Player};
 use super::{MIDI_BUFFER_SIZE, TimestampedMessage};
 use modular_core::types::{
     DeviceName, Message, MidiChannelPressure, MidiControlChange, MidiControlChange14Bit,
@@ -103,14 +103,18 @@ impl MidiParseState {
     }
 
     /// Let go of everything `player` holds on `device`, after whatever is
-    /// already queued, and return the raw messages that did it.
+    /// already queued, and return the raw messages for it. A control someone
+    /// else holds on a device of that name stays put here, but is among them:
+    /// everyone else needs to hear that this player no longer holds it.
     pub(super) fn release(&mut self, player: &Player, device: &str) -> Vec<[u8; 3]> {
         let releases = self.held.releases(player, device);
         if !releases.is_empty() {
             let timestamp_us = self.newest_timestamp();
             let name = DeviceName::intern(device);
             for data in &releases {
-                parse_midi_message(data, player, &name, timestamp_us, self);
+                if !self.held.others_hold(player, device, *data) {
+                    parse_midi_message(data, player, &name, timestamp_us, self);
+                }
             }
         }
         self.held.forget(player, device);
@@ -120,6 +124,33 @@ impl MidiParseState {
     /// Drop the 14-bit CC state of a player who left.
     pub(super) fn forget_player(&mut self, player: &Player) {
         self.cc_state.remove(player);
+    }
+
+    /// Drop the 14-bit CC state of everyone but this computer's player.
+    pub(super) fn forget_peers(&mut self) {
+        self.cc_state.retain(|player, _| *player == Player::Local);
+    }
+
+    /// Queue the end of a note `player` holds, or nothing if they do not hold
+    /// it, so that what a module hears ends each note exactly once.
+    fn lift(
+        &mut self,
+        player: &Player,
+        device: &DeviceName,
+        timestamp_us: u64,
+        (channel, note, velocity): (u8, u8, u8),
+    ) {
+        if self.held.lift(player, device.as_str(), (channel, note)) {
+            self.push_unchecked(
+                timestamp_us,
+                Message::MidiNoteOff(MidiNoteOff {
+                    device: Some(device.clone()),
+                    channel,
+                    note,
+                    velocity,
+                }),
+            );
+        }
     }
 }
 
@@ -161,7 +192,8 @@ pub(super) fn parse_midi_message(
 
     let message = match status {
         0x90 if data2 > 0 => {
-            // Note On
+            // Note On, ending the note first if this player already holds it
+            state.lift(player, device, timestamp_us, (channel, data1, 0));
             let note_on = Message::MidiNoteOn(MidiNoteOn {
                 device: device_opt,
                 channel,
@@ -175,25 +207,7 @@ pub(super) fn parse_midi_message(
         }
         0x80 | 0x90 => {
             // Note Off (or Note On with velocity 0)
-            let note = (channel, data1);
-            let was_held = state.held.holds(player, device.as_str(), note);
-            let NoteRelease::LetGo(count) = state.held.release(player, device.as_str(), note)
-            else {
-                return;
-            };
-            for _ in 0..count {
-                let note_off = Message::MidiNoteOff(MidiNoteOff {
-                    device: device_opt.clone(),
-                    channel,
-                    note: data1,
-                    velocity: data2,
-                });
-                if was_held {
-                    state.push_unchecked(timestamp_us, note_off);
-                } else {
-                    state.push(timestamp_us, note_off);
-                }
-            }
+            state.lift(player, device, timestamp_us, (channel, data1, data2));
             return;
         }
         0xB0 => {

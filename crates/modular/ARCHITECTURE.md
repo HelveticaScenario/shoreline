@@ -129,6 +129,9 @@ In a session, main also takes a copy of what the devices play
 (`src/midi/capture.rs`), and adds what other people play to the same list
 (`src/midi/peers.rs`). Everything held and every half-read fine controller is
 kept per person and device, so two people with the same controller do not mix.
+Every note a module hears start ends exactly once, whatever the device sends,
+and `$midiCV` keeps a list of strikes rather than notes, so a note two people
+hold sounds until both let go.
 A device's name is never freed, as its last message may be dropped in the
 callback, so only so many names are taken from the network.
 

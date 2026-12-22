@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'A note played twice under the sustain pedal no longer sticks in `$midiCV` when the pedal comes up, and a key you still hold keeps sounding. A note held on two controllers at once sounds until you let go of both.'
+time: 2026-12-21T22:30:02.000000-05:00
