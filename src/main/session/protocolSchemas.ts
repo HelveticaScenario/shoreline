@@ -111,7 +111,10 @@ export const MAX_MIDI_DEVICE_NAME = 256;
 
 const MidiDataByteSchema = z.number().int().min(0).max(0x7f);
 
-/** A channel-voice message: system messages stay on the computer they reach. */
+/**
+ * A channel-voice message, as system messages stay on the computer they reach,
+ * or no bytes when the device closed.
+ */
 const DeviceMidiMessageSchema: z.ZodType<DeviceMidiMessage> = z.object({
     data: z.union([
         z.tuple([
@@ -120,6 +123,7 @@ const DeviceMidiMessageSchema: z.ZodType<DeviceMidiMessage> = z.object({
             MidiDataByteSchema,
         ]),
         z.tuple([z.number().int().min(0xc0).max(0xdf), MidiDataByteSchema]),
+        z.tuple([]),
     ]),
     device: z.string().min(1).max(MAX_MIDI_DEVICE_NAME),
 });

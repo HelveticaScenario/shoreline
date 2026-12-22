@@ -27,6 +27,9 @@ struct Hands {
     sustained: Vec<(usize, u8, u8)>,
     /// Person and channel of each pedal that is down.
     pedals: Vec<(usize, u8)>,
+    /// One lane took over from several while its voice was silent, and waits
+    /// for the next note.
+    waits: bool,
 }
 
 impl Hands {
@@ -94,7 +97,7 @@ impl Hands {
         self.drop_sustained();
     }
 
-    fn check(&self, player: &Player) {
+    fn check(&mut self, player: &Player) {
         for note in player.sounding() {
             let held = self.keys.iter().chain(&self.sustained);
             assert!(held.into_iter().any(|key| key.2 == note), "{note} is stuck");
@@ -111,7 +114,11 @@ impl Hands {
         }
         assert!(strikes.is_empty());
         let voices = player.voices();
-        if voices.len() > 1 {
+        self.waits &= voices == [None];
+        if voices.len() == 1 {
+            let expected = !self.keys.is_empty() && !self.waits;
+            assert!(voices[0].is_some() || !expected, "a held key is silent");
+        } else {
             for hold in player.0.state.holds.pressed() {
                 if let Some(voice) = hold.voice {
                     assert_eq!(voices[voice], Some(hold.key.note));
@@ -176,7 +183,10 @@ fn a_note_ends_when_nobody_holds_it_and_not_before() {
                     assert_eq!(player.voices(), before);
                 }
                 9 => {
+                    let before = player.voices();
                     edit(&mut player, &mut dice);
+                    hands.waits |=
+                        before.len() > 1 && before[0].is_none() && player.voices().len() == 1;
                     hands.unheard(&player.0.params);
                 }
                 _ => {}

@@ -314,7 +314,7 @@ fn mpe_channels_release_their_own_voice() {
     keys.on_from(KEYS, 1, 60);
     keys.on_from(KEYS, 2, 60);
     keys.press(2, 60, 90);
-    assert_eq!(keys.0.lane_state[1].voice.aftertouch, 90);
+    assert_eq!(keys.0.lane_state[1].voice.aftertouch.get(), 90);
     keys.off_from(KEYS, 2, 60);
     assert_eq!(keys.voices(), [Some(60), None, None, None]);
 }
@@ -383,4 +383,42 @@ fn a_repeated_note_carries_on_without_a_gap() {
     assert_eq!(reuse.voices(), [Some(60), None, None, None]);
     reuse.off(60);
     assert!(reuse.sounding().is_empty());
+}
+
+#[test]
+fn a_pedal_coming_up_gives_a_mono_voice_back_to_a_key_still_down() {
+    for (mode, taps, back) in [
+        (MonoMode::Last, 64, 62),
+        (MonoMode::First, 64, 60),
+        (MonoMode::Lowest, 55, 60),
+        (MonoMode::Highest, 64, 62),
+    ] {
+        let mut keys = Player::mono(mode);
+        if mode == MonoMode::First {
+            // The first key is the one left to the pedal.
+            keys.pedal_from(OTHER_KEYS, 0, true);
+            keys.on_from(OTHER_KEYS, 0, taps);
+            keys.on(60);
+            keys.on(62);
+        } else {
+            keys.on(60);
+            keys.on(62);
+            keys.pedal_from(OTHER_KEYS, 0, true);
+            keys.on_from(OTHER_KEYS, 0, taps);
+        }
+        keys.off_from(OTHER_KEYS, 0, taps);
+        assert_eq!(keys.sounding(), [taps], "{mode:?}");
+        keys.retriggered();
+        keys.pedal_from(OTHER_KEYS, 0, false);
+        assert_eq!(keys.sounding(), [back], "{mode:?}");
+        assert!(keys.retriggered(), "{mode:?}");
+        // A pedal that holds nothing changes nothing.
+        keys.pedal(true);
+        keys.pedal(false);
+        assert_eq!(keys.sounding(), [back], "{mode:?}");
+        assert!(!keys.retriggered(), "{mode:?}");
+        keys.off(60);
+        keys.off(62);
+        assert!(keys.sounding().is_empty(), "{mode:?}");
+    }
 }

@@ -3,16 +3,17 @@
 
 use super::capture::{RawMidi, Wake, channel_voice};
 use super::held::Player;
-use super::parse::{is_continuous, parse_midi_message};
+use super::movements::is_continuous;
+use super::parse::parse_midi_message;
 use super::{MIDI_BUFFER_SIZE, MidiInputManager};
 use modular_core::types::DeviceName;
 
 /// The most device names taken from the network while the app runs. A device
 /// name lives as long as the process does, so its count needs a bound.
 pub(super) const MAX_PEER_DEVICE_NAMES: usize = 256;
-/// Continuous controllers from the network stop filling the queue here, which
-/// leaves room for notes and for this computer's own devices. One that brings
-/// a control back to rest always gets in.
+/// Past this many queued messages, movements from the network replace the ones
+/// queued before them, which leaves room for notes and for this computer's own
+/// devices. One gets in past it only to bring a control back to rest.
 const PEER_CONTINUOUS_LIMIT: usize = MIDI_BUFFER_SIZE / 2;
 
 impl MidiInputManager {
@@ -39,7 +40,8 @@ impl MidiInputManager {
     }
 
     /// Play messages from someone else in the session, in order. They are not
-    /// captured, so they never go back out. Malformed ones are skipped.
+    /// captured, so they never go back out. One without any bytes lets go of
+    /// everything held on its device. Malformed ones are skipped.
     pub(crate) fn push_peer<'a>(
         &self,
         peer_id: &str,
@@ -48,10 +50,19 @@ impl MidiInputManager {
         let player = Player::Peer(peer_id.to_string());
         let mut state = self.parse_state.lock();
         let timestamp_us = state.newest_timestamp();
+        let mut thinned = false;
         for (device, data) in messages {
+            if data.is_empty() {
+                state.release(&player, device);
+                continue;
+            }
             let Some(data) = channel_voice(data) else {
                 continue;
             };
+            if is_continuous(data) && state.messages.len() >= PEER_CONTINUOUS_LIMIT && !thinned {
+                state.drop_replaced_movements();
+                thinned = true;
+            }
             let data2 = data.get(2).copied().unwrap_or(0);
             if is_continuous(data)
                 && state.messages.len() >= PEER_CONTINUOUS_LIMIT

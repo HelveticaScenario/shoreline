@@ -444,7 +444,10 @@ export type DeviceEvent = /** The output moved to a new system default device. *
  */
 'InputReopened';
 
-/** A MIDI message as a device sent it: its status byte, then its data bytes. */
+/**
+ * A MIDI message as a device sent it: its status byte, then its data bytes. One
+ * without any bytes means the device closed, letting go of what was held on it.
+ */
 export interface DeviceMidiMessage {
   device: string
   data: Array<number>

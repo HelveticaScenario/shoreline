@@ -8,7 +8,8 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use modular_core::types::{
-    DeviceName, Message, MidiControlChange, MidiNoteOff, MidiNoteOn, ProcessingMode, SameIds,
+    DeviceName, Message, MidiControl, MidiControlChange, MidiControlSource, MidiNoteOff,
+    MidiNoteOn, MidiPitchBend, ProcessingMode, SameIds,
 };
 use serde_json::json;
 
@@ -50,12 +51,13 @@ fn playing_midi_cv_is_allocation_free() {
     };
     let mut patch = keys(json!({ "lanes": 4 }));
     // Edits that keep some of what is held and turn the rest down.
-    let edits = [
+    let mut edits = [
         keys(json!({ "lanes": 2, "device": "Keystep" })),
         keys(json!({ "lanes": 1, "channel": 2 })),
     ];
 
     let mut messages = Vec::new();
+    let mut releases = Vec::new();
     for name in ["Launchkey", "Keystep"] {
         let device = Some(DeviceName::intern(name));
         let pedal = |value| {
@@ -67,6 +69,18 @@ fn playing_midi_cv_is_allocation_free() {
             })
         };
         messages.push(pedal(127));
+        messages.push(Message::MidiPitchBend(MidiPitchBend {
+            device: device.clone(),
+            channel: 0,
+            value: 100,
+        }));
+        for control in [MidiControl::PitchBend, MidiControl::ControlChange(64)] {
+            releases.push(Message::MidiControlRelease(MidiControlSource {
+                device: device.clone(),
+                channel: 0,
+                control,
+            }));
+        }
         // More keys than a strike list holds, some of them left to the pedal.
         for key in 0..512u16 {
             let (channel, note) = ((key / 128) as u8, (key % 128) as u8);
@@ -94,12 +108,14 @@ fn playing_midi_cv_is_allocation_free() {
     for message in &messages {
         patch.dispatch_message(message).unwrap();
     }
-    let mut current = &patch;
-    for edited in &edits {
+    for edited in &mut edits {
         let module = &edited.sampleables["keys"];
-        module.transfer_state_from(current.sampleables["keys"].as_ref(), &SameIds);
+        module.transfer_state_from(patch.sampleables["keys"].as_ref(), &SameIds);
         module.on_patch_update();
-        current = edited;
+        std::mem::swap(&mut patch, edited);
+    }
+    for release in &releases {
+        patch.dispatch_message(release).unwrap();
     }
     COUNTING.store(false, Ordering::SeqCst);
 

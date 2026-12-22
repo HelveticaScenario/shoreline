@@ -159,9 +159,14 @@ device → sender's engine, at once
   (`crates/modular/src/midi/held.rs`), so each of them ends only their own
   notes. A pedal pressed by several people on one device name comes up for the
   modules when the last of them lifts it.
-- **Leaving.** The host lets go of what a leaving guest holds, and the other
-  guests do so when that guest is gone from the list of peers. Whoever leaves
-  lets go of what everyone else holds.
+- **Catching up.** After a stall, movements that later ones replace are dropped,
+  on the way out (`crates/modular/src/midi/capture.rs`) and on the way in
+  (`crates/modular/src/midi/peers.rs`), so a control ends where its player left
+  it.
+- **Leaving.** A device that closes crosses as a message without any bytes, and
+  each engine lets go of what its player holds on it. The host lets go of what a
+  leaving guest holds, and the other guests do so when that guest is gone from
+  the list of peers. Whoever leaves lets go of what everyone else holds.
 
 ## Samples
 

@@ -1,11 +1,13 @@
 //! Raw MIDI byte parsing and the shared parse state it feeds: the pending
 //! message queue, 14-bit CC MSB tracking, and what each player holds.
 
-use super::held::{HeldInputs, Player};
+use super::held::{HeldInputs, Player, resting_control};
+use super::movements::{keep_latest, movement};
 use super::{MIDI_BUFFER_SIZE, TimestampedMessage};
 use modular_core::types::{
-    DeviceName, Message, MidiChannelPressure, MidiControlChange, MidiControlChange14Bit,
-    MidiNoteOff, MidiNoteOn, MidiPitchBend, MidiPolyPressure,
+    DeviceName, Message, MidiChannelPressure, MidiControl, MidiControlChange,
+    MidiControlChange14Bit, MidiControlSource, MidiNoteOff, MidiNoteOn, MidiPitchBend,
+    MidiPolyPressure,
 };
 use std::collections::HashMap;
 
@@ -103,22 +105,45 @@ impl MidiParseState {
     }
 
     /// Let go of everything `player` holds on `device`, after whatever is
-    /// already queued, and return the raw messages for it. A control someone
-    /// else holds on a device of that name stays put here, but is among them:
-    /// everyone else needs to hear that this player no longer holds it.
-    pub(super) fn release(&mut self, player: &Player, device: &str) -> Vec<[u8; 3]> {
-        let releases = self.held.releases(player, device);
-        if !releases.is_empty() {
-            let timestamp_us = self.newest_timestamp();
-            let name = DeviceName::intern(device);
-            for data in &releases {
-                if !self.held.others_hold(player, device, *data) {
-                    parse_midi_message(data, player, &name, timestamp_us, self);
-                }
-            }
+    /// already queued, and return whether they held anything. A control someone
+    /// else holds on a device of that name stays put.
+    pub(super) fn release(&mut self, player: &Player, device: &str) -> bool {
+        if let Some(devices) = self.cc_state.get_mut(player) {
+            devices.remove(device);
         }
-        self.held.forget(player, device);
-        releases
+        let Some(held) = self.held.take(player, device) else {
+            return false;
+        };
+        let timestamp_us = self.newest_timestamp();
+        let name = DeviceName::intern(device);
+        for (channel, note) in &held.notes {
+            let note_off = Message::MidiNoteOff(MidiNoteOff {
+                device: Some(name.clone()),
+                channel: *channel,
+                note: *note,
+                velocity: 0,
+            });
+            self.push_unchecked(timestamp_us, note_off);
+        }
+        for control in &held.controls {
+            if self.held.others_hold(player, device, *control) {
+                continue;
+            }
+            let (channel, control) = *control;
+            let release = Message::MidiControlRelease(MidiControlSource {
+                device: Some(name.clone()),
+                channel,
+                control,
+            });
+            self.push_unchecked(timestamp_us, release);
+        }
+        !(held.notes.is_empty() && held.controls.is_empty())
+    }
+
+    /// Drop queued movements that a later one of the same control replaces.
+    /// The callback delivers the whole queue at once, so nobody hears them.
+    pub(super) fn drop_replaced_movements(&mut self) {
+        keep_latest(&mut self.messages, |queued| movement(&queued.message));
     }
 
     /// Drop the 14-bit CC state of a player who left.
@@ -151,16 +176,6 @@ impl MidiParseState {
                 }),
             );
         }
-    }
-}
-
-/// Whether a message carries one step of a movement that its next message
-/// replaces: a knob, bend or pressure, but not a note, a pedal, a parameter
-/// number or a mode change.
-pub(super) fn is_continuous(data: &[u8]) -> bool {
-    match (data[0] & 0xF0, data.get(1)) {
-        (0xB0, Some(cc)) => !matches!(cc, 6 | 38 | 64..=69 | 96..=101 | 120..=127),
-        (status, _) => matches!(status, 0xA0 | 0xD0 | 0xE0),
     }
 }
 
@@ -305,8 +320,9 @@ pub(super) fn parse_midi_message(
     if let Some(msg) = message {
         let data = [status_byte, data1, data2];
         // A pedal two people press on one device name comes up with the last.
-        let pedal_lift = status == 0xB0 && data1 == 64 && data2 < 64;
-        if pedal_lift && state.held.others_hold(player, device.as_str(), data) {
+        if let Some((control @ (_, MidiControl::ControlChange(64)), true)) = resting_control(data)
+            && state.held.others_hold(player, device.as_str(), control)
+        {
             state.held.move_control(player, device.as_str(), data);
             return;
         }

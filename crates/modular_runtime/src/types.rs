@@ -3842,7 +3842,7 @@ pub enum ClockMessages {
 /// name one shared `Arc<str>` that a process-wide table keeps alive for the
 /// process lifetime: clones and drops of a `DeviceName` anywhere (including the
 /// audio thread) are pure refcount traffic, never a heap (de)allocation.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct DeviceName(Arc<str>);
 
 impl DeviceName {
@@ -3956,6 +3956,27 @@ pub struct MidiPitchBend {
     pub value: i16,
 }
 
+/// A control of a MIDI device, apart from the channel it is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MidiControl {
+    /// A controller, by its number. A 14-bit one goes by its coarse number.
+    ControlChange(u8),
+    PitchBend,
+    ChannelPressure,
+    /// The pressure on one key, by its note.
+    PolyPressure(u8),
+}
+
+/// One control on one channel of one device.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MidiControlSource {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<DeviceName>,
+    pub channel: u8,
+    pub control: MidiControl,
+}
+
 /// MIDI channel pressure (aftertouch) message
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MidiChannelPressure {
@@ -3993,6 +4014,10 @@ pub enum Message {
     MidiPitchBend(MidiPitchBend),
     MidiChannelPressure(MidiChannelPressure),
     MidiPolyPressure(MidiPolyPressure),
+    /// A device closed, or its player left, with this control away from rest.
+    /// Whatever the control was the last to set goes back to rest; a control
+    /// moved to rest by hand arrives as any other movement.
+    MidiControlRelease(MidiControlSource),
     /// MIDI panic - all notes off
     MidiPanic,
     /// A queued patch update closes this track gate after this many more
@@ -4012,6 +4037,7 @@ pub enum MessageTag {
     MidiPitchBend,
     MidiChannelPressure,
     MidiPolyPressure,
+    MidiControlRelease,
     MidiPanic,
     CloseGate,
 }
@@ -4028,6 +4054,7 @@ impl Message {
             Self::MidiPitchBend(..) => MessageTag::MidiPitchBend,
             Self::MidiChannelPressure(..) => MessageTag::MidiChannelPressure,
             Self::MidiPolyPressure(..) => MessageTag::MidiPolyPressure,
+            Self::MidiControlRelease(..) => MessageTag::MidiControlRelease,
             Self::MidiPanic => MessageTag::MidiPanic,
             Self::CloseGate(..) => MessageTag::CloseGate,
         }

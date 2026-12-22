@@ -27,20 +27,7 @@ impl PatchUpdateHandler for MidiCv {
         self.state
             .pedals
             .retain(|device, channel| params.hears(device, channel));
-        let was_sounding = self.lane_state[0].voice.gate;
-        loop {
-            let (params, pedals) = (&self.params, &self.state.pedals);
-            let Some(ended) = self.state.holds.take_first(|hold| {
-                !params.hears(hold.key.device.as_ref(), hold.key.channel)
-                    || (hold.parked && !pedals.sustain(hold.key.channel))
-            }) else {
-                break;
-            };
-            self.end_strike(&ended);
-        }
-        if lanes == 1 && was_sounding && !self.lane_state[0].voice.gate {
-            self.play_mono_note();
-        }
+        self.end_unheld_strikes();
     }
 }
 
@@ -77,7 +64,7 @@ mod tests {
         keys.off(60);
         assert_eq!(keys.voices(), [Some(64)]);
         keys.press(0, 64, 90);
-        assert_eq!(keys.0.lane_state[0].voice.aftertouch, 90);
+        assert_eq!(keys.0.lane_state[0].voice.aftertouch.get(), 90);
         keys.pedal(true);
         keys.off(64);
         assert_eq!(keys.voices(), [Some(64)]);

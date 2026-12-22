@@ -7,7 +7,8 @@ use napi_derive::napi;
 
 use crate::Synthesizer;
 
-/// A MIDI message as a device sent it: its status byte, then its data bytes.
+/// A MIDI message as a device sent it: its status byte, then its data bytes. One
+/// without any bytes means the device closed, letting go of what was held on it.
 #[napi(object)]
 pub struct DeviceMidiMessage {
     pub device: String,

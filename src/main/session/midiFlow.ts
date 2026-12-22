@@ -45,10 +45,12 @@ function isMovement([status, controller]: readonly number[]): boolean {
     }
 }
 
-/** Whether a message lets go of a note or a pedal. */
-function isRelease([status, data1, data2]: readonly number[]): boolean {
+/** Whether a message lets go of a note, a pedal or, once it closed, a device. */
+function isRelease(data: readonly number[]): boolean {
+    const [status, data1, data2] = data;
     const kind = status & 0xf0;
     return (
+        data.length === 0 ||
         kind === 0x80 ||
         (kind === 0x90 && data2 === 0) ||
         (kind === 0xb0 && data1 >= 64 && data1 <= 69 && data2 < 64)

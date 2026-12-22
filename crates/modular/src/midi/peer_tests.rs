@@ -1,19 +1,16 @@
-use super::capture::RawMidi;
 use super::peers::MAX_PEER_DEVICE_NAMES;
-use super::{KEYBOARD_DEVICE, MIDI_BUFFER_SIZE, MidiInputManager, TimestampedMessage};
-use modular_core::types::{DeviceName, Message};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use super::{MIDI_BUFFER_SIZE, MidiInputManager, TimestampedMessage};
+use modular_core::types::Message;
 
-const KEYS: &str = "Launchkey";
+pub(super) const KEYS: &str = "Launchkey";
 
-fn play(manager: &MidiInputManager, peer: &str, device: &str, messages: &[&[u8]]) {
+pub(super) fn play(manager: &MidiInputManager, peer: &str, device: &str, messages: &[&[u8]]) {
     manager.push_peer(peer, messages.iter().map(|data| (device, *data)));
 }
 
 /// Everything queued for the audio thread, in the order it dispatches it, as
 /// `device: what happened`.
-fn drain(manager: &MidiInputManager) -> Vec<String> {
+pub(super) fn drain(manager: &MidiInputManager) -> Vec<String> {
     let mut out: Vec<TimestampedMessage> = Vec::new();
     manager.take_messages_into(&mut out);
     out.sort_by_key(|tm| (tm.timestamp_us, tm.seq));
@@ -35,18 +32,14 @@ fn drain(manager: &MidiInputManager) -> Vec<String> {
                     &m.device,
                     format!("press {}.{}={}", m.channel, m.note, m.pressure),
                 ),
+                Message::MidiControlRelease(m) => {
+                    (&m.device, format!("rest {}.{:?}", m.channel, m.control))
+                }
                 other => panic!("unexpected message {other:?}"),
             };
             format!("{}: {what}", device.as_ref().unwrap().as_str())
         })
         .collect()
-}
-
-fn raw(device: &str, data: &[u8]) -> RawMidi {
-    RawMidi {
-        device: DeviceName::intern(device),
-        data: data.to_vec(),
-    }
 }
 
 #[test]
@@ -67,8 +60,7 @@ fn a_peers_messages_play_in_order_under_their_device_name() {
 #[test]
 fn malformed_messages_from_a_peer_are_skipped() {
     let manager = MidiInputManager::new();
-    let bad: [&[u8]; 7] = [
-        &[],
+    let bad: [&[u8]; 6] = [
         &[60, 100],
         &[0x90, 60],
         &[0x90, 200, 100],
@@ -81,7 +73,7 @@ fn malformed_messages_from_a_peer_are_skipped() {
 }
 
 #[test]
-fn a_leaving_peer_lets_go_of_notes_then_controls() {
+fn a_leaving_peer_lets_go_of_notes_and_controls() {
     let manager = MidiInputManager::new();
     play(
         &manager,
@@ -106,12 +98,10 @@ fn a_leaving_peer_lets_go_of_notes_then_controls() {
     assert_eq!(
         controls,
         [
-            "Launchkey: bend 0=0",
-            "Launchkey: cc 0.1=0",
-            "Launchkey: cc 0.33=0",
-            "Launchkey: cc 0.64=0",
-            "Launchkey: cc14 0.1=0",
-            "Launchkey: press 0=0",
+            "Launchkey: rest 0.ChannelPressure",
+            "Launchkey: rest 0.ControlChange(1)",
+            "Launchkey: rest 0.ControlChange(64)",
+            "Launchkey: rest 0.PitchBend",
         ]
     );
     manager.release_peer(Some("a"));
@@ -213,7 +203,7 @@ fn a_shared_pedal_comes_up_with_the_last_foot() {
 }
 
 #[test]
-fn a_leaving_peer_leaves_both_halves_of_a_mod_wheel_someone_else_holds() {
+fn a_leaving_peer_leaves_a_mod_wheel_someone_else_holds() {
     let manager = MidiInputManager::new();
     play(&manager, "a", KEYS, &[&[0xB0, 1, 90]]);
     play(&manager, "b", KEYS, &[&[0xB0, 1, 40], &[0xB0, 33, 5]]);
@@ -234,14 +224,14 @@ fn a_note_off_from_someone_not_holding_the_note_leaves_it_playing() {
 }
 
 #[test]
-fn key_pressure_is_released_before_its_note() {
+fn key_pressure_is_released_with_its_note() {
     let manager = MidiInputManager::new();
     play(&manager, "a", KEYS, &[&[0x90, 60, 100], &[0xA0, 60, 90]]);
     drain(&manager);
     manager.release_peer(Some("a"));
     assert_eq!(
         drain(&manager),
-        ["Launchkey: press 0.60=0", "Launchkey: off 0.60"]
+        ["Launchkey: off 0.60", "Launchkey: rest 0.PolyPressure(60)"]
     );
 }
 
@@ -275,29 +265,13 @@ fn the_end_of_a_session_forgets_peers_who_only_turned_knobs() {
 }
 
 #[test]
-fn a_closing_device_tells_peers_of_a_control_someone_else_holds() {
-    let manager = MidiInputManager::new();
-    counting_wake(&manager);
-    manager.push_keyboard(&[0xB0, 64, 127]);
-    play(&manager, "a", KEYBOARD_DEVICE, &[&[0xB0, 64, 127]]);
-    manager.take_captured();
-    drain(&manager);
-    manager.release_device(KEYBOARD_DEVICE);
-    assert!(drain(&manager).is_empty());
-    assert_eq!(
-        manager.take_captured(),
-        [raw(KEYBOARD_DEVICE, &[0xB0, 64, 0])]
-    );
-}
-
-#[test]
 fn a_leaving_peer_leaves_controls_someone_else_holds() {
     let manager = MidiInputManager::new();
     play(&manager, "a", KEYS, &[&[0xB0, 64, 127], &[0xE0, 0, 0x50]]);
     play(&manager, "b", KEYS, &[&[0xB0, 64, 127]]);
     drain(&manager);
     manager.release_peer(Some("a"));
-    assert_eq!(drain(&manager), ["Launchkey: bend 0=0"]);
+    assert_eq!(drain(&manager), ["Launchkey: rest 0.PitchBend"]);
 }
 
 #[test]
@@ -352,84 +326,52 @@ fn a_peer_cannot_bring_device_names_without_end() {
     assert_eq!(drain(&manager).len(), MAX_PEER_DEVICE_NAMES);
 }
 
-fn counting_wake(manager: &MidiInputManager) -> Arc<AtomicUsize> {
-    let wakes = Arc::new(AtomicUsize::new(0));
-    let counter = wakes.clone();
-    manager.set_capture(Some(Box::new(move || {
-        counter.fetch_add(1, Ordering::Relaxed);
-    })));
-    wakes
-}
-
 #[test]
-fn own_playing_is_captured_and_wakes_once_per_take() {
+fn a_peers_closed_device_lets_go_of_what_that_peer_holds_on_it() {
     let manager = MidiInputManager::new();
-    manager.push_keyboard(&[0x90, 48, 100]);
-    let wakes = counting_wake(&manager);
-    manager.push_keyboard(&[0x90, 60, 100]);
-    manager.push_keyboard(&[0x80, 60, 0]);
-    assert_eq!(wakes.load(Ordering::Relaxed), 1);
-    assert_eq!(
-        manager.take_captured(),
-        [
-            raw(KEYBOARD_DEVICE, &[0x90, 60, 100]),
-            raw(KEYBOARD_DEVICE, &[0x80, 60, 0]),
-        ]
-    );
-    manager.push_keyboard(&[0x90, 61, 100]);
-    assert_eq!(wakes.load(Ordering::Relaxed), 2);
-    manager.set_capture(None);
-    manager.push_keyboard(&[0x80, 61, 0]);
-    assert!(manager.take_captured().is_empty());
-}
-
-#[test]
-fn what_peers_play_is_never_captured() {
-    let manager = MidiInputManager::new();
-    let wakes = counting_wake(&manager);
-    play(&manager, "a", KEYS, &[&[0x90, 60, 100]]);
-    manager.release_peer(None);
-    assert!(manager.take_captured().is_empty());
-    assert_eq!(wakes.load(Ordering::Relaxed), 0);
-}
-
-#[test]
-fn a_closing_device_lets_go_here_and_in_the_capture() {
-    let manager = MidiInputManager::new();
-    counting_wake(&manager);
-    manager.push_keyboard(&[0x90, 60, 100]);
-    manager.push_keyboard(&[0xB0, 64, 127]);
-    manager.take_captured();
+    play(&manager, "a", KEYS, &[&[0x90, 60, 100], &[0xE0, 0, 0x50]]);
+    play(&manager, "a", "Keystep", &[&[0x90, 62, 100]]);
+    play(&manager, "b", KEYS, &[&[0x90, 60, 100]]);
     drain(&manager);
-    manager.release_device(KEYBOARD_DEVICE);
+    play(&manager, "a", KEYS, &[&[]]);
     assert_eq!(
         drain(&manager),
-        [
-            "Computer Keyboard: off 0.60",
-            "Computer Keyboard: cc 0.64=0"
-        ]
+        ["Launchkey: off 0.60", "Launchkey: rest 0.PitchBend"]
     );
-    assert_eq!(
-        manager.take_captured(),
-        [
-            raw(KEYBOARD_DEVICE, &[0x80, 60, 0]),
-            raw(KEYBOARD_DEVICE, &[0xB0, 64, 0]),
-        ]
-    );
+    play(&manager, "a", "Unknown", &[&[]]);
+    assert!(drain(&manager).is_empty());
 }
 
 #[test]
-fn the_capture_stays_bounded_and_keeps_room_for_notes() {
+fn a_fine_controller_does_not_pair_with_one_from_before_its_device_closed() {
     let manager = MidiInputManager::new();
-    counting_wake(&manager);
-    for _ in 0..5000 {
-        manager.push_keyboard(&[0xB0, 74, 1]);
+    play(&manager, "a", KEYS, &[&[0xB0, 1, 90], &[], &[0xB0, 33, 5]]);
+    assert!(!drain(&manager).iter().any(|m| m.contains("cc14")));
+}
+
+#[test]
+fn a_long_gesture_from_a_peer_ends_where_they_left_it() {
+    let manager = MidiInputManager::new();
+    let mut gesture: Vec<Vec<u8>> = Vec::new();
+    for step in 0..2000u16 {
+        gesture.push(vec![0xE0, 0, (step % 100) as u8]);
+        gesture.push(vec![0xB0, 1, (step % 90) as u8]);
+        gesture.push(vec![0xB0, 33, (step % 80) as u8]);
     }
-    manager.push_keyboard(&[0x90, 60, 100]);
-    let captured = manager.take_captured();
-    assert!(captured.len() < 5000);
+    gesture.push(vec![0xB0, 74, 77]);
+    for batch in gesture.chunks(256) {
+        let batch: Vec<&[u8]> = batch.iter().map(Vec::as_slice).collect();
+        play(&manager, "a", KEYS, &batch);
+    }
+    let queued = drain(&manager);
+    assert!(queued.len() < MIDI_BUFFER_SIZE);
+    let last = |kind: &str| queued.iter().rfind(|m| m.contains(kind)).unwrap().clone();
     assert_eq!(
-        captured.last(),
-        Some(&raw(KEYBOARD_DEVICE, &[0x90, 60, 100]))
+        last(": bend"),
+        format!("Launchkey: bend 0={}", 99 * 128 - 8192)
     );
+    assert_eq!(last("cc 0.1="), format!("Launchkey: cc 0.1={}", 1999 % 90));
+    let fine = (1999 % 90) * 128 + 1999 % 80;
+    assert_eq!(last("cc14"), format!("Launchkey: cc14 0.1={fine}"));
+    assert_eq!(last("cc 0.74"), "Launchkey: cc 0.74=77");
 }

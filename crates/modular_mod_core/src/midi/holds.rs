@@ -89,11 +89,6 @@ impl Holds {
         }
     }
 
-    /// End one strike the pedal of `channel` holds, and return it.
-    pub(super) fn unpark(&mut self, channel: u8) -> Option<Hold> {
-        self.take_first(|hold| hold.parked && hold.key.channel == channel)
-    }
-
     /// Remove the oldest strike that matches, and return it.
     pub(super) fn take_first(&mut self, matches: impl FnMut(&Hold) -> bool) -> Option<Hold> {
         let index = self.0.iter().position(matches)?;

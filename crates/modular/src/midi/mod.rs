@@ -9,6 +9,7 @@
 mod capture;
 mod devices;
 mod held;
+mod movements;
 mod parse;
 mod peers;
 
@@ -212,14 +213,10 @@ impl MidiInputManager {
     /// the other computers in a session. Timestamped at the newest pending
     /// message so the releases sort after anything the device already queued.
     fn release_device(&self, device: &str) {
-        let releases = self.parse_state.lock().release(&Player::Local, device);
-        if releases.is_empty() {
-            return;
-        }
-        let name = DeviceName::intern(device);
-        let mut capture = self.capture.lock();
-        for data in &releases {
-            capture.record(data, &name);
+        let held = self.parse_state.lock().release(&Player::Local, device);
+        if held {
+            let device = DeviceName::intern(device);
+            self.capture.lock().record_closed(&device);
         }
     }
 
@@ -398,6 +395,8 @@ impl Default for MidiInputManager {
     }
 }
 
+#[cfg(test)]
+mod capture_tests;
 #[cfg(test)]
 mod peer_tests;
 #[cfg(test)]

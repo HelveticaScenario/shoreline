@@ -1,3 +1,3 @@
 kind: Fixed
-body: 'Unplugging a MIDI controller ends the notes it holds and lifts its sustain pedal, and plugging it back in connects it again.'
+body: 'Unplugging a MIDI controller ends the notes it holds and lifts its sustain pedal. Its mod wheel, bend and pressure return to rest, unless another controller has moved them since. Plugging it back in connects it again.'
 time: 2026-12-21T22:30:01.000000-05:00

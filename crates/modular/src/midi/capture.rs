@@ -1,15 +1,20 @@
 //! What the MIDI inputs of this computer play, kept for the main thread to
 //! send to the other people in a session.
 
-use super::parse::is_continuous;
+use super::movements::{is_continuous, keep_latest, raw_movement};
 use modular_core::types::DeviceName;
 
-/// The most messages kept while the main thread is busy.
+/// The most messages kept while the main thread is busy. A movement gets in
+/// past it, so that every control ends where its player leaves it.
 const CAPTURE_LIMIT: usize = 4096;
-/// Continuous controllers stop here, which leaves the rest for notes.
-const CONTINUOUS_LIMIT: usize = CAPTURE_LIMIT / 2;
+/// Once this many wait, movements that later ones replace are dropped, which
+/// leaves the rest for notes.
+const THIN_AT: usize = CAPTURE_LIMIT / 2;
+/// The messages that arrive before the queue is searched again.
+const THIN_EVERY: usize = 512;
 
-/// A channel-voice message as the device sent it.
+/// A channel-voice message as the device sent it, or no bytes at all once the
+/// device closed, which lets go of everything held on it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RawMidi {
     pub device: DeviceName,
@@ -25,35 +30,49 @@ pub(crate) type Wake = Box<dyn Fn() + Send>;
 pub(super) struct MidiCapture {
     wake: Option<Wake>,
     pending: Vec<RawMidi>,
+    /// How long the queue may get before it is thinned.
+    thin_at: usize,
 }
 
 impl MidiCapture {
     /// Start collecting, or stop with `None`. Either way nothing waits.
     pub(super) fn set_wake(&mut self, wake: Option<Wake>) {
         self.wake = wake;
-        self.pending.clear();
+        self.take();
     }
 
     pub(super) fn take(&mut self) -> Vec<RawMidi> {
+        self.thin_at = THIN_AT;
         std::mem::take(&mut self.pending)
     }
 
     /// Keep a message from a device, waking the main thread for the first.
     pub(super) fn record(&mut self, data: &[u8], device: &DeviceName) {
-        let Some(wake) = &self.wake else {
-            return;
-        };
         let Some(data) = channel_voice(data) else {
             return;
         };
-        let limit = if is_continuous(data) {
-            CONTINUOUS_LIMIT
-        } else {
-            CAPTURE_LIMIT
-        };
-        if self.pending.len() >= limit {
+        if !is_continuous(data) {
+            if self.pending.len() < CAPTURE_LIMIT {
+                self.push(data, device);
+            }
             return;
         }
+        if self.wake.is_some() && self.pending.len() >= self.thin_at {
+            keep_latest(&mut self.pending, raw_movement);
+            self.thin_at = THIN_AT.max(self.pending.len() + THIN_EVERY);
+        }
+        self.push(data, device);
+    }
+
+    /// Keep that a device closed with something held on it.
+    pub(super) fn record_closed(&mut self, device: &DeviceName) {
+        self.push(&[], device);
+    }
+
+    fn push(&mut self, data: &[u8], device: &DeviceName) {
+        let Some(wake) = &self.wake else {
+            return;
+        };
         self.pending.push(RawMidi {
             device: device.clone(),
             data: data.to_vec(),

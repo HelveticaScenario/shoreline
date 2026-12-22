@@ -111,8 +111,14 @@ describe('MidiIntake', () => {
                 midi(0x80, 60, 0),
                 midi(0x90, 60, 0),
                 midi(0xb0, 64, 0),
+                midi(),
             ]),
-        ).toEqual([midi(0x80, 60, 0), midi(0x90, 60, 0), midi(0xb0, 64, 0)]);
+        ).toEqual([
+            midi(0x80, 60, 0),
+            midi(0x90, 60, 0),
+            midi(0xb0, 64, 0),
+            midi(),
+        ]);
         // Another peer has its own allowance.
         expect(intake.accept('b', [midi(0x90, 60, 100)])).toHaveLength(1);
         vi.advanceTimersByTime(1000);
@@ -138,6 +144,10 @@ describe('the MIDI message schema', () => {
 
     it('takes well-formed channel-voice messages', () => {
         expect(valid([midi(0x90, 60, 100), midi(0xd3, 9)])).toBe(true);
+    });
+
+    it('takes a device that closed', () => {
+        expect(valid([midi()])).toBe(true);
     });
 
     it.each([
