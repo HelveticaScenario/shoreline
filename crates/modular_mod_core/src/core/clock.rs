@@ -188,7 +188,7 @@ struct ClockOutputs {
     beat_trigger: f32,
     #[output("ramp", "rises across each bar, then resets", type = cv, range = (0.0, 5.0))]
     ramp: f32,
-    #[output("ppqTrigger", "fires 48 times per quarter note", type = trig)]
+    #[output("ppqTrigger", "fires 12 times per quarter note", type = trig)]
     ppq_trigger: f32,
     #[output("beatInBar", "the current beat within the bar, counting from 0", type = cv)]
     beat_in_bar: f32,
