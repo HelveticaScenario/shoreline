@@ -12,7 +12,17 @@ import { topicFromRoomCode } from './roomCode';
 import type { WorkspaceDocStore } from './workspaceDoc';
 
 const CONNECT_TIMEOUT_MS = 25_000;
+/**
+ * The further wait once the host is found but not reached, which leaves the
+ * user time to answer the macOS local network prompt.
+ */
+const REACH_HOST_TIMEOUT_MS = 35_000;
+const RETRY_INTERVAL_MS = 5_000;
 const APPROVAL_WAIT_TIMEOUT_MS = 65_000;
+const LOCAL_NETWORK_HINT =
+    process.platform === 'darwin'
+        ? ' Also check that Shoreline is on in System Settings > Privacy & Security > Local Network, on both computers.'
+        : '';
 
 export interface GuestConnectionHooks {
     readonly roomCode: string;
@@ -46,23 +56,29 @@ export class GuestConnection {
         this.swarm = swarm;
 
         const connectedPromise = new Promise<void>((resolve, reject) => {
-            let timer = setTimeout(() => {
+            const fail = (message: string) => {
                 this.welcomeWaiter = null;
-                reject(
-                    new Error(
+                reject(new Error(message));
+            };
+            let timer = setTimeout(() => {
+                if (swarm.peers.size === 0) {
+                    fail(
                         `Timed out connecting to session "${this.hooks.roomCode}". Check the room code, and that the host is online and runs the same version of Shoreline.`,
-                    ),
-                );
+                    );
+                    return;
+                }
+                timer = setTimeout(() => {
+                    fail(
+                        `Found session "${this.hooks.roomCode}" but could not reach its host. Check that the host is online.${LOCAL_NETWORK_HINT}`,
+                    );
+                }, REACH_HOST_TIMEOUT_MS);
             }, CONNECT_TIMEOUT_MS);
             this.welcomeWaiter = {
                 extendForApproval: () => {
                     clearTimeout(timer);
                     timer = setTimeout(() => {
-                        this.welcomeWaiter = null;
-                        reject(
-                            new Error(
-                                'Timed out waiting for the host to approve your join request.',
-                            ),
+                        fail(
+                            'Timed out waiting for the host to approve your join request.',
                         );
                     }, APPROVAL_WAIT_TIMEOUT_MS);
                 },
@@ -85,10 +101,21 @@ export class GuestConnection {
             this.attachSocket(socket);
         });
 
-        swarm.join(topic, { client: true, server: false });
+        const discovery = swarm.join(topic, { client: true, server: false });
         void swarm.flush().catch(() => {});
 
-        await connectedPromise;
+        // Finding the host again makes the swarm try it again at once. Its own
+        // retries grow far apart and stop after the fourth.
+        const retry = setInterval(() => {
+            if (!this.channels && !this.hooks.isDisposed()) {
+                void discovery.refresh().catch(() => {});
+            }
+        }, RETRY_INTERVAL_MS);
+        try {
+            await connectedPromise;
+        } finally {
+            clearInterval(retry);
+        }
     }
 
     private attachSocket(socket: Duplex): void {
@@ -108,7 +135,7 @@ export class GuestConnection {
                         if (!this.hooks.isAwaitingApproval()) {
                             // Transient drop or stale DHT peer before the live
                             // host acknowledged `hello`: keep waiting for
-                            // another peer until `CONNECT_TIMEOUT_MS`.
+                            // another peer until the connect times out.
                             console.warn(
                                 '[session] peer socket closed before approval; waiting for host:',
                                 err?.message ?? 'EOF',

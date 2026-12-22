@@ -26,6 +26,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('hyperswarm', async () => ({
     default: (await import('./inMemorySwarm')).InMemorySwarm,
 }));
+vi.mock('../../../main/session/localNetworkPermission', () => ({
+    askForLocalNetwork: () => {},
+}));
 vi.mock('../../components/monaco/languageServer/formatStatement', () => ({
     requestStatementFormat: vi.fn(async () => null),
 }));

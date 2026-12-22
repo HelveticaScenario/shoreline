@@ -20,6 +20,12 @@ The host's room code is hashed into a topic on Hyperswarm, a peer-to-peer
 network, where guests find the host (`roomCode.ts`). Guests connect to the
 host, never to each other, so the host relays everything.
 
+On a Mac, both sides ask for the local network permission as the session starts
+(`localNetworkPermission.ts`). macOS asks only when an app first reaches out to
+its network, and a host otherwise reaches out only to answer a guest. A guest that has found the host
+but cannot reach it keeps trying for longer than one that found nobody, so the
+user has time to click Allow (`guestConnection.ts`).
+
 A guest that connects waits in the lobby (`hostJoinGate.ts`), and can ask
 nothing of the host until the host lets it in. It then gets a welcome with
 everything it needs: the peers, the files, the open tabs, the clock, and the

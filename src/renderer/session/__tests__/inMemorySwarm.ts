@@ -39,13 +39,14 @@ function topicKey(topic: Uint8Array): string {
  * no DHT or network.
  */
 export class InMemorySwarm extends EventEmitter {
+    readonly peers = new Map<string, unknown>();
     private readonly topics = new Set<string>();
     private readonly sockets = new Set<Socket>();
 
     join(
         topic: Uint8Array,
         { server }: { client?: boolean; server?: boolean } = {},
-    ): { flushed: () => Promise<void> } {
+    ): { flushed: () => Promise<void>; refresh: () => Promise<boolean> } {
         const key = topicKey(topic);
         if (server) {
             servers.set(key, this);
@@ -56,7 +57,7 @@ export class InMemorySwarm extends EventEmitter {
                 queueMicrotask(() => this.connect(host));
             }
         }
-        return { flushed: async () => {} };
+        return { flushed: async () => {}, refresh: async () => true };
     }
 
     async flush(): Promise<void> {}
