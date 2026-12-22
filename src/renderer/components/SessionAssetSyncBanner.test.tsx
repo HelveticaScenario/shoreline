@@ -24,6 +24,7 @@ function progress(
         done: false,
         name,
         peerId: name,
+        reported: true,
         ...rest,
     };
 }
@@ -53,6 +54,7 @@ describe('SessionAssetSyncBanner', () => {
             progress('Alex', 1024),
             progress('Sam', 2047),
             progress('Kai', 2048),
+            progress('Ana', 0, { bytesTotal: 0, reported: false }),
             progress('Mia', 0, { bytesTotal: 0, done: true }),
             progress('Leo', 512, { done: true, error: 'Timed out' }),
         ]);
@@ -61,11 +63,12 @@ describe('SessionAssetSyncBanner', () => {
             ['Alex', '50', '50% · 1 KB / 2 KB'],
             ['You', '99', '99% · 2 KB / 2 KB'],
             ['Kai', '100', 'Getting ready…'],
+            ['Ana', '0', 'Waiting…'],
             ['Mia', '100', 'Ready'],
             ['Leo', '25', 'Timed out'],
         ]);
         expect(banner.querySelector('[role="status"]')?.textContent).toContain(
-            '1 of 5 ready',
+            '1 of 6 ready',
         );
     });
 

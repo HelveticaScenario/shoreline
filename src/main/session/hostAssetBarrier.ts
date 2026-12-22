@@ -110,6 +110,7 @@ export class HostAssetBarrier {
                 done: false,
                 name: guest.peer.name,
                 peerId,
+                reported: false,
             });
         }
 
@@ -174,6 +175,7 @@ export class HostAssetBarrier {
             update.done && !update.error
                 ? total
                 : Math.min(total, Math.max(peer.bytesDone, update.bytesDone));
+        peer.reported = true;
         peer.done = update.done;
         if (update.error) {
             peer.error = update.error;

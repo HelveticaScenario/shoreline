@@ -1,5 +1,5 @@
 /**
- * One peer's download. A peer that has every byte but is not `done` is still
+ * One peer's download. A reported peer that has every byte but is not `done` is still
  * preparing the patch.
  */
 export interface SessionPeerAssetProgress {
@@ -7,6 +7,8 @@ export interface SessionPeerAssetProgress {
     name: string;
     bytesDone: number;
     bytesTotal: number;
+    /** False until the host first hears from the peer; its byte counts mean nothing yet. */
+    reported: boolean;
     done: boolean;
     error?: string;
 }

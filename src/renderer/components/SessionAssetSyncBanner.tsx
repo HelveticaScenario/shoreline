@@ -24,13 +24,16 @@ function formatBytes(bytes: number): string {
 }
 
 interface PeerStatus {
-    kind: 'downloading' | 'preparing' | 'ready' | 'error';
+    kind: 'waiting' | 'downloading' | 'preparing' | 'ready' | 'error';
     pct: number;
     text: string;
 }
 
 function peerStatus(progress: SessionPeerAssetProgress): PeerStatus {
-    const { bytesDone, bytesTotal, done, error } = progress;
+    const { bytesDone, bytesTotal, done, error, reported } = progress;
+    if (!reported) {
+        return { kind: 'waiting', pct: 0, text: 'Waiting…' };
+    }
     // Short of 100 until every byte is in, when the state changes too.
     const pct =
         bytesDone < bytesTotal

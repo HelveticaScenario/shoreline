@@ -180,6 +180,7 @@ describe('HostAssetBarrier', () => {
                     done: true,
                     name: 'Alex',
                     peerId: 'peer-a',
+                    reported: true,
                 },
                 {
                     bytesDone: 0,
@@ -187,6 +188,7 @@ describe('HostAssetBarrier', () => {
                     done: false,
                     name: 'Sam',
                     peerId: 'peer-b',
+                    reported: true,
                 },
             ],
             syncId,
@@ -216,6 +218,40 @@ describe('HostAssetBarrier', () => {
         expect(await wait).toEqual({ ready: true });
         expect(barrier.getState()).toBeNull();
         expect(states.at(-1)).toBeNull();
+    });
+
+    it('tells a peer it has not heard from apart from one preparing with nothing to download', () => {
+        const barrier = new HostAssetBarrier(() => {});
+        const names = ['Alex', 'Sam', 'Kai'];
+        const made = names.map((name) => makeGuest(name, name));
+        const guests = new Map(names.map((name, i) => [name, made[i].guest]));
+        void barrier.prepare('song.sl', ASSETS, guests, 'kick: 1');
+        const [msg] = made[0].sent;
+        if (msg.type !== 'prepareAssets') {
+            throw new Error('expected prepareAssets');
+        }
+        const { syncId } = msg;
+        const started = { bytesDone: 0, done: false, syncId };
+        barrier.handlePeerProgress('Sam', {
+            ...started,
+            assetCount: 0,
+            bytesTotal: 0,
+        });
+        expect(barrier.getState()).toBeNull();
+        barrier.handlePeerProgress('Kai', {
+            ...started,
+            assetCount: 1,
+            bytesTotal: 4000,
+        });
+
+        expect(
+            barrier.getState()?.peers.map((p) => [p.name, p.reported]),
+        ).toEqual([
+            ['Alex', false],
+            ['Sam', true],
+            ['Kai', true],
+        ]);
+        barrier.cancel();
     });
 
     it('unblocks when a slow peer disconnects, sends cancelPrepareAssets on Stop, and surfaces peer sync errors', async () => {

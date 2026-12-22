@@ -465,7 +465,7 @@ export class GuestSession implements GuestMessageContext {
         if (!entry) {
             return null;
         }
-        if (!this.assetCache.hasBlob(entry.sha256) && !this.assetSync) {
+        if (!this.assetCache.hasBlob(entry.sha256)) {
             await this.localAssets.ensureEntriesWithLocalBanner([entry]);
         }
         return this.assetCache.ensureAsset(entry, this.streamBlob);

@@ -96,6 +96,22 @@ function guest() {
 }
 
 describe('a guest downloading a sample for an Update', () => {
+    it('tells the host it is preparing even when it has every sample', async () => {
+        const { finalReport, prepare, sent, streams } = guest();
+        prepare('first');
+        await vi.waitFor(() => expect(streams).toHaveLength(1));
+        await streams[0].send();
+        await finalReport('first');
+
+        prepare('cached');
+        expect(sent.at(-1)).toMatchObject({
+            assetCount: 0,
+            done: false,
+            syncId: 'cached',
+        });
+        await finalReport('cached');
+    });
+
     it('carries the download on for a second Update pressed meanwhile', async () => {
         const { finalReport, prepare, prepared, sent, streams } = guest();
         prepare('first');

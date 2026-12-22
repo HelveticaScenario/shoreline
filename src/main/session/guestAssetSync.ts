@@ -70,7 +70,16 @@ export class GuestAssetSync {
     ): SessionAssetSyncState {
         const { name, peerId } = this.deps.getSelf();
         return {
-            peers: [{ bytesDone, bytesTotal, done: false, name, peerId }],
+            peers: [
+                {
+                    bytesDone,
+                    bytesTotal,
+                    done: false,
+                    name,
+                    peerId,
+                    reported: true,
+                },
+            ],
             syncId,
         };
     }

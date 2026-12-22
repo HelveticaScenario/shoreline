@@ -123,9 +123,9 @@ export function runGuestPrepare(
         once: true,
     });
 
-    if (assetCount > 0) {
-        throttle.flush({ bytesDone: 0, bytesTotal: missingBytes, done: false });
-    }
+    // Sent with nothing to download too: until a guest reports, the host shows
+    // it as waiting.
+    throttle.flush({ bytesDone: 0, bytesTotal: missingBytes, done: false });
 
     void (async () => {
         const { error, ...bytes } = await ensurePartitioned(

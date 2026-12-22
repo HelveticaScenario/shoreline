@@ -46,6 +46,7 @@ const SessionPeerAssetProgressSchema: z.ZodType<SessionPeerAssetProgress> =
         error: z.string().max(512).optional(),
         name: z.string().max(64),
         peerId: z.string().min(1).max(128),
+        reported: z.boolean(),
     });
 
 const SessionAssetSyncStateSchema: z.ZodType<SessionAssetSyncState> = z.object({

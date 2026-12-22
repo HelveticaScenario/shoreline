@@ -216,6 +216,7 @@ export class HostSession implements HostRpcTarget {
                 emitState: () => this.emitState(),
                 getWelcomeState: () => ({
                     activeEditor: this.editors.getActiveEditor(),
+                    assetSync: this.assetBarrier.getState(),
                     claims: this.slotClaims.getClaimsSnapshot(),
                     controlLocks: this.slotClaims.getControlLocksSnapshot(),
                     fileTree: this.fileTree,

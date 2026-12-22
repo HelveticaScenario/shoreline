@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
 import { readWorkspaceTree } from '../../workspaceTree';
 import { HostPeerRegistry } from '../hostPeers';
+import { PROGRESS_INTERVAL_MS } from '../progressThrottle';
 import { SessionManager } from '../sessionManager';
 import { makeBridge } from './sessionPeerDocs';
 
@@ -182,8 +183,6 @@ describe('several guests missing samples', () => {
         const lateDownload = late.manager.ensureAssetsForSource(
             "c: $sampler('late.wav', $`x`)\n",
         );
-        kai.link.resume();
-        kai.link.stallSoon();
         await vi.waitFor(() =>
             expect(transfers(late)).toEqual({
                 Alex: 'ready',
@@ -204,5 +203,36 @@ describe('several guests missing samples', () => {
                 expect(playbacks).toHaveLength(1);
             }
         });
+    });
+
+    it('shows a file a late joiner fetches by itself beside the transfers under way', async () => {
+        const host = member('host', path.join(tmp, 'ws'));
+        await host.manager.hostSession({ displayName: 'Host', roomCode: ROOM });
+        const [alex] = await admitAll(host, ['Alex']);
+        alex.link.stallSoon();
+        const run = host.manager.requestPlaybackRun('song.sl', 'Immediate');
+        await vi.waitFor(() =>
+            expect(transfers(host)).toEqual({ Alex: 'partway' }),
+        );
+        // Long enough that no progress report is still on its way to Late.
+        await new Promise((r) => setTimeout(r, PROGRESS_INTERVAL_MS * 3));
+
+        const [late] = await admitAll(host, ['Late']);
+        await vi.waitFor(() =>
+            expect(transfers(late)).toEqual({ Alex: 'partway' }),
+        );
+        late.link.stallSoon();
+        const fetched = late.manager.ensureAssetPath('late.wav');
+        await vi.waitFor(() =>
+            expect(transfers(late)).toEqual({
+                Alex: 'partway',
+                Late: 'partway',
+            }),
+        );
+
+        late.link.resume();
+        expect(await fetched).not.toBeNull();
+        alex.link.resume();
+        expect((await run).kind).toBe('run');
     });
 });

@@ -3,6 +3,7 @@ import type { Duplex } from 'node:stream';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type {
     PendingJoinRequest,
+    SessionAssetSyncState,
     SessionClockState,
     SessionControlLocks,
     SessionPeer,
@@ -45,6 +46,7 @@ export interface HostPeerCallbacks {
     isDisposed: () => boolean;
     getWelcomeState: () => {
         activeEditor: string | null;
+        assetSync: SessionAssetSyncState | null;
         claims: SessionSlotClaims;
         clock: SessionClockState;
         controlLocks: SessionControlLocks;
@@ -240,6 +242,12 @@ export class HostPeerRegistry {
             t1: Date.now(),
             type: 'welcome',
         });
+        if (welcome.assetSync) {
+            entry.channels.sendControl({
+                state: welcome.assetSync,
+                type: 'assetSync',
+            });
+        }
         this.broadcastPeers();
         this.callbacks.emitState();
         return true;
