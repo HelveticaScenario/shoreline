@@ -112,7 +112,7 @@ struct ArpParams {
 struct ArpOutputs {
     #[output("output", "the picked note", type = pitch, default)]
     output: PolyOutput,
-    #[output("gate", "high while a step plays and any note is held, dropping for a moment each time `index` moves to another step so an envelope retriggers", type = gate)]
+    #[output("gate", "high while a step plays and any note is held, dropping for a moment each time `index` moves to another note so an envelope retriggers", type = gate)]
     gate: PolyOutput,
 }
 
@@ -127,8 +127,9 @@ const ARP_DOCS: ModuleDocs = ModuleDocs {
                   lowest, so any sequence or modulator can play the chord in its own order. \
                   Notes from a module with a `_gate`, such as `$midiCV` or a pattern, \
                   play only while held; with every note released the pitch holds and \
-                  `gate` goes low. `gate` also restarts on every step of `index` and \
-                  rests with a pattern's rests, ready to play an envelope.",
+                  `gate` goes low. `gate` also restarts each time `index` moves to \
+                  another note; a pattern's own gate restarts its repeated steps too and \
+                  brings its rests, ready to play an envelope.",
     categories: &[ReferenceCategory::Sequencer],
     sections: &[],
     examples: &[

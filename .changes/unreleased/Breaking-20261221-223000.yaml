@@ -1,6 +1,6 @@
 kind: Breaking
 body: |-
-  `$arp`'s `_gate` now restarts each time `index` moves to another step, and a pattern played as the `index` brings its rests with it, so an envelope on `arp._gate` plays every step. While a step rests the pitch holds. The new `indexGate` option takes any other gate for the steps. For a gate that stays high while any note is held, take it from an `$arp` whose `index` never moves:
+  `$arp`'s `_gate` now restarts each time `index` moves to another note. A pattern played as the `index` restarts it on repeated steps too and brings its rests, so an envelope on `arp._gate` plays every step. While a step rests the pitch holds. The new `indexGate` option takes any other gate for the steps. For a gate that stays high while any note is held, take it from an `$arp` whose `index` never moves:
 
   ```js
   // before

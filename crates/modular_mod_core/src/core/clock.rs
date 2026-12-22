@@ -3,8 +3,9 @@ use modular_runtime::napi::Result;
 use schemars::JsonSchema;
 
 use crate::seq::groove::{GrooveFollower, GrooveTemplate};
-use modular_dsp_common::utils::{SchmittTrigger, TempGate, TempGateState, min_gate_samples};
+use modular_dsp_common::utils::{TempGate, TempGateState, min_gate_samples};
 use modular_runtime::PolyOutput;
+use modular_runtime::block_port::{join_f64, split_f64};
 use modular_runtime::module_docs::ModuleDocs;
 use modular_runtime::param_errors::ModuleParamErrors;
 use modular_runtime::reference_category::ReferenceCategory;
@@ -47,16 +48,76 @@ struct ExternalClockSync {
     time_signature: Option<(u32, u32)>,
 }
 
+/// How near a beat or PPQ step, in samples, the bar phase counts as on it.
+const SETTLE_SAMPLES: f64 = 1e-4;
+
+/// `phase`, or the start of the nearest of a bar's `steps` equal steps when
+/// that is within [`SETTLE_SAMPLES`]. Rounding in an accumulated phase then
+/// never puts a step a sample off, nor leaves the readers of the playhead to
+/// round it to either side of the step.
+fn settle(phase: f64, steps: f64, phase_increment: f64) -> f64 {
+    let step = (phase * steps).round() / steps;
+    if (phase - step).abs() < phase_increment * SETTLE_SAMPLES {
+        step
+    } else {
+        phase
+    }
+}
+
+/// The step of a bar's `steps` equal steps that `phase` is in.
+fn step_at(phase: f64, steps: f64) -> f64 {
+    let step = (phase * steps).floor();
+    // The product rounds, so compare with where the steps start.
+    if (step + 1.0) / steps <= phase {
+        step + 1.0
+    } else if step / steps > phase {
+        step - 1.0
+    } else {
+        step
+    }
+}
+
+/// The grid of a bar.
+#[derive(Clone, Copy)]
+struct Meter {
+    /// Beats in a bar.
+    beats: f64,
+    /// Quarter notes in a bar.
+    quarters: f64,
+}
+
+impl Meter {
+    /// Floors both numbers at 1 to avoid division by zero.
+    fn new(numerator: u32, denominator: u32) -> Self {
+        let beats = numerator.max(1) as f64;
+        Self {
+            beats,
+            quarters: beats * 4.0 / denominator.max(1) as f64,
+        }
+    }
+
+    /// PPQ steps in a bar.
+    fn ppq_steps(self) -> f64 {
+        12.0 * self.quarters
+    }
+
+    /// How far the bar phase moves in a sample at `tempo` quarter notes a
+    /// minute.
+    fn phase_increment(self, tempo: f64, sample_rate: f32) -> f64 {
+        tempo / 60.0 / self.quarters / sample_rate as f64
+    }
+
+    /// `phase`, on the beat or PPQ step it is within rounding of.
+    fn settle(self, phase: f64, phase_increment: f64) -> f64 {
+        let phase = settle(phase, self.ppq_steps(), phase_increment);
+        settle(phase, self.beats, phase_increment)
+    }
+}
+
 struct ClockState {
+    /// Position in the bar. The beat, PPQ and bar triggers and the playhead
+    /// all come from it, so they agree to the sample.
     phase: f64,
-    ppq_phase: f64,
-    beat_phase: f64,
-    /// Detects bar-boundary zero-crossings on (phase_increment − phase).
-    bar_schmitt: SchmittTrigger,
-    /// Detects PPQ-boundary zero-crossings.
-    ppq_schmitt: SchmittTrigger,
-    /// Detects beat-boundary zero-crossings.
-    beat_schmitt: SchmittTrigger,
     /// Multi-sample bar trigger pulse.
     bar_gate: TempGate,
     /// Multi-sample PPQ trigger pulse.
@@ -64,6 +125,8 @@ struct ClockState {
     /// Multi-sample beat trigger pulse.
     beat_gate: TempGate,
     running: bool,
+    /// Whether the transport has started but not yet moved.
+    starting: bool,
     loop_index: u64,
     external_sync: Option<ExternalClockSync>,
     has_synced: bool,
@@ -74,15 +137,11 @@ impl Default for ClockState {
     fn default() -> Self {
         Self {
             phase: 0.0,
-            ppq_phase: 0.0,
-            beat_phase: 0.0,
-            bar_schmitt: SchmittTrigger::new(0.0, 0.0),
-            ppq_schmitt: SchmittTrigger::new(0.0, 0.0),
-            beat_schmitt: SchmittTrigger::new(0.0, 0.0),
             bar_gate: TempGate::new_gate(TempGateState::Low),
             ppq_gate: TempGate::new_gate(TempGateState::Low),
             beat_gate: TempGate::new_gate(TempGateState::Low),
             running: true,
+            starting: true,
             loop_index: 0,
             external_sync: None,
             has_synced: false,
@@ -106,8 +165,7 @@ const CLOCK_DOCS: ModuleDocs = ModuleDocs {
     docs = CLOCK_DOCS,
     lanes = 1,
     args(tempo, numerator, denominator),
-    clock_sync,
-    patch_update
+    clock_sync
 )]
 pub struct Clock {
     outputs: ClockOutputs,
@@ -171,18 +229,7 @@ impl Clock {
 
     pub fn clear_external_sync(&mut self) {
         self.state.external_sync = None;
-        if self.state.has_synced {
-            self.state.has_synced = false;
-            self.reanchor_sub_phases();
-        }
-    }
-
-    fn reanchor_sub_phases(&mut self) {
-        let numerator = self.params.numerator.max(1) as f64;
-        let denominator = self.params.denominator.max(1) as f64;
-        self.state.beat_phase = self.state.phase % (1.0 / numerator);
-        let quarter_notes_per_bar = numerator * 4.0 / denominator;
-        self.state.ppq_phase = self.state.phase % (1.0 / (12.0 * quarter_notes_per_bar));
+        self.state.has_synced = false;
     }
 
     /// Zero the bar (loop) index without touching the bar phase. Called when a
@@ -198,9 +245,22 @@ impl Clock {
     }
 
     /// Publish the song position: completed bars plus the phase within the
-    /// current bar.
+    /// current bar. Rounding for the f64 sum and for the port that carries it
+    /// goes up, but never into the next bar, so no reader sees a phase that
+    /// has reached a step as just short of it.
     fn publish_playhead(&mut self) {
-        let bars = self.state.loop_index as f64 + self.state.phase;
+        let bar = self.state.loop_index as f64;
+        let mut bars = bar + self.state.phase;
+        if bars - bar < self.state.phase {
+            bars = bars.next_up();
+        }
+        let (hi, lo) = split_f64(bars);
+        if join_f64(hi, lo) < bars {
+            bars = join_f64(hi, lo.next_up());
+        }
+        if bars >= bar + 1.0 {
+            bars = (bar + 1.0).next_down();
+        }
         self.outputs.playhead.set_f64(0, bars);
     }
 
@@ -222,21 +282,44 @@ impl Clock {
         self.outputs.groove_trigger = frame.trigger;
     }
 
+    /// Raise the triggers named true and output all three.
+    fn fire_triggers(&mut self, bar: bool, beat: bool, ppq: bool, sample_rate: f32) {
+        let hold = min_gate_samples(sample_rate);
+        let state = &mut self.state;
+        for (gate, fires) in [
+            (&mut state.bar_gate, bar),
+            (&mut state.beat_gate, beat),
+            (&mut state.ppq_gate, ppq),
+        ] {
+            if fires {
+                gate.set_state(TempGateState::High, TempGateState::Low, hold);
+            }
+        }
+        self.outputs.bar_trigger = state.bar_gate.process();
+        self.outputs.beat_trigger = state.beat_gate.process();
+        self.outputs.ppq_trigger = state.ppq_gate.process();
+    }
+
+    /// Output the position `state` holds.
+    fn publish_position(&mut self, meter: Meter) {
+        self.outputs.beat_in_bar = step_at(self.state.phase, meter.beats) as f32;
+        self.outputs.ramp = self.state.phase as f32 * 5.0;
+        self.publish_playhead();
+    }
+
     fn update(&mut self, sample_rate: f32) {
-        // Time signature: numerator = beats per bar, denominator = beat value,
-        // floored at 1 to avoid division by zero. Like the tempo, the meter is
-        // published even while stopped.
-        let numerator = self.params.numerator.max(1) as f64;
-        let denominator = self.params.denominator.max(1) as f64;
-        self.outputs.bar_length = (numerator * 4.0 / denominator) as f32;
+        // Like the tempo, the meter is published even while stopped.
+        let meter = Meter::new(self.params.numerator, self.params.denominator);
+        self.outputs.bar_length = meter.quarters as f32;
 
         // External clock sync: override free-running clock with Link or session clock data.
         if let Some(sync) = self.state.external_sync.take() {
-            let (numerator, denominator) = match sync.time_signature {
-                Some((n, d)) => (n.max(1) as f64, d.max(1) as f64),
-                None => (numerator, denominator),
+            let meter = match sync.time_signature {
+                Some((n, d)) => Meter::new(n, d),
+                None => meter,
             };
-            self.outputs.bar_length = (numerator * 4.0 / denominator) as f32;
+            self.outputs.bar_length = meter.quarters as f32;
+            self.state.starting = false;
             self.state.running = true;
             self.params.tempo = sync.bpm;
             self.outputs.tempo = sync.bpm as f32;
@@ -244,9 +327,17 @@ impl Clock {
             let old_phase = self.state.phase;
             let first_sync_frame = !self.state.has_synced;
             self.state.has_synced = true;
-            self.state.phase = sync.bar_phase;
-            let bar_wrapped = !first_sync_frame && (old_phase - sync.bar_phase > 0.5);
-            let near_downbeat = sync.bar_phase < 0.1;
+            let increment = meter.phase_increment(sync.bpm, sample_rate);
+            let settled = meter.settle(sync.bar_phase, increment);
+            // The timeline counts the bars, so the end of one stays in it.
+            let phase = if settled < 1.0 {
+                settled
+            } else {
+                sync.bar_phase
+            };
+            self.state.phase = phase;
+            let bar_wrapped = !first_sync_frame && (old_phase - phase > 0.5);
+            let near_downbeat = phase < 0.1;
             let fire_bar_gate =
                 bar_wrapped || (sync.bar_index.is_some() && first_sync_frame && near_downbeat);
             self.state.loop_index = match sync.bar_index {
@@ -255,59 +346,21 @@ impl Clock {
                 None => self.state.loop_index,
             };
 
-            // Derive beat and PPQ phases from bar phase
-            let beat_period = 1.0 / numerator;
-            self.state.beat_phase = sync.bar_phase % beat_period;
-
-            let quarter_notes_per_bar = numerator * 4.0 / denominator;
-            let ppq_period = 1.0 / (12.0 * quarter_notes_per_bar);
-            self.state.ppq_phase = sync.bar_phase % ppq_period;
-
-            // Detect bar boundary crossing
-            let hold = min_gate_samples(sample_rate);
-            if fire_bar_gate {
-                self.state
-                    .bar_gate
-                    .set_state(TempGateState::High, TempGateState::Low, hold);
-            }
-            self.outputs.bar_trigger = self.state.bar_gate.process();
-
-            // Detect beat boundary crossing (suppress spurious mid-bar frame-0
-            // trigger when late-joining an already-playing session).
-            let old_beat = (old_phase / beat_period).floor();
-            let new_beat = (sync.bar_phase / beat_period).floor();
-            let fire_beat_gate = if first_sync_frame {
-                near_downbeat
-            } else {
-                new_beat != old_beat || bar_wrapped
+            // A late join to a playing session is mid-bar, and fires nothing.
+            let enters = |steps: f64| {
+                if first_sync_frame {
+                    near_downbeat
+                } else {
+                    bar_wrapped || step_at(phase, steps) != step_at(old_phase, steps)
+                }
             };
-            if fire_beat_gate {
-                self.state
-                    .beat_gate
-                    .set_state(TempGateState::High, TempGateState::Low, hold);
-            }
-            self.outputs.beat_trigger = self.state.beat_gate.process();
-
-            // Detect PPQ boundary crossing
-            let old_ppq = (old_phase / ppq_period).floor();
-            let new_ppq = (sync.bar_phase / ppq_period).floor();
-            let fire_ppq_gate = if first_sync_frame {
-                near_downbeat
-            } else {
-                new_ppq != old_ppq || bar_wrapped
-            };
-            if fire_ppq_gate {
-                self.state
-                    .ppq_gate
-                    .set_state(TempGateState::High, TempGateState::Low, hold);
-            }
-            self.outputs.ppq_trigger = self.state.ppq_gate.process();
-
-            // Update remaining outputs
-            self.outputs.beat_in_bar = (sync.bar_phase * numerator).floor() as f32;
-            self.publish_playhead();
-            self.outputs.ramp = sync.bar_phase as f32 * 5.0;
-
+            self.fire_triggers(
+                fire_bar_gate,
+                enters(meter.beats),
+                enters(meter.ppq_steps()),
+                sample_rate,
+            );
+            self.publish_position(meter);
             self.update_groove(sample_rate);
             return;
         }
@@ -321,93 +374,27 @@ impl Clock {
             return; // If not running, skip the rest of the update to keep outputs where they are until clock starts
         }
 
-        let frequency_hz = tempo / 60.0;
-
-        // Calculate phase increment per sample
-        // BPM tempo is in quarter notes per minute, so frequency_hz = quarter notes per second.
-        // quarter_notes_per_bar tells us how many quarter notes fit in one bar given the time sig.
-        // e.g. 4/4 = 4 quarter notes, 3/4 = 3, 6/8 = 3, 7/8 = 3.5
-        let quarter_notes_per_bar = numerator * 4.0 / denominator;
-        let bar_frequency = frequency_hz / quarter_notes_per_bar;
-        let phase_increment = bar_frequency / sample_rate as f64;
-
-        self.state.phase += phase_increment;
-        self.state.ppq_phase += phase_increment;
-        self.state.beat_phase += phase_increment;
-
-        // Wrap phase at 1.0
-        if self.state.phase >= 1.0 {
-            self.state.phase -= 1.0;
+        let increment = meter.phase_increment(tempo, sample_rate);
+        let old_phase = self.state.phase;
+        let phase = meter.settle(old_phase + increment, increment);
+        let bar_wrapped = phase >= 1.0;
+        self.state.phase = if bar_wrapped {
             self.state.loop_index += 1;
-        }
+            phase - 1.0
+        } else {
+            phase
+        };
 
-        // PPQ phase wraps at 12 PPQ per quarter note (= 12 * quarter_notes_per_bar per bar)
-        let ppq_period = 1.0 / (12.0 * quarter_notes_per_bar);
-        if self.state.ppq_phase >= ppq_period {
-            self.state.ppq_phase -= ppq_period;
-        }
-
-        // Beat phase wraps once per beat (numerator beats per bar)
-        let beat_period = 1.0 / numerator;
-        if self.state.beat_phase >= beat_period {
-            self.state.beat_phase -= beat_period;
-        }
-
-        // Derive beat_in_bar from the bar phase
-        // phase goes from 0..1 over one bar, each beat occupies 1/numerator of the bar
-        self.outputs.beat_in_bar = (self.state.phase * numerator).floor() as f32;
-
-        self.publish_playhead();
-
-        // Generate ramp output (0 to 5V over one bar)
-        self.outputs.ramp = self.state.phase as f32 * 5.0;
-
-        let hold = min_gate_samples(sample_rate);
-
-        // --- Trigger generation via SchmittTrigger + TempGate ---
-        //
-        // For each phase (bar, beat, ppq) the signal `phase_increment − phase`
-        // is negative for most of the cycle and goes positive at the wrap
-        // point (when phase resets near zero). A SchmittTrigger with both
-        // thresholds at 0.0 detects this rising edge, and a TempGate
-        // stretches the single-sample event into a multi-sample 5V pulse
-        // of duration `hold` (≈16 samples at 48 kHz).
-
-        // Bar trigger
-        if self
-            .state
-            .bar_schmitt
-            .process((phase_increment - self.state.phase) as f32)
-        {
-            self.state
-                .bar_gate
-                .set_state(TempGateState::High, TempGateState::Low, hold);
-        }
-        self.outputs.bar_trigger = self.state.bar_gate.process();
-
-        // Beat trigger
-        if self
-            .state
-            .beat_schmitt
-            .process((phase_increment - self.state.beat_phase) as f32)
-        {
-            self.state
-                .beat_gate
-                .set_state(TempGateState::High, TempGateState::Low, hold);
-        }
-        self.outputs.beat_trigger = self.state.beat_gate.process();
-
-        // PPQ trigger
-        if self
-            .state
-            .ppq_schmitt
-            .process((phase_increment - self.state.ppq_phase) as f32)
-        {
-            self.state
-                .ppq_gate
-                .set_state(TempGateState::High, TempGateState::Low, hold);
-        }
-        self.outputs.ppq_trigger = self.state.ppq_gate.process();
+        // The first sample after a start is the first beat of the first bar.
+        let new_bar = std::mem::take(&mut self.state.starting) || bar_wrapped;
+        let enters = |steps: f64| new_bar || step_at(phase, steps) != step_at(old_phase, steps);
+        self.fire_triggers(
+            new_bar,
+            enters(meter.beats),
+            enters(meter.ppq_steps()),
+            sample_rate,
+        );
+        self.publish_position(meter);
 
         self.update_groove(sample_rate);
     }
@@ -419,14 +406,10 @@ impl Clock {
                 self.state.has_synced = false;
                 // Start implies a transport reset.
                 self.state.phase = 0.0;
-                self.state.ppq_phase = 0.0;
-                self.state.beat_phase = 0.0;
+                self.state.starting = true;
                 self.outputs.playhead.set_f64(0, 0.0);
                 self.state.loop_index = 0;
                 self.outputs.beat_in_bar = 0.0;
-                self.state.bar_schmitt.reset();
-                self.state.ppq_schmitt.reset();
-                self.state.beat_schmitt.reset();
                 self.state
                     .bar_gate
                     .set_state(TempGateState::Low, TempGateState::Low, 0);
@@ -453,17 +436,6 @@ impl Clock {
             }
         }
         Ok(())
-    }
-}
-
-impl modular_runtime::types::PatchUpdateHandler for Clock {
-    fn on_patch_update(&mut self) {
-        // The bar phase is the transport's ground truth; beat_phase and
-        // ppq_phase are free-running offsets within it. Re-anchor them under
-        // the current meter so a live time-signature edit (params replaced,
-        // `state` carried over whole) keeps beatTrigger/ppqTrigger aligned
-        // with barTrigger and beatInBar.
-        self.reanchor_sub_phases();
     }
 }
 
@@ -628,9 +600,11 @@ mod tests {
         // Start should reset beat phase
         let _ = c.on_clock_message(&ClockMessages::Start);
         assert!(
-            (c.state.beat_phase - 0.0).abs() < 1e-9,
-            "beat_phase should be reset on Start"
+            c.state.phase == 0.0,
+            "the bar phase should be reset on Start"
         );
+        c.update(sr);
+        assert_eq!(c.outputs.beat_trigger, 5.0, "Start fires the first beat");
     }
 
     #[test]
@@ -856,9 +830,8 @@ mod tests {
             c.state.loop_index, 0,
             "no wrap after reset must keep loop_index at zero"
         );
-        assert_eq!(
-            c.outputs.playhead.get_f64(0),
-            0.10,
+        assert!(
+            (c.outputs.playhead.get_f64(0) - 0.10).abs() < 1e-12,
             "playhead must count no completed bars after reset"
         );
 
@@ -969,8 +942,7 @@ mod tests {
     }
 
     #[test]
-    fn clock_meter_change_reanchors_beat_grid_to_bar_phase() {
-        use modular_runtime::types::PatchUpdateHandler;
+    fn clock_meter_change_keeps_the_beat_grid_on_the_bar_phase() {
         let mut c = Clock::default();
         let sr = 48_000.0;
         let _ = c.on_clock_message(&ClockMessages::Start);
@@ -986,16 +958,8 @@ mod tests {
         );
 
         // A live meter edit reaches the running clock as fresh params with the
-        // whole `state` carried over, then on_patch_update.
+        // whole `state` carried over.
         c.params.numerator = 3;
-        c.on_patch_update();
-
-        // The PPQ accumulator is anchored to the bar phase under the new meter.
-        let ppq_period = 1.0 / 36.0; // 12 PPQ × 3 quarter notes per 3/4 bar
-        assert!(
-            (c.state.ppq_phase - c.state.phase % ppq_period).abs() < 1e-12,
-            "ppq_phase must be the bar phase folded into the PPQ grid"
-        );
 
         // In 3/4 the beat grid sits at bar phases 0, 1/3, 2/3. Every beat
         // trigger over the next two bars must land on that grid, and beatInBar
@@ -1168,14 +1132,6 @@ mod tests {
         assert!(
             (c.outputs.playhead.get_f64(0) - 12.45).abs() < 1e-6,
             "playhead should reflect absolute bar_index + bar_phase"
-        );
-
-        // Clearing external sync reverts to c.params (4/4) and re-anchors sub-phases cleanly.
-        c.clear_external_sync();
-        let ppq_period = 1.0 / 48.0;
-        assert!(
-            (c.state.ppq_phase - c.state.phase % ppq_period).abs() < 1e-12,
-            "clear_external_sync must re-anchor ppq_phase"
         );
     }
 
