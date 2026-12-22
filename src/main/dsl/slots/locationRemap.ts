@@ -4,6 +4,8 @@ import {
     parseShoreline,
     type PatchDocumentTree,
     type PatchLocation,
+    type ResolvedInterpolation,
+    type SourceSpan,
 } from '@shoreline/lang';
 import type { DSLExecutionResult } from '../executor';
 import { ARGUMENT_SPANS_KEY } from '../factories';
@@ -32,6 +34,31 @@ export function treeFrame(tree: PatchDocumentTree): LocationFrame {
     };
 }
 
+/**
+ * `parts` with the literals they name moved by `mapSpan`, without any whose
+ * literal, or one named inside it, has no place.
+ */
+function remapInterpolations(
+    parts: readonly ResolvedInterpolation[],
+    mapSpan: (start: number, end: number) => SourceSpan | null,
+): ResolvedInterpolation[] {
+    return parts.flatMap(({ constLiteralSpan, nestedResolutions, ...part }) => {
+        const mapped = mapSpan(constLiteralSpan.start, constLiteralSpan.end);
+        const nested =
+            nestedResolutions &&
+            remapInterpolations(nestedResolutions, mapSpan);
+        return mapped && nested?.length === nestedResolutions?.length
+            ? [
+                  {
+                      ...part,
+                      constLiteralSpan: mapped,
+                      ...(nested && { nestedResolutions: nested }),
+                  },
+              ]
+            : [];
+    });
+}
+
 export function editorTreeOf(source: string): PatchDocumentTree {
     return buildPatchDocumentTree(parseShoreline(source));
 }
@@ -47,6 +74,7 @@ export function remapLocations(
     to: PatchDocumentTree,
 ): void {
     const { mapOffset, mapSpan } = buildOffsetMapper(from, to);
+    execution.locatedIn = to.source;
     const toLines = new LineIndex(to.source);
 
     const remapLoc = <T extends PatchLocation>(loc: T): T | undefined => {
@@ -105,7 +133,8 @@ export function remapLocations(
         const [startStr, endStr] = spanKey.split(':');
         const mapped = mapSpan(Number(startStr), Number(endStr));
         if (mapped !== null) {
-            nextInterpolations[`${mapped.start}:${mapped.end}`] = parts;
+            nextInterpolations[`${mapped.start}:${mapped.end}`] =
+                remapInterpolations(parts, mapSpan);
         }
     }
     execution.interpolationResolutions = nextInterpolations;

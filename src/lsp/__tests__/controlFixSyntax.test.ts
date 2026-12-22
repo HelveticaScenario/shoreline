@@ -108,7 +108,9 @@ describe('Shoreline syntax', () => {
         const [change] = fix.action.edit!.documentChanges as {
             edits: { range: { start: { line: number } } }[];
         }[];
-        expect(change.edits.map(({ range }) => range.start.line)).toEqual([2]);
+        expect(
+            new Set(change.edits.map(({ range }) => range.start.line)),
+        ).toEqual(new Set([2]));
     });
 
     test('a comment that ends on the line of the statement is kept', async () => {

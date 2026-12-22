@@ -1,6 +1,6 @@
 import type { editor, IRange } from 'monaco-editor';
 import type { PatchLocation } from '@shoreline/lang';
-import type { DSLExecuteResult } from '../../shared/ipcTypes';
+import type { DSLExecuteResult, StepLocations } from '../../shared/ipcTypes';
 import type { ButtonDefinition } from '../../shared/dsl/buttonTypes';
 import {
     type ScopeTriggerMode,
@@ -42,6 +42,8 @@ export interface RunningPatchUi {
     controlAnchors: ControlAnchors | null;
     /** The patch's `$v.preview` panels. */
     videoPreviews: VideoPreviewAnchors;
+    /** Where the patch's pattern steps are written; null with no patch. */
+    stepLocations: StepLocations | null;
     /** Stable id of the buffer the patch was evaluated from. */
     sourceId: string | null;
 }
@@ -59,7 +61,6 @@ export interface PatchUi extends RunningPatchUi {
     mixerGates: Readonly<Record<string, boolean>>;
     eqPanels: PanelSetup<PanelRuntime>;
     keyframesPanels: PanelSetup<KeyframesPanel>;
-    interpolationResolutions: DSLExecuteResult['interpolationResolutions'];
 }
 
 export const NO_PATCH_UI: RunningPatchUi = {
@@ -69,6 +70,7 @@ export const NO_PATCH_UI: RunningPatchUi = {
     scopeViews: [],
     sliderDefs: [],
     sourceId: null,
+    stepLocations: null,
     videoPreviews: { decorations: null, zones: [] },
 };
 
@@ -247,11 +249,11 @@ export function buildPatchUi(
               ])
             : null,
         eqPanels: eqController.stage(result, editorInstance),
-        interpolationResolutions: result.interpolationResolutions,
         keyframesPanels: keyframesController.stage(result, editorInstance),
         mixerGates: result.mixerGates ?? {},
         sliderDefs,
         sourceId,
+        stepLocations: result.stepLocations ?? null,
         videoPreviews: editorInstance
             ? createVideoPreviewAnchors(
                   editorInstance,

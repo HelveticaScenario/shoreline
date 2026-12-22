@@ -68,8 +68,10 @@ What a patch shows inside its code has two parts:
   `inlinePanel/zoneHost.ts`), and follow their anchors.
 
 Playing pattern steps are decorations too
-(`components/monaco/moduleStateTracking.ts`), and so are the marks on code that
-differs from what is playing (`components/patchEditor/useSlotDiffHighlights.ts`).
+(`components/monaco/moduleStateTracking.ts`). A run's result says where its patterns
+were in the text it was given. Once the patch plays, those places are carried over
+the edits made since, and follow later edits as anchors do. A step whose text is
+gone has no highlight. The marks on code that differs from what is playing (`components/patchEditor/useSlotDiffHighlights.ts`) are decorations as well.
 
 ## Pressing Update
 

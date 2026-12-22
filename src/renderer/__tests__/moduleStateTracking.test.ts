@@ -2,11 +2,9 @@
 // decorations, so the tests type into a real text model.
 import type { editor } from 'monaco-editor';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import type { StepLocations } from '../../shared/ipcTypes';
 import { realTextModel } from '../app/__tests__/textModel';
-import {
-    setInterpolationResolutions,
-    startModuleStatePolling,
-} from '../components/monaco/moduleStateTracking';
+import { startModuleStatePolling } from '../components/monaco/moduleStateTracking';
 
 const ACTIVE = 'active-seq-step';
 type Spans = [number, number][];
@@ -29,22 +27,28 @@ const anchors = (model: editor.ITextModel) =>
         .filter((d) => d.options.className !== ACTIVE)
         .map((d) => d.id);
 
-/** The state of one module playing `source` from the literal at `literal`. */
-const playing = (
-    literal: { end: number; start: number },
-    source: string,
-    active: Spans,
-    all: Spans,
-) => ({
+/** The state of one module whose pattern plays `source`. */
+const playing = (source: string, active: Spans, all: Spans) => ({
     seq1: {
-        argument_spans: { pattern: literal },
         param_spans: { pattern: { all_spans: all, source, spans: active } },
     },
+});
+
+/** A run of the text `source`, whose pattern is the literal at `literal`. */
+const ran = (
+    source: string,
+    literal: { end: number; start: number },
+    interpolations: StepLocations['interpolations'] = {},
+): StepLocations => ({
+    interpolations,
+    literals: { seq1: { pattern: literal } },
+    source,
 });
 
 /** Polls `states` for the patch in `song`; `poll` runs one poll. */
 const track = (
     song: { model: editor.ITextModel } | (() => editor.ITextModel),
+    stepLocations: StepLocations,
     states: () => Record<string, unknown> | Promise<Record<string, unknown>>,
 ) => {
     const getModuleStates = vi.fn(async () => states());
@@ -52,6 +56,7 @@ const track = (
         getModel: typeof song === 'function' ? song : () => song.model,
         getModuleStates,
         pollInterval: 50,
+        stepLocations,
     });
     return {
         getModuleStates,
@@ -61,10 +66,7 @@ const track = (
 };
 
 beforeEach(() => vi.useFakeTimers());
-afterEach(() => {
-    vi.useRealTimers();
-    setInterpolationResolutions(undefined);
-});
+afterEach(() => vi.useRealTimers());
 
 describe('a pattern', () => {
     const SONG = "$cycle('0 1 4')";
@@ -78,8 +80,8 @@ describe('a pattern', () => {
     test('highlights the step that plays', async () => {
         const song = realTextModel(SONG);
         let active: Spans = [[0, 1]];
-        const { poll, stop } = track(song, () =>
-            playing(LITERAL, '0 1 4', active, STEPS),
+        const { poll, stop } = track(song, ran(SONG, LITERAL), () =>
+            playing('0 1 4', active, STEPS),
         );
         await poll();
         expect(highlights(song.model)).toEqual([[8, '0']]);
@@ -91,8 +93,8 @@ describe('a pattern', () => {
 
     test('shows no highlight on a step deleted before the patch runs again', async () => {
         const song = realTextModel(SONG);
-        const { poll, stop } = track(song, () =>
-            playing(LITERAL, '0 1 4', [[2, 3]], STEPS),
+        const { poll, stop } = track(song, ran(SONG, LITERAL), () =>
+            playing('0 1 4', [[2, 3]], STEPS),
         );
         await poll();
         song.type(10, '', 11);
@@ -101,61 +103,47 @@ describe('a pattern', () => {
         stop();
     });
 
-    test('highlights a step deleted and typed again as wide once it runs again', async () => {
-        const song = realTextModel(SONG);
-        let source = '0 1 4';
-        const { poll, stop } = track(song, () =>
-            playing(LITERAL, source, [[2, 3]], STEPS),
-        );
-        await poll();
-        song.type(10, '', 11);
-        song.type(10, '7');
-        source = '0 7 4';
-        await poll();
-        expect(highlights(song.model)).toEqual([[10, '7']]);
-        stop();
-    });
+    test.each([
+        ['deleted and typed again as wide', 10, 11, '7', [10, '7']],
+        ['typed over with a wider one', 10, 11, '33', [10, '33']],
+        ['cut and pasted elsewhere', 7, 14, "\n'0 1 4'", [11, '1']],
+    ] as const)(
+        'highlights a step %s once it runs again',
+        async (_, from, to, typed, shown) => {
+            const song = realTextModel(SONG);
+            const first = track(song, ran(SONG, LITERAL), () =>
+                playing('0 1 4', [[2, 3]], STEPS),
+            );
+            await first.poll();
+            song.type(from, typed, to);
+            await first.poll();
+            expect(highlights(song.model)).not.toContainEqual([10, '1']);
+            first.stop();
 
-    test('highlights a step typed over with a wider one', async () => {
-        const song = realTextModel(SONG);
-        let state = playing(LITERAL, '0 1 4', [[0, 1]], STEPS);
-        const { poll, stop } = track(song, () => state);
-        await poll();
-        song.type(10, '33', 11);
-        state = playing(
-            { end: 15, start: 7 },
-            '0 33 4',
-            [[2, 4]],
-            [
-                [0, 1],
-                [2, 4],
-                [5, 6],
-            ],
-        );
-        await poll();
-        expect(highlights(song.model)).toEqual([[10, '33']]);
-        stop();
-    });
-
-    test('highlights a pattern cut and pasted elsewhere once it runs again', async () => {
-        const song = realTextModel(SONG);
-        let literal = LITERAL;
-        const { poll, stop } = track(song, () =>
-            playing(literal, '0 1 4', [[2, 3]], STEPS),
-        );
-        await poll();
-        song.type(7, "\n'0 1 4'", 14);
-        literal = { end: 15, start: 8 };
-        await poll();
-        expect(highlights(song.model)).toEqual([[11, '1']]);
-        stop();
-    });
+            const text = song.text();
+            const literal = {
+                end: text.lastIndexOf("'") + 1,
+                start: text.indexOf("'"),
+            };
+            const source = text.slice(literal.start + 1, literal.end - 1);
+            const steps = Array.from(
+                source.matchAll(/\d+/g),
+                (m): [number, number] => [m.index, m.index + m[0].length],
+            );
+            const second = track(song, ran(text, literal), () =>
+                playing(source, [steps[1]], steps),
+            );
+            await second.poll();
+            expect(highlights(song.model)).toEqual([shown]);
+            second.stop();
+        },
+    );
 
     test('keeps its anchors while only the playing step moves', async () => {
         const song = realTextModel(SONG);
         let active: Spans = [[0, 1]];
-        const { poll, stop } = track(song, () =>
-            playing(LITERAL, '0 1 4', active, STEPS),
+        const { poll, stop } = track(song, ran(SONG, LITERAL), () =>
+            playing('0 1 4', active, STEPS),
         );
         await poll();
         const first = anchors(song.model);
@@ -168,19 +156,54 @@ describe('a pattern', () => {
         stop();
     });
 
-    test('that leaves the patch takes its anchors and highlights with it', async () => {
+    test('that stops takes its anchors and highlights with it', async () => {
         const song = realTextModel(SONG);
-        let states: Record<string, unknown> = playing(
-            LITERAL,
-            '0 1 4',
-            [[0, 1]],
-            STEPS,
+        const { poll, stop } = track(song, ran(SONG, LITERAL), () =>
+            playing('0 1 4', [[0, 1]], STEPS),
         );
-        const { poll, stop } = track(song, () => states);
         await poll();
-        states = {};
-        await poll();
+        expect(anchors(song.model)).toHaveLength(3);
+        stop();
         expect(song.model.getAllDecorations()).toEqual([]);
+    });
+
+    test('follows a text that changed after it was run and before it plays', async () => {
+        const song = realTextModel(SONG);
+        song.type(0, "// '0 1 4'\nbass: ");
+        song.type(song.text().indexOf('1 4', 12), '7 ');
+        const { poll, stop } = track(song, ran(SONG, LITERAL), () =>
+            playing('0 1 4', [[2, 3]], STEPS),
+        );
+        await poll();
+        expect(highlights(song.model)).toEqual([
+            [song.text().lastIndexOf('1'), '1'],
+        ]);
+        stop();
+    });
+
+    test('has no highlight while the engine still plays other text', async () => {
+        const song = realTextModel(SONG);
+        let source = '9 8 7';
+        const { poll, stop } = track(song, ran(SONG, LITERAL), () =>
+            playing(source, [[2, 3]], STEPS),
+        );
+        await poll();
+        expect(highlights(song.model)).toEqual([]);
+        source = '0 1 4';
+        await poll();
+        expect(highlights(song.model)).toEqual([[10, '1']]);
+        stop();
+    });
+
+    test('with no place in the text has no highlight', async () => {
+        const song = realTextModel(SONG);
+        const { poll, stop } = track(
+            song,
+            { ...ran(SONG, LITERAL), literals: {} },
+            () => playing('0 1 4', [[2, 3]], STEPS),
+        );
+        await poll();
+        expect(highlights(song.model)).toEqual([]);
         stop();
     });
 });
@@ -193,13 +216,19 @@ describe('the anchors of an arrangement', () => {
         [0, 1],
         [2, 3],
     ];
-    /** The arrangement, playing the first step of `section`. */
-    const arranged = (section: 0 | 1) => ({
-        seq1: {
-            argument_spans: {
+    const RAN: StepLocations = {
+        interpolations: {},
+        literals: {
+            seq1: {
                 'pattern.0': { end: FIRST + 5, start: FIRST },
                 'pattern.1': { end: SECOND + 5, start: SECOND },
             },
+        },
+        source: SONG,
+    };
+    /** The arrangement, playing the first step of `section`. */
+    const arranged = (section: 0 | 1) => ({
+        seq1: {
             param_spans: {
                 'pattern.0': {
                     all_spans: STEPS,
@@ -218,7 +247,7 @@ describe('the anchors of an arrangement', () => {
     test('are set on the first poll, so a silent section still follows edits', async () => {
         const song = realTextModel(SONG);
         let section: 0 | 1 = 0;
-        const { poll, stop } = track(song, () => arranged(section));
+        const { poll, stop } = track(song, RAN, () => arranged(section));
         await poll();
         song.type(0, '// x\n');
         section = 1;
@@ -227,23 +256,11 @@ describe('the anchors of an arrangement', () => {
         stop();
     });
 
-    test('last through a restart of the polling and keep following edits', async () => {
-        const song = realTextModel(SONG);
-        const first = track(song, () => arranged(0));
-        await first.poll();
-        const before = anchors(song.model);
-        first.stop();
-        song.type(0, '// x\n');
-        const second = track(song, () => arranged(0));
-        await second.poll();
-        expect(highlights(song.model)).toEqual([[FIRST + 6, 'a']]);
-        expect(anchors(song.model)).toEqual(before);
-        second.stop();
-    });
-
     test('leave no highlight once stopped, even from a poll in flight', async () => {
         const song = realTextModel(SONG);
-        const { getModuleStates, poll, stop } = track(song, () => arranged(0));
+        const { getModuleStates, poll, stop } = track(song, RAN, () =>
+            arranged(0),
+        );
         await poll();
         expect(highlights(song.model)).toHaveLength(1);
         let answer = () => {};
@@ -267,6 +284,7 @@ describe('the anchors of an arrangement', () => {
         let running: Song = first;
         const { poll, stop } = track(
             () => running.model,
+            RAN,
             () => arranged(0),
         );
         await poll();
@@ -287,7 +305,7 @@ describe('a template', () => {
         const chord = SONG.indexOf('`${root} e4 g4`');
         const template = SONG.indexOf('`${chord} b4`');
         const literal = { end: template + 13, start: template };
-        setInterpolationResolutions({
+        const values: StepLocations['interpolations'] = {
             [`${literal.start}:${literal.end}`]: [
                 {
                     constLiteralSpan: { end: chord + 15, start: chord },
@@ -302,7 +320,7 @@ describe('a template', () => {
                     ],
                 },
             ],
-        });
+        };
         const song = realTextModel(SONG);
         const STEPS: Spans = [
             [0, 2],
@@ -311,8 +329,8 @@ describe('a template', () => {
             [9, 11],
         ];
         let active: Spans = [[3, 5]];
-        const { poll, stop } = track(song, () =>
-            playing(literal, 'c4 e4 g4 b4', active, STEPS),
+        const { poll, stop } = track(song, ran(SONG, literal, values), () =>
+            playing('c4 e4 g4 b4', active, STEPS),
         );
         await poll();
         expect(highlights(song.model)).toEqual([[chord + 9, 'e4']]);
@@ -331,7 +349,7 @@ describe('a template', () => {
         const b = SONG.indexOf("'e4'");
         const template = SONG.indexOf('`${a}${b}`');
         const literal = { end: template + 10, start: template };
-        setInterpolationResolutions({
+        const values: StepLocations['interpolations'] = {
             [`${literal.start}:${literal.end}`]: [
                 {
                     constLiteralSpan: { end: a + 5, start: a },
@@ -344,11 +362,10 @@ describe('a template', () => {
                     evaluatedStart: 3,
                 },
             ],
-        });
+        };
         const song = realTextModel(SONG);
-        const { poll, stop } = track(song, () =>
+        const { poll, stop } = track(song, ran(SONG, literal, values), () =>
             playing(
-                literal,
                 'c4 e4',
                 [[3, 5]],
                 [

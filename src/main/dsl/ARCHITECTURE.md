@@ -90,11 +90,12 @@ Each factory call reads the JavaScript stack to find the patch's own frame
 (`captureSourceLocation.ts`). `PatchPositions` in `src/lang/sourceMap.ts` turns that
 into an offset in the patch. The offset gives an error its line, and places scopes
 and panels beside their code. It also finds the call's literals in the run table.
-Their spans travel in the module's parameters, so that notes can light up as they
-play.
+Their spans travel in the module's parameters, and the run's result gives them to the
+editor (`src/main/executeResult.ts`) so that notes can light up as they play.
 
 A session run plays merged text that may differ from the text in the editor, so
-`slots/locationRemap.ts` moves every location onto what the editor holds.
+`slots/locationRemap.ts` moves every location onto what the editor holds. The engine
+keeps the spans of the merged text, so only the result's are places in the editor.
 
 ## Tracks, buses and groups
 

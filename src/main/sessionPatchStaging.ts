@@ -203,6 +203,14 @@ export function createSessionPatchStaging(
             return null;
         }
 
+        // Before anything reads the locations, which are all shown in the
+        // editor's text.
+        if (
+            request.editorSource !== undefined &&
+            request.editorSource !== request.source
+        ) {
+            staged.sub.remapForEditor(request.editorSource);
+        }
         const { execution } = staged.sub;
         appliedPatch.record(
             execution.patch,
@@ -216,12 +224,6 @@ export function createSessionPatchStaging(
             { moduleIdRemap: placement.moduleIdRemap, sub: staged.sub },
             staged.updateId,
         );
-        if (
-            request.editorSource !== undefined &&
-            request.editorSource !== request.source
-        ) {
-            staged.sub.remapForEditor(request.editorSource);
-        }
         const queued = waitsForBar(
             request.trigger,
             resetClock,

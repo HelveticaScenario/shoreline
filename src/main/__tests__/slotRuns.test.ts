@@ -111,8 +111,16 @@ function harness() {
     const runs = createSlotRuns(host);
 
     /** A DSL_EXECUTE of `lines` on buffer `song`. */
-    async function run(lines: string[], trigger?: QueuedTrigger) {
+    async function run(
+        lines: string[],
+        trigger?: QueuedTrigger,
+        editor: Pick<
+            DslExecuteRequest,
+            'editorSource' | 'uri' | 'version'
+        > = {},
+    ) {
         const request: DslExecuteRequest = {
+            ...editor,
             source: lines.join('\n'),
             sourceId: 'song',
             trigger,
@@ -129,7 +137,7 @@ function harness() {
         );
         return runs.commitPreparedSlotSubprogram(request, 0, prepared);
     }
-    return { compiledUris, engine, run, runs };
+    return { compiledUris, engine, lspSupervisor, run, runs };
 }
 
 describe('slot runs against the engine', () => {
@@ -188,6 +196,71 @@ describe('slot runs against the engine', () => {
         expect(result.success).toBe(true);
         expect(engine.committed).toEqual([staged]);
     });
+
+    it.each(['staged ahead of its bar', 'not staged'])(
+        'places what a session patch %s plays in the text the editor shows',
+        async (how) => {
+            const { engine, lspSupervisor, run, runs } = harness();
+            const played = [
+                "const root = 'c2'",
+                'bass: $saw($cycle($(`${root} e2`)))',
+                "lead: $sine($cycle($('0 1 4')))",
+            ];
+            // A peer formatted the patch and is typing in a track of theirs.
+            const editorSource = [
+                '// ours',
+                "const root = 'c2'",
+                'pad: $noise("white")',
+                'bass: $saw(',
+                '  $cycle($(`${root} e2`)),',
+                ')',
+                "lead: $sine($cycle($('0 1 4')))",
+            ].join('\n');
+            if (how !== 'not staged') {
+                await runs.prepareSessionPatch(
+                    'song.sl',
+                    played.join('\n'),
+                    [],
+                    new AbortController().signal,
+                );
+            }
+            const { staged } = engine;
+
+            const { stepLocations } = await run(played, undefined, {
+                editorSource,
+                uri: 'file:///song.sl',
+                version: 3,
+            });
+
+            if (staged !== null) {
+                expect(engine.committed).toEqual([staged]);
+            }
+            const { interpolations, literals, source } = stepLocations!;
+            expect(source).toBe(editorSource);
+            const read = ({ end, start }: { end: number; start: number }) =>
+                editorSource.slice(start, end);
+            const patterns = Object.values(literals).flatMap(({ pattern }) =>
+                pattern ? [read(pattern)] : [],
+            );
+            expect(patterns.toSorted()).toEqual(["'0 1 4'", '`${root} e2`']);
+            expect(
+                Object.entries(interpolations).map(([span, parts]) => {
+                    const [start, end] = span.split(':').map(Number);
+                    return [
+                        read({ end, start }),
+                        parts.map((p) => read(p.constLiteralSpan)),
+                    ];
+                }),
+            ).toEqual([['`${root} e2`', ["'c2'"]]]);
+            const [records] =
+                lspSupervisor.updateRunRecords.mock.lastCall ?? [];
+            expect(
+                records.outputs.map(({ callAnchor }: { callAnchor: number }) =>
+                    editorSource.slice(callAnchor, callAnchor + 5),
+                ),
+            ).toEqual(['$saw(', '$sine']);
+        },
+    );
 
     it('leaves a staged session patch of other text and runs the slow way', async () => {
         const { engine, run, runs } = harness();

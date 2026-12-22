@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import type { editor } from 'monaco-editor';
+import type { StepLocations } from '../../../shared/ipcTypes';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import { trackCodeBacking } from '../monaco/codeBacking';
 import { formatPath } from '../monaco/monacoHelpers';
@@ -9,7 +10,10 @@ import { startModuleStatePolling } from '../monaco/moduleStateTracking';
 interface CodeDecorationsParams {
     editor: editor.IStandaloneCodeEditor | null;
     monaco: Monaco | null;
-    runningBufferId: string | null | undefined;
+    /** The buffer whose patch is playing, or null. */
+    shownBufferId: string | null;
+    /** Where that patch's pattern steps are written. */
+    stepLocations: StepLocations | null;
 }
 
 /**
@@ -20,21 +24,22 @@ interface CodeDecorationsParams {
 export function useCodeDecorations({
     editor,
     monaco,
-    runningBufferId,
+    shownBufferId,
+    stepLocations,
 }: CodeDecorationsParams) {
-    // The highlights come from the argument and source spans the module
-    // states carry. They go on the running buffer's model whether or not the
+    // The highlights go on the playing buffer's model whether or not the
     // editor shows it, so the performance window shows them too.
     useEffect(() => {
-        if (!monaco || !runningBufferId) {
+        if (!monaco || !shownBufferId || !stepLocations) {
             return;
         }
-        const uri = monaco.Uri.parse(formatPath(runningBufferId));
+        const uri = monaco.Uri.parse(formatPath(shownBufferId));
         return startModuleStatePolling({
             getModel: () => monaco.editor.getModel(uri),
             getModuleStates: fetchModuleStates,
+            stepLocations,
         });
-    }, [monaco, runningBufferId]);
+    }, [monaco, shownBufferId, stepLocations]);
 
     useEffect(() => {
         if (!editor) {

@@ -12,7 +12,11 @@ import {
 import type { SlotRunRequest, SlotRunResult } from './slotRunIpcTypes';
 import type { LiveControlAnchor } from './liveControlSlotSync';
 import type { ParamOp } from './paramOps';
-import type { PatchLocation, ResolvedInterpolation } from '@shoreline/lang';
+import type {
+    PatchLocation,
+    ResolvedInterpolation,
+    SourceSpan,
+} from '@shoreline/lang';
 import type { AssetKind } from './assetFiles';
 import type { CursorStyle } from './cursorStyle';
 import type { LanguageStatus } from './languageTooling';
@@ -276,6 +280,22 @@ export interface ScopeIpcUpdate {
     triggerSource?: ScopeBufferKey | null;
 }
 
+/** The literals a run's patterns come from. */
+export interface StepLocations {
+    /**
+     * The text these are places in: the editor's as the run was submitted,
+     * which may differ from the text that plays and from the editor's since.
+     */
+    source: string;
+    /**
+     * The literals given to each module, by its id and then by the param or
+     * pattern source (`pattern.0`) the engine reports steps under.
+     */
+    literals: Record<string, Record<string, SourceSpan>>;
+    /** The named values of each template, by the template's `start:end`. */
+    interpolations: Record<string, ResolvedInterpolation[]>;
+}
+
 export interface DSLExecuteResult extends SlotRunResult {
     success: boolean;
     /** The run gave way to a newer one, a stop or another workspace. */
@@ -286,8 +306,8 @@ export interface DSLExecuteResult extends SlotRunResult {
     errorMessage?: string;
     /** Map from module ID to source location for error reporting */
     sourceLocationMap?: Record<string, SourceLocationInfo>;
-    /** The named values of each template, by the template's `start:end`. */
-    interpolationResolutions?: Record<string, ResolvedInterpolation[]>;
+    /** Where the steps of the patch's patterns are written. */
+    stepLocations?: StepLocations;
     /** Slider definitions created by $slider() DSL function calls */
     sliders?: SliderDefinition[];
     /** Button definitions created by $btn()/$toggleBtn() DSL function calls */

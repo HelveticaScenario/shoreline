@@ -89,6 +89,8 @@ declare global {
 export interface DSLExecutionResult {
     /** The generated patch graph */
     patch: PatchGraph;
+    /** The text every location here is in */
+    locatedIn: string;
     /** Map from module ID to source location in DSL code */
     sourceLocationMap: Map<string, SourceLocationInfo>;
     /** The named values of each template, by the template's `start:end` */
@@ -1161,6 +1163,7 @@ ${jsCode}
             ),
             eqPanels: resultBuilder.getEqPanels(),
             keyframesPanels: resultBuilder.getKeyframesPanels(),
+            locatedIn: compiled.source,
             interpolationResolutions: Object.fromEntries(
                 runTable.interpolations.map(({ parts, span }) => [
                     `${span.start}:${span.end}`,

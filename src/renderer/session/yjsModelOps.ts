@@ -1,4 +1,5 @@
 import * as Y from 'yjs';
+import { tokenEdits } from '@shoreline/lang';
 import { normalizeLf } from '../../shared/sessionPaths';
 
 /** Minimal subset of Monaco `ITextModel` needed by `YjsModelBinding` (easy to mock in unit tests). */
@@ -7,12 +8,6 @@ export interface BindableTextModel {
     getEOL(): string;
     setEOL(eol: number): void;
     getValue(): string;
-    getFullModelRange(): {
-        startLineNumber: number;
-        startColumn: number;
-        endLineNumber: number;
-        endColumn: number;
-    };
     getPositionAt(offset: number): { lineNumber: number; column: number };
     applyEdits(
         operations: Array<{
@@ -150,6 +145,7 @@ export function setModelLfQuietly(
     });
 }
 
+/** Give `model` the text `nextText`, leaving alone what they share. */
 export function replaceModelText(
     model: BindableTextModel,
     nextText: string,
@@ -159,13 +155,13 @@ export function replaceModelText(
         return;
     }
     withApplyingRemote(() => {
-        model.applyEdits([
-            {
+        model.applyEdits(
+            tokenEdits(model.getValue(), nextText).map((edit) => ({
                 forceMoveMarkers: false,
-                range: model.getFullModelRange(),
-                text: nextText,
-            },
-        ]);
+                range: rangeBetween(model, edit.start, edit.end),
+                text: edit.text,
+            })),
+        );
     });
 }
 
@@ -182,25 +178,15 @@ export function applyYDeltaToModel(
     }
     const ops = yDeltaToEditOps(delta);
     withApplyingRemote(() => {
-        if (ops.length > 0) {
-            model.applyEdits(
-                ops.map((op) => ({
-                    forceMoveMarkers: false,
-                    range: rangeBetween(model, op.startOffset, op.endOffset),
-                    text: op.text,
-                })),
-            );
-        }
-        if (normalizeLf(model.getValue()) !== expectedText) {
-            model.applyEdits([
-                {
-                    forceMoveMarkers: false,
-                    range: model.getFullModelRange(),
-                    text: expectedText,
-                },
-            ]);
-        }
+        model.applyEdits(
+            ops.map((op) => ({
+                forceMoveMarkers: false,
+                range: rangeBetween(model, op.startOffset, op.endOffset),
+                text: op.text,
+            })),
+        );
     });
+    replaceModelText(model, expectedText, withApplyingRemote);
 }
 
 /** Moves the docs at or under `oldRel` to `newRel`, and returns them. */

@@ -1,128 +1,186 @@
 /**
- * Generic Module State Tracking
+ * Highlights the steps the playing patch's patterns are on.
  *
- * A unified system for tracking module state and creating Monaco decorations
- * based on argument spans and internal source spans. Works for any module
- * with `#[args]` and optional `param_spans` in its state.
- *
- * Key concepts:
- * - `argument_spans`: Document offsets for each positional argument (from the static analysis of the patch source)
- * - `param_spans`: Map of param name -> { spans, source } for internal highlighting
- * - Combining them: document_offset = argument_spans[paramName].start + param_spans[paramName].spans[i]
- *
- * For template literals with interpolations, the system maps evaluated positions
- * back to source positions so highlighting works correctly.
- *
- * IMPORTANT: This system uses Monaco's tracked decorations with stickiness so that
- * decorations automatically move when the user types. Tracked decorations are
- * created for every span on the first poll after a patch evaluates — while
- * `argument_spans` (evaluation-time document offsets) still match the document,
- * before any edit can shift it. The decorations are owned by the model (not an
- * editor) and the cache is keyed by model, so anchors survive polling restarts,
- * tab switches, and editor recreation. During polling,
- * model.getDecorationRange() supplies the current (tracked) positions.
- * This applies to both interpolated and non-interpolated spans.
+ * A run says where the literals its patterns come from were in the editor's
+ * text (`StepLocations`). The engine says, on every poll, which steps play, as
+ * offsets into the text a literal gives. A step's place is worked out once, by
+ * carrying the run's place over whatever has changed in the text since, and is
+ * then a model decoration, which follows every later edit. A step whose text
+ * is not what plays, or was deleted, has no highlight.
  */
 
-import type { editor } from 'monaco-editor';
-import { isSameSpan, type SourceSpan } from '@shoreline/lang';
+import type { editor, IRange } from 'monaco-editor';
+import {
+    offsetAfter,
+    type SourceEdit,
+    type SourceSpan,
+    tokenEdits,
+} from '@shoreline/lang';
+import type { StepLocations } from '../../../shared/ipcTypes';
 import { createModelRanges, type ModelRanges } from '../../app/modelAnchors';
-import type { DSLExecuteResult } from '../../../shared/ipcTypes';
 import { spanLocator } from './interpolationMapping';
 import { rangeOfSpan } from './positions';
 
-let interpolationResolutions: DSLExecuteResult['interpolationResolutions'];
-
-/** Say which values the templates of the patch on screen hold. */
-export function setInterpolationResolutions(
-    resolutions: DSLExecuteResult['interpolationResolutions'],
-): void {
-    interpolationResolutions = resolutions;
-}
-
-/**
- * Argument spans as they come from module state (document offsets)
- */
-type ArgumentSpans = Record<string, SourceSpan>;
-
-/**
- * Internal span info for a single parameter
- */
+/** The steps of one pattern source, as the engine reports them. */
 interface ParamSpanInfo {
-    /** Currently active spans within this argument (offsets relative to argument content) */
+    /** The steps that play, as offsets into `source`. */
     spans: [number, number][];
-    /** The evaluated source string (for interpolation mapping) */
+    /** The text the pattern was made from. */
     source: string;
-    /** All leaf spans in the pattern (for creating tracked decorations at patch time).
-     * This is computed once when the pattern is parsed and doesn't change during playback.
-     */
+    /** Every step of the pattern. */
     all_spans?: [number, number][];
 }
 
-/**
- * Map of parameter name to its span info
- */
-type ParamSpans = Record<string, ParamSpanInfo>;
-
-/**
- * Generic module state structure
- */
 interface ModuleStateWithSpans {
-    /** Spans for positional arguments (document offsets) */
-    argument_spans?: ArgumentSpans;
-    /** Map of param name -> { spans, source, all_spans } for internal highlighting */
-    param_spans?: ParamSpans;
-    /** Any other state fields */
-    [key: string]: unknown;
+    param_spans?: Record<string, ParamSpanInfo>;
 }
 
-/** What one parameter's highlights are drawn from. */
-interface ParamCache {
-    argumentSpan: SourceSpan;
-    /**
-     * The evaluated source the anchors are for. A same-width edit of a step
-     * (`1` to `7`) leaves the argument span and the leaf offsets as they were,
-     * yet can empty that step's tracked range, so only the source tells that
-     * the anchors need building again.
-     */
+/** The anchors of one pattern source's steps. */
+interface StepAnchors {
+    /** The text the anchors are for. */
     source: string;
-    /** One range per entry of `all_spans`, following the user's edits. */
-    anchors?: ModelRanges;
-    /** The entry of `all_spans` each span is, by its start and end. */
+    /** One range per step. */
+    ranges: ModelRanges;
+    /** The range each step has, by its start and end. */
     indexOfSpan: Map<string, number>;
 }
 
 const spanId = ([start, end]: [number, number]) => `${start}:${end}`;
 
 /**
- * Cache for a module (maps param name -> ParamCache)
+ * Finds where each step of a pattern that plays `played` is in `model`, or
+ * null for one that is not there. `literal` is the pattern's literal in the
+ * text of `locations`, and `edits` turn that text into the model's.
  */
-type ModuleCache = Map<string, ParamCache>;
+function stepRangeFinder(
+    model: editor.ITextModel,
+    edits: readonly SourceEdit[],
+    { interpolations, source }: StepLocations,
+    literal: SourceSpan,
+    played: string,
+) {
+    const locate = spanLocator(
+        literal,
+        played,
+        interpolations[`${literal.start}:${literal.end}`] ?? [],
+        ({ end, start }) => source.slice(start, end),
+    );
+    return ([start, end]: [number, number]) => {
+        const place = locate(start, end);
+        if (
+            !place ||
+            place.end <= place.start ||
+            source.slice(place.start, place.end) !== played.slice(start, end)
+        ) {
+            return null;
+        }
+        const from = offsetAfter(edits, place.start);
+        const last = offsetAfter(edits, place.end - 1);
+        return from === null || last === null
+            ? null
+            : rangeOfSpan(model, { end: last + 1, start: from });
+    };
+}
 
-/**
- * Cache for all modules
- */
-type GlobalCache = Map<string, ModuleCache>;
+/** The anchors of the steps of a playing patch in one model. */
+class PatchStepAnchors {
+    private readonly byParam = new Map<string, StepAnchors>();
+    /** What turns the text of `locations` into the model's at `version`. */
+    private since: { edits: SourceEdit[]; version: number } | null = null;
 
-/**
- * Per-model caches. Keyed by model so tracked anchor state survives polling
- * restarts and editor recreation; anchoring only happens while the cached
- * span data still matches the document, never re-derived from stale
- * evaluation-time offsets after edits.
- */
-const modelCaches = new WeakMap<editor.ITextModel, GlobalCache>();
+    constructor(
+        readonly model: editor.ITextModel,
+        private readonly locations: StepLocations,
+    ) {}
 
-/**
- * Parameters for starting module state polling
- */
+    /** Where the steps that play in `param` of module `moduleId` are. */
+    playing(moduleId: string, param: string, state: ParamSpanInfo) {
+        const literal = this.locations.literals[moduleId]?.[param];
+        if (!literal) {
+            return [];
+        }
+        const key = `${moduleId}\0${param}`;
+        let anchors = this.byParam.get(key);
+        // The engine reports the patch before or after this one for a moment
+        // around the swap.
+        if (anchors?.source !== state.source) {
+            anchors?.ranges.clear();
+            const steps = state.all_spans ?? [];
+            anchors = {
+                indexOfSpan: new Map(steps.map((s, i) => [spanId(s), i])),
+                ranges: createModelRanges(
+                    this.model,
+                    steps.map(
+                        stepRangeFinder(
+                            this.model,
+                            this.editsSince(),
+                            this.locations,
+                            literal,
+                            state.source,
+                        ),
+                    ),
+                ),
+                source: state.source,
+            };
+            this.byParam.set(key, anchors);
+        }
+        const { indexOfSpan, ranges } = anchors;
+        return state.spans.flatMap((span) => {
+            const range = ranges.getRange(indexOfSpan.get(spanId(span)) ?? -1);
+            return range && !range.isEmpty()
+                ? [this.stepWithin(range, state.source.slice(...span))]
+                : [];
+        });
+    }
+
+    /**
+     * The part of `range` that reads `step`, when it starts with it. A format
+     * that changes a pattern's quotes leaves the last step's range over the
+     * closing one.
+     */
+    private stepWithin(range: IRange, step: string): IRange {
+        const { model } = this;
+        const text = model.getValueInRange(range);
+        if (text.length <= step.length || !text.startsWith(step)) {
+            return range;
+        }
+        const start = model.getOffsetAt({
+            column: range.startColumn,
+            lineNumber: range.startLineNumber,
+        });
+        return rangeOfSpan(model, { end: start + step.length, start });
+    }
+
+    private editsSince(): SourceEdit[] {
+        const version = this.model.getVersionId();
+        if (this.since?.version !== version) {
+            const edits = tokenEdits(
+                this.locations.source,
+                this.model.getValue(),
+            );
+            this.since = { edits, version };
+        }
+        return this.since.edits;
+    }
+
+    clear(): void {
+        for (const { ranges } of this.byParam.values()) {
+            ranges.clear();
+        }
+        this.byParam.clear();
+    }
+}
+
 interface ModuleStatePollingParams {
     /**
-     * The model of the buffer whose patch is running, read on each poll; null
+     * The model of the buffer whose patch is playing, read on each poll; null
      * while it has none. Highlights go on this model whether or not an editor
      * shows it.
      */
     getModel: () => editor.ITextModel | null;
     getModuleStates: () => Promise<Record<string, unknown>>;
+    /** Where the playing patch's steps are written. */
+    stepLocations: StepLocations;
     /** CSS class for active spans (default: 'active-seq-step') */
     activeClassName?: string;
     /** Polling interval in ms (default: 50) */
@@ -130,176 +188,72 @@ interface ModuleStatePollingParams {
 }
 
 /**
- * Start polling for module states and create decorations.
- *
- * This is a fully generic system that works with any module that has:
- * - `argument_spans`: Document offsets for positional arguments
- * - `param_spans`: Map of param name -> { spans, source }
- *
- * For each param with spans, it finds the corresponding argument_span,
- * handles interpolation mapping if needed, and creates Monaco decorations.
- *
- * The anchors are made once, when the spans are first seen, and follow the
- * user's edits from then on.
+ * Highlights the playing patch's steps until the returned function is called,
+ * which takes the highlights and anchors with it.
  */
 export function startModuleStatePolling({
     getModel,
     getModuleStates,
+    stepLocations,
     activeClassName = 'active-seq-step',
     pollInterval = 50,
 }: ModuleStatePollingParams): () => void {
-    // This session's highlights, on the model they were drawn on.
-    let active: { model: editor.ITextModel; ids: string[] } | null = null;
-    // A poll in flight when the session stops must not draw afterwards.
+    let shown: { anchors: PatchStepAnchors; ids: string[] } | null = null;
+    // A poll in flight when the patch leaves must not draw afterwards.
     let stopped = false;
-    const clearActive = () => {
-        if (active !== null && !active.model.isDisposed()) {
-            active.model.deltaDecorations(active.ids, []);
+    const clearShown = () => {
+        if (shown !== null) {
+            const { anchors, ids } = shown;
+            anchors.clear();
+            if (!anchors.model.isDisposed()) {
+                anchors.model.deltaDecorations(ids, []);
+            }
         }
-        active = null;
+        shown = null;
     };
 
-    const interval = setInterval(async () => {
+    const poll = async () => {
         try {
             const states = await getModuleStates();
             if (stopped) {
                 return;
             }
-            const newDecorations: editor.IModelDeltaDecoration[] = [];
             const model = getModel();
-            if (active !== null && active.model !== model) {
-                clearActive();
+            if (shown?.anchors.model !== model) {
+                clearShown();
             }
             if (!model || model.isDisposed()) {
                 return;
             }
-
-            // Reuse the model's cache: its tracked decorations are live in
-            // the model and already follow edits, whereas rebuilding from
-            // argument_spans would resolve evaluation-time offsets against a
-            // possibly-edited document.
-            let globalCache = modelCaches.get(model);
-            if (!globalCache) {
-                globalCache = new Map();
-                modelCaches.set(model, globalCache);
-            }
-
-            const textIn = (span: SourceSpan) =>
-                model.getValueInRange(rangeOfSpan(model, span));
-
-            // Clean up cache entries for modules that no longer exist in the patch.
-            // Without this, tracked decorations from removed modules would linger.
-            for (const [cachedModuleId, moduleCache] of globalCache) {
-                if (!(cachedModuleId in states)) {
-                    for (const paramCache of moduleCache.values()) {
-                        paramCache.anchors?.clear();
-                    }
-                    globalCache.delete(cachedModuleId);
-                }
-            }
-
-            for (const [moduleId, state] of Object.entries(states)) {
-                const typedState = state as ModuleStateWithSpans;
-
-                // Need both argument_spans and param_spans
-                const argumentSpans = typedState.argument_spans;
-                const paramSpans = typedState.param_spans;
-
-                if (!argumentSpans || !paramSpans) {
-                    continue;
-                }
-
-                // Get or create module cache
-                let moduleCache = globalCache.get(moduleId);
-                if (!moduleCache) {
-                    moduleCache = new Map();
-                    globalCache.set(moduleId, moduleCache);
-                }
-
-                // Process each param that has spans
-                for (const [paramName, paramInfo] of Object.entries(
-                    paramSpans,
-                )) {
-                    const { all_spans: allSpans, source, spans } = paramInfo;
-                    const argumentSpan = argumentSpans[paramName];
-                    if (!argumentSpan) {
-                        continue;
-                    }
-
-                    let paramCache = moduleCache.get(paramName);
-                    if (
-                        !paramCache ||
-                        !isSameSpan(paramCache.argumentSpan, argumentSpan) ||
-                        paramCache.source !== source
-                    ) {
-                        paramCache?.anchors?.clear();
-                        paramCache = {
-                            argumentSpan,
-                            indexOfSpan: new Map(),
-                            source,
-                        };
-                        moduleCache.set(paramName, paramCache);
-                    }
-
-                    // A param with no currently active spans (an arrange
-                    // section that has not started playing) is anchored too:
-                    // the offsets match the document only until it is edited.
-                    if (!paramCache.anchors && allSpans?.length) {
-                        const locate = spanLocator(
-                            argumentSpan,
-                            source,
-                            interpolationResolutions?.[
-                                `${argumentSpan.start}:${argumentSpan.end}`
-                            ] ?? [],
-                            textIn,
-                        );
-                        paramCache.anchors = createModelRanges(
-                            model,
-                            allSpans.map(([start, end]) => {
-                                const place = locate(start, end);
-                                return place && rangeOfSpan(model, place);
-                            }),
-                        );
-                        paramCache.indexOfSpan = new Map(
-                            allSpans.map((span, i) => [spanId(span), i]),
-                        );
-                    }
-
-                    for (const span of spans ?? []) {
-                        const index = paramCache.indexOfSpan.get(spanId(span));
-                        const range =
-                            index === undefined
-                                ? null
-                                : paramCache.anchors?.getRange(index);
-                        if (range && !range.isEmpty()) {
-                            newDecorations.push({
-                                options: {
-                                    className: activeClassName,
-                                    isWholeLine: false,
-                                },
-                                range,
-                            });
-                        }
-                    }
-                }
-            }
-
-            // Update active decorations (the visual highlighting)
-            active = {
-                ids: model.deltaDecorations(active?.ids ?? [], newDecorations),
-                model,
+            shown ??= {
+                anchors: new PatchStepAnchors(model, stepLocations),
+                ids: [],
             };
+            const { anchors } = shown;
+            // Every pattern is anchored on the first poll, one that is silent
+            // yet too, so that they all follow the user's edits from then on.
+            const playing = Object.entries(states).flatMap(([id, state]) =>
+                Object.entries(
+                    (state as ModuleStateWithSpans | null)?.param_spans ?? {},
+                ).flatMap(([param, info]) => anchors.playing(id, param, info)),
+            );
+            shown.ids = model.deltaDecorations(
+                shown.ids,
+                playing.map((range) => ({
+                    options: { className: activeClassName, isWholeLine: false },
+                    range,
+                })),
+            );
         } catch {
             // Ignore polling errors
         }
-    }, pollInterval);
+    };
+    void poll();
+    const interval = setInterval(poll, pollInterval);
 
-    // Tracked anchor decorations are owned by the model and cached per model,
-    // so a later session reuses their live (edit-tracked) ranges;
-    // evaluation-time offsets are stale after any edit.
     return () => {
         stopped = true;
         clearInterval(interval);
-        clearActive();
+        clearShown();
     };
 }

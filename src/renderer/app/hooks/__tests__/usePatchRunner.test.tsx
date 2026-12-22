@@ -264,6 +264,31 @@ describe('a run queued for the next bar', () => {
         expect(runner.patchUi.sliderDefs).toEqual([SLIDER]);
     });
 
+    test('leaves the steps of the patch that plays in place until it applies', async () => {
+        const runner = mountRunner();
+        const steps = (source: string) => ({
+            interpolations: {},
+            literals: {},
+            source,
+        });
+        electronAPI.executeDSL.mockResolvedValue({
+            ...PLAYED,
+            stepLocations: steps('playing'),
+        });
+        await act(() => runner.submit());
+        electronAPI.executeDSL.mockResolvedValue({ success: false });
+        await act(() => runner.submit());
+        electronAPI.executeDSL.mockResolvedValue({
+            ...PLAYED,
+            stepLocations: steps('waiting'),
+            updateId: QUEUED + 1,
+        });
+        await act(() => runner.submit('NextBar'));
+        expect(runner.patchUi.stepLocations?.source).toBe('playing');
+        await act(async () => runner.settleQueuedUpdate(transport(QUEUED + 1)));
+        expect(runner.patchUi.stepLocations?.source).toBe('waiting');
+    });
+
     test('waits for apply when the engine queues an immediate run (e.g. Link buffer switch)', async () => {
         const runner = mountRunner();
         electronAPI.executeDSL.mockResolvedValue({ ...PLAYED, queued: true });
