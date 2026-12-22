@@ -65,7 +65,8 @@ move or delete one. The host answers no request that would
 (`hostRpc.ts`), and the guest's own `sessionManager.ts` and interface refuse
 first. A guest can open an untitled buffer, which is shared text until the host
 saves it. Closing one drops its text for everyone, while a closed file's edits
-stay in the host's copy until the session ends.
+stay in the host's copy until the session ends. The host never gives an untitled
+number out twice in a session, so a late close can't reach a newer buffer.
 
 The editor uses a Yjs document outside a session too, so undo works the same
 alone and together: it takes back only your own edits.

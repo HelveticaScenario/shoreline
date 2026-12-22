@@ -45,15 +45,18 @@ const untitled = (content: string, dirty = false): EditorBuffer => ({
     kind: 'untitled',
 });
 
-function setRole(role: 'guest' | 'host' | null) {
+function setRole(
+    role: 'guest' | 'host' | null,
+    { roomCode = 'tide-1', selfId = 'me' } = {},
+) {
     setSessionSnapshot({
         clockOffsetMs: 0,
         fileTree: [],
         hostName: null,
         peers: [],
         role,
-        roomCode: null,
-        selfId: null,
+        roomCode: role && roomCode,
+        selfId: role && selfId,
         selfName: '',
         status: role ? 'connected' : 'disconnected',
         workspaceRoot: '/cache/ws',
@@ -189,6 +192,32 @@ describe('closing as a guest', () => {
         expect(await close(buffer)).toBe(true);
         expect(api.showCloseSharedDialog).not.toHaveBeenCalled();
     });
+
+    test.each([
+        ['the session ends', () => setRole(null)],
+        [
+            'the host starts the room again',
+            () => setRole('guest', { selfId: 'me-again' }),
+        ],
+        [
+            'the guest joins another room',
+            () => setRole('guest', { roomCode: 'tide-2' }),
+        ],
+        [
+            'the guest hosts a session',
+            () => setRole('host', { selfId: 'me-again' }),
+        ],
+    ])(
+        'an answer closes nothing once %s while it is asked',
+        async (_what, change) => {
+            api.showCloseSharedDialog.mockImplementation(async () => {
+                change();
+                return true;
+            });
+            expect(await close(untitled('bass', true))).toBe(false);
+            expect(api.session.closeSharedEditor).not.toHaveBeenCalled();
+        },
+    );
 
     test('a file of the guest’s own offers to save', async () => {
         api.showUnsavedChangesDialog.mockResolvedValue(0);

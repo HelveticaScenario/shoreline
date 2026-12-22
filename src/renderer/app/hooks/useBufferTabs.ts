@@ -2,6 +2,7 @@ import { useState, type Dispatch } from 'react';
 import { fromUntitledSessionPath } from '../../../shared/sessionPaths';
 import electronAPI from '../../electronAPI';
 import {
+    getSessionBridgeState,
     isInMultiplayerSession,
     isManagedByHost,
     toSessionBufferPath,
@@ -178,9 +179,20 @@ export function useBufferTabs({
             return;
         }
         if (isManagedByHost(bufferId)) {
+            if (!holdsUnsavedWork(buffer)) {
+                finishClose(bufferId);
+                return;
+            }
+            const asked = getSessionBridgeState().snapshot;
+            const confirmed = await confirmSharedClose(buffer);
+            // Outside this session the same id can name another buffer, such
+            // as an untitled one of the guest's own.
+            const { roomCode, selfId } = getSessionBridgeState().snapshot;
             if (
-                !holdsUnsavedWork(buffer) ||
-                (await confirmSharedClose(buffer))
+                confirmed &&
+                isManagedByHost(bufferId) &&
+                roomCode === asked.roomCode &&
+                selfId === asked.selfId
             ) {
                 finishClose(bufferId);
             }

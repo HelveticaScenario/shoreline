@@ -1161,10 +1161,7 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
         const result = await patchRuns.run(
             isQueued(trigger),
             async (signal) => {
-                if (
-                    sessionManager.isConnected() &&
-                    sessionManager.getRole() === 'guest'
-                ) {
+                if (isGuest()) {
                     await sessionManager.ensureAssetsForSource(source);
                     if (signal.aborted) {
                         throw new Error('Cancelled');
@@ -3089,10 +3086,7 @@ app.on('ready', () => {
     handleMediaProtocol(
         () => activeWorkspaceRoot(),
         async (relativePath) => {
-            if (
-                sessionManager.isConnected() &&
-                sessionManager.getRole() === 'guest'
-            ) {
+            if (isGuest()) {
                 await sessionManager.ensureAssetPath(relativePath);
             }
         },

@@ -167,6 +167,47 @@ async function hostDisk(): Promise<Record<string, string | null>> {
     ) as Record<string, string | null>;
 }
 
+describe('an untitled number names one buffer for the whole session', () => {
+    it.each([
+        [
+            'closed',
+            (host: SessionManager) => host.closeSharedEditor('untitled:1'),
+        ],
+        [
+            'saved to a file',
+            (host: SessionManager) =>
+                host.promoteUntitled('untitled:1', 'verse.sl', SONG),
+        ],
+    ])(
+        'a late close of one the host has %s spares the next',
+        async (_what, retire) => {
+            const { guest, host } = await session();
+            await host.manager.createUntitledBuffer(SONG);
+            await retire(host.manager);
+            const next = await host.manager.createUntitledBuffer(SONG);
+            expect(next.path).toBe('untitled:2');
+
+            await guest.manager.closeSharedEditor('untitled:1');
+            expect(host.manager.getSnapshot().openEditors).toContain(next.path);
+            expect(host.manager.getDocContent(next.path)).toBe(SONG);
+        },
+    );
+
+    it('counts on from the buffers the host starts with', async () => {
+        const { manager } = member('host', path.join(tmp, 'ws'));
+        await manager.hostSession({
+            displayName: 'Host',
+            initialBuffers: [
+                { content: SONG, path: 'untitled:3', savedContent: SONG },
+            ],
+            roomCode: ROOM,
+        });
+        await manager.closeSharedEditor('untitled:3');
+        const { path: next } = await manager.createUntitledBuffer(SONG);
+        expect(next).toBe('untitled:4');
+    });
+});
+
 describe("a guest and the host's files", () => {
     it.each([
         ['saveFile', { path: 'song.sl' }],
