@@ -236,6 +236,25 @@ describe('Select', () => {
         expect(trigger.textContent).toBe('System Default');
     });
 
+    test('picking the selected option closes the menu without a change', () => {
+        const onChange = vi.fn();
+        mount(
+            <Select
+                aria-label="Output"
+                value=""
+                onChange={onChange}
+                options={[
+                    { label: 'System Default', value: '' },
+                    { label: 'Interface', value: 'iface' },
+                ]}
+            />,
+        );
+        act(() => queryByRole('combobox', 'Output')!.click());
+        act(() => queryByRole('option', 'System Default')!.click());
+        expect(queryByRole('option')).toBeNull();
+        expect(onChange).not.toHaveBeenCalled();
+    });
+
     test('closePanel closes an open Select before its enclosing Dialog', () => {
         const onDialogClose = vi.fn();
         mount(
