@@ -34,14 +34,10 @@ import './HistoryPreview.css';
 const REDIFF_DEBOUNCE_MS = 150;
 
 const SHARED_RESTORE_WARNING =
-    "Restore this for everyone? It replaces all the code in the shared buffer, including other players' edits that haven't played yet. History keeps the replaced code as Unsaved edits.";
+    "Restore this for everyone? It replaces all the code in the shared buffer, including other players' edits that haven't played yet. Undo brings it back.";
 
-const kindWord = (preview: HistoryPreviewState): string =>
-    preview.row.kind === 'update'
-        ? 'Update'
-        : preview.row.stash
-          ? 'Unsaved edits'
-          : 'Save';
+const UNPLAYED_RESTORE_WARNING =
+    "Replace edits you haven't played? History keeps only what has played. Undo brings them back.";
 
 function PreviewOverlay({
     preview,
@@ -126,26 +122,38 @@ function PreviewOverlay({
         fontSize,
     ]);
 
-    const restore = () => {
-        if (
-            shared &&
-            liveModel.getValue() !== text &&
-            !window.confirm(SHARED_RESTORE_WARNING)
-        ) {
-            return;
+    /** Whether the live buffer's code may go: the user is asked when history lacks it. */
+    const mayReplace = async (): Promise<boolean> => {
+        const replaced = liveModel.getValue();
+        if (replaced === text) {
+            return true;
         }
+        if (shared) {
+            return window.confirm(SHARED_RESTORE_WARNING);
+        }
+        return (
+            (await electronAPI.history.holds(preview.filePath, replaced)) ||
+            window.confirm(UNPLAYED_RESTORE_WARNING)
+        );
+    };
+
+    const restore = async () => {
         setRestoring(true);
-        restoreNode({
-            api: electronAPI.history,
-            filePath: preview.filePath,
-            id: preview.row.id,
-            model: liveModel,
-        })
-            .then(close)
-            .catch((error: unknown) => {
-                console.error('Failed to restore the history node:', error);
-                setRestoring(false);
-            });
+        try {
+            if (await mayReplace()) {
+                await restoreNode({
+                    api: electronAPI.history,
+                    filePath: preview.filePath,
+                    id: preview.row.id,
+                    model: liveModel,
+                });
+                close();
+                return;
+            }
+        } catch (error) {
+            console.error('Failed to restore the history update:', error);
+        }
+        setRestoring(false);
     };
 
     const { row } = preview;
@@ -153,10 +161,9 @@ function PreviewOverlay({
         <div className="history-preview" aria-label="History preview">
             <div className="history-preview-banner">
                 <div className="history-preview-title">
-                    <span className="history-preview-kind">
-                        {kindWord(preview)}
-                    </span>
+                    <span className="history-preview-kind">Update</span>
                     <span>{formatTime(row.ts)}</span>
+                    {row.by !== undefined && <span>{row.by}</span>}
                     <span className="history-preview-hint">
                         Read-only · Esc returns to the buffer
                     </span>
@@ -167,8 +174,8 @@ function PreviewOverlay({
                         <button
                             className="history-preview-restore"
                             disabled={restoring}
-                            title="Load this version into the buffer; the next update branches from it"
-                            onClick={restore}
+                            title="Load this version into the buffer; the next run branches from it"
+                            onClick={() => void restore()}
                         >
                             Restore
                         </button>
@@ -188,7 +195,7 @@ function PreviewOverlay({
 }
 
 /**
- * The history node the History panel opened, read-only over the editor pane
+ * The update the History panel opened, read-only over the editor pane
  * with its differences from the live buffer marked. The live editor, its
  * model, scopes and runs stay as they are underneath; the preview closes
  * when the editor shows another buffer or takes the focus.

@@ -5,13 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { playedRunsWithEngine } from '../../__tests__/playedRunsFixture';
 import { HistoryRecorder } from '../historyRecorder';
 import { parseLines, type HistoryRecord } from '../historyRecords';
-import {
-    HistoryContents,
-    contentHashOf,
-    movedFile,
-    movedPath,
-} from '../historyRenames';
+import { HistoryContents, movedFile, movedPath } from '../historyRenames';
 import { DEFAULT_PATCH } from '../../../shared/defaultPatch';
+import {
+    patchIdOf,
+    stampPatchVersionSource,
+} from '../../../shared/patchVersionStamp';
 import { HistoryStore } from '../historyStore';
 import { historyFilePath } from '../historyWriter';
 
@@ -27,19 +26,19 @@ afterEach(() => {
 });
 
 const patch = (rel: string) => path.join(root, ...rel.split('/'));
-const recordsOf = (rootId: string) =>
+const recordsOf = (historyId: string) =>
     parseLines(
         fs.readFileSync(
-            historyFilePath(path.join(root, '.shoreline'), rootId),
+            historyFilePath(path.join(root, '.shoreline'), historyId),
             'utf8',
         ),
     );
-const pathOf = (rootId: string) => {
+const pathOf = (historyId: string) => {
     const contents = new HistoryContents(path.join(root, '.shoreline'));
-    for (const record of recordsOf(rootId)) {
-        contents.note(rootId, record);
+    for (const record of recordsOf(historyId)) {
+        contents.note(historyId, record);
     }
-    return contents.pathOf(rootId);
+    return contents.pathOf(historyId);
 };
 
 describe('moved paths', () => {
@@ -60,32 +59,21 @@ describe('moved paths', () => {
 });
 
 describe('HistoryContents', () => {
-    const records: HistoryRecord[] = [
-        { facets: [], id: 'r', prev: null, src: 'root', t: 'u', ts: 1 },
-        { id: 'p1', path: 'a.sl', t: 'path', ts: 1 },
-        { id: 's1', prev: null, src: 'one', t: 's', ts: 2 },
-        { id: 's2', prev: 's1', src: 'two', t: 's', ts: 3 },
-        { id: 'st', prev: 's2', src: 'stashed', stash: true, t: 's', ts: 4 },
-        { id: 'p2', path: 'b.sl', t: 'path', ts: 5 },
-    ];
-
-    it('names the newest path and the newest disk save, in any order', () => {
+    it('names the newest path, whatever order records come in', () => {
+        const records: HistoryRecord[] = [
+            { id: 'p1', path: 'a.sl', t: 'path', ts: 1 },
+            { facets: [], id: 'u', prev: null, src: 'x', t: 'u', ts: 9 },
+            { id: 'p2', path: 'b.sl', t: 'path', ts: 5 },
+        ];
         for (const order of [records, [...records].reverse()]) {
             const contents = new HistoryContents(root);
             for (const record of [...order, ...order]) {
-                contents.note('r', record);
+                contents.note('h', record);
             }
-            expect(contents.pathOf('r')).toBe('b.sl');
-            expect(contents.matching(contentHashOf('two'))).toEqual(['r']);
-            expect(contents.matching(contentHashOf('stashed'))).toEqual([]);
-            expect(contents.matching(contentHashOf('root'))).toEqual([]);
+            expect(contents.pathOf('h')).toBe('b.sl');
+            expect(contents.at('a.sl')).toBeNull();
+            expect(contents.at('b.sl')).toMatchObject({ historyId: 'h' });
         }
-    });
-
-    it('matches a history with no save by its root text', () => {
-        const contents = new HistoryContents(root);
-        contents.note('r', records[0]);
-        expect(contents.matching(contentHashOf('root'))).toEqual(['r']);
     });
 });
 
@@ -97,11 +85,11 @@ describe('renames inside the app', () => {
         await store.moved(patch('songs/a.sl'), patch('songs/lead.sl'));
         await store.flush();
 
-        expect(pathOf(history.rootId)).toBe('songs/lead.sl');
+        expect(pathOf(history.historyId)).toBe('songs/lead.sl');
         expect(await store.open(patch('songs/lead.sl'))).toBe(history);
         const reopened = new HistoryStore(root);
-        expect((await reopened.open(patch('songs/lead.sl')))?.rootId).toBe(
-            history.rootId,
+        expect((await reopened.open(patch('songs/lead.sl')))?.historyId).toBe(
+            history.historyId,
         );
     });
 
@@ -115,15 +103,15 @@ describe('renames inside the app', () => {
             await store.moved(patch('songs/a.sl'), patch('songs/b.sl'));
             fs.writeFileSync(patch('songs/a.sl'), text);
             const fresh = (await store.open(patch('songs/a.sl')))!;
-            expect(fresh.rootId).not.toBe(renamed.rootId);
+            expect(fresh.historyId).not.toBe(renamed.historyId);
             await store.flush();
 
             const reopened = new HistoryStore(root);
-            expect((await reopened.open(patch('songs/a.sl')))!.rootId).toBe(
-                fresh.rootId,
+            expect((await reopened.open(patch('songs/a.sl')))!.historyId).toBe(
+                fresh.historyId,
             );
-            expect((await reopened.open(patch('songs/b.sl')))!.rootId).toBe(
-                renamed.rootId,
+            expect((await reopened.open(patch('songs/b.sl')))!.historyId).toBe(
+                renamed.historyId,
             );
         },
     );
@@ -138,10 +126,10 @@ describe('renames inside the app', () => {
         await store.moved(patch('songs/a.sl'), patch('songs/b.sl'));
 
         const moved = await store.open(patch('songs/b.sl'));
-        expect(moved!.rootId).not.toBe(deleted!.rootId);
+        expect(moved!.historyId).not.toBe(deleted!.historyId);
         await store.flush();
         const reopened = await new HistoryStore(root).open(patch('songs/b.sl'));
-        expect(reopened!.rootId).toBe(moved!.rootId);
+        expect(reopened!.historyId).toBe(moved!.historyId);
     });
 
     it('stamps a path after every history that named it, within one millisecond', () => {
@@ -165,10 +153,12 @@ describe('renames inside the app', () => {
         await store.moved(patch('songs'), patch('set'));
         await store.flush();
 
-        expect(pathOf(a.rootId)).toBe('set/a.sl');
-        expect(pathOf(b.rootId)).toBe('set/b.sl');
+        expect(pathOf(a.historyId)).toBe('set/a.sl');
+        expect(pathOf(b.historyId)).toBe('set/b.sl');
         expect(await store.open(patch('set/a.sl'))).toBe(loadedA);
-        expect((await store.open(patch('set/b.sl')))?.rootId).toBe(b.rootId);
+        expect((await store.open(patch('set/b.sl')))?.historyId).toBe(
+            b.historyId,
+        );
     });
 
     it('records a run that lands after its file moved in the moved file’s history', async () => {
@@ -190,137 +180,135 @@ describe('renames inside the app', () => {
         recorder.notePathMoved(patch('songs/a.sl'), patch('songs/lead.sl'));
         land(1);
         playedRuns.played();
-        recorder.noteSave(patch('songs/lead.sl'), 'a: $sine(220)');
         await recorder.flush();
 
-        const records = recordsOf(history.rootId);
-        const update = records.find((r) => r.t === 'u' && r.prev !== null);
-        expect(update).toMatchObject({ src: 'a: $sine(220)' });
-        expect(records.find((r) => r.t === 's')).toMatchObject({
-            u: update!.id,
+        const records = recordsOf(history.historyId);
+        expect(records.find((r) => r.t === 'u')).toMatchObject({
+            src: 'a: $sine(220)',
         });
-        expect(pathOf(history.rootId)).toBe('songs/lead.sl');
+        expect(pathOf(history.historyId)).toBe('songs/lead.sl');
     });
 });
 
-describe('renames outside the app', () => {
-    async function historyOfA(): Promise<string> {
+describe('the id in a patch’s header', () => {
+    const A = () => patch('songs/a.sl');
+    /** Writes `text` to the file at `rel` as a save through `store` does. */
+    const save = (store: HistoryStore, rel: string, text: string) => {
+        const id = store.headerId(patch(rel), false);
+        fs.writeFileSync(
+            patch(rel),
+            stampPatchVersionSource(text, '1.0.0', id),
+        );
+        return id;
+    };
+    const idIn = (rel: string) =>
+        patchIdOf(fs.readFileSync(patch(rel), 'utf8'));
+    const openedId = async (store: HistoryStore, rel: string) =>
+        (await store.open(patch(rel)))?.historyId;
+
+    it('comes with the first save, and playing leaves the file as it is', async () => {
         const store = new HistoryStore(root);
-        const { rootId } = (await store.open(patch('songs/a.sl')))!;
-        store.append((await store.open(patch('songs/a.sl')))!, {
-            id: 'save',
-            prev: null,
-            src: 'a: $sine(440) // saved',
-            t: 's',
-            ts: Date.now(),
-        });
+        const before = fs.readFileSync(A(), 'utf8');
+        const historyId = await openedId(store, 'songs/a.sl');
         await store.flush();
-        fs.writeFileSync(patch('songs/a.sl'), 'a: $sine(440) // saved');
-        return rootId;
-    }
+        expect(fs.readFileSync(A(), 'utf8')).toBe(before);
+        expect(save(store, 'songs/a.sl', 'next')).toBe(historyId);
+        expect(await openedId(store, 'songs/a.sl')).toBe(historyId);
+    });
 
-    it('adopts the history of a renamed file by its last saved text', async () => {
-        const rootId = await historyOfA();
-        fs.renameSync(patch('songs/a.sl'), patch('songs/moved.sl'));
-
+    it('names the history of a patch saved before it plays', async () => {
         const store = new HistoryStore(root);
-        const history = await store.open(patch('songs/moved.sl'));
-        await store.flush();
+        await openedId(store, 'songs/b.sl');
+        const id = save(store, 'songs/a.sl', 'edited');
+        expect(await openedId(store, 'songs/a.sl')).toBe(id);
+    });
 
-        expect(history?.rootId).toBe(rootId);
-        expect(history?.saveHead?.id).toBe('save');
-        expect(pathOf(rootId)).toBe('songs/moved.sl');
+    it('finds the history of a file renamed outside the app', async () => {
+        const store = new HistoryStore(root);
+        const historyId = await openedId(store, 'songs/a.sl');
+        await store.flush();
+        save(store, 'songs/a.sl', 'a: $sine(1)');
+        fs.renameSync(A(), patch('moved.sl'));
+
+        for (const s of [store, new HistoryStore(root)]) {
+            expect(await openedId(s, 'moved.sl')).toBe(historyId);
+        }
+        await store.flush();
+        expect(pathOf(historyId!)).toBe('moved.sl');
         expect(
             fs.readdirSync(path.join(root, '.shoreline', 'history')),
-        ).toEqual([`${rootId}.jsonl`]);
+        ).toEqual([`${historyId}.jsonl`]);
     });
 
-    it('starts a fresh history for a copy whose original is still there', async () => {
-        const rootId = await historyOfA();
-        fs.copyFileSync(patch('songs/a.sl'), patch('songs/copy.sl'));
+    it('stays with the original of a copied file, whichever plays first', async () => {
+        const first = new HistoryStore(root);
+        const historyId = await openedId(first, 'songs/a.sl');
+        save(first, 'songs/a.sl', 'a: $sine(1)');
+        await first.flush();
+        fs.copyFileSync(A(), patch('songs/copy.sl'));
 
         const store = new HistoryStore(root);
-        const copy = await store.open(patch('songs/copy.sl'));
-        const original = await store.open(patch('songs/a.sl'));
+        const copyId = await openedId(store, 'songs/copy.sl');
+        expect(copyId).not.toBe(historyId);
+        expect(await openedId(store, 'songs/a.sl')).toBe(historyId);
         await store.flush();
-
-        expect(copy?.rootId).not.toBe(rootId);
-        expect(original?.rootId).toBe(rootId);
-        expect(pathOf(copy!.rootId)).toBe('songs/copy.sl');
-        expect(pathOf(rootId)).toBe('songs/a.sl');
+        const reopened = new HistoryStore(root);
+        expect(await openedId(reopened, 'songs/copy.sl')).toBe(copyId);
+        expect(save(reopened, 'songs/copy.sl', 'a: $sine(2)')).toBe(copyId);
+        expect(await openedId(reopened, 'songs/copy.sl')).toBe(copyId);
+        expect(idIn('songs/a.sl')).toBe(historyId);
     });
 
-    it('adopts a deleted file’s history once its text reappears elsewhere', async () => {
+    it('is a new one for a copy saved before it plays', async () => {
         const store = new HistoryStore(root);
-        const { rootId } = (await store.open(patch('songs/b.sl')))!;
-        await store.flush();
-        fs.rmSync(patch('songs/b.sl'));
-
-        fs.writeFileSync(patch('b-again.sl'), 'b: $saw(110)');
-        expect((await store.open(patch('b-again.sl')))?.rootId).toBe(rootId);
-        await store.flush();
-        expect(pathOf(rootId)).toBe('b-again.sl');
+        const historyId = await openedId(store, 'songs/a.sl');
+        save(store, 'songs/a.sl', 'a: $sine(1)');
+        fs.copyFileSync(A(), patch('songs/copy.sl'));
+        const copyId = save(store, 'songs/copy.sl', 'a: $sine(2)');
+        expect(copyId).not.toBe(historyId);
+        expect(await openedId(store, 'songs/copy.sl')).toBe(copyId);
+        expect(await openedId(store, 'songs/a.sl')).toBe(historyId);
     });
 
-    it('lets one orphan be adopted once when two files with its text appear', async () => {
-        const store = new HistoryStore(root);
-        const { rootId } = (await store.open(patch('songs/b.sl')))!;
-        await store.flush();
-        fs.renameSync(patch('songs/b.sl'), patch('one.sl'));
-        fs.copyFileSync(patch('one.sl'), patch('two.sl'));
+    it('comes back with the next save once an older version dropped it', async () => {
+        const first = new HistoryStore(root);
+        const historyId = await openedId(first, 'songs/a.sl');
+        save(first, 'songs/a.sl', 'a: $sine(1)');
+        await first.flush();
+        fs.writeFileSync(A(), 'a: $sine(1)');
 
-        const [one, two] = await Promise.all([
-            store.open(patch('one.sl')),
-            store.open(patch('two.sl')),
-        ]);
-        expect(
-            [one?.rootId, two?.rootId].filter((id) => id === rootId),
-        ).toEqual([rootId]);
+        for (const store of [first, new HistoryStore(root)]) {
+            expect(await openedId(store, 'songs/a.sl')).toBe(historyId);
+        }
+        expect(save(first, 'songs/a.sl', 'a: $sine(2)')).toBe(historyId);
+        expect(idIn('songs/a.sl')).toBe(historyId);
     });
 
-    it.each([
-        ['blank', '\n'],
-        ['the default patch', DEFAULT_PATCH],
-        [
-            'the default patch in double quotes',
-            DEFAULT_PATCH.replace(/'/g, '"'),
-        ],
-    ])(
-        'starts a fresh history for a new file holding %s text',
-        async (_case, text) => {
-            fs.writeFileSync(patch('sketch.sl'), text);
-            const store = new HistoryStore(root);
-            const { rootId } = (await store.open(patch('sketch.sl')))!;
-            await store.flush();
-            fs.rmSync(patch('sketch.sl'));
-
-            fs.writeFileSync(patch('bass.sl'), text);
-            const fresh = new HistoryStore(root);
-            expect((await fresh.open(patch('bass.sl')))?.rootId).not.toBe(
-                rootId,
-            );
-        },
-    );
-
-    it('starts a fresh history for a copy even when an older orphan held its text', async () => {
+    it('follows files two of which swap names outside the app', async () => {
         const store = new HistoryStore(root);
-        const orphan = (await store.open(patch('songs/b.sl')))!.rootId;
-        fs.rmSync(patch('songs/b.sl'));
-        fs.writeFileSync(patch('other.sl'), 'o: $tri(220)');
-        const other = (await store.open(patch('other.sl')))!;
-        store.append(other, {
-            id: 'save',
-            prev: null,
-            src: 'b: $saw(110)',
-            t: 's',
-            ts: Date.now(),
-        });
-        await store.flush();
-        fs.writeFileSync(patch('other.sl'), 'b: $saw(110)');
+        const a = await openedId(store, 'songs/a.sl');
+        const b = await openedId(store, 'songs/b.sl');
+        save(store, 'songs/a.sl', 'a');
+        save(store, 'songs/b.sl', 'b');
+        fs.renameSync(A(), patch('t.sl'));
+        fs.renameSync(patch('songs/b.sl'), A());
+        fs.renameSync(patch('t.sl'), patch('songs/b.sl'));
+        expect(await openedId(store, 'songs/a.sl')).toBe(b);
+        expect(await openedId(store, 'songs/b.sl')).toBe(a);
+    });
 
-        fs.writeFileSync(patch('copy.sl'), 'b: $saw(110)');
-        const fresh = new HistoryStore(root);
-        const copy = (await fresh.open(patch('copy.sl')))!.rootId;
-        expect([orphan, other.rootId]).not.toContain(copy);
+    it('keeps case-only spellings of one file in one history', async () => {
+        const store = new HistoryStore(root);
+        const historyId = await openedId(store, 'songs/a.sl');
+        save(store, 'songs/a.sl', 'a');
+        if (fs.existsSync(patch('songs/A.sl'))) {
+            expect(await openedId(store, 'songs/A.sl')).toBe(historyId);
+        }
+    });
+
+    it('is none for a file outside the workspace or no patch', () => {
+        const store = new HistoryStore(root);
+        expect(store.headerId(path.join(os.tmpdir(), 'x.sl'), true)).toBeNull();
+        expect(store.headerId(patch('notes.txt'), false)).toBeNull();
     });
 });

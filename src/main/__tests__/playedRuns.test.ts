@@ -33,26 +33,27 @@ describe('PlayedRuns', () => {
         expect(heard).toEqual([[assembleSnapshots(A), false]]);
     });
 
-    it('hears nothing for a cancelled run or one playing the same source', () => {
+    it('hears nothing for a cancelled run', () => {
         const { cancel, heard, land, playedRuns, submit } = watched();
         submit(1, A);
         land(1);
         submit(2, B);
         cancel(2);
         playedRuns.played();
-        submit(3, A);
-        land(3);
-        playedRuns.played();
         expect(heard).toEqual([[assembleSnapshots(A), false]]);
     });
 
-    it('hears a run of another buffer playing the same source', () => {
+    it.each([
+        ['the same buffer', 'one'],
+        ['another buffer', 'two'],
+    ])('hears a run of %s playing the same source', (_case, sourceId) => {
         const { heard, land, playedRuns, submit } = watched();
         submit(1, A, 'one');
         land(1);
         playedRuns.played();
-        submit(2, A, 'two');
+        submit(2, A, sourceId);
         land(2);
+        playedRuns.played();
         playedRuns.played();
         expect(heard).toHaveLength(2);
     });

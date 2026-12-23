@@ -12,11 +12,13 @@ type InvokeIPC = <T extends keyof typeof IPC_CHANNELS>(
 type Handler<T extends keyof typeof HISTORY_CHANNELS> =
     HistoryIPCHandlers[(typeof HISTORY_CHANNELS)[T]];
 
-/** Patch histories: reading, tagging and restoring nodes. */
+/** Patch histories: reading, marking and restoring updates. */
 export interface HistoryAPI {
     get: Handler<'HISTORY_GET'>;
     source: Handler<'HISTORY_SOURCE'>;
     tag: Handler<'HISTORY_TAG'>;
+    star: Handler<'HISTORY_STAR'>;
+    holds: Handler<'HISTORY_HOLDS'>;
     restore: Handler<'HISTORY_RESTORE'>;
     undoRestore: Handler<'HISTORY_UNDO_RESTORE'>;
     /** Calls back with a patch file's path when its history gains records. */
@@ -29,10 +31,12 @@ export function historyApi(
 ): HistoryAPI {
     return {
         get: (filePath) => invokeIPC('HISTORY_GET', filePath),
+        holds: (filePath, text) => invokeIPC('HISTORY_HOLDS', filePath, text),
         onChange,
-        restore: (filePath, id, bufferText) =>
-            invokeIPC('HISTORY_RESTORE', filePath, id, bufferText),
+        restore: (filePath, id) => invokeIPC('HISTORY_RESTORE', filePath, id),
         source: (filePath, id) => invokeIPC('HISTORY_SOURCE', filePath, id),
+        star: (filePath, bufferText) =>
+            invokeIPC('HISTORY_STAR', filePath, bufferText),
         tag: (filePath, edit) => invokeIPC('HISTORY_TAG', filePath, edit),
         undoRestore: (filePath, id) =>
             invokeIPC('HISTORY_UNDO_RESTORE', filePath, id),

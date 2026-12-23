@@ -26,7 +26,7 @@ hold everywhere. Each area has a page of its own, beside its code:
 - [Video](src/renderer/video/ARCHITECTURE.md): from a patch to a picture in time
   with the sound.
 - [Sessions](src/main/session/ARCHITECTURE.md): playing one patch together.
-- [History](src/main/history/ARCHITECTURE.md): what each patch played and saved,
+- [History](src/main/history/ARCHITECTURE.md): what each patch played,
   and going back to it.
 
 ## Processes and threads
@@ -135,7 +135,7 @@ cross the network, never audio. See
 | `src/main/`         | Main process: windows, files, runs, devices                                     |
 | `src/main/dsl/`     | What patch code calls: `$saw`, `.lpf()`, patterns, the graph they build         |
 | `src/main/session/` | Multiplayer sessions                                                            |
-| `src/main/history/` | What each patch played and saved                                                |
+| `src/main/history/` | What each patch played                                                          |
 | `src/preload/`      | The bridge between renderer and main                                            |
 | `src/renderer/`     | The interface: editor, mixer, panels, docs, video                               |
 | `src/shared/`       | Types and pure functions more than one process uses                             |

@@ -1,5 +1,8 @@
 import { z } from 'zod';
-import { historyNodeIdSchema } from '../../shared/historySchemas';
+import {
+    historyNodeIdSchema,
+    tagEditSchema,
+} from '../../shared/historySchemas';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type {
     AssetManifestEntry,
@@ -287,6 +290,16 @@ export const RpcPathParamSchema = z.object({
 
 export const RpcHistorySourceParamSchema = z.object({
     id: historyNodeIdSchema,
+    path: z.string().min(1).max(1024),
+});
+
+export const RpcHistoryTagParamSchema = z.object({
+    edit: tagEditSchema,
+    path: z.string().min(1).max(1024),
+});
+
+export const RpcHistoryStarParamSchema = z.object({
+    bufferText: z.string(),
     path: z.string().min(1).max(1024),
 });
 

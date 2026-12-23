@@ -1,22 +1,18 @@
-import { toSessionRelativePath } from '../../shared/sessionPaths';
+import { isPatchPath } from '../../shared/patchFiles';
 import { getBufferId } from '../app/buffers';
 import type { EditorBuffer } from '../types/editor';
-import type { HistoryTarget } from './useHistory';
 
-/** Whose history the panel shows for the active buffer. */
+/**
+ * The patch whose history the panel shows for the active buffer: its file's
+ * path, or an untitled buffer's id. Null when the buffer is no patch.
+ */
 export function historyTargetOf(
     buffers: readonly EditorBuffer[],
     activeBufferId: string | undefined,
-    workspaceRoot: string | null,
-): HistoryTarget {
+): string | null {
     const buffer = buffers.find((b) => getBufferId(b) === activeBufferId);
-    if (!buffer) {
-        return { kind: 'none' };
-    }
-    if (buffer.kind === 'untitled') {
-        return { kind: 'untitled' };
-    }
-    return toSessionRelativePath(workspaceRoot, buffer.filePath) === null
-        ? { kind: 'outside' }
-        : { filePath: buffer.filePath, kind: 'file' };
+    return buffer &&
+        (buffer.kind === 'untitled' || isPatchPath(buffer.filePath))
+        ? getBufferId(buffer)
+        : null;
 }

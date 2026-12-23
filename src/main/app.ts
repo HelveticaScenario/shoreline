@@ -770,7 +770,7 @@ const appliedPatch = new AppliedPatchState();
 const committedSlots = new CommittedSlots();
 const playedRuns = new PlayedRuns(committedSlots, synth);
 
-/** Each patch's history of what played and was saved, in the workspace folder. */
+/** Each patch's history of what it played, in the workspace folder. */
 const histories = createHistoryWiring({
     notifyWindow: (filePath) =>
         sendToMainWindow(IPC_CHANNELS.HISTORY_ON_CHANGE, filePath),
@@ -1181,7 +1181,7 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
     // compiles keeps its new value.
     const stamp = synth.beginPatchUpdate();
     try {
-        const result = await patchRuns.run(
+        const run = patchRuns.run(
             isQueued(trigger),
             async (signal) => {
                 if (
@@ -1206,6 +1206,11 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
             (prepared) =>
                 commitPreparedSlotSubprogram(request, stamp, prepared),
         );
+        const patch = request.filePath ?? sourceId;
+        if (patch !== undefined) {
+            histories.recorder.noteStarting(patch, run, sourceId);
+        }
+        const result = await run;
         return result
             ? withMixerGates(result)
             : { cancelled: true, success: false };
@@ -1910,10 +1915,18 @@ registerIPCHandler(
                 fs.mkdirSync(dir, { recursive: true });
             }
 
-            // Record the app version that last wrote this patch as an invisible
-            // block at the top of the file (stripped again on read).
+            // Record the app version that last wrote this patch, and the id of
+            // its history, as an invisible block at the top of the file
+            // (stripped again on read).
             const toWrite = isPatchPath(absolutePath)
-                ? stampPatchVersionSource(content, app.getVersion())
+                ? stampPatchVersionSource(
+                      content,
+                      app.getVersion(),
+                      histories.headerId(
+                          absolutePath,
+                          untitledId !== undefined,
+                      ),
+                  )
                 : content;
 
             fs.writeFileSync(absolutePath, toWrite, 'utf-8');
@@ -1921,7 +1934,6 @@ registerIPCHandler(
             if (untitledId !== undefined) {
                 histories.recorder.noteUntitledSaved(untitledId, absolutePath);
             }
-            histories.recorder.noteSave(absolutePath, content);
             return { success: true };
         } catch (error) {
             console.error('Error writing file:', error);
@@ -2980,16 +2992,17 @@ const sessionManager = new SessionManager({
             console.warn('Failed to update session clock:', err);
         }
     },
-    onControlApply: (event) => {
+    onControlApply: (event, senderId) => {
+        histories.bridge.onControlApply(event, senderId);
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_CONTROL_APPLY, event);
     },
     onCursor: (event) => {
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_CURSOR, event);
     },
     history: histories.bridge.history,
+    onRunStarting: histories.bridge.onRunStarting,
     onHistoryChanged: histories.bridge.onHistoryChanged,
     onFileSaved: (filePath, content) => {
-        histories.bridge.onFileSaved(filePath, content);
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_FILE_SAVED, {
             content,
             filePath,
@@ -3028,9 +3041,13 @@ const sessionManager = new SessionManager({
         await shell.trashItem(absPath);
     },
     validatePlaybackCandidate,
-    writeFileFromEditor: async (absPath, content) => {
+    writeFileFromEditor: async (absPath, content, fresh) => {
         const toWrite = isPatchPath(absPath)
-            ? stampPatchVersionSource(content, app.getVersion())
+            ? stampPatchVersionSource(
+                  content,
+                  app.getVersion(),
+                  histories.headerId(absPath, fresh),
+              )
             : content;
         // Record before writing (under both raw and realpath spellings) so the
         // file watcher firing synchronously on write recognises our own save.

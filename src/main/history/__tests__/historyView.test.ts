@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { foldHistory } from '../historyFold';
-import type { HistoryRecord, SaveRecord } from '../historyRecords';
-import { historyViewOf, restoredHeads, tagRecordsOf } from '../historyView';
+import type { UpdateRecord } from '../historyRecords';
+import { historyViewOf, tagRecordsOf } from '../historyView';
 
 const u = (
     id: string,
     ts: number,
     prev: string | null,
     src = id,
-): HistoryRecord => ({
+): UpdateRecord => ({
     facets: [],
     id,
     prev,
@@ -16,71 +16,47 @@ const u = (
     t: 'u',
     ts,
 });
-const s = (
-    id: string,
-    ts: number,
-    prev: string | null,
-    src: string,
-    link?: string,
-): SaveRecord => ({
-    id,
-    prev,
-    src,
-    t: 's',
-    ts,
-    ...(link ? { u: link } : {}),
-});
-
 describe('historyViewOf', () => {
-    it('lists every update and save with where the history stands and which saves play', () => {
-        const fold = foldHistory([
-            u('root', 50, null),
-            u('a', 10, 'root'),
-            s('s1', 5, null, 'a'),
-            s('s2', 15, 's1', 'b'),
-        ]);
-        const heads = { head: 'a', saveHead: 's1', sounding: 'a' };
-        const view = historyViewOf(fold, heads);
-        expect(view).toMatchObject(heads);
-        expect(
-            [...view.rows]
-                .sort((a, b) => a.id.localeCompare(b.id))
-                .map((r) => [r.id, r.kind, r.prev, r.playing]),
-        ).toEqual([
-            ['a', 'update', 'root', undefined],
-            ['root', 'update', null, undefined],
-            ['s1', 'save', null, true],
-            ['s2', 'save', 's1', undefined],
-        ]);
-    });
-});
-
-describe('restoredHeads', () => {
-    const fold = foldHistory([
-        u('root', 1, null, 'one'),
-        u('two', 2, 'root', 'two'),
-        s('s1', 3, null, 'one'),
-        s('s2', 4, 's1', 'two', 'two'),
-        s('s3', 5, 's2', 'three'),
-        { ...s('st', 6, 's3', 'one'), stash: true },
-    ]);
-
-    it('heads an update and the newest disk save of its text', () => {
-        expect(restoredHeads(fold, 'root')).toMatchObject({
-            save: { id: 's1' },
-            update: { id: 'root' },
+    it('lists every update with its tags, who made it and which one plays', () => {
+        const view = historyViewOf(
+            foldHistory([
+                u('first', 5, null),
+                { ...u('a', 10, 'first'), by: 'Gus', control: true },
+                {
+                    id: 't',
+                    kind: 'star',
+                    name: '',
+                    node: 'a',
+                    op: 'set',
+                    t: 'tag',
+                    ts: 11,
+                },
+            ]),
+            'a',
+        );
+        expect(view).toEqual({
+            rows: [
+                {
+                    facets: [],
+                    id: 'first',
+                    labels: [],
+                    prev: null,
+                    starred: false,
+                    ts: 5,
+                },
+                {
+                    by: 'Gus',
+                    control: true,
+                    facets: [],
+                    id: 'a',
+                    labels: [],
+                    prev: 'first',
+                    starred: true,
+                    ts: 10,
+                },
+            ],
+            sounding: 'a',
         });
-        expect(restoredHeads(fold, 'two')?.save?.id).toBe('s2');
-    });
-
-    it('heads a save and the update it links or that plays its text', () => {
-        expect(restoredHeads(fold, 's2')?.update?.id).toBe('two');
-        expect(restoredHeads(fold, 's1')?.update?.id).toBe('root');
-        expect(restoredHeads(fold, 's3')).toEqual({
-            save: expect.objectContaining({ id: 's3' }),
-            update: undefined,
-        });
-        expect(restoredHeads(fold, 'missing')).toBeNull();
     });
 });
 
@@ -90,9 +66,10 @@ describe('tagRecordsOf', () => {
 
     it('writes one record per edit, two for a label rename', () => {
         expect(
-            tagRecordsOf({ kind: 'star', node: 'n', op: 'set' }, 7, id),
+            tagRecordsOf({ kind: 'star', node: 'n', op: 'set' }, 7, id, 'Hana'),
         ).toEqual([
             {
+                by: 'Hana',
                 id: 't1',
                 kind: 'star',
                 name: '',

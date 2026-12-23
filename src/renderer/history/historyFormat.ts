@@ -10,7 +10,7 @@ const dateFormat = new Intl.DateTimeFormat(undefined, {
     month: 'short',
 });
 
-/** The node's time, with its date unless it is today. */
+/** The update's time, with its date unless it is today. */
 export function formatTime(ts: number): string {
     const date = new Date(ts);
     const time = timeFormat.format(date);
@@ -19,11 +19,8 @@ export function formatTime(ts: number): string {
         : `${dateFormat.format(date)} ${time}`;
 }
 
-/** What a row says changed, as facet chips or a word for saves and roots. */
+/** What a row says changed, as facet chips or a word when it names none. */
 export function changeSummary(row: HistoryRow): string[] | string {
-    if (row.kind === 'save') {
-        return row.stash ? 'Unsaved edits' : 'Saved';
-    }
     if (row.prev === null) {
         return 'Start';
     }

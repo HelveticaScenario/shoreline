@@ -8,34 +8,36 @@ const tagNameSchema = z.string().trim().min(1).max(HISTORY_NAME_MAX);
 
 export const historyRowSchema = z.object({
     id: z.string(),
-    /** An update is a change in what played; a save is the buffer as saved. */
-    kind: z.enum(['update', 'save']),
-    /** The update an update follows, or the save a save follows; null for the first. */
+    /** The update this one follows; null for the first. */
     prev: z.string().nullable(),
     ts: z.number(),
     bpm: z.number().optional(),
     bar: z.number().optional(),
-    /** What changed from `prev`; empty for saves. */
+    /** What changed from `prev`. */
     facets: z.array(z.string()),
     labels: z.array(z.string()),
     starred: z.boolean(),
-    /** On a save: its text is what plays now. */
-    playing: z.literal(true).optional(),
-    /** On an update: a live control edit made it. */
+    /** A live control edit made it. */
     control: z.literal(true).optional(),
-    /** On a save: buffer text kept before a restore replaced it. */
-    stash: z.literal(true).optional(),
+    /** The name of the session player who made it. */
+    by: z.string().optional(),
 });
 
 export const historyViewSchema = z.object({
-    /** The history's nodes, in no order; the panel orders them. */
+    /** The history's updates, in no order; the panel orders them. */
     rows: z.array(historyRowSchema),
-    /** The update the next run follows. */
-    head: z.string().nullable(),
-    /** The save the next save follows. */
-    saveHead: z.string().nullable(),
     /** The update the engine plays now, when it plays this patch. */
     sounding: z.string().nullable(),
+});
+
+export const starResultSchema = z.object({
+    /**
+     * `waiting` when the run held for its bar gets the star once it plays,
+     * `none` when the patch has never played.
+     */
+    star: z.enum(['set', 'waiting', 'none']),
+    /** The buffer holds code the starred update does not play. */
+    unplayed: z.boolean(),
 });
 
 /** A change to a node's labels or star. */

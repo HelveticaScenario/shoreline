@@ -7,12 +7,10 @@ import { historyTargetOf } from './historyTarget';
 export function HistoryContent({
     buffers,
     activeBufferId,
-    workspaceRoot,
     session,
 }: {
     buffers: readonly EditorBuffer[];
     activeBufferId: string | undefined;
-    workspaceRoot: string | null;
     session: SessionSnapshot;
 }) {
     // The main process reads a guest's histories from the host from the
@@ -20,7 +18,7 @@ export function HistoryContent({
     const guest = session.role === 'guest' && session.status === 'connected';
     return (
         <HistoryPanel
-            target={historyTargetOf(buffers, activeBufferId, workspaceRoot)}
+            target={historyTargetOf(buffers, activeBufferId)}
             guest={guest}
         />
     );

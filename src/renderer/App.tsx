@@ -53,6 +53,8 @@ import { Sidebar } from './components/Sidebar';
 import { TransportDisplay } from './components/TransportDisplay';
 import { HistoryPreview } from './history/HistoryPreview';
 import { HistoryContent } from './history/HistoryContent';
+import { StarNotice } from './history/StarNotice';
+import { starPatch } from './history/starPatch';
 import { useKeyboardMidi } from './keyboardMidi/useKeyboardMidi';
 import { VuMeterPanel } from './components/VuMeterPanel';
 import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
@@ -302,7 +304,6 @@ function App() {
             activeBufferId={activeBufferId}
             buffers={buffers}
             session={session.snapshot}
-            workspaceRoot={workspace.root}
         />
     );
 
@@ -397,6 +398,11 @@ function App() {
         openWorkspace: () => void switchWorkspace(),
         save: () => void fileActions.save(),
         showCommandPalette: () => setIsPaletteOpen(true),
+        star: () => {
+            if (activeBufferId) {
+                void starPatch(activeBufferId, getCode());
+            }
+        },
         stop: () => void patch.stop(),
         submit: (trigger) => void patch.submit(trigger),
         toggleRecording: recording.toggle,
@@ -425,6 +431,7 @@ function App() {
         <div className="app">
             <header className="app-header">
                 <RunActivityStatus />
+                <StarNotice />
                 <TransportDisplay
                     linkDisabled={inSession}
                     onToggleLink={(enabled) => {

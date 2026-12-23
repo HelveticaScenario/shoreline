@@ -11,16 +11,18 @@ import { MemoryStore } from './historyRecorderModel';
 
 const FILE = '/ws/a.sl';
 const BASE = { bass: 'b=0', 'const:cut': sliderText('cut', 0) };
-const DISK = new Map([[FILE, assembleSnapshots(snapshotsOf(BASE))]]);
+const sourceOf = (texts: Record<string, string>) =>
+    assembleSnapshots(snapshotsOf(texts));
 
 function setup(deps: Partial<HistoryRecorderDeps> = {}) {
     const {
+        cancel,
         land: landRun,
         moveSlider,
         playedRuns,
         submit,
     } = playedRunsWithEngine();
-    const store = new MemoryStore(DISK);
+    const store = new MemoryStore();
     const recorder = new HistoryRecorder({
         playedRuns,
         transport: () => ({ bar: 1, bpm: 120 }),
@@ -31,12 +33,18 @@ function setup(deps: Partial<HistoryRecorderDeps> = {}) {
     /** Submits a whole run of `texts` from `sourceId`'s buffer; returns its id. */
     const run = (
         texts: Record<string, string>,
-        options: { sourceId?: string; file?: string } = {},
+        options: {
+            sourceId?: string;
+            file?: string;
+            senderId?: string;
+        } = {},
     ) => {
         const id = nextId++;
         const sourceId = options.sourceId ?? 'a';
         recorder.noteSubmitted(id, {
+            bufferText: sourceOf(texts),
             filePath: 'file' in options ? options.file : FILE,
+            senderId: options.senderId,
             sourceId,
         });
         submit(id, snapshotsOf(texts), sourceId);
@@ -47,13 +55,22 @@ function setup(deps: Partial<HistoryRecorderDeps> = {}) {
         playedRuns.played();
     };
     /** Moves the `cut` slider to `value`, keyed `key`. */
-    const control = (key: string | null, value: number) =>
-        recorder.controlEdit(key, () => moveSlider('cut', value));
+    const control = (key: string | null, value: number, by?: string) =>
+        recorder.controlEdit({ by, key }, () => moveSlider('cut', value));
     const written = async () => {
         await recorder.flush();
-        return store.written('u');
+        return store.updates();
     };
-    return { control, land, landRun, recorder, run, store, written };
+    return {
+        cancel,
+        control,
+        land,
+        landRun,
+        recorder,
+        run,
+        store,
+        written,
+    };
 }
 
 describe('HistoryRecorder', () => {
@@ -71,8 +88,8 @@ describe('HistoryRecorder', () => {
             const updates = await written();
             expect(updates[0]).toMatchObject({
                 control: false,
-                parent: 'root',
-                src: assembleSnapshots(snapshotsOf({ ...BASE, bass: 'b=1' })),
+                parent: null,
+                src: sourceOf({ ...BASE, bass: 'b=1' }),
             });
             expect(updates.slice(1)).toEqual(
                 key === null
@@ -95,36 +112,31 @@ describe('HistoryRecorder', () => {
         land(run({ ...BASE, bass: 'b=1' }));
         clock.mockReturnValue(1_000);
         land(run({ ...BASE, bass: 'b=2' }));
-        recorder.noteSave(
-            FILE,
-            assembleSnapshots(snapshotsOf({ ...BASE, bass: 'b=2' })),
-        );
+        await recorder.star(FILE, '', undefined);
         clock.mockRestore();
         await recorder.flush();
         expect(store.records().map(({ t, ts }) => [t, ts])).toEqual([
             ['u', 5_000],
             ['u', 5_001],
-            ['s', 5_002],
+            ['tag', 1_000],
         ]);
     });
 
-    it('records an untitled buffer saved as it plays into the file it became', async () => {
-        const { control, land, recorder, run, store, written } = setup();
-        const playing = assembleSnapshots(snapshotsOf(BASE));
+    it('moves what an untitled buffer played into the file it is saved as', async () => {
+        const { control, land, recorder, run, written } = setup();
         land(run(BASE, { file: undefined, sourceId: 'untitled-1' }));
+        await recorder.star('untitled-1', '', undefined);
         recorder.noteUntitledSaved('untitled-1', FILE);
-        recorder.noteSave(FILE, playing);
         control('cut', 1);
 
         expect(await written()).toEqual([
             expect.objectContaining({
-                control: true,
                 file: FILE,
-                parent: 'root',
+                parent: null,
+                src: sourceOf(BASE),
+                starred: true,
             }),
-        ]);
-        expect(store.written('s')).toEqual([
-            expect.objectContaining({ src: playing, u: 'root' }),
+            expect.objectContaining({ control: true, file: FILE, parent: 0 }),
         ]);
     });
 
@@ -132,41 +144,106 @@ describe('HistoryRecorder', () => {
         ['saved to a file', true],
         ['closed unsaved', false],
     ])(
-        'keeps what a buffer since %s plays out of the file of a new one with its id',
+        'keeps what a buffer since %s played out of the history of a new one with its id',
         async (_case, saved) => {
-            const { land, recorder, run, store } = setup();
-            const other = '/ws/b.sl';
+            const untitled = new Map<string, unknown>([['untitled-1', {}]]);
+            const { land, recorder, run, written } = setup({ untitled });
             land(run(BASE, { file: undefined, sourceId: 'untitled-1' }));
             if (saved) {
-                recorder.noteUntitledSaved('untitled-1', other);
+                recorder.noteUntitledSaved('untitled-1', '/ws/b.sl');
             }
             recorder.noteUntitledClosed('untitled-1');
             await recorder.flush();
-            const before = store.written('u').length;
-
-            recorder.noteUntitledSaved('untitled-1', FILE);
-            await recorder.flush();
-            expect(store.written('u').length).toBe(before);
-            expect(
-                store.written('u').filter(({ file }) => file === FILE),
-            ).toEqual([]);
+            expect(untitled.size).toBe(0);
+            land(
+                run(
+                    { ...BASE, bass: 'b=1' },
+                    { file: undefined, sourceId: 'untitled-1' },
+                ),
+            );
+            const files = (await written()).map(({ file }) => file);
+            expect(files.at(0)).toBe(saved ? '/ws/b.sl' : 'untitled-1');
+            expect(files.at(-1)).toBe('untitled-1');
         },
     );
 
-    it('records what an untitled buffer plays into the file it was saved as after edits', async () => {
-        const { control, land, recorder, run, written } = setup();
-        const edited = { ...BASE, bass: 'b=1' };
-        land(run(edited, { file: undefined, sourceId: 'untitled-1' }));
+    it('gives a new untitled buffer its own history when it plays the code of the one before', async () => {
+        const { land, recorder, run, written } = setup();
+        const untitled = { file: undefined, sourceId: 'untitled-1' };
+        land(run(BASE, untitled));
         recorder.noteUntitledSaved('untitled-1', FILE);
-        recorder.noteSave(FILE, assembleSnapshots(snapshotsOf(BASE)));
-        control('cut', 1);
+        recorder.noteUntitledClosed('untitled-1');
+        land(run(BASE, untitled));
+        expect((await written()).map(({ file }) => file)).toEqual([
+            FILE,
+            'untitled-1',
+        ]);
+    });
 
-        expect(await written()).toEqual([
-            expect.objectContaining({
-                parent: 'root',
-                src: assembleSnapshots(snapshotsOf(edited)),
-            }),
-            expect.objectContaining({ control: true, parent: 0 }),
+    it.each([
+        [
+            'untitled buffer saved',
+            undefined,
+            (recorder: HistoryRecorder) =>
+                recorder.noteUntitledSaved('untitled-1', '/ws/new.sl'),
+        ],
+        [
+            'file renamed',
+            FILE,
+            (recorder: HistoryRecorder) =>
+                recorder.notePathMoved(FILE, '/ws/new.sl'),
+        ],
+    ])(
+        'records the run of an %s while it compiles in its new file',
+        async (_case, file, move) => {
+            const { land, recorder, run, written } = setup();
+            let submitted = () => {};
+            recorder.noteStarting(
+                file ?? 'untitled-1',
+                new Promise<void>((resolve) => {
+                    submitted = resolve;
+                }),
+                'untitled-1',
+            );
+            move(recorder);
+            const starring = recorder.star('/ws/new.sl', '', undefined);
+            const held = run(BASE, { file, sourceId: 'untitled-1' });
+            submitted();
+            expect(await starring).toMatchObject({ star: 'waiting' });
+            land(held);
+            expect(await written()).toEqual([
+                expect.objectContaining({ file: '/ws/new.sl', starred: true }),
+            ]);
+        },
+    );
+
+    it('records who sent a run and who moved a control', async () => {
+        const { land, recorder, run, store } = setup({
+            peerName: (id) => (id === 'gus' ? 'Gus' : undefined),
+        });
+        land(run(BASE));
+        land(run({ ...BASE, bass: 'b=1' }, { senderId: 'gus' }));
+        await recorder.star(FILE, '', 'Hana');
+        await recorder.flush();
+        expect(
+            store.records().map((r) => [r.t, 'by' in r ? r.by : undefined]),
+        ).toEqual([
+            ['u', undefined],
+            ['u', 'Gus'],
+            ['tag', 'Hana'],
+        ]);
+    });
+
+    it('keeps two players’ edits of one control apart', async () => {
+        const { control, land, run, written } = setup();
+        land(run(BASE));
+        control('cut', 1, 'Gus');
+        control('cut', 2, 'Gus');
+        control('cut', 3, 'Hana');
+        expect((await written()).map(({ parent }) => parent)).toEqual([
+            null,
+            0,
+            1,
         ]);
     });
 
@@ -179,6 +256,157 @@ describe('HistoryRecorder', () => {
         land(run({ ...BASE, bass: 'b=1' }));
         land(run({ ...BASE, bass: 'b=2' }));
         const updates = await written();
-        expect(updates.map((u) => u.parent)).toEqual(['root', 0]);
+        expect(updates.map((u) => u.parent)).toEqual([null, 0]);
+    });
+});
+
+describe('starring', () => {
+    const NEXT = { ...BASE, bass: 'b=1' };
+
+    it('says when the patch never played', async () => {
+        const { recorder, written } = setup();
+        expect(await recorder.star(FILE, 'x', undefined)).toEqual({
+            star: 'none',
+            unplayed: false,
+        });
+        expect(await written()).toEqual([]);
+    });
+
+    it('stars the last update played, saying when the buffer holds newer code', async () => {
+        const { land, recorder, run, written } = setup();
+        land(run(BASE));
+        land(run(NEXT));
+        expect(await recorder.star(FILE, sourceOf(NEXT), undefined)).toEqual({
+            star: 'set',
+            unplayed: false,
+        });
+        expect(await recorder.star(FILE, 'newer', undefined)).toEqual({
+            star: 'set',
+            unplayed: true,
+        });
+        expect((await written()).map(({ starred }) => starred)).toEqual([
+            false,
+            true,
+        ]);
+    });
+
+    it('stars the patch named while another plays', async () => {
+        const { land, recorder, run, written } = setup();
+        land(run(BASE));
+        land(run(NEXT, { file: '/ws/b.sl', sourceId: 'b' }));
+        await recorder.star(FILE, sourceOf(BASE), undefined);
+        expect((await written()).map(({ starred }) => starred)).toEqual([
+            true,
+            false,
+        ]);
+    });
+
+    it('stars a run waiting for its bar once it plays', async () => {
+        const { land, recorder, run, written } = setup();
+        land(run(BASE));
+        const held = run(NEXT);
+        expect(await recorder.star(FILE, sourceOf(NEXT), undefined)).toEqual({
+            star: 'waiting',
+            unplayed: false,
+        });
+        expect((await written()).map(({ starred }) => starred)).toEqual([
+            false,
+        ]);
+        land(held);
+        expect((await written()).map(({ starred }) => starred)).toEqual([
+            false,
+            true,
+        ]);
+    });
+
+    it('stars nothing when the run it waits for is cancelled', async () => {
+        const { cancel, land, recorder, run, written } = setup();
+        land(run(BASE));
+        const held = run(NEXT);
+        await recorder.star(FILE, '', undefined);
+        cancel(held);
+        land(run({ ...BASE, bass: 'b=2' }));
+        expect((await written()).map(({ starred }) => starred)).toEqual([
+            false,
+            false,
+        ]);
+    });
+
+    it('waits for a run still compiling', async () => {
+        const { land, recorder, run, written } = setup();
+        land(run(BASE));
+        let submitted = () => {};
+        recorder.noteStarting(
+            FILE,
+            new Promise<void>((resolve) => {
+                submitted = resolve;
+            }),
+        );
+        const starring = recorder.star(FILE, sourceOf(NEXT), undefined);
+        const held = run(NEXT);
+        submitted();
+        expect(await starring).toEqual({ star: 'waiting', unplayed: false });
+        land(held);
+        expect((await written()).map(({ starred }) => starred)).toEqual([
+            false,
+            true,
+        ]);
+    });
+
+    it('waits for the newest run when one replaces another still compiling', async () => {
+        const { land, recorder, run, written } = setup();
+        let replaced = () => {};
+        let submitted = () => {};
+        recorder.noteStarting(
+            FILE,
+            new Promise<void>((resolve) => {
+                replaced = resolve;
+            }),
+        );
+        const starring = recorder.star(FILE, '', undefined);
+        recorder.noteStarting(
+            FILE,
+            new Promise<void>((resolve) => {
+                submitted = resolve;
+            }),
+        );
+        replaced();
+        await new Promise((resolve) => {
+            setImmediate(resolve);
+        });
+        const held = run(NEXT);
+        submitted();
+        expect(await starring).toMatchObject({ star: 'waiting' });
+        land(held);
+        expect((await written()).map(({ starred }) => starred)).toEqual([true]);
+    });
+
+    it('stars the last update played when the run being compiled fails', async () => {
+        const { land, recorder, run, written } = setup();
+        land(run(BASE));
+        recorder.noteStarting(
+            FILE,
+            Promise.reject(new Error('no such module')),
+        );
+        expect(await recorder.star(FILE, 'broken', undefined)).toEqual({
+            star: 'set',
+            unplayed: true,
+        });
+        expect((await written()).map(({ starred }) => starred)).toEqual([true]);
+    });
+
+    it('stars a control edit still taking edits, which later edits then follow', async () => {
+        const { control, land, recorder, run, written } = setup();
+        land(run(BASE));
+        control('cut', 1);
+        await recorder.star(FILE, '', undefined);
+        control('cut', 2);
+        expect(
+            (await written()).map(({ parent, starred }) => [parent, starred]),
+        ).toEqual([
+            [null, false],
+            [0, true],
+            [1, false],
+        ]);
     });
 });

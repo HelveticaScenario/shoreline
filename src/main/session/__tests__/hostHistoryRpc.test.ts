@@ -2,14 +2,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { HistoryView } from '../../../shared/historyTypes';
-import type { SessionSnapshot } from '../../../shared/sessionTypes';
+import { toUntitledSessionPath } from '../../../shared/sessionPaths';
+import type {
+    SessionPlaybackRunResult,
+    SessionSnapshot,
+} from '../../../shared/sessionTypes';
 import { playedRunsWithEngine } from '../../__tests__/playedRunsFixture';
 import { localHistory } from '../../history/historyAccess';
-import { registerHistoryIpc } from '../../history/historyIpc';
 import { HistoryRecorder } from '../../history/historyRecorder';
+import { parseLines } from '../../history/historyRecords';
 import { HistoryStore } from '../../history/historyStore';
-import { hostHistoryHooks } from '../../history/sessionHistory';
+import { hostHistoryHooks, peerNameIn } from '../../history/sessionHistory';
 import { guestHistoryClient } from '../guestHistoryClient';
 import type { ConnectedGuest } from '../hostPeers';
 import { registerHostRpcResponders } from '../hostRpc';
@@ -45,6 +48,7 @@ function setup() {
         throw new Error('no session yet');
     };
     const recorder = new HistoryRecorder({
+        peerName: (id) => peerNameIn(snapshot(), id),
         playedRuns,
         transport: () => ({ bar: 4, bpm: 128 }),
     });
@@ -55,7 +59,6 @@ function setup() {
         makeBridge({
             getHostWorkspaceRoot: () => root,
             history: hooks.history,
-            onFileSaved: hooks.onFileSaved,
             onPathRenamed: hooks.onPathRenamed,
         }),
         () => {
@@ -75,7 +78,7 @@ function setup() {
         };
     };
     const responders = new Map<string, Responder>();
-    registerHostRpcResponders(host, GUEST, {
+    const guest = {
         activeAssetStreams: new Map(),
         channels: {
             rpc: {
@@ -86,21 +89,46 @@ function setup() {
             sendYjs: () => {},
         },
         openFiles: new Set(),
-    } as unknown as ConnectedGuest);
+        peer: { color: '', id: GUEST, name: 'Gus', role: 'guest' },
+    } as unknown as ConnectedGuest;
+    registerHostRpcResponders(host, GUEST, guest);
     const sendRpc = async (method: string, params: unknown) =>
         overWire(await responders.get(method)!(overWire(params)));
     const guestRoot = path.join(os.tmpdir(), 'guest-mirror');
-    const guestReader = guestHistoryClient(sendRpc, (filePath) =>
-        path.relative(guestRoot, filePath).split(path.sep).join('/'),
+    const guestMarker = guestHistoryClient(
+        sendRpc,
+        (filePath) =>
+            toUntitledSessionPath(filePath) ??
+            path.relative(guestRoot, filePath).split(path.sep).join('/'),
     );
+    let updateId = 0;
+    /** Lands a run of `source` from the host's buffer `sourceId`. */
+    const play = async (
+        sourceId: string,
+        source: string,
+        senderId = 'host',
+    ) => {
+        updateId += 1;
+        recorder.noteSubmitted(updateId, {
+            filePath: sourceId.startsWith('untitled-')
+                ? undefined
+                : path.join(root, sourceId),
+            senderId,
+            sourceId,
+        });
+        recordSource(sourceId, source, updateId);
+        land(updateId);
+        playedRuns.played();
+        await recorder.flush();
+    };
     return {
+        guest,
         guestFile: (rel: string) => path.join(guestRoot, rel),
-        guestReader,
+        guestMarker,
+        hooks,
         host,
-        land,
         local,
-        playedRuns,
-        recordSource,
+        play,
         recorder,
         responders,
         sendRpc,
@@ -108,17 +136,8 @@ function setup() {
 }
 
 describe('host history over a session', () => {
-    it('records a guest’s run and everyone’s saves', async () => {
-        const {
-            host,
-            land,
-            local,
-            playedRuns,
-            recordSource,
-            recorder,
-            sendRpc,
-        } = setup();
-        const file = path.join(root, 'song.sl');
+    it('records a guest’s run under the name they have then', async () => {
+        const { local, play } = setup();
         const sim = createSessionSim({
             guestPeerIds: [GUEST],
             hostPeerId: 'host',
@@ -127,144 +146,141 @@ describe('host history over a session', () => {
         sim.editAt(GUEST, SOURCE.indexOf('c2'), 2, 'e2');
         const command = await sim.run(GUEST);
         sim.dispose();
-        expect(command.senderId).toBe(GUEST);
 
-        recorder.noteSubmitted(1, {
-            filePath: file,
-            sourceId: 'song',
-        });
-        recordSource('song', command.source, 1);
-        land(1);
-        playedRuns.played();
-        await sendRpc('writeFile', {
-            content: command.source,
-            path: 'song.sl',
-        });
-        await host.writeFileContent('song.sl', `${command.source}\n`);
-        await recorder.flush();
-
-        const { rows } = (await local.view(file))!;
-        const update = rows.find((r) => r.kind === 'update' && r.prev);
-        expect(update).toMatchObject({ bar: 4, bpm: 128 });
-        expect(
-            rows.filter((r) => r.kind === 'save').map((r) => r.playing),
-        ).toEqual([true, undefined]);
+        await play('song.sl', command.source, command.senderId);
+        const { rows } = (await local.view(path.join(root, 'song.sl')))!;
+        expect(rows).toEqual([
+            expect.objectContaining({ bar: 4, bpm: 128, by: 'Gus' }),
+        ]);
     });
 
-    it('records a guest’s save of an untitled buffer and follows a guest’s rename', async () => {
-        const { local, recorder, sendRpc } = setup();
-        const { path: untitled } = (await sendRpc('createUntitled', {
-            content: '',
-        })) as { path: string };
-        await sendRpc('promoteUntitled', {
-            content: 'pad: $tri("e3")',
-            filePath: 'pad.sl',
-            untitledPath: untitled,
-        });
-        await sendRpc('renamePath', { newPath: 'pads.sl', oldPath: 'pad.sl' });
+    it('follows a guest’s rename', async () => {
+        const { local, play, recorder, sendRpc } = setup();
+        await play('song.sl', SOURCE);
+        await sendRpc('renamePath', { newPath: 'pads.sl', oldPath: 'song.sl' });
         await recorder.flush();
-
-        const dir = path.join(root, '.shoreline', 'history');
-        const view = (await local.view(path.join(root, 'pads.sl')))!;
-        expect(view.rows.filter((r) => r.kind === 'save')).toHaveLength(1);
-        expect(fs.readdirSync(dir)).toHaveLength(1);
+        const view = await local.view(path.join(root, 'pads.sl'));
+        expect(view!.rows).toHaveLength(1);
     });
 
-    it('lets a guest read views and sources, and nothing more', async () => {
-        const { guestFile, guestReader, local, recorder, responders } = setup();
-        recorder.noteSave(path.join(root, 'song.sl'), 'bass: $saw(');
-        await recorder.flush();
-        const hostView = (await local.view(path.join(root, 'song.sl')))!;
+    it('lets a guest read and mark the host’s history under their name, and restore nothing', async () => {
+        const { guest, guestFile, guestMarker, local, play, responders } =
+            setup();
+        await play('song.sl', SOURCE);
+        const file = guestFile('song.sl');
+        const hostView = async () =>
+            (await local.view(path.join(root, 'song.sl')))!;
 
-        const view = (await guestReader.view(
-            guestFile('song.sl'),
-        )) as HistoryView;
-        expect(view).toEqual(hostView);
-        const save = view.rows.find((r) => r.kind === 'save')!;
-        expect(await guestReader.source(guestFile('song.sl'), save.id)).toBe(
-            'bass: $saw(',
-        );
-        expect(
-            await guestReader.source(guestFile('song.sl'), 'nope'),
-        ).toBeNull();
+        expect(await guestMarker.view(file)).toEqual(await hostView());
+        const [{ id }] = (await hostView()).rows;
+        expect(await guestMarker.source(file, id)).toBe(SOURCE);
+        expect(await guestMarker.source(file, 'nope')).toBeNull();
         await expect(
-            guestReader.view(guestFile('.shoreline/x.sl')),
+            guestMarker.view(guestFile('.shoreline/x.sl')),
         ).rejects.toThrow('Unsafe session path');
+
+        expect(await guestMarker.star(file, 'newer')).toEqual({
+            star: 'set',
+            unplayed: true,
+        });
+        guest.peer = { ...guest.peer, name: 'Gustav' };
+        await guestMarker.tag(file, {
+            kind: 'label',
+            name: 'drop',
+            node: id,
+            op: 'set',
+        });
+        expect((await hostView()).rows).toEqual([
+            expect.objectContaining({ labels: ['drop'], starred: true }),
+        ]);
+        await guestMarker.tag(file, { kind: 'star', node: id, op: 'del' });
+        expect((await hostView()).rows[0].starred).toBe(false);
+        const [name] = fs.readdirSync(path.join(root, '.shoreline', 'history'));
+        const tags = parseLines(
+            fs.readFileSync(
+                path.join(root, '.shoreline', 'history', name),
+                'utf8',
+            ),
+        ).flatMap((r) => (r.t === 'tag' ? [[r.kind, r.op, r.by]] : []));
+        expect(tags).toEqual([
+            ['star', 'set', 'Gus'],
+            ['label', 'set', 'Gustav'],
+            ['star', 'del', 'Gustav'],
+        ]);
         expect(
             [...responders.keys()].filter((m) => m.startsWith('history')),
-        ).toEqual(['historyGet', 'historySource']);
-
-        const handlers = new Map<string, (...args: unknown[]) => unknown>();
-        registerHistoryIpc(
-            (channel, handler) =>
-                handlers.set(
-                    channel,
-                    handler as (...args: unknown[]) => unknown,
-                ),
-            local,
-            () => guestReader,
-        );
-        expect(
-            await handlers.get('HISTORY_GET')!(guestFile('song.sl')),
-        ).toEqual(hostView);
-        await expect(
-            handlers.get('HISTORY_TAG')!(guestFile('song.sl'), {
-                kind: 'star',
-                node: save.id,
-                op: 'set',
-            }),
-        ).rejects.toThrow('Only the session host');
-        await expect(
-            handlers.get('HISTORY_RESTORE')!(
-                guestFile('song.sl'),
-                save.id,
-                SOURCE,
-            ),
-        ).rejects.toThrow('Only the session host');
-        await expect(
-            handlers.get('HISTORY_UNDO_RESTORE')!(
-                guestFile('song.sl'),
-                save.id,
-            ),
-        ).rejects.toThrow('Only the session host');
+        ).toEqual(['historyGet', 'historySource', 'historyTag', 'historyStar']);
     });
 
-    it('serves no file a link leads out of the workspace to', async () => {
-        const { recorder, sendRpc } = setup();
+    it('serves and marks no file a link leads out of the workspace to', async () => {
+        const { local, play, sendRpc } = setup();
         const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'outside-'));
         try {
             fs.writeFileSync(path.join(outside, 's.sl'), SOURCE);
             fs.symlinkSync(outside, path.join(root, 'linked'), 'dir');
-            recorder.noteSave(path.join(root, 'linked', 's.sl'), SOURCE);
-            const local = await localHistory(recorder).view(
-                path.join(root, 'linked', 's.sl'),
-            );
-            expect(local).not.toBeNull();
+            await play('linked/s.sl', SOURCE);
+            const seen = async () =>
+                (await local.view(path.join(root, 'linked', 's.sl')))!;
+            expect((await seen()).rows).toHaveLength(1);
             expect(
                 await sendRpc('historyGet', { path: 'linked/s.sl' }),
-            ).toEqual(await sendRpc('historyGet', { path: 'none.sl' }));
+            ).toBeNull();
+            expect(
+                await sendRpc('historyStar', {
+                    bufferText: SOURCE,
+                    path: 'linked/s.sl',
+                }),
+            ).toEqual({ star: 'none', unplayed: false });
+            expect((await seen()).rows[0].starred).toBe(false);
         } finally {
             fs.rmSync(outside, { force: true, recursive: true });
         }
     });
 
-    it('records an untitled buffer the session saves into its file', async () => {
-        const { host, land, local, recorder, recordSource } = setup();
-        recorder.noteSubmitted(1, { sourceId: 'untitled-1' });
-        recordSource('untitled-1', 'pad: $sine("c4")', 1);
-        land(1);
+    it('serves an untitled buffer’s history, which goes on in the file it is saved as', async () => {
+        const { guestMarker, host, local, play, recorder } = setup();
+        await play('untitled-1', SOURCE);
+        await guestMarker.star('untitled-1', SOURCE);
+        const view = (await guestMarker.view('untitled-1'))!;
+        expect(view.rows).toEqual([expect.objectContaining({ starred: true })]);
+
         await host.promoteUntitled('untitled:1', 'new.sl', SOURCE);
         await recorder.flush();
-        const view = (await local.view(path.join(root, 'new.sl')))!;
-        expect(
-            await local.source(path.join(root, 'new.sl'), view.sounding!),
-        ).toContain('pad: $sine("c4")');
+        expect(await guestMarker.view('untitled-1')).toBeNull();
+        expect(await local.view(path.join(root, 'new.sl'))).toEqual(view);
+    });
+
+    it('stars a run its guests are still preparing', async () => {
+        const { guestFile, guestMarker, hooks, play } = setup();
+        const file = guestFile('song.sl');
+        await play('song.sl', SOURCE);
+        let prepared = (_: SessionPlaybackRunResult) => {};
+        hooks.onRunStarting(
+            'song.sl',
+            new Promise((resolve) => {
+                prepared = resolve;
+            }),
+        );
+        const next = 'bass: $saw("c3")';
+        const starring = guestMarker.star(file, next);
+        prepared({ kind: 'run' } as SessionPlaybackRunResult);
+        await new Promise((resolve) => {
+            setImmediate(resolve);
+        });
+        await play('song.sl', next);
+        await starring;
+        const { rows } = (await guestMarker.view(file))!;
+        const starred = rows.filter((row) => row.starred);
+        expect(rows).toHaveLength(2);
+        expect(starred).toHaveLength(1);
+        expect(await guestMarker.source(file, starred[0].id)).toBe(next);
     });
 
     it('records nothing for a guest’s own bridge', () => {
         const recorder = {
+            nextSubmission: vi.fn(),
             notePathMoved: vi.fn(),
-            noteSave: vi.fn(),
+            noteStarting: vi.fn(),
             noteUntitledSaved: vi.fn(),
         };
         const hooks = hostHistoryHooks(
@@ -279,9 +295,7 @@ describe('host history over a session', () => {
                     workspaceRoot: root,
                 }) as unknown as SessionSnapshot,
         );
-        hooks.onFileSaved('song.sl', SOURCE);
         hooks.onPathRenamed({ newPath: 'b.sl', oldPath: 'song.sl' });
-        expect(recorder.noteSave).not.toHaveBeenCalled();
         expect(recorder.notePathMoved).not.toHaveBeenCalled();
     });
 });

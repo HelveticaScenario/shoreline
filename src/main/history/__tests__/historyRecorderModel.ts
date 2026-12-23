@@ -1,4 +1,5 @@
 import { expect } from 'vitest';
+import { foldHistory } from '../historyFold';
 import type { HistoryRecord } from '../historyRecords';
 import type { PatchHistory } from '../historyStore';
 import type { PendingRecord } from '../historyWriter';
@@ -7,78 +8,74 @@ import type { PendingRecord } from '../historyWriter';
 export type ModelEvent =
     | {
           kind: 'played';
-          played: { file: string | undefined; source: string } | null;
+          played: { file: string; source: string; updateId: number } | null;
           /** The control edited; null for a code-only edit; undefined for none. */
           control: string | null | undefined;
           ts: number;
       }
-    | {
-          kind: 'save';
-          file: string;
-          text: string;
-          ts: number;
-      };
+    /** `waiting` is the run of `file` still to land, which gets the star. */
+    | { kind: 'star'; file: string; waiting: number | null }
+    /** The untitled buffer `from` was saved as the file `to`. */
+    | { kind: 'saved'; from: string; to: string };
 
-/** An update as compared: its parent is `root` or its index among the updates. */
+/** An update as compared: its parent is its index among the updates. */
 export interface UpdateShape {
     file: string;
     src: string;
-    parent: 'root' | number;
+    parent: number | null;
     control: boolean;
+    starred: boolean;
     bpm?: number;
     bar?: number;
 }
 
-/** A save as compared: `prev` and `u` are indexes among the saves and updates. */
-export interface SaveShape {
-    file: string;
-    src: string;
-    prev: number | null;
-    u: 'root' | number | null;
-}
-
-const ROOT = 'root:';
-
-/** A store holding histories in memory, each rooted in its file's text in `disk`. */
+/** A store holding histories in memory, one for every patch that plays. */
 export class MemoryStore {
     private readonly histories = new Map<string, PatchHistory>();
-    private queued: { file: string; record: PendingRecord }[] = [];
-    private readonly log: { file: string; record: HistoryRecord }[] = [];
+    private queued: { history: PatchHistory; record: PendingRecord }[] = [];
+    private readonly log: { history: PatchHistory; record: HistoryRecord }[] =
+        [];
 
-    constructor(private readonly disk: ReadonlyMap<string, string>) {}
-
-    async open(absPath: string): Promise<PatchHistory | null> {
-        let history = this.histories.get(absPath);
-        const text = this.disk.get(absPath);
-        if (!history && text !== undefined) {
-            const rootId = `${ROOT}${absPath}`;
-            history = {
-                rootId,
-                saveHead: null,
-                updateHead: { id: rootId, src: text, ts: 0 },
-            };
-            this.histories.set(absPath, history);
+    async open(file: string): Promise<PatchHistory> {
+        let history = this.histories.get(file);
+        if (!history) {
+            history = { historyId: file, updateHead: null };
+            this.histories.set(file, history);
         }
-        return history ?? null;
+        return history;
     }
 
-    /** The scenarios neither move files nor read views. */
+    /** The scenarios move no file. */
     async moved(): Promise<void> {}
 
-    async read(): Promise<null> {
-        return null;
+    async savedAs(id: string, file: string): Promise<void> {
+        const history = this.histories.get(id);
+        this.histories.delete(id);
+        if (history) {
+            history.historyId = file;
+            this.histories.set(file, history);
+        }
+    }
+
+    async read(file: string) {
+        const history = this.histories.get(file);
+        if (!history) {
+            return null;
+        }
+        await this.flush();
+        return { fold: foldHistory(this.recordsOf(history)), history };
     }
 
     append(history: PatchHistory, record: PendingRecord): void {
-        this.queued.push({ file: history.rootId.slice(ROOT.length), record });
+        this.queued.push({ history, record });
     }
 
     changed(): void {}
 
     async flush(): Promise<void> {
-        for (const { file, record } of this.queued) {
+        for (const { history, record } of this.queued) {
             this.log.push({
-                file,
+                history,
                 record: typeof record === 'function' ? record() : record,
             });
         }
@@ -90,36 +87,30 @@ export class MemoryStore {
         return this.log.map(({ record }) => record);
     }
 
-    written(kind: 'u'): UpdateShape[];
-    written(kind: 's'): SaveShape[];
-    written(kind: 'u' | 's'): UpdateShape[] | SaveShape[] {
-        const updates = this.log.filter(({ record }) => record.t === 'u');
-        const saves = this.log.filter(({ record }) => record.t === 's');
-        const indexIn = (list: typeof updates, id: string) =>
-            list.findIndex(({ record }) => record.id === id);
-        const updateRef = (id: string) =>
-            id.startsWith(ROOT) ? ('root' as const) : indexIn(updates, id);
-        if (kind === 'u') {
-            return updates.map(({ file, record }) => {
-                const u = record as Extract<HistoryRecord, { t: 'u' }>;
-                expect(u.facets).toBeInstanceOf(Array);
-                return {
-                    bar: u.bar,
-                    bpm: u.bpm,
-                    control: u.control === true,
-                    file,
-                    parent: updateRef(u.prev!),
-                    src: u.src,
-                };
-            });
-        }
-        return saves.map(({ file, record }) => {
-            const s = record as Extract<HistoryRecord, { t: 's' }>;
+    private recordsOf(history: PatchHistory): HistoryRecord[] {
+        return this.log
+            .filter((entry) => entry.history === history)
+            .map(({ record }) => record);
+    }
+
+    /** The updates written, in order. */
+    updates(): UpdateShape[] {
+        const { stars } = foldHistory(this.records());
+        const updates = this.log.flatMap(({ history, record }) =>
+            record.t === 'u' ? [{ file: history.historyId, u: record }] : [],
+        );
+        return updates.map(({ file, u }) => {
+            expect(u.facets).toBeInstanceOf(Array);
+            const parent = updates.findIndex((other) => other.u.id === u.prev);
+            expect(parent === -1).toBe(u.prev === null);
             return {
+                bar: u.bar,
+                bpm: u.bpm,
+                control: u.control === true,
                 file,
-                prev: s.prev === null ? null : indexIn(saves, s.prev),
-                src: s.src,
-                u: s.u === undefined ? null : updateRef(s.u),
+                parent: parent === -1 ? null : parent,
+                src: u.src,
+                starred: stars.has(u.id),
             };
         });
     }
@@ -128,122 +119,114 @@ export class MemoryStore {
 interface ModelNode {
     file: string;
     src: string;
-    parent: ModelNode | 'root';
+    parent: ModelNode | null;
     control: boolean;
+    starred?: true;
     removed?: true;
 }
 
+/** Edits of one control that make `node`. */
+interface Group {
+    node: ModelNode;
+    key: string;
+    lastTs: number;
+}
+
 /**
- * The updates and saves a history records for `events`: an update whenever
- * what plays from a file differs from its head, edits of one control within
- * `windowMs` of each other merged into one, which disappears when they
- * return to its parent's text; a save links the update that sounds when it
- * plays the saved text.
+ * The updates a history records for `events`: one whenever what plays from a
+ * patch differs from its head, edits of one control within `windowMs` of each
+ * other merged into one, which disappears when they return to its parent's
+ * text. A star goes to the run of the patch still to land once it does, or
+ * else to the patch's head.
  */
 export function recorderModel(
     events: readonly ModelEvent[],
-    disk: ReadonlyMap<string, string>,
     windowMs: number,
-): { updates: UpdateShape[]; saves: SaveShape[] } {
+): UpdateShape[] {
     const nodes: ModelNode[] = [];
-    const heads = new Map<string, ModelNode | 'root'>();
-    const lastSave = new Map<string, number>();
-    const saves: (Omit<SaveShape, 'u'> & { u: ModelNode | 'root' | null })[] =
-        [];
-    let group: {
-        node: ModelNode;
-        key: string;
-        lastTs: number;
-        parent: ModelNode | 'root';
-    } | null = null;
-    let sounding: {
-        file: string;
-        src: string;
-        node: ModelNode | 'root';
-    } | null = null;
-    const srcOf = (node: ModelNode | 'root', file: string) =>
-        node === 'root' ? disk.get(file)! : node.src;
+    const heads = new Map<string, ModelNode | null>();
+    let group = null as Group | null;
+    let starred: number | null = null;
 
     for (const event of events) {
-        if (event.kind === 'save') {
+        if (event.kind === 'saved') {
             group = null;
-            const { file, text } = event;
-            const head = heads.get(file) ?? 'root';
-            heads.set(file, head);
-            saves.push({
-                file,
-                prev: lastSave.get(file) ?? null,
-                src: text,
-                u:
-                    sounding?.file === file && sounding.src === text
-                        ? sounding.node
-                        : null,
-            });
-            lastSave.set(file, saves.length - 1);
+            heads.set(event.to, heads.get(event.from) ?? null);
+            heads.delete(event.from);
+            for (const node of nodes) {
+                if (node.file === event.from) {
+                    node.file = event.to;
+                }
+            }
+            continue;
+        }
+        if (event.kind === 'star') {
+            if (event.waiting !== null) {
+                starred = event.waiting;
+                continue;
+            }
+            group = null;
+            const head = heads.get(event.file);
+            if (head) {
+                head.starred = true;
+            }
             continue;
         }
         const { control, played, ts } = event;
         if (control === null) {
             continue;
         }
-        if (!played?.file) {
+        if (!played) {
             group = null;
-            sounding = null;
             continue;
         }
-        const { file, source } = played;
-        const head = heads.get(file) ?? 'root';
-        heads.set(file, head);
+        const { file, source, updateId } = played;
         if (
             group?.node.file === file &&
             group.key === control &&
             ts - group.lastTs <= windowMs
         ) {
-            if (source === srcOf(group.parent, file)) {
+            if (source === group.node.parent?.src) {
                 group.node.removed = true;
-                heads.set(file, group.parent);
-                sounding = { file, node: group.parent, src: source };
+                heads.set(file, group.node.parent);
                 group = null;
             } else {
                 group.node.src = source;
                 group.lastTs = ts;
-                sounding = { file, node: group.node, src: source };
             }
             continue;
         }
         group = null;
-        if (srcOf(head, file) === source) {
-            sounding = { file, node: head, src: source };
-            continue;
+        let head = heads.get(file) ?? null;
+        const isNew = head?.src !== source;
+        if (isNew) {
+            const node: ModelNode = {
+                control: control !== undefined,
+                file,
+                parent: head,
+                src: source,
+            };
+            nodes.push(node);
+            heads.set(file, node);
+            head = node;
         }
-        const node: ModelNode = {
-            control: control !== undefined,
-            file,
-            parent: head,
-            src: source,
-        };
-        nodes.push(node);
-        heads.set(file, node);
-        sounding = { file, node, src: source };
-        if (control !== undefined) {
-            group = { key: control, lastTs: ts, node, parent: head };
+        if (isNew && control !== undefined) {
+            group = { key: control, lastTs: ts, node: head! };
+        } else if (starred !== null && starred <= updateId) {
+            if (starred === updateId) {
+                head!.starred = true;
+            }
+            starred = null;
         }
     }
     const live = nodes.filter((node) => !node.removed);
-    const ref = (node: ModelNode | 'root') =>
-        node === 'root' ? ('root' as const) : live.indexOf(node);
-    return {
-        saves: saves.map((save) => ({
-            ...save,
-            u: save.u === null ? null : ref(save.u),
-        })),
-        updates: live.map((node) => ({
-            bar: 3,
-            bpm: 120,
-            control: node.control,
-            file: node.file,
-            parent: ref(node.parent),
-            src: node.src,
-        })),
-    };
+    return live.map((node) => ({
+        bar: 3,
+        bpm: 120,
+        control: node.control,
+        file: node.file,
+        parent: node.parent && live.indexOf(node.parent),
+        src: node.src,
+        starred: node.starred === true,
+    }));
 }

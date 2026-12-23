@@ -1,48 +1,56 @@
 ## What gets recorded
 
-Every patch in your workspace folder keeps its own history, so you can always
-get back to a sound you liked. Shoreline adds to it as you play:
+Every patch keeps its own history, so you can always get back to a sound you
+liked. Shoreline adds a point to it each time what you hear changes:
 
 - **Updates.** Each update (<Key command="shoreline.updatePatch" />) that
-  changes what you hear adds a node, with the time, tempo and bar it landed
-  on. An update that plays the same code again, or one you cancel, adds
-  nothing.
+  changes the sound, with the time, tempo and bar it landed on. An update that
+  plays the same code again, or one you cancel, adds nothing.
 - **Live controls.** Moving a slider, pressing a toggle, or changing the
-  mixer, an EQ or keyframes adds a node too. A run of moves on one control
-  makes a single node once it settles.
-- **Saves.** Each save (<Key command="shoreline.save" />) adds a node holding
-  exactly what the buffer held, even code that doesn't run yet.
+  mixer, an EQ or keyframes. A run of moves on one control makes a single
+  point once it settles.
 
-An untitled buffer starts its history the first time you save it, and a patch
-outside the workspace folder keeps none. A patch keeps its history when you
-rename or move it in Shoreline, and when you do so elsewhere without changing
-it since its last save.
+Each point keeps the whole patch as you wrote it, comments included. Code you
+never played isn't in the history.
+
+An untitled buffer has a history too, kept with the patch once you save it. It
+is lost if you close the buffer or quit without saving.
+
+## Stars and labels
+
+A star marks a point worth keeping. Saving (<Key command="shoreline.save" />)
+stars the last update for you:
+
+- If an update is waiting for its bar, it gets the star when it plays.
+- If you have edited the code since the last update, the file keeps your edits
+  and the star goes to what you last played. Shoreline tells you when this
+  happens.
+- If the patch has never played, it is saved without a star.
+
+To star without saving, choose **Star Last Update** in the command palette
+(<Key command="shoreline.showCommandPalette" />). You can also give the
+`shoreline.star` command a shortcut of its own.
+
+Each row's **⋯** menu adds or removes its star, and gives it labels such as
+`intro` or `better bass`.
 
 ## The History tab
 
 Open **History** in the sidebar to see the history of the patch you are
-editing. It opens on your saves, or on every update until you have saved once.
-It has three views:
+editing, newest at the top:
 
-| View            | Shows                                                    |
-| --------------- | -------------------------------------------------------- |
-| **Saves**       | every save, and edits kept before a Restore              |
-| **Tagged**      | the moments you starred or labelled                       |
-| **All Updates** | every change in what played                              |
+| View        | Shows                                                      |
+| ----------- | ---------------------------------------------------------- |
+| **All**     | every change in what played                                |
+| **Starred** | what you starred or labelled, or **Labelled only**         |
 
-Newest is at the top. When you go back to an earlier moment and carry on from
-there, the rows split onto a second rail, so each branch of your jam stays
-readable. A hollow dot is an update, a filled diamond a save, a hollow diamond
-edits kept before a Restore, and a ring marks what is playing right now. Each
-row names what changed: `+pad` for a new track, `−lead` for one taken out,
+When you go back to an earlier point and carry on from there, the rows split
+onto a second rail, so each branch of your jam stays readable. A gold dot is
+starred, and a ring marks what is playing right now. Each row names what
+changed: `+pad` for a new track, `−lead` for one taken out,
 `bass: cutoff 800` for a changed setting.
 
-## Stars and labels
-
-Each row's **⋯** menu stars it or gives it a label, such as `intro` or
-`better bass`. Starred and labelled moments show in the **Tagged** view.
-
-## Previewing a moment
+## Previewing a point
 
 Click a row to see its code over the editor, read only. Highlights show how it
 differs from your buffer: changed settings are outlined, tracks your buffer
@@ -54,28 +62,38 @@ Control or Mixer panel returns to it too.
 
 ## Restoring and branching
 
-**Restore** in the preview's banner puts that moment's code in your buffer as
-a single edit, so one undo brings your code back, and your next update carries on
-as if you had never restored. If the buffer held edits
-that were neither playing nor saved, they are first kept as an **Unsaved
-edits** row in the Saves view, so nothing is lost.
+**Restore** in the preview's banner puts that point's code in your buffer. If
+the buffer holds edits you haven't played, Shoreline asks first, as the history
+doesn't have them. It is a single edit, so one undo brings your code back, and
+your next update carries on as if you had never restored.
 
 Restoring doesn't change the sound by itself: update when you are ready. That
-update, and the next save, carry on from the restored moment, starting a new
-branch beside the old one.
+update carries on from the restored point, starting a new branch beside the old
+one.
 
 ## In a session
 
 In a multiplayer session the host's workspace keeps the history. It records
-everyone's updates, live control moves and saves. Guests can browse and preview
-the history; only the host can star, label or restore. Restore replaces all the
-code in the shared buffer, including edits other players haven't played yet, so
-Shoreline asks first and keeps that code as an **Unsaved edits** row.
+everyone's updates and live control moves, with the name of whoever made each
+one. Guests can browse, preview, star and label, and anyone can remove a star or
+label. Only the host can restore. Restore replaces all the code in the shared
+buffer, including edits other players haven't played yet, so Shoreline asks
+first.
+
+## Renaming and copying
+
+A patch keeps its history when you rename or move it, in Shoreline or anywhere
+else. Its first save adds a hidden ID to the top of the file that ties the two
+together; you only see it in other editors. A copy of a patch starts a history
+of its own.
 
 ## History and git
 
 Histories live in `.shoreline/history` inside the workspace folder, one file
-per patch. They are safe to commit: Shoreline also writes a
+per patch. You can commit them: Shoreline also writes a
 `.shoreline/.gitattributes` that lets git merge two machines' histories, which
-then show as branches side by side. To keep them out of a repository, add
-`.shoreline/history/` to your `.gitignore`.
+then show as branches side by side.
+
+A history holds everything you played and the names of the players in your
+sessions, so committing it to a public repository publishes both. To keep
+histories out of a repository, add `.shoreline/history/` to your `.gitignore`.

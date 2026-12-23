@@ -8,8 +8,6 @@ const MARKER_Y = 11;
 const x = (lane: number) => LANE / 2 + lane * LANE;
 const laneClass = (lane: number) => `history-lane-${lane % 8}`;
 
-export type RailMarker = 'update' | 'save' | 'stash';
-
 /**
  * One row's slice of the rails with its node's marker. Lines run in
  * percentages of the row's height, so rows of any height join up.
@@ -17,16 +15,15 @@ export type RailMarker = 'update' | 'save' | 'stash';
 export function RowRails({
     rail,
     width,
-    marker,
+    starred,
     sounding,
 }: {
-    /** Null for a lone marker. */
-    rail: RailRow | null;
+    rail: RailRow;
     width: number;
-    marker: RailMarker;
+    starred: boolean;
     sounding: boolean;
 }) {
-    const lane = rail?.lane ?? 0;
+    const lane = rail.lane;
     const cx = x(lane);
     return (
         <svg
@@ -35,7 +32,7 @@ export function RowRails({
             aria-hidden="true"
             data-lane={lane}
         >
-            {rail?.through.map((l) => (
+            {rail.through.map((l) => (
                 <line
                     key={`t${l}`}
                     className={laneClass(l)}
@@ -45,7 +42,7 @@ export function RowRails({
                     y2="100%"
                 />
             ))}
-            {rail?.into.map((l) => (
+            {rail.into.map((l) => (
                 <line
                     key={`i${l}`}
                     className={laneClass(l)}
@@ -55,7 +52,7 @@ export function RowRails({
                     y2={MARKER_Y}
                 />
             ))}
-            {rail?.continues && (
+            {rail.continues && (
                 <line
                     className={laneClass(lane)}
                     x1={cx}
@@ -72,23 +69,16 @@ export function RowRails({
                     r={6}
                 />
             )}
-            {marker === 'update' ? (
-                <circle
-                    className={`history-marker-update ${laneClass(lane)}`}
-                    cx={cx}
-                    cy={MARKER_Y}
-                    r={3.5}
-                />
-            ) : (
-                <rect
-                    className={`history-marker-${marker}`}
-                    x={cx - 3}
-                    y={MARKER_Y - 3}
-                    width={6}
-                    height={6}
-                    transform={`rotate(45 ${cx} ${MARKER_Y})`}
-                />
-            )}
+            <circle
+                className={
+                    starred
+                        ? 'history-marker-starred'
+                        : `history-marker-update ${laneClass(lane)}`
+                }
+                cx={cx}
+                cy={MARKER_Y}
+                r={3.5}
+            />
         </svg>
     );
 }

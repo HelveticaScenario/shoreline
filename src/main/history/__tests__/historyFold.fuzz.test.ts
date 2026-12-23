@@ -26,7 +26,6 @@ const ts = fc.integer({ max: 4, min: 0 });
 
 type Draft =
     | { t: 'u'; prev: number | null; ts: number }
-    | { t: 's'; prev: number | null; ts: number }
     | {
           t: 'tag';
           ts: number;
@@ -44,11 +43,6 @@ const draftArb: fc.Arbitrary<Draft> = fc.oneof(
         ts,
     }),
     fc.record({
-        prev: fc.option(fc.nat(10), { nil: null }),
-        t: fc.constant('s' as const),
-        ts,
-    }),
-    fc.record({
         kind: fc.constantFrom('label', 'star'),
         name: fc.constantFrom(...NAMES),
         node: fc.constantFrom(...NODES),
@@ -63,10 +57,9 @@ const draftArb: fc.Arbitrary<Draft> = fc.oneof(
     }),
 );
 
-/** Records with distinct ids, update parents and save prevs pointing at earlier ones. */
+/** Records with distinct ids, update parents pointing at earlier ones. */
 function build(drafts: Draft[]): HistoryRecord[] {
     const updates: string[] = [];
-    const saves: string[] = [];
     return drafts.map((draft, index): HistoryRecord => {
         const id = `r${String(index).padStart(2, '0')}`;
         switch (draft.t) {
@@ -77,14 +70,6 @@ function build(drafts: Draft[]): HistoryRecord[] {
                         : null;
                 updates.push(id);
                 return { facets: [], id, prev, src: id, t: 'u', ts: draft.ts };
-            }
-            case 's': {
-                const prev =
-                    draft.prev !== null && draft.prev < saves.length
-                        ? saves[draft.prev]
-                        : null;
-                saves.push(id);
-                return { id, prev, src: id, t: 's', ts: draft.ts };
             }
             case 'tag': {
                 const { kind, name, node, op } = draft;
@@ -127,8 +112,8 @@ function lastWriterModel(records: HistoryRecord[]) {
     };
 }
 
-function tipsModel(records: HistoryRecord[], t: 'u' | 's'): string[] {
-    const nodes = records.filter((r) => r.t === t);
+function tipsModel(records: HistoryRecord[]): string[] {
+    const nodes = records.filter((r) => r.t === 'u');
     const followed = new Set(
         records.flatMap((r) => ('prev' in r && r.prev ? [r.prev] : [])),
     );
@@ -200,11 +185,8 @@ describe('foldHistory', () => {
                 const model = lastWriterModel(distinct);
                 expect(folded.labels).toEqual(model.labels);
                 expect(folded.stars).toEqual(model.stars);
-                expect(folded.updateTips.map(({ id }) => id)).toEqual(
-                    tipsModel(distinct, 'u'),
-                );
-                expect(folded.saveTips.map(({ id }) => id)).toEqual(
-                    tipsModel(distinct, 's'),
+                expect(folded.tips.map(({ id }) => id)).toEqual(
+                    tipsModel(distinct),
                 );
             }),
             {

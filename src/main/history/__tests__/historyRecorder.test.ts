@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 describe('HistoryRecorder on disk', () => {
-    it('writes the update a landing run plays and a save linked to it', async () => {
+    it('writes the update a landing run plays and its star', async () => {
         const file = path.join(root, 'song.sl');
         fs.writeFileSync(file, 'bass: $saw("c2")');
         const { land, playedRuns, recordSource } = playedRunsWithEngine();
@@ -29,33 +29,40 @@ describe('HistoryRecorder on disk', () => {
         const store = new HistoryStore(root);
         recorder.setStore(store);
 
-        const source = 'bass: $saw("c2")\npad: $tri("e3")';
         recorder.noteSubmitted(1, { filePath: file, sourceId: 'song' });
-        recordSource('song', source, 1);
+        recordSource('song', 'bass: $saw("c2")', 1);
         land(1);
         playedRuns.played();
-        recorder.noteSave(file, source);
+        const source = 'bass: $saw("c2")\npad: $tri("e3")';
+        recorder.noteSubmitted(2, { filePath: file, sourceId: 'song' });
+        recordSource('song', source, 2);
+        land(2);
+        playedRuns.played();
+        await recorder.star(file, source, undefined);
         await recorder.flush();
 
         const history = (await store.open(file))!;
         const records = parseLines(
             fs.readFileSync(
-                historyFilePath(path.join(root, '.shoreline'), history.rootId),
+                historyFilePath(
+                    path.join(root, '.shoreline'),
+                    history.historyId,
+                ),
                 'utf8',
             ),
         );
-        const update = records.find((r) => r.t === 'u' && r.prev !== null);
+        const [first, update] = records.filter((r) => r.t === 'u');
+        expect(first).toMatchObject({ prev: null, src: 'bass: $saw("c2")' });
         expect(update).toMatchObject({
             bar: 7,
             bpm: 96,
             facets: ['+pad'],
-            prev: history.rootId,
+            prev: first.id,
             src: source,
         });
-        expect(records.find((r) => r.t === 's')).toMatchObject({
-            prev: null,
-            src: source,
-            u: update!.id,
+        expect(records.find((r) => r.t === 'tag')).toMatchObject({
+            kind: 'star',
+            node: update.id,
         });
         expect(
             fs.readFileSync(

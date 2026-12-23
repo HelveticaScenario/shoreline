@@ -2,18 +2,19 @@ import { useSyncExternalStore } from 'react';
 import type { HistoryRow } from '../../shared/historyTypes';
 import electronAPI from '../electronAPI';
 
-/** A history node shown over the editor in place of its live buffer. */
+/** An update shown over the editor in place of its live buffer. */
 export interface HistoryPreviewState {
+    /** The patch's file path, or an untitled buffer's id. */
     filePath: string;
     row: HistoryRow;
-    /** The node's text. */
+    /** The update's text. */
     text: string;
-    /** A session guest previews nodes but never restores them. */
+    /** A session guest previews updates but never restores them. */
     guest: boolean;
 }
 
 let current: HistoryPreviewState | null = null;
-/** Counts opens and closes, so only the newest open shows its node. */
+/** Counts opens and closes, so only the newest open shows its update. */
 let generation = 0;
 const listeners = new Set<() => void>();
 
@@ -29,12 +30,12 @@ const subscribe = (listener: () => void) => {
     };
 };
 
-/** The node shown over the editor, or null while the live buffer shows. */
+/** The update shown over the editor, or null while the live buffer shows. */
 export function useHistoryPreview(): HistoryPreviewState | null {
     return useSyncExternalStore(subscribe, () => current);
 }
 
-/** Shows node `row` of `filePath`'s history once its text arrives. */
+/** Shows update `row` of `filePath`'s history once its text arrives. */
 export async function openHistoryPreview(
     filePath: string,
     row: HistoryRow,

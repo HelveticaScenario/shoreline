@@ -1,6 +1,6 @@
 /**
- * E2E tests for a patch's history: runs and saves become rows, a row previews
- * against the buffer, and restoring one branches from it.
+ * E2E tests for a patch's history: runs become rows, saving stars what plays,
+ * a row previews against the buffer, and restoring one branches from it.
  */
 
 import * as fs from 'fs';
@@ -107,7 +107,7 @@ async function nativeMenus(electronApp: ElectronApplication) {
     };
 }
 
-test('a patch keeps what played and what was saved, and goes back to it', async ({
+test('a patch keeps what played, stars what is saved, and goes back to it', async ({
     electronApp,
     window,
 }, testInfo) => {
@@ -116,23 +116,30 @@ test('a patch keeps what played and what was saved, and goes back to it', async 
     const root = await workspaceRoot(window);
     const rows = window.locator('.history-row');
     const tab = (name: string) => window.getByRole('tab', { name });
+    const notice = window.locator('.star-notice');
 
     await openUntitledBuffer(window);
     await window.getByRole('button', { name: 'History' }).click();
     await expect(window.locator('.history-panel')).toContainText(
-        'History starts when this buffer is first saved.',
+        'No history yet.',
     );
 
+    // An untitled buffer's history shows before it has a file.
     await setBuffer(window, FIRST);
+    await run(window);
+    await expect(rows).toHaveCount(1);
+    expect(fs.existsSync(path.join(root, '.shoreline'))).toBe(false);
     await save(window);
     await expect
         .poll(() => fs.existsSync(path.join(root, 'untitled.sl')))
         .toBe(true);
     await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toHaveAttribute('data-starred', 'true');
+    await expect(notice).toHaveCount(0);
+    expect(fs.readFileSync(path.join(root, 'untitled.sl'), 'utf8')).toMatch(
+        /^\/\*\*\n \* @shoreline\n \* @version .*\n \* @id [\w-]+\n/,
+    );
 
-    await tab('All Updates').click();
-    await run(window);
-    await expect(rows).toHaveCount(1);
     await setBuffer(window, SECOND);
     await run(window);
     await expect(rows).toHaveCount(2);
@@ -143,19 +150,28 @@ test('a patch keeps what played and what was saved, and goes back to it', async 
     await run(window);
     await expect(rows).toHaveCount(2);
 
-    // Tag the first run.
+    // Saving newer edits stars the last update and says so.
+    await setBuffer(window, UNPLAYED);
+    await save(window);
+    await expect(notice).toContainText('newer edits');
+    await expect(rows.first()).toHaveAttribute('data-starred', 'true');
+    await expect(rows).toHaveCount(2);
+
+    // Label the first run.
     await rows.nth(1).getByLabel('Star or label').click();
     await menus.choose('Add label…');
     await expect(window.getByLabel('Label', { exact: true })).toBeFocused();
     await window.keyboard.type('intro');
     await window.keyboard.press('Enter');
-    await tab('Tagged').click();
+    await tab('Starred').click();
+    await expect(rows).toHaveCount(2);
+    await window.getByLabel('Labelled only').check();
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('intro');
-    await tab('All Updates').click();
+    await window.screenshot({ path: testInfo.outputPath('labelled.png') });
+    await tab('All').click();
 
     // Preview it, and go back.
-    await setBuffer(window, UNPLAYED);
     await rows.nth(1).click();
     const preview = window.getByLabel('History preview');
     await expect(preview).toContainText('// opening');
@@ -165,15 +181,17 @@ test('a patch keeps what played and what was saved, and goes back to it', async 
     await expect(preview).toHaveCount(0);
     expect(await bufferText(window)).toBe(UNPLAYED);
 
-    // Restore it: the sketch is kept, and one undo brings it back.
+    // Restore it, which asks first, as the sketch never played; one undo brings the sketch back.
     await rows.nth(1).click();
-    await preview.getByRole('button', { name: 'Restore' }).click();
+    const restore = preview.getByRole('button', { name: 'Restore' });
+    window.once('dialog', (dialog) => dialog.dismiss());
+    await restore.click();
+    await expect(restore).toBeEnabled();
+    expect(await bufferText(window)).toBe(UNPLAYED);
+    window.once('dialog', (dialog) => dialog.accept());
+    await restore.click();
     await expect(preview).toHaveCount(0);
     await expect.poll(() => bufferText(window)).toBe(FIRST);
-    await tab('Saves').click();
-    await expect(window.locator('.history-row[data-kind="stash"]')).toHaveCount(
-        1,
-    );
     await window.locator('.monaco-editor').first().click();
     await window.keyboard.press('ControlOrMeta+z');
     await expect.poll(() => bufferText(window)).toBe(UNPLAYED);
@@ -184,7 +202,6 @@ test('a patch keeps what played and what was saved, and goes back to it', async 
     const branched = FIRST.replace('c2', 'g2');
     await setBuffer(window, branched);
     await run(window);
-    await tab('All Updates').click();
     await expect(rows).toHaveCount(3);
     await expect.poll(() => historyTexts(root)).toContain(branched);
     expect(parentText(root, branched)).toBe(FIRST);
@@ -247,13 +264,12 @@ test('looking changes nothing, and an undone restore leaves no branch', async ({
     );
     expect(fs.existsSync(path.join(root, '.shoreline'))).toBe(false);
 
-    // A save made before its text plays is marked once it does.
     const slider = "const cut = $slider('cut', 1, 0, 5);\n";
     const second = `${slider}${SECOND}`;
-    await setBuffer(window, second);
-    await save(window);
-    await expect(rows).toHaveCount(1);
     await run(window);
+    await setBuffer(window, second);
+    await run(window);
+    await expect(rows).toHaveCount(2);
     await expect(rows.first()).toHaveAttribute('data-sounding', 'true');
 
     // Jumping to a control's code uncovers the buffer.
@@ -267,7 +283,6 @@ test('looking changes nothing, and an undone restore leaves no branch', async ({
     await expect(preview).toHaveCount(0);
 
     await window.getByRole('button', { name: 'History' }).click();
-    await window.getByRole('tab', { name: 'All Updates' }).click();
     await rows.last().click();
     await preview.getByRole('button', { name: 'Restore' }).click();
     await expect.poll(() => bufferText(window)).toBe(FIRST);

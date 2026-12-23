@@ -2,13 +2,51 @@ import type { editor } from 'monaco-editor';
 import type { HistoryAPI } from '../../preload/historyApi';
 import { stopBufferUndoCapturing } from '../session/sessionBufferHooks';
 
+/** Restores a buffer's edits made, oldest first, of which the first `standing` are not undone. */
+interface Restores {
+    made: { filePath: string; id: string; replaced: string; text: string }[];
+    standing: number;
+}
+
+const restoresOf = new WeakMap<editor.ITextModel, Restores>();
+
+/** The restores of `model`, followed as its text goes back and forth over them. */
+function followRestores(
+    model: editor.ITextModel,
+    api: Pick<HistoryAPI, 'restore' | 'undoRestore'>,
+): Restores {
+    const held = restoresOf.get(model);
+    if (held) {
+        return held;
+    }
+    const restores: Restores = { made: [], standing: 0 };
+    restoresOf.set(model, restores);
+    model.onDidChangeContent(() => {
+        const text = model.getValue();
+        const last = restores.made[restores.standing - 1];
+        const next = restores.made[restores.standing];
+        let followed: Promise<unknown>;
+        if (text === last?.replaced) {
+            restores.standing -= 1;
+            followed = api.undoRestore(last.filePath, last.id);
+        } else if (text === next?.text) {
+            restores.standing += 1;
+            followed = api.restore(next.filePath, next.id);
+        } else {
+            return;
+        }
+        followed.catch((error: unknown) => {
+            console.error('Failed to follow the restore:', error);
+        });
+    });
+    return restores;
+}
+
 /**
- * Makes node `id` of `filePath`'s history what the next run and save follow,
- * and replaces `model`'s text with the node's as one undo step. The buffer's
- * text is kept as a save first unless history already holds it; so is text
- * typed while the restore was on its way. Undoing that step takes the restore
- * back, and redoing it restores again. False when the history has no such node or the model went away
- * meanwhile.
+ * Makes update `id` of `filePath`'s history what the next run follows, and
+ * replaces `model`'s text with the update's as one undo step. Undoing that
+ * step takes the restore back, and redoing it restores again. False when the
+ * history has no such update or the model went away meanwhile.
  */
 export async function restoreNode({
     api,
@@ -22,16 +60,16 @@ export async function restoreNode({
     /** The live buffer's model. */
     model: editor.ITextModel;
 }): Promise<boolean> {
-    let sent: string;
-    let text: string | null;
-    do {
-        sent = model.getValue();
-        text = await api.restore(filePath, id, sent);
-    } while (text !== null && !model.isDisposed() && model.getValue() !== sent);
+    const text = await api.restore(filePath, id);
     if (text === null || model.isDisposed()) {
         return false;
     }
-    if (text !== sent) {
+    const replaced = model.getValue();
+    if (text !== replaced) {
+        const restores = followRestores(model, api);
+        restores.made.splice(restores.standing);
+        restores.made.push({ filePath, id, replaced, text });
+        restores.standing += 1;
         // The buffer's undo runs through its CRDT, which groups edits by
         // time: closing its step on both sides keeps typing just before or
         // after out of the restore's step.
@@ -44,20 +82,6 @@ export async function restoreNode({
         );
         model.pushStackElement();
         stopBufferUndoCapturing(model.uri);
-        const restored = text;
-        let standing = true;
-        model.onDidChangeContent(() => {
-            if (model.getValue() !== (standing ? sent : restored)) {
-                return;
-            }
-            standing = !standing;
-            const followed = standing
-                ? api.restore(filePath, id, restored)
-                : api.undoRestore(filePath, id);
-            followed.catch((error: unknown) => {
-                console.error('Failed to follow the restore:', error);
-            });
-        });
     }
     return true;
 }

@@ -7,10 +7,10 @@ const FILE = '/ws/song.sl';
 const PLAYING = "bass: $saw('c2')\n";
 const NODE = "bass: $saw('c1')\npad: $sine('c4')\n";
 
-/** A history whose node `n` is `NODE`; `during` runs while a restore is on its way. */
+/** A history whose update `n` is `NODE`; `during` runs while a restore is on its way. */
 function history(during: () => void = () => {}) {
     return {
-        restore: vi.fn(async (_file: string, id: string, _kept: string) => {
+        restore: vi.fn(async (_file: string, id: string) => {
             during();
             return id === 'n' ? NODE : null;
         }),
@@ -19,38 +19,20 @@ function history(during: () => void = () => {}) {
 }
 
 describe('restoreNode', () => {
-    test('sends the buffer text for main to keep', async () => {
-        const api = history();
-        const { model } = realTextModel(PLAYING);
+    test('brings back text typed while the restore was on its way with one undo', async () => {
+        const { model, text, type, undo } = realTextModel(PLAYING);
+        const api = history(() => type(0, '// typed\n'));
         await expect(
             restoreNode({ api, filePath: FILE, id: 'n', model }),
         ).resolves.toBe(true);
-        expect(api.restore.mock.calls).toEqual([[FILE, 'n', PLAYING]]);
-    });
-
-    test('keeps text typed while the restore was on its way before replacing it', async () => {
-        const { model, text, type } = realTextModel(PLAYING);
-        let typed = false;
-        const api = history(() => {
-            if (!typed) {
-                typed = true;
-                type(0, '// typed\n');
-            }
-        });
-        await restoreNode({
-            api,
-            filePath: FILE,
-            id: 'n',
-            model,
-        });
-        expect(api.restore.mock.calls.map((call) => call[2])).toEqual([
-            PLAYING,
-            `// typed\n${PLAYING}`,
-        ]);
+        expect(api.restore.mock.calls).toEqual([[FILE, 'n']]);
         expect(text()).toBe(NODE);
+        undo();
+        expect(text()).toBe(`// typed\n${PLAYING}`);
+        expect(api.undoRestore.mock.calls).toEqual([[FILE, 'n']]);
     });
 
-    test("replaces the buffer with the node's text as one undo step", async () => {
+    test("replaces the buffer with the update's text as one undo step", async () => {
         const { model, text, type, undo, redo } = realTextModel(PLAYING);
         type(0, '// edit\n');
         const edited = text();
@@ -79,9 +61,52 @@ describe('restoreNode', () => {
         expect(api.undoRestore.mock.calls).toEqual([[FILE, 'n']]);
         expect(api.restore).toHaveBeenCalledTimes(1);
         redo();
-        expect(api.restore.mock.calls.slice(1)).toEqual([[FILE, 'n', NODE]]);
+        expect(api.restore.mock.calls.slice(1)).toEqual([[FILE, 'n']]);
         undo();
         expect(api.undoRestore).toHaveBeenCalledTimes(2);
+    });
+
+    test('follows each of two restores as they are undone and redone', async () => {
+        const texts: Record<string, string> = { a: 'a: $sine(1)', b: NODE };
+        const calls: string[] = [];
+        const api = {
+            restore: async (_file: string, id: string) => {
+                calls.push(`restore ${id}`);
+                return texts[id];
+            },
+            undoRestore: async (_file: string, id: string) => {
+                calls.push(`undo ${id}`);
+            },
+        };
+        const { model, redo, text, undo } = realTextModel(PLAYING);
+        await restoreNode({ api, filePath: FILE, id: 'a', model });
+        await restoreNode({ api, filePath: FILE, id: 'b', model });
+        undo();
+        undo();
+        expect(text()).toBe(PLAYING);
+        redo();
+        redo();
+        expect(text()).toBe(NODE);
+        expect(calls).toEqual([
+            'restore a',
+            'restore b',
+            'undo b',
+            'undo a',
+            'restore a',
+            'restore b',
+        ]);
+    });
+
+    test('forgets an undone restore once another is made', async () => {
+        const api = history();
+        const { model, undo } = realTextModel(PLAYING);
+        await restoreNode({ api, filePath: FILE, id: 'n', model });
+        undo();
+        await restoreNode({ api, filePath: FILE, id: 'n', model });
+        undo();
+        expect(model.getValue()).toBe(PLAYING);
+        expect(api.undoRestore).toHaveBeenCalledTimes(2);
+        expect(api.restore).toHaveBeenCalledTimes(2);
     });
 
     test("closes the buffer CRDT's undo step on both sides of the replacement", async () => {
@@ -107,7 +132,7 @@ describe('restoreNode', () => {
         expect(steps).toEqual([`stop // edit\n${PLAYING}`, `stop ${NODE}`]);
     });
 
-    test('leaves the buffer alone when the history has no such node', async () => {
+    test('leaves the buffer alone when the history has no such update', async () => {
         const { model, text } = realTextModel(PLAYING);
         await expect(
             restoreNode({

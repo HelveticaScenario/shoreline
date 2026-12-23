@@ -8,7 +8,7 @@ import type {
     SessionPlaybackCommand,
     SessionPlaybackRunResult,
 } from '../../shared/sessionTypes';
-import type { HistoryReader } from '../history/historyAccess';
+import type { HistoryMarker } from '../history/historyAccess';
 import { sanitizeCursor } from './clockSync';
 import type { AssetProgressUpdate } from './hostAssetBarrier';
 import type { ConnectedGuest, HostPeerRegistry } from './hostPeers';
@@ -21,6 +21,8 @@ import {
 import {
     RpcCreateUntitledParamSchema,
     RpcHistorySourceParamSchema,
+    RpcHistoryStarParamSchema,
+    RpcHistoryTagParamSchema,
     RpcPathParamSchema,
     RpcPlaybackRunParamSchema,
     RpcPromoteUntitledParamSchema,
@@ -73,7 +75,7 @@ export interface HostRpcTarget {
         content: string,
     ) => Promise<{ path: string; savedContent: string }>;
     /** The host's patch histories, by workspace-relative path; none when it records none. */
-    readonly history: HistoryReader | undefined;
+    readonly history: HistoryMarker | undefined;
     createFolder: (relativePath: string) => Promise<{ path: string }>;
     renamePath: (
         oldPath: string,
@@ -113,6 +115,8 @@ export function registerHostRpcResponders(
     guest: ConnectedGuest,
 ): void {
     const { rpc } = guest.channels;
+    // Renaming a guest replaces its `peer`.
+    const guestName = () => guest.peer.name;
 
     rpc.respond('openFile', async (params) => {
         const { path: rawPath } = RpcPathParamSchema.parse(params);
@@ -210,6 +214,28 @@ export function registerHostRpcResponders(
                 normalizeRelativePath(rawPath),
                 id,
             )) ?? null
+        );
+    });
+
+    rpc.respond('historyTag', async (params) => {
+        const { edit, path: rawPath } = RpcHistoryTagParamSchema.parse(params);
+        await target.history?.tag(
+            normalizeRelativePath(rawPath),
+            edit,
+            guestName(),
+        );
+        return { ok: true };
+    });
+
+    rpc.respond('historyStar', async (params) => {
+        const { bufferText, path: rawPath } =
+            RpcHistoryStarParamSchema.parse(params);
+        return (
+            (await target.history?.star(
+                normalizeRelativePath(rawPath),
+                bufferText,
+                guestName(),
+            )) ?? { star: 'none', unplayed: false }
         );
     });
 

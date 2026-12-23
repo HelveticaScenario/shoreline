@@ -2,6 +2,7 @@ import type { z } from 'zod';
 import type {
     historyRowSchema,
     historyViewSchema,
+    starResultSchema,
     tagEditSchema,
 } from './historySchemas';
 
@@ -15,6 +16,9 @@ export type HistoryRow = z.infer<typeof historyRowSchema>;
 
 /** A patch's history as the History panel shows it. */
 export type HistoryView = z.infer<typeof historyViewSchema>;
+
+/** What starring the sound a patch plays did. */
+export type StarResult = z.infer<typeof starResultSchema>;
 
 /** A change to a node's labels or star. */
 export type TagEdit = z.infer<typeof tagEditSchema>;

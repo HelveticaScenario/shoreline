@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlayedSubmission } from '../../committedSlots';
 import type { CommittedSlot } from '../../dsl/slotRegistry';
 import {
-    assembleSnapshots,
     playedRunsWithEngine,
     slot,
     sliderText,
@@ -28,12 +27,11 @@ const SEED_ENV = process.env.SHORELINE_FUZZ_SEED ?? '20261219';
 const SEED = SEED_ENV === 'random' ? undefined : Number(SEED_ENV);
 const PATH = process.env.SHORELINE_FUZZ_PATH;
 
-/** Buffers by source id: two files and an untitled buffer. */
-const FILES: Record<string, string | undefined> = {
-    a: '/ws/a.sl',
-    b: '/ws/b.sl',
-    u: undefined,
-};
+/** The file of each buffer by source id; `untitled-1` has none until it is saved. */
+const FILES: Record<string, string> = { a: '/ws/a.sl', b: '/ws/b.sl' };
+const UNTITLED = 'untitled-1';
+const SAVED_AS = '/ws/c.sl';
+type Source = 'a' | 'b' | typeof UNTITLED;
 const SLOTS = ['x', 'y', 'const:k1', 'const:k2'];
 /** Slot `id` holding `value`: a slider for a `const`, else plain text. */
 const textOf = (id: string, value: number) =>
@@ -43,10 +41,6 @@ const textOf = (id: string, value: number) =>
 const INITIAL = snapshotsOf(
     Object.fromEntries(SLOTS.map((id) => [id, textOf(id, 0)])),
 );
-const DISK = new Map([
-    ['/ws/a.sl', assembleSnapshots(INITIAL)],
-    ['/ws/b.sl', 'on disk'],
-]);
 /** Steps that never sum to the control window, so no edit lands on its edge. */
 const POLL_STEP_MS = 251;
 const WAIT_MS = 3_001;
@@ -54,7 +48,7 @@ const WAIT_MS = 3_001;
 type Op =
     | {
           op: 'run';
-          source: string;
+          source: Source;
           slots: string[];
           values: number[];
       }
@@ -63,14 +57,15 @@ type Op =
     | { op: 'poll' }
     | { op: 'wait' }
     | { op: 'stop' }
-    | { op: 'save'; source: 'a' | 'b'; playing: boolean; text: number };
+    | { op: 'star'; source: Source }
+    | { op: 'saveUntitled' };
 
 const opArb: fc.Arbitrary<Op> = fc.oneof(
     {
         arbitrary: fc.record({
             op: fc.constant('run' as const),
             slots: fc.subarray(SLOTS, { minLength: 1 }),
-            source: fc.constantFrom('a', 'a', 'b', 'u'),
+            source: fc.constantFrom<Source>('a', 'a', 'b', UNTITLED),
             values: fc.array(fc.nat(2), { maxLength: 4, minLength: 4 }),
         }),
         weight: 4,
@@ -102,13 +97,12 @@ const opArb: fc.Arbitrary<Op> = fc.oneof(
     { arbitrary: fc.constant({ op: 'stop' as const }), weight: 1 },
     {
         arbitrary: fc.record({
-            op: fc.constant('save' as const),
-            playing: fc.boolean(),
-            source: fc.constantFrom('a' as const, 'b' as const),
-            text: fc.nat(2),
+            op: fc.constant('star' as const),
+            source: fc.constantFrom<Source>('a', 'a', 'b', UNTITLED),
         }),
-        weight: 2,
+        weight: 3,
     },
+    { arbitrary: fc.constant({ op: 'saveUntitled' as const }), weight: 1 },
 );
 
 /** Lets the recorder's queued work run. */
@@ -136,30 +130,31 @@ async function runScenario(ops: Op[]): Promise<void> {
         submit,
         updateIds,
     } = playedRunsWithEngine();
-    const store = new MemoryStore(DISK);
+    const store = new MemoryStore();
     const recorder = new HistoryRecorder({
         playedRuns,
         transport: () => ({ bar: 3, bpm: 120 }),
     });
     recorder.setStore(store);
     const events: ModelEvent[] = [];
-    /** The file of each buffer as the recorder knows it: a run names it, and saving an untitled one. */
-    const files = new Map<string, string | undefined>();
+    const files = new Map<string, string>(Object.entries(FILES));
+    const fileOf = (source: string) => files.get(source) ?? source;
     let key: string | null | undefined;
     playedRuns.watchPlayed((played: PlayedSubmission | null, revised) =>
         events.push({
             control: revised ? key : undefined,
             kind: 'played',
             played: played && {
-                file: played.sourceId ? files.get(played.sourceId) : undefined,
+                file: fileOf(played.sourceId!),
                 source: played.source,
+                updateId: played.updateId,
             },
             ts: Date.now(),
         }),
     );
     let nextId = 1;
     /** The run waiting to land; a newer one takes its place. */
-    let waiting: number | null = null;
+    let waiting: { id: number; source: string } | null = null;
 
     for (const op of ops) {
         switch (op.op) {
@@ -179,25 +174,26 @@ async function runScenario(ops: Op[]): Promise<void> {
                     );
                 });
                 const id = nextId++;
-                files.set(op.source, FILES[op.source]);
                 recorder.noteSubmitted(id, {
-                    filePath: FILES[op.source],
+                    filePath: files.get(op.source),
                     sourceId: op.source,
                 });
                 submit(id, snapshots, op.source);
-                waiting = id;
+                waiting = { id, source: op.source };
                 break;
             }
             case 'settle': {
                 if (waiting !== null) {
-                    (op.applied ? land : cancel)(waiting);
+                    (op.applied ? land : cancel)(waiting.id);
                     waiting = null;
                 }
                 break;
             }
             case 'control':
                 key = op.codeOnly ? null : op.key;
-                recorder.controlEdit(key, () => moveSlider(op.key, op.value));
+                recorder.controlEdit({ key }, () =>
+                    moveSlider(op.key, op.value),
+                );
                 key = undefined;
                 break;
             case 'poll':
@@ -210,44 +206,36 @@ async function runScenario(ops: Op[]): Promise<void> {
                 clear();
                 waiting = null;
                 break;
-            case 'save': {
-                const playing = playedRuns.played();
-                const text =
-                    op.playing && playing ? playing.source : `saved ${op.text}`;
-                const file = FILES[op.source]!;
-                // Half the saves are of the untitled buffer, once it ran.
-                if (
-                    op.playing &&
-                    files.has('u') &&
-                    files.get('u') === undefined
-                ) {
-                    files.set('u', file);
-                    if (playing?.sourceId === 'u') {
-                        events.push({
-                            control: undefined,
-                            kind: 'played',
-                            played: { file, source: playing.source },
-                            ts: Date.now(),
-                        });
-                    }
-                    recorder.noteUntitledSaved('u', file);
-                }
+            case 'star': {
+                const file = fileOf(op.source);
+                const starring = recorder.star(file, '', undefined);
+                const held = playedRuns.waiting()?.updateId ?? null;
+                const isHeld = waiting?.source === op.source;
                 events.push({
                     file,
-                    kind: 'save',
-                    text,
-                    ts: Date.now(),
+                    kind: 'star',
+                    waiting: isHeld ? held : null,
                 });
-                recorder.noteSave(file, text);
+                await starring;
                 break;
             }
+            case 'saveUntitled':
+                if (!files.has(UNTITLED)) {
+                    playedRuns.played();
+                    files.set(UNTITLED, SAVED_AS);
+                    events.push({
+                        from: UNTITLED,
+                        kind: 'saved',
+                        to: SAVED_AS,
+                    });
+                    recorder.noteUntitledSaved(UNTITLED, SAVED_AS);
+                }
+                break;
         }
         await drain();
     }
     await recorder.flush();
-    const expected = recorderModel(events, DISK, CONTROL_WINDOW_MS);
-    expect(store.written('u')).toEqual(expected.updates);
-    expect(store.written('s')).toEqual(expected.saves);
+    expect(store.updates()).toEqual(recorderModel(events, CONTROL_WINDOW_MS));
 }
 
 beforeEach(() => {
@@ -267,7 +255,7 @@ afterEach(() => {
 });
 
 describe('HistoryRecorder', () => {
-    it('records one update per change in what plays and every save, as the model does', async () => {
+    it('records one update per change in what plays and stars the right one, as the model does', async () => {
         await fc.assert(
             fc.asyncProperty(
                 fc.array(opArb, { maxLength: 60, minLength: 20, size: 'max' }),

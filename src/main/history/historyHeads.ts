@@ -1,17 +1,11 @@
 import type { HistoryFold } from './historyFold';
-import type { HistoryRecord, SaveRecord, UpdateRecord } from './historyRecords';
+import type { HistoryRecord, UpdateRecord } from './historyRecords';
 
-/** An update or save new ones follow. */
+/** An update the next one may follow. */
 export interface HeadNode {
     id: string;
     src: string;
     ts: number;
-}
-
-/** The update the next update follows, and the save the next save does. */
-export interface Heads {
-    updateHead: HeadNode | null;
-    saveHead: HeadNode | null;
 }
 
 export const headOf = ({ id, src, ts }: HeadNode): HeadNode => ({
@@ -22,40 +16,38 @@ export const headOf = ({ id, src, ts }: HeadNode): HeadNode => ({
 
 /** The one of `tips`, oldest first, holding `text`, else the newest. */
 function pickHead(
-    tips: readonly (UpdateRecord | SaveRecord)[],
+    tips: readonly UpdateRecord[],
     text: string | null,
 ): HeadNode | null {
     const tip = tips.find(({ src }) => src === text) ?? tips.at(-1);
     return tip ? headOf(tip) : null;
 }
 
-/** Where a history read from disk continues, given its file's text. */
-export const headsOf = (fold: HistoryFold, diskText: string | null): Heads => ({
-    saveHead: pickHead(fold.saveTips, diskText),
-    updateHead: pickHead(fold.updateTips, diskText),
-});
+/** The update a history read from disk continues from, given its file's text. */
+export const headIn = (
+    fold: HistoryFold,
+    diskText: string | null,
+): HeadNode | null => pickHead(fold.tips, diskText);
 
 /**
- * `heads` once another writer added `arrived` to the history: the newest of
+ * `head` once another writer added `arrived` to the history: the newest of
  * its tips when the file's text came with them, as a git pull brings both.
- * Otherwise the file still holds what `heads` do, and they stay.
+ * Otherwise the file still holds what `head` does, and it stays.
  */
-export function headsAfter(
-    heads: Heads,
+export function headAfter(
+    head: HeadNode | null,
     fold: HistoryFold,
     arrived: readonly HistoryRecord[],
     diskText: string | null,
-): Heads {
-    if (!arrived.some((r) => 'src' in r && r.src === diskText)) {
-        return heads;
+): HeadNode | null {
+    if (!arrived.some((r) => r.t === 'u' && r.src === diskText)) {
+        return head;
     }
     const ids = new Set(arrived.map(({ id }) => id));
-    const isNew = ({ id }: { id: string }) => ids.has(id);
-    return {
-        saveHead:
-            pickHead(fold.saveTips.filter(isNew), diskText) ?? heads.saveHead,
-        updateHead:
-            pickHead(fold.updateTips.filter(isNew), diskText) ??
-            heads.updateHead,
-    };
+    return (
+        pickHead(
+            fold.tips.filter(({ id }) => ids.has(id)),
+            diskText,
+        ) ?? head
+    );
 }

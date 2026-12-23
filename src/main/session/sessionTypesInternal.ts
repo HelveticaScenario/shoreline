@@ -1,7 +1,7 @@
 import type { ModuleSchema, SessionClockConfig } from '@modular/core';
 import type { CodeStyle } from '@shoreline/lang';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
-import type { HistoryReader } from '../history/historyAccess';
+import type { HistoryMarker } from '../history/historyAccess';
 import type {
     CommittedSlot,
     SlotMergePlan,
@@ -13,6 +13,7 @@ import type {
     SessionCursorEvent,
     SessionPathDeletedEvent,
     SessionPathRenamedEvent,
+    SessionPlaybackRunResult,
     SessionPlaybackCommand,
     SessionSnapshot,
     SessionYjsUpdateEvent,
@@ -92,8 +93,15 @@ export interface SessionHostBridge {
     discardPreparedSessionPatch: () => void;
     /** Read a workspace file for editor/Yjs display (stripping any version stamp). */
     readFileForEditor?: (absPath: string) => Promise<string>;
-    /** Write a workspace file from editor/Yjs content (adding any version stamp). */
-    writeFileFromEditor?: (absPath: string, content: string) => Promise<void>;
+    /**
+     * Write a workspace file from editor/Yjs content (adding any version
+     * stamp). A `fresh` one is first saved from an untitled buffer.
+     */
+    writeFileFromEditor?: (
+        absPath: string,
+        content: string,
+        fresh: boolean,
+    ) => Promise<void>;
     /** Delete/trash a workspace path safely. */
     trashPath?: (absPath: string) => Promise<void>;
     onStateChange: (snapshot: SessionSnapshot) => void;
@@ -104,14 +112,23 @@ export interface SessionHostBridge {
     /** High-frequency peer cursor update (kept off `SessionSnapshot` to avoid React re-renders). */
     onCursor?: (event: SessionCursorEvent) => void;
     /** Remote live control apply (sliders/toggle/mixer/inline panels on commit, `$btn` on press/release). */
-    onControlApply?: (event: SessionControlApplyEvent) => void;
+    /** `senderId` is the peer who made the edit, given on the host only. */
+    onControlApply?: (
+        event: SessionControlApplyEvent,
+        senderId?: string,
+    ) => void;
     onPlaybackCommand: (command: SessionPlaybackCommand) => void;
     onClockConfig: (config: SessionClockConfig | null) => void;
     onFileSaved: (filePath: string, content: string) => void;
     onPathRenamed?: (event: SessionPathRenamedEvent) => void;
+    /** Hears on the host of a run of `filePath` as it starts to be prepared. */
+    onRunStarting?: (
+        filePath: string,
+        run: Promise<SessionPlaybackRunResult>,
+    ) => void;
     onPathDeleted?: (event: SessionPathDeletedEvent) => void;
-    /** The host's patch histories, which guests read, by workspace-relative path. */
-    history?: HistoryReader;
+    /** The host's patch histories, which guests read and mark, by workspace-relative path. */
+    history?: HistoryMarker;
     /** On a guest: the host's history of the file at `filePath` gained records. */
     onHistoryChanged?: (filePath: string) => void;
 }

@@ -13,7 +13,7 @@ export type PendingRecord = HistoryRecord | (() => HistoryRecord);
 
 /** What a flush appended to one history file. */
 export interface AppendResult {
-    rootId: string;
+    historyId: string;
     records: HistoryRecord[];
     /** The file's size before the append, 0 when it did not exist. */
     sizeBefore: number;
@@ -23,9 +23,12 @@ export interface AppendResult {
     written: number;
 }
 
-/** The history file of root `rootId` in the `.shoreline` folder `shorelineDir`. */
-export function historyFilePath(shorelineDir: string, rootId: string): string {
-    return path.join(shorelineDir, 'history', `${rootId}.jsonl`);
+/** The history file of root `historyId` in the `.shoreline` folder `shorelineDir`. */
+export function historyFilePath(
+    shorelineDir: string,
+    historyId: string,
+): string {
+    return path.join(shorelineDir, 'history', `${historyId}.jsonl`);
 }
 
 /** The size of `file` and whether its last byte is a newline; size 0 when missing. */
@@ -97,7 +100,7 @@ function build(pending: readonly PendingRecord[]): HistoryRecord[] {
  */
 export class HistoryWriter {
     private readonly queues = new Map<string, PendingRecord[]>();
-    /** Records taken from the queues to write and not yet appended, by root id. */
+    /** Records taken from the queues to write and not yet appended, by history id. */
     private readonly unwritten = new Map<string, HistoryRecord[]>();
     private timer: ReturnType<typeof setTimeout> | null = null;
     private writes: Promise<void> = Promise.resolve();
@@ -109,25 +112,25 @@ export class HistoryWriter {
         private readonly onAppended: (result: AppendResult) => void = () => {},
     ) {}
 
-    /** Queues `record` for the history file of `rootId`. */
-    append(rootId: string, record: PendingRecord): void {
-        const queue = this.queues.get(rootId);
+    /** Queues `record` for the history file of `historyId`. */
+    append(historyId: string, record: PendingRecord): void {
+        const queue = this.queues.get(historyId);
         if (queue) {
             queue.push(record);
         } else {
-            this.queues.set(rootId, [record]);
+            this.queues.set(historyId, [record]);
         }
         this.schedule(FLUSH_INTERVAL_MS);
     }
 
-    /** The records for `rootId`'s file not yet on disk, oldest first, built now. */
-    pending(rootId: string): HistoryRecord[] {
-        const queue = this.queues.get(rootId);
+    /** The records for `historyId`'s file not yet on disk, oldest first, built now. */
+    pending(historyId: string): HistoryRecord[] {
+        const queue = this.queues.get(historyId);
         const built = queue ? build(queue) : [];
         if (queue) {
-            this.queues.set(rootId, built);
+            this.queues.set(historyId, built);
         }
-        return [...(this.unwritten.get(rootId) ?? []), ...built];
+        return [...(this.unwritten.get(historyId) ?? []), ...built];
     }
 
     /** Writes every queued record; settles once they and every earlier write are on disk, or failed. */
@@ -136,9 +139,9 @@ export class HistoryWriter {
             clearTimeout(this.timer);
             this.timer = null;
         }
-        for (const [rootId, queue] of this.queues) {
-            this.unwritten.set(rootId, [
-                ...(this.unwritten.get(rootId) ?? []),
+        for (const [historyId, queue] of this.queues) {
+            this.unwritten.set(historyId, [
+                ...(this.unwritten.get(historyId) ?? []),
                 ...build(queue),
             ]);
         }
@@ -155,15 +158,18 @@ export class HistoryWriter {
     }
 
     private async writeUnwritten(): Promise<void> {
-        for (const [rootId, records] of [...this.unwritten]) {
-            if (records.length === 0 || !(await this.write(rootId, records))) {
+        for (const [historyId, records] of [...this.unwritten]) {
+            if (
+                records.length === 0 ||
+                !(await this.write(historyId, records))
+            ) {
                 continue;
             }
-            const rest = this.unwritten.get(rootId)!.slice(records.length);
+            const rest = this.unwritten.get(historyId)!.slice(records.length);
             if (rest.length > 0) {
-                this.unwritten.set(rootId, rest);
+                this.unwritten.set(historyId, rest);
             } else {
-                this.unwritten.delete(rootId);
+                this.unwritten.delete(historyId);
             }
         }
         if (this.unwritten.size > 0) {
@@ -171,12 +177,12 @@ export class HistoryWriter {
         }
     }
 
-    /** Appends `records` to `rootId`'s file; false when that failed. */
+    /** Appends `records` to `historyId`'s file; false when that failed. */
     private async write(
-        rootId: string,
+        historyId: string,
         records: HistoryRecord[],
     ): Promise<boolean> {
-        const file = historyFilePath(this.shorelineDir, rootId);
+        const file = historyFilePath(this.shorelineDir, historyId);
         let sizeBefore: number;
         let text: string;
         try {
@@ -203,7 +209,7 @@ export class HistoryWriter {
             this.onAppended({
                 after: await fs.promises.stat(file),
                 records,
-                rootId,
+                historyId,
                 sizeBefore,
                 written: Buffer.byteLength(text, 'utf8'),
             });

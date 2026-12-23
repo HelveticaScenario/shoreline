@@ -3,81 +3,55 @@ import type { HistoryRow } from '../../shared/historyTypes';
 import { openHistoryPreview, useHistoryPreview } from './historyPreviewStore';
 import { HistoryRows } from './HistoryRows';
 import {
-    defaultViewKind,
     HISTORY_VIEW_KINDS,
     type HistoryViewKind,
     shownRows,
 } from './historyViews';
-import {
-    type HistoryState,
-    type HistoryTarget,
-    useHistory,
-} from './useHistory';
+import { useHistory } from './useHistory';
 import './HistoryPanel.css';
 
 const VIEW_STORAGE_KEY = 'modular_history_view';
 
-/** The view last chosen, or null before any was. */
-function readViewKind(): HistoryViewKind | null {
+/** The view last chosen. */
+function readViewKind(): HistoryViewKind {
     try {
         const stored = window.localStorage.getItem(VIEW_STORAGE_KEY);
-        return (
-            HISTORY_VIEW_KINDS.find(({ kind }) => kind === stored)?.kind ?? null
-        );
+        return HISTORY_VIEW_KINDS.find((kind) => kind === stored) ?? 'all';
     } catch {
-        return null;
+        return 'all';
     }
 }
 
-const EMPTY_MESSAGES: Record<
-    Exclude<HistoryState['status'], 'ready' | 'loading'>,
-    string
-> = {
-    none: 'Open a patch to see its history.',
-    outside: 'Only patches in the workspace folder keep a history.',
-    untitled: 'History starts when this buffer is first saved.',
+const EMPTY_VIEW_MESSAGES: Record<HistoryViewKind, string> = {
+    all: 'No updates yet.',
+    labelled: 'Nothing labelled yet. Label a row from its menu.',
+    starred: 'Nothing starred yet. Saving stars what the patch plays.',
 };
 
-function emptyViewMessage(kind: HistoryViewKind, guest: boolean): string {
-    switch (kind) {
-        case 'saves':
-            return 'No saves yet.';
-        case 'tagged':
-            return guest
-                ? 'Nothing tagged yet.'
-                : 'Nothing tagged yet. Star or label a row from its menu.';
-        case 'updates':
-            return 'No updates yet.';
-    }
-}
-
 /**
- * The History tab: the active patch's saves, tagged nodes and updates on
- * branch rails. A session guest browses the host's history read-only.
+ * The History tab: what the active patch has played, on branch rails. A
+ * session guest browses and marks the host's history but restores nothing.
  */
 export function HistoryPanel({
     target,
     guest,
 }: {
-    target: HistoryTarget;
+    /** The patch whose history shows (`historyTargetOf`). */
+    target: string | null;
     guest: boolean;
 }) {
     const { state, tag } = useHistory(target, guest);
     const preview = useHistoryPreview();
     const open = (row: HistoryRow) => {
-        if (target.kind === 'file') {
-            openHistoryPreview(target.filePath, row, guest).catch(
-                (error: unknown) => {
-                    console.error('Failed to read the history node:', error);
-                },
-            );
+        if (target !== null) {
+            openHistoryPreview(target, row, guest).catch((error: unknown) => {
+                console.error('Failed to read the history update:', error);
+            });
         }
     };
-    const [chosen, setChosen] = useState(readViewKind);
-    const view = state.status === 'ready' ? state.view : null;
-    const kind = chosen ?? (view ? defaultViewKind(view) : 'saves');
+    const [kind, setKind] = useState(readViewKind);
     const chooseKind = (next: HistoryViewKind) => {
-        setChosen(next);
+        setKind(next);
         try {
             window.localStorage.setItem(VIEW_STORAGE_KEY, next);
         } catch {
@@ -88,29 +62,29 @@ export function HistoryPanel({
     let body;
     if (state.status === 'loading') {
         body = null;
-    } else if (state.status !== 'ready') {
-        body = <p className="history-empty">{EMPTY_MESSAGES[state.status]}</p>;
-    } else if (view === null) {
+    } else if (state.status === 'none') {
+        body = (
+            <p className="history-empty">Open a patch to see its history.</p>
+        );
+    } else if (state.view === null) {
         body = (
             <p className="history-empty">
-                No history yet. Running or saving this patch starts it.
+                No history yet. Playing this patch starts it.
             </p>
         );
     } else {
-        const shown = shownRows(view, kind);
+        const shown = shownRows(state.view, kind);
         body =
             shown.rows.length === 0 ? (
-                <p className="history-empty">{emptyViewMessage(kind, guest)}</p>
+                <p className="history-empty">{EMPTY_VIEW_MESSAGES[kind]}</p>
             ) : (
                 <HistoryRows
-                    // Another file or view starts from its newest row.
+                    // Another patch or view starts from its newest row.
                     key={JSON.stringify([target, kind])}
                     shown={shown}
-                    guest={guest}
                     previewing={
-                        target.kind === 'file' &&
-                        preview?.filePath === target.filePath
-                            ? preview.row.id
+                        preview?.filePath === target
+                            ? preview?.row.id
                             : undefined
                     }
                     onTag={tag}
@@ -126,18 +100,39 @@ export function HistoryPanel({
                 role="tablist"
                 aria-label="History views"
             >
-                {HISTORY_VIEW_KINDS.map(({ kind: k, label }) => (
-                    <button
-                        key={k}
-                        role="tab"
-                        aria-selected={k === kind}
-                        className={k === kind ? 'active' : ''}
-                        onClick={() => chooseKind(k)}
-                    >
-                        {label}
-                    </button>
-                ))}
+                <button
+                    role="tab"
+                    aria-selected={kind === 'all'}
+                    className={kind === 'all' ? 'active' : ''}
+                    onClick={() => chooseKind('all')}
+                >
+                    All
+                </button>
+                <button
+                    role="tab"
+                    aria-selected={kind !== 'all'}
+                    className={kind === 'all' ? '' : 'active'}
+                    onClick={() => {
+                        if (kind === 'all') {
+                            chooseKind('starred');
+                        }
+                    }}
+                >
+                    Starred
+                </button>
             </div>
+            {kind !== 'all' && (
+                <label className="history-labelled-only">
+                    <input
+                        type="checkbox"
+                        checked={kind === 'labelled'}
+                        onChange={({ target: { checked } }) =>
+                            chooseKind(checked ? 'labelled' : 'starred')
+                        }
+                    />
+                    Labelled only
+                </label>
+            )}
             {body}
         </div>
     );

@@ -1,11 +1,15 @@
 import type { Synthesizer } from '@modular/core';
-import type { CommittedSlots, PlayedSubmission } from './committedSlots';
+import type {
+    CommittedSlots,
+    PlayedSubmission,
+    StandingSubmission,
+} from './committedSlots';
 
 /** How often runs still waiting on the engine are looked at while someone listens. */
 const WAITING_POLL_MS = 250;
 
 /**
- * Called with what plays each time it changes; null once nothing does.
+ * Called with what plays each time it changes or a run lands; null once nothing does.
  * `revised` is true when a control edit made the change, false when a run
  * landed or the engine stopped.
  */
@@ -15,14 +19,14 @@ export type PlayedListener = (
 ) => void;
 
 /**
- * Tells listeners when the source or buffer of what the engine plays changes.
+ * Tells listeners when a run lands and when a control edit changes what plays.
  * Whoever changes `committedSlots` says so through this class, which reads
  * which run landed from the update ids the engine reports.
  */
 export class PlayedRuns {
     private readonly listeners = new Set<PlayedListener>();
     /** What plays as listeners last heard it. */
-    private heard: Pick<PlayedSubmission, 'source' | 'sourceId'> | null = null;
+    private heard: Pick<PlayedSubmission, 'source' | 'updateId'> | null = null;
     private poll: ReturnType<typeof setInterval> | null = null;
 
     constructor(
@@ -34,6 +38,18 @@ export class PlayedRuns {
     played(): PlayedSubmission | null {
         this.check(false);
         return this.playedNow();
+    }
+
+    /** The run the engine holds for its bar, or null when none will change what plays. */
+    waiting(): StandingSubmission | null {
+        const standing = this.committedSlots.standing(...this.updateIds());
+        const held = standing.find(({ waiting }) => waiting);
+        const played = this.playedNow();
+        return held &&
+            (held.source !== played?.source ||
+                held.sourceId !== played.sourceId)
+            ? held
+            : null;
     }
 
     /** Calls `listener` on every change until the returned function is called. */
@@ -114,13 +130,13 @@ export class PlayedRuns {
         const { heard } = this;
         if (
             played?.source === heard?.source &&
-            played?.sourceId === heard?.sourceId
+            played?.updateId === heard?.updateId
         ) {
             return;
         }
         this.heard = played && {
             source: played.source,
-            sourceId: played.sourceId,
+            updateId: played.updateId,
         };
         for (const listener of this.listeners) {
             listener(played, revised);

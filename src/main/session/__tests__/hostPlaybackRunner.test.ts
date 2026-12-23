@@ -44,6 +44,7 @@ function makeRunner({
 } = {}) {
     let disposed = false;
     const finalizeRun = vi.fn(() => COMMAND);
+    const onRunStarting = vi.fn();
     const prepareRun = vi.fn((_path: string, source: string) => ({ source }));
     const assetBarrier = {
         cancel: vi.fn(() => true),
@@ -55,6 +56,7 @@ function makeRunner({
         assetStore: { waitReady: () => Promise.resolve(manifest) },
         bridge: {
             discardPreparedSessionPatch: vi.fn(),
+            onRunStarting,
             prepareSessionPatch: hostPrepare,
         },
         controlQueue: { clearBuffer: vi.fn(), drain: () => Promise.resolve() },
@@ -92,6 +94,7 @@ function makeRunner({
             disposed = true;
         },
         finalizeRun,
+        onRunStarting,
         prepareRun,
         run,
         runner,
@@ -102,6 +105,20 @@ describe('a session run', () => {
     test('settles to the command it committed', async () => {
         const { run } = makeRunner();
         await expect(run()).resolves.toBe(COMMAND);
+    });
+
+    test('is announced as it starts to be prepared', async () => {
+        const validation = gate<void>();
+        const { finalizeRun, onRunStarting, run } = makeRunner({
+            validate: () => validation.promise,
+        });
+        const pending = run();
+        await vi.waitFor(() => expect(onRunStarting).toHaveBeenCalledOnce());
+        expect(onRunStarting.mock.calls[0][0]).toBe('song.sl');
+        expect(finalizeRun).not.toHaveBeenCalled();
+        validation.release();
+        await expect(onRunStarting.mock.calls[0][1]).resolves.toBe(COMMAND);
+        await pending;
     });
 
     test('superseded by a newer run settles as cancelled, and only the newer one commits', async () => {

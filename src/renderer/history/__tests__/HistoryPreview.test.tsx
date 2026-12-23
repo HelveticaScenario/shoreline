@@ -55,7 +55,7 @@ const fakes = vi.hoisted(() => {
     return {
         api: {
             history: {
-                get: vi.fn(),
+                holds: vi.fn(),
                 restore: vi.fn(),
                 source: vi.fn(),
                 undoRestore: vi.fn(async () => {}),
@@ -104,7 +104,6 @@ const ROW: HistoryRow = {
     bpm: 120,
     facets: ['+pad', 'bass: cutoff 1200'],
     id: 'n',
-    kind: 'update',
     labels: [],
     prev: 'u0',
     starred: false,
@@ -161,7 +160,7 @@ afterEach(() => {
 });
 
 describe('HistoryPreview', () => {
-    test("shows the node read-only under a banner naming it, the buffer's differences marked", async () => {
+    test("shows the update read-only under a banner naming it, the buffer's differences marked", async () => {
         const { editor: ed } = liveEditor();
         mount(<HistoryPreview liveEditor={ed} shared={false} />);
         expect(banner()).toBeNull();
@@ -235,16 +234,37 @@ describe('HistoryPreview', () => {
         expect(button('Restore')).toBeUndefined();
     });
 
-    test("Restore loads the node into the buffer and closes, stashing the buffer's unsaved text", async () => {
+    test('Restore loads the update into the buffer and closes', async () => {
         const { editor: ed, live } = liveEditor();
-        fakes.api.history.get.mockResolvedValue(null);
+        fakes.api.history.holds.mockResolvedValue(true);
         fakes.api.history.restore.mockResolvedValue(NODE);
         mount(<HistoryPreview liveEditor={ed} shared={false} />);
         await open();
         await act(async () => button('Restore')!.click());
-        expect(fakes.api.history.restore).toHaveBeenCalledWith(FILE, 'n', LIVE);
+        expect(fakes.api.history.holds).toHaveBeenCalledWith(FILE, LIVE);
+        expect(fakes.api.history.restore).toHaveBeenCalledWith(FILE, 'n');
         expect(live.text()).toBe(NODE);
         expect(banner()).toBeNull();
+    });
+
+    test('asks before a Restore replaces code that never played', async () => {
+        const { editor: ed, live } = liveEditor();
+        fakes.api.history.holds.mockResolvedValue(false);
+        fakes.api.history.restore.mockResolvedValue(NODE);
+        const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+        mount(<HistoryPreview liveEditor={ed} shared={false} />);
+        await open();
+        await act(async () => button('Restore')!.click());
+        expect(confirm).toHaveBeenCalledWith(
+            expect.stringContaining("haven't played"),
+        );
+        expect(fakes.api.history.restore).not.toHaveBeenCalled();
+        expect(live.text()).toBe(LIVE);
+
+        confirm.mockReturnValue(true);
+        await act(async () => button('Restore')!.click());
+        expect(live.text()).toBe(NODE);
+        confirm.mockRestore();
     });
 
     test('asks before a Restore replaces a buffer other players edit', async () => {

@@ -3,14 +3,14 @@ import { z } from 'zod';
 
 /**
  * The records of a patch history file, one JSON object per line. Records are
- * never edited or removed; ids are random or content hashes, so the lines of
- * two machines' copies of one file union into one history.
+ * never edited or removed and their ids are random, so the lines of two
+ * machines' copies of one file union into one history.
  */
 
 const updateSchema = z.object({
     t: z.literal('u'),
     id: z.string().min(1),
-    /** The update this one follows; null for the root. */
+    /** The update this one follows; null for the first. */
     prev: z.string().nullable(),
     ts: z.number(),
     /** The source the engine played. */
@@ -22,20 +22,8 @@ const updateSchema = z.object({
     bar: z.number().optional(),
     /** A live control edit made this change. */
     control: z.literal(true).optional(),
-});
-
-const saveSchema = z.object({
-    t: z.literal('s'),
-    id: z.string().min(1),
-    /** The save this one follows on the save spine; null for the first. */
-    prev: z.string().nullable(),
-    ts: z.number(),
-    /** The buffer text exactly as saved, broken or unapplied. */
-    src: z.string(),
-    /** The update playing when the saved text is what it plays. */
-    u: z.string().optional(),
-    /** Unsaved buffer text kept before a restore replaced it. */
-    stash: z.literal(true).optional(),
+    /** The name of the session player who made this change. */
+    by: z.string().optional(),
 });
 
 const tagSchema = z.object({
@@ -47,6 +35,8 @@ const tagSchema = z.object({
     name: z.string(),
     /** The tagged node. */
     node: z.string(),
+    /** The name of the session player who tagged it. */
+    by: z.string().optional(),
 });
 
 const pathSchema = z.object({
@@ -55,17 +45,17 @@ const pathSchema = z.object({
     ts: z.number(),
     /** Workspace-relative, `/`-separated. */
     path: z.string().min(1),
+    /** The id in the file's header when it is a copy of that history's patch. */
+    copyOf: z.string().optional(),
 });
 
 const recordSchema = z.discriminatedUnion('t', [
     updateSchema,
-    saveSchema,
     tagSchema,
     pathSchema,
 ]);
 
 export type UpdateRecord = z.infer<typeof updateSchema>;
-export type SaveRecord = z.infer<typeof saveSchema>;
 export type TagRecord = z.infer<typeof tagSchema>;
 export type PathRecord = z.infer<typeof pathSchema>;
 export type HistoryRecord = z.infer<typeof recordSchema>;
@@ -116,11 +106,11 @@ export const stampAfter = (
     Math.max(now, ...earlier.map((node) => (node ? node.ts + 1 : now)));
 
 /**
- * The id of the root of the history of the file at workspace-relative
- * `relPath` holding `text`, which names its history file. Machines that open
- * the same file offline agree on it; equal text at two paths does not.
+ * The id of a new history for the file at workspace-relative `relPath` holding
+ * `text` and no id of its own. Machines that start on the same file offline
+ * agree on it; equal text at two paths does not.
  */
-export function rootIdOf(relPath: string, text: string): string {
+export function historyIdOf(relPath: string, text: string): string {
     return createHash('sha256')
         .update(`${relPath}\0${text}`)
         .digest('hex')

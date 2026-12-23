@@ -1,6 +1,9 @@
 import fs from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
-import { stripPatchVersionStamp } from '../../shared/patchVersionStamp';
+import {
+    patchIdOf,
+    stripPatchVersionStamp,
+} from '../../shared/patchVersionStamp';
 import { parseLines, type HistoryRecord } from './historyRecords';
 
 /** A file's size and modification time, which tell whether another writer appended. */
@@ -9,12 +12,20 @@ export interface FileStamp {
     mtimeMs: number;
 }
 
-/** The text of the patch file at `absPath` as the editor holds it, or null when unreadable. */
-export async function readPatchText(absPath: string): Promise<string | null> {
+/** A patch file as the editor holds it, and the history id its header holds. */
+export interface PatchFile {
+    id: string | null;
+    text: string;
+}
+
+/** The patch file at `absPath`, or null when unreadable. */
+export function readPatchFile(absPath: string): PatchFile | null {
     try {
-        return stripPatchVersionStamp(
-            await fs.promises.readFile(absPath, 'utf8'),
-        );
+        const content = fs.readFileSync(absPath, 'utf8');
+        return {
+            id: patchIdOf(content),
+            text: stripPatchVersionStamp(content),
+        };
     } catch {
         return null;
     }

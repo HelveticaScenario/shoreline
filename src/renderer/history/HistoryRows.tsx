@@ -66,7 +66,6 @@ function LabelField({
 function HistoryRowItem({
     shown: { rail, row, sounding },
     width,
-    guest,
     previewing,
     labelField,
     onMenu,
@@ -74,27 +73,25 @@ function HistoryRowItem({
 }: {
     shown: ShownRow;
     width: number;
-    guest: boolean;
-    /** The node is shown over the editor. */
+    /** The update is shown over the editor. */
     previewing: boolean;
     /** The field naming a label of this row, while it is open. */
     labelField: ReactNode;
     onMenu: () => void;
     onOpen: () => void;
 }) {
-    const marker = row.stash ? 'stash' : row.kind;
     return (
         <div
             className="history-row"
             data-id={row.id}
-            data-kind={marker}
+            data-starred={row.starred || undefined}
             data-previewing={previewing || undefined}
             data-sounding={sounding || undefined}
             aria-current={sounding || undefined}
             tabIndex={0}
             title="Preview against the buffer"
             onClick={onOpen}
-            onContextMenu={guest ? undefined : onMenu}
+            onContextMenu={onMenu}
             onKeyDown={(event) => {
                 if (
                     event.target === event.currentTarget &&
@@ -107,7 +104,7 @@ function HistoryRowItem({
             <RowRails
                 rail={rail}
                 width={width}
-                marker={marker}
+                starred={row.starred}
                 sounding={sounding}
             />
             <div className="history-row-body">
@@ -119,6 +116,9 @@ function HistoryRowItem({
                         <span>{Math.round(row.bpm * 10) / 10} bpm</span>
                     )}
                     {row.bar !== undefined && <span>bar {row.bar + 1}</span>}
+                    {row.by !== undefined && (
+                        <span className="history-row-by">{row.by}</span>
+                    )}
                     {row.starred && (
                         <Star
                             className="history-row-star"
@@ -126,20 +126,18 @@ function HistoryRowItem({
                             aria-label="Starred"
                         />
                     )}
-                    {!guest && (
-                        <button
-                            className="history-row-menu-button"
-                            aria-label="Star or label"
-                            aria-haspopup="menu"
-                            title="Star or label"
-                            onClick={(event) => {
-                                event.stopPropagation();
-                                onMenu();
-                            }}
-                        >
-                            <Ellipsis size={14} aria-hidden />
-                        </button>
-                    )}
+                    <button
+                        className="history-row-menu-button"
+                        aria-label="Star or label"
+                        aria-haspopup="menu"
+                        title="Star or label"
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            onMenu();
+                        }}
+                    >
+                        <Ellipsis size={14} aria-hidden />
+                    </button>
                 </div>
                 {(row.labels.length > 0 || labelField) && (
                     <div className="history-row-tags">
@@ -168,14 +166,12 @@ function HistoryRowItem({
  */
 export function HistoryRows({
     shown: { rows, width },
-    guest,
     previewing,
     onTag,
     onOpen,
 }: {
     shown: ShownRows;
-    guest: boolean;
-    /** The id of the node shown over the editor. */
+    /** The id of the update shown over the editor. */
     previewing: string | undefined;
     onTag: (edit: TagEdit) => void;
     onOpen: (row: HistoryRow) => void;
@@ -215,7 +211,6 @@ export function HistoryRows({
                             <HistoryRowItem
                                 shown={rows[item.index]}
                                 width={width}
-                                guest={guest}
                                 previewing={previewing === row.id}
                                 labelField={
                                     naming?.node === row.id && (

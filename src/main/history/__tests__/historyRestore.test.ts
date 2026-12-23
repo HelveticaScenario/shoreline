@@ -12,7 +12,7 @@ import { parseLines, type UpdateRecord } from '../historyRecords';
 import { HistoryStore } from '../historyStore';
 import { historyFilePath } from '../historyWriter';
 
-const ROOT_TEXT = 'bass: $saw("c2")';
+const FIRST = 'bass: $saw("c2")';
 const PLAYED = `${sliderText('cut', 1)}\nbass: $saw("c3")`;
 const TWEAKED = `${sliderText('cut', 2)}\nbass: $saw("c3")`;
 
@@ -21,7 +21,7 @@ let file: string;
 beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'history-restore-'));
     file = path.join(root, 'song.sl');
-    fs.writeFileSync(file, ROOT_TEXT);
+    fs.writeFileSync(file, FIRST);
 });
 afterEach(() => {
     fs.rmSync(root, { force: true, recursive: true });
@@ -56,13 +56,14 @@ function setup() {
         await recorder.flush();
     };
     /** Moves the slider of `PLAYED` to 2, which then plays `TWEAKED`. */
-    const tweak = () => recorder.controlEdit('cut', () => moveSlider('cut', 2));
+    const tweak = () =>
+        recorder.controlEdit({ key: 'cut' }, () => moveSlider('cut', 2));
     const updates = async (): Promise<UpdateRecord[]> => {
         await recorder.flush();
-        const { rootId } = (await store.open(file))!;
+        const { historyId } = (await store.open(file))!;
         return parseLines(
             fs.readFileSync(
-                historyFilePath(path.join(root, '.shoreline'), rootId),
+                historyFilePath(path.join(root, '.shoreline'), historyId),
                 'utf8',
             ),
         ).filter((r): r is UpdateRecord => r.t === 'u');
@@ -75,160 +76,146 @@ function setup() {
         clear,
         idOf,
         land,
-        recorder,
         submit,
         tweak,
         updates,
     };
 }
 
+/** Plays `FIRST`, then `PLAYED`. */
+const start = async (
+    land: (id: number) => Promise<void>,
+    submit: (source: string) => number,
+) => {
+    await land(submit(FIRST));
+    await land(submit(PLAYED));
+};
+
 const parentOf = (all: UpdateRecord[], src: string) =>
     all.find((u) => u.src === src)!.prev;
 
-describe('restoring a node while another plays', () => {
+describe('restoring an update while another plays', () => {
     it('keeps what plays the parent of its control edits until a later run lands', async () => {
         const { access, idOf, land, submit, tweak, updates } = setup();
-        await land(submit(PLAYED));
-        const rootId = await idOf(ROOT_TEXT);
+        await start(land, submit);
+        const first = await idOf(FIRST);
         const playing = await idOf(PLAYED);
 
-        await access.restore(file, rootId, ROOT_TEXT);
-        expect((await access.view(file))!.head).toBe(rootId);
+        await access.restore(file, first);
         tweak();
         await land(submit('bass: $saw("e2")'));
 
         const all = await updates();
         expect(parentOf(all, TWEAKED)).toBe(playing);
-        expect(parentOf(all, 'bass: $saw("e2")')).toBe(rootId);
+        expect(parentOf(all, 'bass: $saw("e2")')).toBe(first);
     });
 
     it('follows what plays with a run submitted before the restore that lands after it', async () => {
         const { access, idOf, land, submit, updates } = setup();
-        await land(submit(PLAYED));
-        const rootId = await idOf(ROOT_TEXT);
+        await start(land, submit);
+        const first = await idOf(FIRST);
         const playing = await idOf(PLAYED);
 
         const queued = submit('bass: $saw("d3")');
-        await access.restore(file, rootId, ROOT_TEXT);
+        await access.restore(file, first);
         await land(queued);
         await land(submit('bass: $saw("e2")'));
 
         const all = await updates();
         expect(parentOf(all, 'bass: $saw("d3")')).toBe(playing);
-        expect(parentOf(all, 'bass: $saw("e2")')).toBe(rootId);
+        expect(parentOf(all, 'bass: $saw("e2")')).toBe(first);
     });
 });
 
 describe('a control update still taking edits', () => {
-    it('is listed and sounding, and its text is never stashed as unsaved', async () => {
+    it('is listed, sounding and held', async () => {
         const { access, idOf, land, submit, tweak, updates } = setup();
-        await land(submit(PLAYED));
-        const rootId = await idOf(ROOT_TEXT);
+        await start(land, submit);
         tweak();
 
         const view = (await access.view(file))!;
         expect(view.rows.map((r) => r.id)).toContain(view.sounding);
         expect(await access.source(file, view.sounding!)).toBe(TWEAKED);
+        expect(await access.holds(file, TWEAKED)).toBe(true);
 
-        await access.restore(file, rootId, TWEAKED);
-        await access.restore(file, rootId, 'bass: $saw("g1")');
-        const saves = (await access.view(file))!.rows.filter(
-            (r) => r.kind === 'save',
-        );
-        expect(saves).toHaveLength(1);
-        expect(await access.source(file, saves[0].id)).toBe('bass: $saw("g1")');
+        await access.restore(file, await idOf(FIRST));
         expect((await updates()).map((u) => u.id)).toContain(view.sounding);
     });
 });
 
-describe('the text a restore replaces', () => {
-    const stashes = async (access: ReturnType<typeof setup>['access']) =>
-        (await access.view(file))!.rows.filter((r) => r.stash);
-
-    it('is kept when it reached the file without history hearing of it', async () => {
-        const { access, idOf, land, submit } = setup();
-        await land(submit(PLAYED));
-        const pulled = 'bass: $saw("a1")';
-        fs.writeFileSync(file, pulled);
-
-        await access.restore(file, await idOf(ROOT_TEXT), pulled);
-        const kept = await stashes(access);
-        expect(kept).toHaveLength(1);
-        expect(await access.source(file, kept[0].id)).toBe(pulled);
+describe('text a restore would replace', () => {
+    it('is held once it played, and not when only the file has it', async () => {
+        const { access, land, submit } = setup();
+        expect(await access.holds(file, FIRST)).toBe(false);
+        await start(land, submit);
+        expect(await access.holds(file, FIRST)).toBe(true);
+        expect(await access.holds(file, 'bass: $saw(')).toBe(false);
+        fs.writeFileSync(file, 'bass: $saw("a1")');
+        expect(await access.holds(file, 'bass: $saw("a1")')).toBe(false);
     });
+});
 
-    it('is not kept again when it is a moment of the history', async () => {
+describe('a star after a restore', () => {
+    it('goes to the restored update until something newer plays', async () => {
         const { access, idOf, land, submit } = setup();
-        await land(submit(PLAYED));
-        await land(submit('bass: $saw("e2")'));
-        const rootId = await idOf(ROOT_TEXT);
+        await start(land, submit);
+        const first = await idOf(FIRST);
+        const starred = async () =>
+            (await access.view(file))!.rows
+                .filter((r) => r.starred)
+                .map((r) => r.id);
 
-        await access.restore(file, rootId, 'bass: $saw("e2")');
-        await access.restore(file, await idOf(PLAYED), ROOT_TEXT);
-        expect(await stashes(access)).toEqual([]);
+        await access.restore(file, first);
+        expect(await access.star(file, FIRST)).toEqual({
+            star: 'set',
+            unplayed: false,
+        });
+        expect(await starred()).toEqual([first]);
+
+        const next = 'bass: $saw("e2")';
+        await land(submit(next));
+        await access.star(file, next);
+        expect(await starred()).toEqual([first, await idOf(next)]);
     });
 });
 
 describe('undoing a restore', () => {
-    const saveOf = async (
-        { access }: ReturnType<typeof setup>,
-        src: string,
-    ) => {
-        const { rows } = (await access.view(file))!;
-        for (const row of rows.filter((r) => r.kind === 'save')) {
-            if ((await access.source(file, row.id)) === src) {
-                return row;
-            }
-        }
-        throw new Error(`No save of ${src}`);
-    };
-
-    it('puts the next run and save back where they were', async () => {
-        const history = setup();
-        const { access, idOf, land, recorder, submit, updates } = history;
-        recorder.noteSave(file, ROOT_TEXT);
-        await land(submit(PLAYED));
-        recorder.noteSave(file, PLAYED);
-        await recorder.flush();
-        const rootId = await idOf(ROOT_TEXT);
+    it('puts the next run back where it was', async () => {
+        const { access, idOf, land, submit, updates } = setup();
+        await start(land, submit);
+        const first = await idOf(FIRST);
         const playing = await idOf(PLAYED);
 
-        await access.restore(file, rootId, PLAYED);
-        await access.undoRestore(file, rootId);
+        await access.restore(file, first);
+        await access.undoRestore(file, first);
         const next = 'bass: $saw("e2")';
         await land(submit(next));
-        recorder.noteSave(file, next);
-        await recorder.flush();
-
         expect(parentOf(await updates(), next)).toBe(playing);
-        expect((await saveOf(history, next)).prev).toBe(
-            (await saveOf(history, PLAYED)).id,
-        );
     });
 
     it('goes back to an earlier restore that still stands', async () => {
-        const { access, idOf, land, submit } = setup();
-        await land(submit(PLAYED));
-        const rootId = await idOf(ROOT_TEXT);
+        const { access, idOf, land, submit, updates } = setup();
+        await start(land, submit);
+        const first = await idOf(FIRST);
         const playing = await idOf(PLAYED);
-        await access.restore(file, rootId, PLAYED);
-        await access.restore(file, playing, ROOT_TEXT);
+        await access.restore(file, first);
+        await access.restore(file, playing);
         await access.undoRestore(file, playing);
-        expect((await access.view(file))!.head).toBe(rootId);
-        await access.undoRestore(file, rootId);
-        expect((await access.view(file))!.head).toBe(playing);
+        const next = 'bass: $saw("e2")';
+        await land(submit(next));
+        expect(parentOf(await updates(), next)).toBe(first);
     });
 
     it('leaves a run made since where it is', async () => {
         const { access, idOf, land, submit, updates } = setup();
-        await land(submit(PLAYED));
-        const rootId = await idOf(ROOT_TEXT);
-        await access.restore(file, rootId, PLAYED);
+        await start(land, submit);
+        const first = await idOf(FIRST);
+        await access.restore(file, first);
         await land(submit('bass: $saw("e2")'));
-        await access.undoRestore(file, rootId);
+        await access.undoRestore(file, first);
         await land(submit('bass: $saw("f2")'));
         const all = await updates();
-        expect(parentOf(all, 'bass: $saw("e2")')).toBe(rootId);
+        expect(parentOf(all, 'bass: $saw("e2")')).toBe(first);
         expect(parentOf(all, 'bass: $saw("f2")')).toBe(
             await idOf('bass: $saw("e2")'),
         );
@@ -236,26 +223,17 @@ describe('undoing a restore', () => {
 });
 
 describe('what is playing', () => {
-    it('marks a save made before its text played', async () => {
-        const { access, land, recorder, submit } = setup();
-        recorder.noteSave(file, PLAYED);
-        await land(submit(PLAYED));
-        const saves = (await access.view(file))!.rows.filter(
-            (r) => r.kind === 'save',
-        );
-        expect(saves.map((r) => r.playing)).toEqual([true]);
-    });
-
-    it('is announced when a restored moment plays again and when the engine stops', async () => {
+    it('is announced when a restored update plays again and when the engine stops', async () => {
         const { access, changed, clear, idOf, land, submit } = setup();
-        await land(submit(PLAYED));
+        await start(land, submit);
         await land(submit('bass: $saw("e2")'));
         const playing = await idOf(PLAYED);
-        await access.restore(file, playing, PLAYED);
+        await access.restore(file, playing);
 
         changed.mockClear();
         await land(submit(PLAYED));
         expect((await access.view(file))!.sounding).toBe(playing);
+        expect((await access.view(file))!.rows).toHaveLength(3);
         expect(changed).toHaveBeenCalledWith(file);
 
         changed.mockClear();

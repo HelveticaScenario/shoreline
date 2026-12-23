@@ -26,8 +26,8 @@ afterEach(() => {
     fs.rmSync(dir, { force: true, recursive: true });
 });
 
-const read = (rootId: string) =>
-    fs.readFileSync(historyFilePath(dir, rootId), 'utf8');
+const read = (historyId: string) =>
+    fs.readFileSync(historyFilePath(dir, historyId), 'utf8');
 
 describe('HistoryWriter', () => {
     it('appends a batch every 300 ms as one write', async () => {
@@ -42,7 +42,7 @@ describe('HistoryWriter', () => {
         await writer.flush();
         expect(parseLines(read('root')).map((r) => r.id)).toEqual(['a', 'b']);
         expect(appended).toHaveLength(1);
-        expect(appended[0]).toMatchObject({ rootId: 'root', sizeBefore: 0 });
+        expect(appended[0]).toMatchObject({ historyId: 'root', sizeBefore: 0 });
         expect(appended[0].after.size).toBe(appended[0].written);
     });
 

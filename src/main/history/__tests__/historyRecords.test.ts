@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
     parseLines,
-    rootIdOf,
+    historyIdOf,
     serialize,
     type HistoryRecord,
 } from '../historyRecords';
@@ -11,6 +11,7 @@ const RECORDS: HistoryRecord[] = [
     {
         bar: 4,
         bpm: 120,
+        by: 'Gus',
         control: true,
         facets: ['a: freq 220'],
         id: 'u2',
@@ -19,9 +20,8 @@ const RECORDS: HistoryRecord[] = [
         t: 'u',
         ts: 2,
     },
-    { id: 's1', prev: null, src: 'a: $sine(', stash: true, t: 's', ts: 3 },
-    { id: 's2', prev: 's1', src: 'a: $sine(220)', t: 's', ts: 4, u: 'u2' },
     {
+        by: 'Hana',
         id: 't1',
         kind: 'label',
         name: 'nice',
@@ -40,6 +40,7 @@ const RECORDS: HistoryRecord[] = [
         ts: 6,
     },
     { id: 'p1', path: 'songs/a.sl', t: 'path', ts: 7 },
+    { copyOf: 'x', id: 'p2', path: 'b.sl', t: 'path', ts: 8 },
 ];
 
 describe('history records', () => {
@@ -66,12 +67,12 @@ describe('history records', () => {
         );
     });
 
-    it('derives a stable root id from path and text', () => {
-        const id = rootIdOf('a.sl', 'x');
+    it('derives a stable history id from path and text', () => {
+        const id = historyIdOf('a.sl', 'x');
         expect(id).toMatch(/^[0-9a-f]{16}$/);
-        expect(rootIdOf('a.sl', 'x')).toBe(id);
-        expect(rootIdOf('b.sl', 'x')).not.toBe(id);
-        expect(rootIdOf('a.sl', 'y')).not.toBe(id);
-        expect(rootIdOf('a.s', 'lx')).not.toBe(rootIdOf('a.sl', 'x'));
+        expect(historyIdOf('a.sl', 'x')).toBe(id);
+        expect(historyIdOf('b.sl', 'x')).not.toBe(id);
+        expect(historyIdOf('a.sl', 'y')).not.toBe(id);
+        expect(historyIdOf('a.s', 'lx')).not.toBe(historyIdOf('a.sl', 'x'));
     });
 });

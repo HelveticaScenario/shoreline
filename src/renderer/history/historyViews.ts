@@ -1,61 +1,60 @@
 import type { HistoryRow, HistoryView } from '../../shared/historyTypes';
 import { layoutRails, newestFirst, type RailRow } from './historyRails';
 
-/** The History panel's views: the saves, tagged nodes, every update. */
-export type HistoryViewKind = 'saves' | 'tagged' | 'updates';
+/** The rows the History panel shows: every one, those starred or labelled, or only those labelled. */
+export type HistoryViewKind = 'all' | 'starred' | 'labelled';
 
-export const HISTORY_VIEW_KINDS: { kind: HistoryViewKind; label: string }[] = [
-    { kind: 'saves', label: 'Saves' },
-    { kind: 'tagged', label: 'Tagged' },
-    { kind: 'updates', label: 'All Updates' },
+export const HISTORY_VIEW_KINDS: readonly HistoryViewKind[] = [
+    'all',
+    'starred',
+    'labelled',
 ];
 
 export interface ShownRow {
     row: HistoryRow;
-    /** Null in the Tagged view, a flat list. */
-    rail: RailRow | null;
-    /** The node plays now: the sounding update, or a save of its text. */
+    rail: RailRow;
+    /** The update plays now. */
     sounding: boolean;
 }
 
 export interface ShownRows {
     rows: ShownRow[];
-    /** Lanes the rails need; 1 for the Tagged view's lone markers. */
+    /** Lanes the rails need. */
     width: number;
 }
 
-const isTagged = (row: HistoryRow): boolean =>
-    row.starred || row.labels.length > 0;
+const isShown = (row: HistoryRow, kind: HistoryViewKind): boolean =>
+    kind === 'all' ||
+    row.labels.length > 0 ||
+    (kind === 'starred' && row.starred);
 
-/** The view a history opens on: its updates until it has a save. */
-export const defaultViewKind = (view: HistoryView): HistoryViewKind =>
-    view.rows.some((row) => row.kind === 'save') ? 'saves' : 'updates';
-
-/** The rows `kind` shows of `view`, newest first, with their rails. */
+/**
+ * The rows `kind` shows of `view`, newest first, on the rails of one tree: a
+ * row follows its nearest ancestor that is shown.
+ */
 export function shownRows(view: HistoryView, kind: HistoryViewKind): ShownRows {
-    const sounding = (row: HistoryRow) =>
-        row.playing === true ||
-        (view.sounding !== null && row.id === view.sounding);
-    if (kind === 'tagged') {
-        return {
-            rows: newestFirst(view.rows.filter(isTagged)).map((row) => ({
-                rail: null,
-                row,
-                sounding: sounding(row),
-            })),
-            width: 1,
-        };
+    const shown = new Map<string, HistoryRow>();
+    /** The nearest shown update at or before each one. */
+    const nearest = new Map<string, string | null>();
+    const nodes: { id: string; prev: string | null; ts: number }[] = [];
+    // Oldest first, so an update comes after the one it follows.
+    for (const row of newestFirst(view.rows).reverse()) {
+        const prev = row.prev === null ? null : (nearest.get(row.prev) ?? null);
+        if (isShown(row, kind)) {
+            shown.set(row.id, row);
+            nodes.push({ id: row.id, prev, ts: row.ts });
+            nearest.set(row.id, row.id);
+        } else {
+            nearest.set(row.id, prev);
+        }
     }
-    const rows = view.rows.filter(
-        (row) => row.kind === (kind === 'saves' ? 'save' : 'update'),
-    );
-    const byId = new Map(rows.map((row) => [row.id, row]));
-    const layout = layoutRails(rows);
+    const layout = layoutRails(nodes);
     return {
-        rows: layout.rows.map((rail) => {
-            const row = byId.get(rail.id)!;
-            return { rail, row, sounding: sounding(row) };
-        }),
+        rows: layout.rows.map((rail) => ({
+            rail,
+            row: shown.get(rail.id)!,
+            sounding: rail.id === view.sounding,
+        })),
         width: layout.width,
     };
 }

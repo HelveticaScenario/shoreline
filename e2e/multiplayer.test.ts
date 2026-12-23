@@ -1012,7 +1012,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
     );
 
     base(
-        "a guest reads the host's history, and restoring into the shared buffer asks first",
+        "a guest reads and stars in the host's history, and restoring into the shared buffer asks first",
         async () => {
             const workspaces = ['host', 'guest'].map((tag) =>
                 fs.mkdtempSync(path.join(os.tmpdir(), `modular-mp-${tag}-ws-`)),
@@ -1034,13 +1034,11 @@ base.describe('Multiplayer 2-instance E2E', () => {
             };
             try {
                 await connect(host, guest);
+                await play(host, "bass: $saw('c2')\n");
                 await play(host, "bass: $saw('c3')\n");
                 for (const { window } of [host, guest]) {
                     await window
                         .getByRole('button', { name: 'History' })
-                        .click();
-                    await window
-                        .getByRole('tab', { name: 'All Updates' })
                         .click();
                     await expect(window.locator('.history-row')).toHaveCount(2);
                 }
@@ -1050,6 +1048,20 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     const rows = window.locator('.history-row');
                     await expect(rows).toHaveCount(3);
                     await expect(rows.nth(0)).toContainText('+lead');
+                    const names = await rows
+                        .locator('.history-row-by')
+                        .allTextContents();
+                    expect(new Set(names).size).toBe(2);
+                    expect(names[1]).toBe(names[2]);
+                }
+
+                // The guest saves, which stars what plays for everyone.
+                await guest.window.locator('.monaco-editor').first().click();
+                await guest.window.keyboard.press('ControlOrMeta+s');
+                for (const { window } of [host, guest]) {
+                    await expect(
+                        window.locator('.history-row').first(),
+                    ).toHaveAttribute('data-starred', 'true');
                 }
 
                 await guest.window.locator('.history-row').nth(1).click();

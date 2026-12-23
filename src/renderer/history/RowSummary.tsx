@@ -1,7 +1,7 @@
 import type { HistoryRow } from '../../shared/historyTypes';
 import { changeSummary, facetTone } from './historyFormat';
 
-/** What a node changed: its facet chips, or a word for saves and roots. */
+/** What an update changed: its facet chips, or a word when it names none. */
 export function RowSummary({ row }: { row: HistoryRow }) {
     const summary = changeSummary(row);
     return typeof summary === 'string' ? (

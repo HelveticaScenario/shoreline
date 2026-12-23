@@ -151,12 +151,14 @@ export class HostPlaybackRunner {
         try {
             const normalized = normalizeRelativePath(bufferPath);
             this.runningPath = normalized;
-            return await this.runCurrent(
+            const running = this.runCurrent(
                 normalized,
                 trigger,
                 senderId,
                 isCurrent,
             );
+            this.deps.bridge.onRunStarting?.(normalized, running);
+            return await running;
         } catch (err) {
             if (!isCurrent()) {
                 return CANCELLED;

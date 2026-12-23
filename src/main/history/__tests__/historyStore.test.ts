@@ -1,14 +1,16 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     parseLines,
-    rootIdOf,
+    historyIdOf,
     serialize,
     type HistoryRecord,
+    type UpdateRecord,
 } from '../historyRecords';
-import { HistoryStore } from '../historyStore';
+import { stampPatchVersionSource } from '../../../shared/patchVersionStamp';
+import { HistoryStore, type UntitledHistories } from '../historyStore';
 import { historyFilePath } from '../historyWriter';
 
 let root: string;
@@ -22,36 +24,53 @@ afterEach(() => {
 });
 
 const shoreline = () => path.join(root, '.shoreline');
-const recordsOf = (rootId: string) =>
-    parseLines(fs.readFileSync(historyFilePath(shoreline(), rootId), 'utf8'));
+const recordsOf = (historyId: string) =>
+    parseLines(
+        fs.readFileSync(historyFilePath(shoreline(), historyId), 'utf8'),
+    );
 const patch = (rel: string) => path.join(root, ...rel.split('/'));
 
+/** An update playing `src` after update `prev`. */
+const update = (
+    id: string,
+    src: string,
+    prev: string | null = null,
+    ts = Date.now(),
+): UpdateRecord => ({ facets: [], id, prev, src, t: 'u', ts });
+
 describe('HistoryStore', () => {
-    it('roots a new history in the file’s text, named by path and text', async () => {
+    it('starts a history named by the file’s path and text', async () => {
         const store = new HistoryStore(root);
         const history = await store.open(patch('songs/a.sl'));
         await store.flush();
 
-        const rootId = rootIdOf('songs/a.sl', 'a: $sine(440)');
-        expect(history).toEqual({
-            rootId,
-            saveHead: null,
-            updateHead: {
-                id: rootId,
-                src: 'a: $sine(440)',
-                ts: expect.any(Number),
-            },
-        });
-        expect(recordsOf(rootId)).toEqual([
-            expect.objectContaining({
-                id: rootId,
-                prev: null,
-                src: 'a: $sine(440)',
-                t: 'u',
-            }),
+        const historyId = historyIdOf('songs/a.sl', 'a: $sine(440)');
+        expect(history).toEqual({ historyId, updateHead: null });
+        expect(recordsOf(historyId)).toEqual([
             expect.objectContaining({ path: 'songs/a.sl', t: 'path' }),
         ]);
         expect(await store.open(patch('songs/a.sl'))).toBe(history);
+    });
+
+    it('knows a file by its path through a link to the workspace or its real one', async () => {
+        const link = path.join(root, 'link');
+        const real = path.join(fs.realpathSync(root), 'songs');
+        fs.symlinkSync(real, link);
+        const store = new HistoryStore(link);
+        const history = (await store.open(path.join(link, 'a.sl')))!;
+        expect(await store.open(path.join(real, 'a.sl'))).toBe(history);
+        expect(store.headerId(path.join(real, 'a.sl'), false)).toBe(
+            history.historyId,
+        );
+    });
+
+    it('keeps the ID in the header of a file outside the workspace', () => {
+        const file = patch('songs/a.sl');
+        const store = new HistoryStore(path.join(root, 'elsewhere'));
+        expect(store.headerId(file, false)).toBeNull();
+        const id = '0190d3c2-7b1e-7c00-8000-000000000001';
+        fs.writeFileSync(file, stampPatchVersionSource('x', '1.0.0', id));
+        expect(store.headerId(file, false)).toBe(id);
     });
 
     it('opens nothing outside the workspace, in .shoreline or for other files', async () => {
@@ -67,28 +86,13 @@ describe('HistoryStore', () => {
     it('finds a history by the path it names after the file changed', async () => {
         const first = new HistoryStore(root);
         const history = (await first.open(patch('songs/a.sl')))!;
-        first.append(history, {
-            facets: [],
-            id: 'next',
-            prev: history.updateHead!.id,
-            src: 'a: $sine(220)',
-            t: 'u',
-            ts: Date.now() + 1,
-        });
-        first.append(history, {
-            id: 'save',
-            prev: null,
-            src: 'a: $sine(220)',
-            t: 's',
-            ts: Date.now() + 1,
-        });
+        first.append(history, update('next', 'a: $sine(220)'));
         await first.flush();
-        fs.writeFileSync(patch('songs/a.sl'), 'a: $sine(220)');
+        fs.writeFileSync(patch('songs/a.sl'), 'a: $sine(110)');
 
         const reopened = await new HistoryStore(root).open(patch('songs/a.sl'));
         expect(reopened).toMatchObject({
-            rootId: history.rootId,
-            saveHead: { id: 'save' },
+            historyId: history.historyId,
             updateHead: { id: 'next', src: 'a: $sine(220)' },
         });
     });
@@ -96,59 +100,42 @@ describe('HistoryStore', () => {
     it('heads the tip playing the file’s text, else the newest', async () => {
         const store = new HistoryStore(root);
         const history = (await store.open(patch('songs/a.sl')))!;
-        const rootNode = history.updateHead!.id;
-        const tip = (id: string, src: string, ts: number) =>
-            store.append(history, {
-                facets: [],
-                id,
-                prev: rootNode,
-                src,
-                t: 'u',
-                ts,
-            });
-        tip('old', 'a: $sine(440) // old', 1);
-        tip('new', 'a: $sine(440) // new', 2);
+        store.append(history, update('first', 'a: $sine(440)', null, 1));
+        store.append(history, update('old', 'a: $sine(1)', 'first', 2));
+        store.append(history, update('new', 'a: $sine(2)', 'first', 3));
         await store.flush();
 
-        fs.writeFileSync(patch('songs/a.sl'), 'a: $sine(440) // old');
-        expect(
-            (await new HistoryStore(root).open(patch('songs/a.sl')))!
-                .updateHead,
-        ).toMatchObject({ id: 'old', src: 'a: $sine(440) // old' });
-        fs.writeFileSync(patch('songs/a.sl'), 'a: $sine(440) // merged');
-        expect(
-            (await new HistoryStore(root).open(patch('songs/a.sl')))!
-                .updateHead,
-        ).toMatchObject({ id: 'new', src: 'a: $sine(440) // new' });
+        const headWith = async (text: string) => {
+            fs.writeFileSync(patch('songs/a.sl'), text);
+            const opened = await new HistoryStore(root).open(
+                patch('songs/a.sl'),
+            );
+            return opened!.updateHead!.id;
+        };
+        expect(await headWith('a: $sine(1)')).toBe('old');
+        expect(await headWith('a: $sine(3)')).toBe('new');
     });
 
     it('joins the history another machine started for the same file', async () => {
-        const rootId = rootIdOf('songs/a.sl', 'a: $sine(440)');
-        const file = historyFilePath(shoreline(), rootId);
+        const historyId = historyIdOf('songs/a.sl', 'a: $sine(440)');
+        const file = historyFilePath(shoreline(), historyId);
         fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(
-            file,
-            serialize({
-                facets: [],
-                id: rootId,
-                prev: null,
-                src: 'a: $sine(440)',
-                t: 'u',
-                ts: 1,
-            }),
-        );
+        fs.writeFileSync(file, serialize(update('theirs', 'a: $sine(440)')));
         const store = new HistoryStore(root);
         const history = await store.open(patch('songs/a.sl'));
         await store.flush();
-        expect(history?.rootId).toBe(rootId);
-        expect(recordsOf(rootId).map((r) => r.t)).toEqual(['u', 'path']);
+        expect(history).toMatchObject({
+            historyId,
+            updateHead: { id: 'theirs' },
+        });
+        expect(recordsOf(historyId).map((r) => r.t)).toEqual(['u', 'path']);
     });
 
     it('notes another writer’s appends without losing its own', async () => {
         const store = new HistoryStore(root);
         const history = (await store.open(patch('songs/a.sl')))!;
         await store.flush();
-        const file = historyFilePath(shoreline(), history.rootId);
+        const file = historyFilePath(shoreline(), history.historyId);
         fs.appendFileSync(
             file,
             serialize({
@@ -166,8 +153,7 @@ describe('HistoryStore', () => {
             ts: 10,
         });
         await store.flush();
-        expect(recordsOf(history.rootId).map((r) => r.id)).toEqual([
-            history.rootId,
+        expect(recordsOf(history.historyId).map((r) => r.id)).toEqual([
             expect.any(String),
             'elsewhere',
             'mine',
@@ -176,107 +162,80 @@ describe('HistoryStore', () => {
 
     describe('once another writer adds to a history', () => {
         const NEXT = 'a: $sine(220)';
-        /** Opens the file, then appends an update, and a save holding `saved`, as a pull does. */
-        async function pull(saved: string) {
+        /** Opens the file, then appends another writer's updates, as a pull does. */
+        async function pull() {
             const store = new HistoryStore(root);
-            const history = (await store.open(patch('songs/a.sl')))!;
+            const file = patch('songs/a.sl');
+            const history = (await store.open(file))!;
+            store.append(history, update('mine', 'a: $sine(440)', null, 1));
+            history.updateHead = { id: 'mine', src: 'a: $sine(440)', ts: 1 };
             await store.flush();
-            const mine = history.updateHead!;
             const pulled: HistoryRecord[] = [
-                {
-                    id: 'their save',
-                    prev: null,
-                    src: saved,
-                    t: 's',
-                    ts: mine.ts + 1,
-                },
-                {
-                    facets: [],
-                    id: 'their update',
-                    prev: mine.id,
-                    src: 'a: $sine(110)',
-                    t: 'u',
-                    ts: mine.ts + 2,
-                },
+                update('theirs', NEXT, 'mine', 2),
+                update('their newest', 'a: $sine(110)', 'theirs', 3),
             ];
             fs.appendFileSync(
-                historyFilePath(shoreline(), history.rootId),
+                historyFilePath(shoreline(), history.historyId),
                 pulled.map(serialize).join(''),
             );
-            return { history, mine, store };
+            return { file, history, store };
         }
 
-        it('follows its newest nodes when the file’s text came with them', async () => {
-            const { history, store } = await pull(NEXT);
-            fs.writeFileSync(patch('songs/a.sl'), NEXT);
-            expect(await store.open(patch('songs/a.sl'))).toBe(history);
-            expect(history.updateHead?.id).toBe('their update');
-            expect(history.saveHead?.id).toBe('their save');
+        it('follows its newest update when the file’s text came with it', async () => {
+            const { file, history, store } = await pull();
+            fs.writeFileSync(file, NEXT);
+            expect(await store.open(file)).toBe(history);
+            expect(history.updateHead?.id).toBe('their newest');
         });
 
         it('stays where it is while the file does', async () => {
-            const { history, mine, store } = await pull(NEXT);
-            await store.open(patch('songs/a.sl'));
-            expect(history.updateHead).toEqual(mine);
-            expect(history.saveHead).toBeNull();
+            const { file, history, store } = await pull();
+            await store.open(file);
+            expect(history.updateHead?.id).toBe('mine');
         });
 
         it('stays where it is after its own appends', async () => {
             const store = new HistoryStore(root);
             const history = (await store.open(patch('songs/a.sl')))!;
-            const mine = history.updateHead;
-            store.append(history, {
-                facets: [],
-                id: 'own',
-                prev: mine!.id,
-                src: 'a: $sine(440)',
-                t: 'u',
-                ts: mine!.ts + 1,
-            });
+            store.append(history, update('own', 'a: $sine(440)'));
             const flushed = store.flush();
             await store.open(patch('songs/a.sl'));
             await flushed;
             await store.open(patch('songs/a.sl'));
-            expect(history.updateHead).toBe(mine);
+            expect(history.updateHead).toBeNull();
         });
     });
 
     it('writes back what the file lost while the history was open', async () => {
         const store = new HistoryStore(root);
         const file = patch('songs/a.sl');
-        const save = async (id: string, prev: string | null) => {
+        const add = async (id: string, prev: string | null) => {
             const history = (await store.open(file))!;
-            store.append(history, {
-                id,
-                prev,
-                src: id,
-                t: 's',
-                ts: Date.now(),
-            });
+            store.append(history, update(id, id, prev));
             await store.flush();
             return history;
         };
-        const { rootId } = await save('one', null);
+        const { historyId } = await add('one', null);
         const kept = fs.readFileSync(
-            historyFilePath(shoreline(), rootId),
+            historyFilePath(shoreline(), historyId),
             'utf8',
         );
-        await save('two', 'one');
+        await add('two', 'one');
 
         // Git goes back to an older commit, then to one without the folder.
-        fs.writeFileSync(historyFilePath(shoreline(), rootId), kept);
-        await save('three', 'two');
-        expect(recordsOf(rootId).filter((r) => r.t === 's')).toHaveLength(3);
+        fs.writeFileSync(historyFilePath(shoreline(), historyId), kept);
+        await add('three', 'two');
+        expect(recordsOf(historyId).filter((r) => r.t === 'u')).toHaveLength(3);
         fs.rmSync(shoreline(), { recursive: true });
-        await save('four', 'three');
+        await add('four', 'three');
 
-        expect(recordsOf(rootId)).toHaveLength(6);
+        expect(recordsOf(historyId)).toHaveLength(5);
         expect(fs.existsSync(path.join(shoreline(), '.gitattributes'))).toBe(
             true,
         );
         const reopened = (await new HistoryStore(root).read(file))!;
-        expect(reopened.history.rootId).toBe(rootId);
-        expect([...reopened.fold.saves.keys()].sort()).toEqual([
+        expect(reopened.history.historyId).toBe(historyId);
+        expect([...reopened.fold.updates.keys()].sort()).toEqual([
             'four',
             'one',
             'three',
@@ -292,22 +251,9 @@ describe('HistoryStore', () => {
         const store = new HistoryStore(root);
         await store.open(patch('songs/missing.sl'));
         fs.rmSync(shoreline(), { recursive: true });
-        const { rootId } = (await store.open(file))!;
+        const { historyId } = (await store.open(file))!;
         await store.flush();
-        expect(recordsOf(rootId).map((r) => r.t)).toEqual(['u', 'path']);
-    });
-
-    it('begins a history with the text its file held when first looked at', async () => {
-        const store = new HistoryStore(root);
-        const file = patch('songs/a.sl');
-        expect(await store.read(file)).toBeNull();
-        fs.writeFileSync(file, 'a: $sine(220)');
-        const { rootId } = (await store.open(file))!;
-        await store.flush();
-        expect(recordsOf(rootId)[0]).toMatchObject({
-            id: rootId,
-            src: 'a: $sine(440)',
-        });
+        expect(recordsOf(historyId).map((r) => r.t)).toEqual(['path']);
     });
 
     it('starts a history to record into while a read finds none', async () => {
@@ -330,7 +276,7 @@ describe('HistoryStore', () => {
             historyFilePath(shoreline(), 'theirs'),
             serialize({ id: 'at', path: 'songs/pulled.sl', t: 'path', ts: 1 }),
         );
-        expect((await store.open(patch('songs/pulled.sl')))?.rootId).toBe(
+        expect((await store.open(patch('songs/pulled.sl')))?.historyId).toBe(
             'theirs',
         );
     });
@@ -339,8 +285,73 @@ describe('HistoryStore', () => {
         const store = new HistoryStore(root);
         expect(await store.open(patch('songs/late.sl'))).toBeNull();
         fs.writeFileSync(patch('songs/late.sl'), 'b: $sine(1)');
-        expect((await store.open(patch('songs/late.sl')))?.rootId).toBe(
-            rootIdOf('songs/late.sl', 'b: $sine(1)'),
+        expect((await store.open(patch('songs/late.sl')))?.historyId).toBe(
+            historyIdOf('songs/late.sl', 'b: $sine(1)'),
         );
+    });
+});
+
+describe('the histories of untitled buffers', () => {
+    it('stay in memory until the buffer is saved, then go on in its file', async () => {
+        const changed = vi.fn();
+        const store = new HistoryStore(root, { onChanged: changed });
+        const history = (await store.open('untitled-1'))!;
+        store.append(history, update('one', 'a: $sine(1)'));
+        await store.flush();
+        expect(fs.existsSync(shoreline())).toBe(false);
+        expect(changed).toHaveBeenCalledWith('untitled-1');
+        expect((await store.read('untitled-1'))!.fold.updates.size).toBe(1);
+
+        const file = patch('songs/new.sl');
+        const id = store.headerId(file, true)!;
+        fs.writeFileSync(file, stampPatchVersionSource('x', '1.0.0', id));
+        await store.savedAs('untitled-1', file);
+        await store.flush();
+        expect(await store.read('untitled-1')).toBeNull();
+        expect(await store.open(file)).toBe(history);
+        expect(history.historyId).toBe(id);
+        expect(recordsOf(id).map((r) => r.t)).toEqual(['path', 'u']);
+        const reopened = await new HistoryStore(root).open(file);
+        expect(reopened).toMatchObject({
+            historyId: id,
+            updateHead: { id: 'one' },
+        });
+    });
+
+    it('replace the history of a file they are saved over', async () => {
+        const file = patch('songs/a.sl');
+        const store = new HistoryStore(root);
+        const old = (await store.open(file))!;
+        const history = (await store.open('untitled-1'))!;
+        store.append(history, update('one', 'a: $sine(1)'));
+        const id = store.headerId(file, true)!;
+        expect(id).not.toBe(old.historyId);
+        fs.writeFileSync(file, stampPatchVersionSource('x', '1.0.0', id));
+        await store.savedAs('untitled-1', file);
+        await store.flush();
+        for (const s of [store, new HistoryStore(root)]) {
+            expect((await s.open(file))!.historyId).toBe(id);
+        }
+    });
+
+    it('are not taken by a file saved from a buffer that never played', async () => {
+        const file = patch('songs/a.sl');
+        const store = new HistoryStore(root);
+        const old = (await store.open(file))!;
+        const id = store.headerId(file, true)!;
+        fs.writeFileSync(file, stampPatchVersionSource('x', '1.0.0', id));
+        await store.savedAs('untitled-1', file);
+        expect(await store.read(file)).toBeNull();
+        expect((await store.open(file))!.historyId).not.toBe(old.historyId);
+    });
+
+    it('outlive a change of workspace', async () => {
+        const untitled: UntitledHistories = new Map();
+        const history = await new HistoryStore(root, { untitled }).open(
+            'untitled-1',
+        );
+        expect(
+            await new HistoryStore(root, { untitled }).open('untitled-1'),
+        ).toBe(history);
     });
 });

@@ -335,6 +335,7 @@ export function usePatchRunner({
         trigger?: QueuedTrigger;
         atBar?: number;
         fromSession?: boolean;
+        senderId?: string;
     }) => {
         const {
             atBar,
@@ -343,6 +344,7 @@ export function usePatchRunner({
             editorSource,
             filePath,
             fromSession,
+            senderId,
             sourceId,
             trigger,
         } = params;
@@ -365,6 +367,7 @@ export function usePatchRunner({
             atBar,
             ...(editorSource !== undefined ? { editorSource } : {}),
             filePath,
+            senderId,
             source: code,
             sourceId: sourceId ?? undefined,
             trigger,
@@ -518,6 +521,7 @@ export function usePatchRunner({
                 ? { editorSource: liveEditorSource }
                 : {}),
             fromSession: true,
+            senderId: command.senderId,
             sourceId,
             trigger: command.trigger,
         })

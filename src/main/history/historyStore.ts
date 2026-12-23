@@ -1,22 +1,18 @@
-import fs from 'node:fs';
 import path from 'node:path';
-import { isPatchPath } from '../../shared/patchFiles';
+import { toUntitledSessionPath } from '../../shared/sessionPaths';
 import {
     readHistoryFile,
-    readPatchText,
+    readPatchFile,
     sameStamp,
     statOf,
     type FileStamp,
+    type PatchFile,
 } from './historyFiles';
 import { foldHistory, type HistoryFold } from './historyFold';
-import { headsAfter, headsOf, type Heads } from './historyHeads';
-import {
-    newId,
-    rootIdOf,
-    type HistoryRecord,
-    type PathRecord,
-} from './historyRecords';
-import { findRenamed, HistoryContents, movedPath } from './historyRenames';
+import { headAfter, headIn, type HeadNode } from './historyHeads';
+import { newId, type HistoryRecord } from './historyRecords';
+import { HistoryContents, movedPath } from './historyRenames';
+import { PatchIdentities } from './patchIdentities';
 import {
     historyFilePath,
     HistoryWriter,
@@ -24,13 +20,18 @@ import {
     type PendingRecord,
 } from './historyWriter';
 
-/** The live state of one patch's history: where new updates and saves attach. */
-export interface PatchHistory extends Heads {
-    readonly rootId: string;
+/** The live state of one patch's history. */
+export interface PatchHistory {
+    /** Names the history's file. An untitled buffer's changes when it is saved. */
+    historyId: string;
+    /** The update the next one follows, or null before the first. */
+    updateHead: HeadNode | null;
 }
 
 interface Loaded {
     history: PatchHistory;
+    /** The id the patch file's header held when its history was found. */
+    header: string | null;
     /** Every record read or written, by id. */
     records: Map<string, HistoryRecord>;
     /** `records` folded, until they next change. */
@@ -43,12 +44,29 @@ interface Loaded {
     missing: HistoryRecord[];
 }
 
+/** The histories of untitled buffers, by buffer id, kept in memory until they are saved. */
+export type UntitledHistories = Map<string, Loaded>;
+
 export interface HistoryStoreOptions {
-    /** The text of the patch file at `absPath`, or null when unreadable. */
-    readText?: (absPath: string) => Promise<string | null>;
-    /** Called with a patch file's path once its history changes. */
-    onChanged?: (absPath: string) => void;
+    /** Called with a patch file's path, or an untitled buffer's id, once its history changes. */
+    onChanged?: (filePath: string) => void;
+    /** Shared by the stores of the workspaces the app opens, as untitled buffers stay open. */
+    untitled?: UntitledHistories;
 }
+
+/** Whether `filePath` is an untitled buffer's id, which stands for its path. */
+const isUntitled = (filePath: string): boolean =>
+    toUntitledSessionPath(filePath) !== null;
+
+const emptyHistory = (historyId: string, header: string | null): Loaded => ({
+    fold: null,
+    header,
+    history: { historyId, updateHead: null },
+    known: null,
+    missing: [],
+    records: new Map(),
+    stale: true,
+});
 
 function hold(loaded: Loaded, record: HistoryRecord): void {
     loaded.records.set(record.id, record);
@@ -62,67 +80,64 @@ function foldOf(loaded: Loaded): HistoryFold {
 
 /**
  * The patch histories of one workspace folder, in its
- * `.shoreline/history/<root-id>.jsonl` files. It scans the folder in the
- * background for the path each history names, opens a patch's history for
- * recording, creating its root from the file's text when it has none, follows
- * the files' renames, and reads a history file again once another writer
- * changed it. Reading a patch without a history creates none.
+ * `.shoreline/history/<id>.jsonl` files. A patch file's header holds the id
+ * of its history. One without an id there is known by the path its history
+ * names, which a scan of the folder reads in the background. A history file
+ * another writer changed is read again. Reading a patch that has no history
+ * creates none.
  */
 export class HistoryStore {
     readonly writer: HistoryWriter;
     private readonly shorelineDir: string;
     private readonly contents: HistoryContents;
-    /**
-     * Paths whose file a move replaced: the history naming one is of the
-     * file that is gone, not of the one there.
-     */
-    private readonly replaced = new Set<string>();
-    /** The text of each file read while it had no history: one started later begins with it. */
-    private readonly seen = new Map<string, string>();
-    private readonly loaded = new Map<string, Promise<Loaded | null>>();
-    private readonly byRoot = new Map<string, Loaded>();
-    private readonly scanned: Promise<void>;
-    /** Matches files against renamed histories one at a time, so two never adopt one. */
-    private adopting: Promise<unknown> = Promise.resolve();
-    private readonly readText: (absPath: string) => Promise<string | null>;
+    private readonly identities: PatchIdentities;
+    private readonly loaded = new Map<string, Loaded>();
+    private readonly byId = new Map<string, Loaded>();
+    private readonly untitled: UntitledHistories;
+    private isScanned = false;
+    /** Opens, moves and saves in order, so two files never take one history. */
+    private work: Promise<unknown>;
 
     constructor(
-        private readonly workspaceRoot: string,
+        workspaceRoot: string,
         private readonly options: HistoryStoreOptions = {},
     ) {
-        this.readText = options.readText ?? readPatchText;
         this.shorelineDir = path.join(workspaceRoot, '.shoreline');
+        this.untitled = options.untitled ?? new Map();
         this.writer = new HistoryWriter(this.shorelineDir, (result) =>
             this.absorb(result),
         );
         this.contents = new HistoryContents(this.shorelineDir);
-        this.scanned = this.contents.scan();
+        this.identities = new PatchIdentities(workspaceRoot, this.contents);
+        this.work = this.contents.scan().then(() => {
+            this.isScanned = true;
+        });
     }
 
     /**
-     * The history of the patch file at `absPath`, created when it has none; null
-     * for a file outside the workspace or not a patch.
+     * The history of the patch at `filePath`, a file's absolute path or an
+     * untitled buffer's id, created when it has none; null for a file outside
+     * the workspace or not a patch.
      */
-    async open(absPath: string): Promise<PatchHistory | null> {
-        return (await this.openLoaded(absPath, true))?.history ?? null;
+    async open(filePath: string): Promise<PatchHistory | null> {
+        return (await this.find(filePath, true))?.history ?? null;
     }
 
     /**
-     * The history of the patch file at `absPath` and its records folded,
-     * those not yet written and `extra`'s for it included; null while it has
-     * none.
+     * The history of the patch at `filePath` and its records folded, those
+     * not yet written and `extra`'s for it included; null while it has none.
      */
     async read(
-        absPath: string,
+        filePath: string,
         extra: (history: PatchHistory) => readonly HistoryRecord[] = () => [],
     ): Promise<{ history: PatchHistory; fold: HistoryFold } | null> {
-        const loaded = await this.openLoaded(absPath, false);
+        const loaded = await this.find(filePath, false);
         if (!loaded) {
             return null;
         }
         const { history } = loaded;
         const added = [
-            ...this.writer.pending(history.rootId),
+            ...this.writer.pending(history.historyId),
             ...extra(history),
         ];
         return {
@@ -134,18 +149,32 @@ export class HistoryStore {
         };
     }
 
-    /** Queues `record` for `history`'s file. */
+    /** Queues `record` for `history`'s file. An untitled buffer's holds it at once. */
     append(history: PatchHistory, record: PendingRecord): void {
-        const loaded = this.byRoot.get(history.rootId);
-        for (const lost of loaded?.missing.splice(0) ?? []) {
-            this.writer.append(history.rootId, lost);
+        const untitled = this.untitledOf(history);
+        if (untitled) {
+            hold(
+                untitled.loaded,
+                typeof record === 'function' ? record() : record,
+            );
+            this.options.onChanged?.(untitled.id);
+            return;
         }
-        this.writer.append(history.rootId, record);
+        const loaded = this.byId.get(history.historyId);
+        for (const lost of loaded?.missing.splice(0) ?? []) {
+            this.writer.append(history.historyId, lost);
+        }
+        this.writer.append(history.historyId, record);
     }
 
     /** Tells listeners that what a view of `history` shows changed. */
     changed(history: PatchHistory): void {
-        this.notify(history.rootId);
+        const untitled = this.untitledOf(history);
+        if (untitled) {
+            this.options.onChanged?.(untitled.id);
+        } else {
+            this.notify(history.historyId);
+        }
     }
 
     /** Writes every queued record. */
@@ -154,226 +183,235 @@ export class HistoryStore {
     }
 
     /**
+     * The id the header of the patch file at `absPath` is saved with, or null
+     * when it gets none yet. A `fresh` file, first saved from an untitled
+     * buffer, takes nothing from a file it replaces.
+     */
+    headerId(absPath: string, fresh: boolean): string | null {
+        const rel = this.identities.relOf(absPath);
+        if (fresh) {
+            return rel === null ? null : newId();
+        }
+        const file = readPatchFile(absPath);
+        if (rel === null) {
+            return file?.id ?? null;
+        }
+        const loaded = this.loadedAt(rel, file);
+        if (loaded) {
+            return loaded.history.historyId;
+        }
+        return this.isScanned
+            ? this.identities.identify(rel, file).historyId
+            : (file?.id ?? null);
+    }
+
+    /**
+     * Notes that untitled buffer `id` was saved as the patch file at
+     * `absPath`: its history becomes that file's.
+     */
+    savedAs(id: string, absPath: string): Promise<void> {
+        return this.inOrder(() => {
+            const loaded = this.untitled.get(id);
+            this.untitled.delete(id);
+            const rel = this.identities.relOf(absPath);
+            if (rel === null) {
+                return;
+            }
+            this.loaded.delete(rel);
+            if (!loaded) {
+                return;
+            }
+            const { history, records } = loaded;
+            history.historyId = readPatchFile(absPath)?.id ?? newId();
+            loaded.header = history.historyId;
+            this.loaded.set(rel, loaded);
+            this.byId.set(history.historyId, loaded);
+            const held = [...records.values()];
+            this.write(
+                loaded,
+                this.contents.pathRecord(history.historyId, rel),
+            );
+            for (const record of held) {
+                this.append(history, record);
+            }
+        });
+    }
+
+    /**
      * Notes that the file or folder at `fromAbs` moved to `toAbs`: every
      * history under it names its new path.
      */
-    async moved(fromAbs: string, toAbs: string): Promise<void> {
-        await this.scanned;
-        await Promise.all(this.loaded.values());
-        const from = this.relOf(fromAbs);
-        const to = this.relOf(toAbs);
-        if (from === null || to === null) {
-            return;
-        }
-        this.seen.clear();
-        for (const rel of [
-            ...this.contents.byPath().keys(),
-            ...this.loaded.keys(),
-        ]) {
-            if (
-                movedPath(rel, to, to) !== null &&
-                movedPath(rel, from, to) === null
-            ) {
-                this.loaded.delete(rel);
-                this.replaced.add(rel);
+    moved(fromAbs: string, toAbs: string): Promise<void> {
+        return this.inOrder(() => {
+            const from = this.identities.insideOf(fromAbs);
+            const to = this.identities.insideOf(toAbs);
+            if (from === null || to === null) {
+                return;
             }
-        }
-        for (const [rel, { rootId }] of this.contents.byPath()) {
-            const next = movedPath(rel, from, to);
-            if (next === null) {
-                continue;
+            for (const rel of [
+                ...this.contents.byPath().keys(),
+                ...this.loaded.keys(),
+            ]) {
+                if (
+                    movedPath(rel, to, to) !== null &&
+                    movedPath(rel, from, to) === null
+                ) {
+                    this.loaded.delete(rel);
+                    this.identities.replaced.add(rel);
+                }
             }
-            this.replaced.delete(next);
-            const record = this.contents.pathRecord(rootId, next);
-            const loaded = this.byRoot.get(rootId);
-            if (loaded) {
-                this.write(loaded, record);
-            } else {
-                this.writer.append(rootId, record);
+            for (const [rel, { historyId }] of this.contents.byPath()) {
+                const next = movedPath(rel, from, to);
+                if (next === null) {
+                    continue;
+                }
+                this.identities.replaced.delete(next);
+                const record = this.contents.pathRecord(historyId, next);
+                const loaded = this.byId.get(historyId);
+                if (loaded) {
+                    this.write(loaded, record);
+                } else {
+                    this.writer.append(historyId, record);
+                }
             }
-        }
-        for (const [rel, loading] of [...this.loaded]) {
-            const next = movedPath(rel, from, to);
-            if (next !== null) {
-                this.loaded.delete(rel);
-                this.loaded.set(next, loading);
+            for (const [rel, loaded] of [...this.loaded]) {
+                const next = movedPath(rel, from, to);
+                if (next !== null) {
+                    this.loaded.delete(rel);
+                    this.loaded.set(next, loaded);
+                }
             }
-        }
+        });
     }
 
-    /** The history of the file at `absPath`; one is started for it only to `create`. */
-    private async openLoaded(
-        absPath: string,
+    /** Runs `task` once the folder is scanned and every earlier one is done. */
+    private inOrder<T>(task: () => T | Promise<T>): Promise<T> {
+        const result = this.work.then(task);
+        this.work = result.catch(() => {});
+        return result;
+    }
+
+    /** The untitled buffer whose history `history` is, or undefined for a file's. */
+    private untitledOf(
+        history: PatchHistory,
+    ): { id: string; loaded: Loaded } | undefined {
+        for (const [id, loaded] of this.untitled) {
+            if (loaded.history === history) {
+                return { id, loaded };
+            }
+        }
+        return undefined;
+    }
+
+    /** The history of the patch at `filePath`; one is started for it only to `create`. */
+    private async find(
+        filePath: string,
         create: boolean,
     ): Promise<Loaded | null> {
-        await this.scanned;
-        const rel = this.relOf(absPath);
-        if (rel === null || !isPatchPath(rel)) {
-            return null;
+        if (!isUntitled(filePath)) {
+            return this.inOrder(() => this.findFile(filePath, create));
         }
-        const underway = this.loaded.get(rel);
-        const loading = underway ?? this.load(rel, absPath, create);
-        this.loaded.set(rel, loading);
-        let loaded: Loaded | null = null;
-        try {
-            loaded = await loading;
-        } finally {
-            // A file without a history is looked up again next time.
-            if (!loaded && this.loaded.get(rel) === loading) {
-                this.loaded.delete(rel);
-            }
-        }
-        if (!loaded && underway && create) {
-            // What was underway may have been a read, which starts none.
-            return this.openLoaded(absPath, create);
-        }
-        if (loaded) {
-            const arrived = await this.refresh(loaded);
-            if (arrived.length > 0) {
-                const diskText = await this.readText(absPath);
-                const { history } = loaded;
-                Object.assign(
-                    history,
-                    headsAfter(history, foldOf(loaded), arrived, diskText),
-                );
-            }
+        let loaded = this.untitled.get(filePath) ?? null;
+        if (!loaded && create) {
+            loaded = emptyHistory(newId(), null);
+            this.untitled.set(filePath, loaded);
         }
         return loaded;
     }
 
-    /** `absPath` relative to the workspace, `/`-separated, when it is inside it and not in `.shoreline`. */
-    private relOf(absPath: string): string | null {
-        const rel = path.relative(this.workspaceRoot, absPath);
-        const parts = rel.split(path.sep);
-        if (
-            !path.isAbsolute(absPath) ||
-            rel === '' ||
-            path.isAbsolute(rel) ||
-            parts[0] === '..' ||
-            parts[0] === '.shoreline'
-        ) {
+    private async findFile(
+        absPath: string,
+        create: boolean,
+    ): Promise<Loaded | null> {
+        const rel = this.identities.relOf(absPath);
+        if (rel === null) {
             return null;
         }
-        return parts.join('/');
+        const file = readPatchFile(absPath);
+        const loaded =
+            this.loadedAt(rel, file) ?? (await this.load(rel, file, create));
+        if (!loaded) {
+            return null;
+        }
+        const arrived = await this.refresh(loaded);
+        if (arrived.length > 0) {
+            const { history } = loaded;
+            history.updateHead = headAfter(
+                history.updateHead,
+                foldOf(loaded),
+                arrived,
+                readPatchFile(absPath)?.text ?? null,
+            );
+        }
+        return loaded;
+    }
+
+    /**
+     * The history found before for `file`, at `rel`, unless another patch's
+     * file has taken its place since.
+     */
+    private loadedAt(rel: string, file: PatchFile | null): Loaded | null {
+        const loaded = this.loaded.get(rel);
+        if (!loaded) {
+            return null;
+        }
+        const id = file?.id ?? null;
+        const isSame =
+            id === null ||
+            id === loaded.header ||
+            id === loaded.history.historyId;
+        return isSame ? loaded : null;
     }
 
     private async load(
         rel: string,
-        absPath: string,
+        file: PatchFile | null,
         create: boolean,
     ): Promise<Loaded | null> {
-        const diskText = await this.readText(absPath);
-        let rootText = diskText;
-        let rootId = this.rootAt(rel);
-        if (rootId === undefined) {
+        if (!file) {
+            return null;
+        }
+        let found = this.identities.identify(rel, file);
+        if (!this.contents.has(found.historyId)) {
             // Another writer may have brought the file's history.
             await this.contents.scan();
-            rootId = this.rootAt(rel);
+            found = this.identities.identify(rel, file);
         }
-        let adopted: { rootId: string; record: PathRecord } | null = null;
-        if (rootId === undefined) {
-            if (diskText === null) {
-                return null;
-            }
-            adopted = await this.adoptRenamed(rel, diskText);
-            rootText = this.seen.get(rel) ?? diskText;
-            if (!adopted && !create) {
-                this.seen.set(rel, rootText);
-                return null;
-            }
-            rootId = adopted?.rootId ?? this.newRootId(rel, rootText);
-            this.seen.delete(rel);
+        const { copyOf, historyId } = found;
+        if (!create && !this.contents.has(historyId)) {
+            return null;
         }
-        this.replaced.delete(rel);
-        const held = this.byRoot.get(rootId);
-        const loaded: Loaded = held ?? {
-            history: { rootId, saveHead: null, updateHead: null },
-            fold: null,
-            known: null,
-            missing: [],
-            records: new Map(),
-            stale: true,
-        };
-        this.byRoot.set(rootId, loaded);
+        this.identities.replaced.delete(rel);
+        const held = this.byId.get(historyId);
+        const loaded = held ?? emptyHistory(historyId, file.id);
+        loaded.header = file.id;
+        for (const [at, other] of this.loaded) {
+            if (other === loaded) {
+                this.loaded.delete(at);
+            }
+        }
+        this.loaded.set(rel, loaded);
+        this.byId.set(historyId, loaded);
         await this.refresh(loaded);
-        if (!loaded.records.has(rootId) && rootText !== null) {
-            this.write(loaded, {
-                facets: [],
-                id: rootId,
-                prev: null,
-                src: rootText,
-                t: 'u',
-                ts: Date.now(),
-            });
-        }
-        if (adopted) {
-            this.write(loaded, adopted.record);
-        }
         const namesPath = [...loaded.records.values()].some(
             ({ t }) => t === 'path',
         );
-        if (!namesPath || this.contents.pathOf(rootId) !== rel) {
-            this.write(loaded, this.contents.pathRecord(rootId, rel));
+        if (!namesPath || this.contents.pathOf(historyId) !== rel) {
+            this.write(
+                loaded,
+                this.contents.pathRecord(historyId, rel, copyOf),
+            );
         }
         if (!held) {
-            Object.assign(loaded.history, headsOf(foldOf(loaded), diskText));
+            loaded.history.updateHead = headIn(foldOf(loaded), file.text);
         }
         return loaded;
-    }
-
-    /** The id of the history of the file at `rel`, if known. */
-    private rootAt(rel: string): string | undefined {
-        return this.replaced.has(rel)
-            ? undefined
-            : this.contents.byPath().get(rel)?.rootId;
-    }
-
-    /**
-     * The id of a new history for the file at `rel` holding `text`: one other
-     * machines derive too, unless a file since renamed away from `rel` has it.
-     */
-    private newRootId(rel: string, text: string): string {
-        const derived = rootIdOf(rel, text);
-        return this.contents.pathOf(derived) === null ? derived : newId();
-    }
-
-    /**
-     * The history of a file renamed outside the app to `rel`, which now
-     * names `rel`; null when `text` is new or a copy of a file still there.
-     */
-    private adoptRenamed(
-        rel: string,
-        text: string,
-    ): Promise<{ rootId: string; record: PathRecord } | null> {
-        const adopted = this.adopting.then(async () => {
-            const rootId = await findRenamed(this.contents, text, (at) =>
-                fs.promises
-                    .access(path.join(this.workspaceRoot, ...at.split('/')))
-                    .then(
-                        () => true,
-                        () => false,
-                    ),
-            );
-            if (rootId === null) {
-                return null;
-            }
-            const from = this.contents.pathOf(rootId);
-            if (
-                from !== null &&
-                this.contents.byPath().get(from)?.rootId === rootId
-            ) {
-                this.loaded.delete(from);
-            }
-            return { record: this.contents.pathRecord(rootId, rel), rootId };
-        });
-        this.adopting = adopted.catch(() => {});
-        return adopted;
     }
 
     /** Queues `record` and holds it in memory at once, as it is already part of the history. */
     private write(loaded: Loaded, record: HistoryRecord): void {
         hold(loaded, record);
-        this.contents.note(loaded.history.rootId, record);
+        this.contents.note(loaded.history.historyId, record);
         this.append(loaded.history, record);
     }
 
@@ -383,14 +421,14 @@ export class HistoryStore {
      * stay in the history and are noted as missing from the file.
      */
     private async refresh(loaded: Loaded): Promise<HistoryRecord[]> {
-        const { rootId } = loaded.history;
-        const file = historyFilePath(this.shorelineDir, rootId);
+        const { historyId } = loaded.history;
+        const file = historyFilePath(this.shorelineDir, historyId);
         const now = await statOf(file);
         if (!loaded.stale && sameStamp(now, loaded.known)) {
             return [];
         }
         const pendingIds = () =>
-            this.writer.pending(rootId).map(({ id }) => id);
+            this.writer.pending(historyId).map(({ id }) => id);
         const queued = pendingIds();
         const { known, records } = await readHistoryFile(file);
         if (now && !known) {
@@ -404,7 +442,7 @@ export class HistoryStore {
         );
         for (const record of records) {
             hold(loaded, record);
-            this.contents.note(rootId, record);
+            this.contents.note(historyId, record);
         }
         const onDisk = new Set(records.map(({ id }) => id));
         loaded.missing = [...loaded.records.values()].filter(
@@ -415,12 +453,10 @@ export class HistoryStore {
         return arrived;
     }
 
-    private notify(rootId: string): void {
-        const rel = this.contents.pathOf(rootId);
+    private notify(historyId: string): void {
+        const rel = this.contents.pathOf(historyId);
         if (rel !== null) {
-            this.options.onChanged?.(
-                path.join(this.workspaceRoot, ...rel.split('/')),
-            );
+            this.options.onChanged?.(this.identities.absOf(rel));
         }
     }
 
@@ -431,15 +467,15 @@ export class HistoryStore {
     private absorb({
         after,
         records,
-        rootId,
+        historyId,
         sizeBefore,
         written,
     }: AppendResult) {
         for (const record of records) {
-            this.contents.note(rootId, record);
+            this.contents.note(historyId, record);
         }
-        this.notify(rootId);
-        const loaded = this.byRoot.get(rootId);
+        this.notify(historyId);
+        const loaded = this.byId.get(historyId);
         if (!loaded) {
             return;
         }

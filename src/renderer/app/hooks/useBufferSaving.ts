@@ -6,6 +6,7 @@ import {
     isInMultiplayerSession,
     toSessionBufferPath,
 } from '../../session/sessionBridge';
+import { starPatch } from '../../history/starPatch';
 import type { EditorBuffer, FileBuffer } from '../../types/editor';
 import { fsError } from '../../utils/errorUtils';
 import { findBuffer } from '../bufferList';
@@ -29,7 +30,7 @@ interface UseBufferSavingParams {
     viewStates: EditorViewStates;
 }
 
-/** Writing buffers to disk, and the conflict a refused write leaves open. */
+/** Writing buffers to disk, which stars what they play, and the conflict a refused write leaves open. */
 export function useBufferSaving({
     buffers,
     activeBufferId,
@@ -87,6 +88,7 @@ export function useBufferSaving({
             type: 'saveUntitledAs',
             untitledId: buffer.id,
         });
+        void starPatch(filePath, savedContent, true);
         await refreshFileTree();
         onFileSaved?.(filePath);
         return filePath;
@@ -114,6 +116,7 @@ export function useBufferSaving({
             if (!inSessionFile) {
                 dispatch({ filePath, savedContent, type: 'fileSaved' });
             }
+            void starPatch(filePath, savedContent, true);
             onFileSaved?.(filePath);
             return filePath;
         }

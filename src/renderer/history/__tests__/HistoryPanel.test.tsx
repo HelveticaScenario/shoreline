@@ -47,12 +47,10 @@ vi.mock('../HistoryPanel.css', () => ({}));
 
 import { HistoryPanel } from '../HistoryPanel';
 import { closeHistoryPreview } from '../historyPreviewStore';
-import type { HistoryTarget } from '../useHistory';
 
 const FILE = '/ws/song.sl';
-const target: HistoryTarget = { filePath: FILE, kind: 'file' };
 
-const row = (over: Partial<HistoryRow> & Pick<HistoryRow, 'id' | 'kind'>) =>
+const row = (over: Partial<HistoryRow> & Pick<HistoryRow, 'id'>) =>
     ({
         facets: [],
         labels: [],
@@ -62,18 +60,16 @@ const row = (over: Partial<HistoryRow> & Pick<HistoryRow, 'id' | 'kind'>) =>
         ...over,
     }) satisfies HistoryRow;
 
-/** A root, a fork of two updates, two saves and a stash. */
+/** A first update that `u1`, starred, and `u2`, labelled, both follow; `u3` follows `u2`. */
 const VIEW: HistoryView = {
-    head: 'u2',
     rows: [
-        row({ id: 'stash', kind: 'save', prev: 's2', stash: true, ts: 6 }),
-        row({ id: 's2', kind: 'save', prev: 's1', ts: 5, playing: true }),
+        row({ id: 'u3', prev: 'u2', ts: 5 }),
         row({
             bar: 9,
             bpm: 120,
+            by: 'Gus',
             facets: ['+pad', 'bass: cutoff 800', '+2 more'],
             id: 'u2',
-            kind: 'update',
             labels: ['chorus'],
             prev: 'u0',
             ts: 4,
@@ -81,26 +77,23 @@ const VIEW: HistoryView = {
         row({
             facets: ['−lead'],
             id: 'u1',
-            kind: 'update',
             prev: 'u0',
             starred: true,
             ts: 3,
         }),
-        row({ id: 's1', kind: 'save', prev: null, ts: 2 }),
-        row({ id: 'u0', kind: 'update', prev: null, ts: 1 }),
+        row({ id: 'u0', ts: 1 }),
     ],
-    saveHead: 'stash',
     sounding: 'u2',
 };
 
 const flush = () => act(async () => {});
 
 async function show(
-    props: { target?: HistoryTarget; guest?: boolean } = {},
+    props: { target?: string | null; guest?: boolean } = {},
 ): Promise<HTMLElement> {
     const container = mount(
         <HistoryPanel
-            target={props.target ?? target}
+            target={props.target === undefined ? FILE : props.target}
             guest={props.guest ?? false}
         />,
     );
@@ -152,37 +145,16 @@ beforeEach(() => {
 });
 
 describe('views', () => {
-    test('Saves lists the save spine, saves and stashes marked in sky', async () => {
+    test('All lists every update on branch rails, saying what changed and who changed it', async () => {
         const container = await show();
         expect(api.default.history.get).toHaveBeenCalledWith(FILE);
-        expect(ids(container)).toEqual(['stash', 's2', 's1']);
-        expect(
-            rowEl(container, 'stash').querySelector('.history-marker-stash'),
-        ).not.toBeNull();
-        expect(
-            rowEl(container, 's1').querySelector('.history-marker-save'),
-        ).not.toBeNull();
-        expect(rowEl(container, 'stash').textContent).toContain(
-            'Unsaved edits',
-        );
-        // A save of the sounding update's text plays now.
-        expect(rowEl(container, 's2').getAttribute('aria-current')).toBe(
-            'true',
-        );
-        expect(
-            rowEl(container, 's1').querySelector('.history-marker-sounding'),
-        ).toBeNull();
-    });
-
-    test('All Updates lists updates on branch rails with their facets', async () => {
-        const container = await show();
-        chooseView(container, 'All Updates');
-        expect(ids(container)).toEqual(['u2', 'u1', 'u0']);
+        expect(ids(container)).toEqual(['u3', 'u2', 'u1', 'u0']);
         const u2 = rowEl(container, 'u2');
-        expect(u2.querySelector('.history-marker-update')).not.toBeNull();
         expect(u2.querySelector('.history-marker-sounding')).not.toBeNull();
+        expect(u2.getAttribute('aria-current')).toBe('true');
         expect(u2.textContent).toContain('120 bpm');
         expect(u2.textContent).toContain('bar 10');
+        expect(u2.textContent).toContain('Gus');
         expect(
             [...u2.querySelectorAll('.history-row-facets .history-chip')].map(
                 (c) => [c.textContent, c.className.split('history-facet-')[1]],
@@ -196,6 +168,9 @@ describe('views', () => {
             rowEl(container, 'u1').querySelector('.history-row-facets')
                 ?.textContent,
         ).toBe('−lead');
+        expect(
+            rowEl(container, 'u1').querySelector('.history-marker-starred'),
+        ).not.toBeNull();
         expect(rowEl(container, 'u0').textContent).toContain('Start');
         // The fork puts u1 on a second lane beside u2's.
         const lanes = ['u2', 'u1', 'u0'].map(
@@ -204,44 +179,31 @@ describe('views', () => {
         expect(lanes).toEqual(['0', '1', '0']);
     });
 
-    test('Tagged lists starred and labelled nodes without rails', async () => {
+    test('Starred lists starred and labelled updates, or only labelled ones', async () => {
         const container = await show();
-        chooseView(container, 'Tagged');
+        chooseView(container, 'Starred');
         expect(ids(container)).toEqual(['u2', 'u1']);
-        expect(container.querySelectorAll('.history-rails line')).toHaveLength(
-            0,
-        );
-        const u1 = rowEl(container, 'u1');
-        expect(u1.querySelector('.history-row-star')).not.toBeNull();
         expect(
             rowEl(container, 'u2').querySelector('.history-chip-label')
                 ?.textContent,
         ).toBe('chorus');
+        const only = container.querySelector(
+            '.history-labelled-only input',
+        ) as HTMLInputElement;
+        act(() => only.click());
+        expect(ids(container)).toEqual(['u2']);
+        act(() => only.click());
+        expect(ids(container)).toEqual(['u2', 'u1']);
     });
 
     test('the chosen view is kept for the next time the panel opens', async () => {
         const container = await show();
-        chooseView(container, 'All Updates');
+        chooseView(container, 'Starred');
         unmount();
-        const again = await show({
-            target: { filePath: '/ws/b.sl', kind: 'file' },
-        });
+        const again = await show({ target: '/ws/b.sl' });
         expect(again.querySelector('[aria-selected="true"]')?.textContent).toBe(
-            'All Updates',
+            'Starred',
         );
-    });
-});
-
-describe('the view a panel opens on', () => {
-    test('is All Updates while the patch has no save, until one is chosen', async () => {
-        api.default.history.get.mockResolvedValue({
-            ...VIEW,
-            rows: VIEW.rows.filter((r) => r.kind === 'update'),
-        });
-        const container = await show();
-        expect(ids(container)).toEqual(['u2', 'u1', 'u0']);
-        chooseView(container, 'Saves');
-        expect(container.textContent).toContain('No saves yet');
     });
 });
 
@@ -252,7 +214,6 @@ test('a long history mounts only the rows near the viewport', async () => {
         rows: Array.from({ length: count }, (_, i) =>
             row({
                 id: `n${i}`,
-                kind: 'update',
                 prev: i > 0 ? `n${i - 1}` : null,
                 ts: i,
             }),
@@ -270,16 +231,22 @@ test('a long history mounts only the rows near the viewport', async () => {
 });
 
 describe('empty states', () => {
-    test.each([
-        [{ kind: 'untitled' } as const, 'first saved'],
-        [{ kind: 'outside' } as const, 'workspace folder'],
-        [{ kind: 'none' } as const, 'Open a patch'],
-    ])('%o', async (t, text) => {
-        const container = await show({ target: t });
+    test('no patch open', async () => {
+        const container = await show({ target: null });
         expect(
             container.querySelector('.history-empty')?.textContent,
-        ).toContain(text);
+        ).toContain('Open a patch');
         expect(api.default.history.get).not.toHaveBeenCalled();
+    });
+
+    test('nothing starred', async () => {
+        api.default.history.get.mockResolvedValue({
+            rows: [row({ id: 'u0' })],
+            sounding: null,
+        });
+        const container = await show();
+        chooseView(container, 'Starred');
+        expect(container.textContent).toContain('Nothing starred yet');
     });
 
     test('a file with no history yet', async () => {
@@ -304,9 +271,7 @@ describe('refetching', () => {
     });
 
     test('after a write named with the other slashes Windows allows', async () => {
-        await show({
-            target: { filePath: 'C:\\ws/songs/a.sl', kind: 'file' },
-        });
+        await show({ target: 'C:\\ws/songs/a.sl' });
         act(() =>
             api.listeners.change.forEach((l) => l('C:\\ws\\songs\\a.sl')),
         );
@@ -346,9 +311,8 @@ describe('row menu', () => {
         };
     }
 
-    async function openMenu(id: string): Promise<HTMLElement> {
-        const container = await show();
-        chooseView(container, 'All Updates');
+    async function openMenu(id: string, guest = false): Promise<HTMLElement> {
+        const container = await show({ guest });
         const button = rowEl(container, id).querySelector(
             '.history-row-menu-button',
         ) as HTMLButtonElement;
@@ -443,33 +407,28 @@ describe('row menu', () => {
         expect(api.default.history.get.mock.calls.length).toBe(before + 1);
     });
 
-    test('a guest gets no menu', async () => {
-        const container = await show({ guest: true });
-        expect(container.querySelector('.history-row-menu-button')).toBeNull();
-        act(() => {
-            rowEl(container, 's1').dispatchEvent(
-                new MouseEvent('contextmenu', { bubbles: true }),
-            );
-        });
-        expect(api.default.showContextMenu).not.toHaveBeenCalled();
+    test('a session guest stars too', async () => {
+        await openMenu('u2', true);
+        menu().choose('Star');
+        expect(api.default.history.tag).toHaveBeenCalledOnce();
     });
 });
 
 describe('preview', () => {
-    test('clicking a row previews its node and marks the row; its menu button does not', async () => {
+    test('clicking a row previews its update and marks the row; its menu button does not', async () => {
         const container = await show();
-        const menuButton = rowEl(container, 's2').querySelector(
+        const menuButton = rowEl(container, 'u2').querySelector(
             '.history-row-menu-button',
         ) as HTMLButtonElement;
         act(() => menuButton.click());
         await flush();
         expect(api.default.history.source).not.toHaveBeenCalled();
 
-        act(() => rowEl(container, 's1').click());
+        act(() => rowEl(container, 'u1').click());
         await flush();
-        expect(api.default.history.source).toHaveBeenCalledWith(FILE, 's1');
-        expect(rowEl(container, 's1').dataset.previewing).toBe('true');
-        expect(rowEl(container, 's2').dataset.previewing).toBeUndefined();
+        expect(api.default.history.source).toHaveBeenCalledWith(FILE, 'u1');
+        expect(rowEl(container, 'u1').dataset.previewing).toBe('true');
+        expect(rowEl(container, 'u2').dataset.previewing).toBeUndefined();
     });
 
     test('only the newest of two quick clicks shows', async () => {
@@ -478,25 +437,25 @@ describe('preview', () => {
             .mockImplementationOnce(
                 () => new Promise<string>((r) => (resolveFirst = r)),
             )
-            .mockResolvedValueOnce('// s2\n');
+            .mockResolvedValueOnce('// u2\n');
         const container = await show();
-        act(() => rowEl(container, 's1').click());
-        act(() => rowEl(container, 's2').click());
+        act(() => rowEl(container, 'u1').click());
+        act(() => rowEl(container, 'u2').click());
         await flush();
-        await act(async () => resolveFirst('// s1\n'));
-        expect(rowEl(container, 's2').dataset.previewing).toBe('true');
-        expect(rowEl(container, 's1').dataset.previewing).toBeUndefined();
+        await act(async () => resolveFirst('// u1\n'));
+        expect(rowEl(container, 'u2').dataset.previewing).toBe('true');
+        expect(rowEl(container, 'u1').dataset.previewing).toBeUndefined();
     });
 
     test('Enter on a focused row previews it', async () => {
         const container = await show();
-        const stash = rowEl(container, 'stash');
+        const first = rowEl(container, 'u0');
         act(() => {
-            stash.dispatchEvent(
+            first.dispatchEvent(
                 new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' }),
             );
         });
         await flush();
-        expect(api.default.history.source).toHaveBeenCalledWith(FILE, 'stash');
+        expect(api.default.history.source).toHaveBeenCalledWith(FILE, 'u0');
     });
 });

@@ -1,43 +1,67 @@
+import type { StarResult } from '../../shared/historyTypes';
+import { isSamePath } from '../../shared/sessionPaths';
 import type { PlayedSubmission } from '../committedSlots';
 import { withFacetSummary } from './historyFacets';
 import {
     newId,
     stampAfter,
-    type SaveRecord,
+    type TagRecord,
     type UpdateRecord,
 } from './historyRecords';
 import {
     type Branch,
     CONTROL_WINDOW_MS,
+    type ControlEdit,
     type Heard,
     type HistoryRecorderDeps,
     type PendingControl,
     type RecordedHistory,
     type RecorderStore,
+    type StartingRun,
     type Restore,
     type SubmittedRunOrigin,
+    type WaitingRun,
 } from './historyRecorderTypes';
 import { movedFile } from './historyRenames';
 import { headOf, type HeadNode } from './historyHeads';
 import type { PatchHistory } from './historyStore';
 import { playedText } from './playedText';
 
+/** A record starring update `node`, by session player `by`. */
+export const starRecord = (
+    node: string,
+    ts: number,
+    by: string | undefined,
+): TagRecord => ({
+    id: newId(),
+    kind: 'star',
+    name: '',
+    node,
+    op: 'set',
+    t: 'tag',
+    ts,
+    ...(by === undefined ? {} : { by }),
+});
+
 /**
  * Records each patch's history as the engine plays it: an update whenever
- * what plays changes from the history's head, and a save on every save. Work
- * runs in order after the event that caused it, off the run's path; nothing
- * a run, control edit or save does waits on it.
+ * what plays changes from the history's head. Work runs in order after the
+ * event that caused it, off the run's path; nothing a run or control edit
+ * does waits on it.
  */
 export class HistoryRecorder {
     private store: RecorderStore | null = null;
-    /** The patch file of each buffer, by source id; null for an untitled buffer. */
-    private readonly files = new Map<string, string | null>();
-    /** The buffer text each run still to land was run from. */
-    private readonly runs = new Map<number, string>();
+    /** The patch file of each buffer, by source id; an untitled buffer's id stands for its file. */
+    private readonly files = new Map<string, string>();
+    private readonly runs = new Map<number, WaitingRun>();
+    private starting: StartingRun | null = null;
+    private readonly submissionWaits = new Set<() => void>();
+    /** The run held for its bar that gets a star once it plays. */
+    private starred: { updateId: number; by: string | undefined } | null = null;
     private heardNode: { history: PatchHistory; node: HeadNode } | null = null;
     private pending: PendingControl | null = null;
-    /** The control being edited, as `controlEdit` is given it. */
-    private control: Heard['control'];
+    /** The control edit being applied. */
+    private control: ControlEdit | undefined;
     private lastSubmitted = 0;
     /** Restored nodes the next run of each history follows, once a run submitted after `after` lands. */
     private readonly branches = new WeakMap<PatchHistory, Branch>();
@@ -73,20 +97,67 @@ export class HistoryRecorder {
     noteSubmitted(updateId: number, origin: SubmittedRunOrigin): void {
         this.lastSubmitted = Math.max(this.lastSubmitted, updateId);
         if (origin.sourceId !== null) {
-            this.files.set(origin.sourceId, origin.filePath ?? null);
+            // The buffer may have been saved or moved since the run started.
+            this.files.set(
+                origin.sourceId,
+                this.starting?.sourceId === origin.sourceId
+                    ? this.starting.file
+                    : (origin.filePath ?? origin.sourceId),
+            );
         }
-        if (origin.bufferText !== undefined) {
-            this.runs.set(updateId, origin.bufferText);
+        for (const taken of this.submissionWaits) {
+            taken();
         }
+        const { bufferText, senderId } = origin;
+        this.runs.set(updateId, {
+            bufferText,
+            by:
+                senderId === undefined
+                    ? undefined
+                    : this.deps.peerName?.(senderId),
+        });
     }
 
     /**
-     * Applies a live edit of the control `key` names (`controlKeyOf`), or one
-     * that leaves audio alone when it is null.
+     * Notes that `run`, of the patch at `file` in buffer `sourceId`, is on its
+     * way to the engine.
      */
-    controlEdit<T>(key: string | null, apply: () => T): T {
+    noteStarting(
+        file: string,
+        run: Promise<unknown>,
+        sourceId: string | null = null,
+    ): void {
+        const starting: StartingRun = {
+            file,
+            settled: run
+                .catch(() => {})
+                .then(() => {
+                    if (this.starting === starting) {
+                        this.starting = null;
+                    }
+                }),
+            sourceId,
+        };
+        this.starting = starting;
+    }
+
+    /** Settles once the engine takes a run, or after `ms` without one. */
+    nextSubmission(ms: number): Promise<void> {
+        return new Promise((resolve) => {
+            const done = () => {
+                clearTimeout(timer);
+                this.submissionWaits.delete(done);
+                resolve();
+            };
+            const timer = setTimeout(done, ms);
+            this.submissionWaits.add(done);
+        });
+    }
+
+    /** Applies live control edit `edit`. */
+    controlEdit<T>(edit: ControlEdit, apply: () => T): T {
         const outer = this.control;
-        this.control = key;
+        this.control = edit;
         try {
             return apply();
         } finally {
@@ -94,33 +165,49 @@ export class HistoryRecorder {
         }
     }
 
-    /** Records a save of `content` to the patch file at `absPath`. */
-    noteSave(absPath: string, content: string): void {
-        const ts = Date.now();
-        this.enqueue(async () => {
-            const store = this.store;
-            const history = await store?.open(absPath);
-            if (!store || !history || store !== this.store) {
-                return;
-            }
-            this.commitPending();
-            const playing = this.sounding;
-            const linked =
-                playing?.history === history && playing.node.src === content
-                    ? playing.node
-                    : null;
-            const save: SaveRecord = {
-                id: newId(),
-                prev: history.saveHead?.id ?? null,
-                src: content,
-                t: 's',
-                ts: stampAfter(ts, history.saveHead, linked),
-                ...(linked ? { u: linked.id } : {}),
+    /**
+     * Stars what the patch at `file`, whose buffer holds `bufferText`, plays:
+     * the run on its way once it lands, or else the update the next run would
+     * follow. A run that is cancelled takes its star with it.
+     */
+    async star(
+        file: string,
+        bufferText: string,
+        by: string | undefined,
+    ): Promise<StarResult> {
+        while (this.starting && isSamePath(this.starting.file, file)) {
+            await this.starting.settled;
+        }
+        // Hears of a run that landed since what plays was last read.
+        this.deps.playedRuns.played();
+        const waiting = this.deps.playedRuns.waiting();
+        const waitingFile =
+            waiting?.sourceId && this.files.get(waiting.sourceId);
+        if (waiting && waitingFile && isSamePath(waitingFile, file)) {
+            const { updateId } = waiting;
+            this.starred = { by, updateId };
+            const run = this.runs.get(updateId);
+            return {
+                star: 'waiting',
+                unplayed: run?.bufferText !== bufferText,
             };
-            store.append(history, save);
-            history.saveHead = headOf(save);
-            void store.flush();
-        });
+        }
+        const ts = Date.now();
+        const starred = await this.withStore(async (store) => {
+            const recorded = await this.recorded(store, file);
+            if (!recorded?.head) {
+                return null;
+            }
+            const { fold, head, history } = recorded;
+            if (!fold.stars.has(head.id)) {
+                store.append(history, starRecord(head.id, ts, by));
+                await store.flush();
+            }
+            return head;
+        }, true);
+        return starred
+            ? { star: 'set', unplayed: starred.src !== bufferText }
+            : { star: 'none', unplayed: false };
     }
 
     /**
@@ -131,22 +218,28 @@ export class HistoryRecorder {
     noteUntitledSaved(sourceId: string, absPath: string): void {
         // An id whose buffer has a file belongs to that file: a new untitled
         // buffer takes the lowest id no open buffer has, and has not run.
-        if (this.files.get(sourceId) !== null) {
-            return;
+        if (this.files.get(sourceId) === sourceId) {
+            this.files.set(sourceId, absPath);
         }
-        this.files.set(sourceId, absPath);
-        const played = this.deps.playedRuns.played();
-        if (played?.sourceId === sourceId) {
-            const heard: Heard = { ts: Date.now(), ...this.deps.transport() };
-            this.enqueue(() => this.notePlayed(played, absPath, heard));
+        if (this.starting?.file === sourceId) {
+            this.starting.file = absPath;
         }
+        this.enqueue(async () => {
+            // A held control edit is written into the file with the rest.
+            this.commitPending();
+            await this.store?.savedAs(sourceId, absPath);
+        });
     }
 
     /** Notes that buffer `sourceId` closed: a new untitled buffer may take its id. */
     noteUntitledClosed(sourceId: string): void {
-        if (this.files.get(sourceId) === null) {
+        if (this.files.get(sourceId) === sourceId) {
             this.files.delete(sourceId);
         }
+        this.enqueue(() => {
+            this.commitPending();
+            this.deps.untitled?.delete(sourceId);
+        });
     }
 
     /**
@@ -157,10 +250,15 @@ export class HistoryRecorder {
     notePathMoved(fromAbs: string, toAbs: string): void {
         for (const [sourceId, file] of this.files) {
             const moved =
-                file === null ? null : movedFile(file, fromAbs, toAbs);
+                file === sourceId ? null : movedFile(file, fromAbs, toAbs);
             if (moved !== null) {
                 this.files.set(sourceId, moved);
             }
+        }
+        if (this.starting) {
+            this.starting.file =
+                movedFile(this.starting.file, fromAbs, toAbs) ??
+                this.starting.file;
         }
         this.enqueue(async () => {
             await this.store?.moved(fromAbs, toAbs);
@@ -168,42 +266,25 @@ export class HistoryRecorder {
     }
 
     /**
-     * Makes `heads`, of restored node `id`, what the next run and save of
-     * `history` follow. The run is one submitted from now on; until it lands,
-     * changes in what plays follow what plays.
+     * Makes restored `node` what the next run of `history` follows. The run
+     * is one submitted from now on; until it lands, changes in what plays
+     * follow what plays.
      */
-    restore(
-        history: PatchHistory,
-        id: string,
-        { save, update }: { save?: HeadNode; update?: HeadNode },
-    ): void {
-        const branch = update && {
-            after: this.lastSubmitted,
-            node: headOf(update),
-        };
-        const saveHead = save && headOf(save);
+    restore(history: PatchHistory, node: HeadNode): void {
+        const branch = { after: this.lastSubmitted, node: headOf(node) };
         const restores = this.restores.get(history) ?? [];
         this.restores.set(history, restores);
         restores.push({
-            before: {
-                branch: this.branches.get(history),
-                saveHead: history.saveHead,
-            },
+            before: this.branches.get(history),
             branch,
-            id,
-            saveHead,
+            id: node.id,
         });
-        if (branch) {
-            this.branches.set(history, branch);
-        }
-        if (saveHead) {
-            history.saveHead = saveHead;
-        }
+        this.branches.set(history, branch);
     }
 
     /**
-     * Takes back the last restore of node `id`, and any after it. A run or
-     * save made since keeps its place, and the next one follows it.
+     * Takes back the last restore of node `id`, and any after it. A run made
+     * since keeps its place, and the next one follows it.
      */
     undoRestore(history: PatchHistory, id: string): void {
         const restores = this.restores.get(history) ?? [];
@@ -212,18 +293,15 @@ export class HistoryRecorder {
             return;
         }
         const undone = restores.splice(at);
-        const { before } = undone[0];
         const branch = this.branches.get(history);
-        if (branch && undone.some((restore) => restore.branch === branch)) {
-            if (before.branch) {
-                this.branches.set(history, before.branch);
-            } else {
-                this.branches.delete(history);
-            }
+        if (!undone.some((restore) => restore.branch === branch)) {
+            return;
         }
-        const { saveHead } = history;
-        if (saveHead && undone.some((r) => r.saveHead === saveHead)) {
-            history.saveHead = before.saveHead;
+        const { before } = undone[0];
+        if (before) {
+            this.branches.set(history, before);
+        } else {
+            this.branches.delete(history);
         }
     }
 
@@ -277,10 +355,7 @@ export class HistoryRecorder {
         const { history } = opened;
         return {
             ...opened,
-            head:
-                this.branches.get(history)?.node.id ??
-                history.updateHead?.id ??
-                null,
+            head: this.branches.get(history)?.node ?? history.updateHead,
             sounding: this.soundingIn(history),
         };
     }
@@ -333,7 +408,7 @@ export class HistoryRecorder {
         heard: Heard,
     ): Promise<void> {
         const { control, ts } = heard;
-        if (control === null) {
+        if (control?.key === null) {
             return;
         }
         const store = this.store;
@@ -341,6 +416,7 @@ export class HistoryRecorder {
         if (store !== this.store) {
             return;
         }
+        const run = played ? this.runs.get(played.updateId) : undefined;
         for (const id of this.runs.keys()) {
             if (played && id < played.updateId) {
                 this.runs.delete(id);
@@ -351,11 +427,12 @@ export class HistoryRecorder {
             this.sounding = null;
             return;
         }
-        const source = playedText(played, this.runs.get(played.updateId));
+        const source = playedText(played, run?.bufferText);
         const pending = this.pending;
         if (
             pending?.history === history &&
-            pending.key === control &&
+            pending.edit.key === control?.key &&
+            pending.edit.by === control?.by &&
             ts - pending.lastTs <= CONTROL_WINDOW_MS
         ) {
             this.coalesce(pending, source, heard);
@@ -370,8 +447,10 @@ export class HistoryRecorder {
         const head = history.updateHead;
         if (head?.src === source) {
             this.sounding = { history, node: head };
+            this.starLanded(store, history, played, head);
             return;
         }
+        const by = control ? control.by : run?.by;
         const node: UpdateRecord = {
             bar: heard.bar,
             bpm: heard.bpm,
@@ -382,20 +461,39 @@ export class HistoryRecorder {
             t: 'u',
             ts: stampAfter(ts, head),
             ...(control === undefined ? {} : { control: true }),
+            ...(by === undefined ? {} : { by }),
         };
         this.advance(history, node);
         if (control === undefined) {
             this.queue(store, history, node, head);
+            this.starLanded(store, history, played, node);
             return;
         }
         this.pending = {
+            edit: control,
             history,
-            key: control,
             lastTs: ts,
             node,
             parent: head,
         };
         this.armCommit(this.pending);
+    }
+
+    /** Stars `node`, which the run `played` landed as, when that run was to get a star. */
+    private starLanded(
+        store: RecorderStore,
+        history: PatchHistory,
+        played: PlayedSubmission,
+        node: HeadNode,
+    ): void {
+        if (!this.starred || this.starred.updateId > played.updateId) {
+            return;
+        }
+        const { by, updateId } = this.starred;
+        this.starred = null;
+        if (updateId === played.updateId) {
+            store.append(history, starRecord(node.id, stampAfter(0, node), by));
+        }
     }
 
     /** Makes `node` the head of `history` and what sounds. */

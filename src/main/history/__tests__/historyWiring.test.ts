@@ -3,7 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionSnapshot } from '../../../shared/sessionTypes';
-import { playedRunsWithEngine } from '../../__tests__/playedRunsFixture';
+import {
+    playedRunsWithEngine,
+    sliderText,
+} from '../../__tests__/playedRunsFixture';
 import { parseLines } from '../historyRecords';
 import { createHistoryWiring } from '../historyWiring';
 
@@ -33,6 +36,15 @@ const inSession = (role: 'host' | 'guest'): SessionSnapshot => ({
     workspaceRoot: root,
 });
 
+const recordsIn = (workspace: string) => {
+    const dir = path.join(workspace, '.shoreline', 'history');
+    return fs
+        .readdirSync(dir)
+        .flatMap((name) =>
+            parseLines(fs.readFileSync(path.join(dir, name), 'utf8')),
+        );
+};
+
 function setup(snapshot: SessionSnapshot) {
     let current = snapshot;
     const session = {
@@ -41,8 +53,9 @@ function setup(snapshot: SessionSnapshot) {
         sendHostRpc: vi.fn(async () => null),
     };
     const notifyWindow = vi.fn();
+    const engine = playedRunsWithEngine();
     const wiring = createHistoryWiring({
-        playedRuns: playedRunsWithEngine().playedRuns,
+        playedRuns: engine.playedRuns,
         notifyWindow,
         schemas: () => undefined,
         session: () => session,
@@ -56,7 +69,21 @@ function setup(snapshot: SessionSnapshot) {
         current = next;
         wiring.sessionChanged(next);
     };
-    return { become, notifyWindow, session, wiring };
+    let updateId = 0;
+    /** Lands a run of `source` from the buffer of `file`, sent by `senderId`. */
+    const play = async (file: string, source: string, senderId?: string) => {
+        updateId += 1;
+        wiring.noteSubmitted(updateId, {
+            filePath: path.isAbsolute(file) ? file : undefined,
+            senderId,
+            sourceId: file,
+        });
+        engine.recordSource(file, source, updateId);
+        engine.land(updateId);
+        engine.playedRuns.played();
+        await wiring.flush();
+    };
+    return { become, engine, notifyWindow, play, session, wiring };
 }
 
 describe('history wiring', () => {
@@ -74,29 +101,59 @@ describe('history wiring', () => {
     it('records while a join waits and again after leaving, but not as a guest', async () => {
         const file = path.join(root, 'song.sl');
         fs.writeFileSync(file, 'start');
-        const { become, wiring } = setup(SOLO);
-        const save = (text: string) => {
-            wiring.recorder.noteSave(file, text);
+        const { become, play } = setup(SOLO);
+        become({ ...inSession('guest'), status: 'connecting' });
+        await play(file, 'waiting');
+        become(inSession('guest'));
+        await play(file, 'joined');
+        become(SOLO);
+        await play(file, 'left');
+        expect(
+            recordsIn(root).flatMap((r) => (r.t === 'u' ? r.src : [])),
+        ).toEqual(['waiting', 'left']);
+    });
+
+    it('credits each change in a session to the player who made it', async () => {
+        const file = path.join(root, 'song.sl');
+        fs.writeFileSync(file, 'start');
+        const { become, engine, play, wiring } = setup(SOLO);
+        const move = (value: number, senderId?: string) => {
+            const intent = {
+                bufferPath: 'song.sl',
+                group: ['cut'],
+                kind: 'slider' as const,
+                label: 'cut',
+                value,
+            };
+            if (senderId) {
+                wiring.bridge.onControlApply(intent, senderId);
+            }
+            wiring.commitLiveControl(intent, () =>
+                engine.moveSlider('cut', value),
+            );
             return wiring.flush();
         };
-        become({ ...inSession('guest'), status: 'connecting' });
-        const noted = vi.spyOn(wiring.recorder, 'noteSubmitted');
-        wiring.noteSubmitted(1, { sourceId: 'a' });
-        expect(noted).toHaveBeenCalled();
-        await save('waiting');
-        become(inSession('guest'));
-        await save('joined');
+        const patch = sliderText('cut', 0);
+        await play(file, patch);
+        become(inSession('host'));
+        await play(file, `${patch}\n// me`, 'me');
+        await play(file, `${patch}\n// gus`, 'gus');
+        await move(1);
+        await move(2, 'gus');
+        await move(3, 'me');
         become(SOLO);
-        await save('left');
+        await move(4);
+        expect(
+            recordsIn(root).flatMap((r) => (r.t === 'u' ? [r.by] : [])),
+        ).toEqual([undefined, 'Me', 'Gus', 'Me', 'Gus', 'Me', undefined]);
+    });
 
-        const dir = path.join(root, '.shoreline', 'history');
-        const saved = fs
-            .readdirSync(dir)
-            .flatMap((name) =>
-                parseLines(fs.readFileSync(path.join(dir, name), 'utf8')),
-            )
-            .flatMap((r) => (r.t === 's' ? r.src : []));
-        expect(saved).toEqual(['waiting', 'left']);
+    it('keeps an untitled buffer’s history for the panel, and tells guests of it', async () => {
+        const { notifyWindow, play, session } = setup(inSession('host'));
+        await play('untitled-1', 'bass: $saw("c2")', 'gus');
+        expect(notifyWindow).toHaveBeenCalledWith('untitled-1');
+        expect(session.notifyHistoryChanged).toHaveBeenCalledWith('untitled:1');
+        expect(fs.existsSync(path.join(root, '.shoreline'))).toBe(false);
     });
 
     it('forgets an untitled buffer whose model closes, and no file’s', () => {
@@ -110,9 +167,8 @@ describe('history wiring', () => {
     it('tells the window and, on a host, every guest when a history changes', async () => {
         const file = path.join(root, 'song.sl');
         fs.writeFileSync(file, 'bass: $saw("c2")');
-        const { notifyWindow, session, wiring } = setup(inSession('host'));
-        wiring.recorder.noteSave(file, 'bass: $saw("c3")');
-        await wiring.flush();
+        const { notifyWindow, play, session } = setup(inSession('host'));
+        await play(file, 'bass: $saw("c3")');
         expect(notifyWindow).toHaveBeenCalledWith(file);
         expect(session.notifyHistoryChanged).toHaveBeenCalledWith('song.sl');
     });
