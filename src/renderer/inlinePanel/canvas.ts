@@ -56,7 +56,7 @@ export function drawGridLines(
     ctx.globalAlpha = 1;
 
     ctx.fillStyle = tokens.color.text.muted;
-    ctx.font = `11px ${tokens.font.mono}`;
+    ctx.font = `${tokens.text.xs} ${tokens.font.mono}`;
 }
 
 /** Where a pointer event is on the canvas in `ref`. */

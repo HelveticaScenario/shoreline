@@ -1,4 +1,5 @@
 import type { HTMLAttributes, ReactNode } from 'react';
+import { classNames } from './classNames';
 
 export type BadgeTone =
     'neutral' | 'accent' | 'success' | 'warning' | 'error' | 'info';
@@ -20,15 +21,13 @@ export function Badge({
     children,
     ...rest
 }: BadgeProps) {
-    const classes = [
+    const classes = classNames(
         'ui-badge',
-        tone !== 'neutral' ? `ui-badge--${tone}` : '',
-        variant !== 'subtle' ? `ui-badge--${variant}` : '',
-        pill ? 'ui-badge--pill' : '',
-        className ?? '',
-    ]
-        .filter(Boolean)
-        .join(' ');
+        tone !== 'neutral' && `ui-badge--${tone}`,
+        variant !== 'subtle' && `ui-badge--${variant}`,
+        pill && 'ui-badge--pill',
+        className,
+    );
     return (
         <span className={classes} {...rest}>
             {children}

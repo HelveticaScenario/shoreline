@@ -1,4 +1,5 @@
 import type { HTMLAttributes, ReactNode } from 'react';
+import { classNames } from './classNames';
 
 export type NoticeTone = 'neutral' | 'info' | 'warning' | 'error';
 
@@ -17,14 +18,12 @@ export function Banner({
     children,
     ...rest
 }: BannerProps) {
-    const classes = [
+    const classes = classNames(
         'ui-banner',
-        tone !== 'neutral' ? `ui-banner--${tone}` : '',
-        placement !== 'bar' ? `ui-banner--${placement}` : '',
-        className ?? '',
-    ]
-        .filter(Boolean)
-        .join(' ');
+        tone !== 'neutral' && `ui-banner--${tone}`,
+        placement !== 'bar' && `ui-banner--${placement}`,
+        className,
+    );
 
     return (
         <div className={classes} {...rest}>
@@ -45,13 +44,11 @@ export function Callout({
     children,
     ...rest
 }: CalloutProps) {
-    const classes = [
+    const classes = classNames(
         'ui-callout',
-        tone !== 'neutral' ? `ui-callout--${tone}` : '',
-        className ?? '',
-    ]
-        .filter(Boolean)
-        .join(' ');
+        tone !== 'neutral' && `ui-callout--${tone}`,
+        className,
+    );
     return (
         <div className={classes} {...rest}>
             {children}

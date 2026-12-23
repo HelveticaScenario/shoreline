@@ -1,8 +1,9 @@
 import { AlertDialog } from '@base-ui/react/alert-dialog';
 import { Dialog as BaseDialog } from '@base-ui/react/dialog';
-import { type ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { useClosePanel } from '../../keybindings/surfaceCommands';
 import { IconButton } from './Button';
+import { classNames } from './classNames';
 
 export type DialogSize = 'sm' | 'md' | 'lg' | 'xl';
 export type DialogTone = 'default' | 'danger';
@@ -20,6 +21,11 @@ export interface DialogProps {
     dismissible?: boolean;
     /** Whether a press outside the panel closes it, when it is dismissible. */
     dismissOnBackdrop?: boolean;
+    /**
+     * Takes focus when the dialog opens; its first control does otherwise.
+     * `autoFocus` inside a dialog would hide which element to return focus to.
+     */
+    initialFocus?: RefObject<HTMLElement | null>;
     panelClassName?: string;
     bodyClassName?: string;
     children: ReactNode;
@@ -39,6 +45,7 @@ export function Dialog({
     role = 'dialog',
     dismissible = true,
     dismissOnBackdrop = true,
+    initialFocus,
     panelClassName,
     bodyClassName,
     children,
@@ -52,39 +59,34 @@ export function Dialog({
         }
     };
 
-    const backdropClasses = [
+    const backdropClasses = classNames(
         'ui-dialog-backdrop',
-        role === 'alertdialog' ? 'ui-dialog-backdrop--alert' : '',
-    ]
-        .filter(Boolean)
-        .join(' ');
+        role === 'alertdialog' && 'ui-dialog-backdrop--alert',
+    );
 
-    const viewportClasses = [
+    const viewportClasses = classNames(
         'ui-dialog-viewport',
-        role === 'alertdialog' ? 'ui-dialog-viewport--alert' : '',
-    ]
-        .filter(Boolean)
-        .join(' ');
+        role === 'alertdialog' && 'ui-dialog-viewport--alert',
+    );
 
-    const panelClasses = [
+    const panelClasses = classNames(
         'ui-dialog',
         `ui-dialog--${size}`,
-        tone === 'danger' ? 'ui-dialog--danger' : '',
-        panelClassName ?? '',
-    ]
-        .filter(Boolean)
-        .join(' ');
+        tone === 'danger' && 'ui-dialog--danger',
+        panelClassName,
+    );
 
-    const bodyClasses = ['ui-dialog-body', bodyClassName ?? '']
-        .filter(Boolean)
-        .join(' ');
+    const bodyClasses = classNames('ui-dialog-body', bodyClassName);
 
     const Parts = role === 'alertdialog' ? AlertDialog : BaseDialog;
     const content = (
         <Parts.Portal>
             <Parts.Backdrop className={backdropClasses} />
             <Parts.Viewport className={viewportClasses}>
-                <Parts.Popup className={panelClasses}>
+                <Parts.Popup
+                    className={panelClasses}
+                    initialFocus={initialFocus}
+                >
                     <header className="ui-dialog-header">
                         <div className="ui-dialog-heading">
                             <Parts.Title className="ui-dialog-title">

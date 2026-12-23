@@ -5,10 +5,11 @@
  * `shoreline.closePanel` Escape routing across nested overlays.
  */
 
-import { act, useState } from 'react';
+import { act, useRef, useState } from 'react';
 import { describe, expect, test, vi } from 'vitest';
 import { mount } from '../../__tests__/mount';
 import { runSurfaceCommand } from '../../keybindings/surfaceCommands';
+import { Button } from './Button';
 import { Dialog } from './Dialog';
 import { Checkbox, Select } from './Field';
 import { SegmentedControl, Tabs } from './SegmentedControl';
@@ -105,6 +106,36 @@ describe('Dialog', () => {
         });
         expect(onClose).not.toHaveBeenCalled();
     });
+});
+
+test('a dialog focuses the element it is given, then returns focus to where it was', async () => {
+    function Harness({ open }: { open: boolean }) {
+        const primary = useRef<HTMLButtonElement>(null);
+        return (
+            <>
+                <textarea aria-label="Editor" />
+                <Dialog
+                    open={open}
+                    onClose={() => {}}
+                    initialFocus={primary}
+                    title="Release Notes"
+                >
+                    <Button>Later</Button>
+                    <Button ref={primary}>Install</Button>
+                </Dialog>
+            </>
+        );
+    }
+
+    const container = mount(<Harness open={false} />);
+    const editor = container.querySelector('textarea')!;
+    editor.focus();
+    mount(<Harness open />);
+    await vi.waitFor(() =>
+        expect(document.activeElement?.textContent).toBe('Install'),
+    );
+    mount(<Harness open={false} />);
+    await vi.waitFor(() => expect(document.activeElement).toBe(editor));
 });
 
 describe('Dialog backdrop', () => {

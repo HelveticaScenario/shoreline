@@ -228,6 +228,114 @@ function lineNumberAt(source: string, offset: number): number {
     return source.slice(0, offset).split('\n').length;
 }
 
+const HEX_COLOR =
+    '#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})(?![\\w-])';
+const NAMED_COLOR =
+    '(?:white|black|gray|grey|silver|red|green|blue|yellow|orange|purple|violet|pink|brown|gold|cyan|magenta|teal|navy|lime|crimson)';
+
+/** The raw colors in a CSS declaration's value. */
+function rawCssColors(value: string): string[] {
+    const pattern = new RegExp(
+        `${HEX_COLOR}|\\b(?:rgba?|hsla?|hwb|lab|lch|oklch|oklab|color)\\s*\\(|(?<![\\w-])${NAMED_COLOR}(?![\\w-])`,
+        'gi',
+    );
+    return [...value.matchAll(pattern)].map((match) => match[0]);
+}
+
+function stripTsComments(source: string): string {
+    return source.replace(/\/\*[\s\S]*?\*\/|(?<![:'"`])\/\/[^\n]*/g, (match) =>
+        match.replace(/[^\n]/g, ''),
+    );
+}
+
+/**
+ * The raw colors in TypeScript: a hex or color function anywhere in the code,
+ * and a color name given to a color style or canvas property.
+ */
+function rawTsColors(source: string): Array<{ index: number; text: string }> {
+    const pattern = new RegExp(
+        `(?<![\\w&/])${HEX_COLOR}|\\b(?:rgba?|hsla?|hwb|lab|lch|oklch|oklab|color-mix)\\s*\\([^)\\n]*|\\b\\w*(?:color|background|fill|stroke|fillStyle|strokeStyle)\\s*[:=]\\s*\\{?\\s*['"\`]${NAMED_COLOR}['"\`]`,
+        'gi',
+    );
+    return [...stripTsComments(source).matchAll(pattern)].map((match) => ({
+        index: match.index,
+        text: match[0],
+    }));
+}
+
+/** The raw text sizes, radii and shadows in inline styles and canvas fonts. */
+function rawTsSizes(source: string): Array<{ index: number; text: string }> {
+    const pattern =
+        /\b(?:fontSize|borderRadius|boxShadow)\s*:\s*['"`]?[\d.][^,}\n]*|\bfont\s*[:=]\s*['"`][^'"`\n$]*\d(?:px|em|rem|pt)\b/g;
+    return [...stripTsComments(source).matchAll(pattern)].map((match) => ({
+        index: match.index,
+        text: match[0],
+    }));
+}
+
+describe('raw style detection', () => {
+    it.each([
+        '#fff',
+        '1px solid #12345678',
+        'rgb(0 0 0 / 50%)',
+        'hwb(0 0% 0%)',
+        'white',
+        '1px solid Black',
+    ])('finds a color in the CSS value %s', (value) => {
+        expect(rawCssColors(value)).toHaveLength(1);
+    });
+
+    it.each([
+        'var(--color-white)',
+        'var(--palette-gold) solid',
+        'transparent',
+        'currentColor',
+        'url-red',
+    ])('accepts the CSS value %s', (value) => {
+        expect(rawCssColors(value)).toEqual([]);
+    });
+
+    it.each([
+        "const a = '#fff';",
+        "style={{ border: '1px solid #abc123' }}",
+        'const a = `0 0 ${n}px rgba(0, 0, 0, 0.5)`;',
+        'const a = `rgb(${r}, ${g}, ${b})`;',
+        "ctx.fillStyle = 'white';",
+        "style={{ backgroundColor: 'red' }}",
+        '<path stroke="black" />',
+    ])('finds a color in %s', (source) => {
+        expect(rawTsColors(source)).toHaveLength(1);
+    });
+
+    it.each([
+        '// the default is #fff',
+        '/* rgb(0, 0, 0) */',
+        "const id = 'issue #12';",
+        'style={{ color: tokens.color.text.white }}',
+        "style={{ color: 'var(--text-primary)' }}",
+    ])('accepts %s', (source) => {
+        expect(rawTsColors(source)).toEqual([]);
+    });
+
+    it.each([
+        'style={{ fontSize: 12 }}',
+        "style={{ fontSize: '0.8em' }}",
+        "style={{ borderRadius: '6px' }}",
+        "style={{ boxShadow: '0 0 4px var(--scrim)' }}",
+        'ctx.font = `bold 11px ${tokens.font.mono}`;',
+    ])('finds a size in %s', (source) => {
+        expect(rawTsSizes(source)).toHaveLength(1);
+    });
+
+    it.each([
+        'ctx.font = `bold ${tokens.text.xs} ${tokens.font.mono}`;',
+        "style={{ fontSize: 'var(--text-xs)' }}",
+        'fontSize: config.fontSize ?? 17,',
+    ])('accepts the size in %s', (source) => {
+        expect(rawTsSizes(source)).toEqual([]);
+    });
+});
+
 describe('design tokens', () => {
     it('keeps shared tokens in sync between tokens.ts and tokens.css', () => {
         const cssProps = parseRootCustomProperties(
@@ -374,6 +482,14 @@ describe('design tokens', () => {
             }
         }
 
+        // The ground under a hovered or selected row.
+        for (const name of ['primary', 'secondary'] as const) {
+            expect(
+                contrastRatio(tokens.color.text[name], tokens.color.bg.hover),
+                `text.${name} on bg.hover`,
+            ).toBeGreaterThanOrEqual(4.5);
+        }
+
         const filledChalkSurfaces: Array<[string, string]> = [
             ['accent.primary', tokens.color.accent.primary],
             ['accent.secondary', tokens.color.accent.secondary],
@@ -443,8 +559,6 @@ describe('design tokens', () => {
 
     it('forbids raw color literals outside tokens.css in renderer stylesheets', () => {
         const violations: string[] = [];
-        const rawColorPattern =
-            /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklch|oklab|color)\s*\(/gi;
         const declarationPattern =
             /([a-zA-Z_-][a-zA-Z0-9_-]*)\s*:\s*([^{};]+)(?=[;}])/g;
         for (const file of collectCssFiles(RENDERER_DIR)) {
@@ -457,9 +571,9 @@ describe('design tokens', () => {
             for (const decl of source.matchAll(declarationPattern)) {
                 const value = decl[2];
                 const valueStart = decl.index + decl[0].length - value.length;
-                for (const match of value.matchAll(rawColorPattern)) {
-                    const line = lineNumberAt(source, valueStart + match.index);
-                    violations.push(`${rel}:${line}: ${match[0]}`);
+                for (const color of rawCssColors(value)) {
+                    const line = lineNumberAt(source, valueStart);
+                    violations.push(`${rel}:${line}: ${color}`);
                 }
             }
         }
@@ -468,8 +582,13 @@ describe('design tokens', () => {
 
     it('forbids raw color literals outside tokens.ts in renderer TS/TSX and peer palette', () => {
         const violations: string[] = [];
-        const rawColorStringPattern =
-            /['"`](?:#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})|(?:rgba?|hsla?|oklch|oklab)\s*\([^'"`]*\))['"`]/gi;
+        // A peer's selection tints a color known only at run time, and a clip's
+        // mask is black by definition.
+        const exempt: Readonly<Record<string, string>> = {
+            'renderer/components/traceTool/clip.ts': 'stroke="black"',
+            'renderer/session/remoteCursorOverlay.ts':
+                'color-mix(in srgb, ${color} 26%, transparent',
+        };
         const filesToCheck = [
             ...collectRendererSourceFiles(RENDERER_DIR).filter(
                 (file) => file !== TOKENS_TS_PATH,
@@ -479,11 +598,32 @@ describe('design tokens', () => {
         for (const file of filesToCheck) {
             const rel = path.relative(SRC_DIR, file);
             const source = readNormalized(file);
-            for (const match of source.matchAll(rawColorStringPattern)) {
-                const line = lineNumberAt(source, match.index);
-                violations.push(`${rel}:${line}: ${match[0]}`);
+            for (const { index, text } of rawTsColors(source)) {
+                if (exempt[rel.replaceAll('\\', '/')] === text) continue;
+                const line = lineNumberAt(source, index);
+                violations.push(`${rel}:${line}: ${text}`);
             }
         }
+        expect(violations).toEqual([]);
+    });
+
+    it('forbids raw text sizes, radii and shadows in renderer TS/TSX', () => {
+        const violations = collectRendererSourceFiles(RENDERER_DIR)
+            // The performance view's size is the user's own setting.
+            .filter((file) => {
+                const rel = path.relative(RENDERER_DIR, file);
+                return (
+                    file !== TOKENS_TS_PATH &&
+                    rel !== path.join('performance', 'settings.ts')
+                );
+            })
+            .flatMap((file) => {
+                const source = readNormalized(file);
+                return rawTsSizes(source).map(
+                    ({ index, text }) =>
+                        `${path.relative(RENDERER_DIR, file)}:${lineNumberAt(source, index)}: ${text}`,
+                );
+            });
         expect(violations).toEqual([]);
     });
 
@@ -514,7 +654,13 @@ describe('design tokens', () => {
                     }
                 }
 
-                if (prop === 'border-radius') {
+                if (prop === 'font' && value !== 'inherit') {
+                    violations.push(
+                        `${rel}:${line}: font shorthand "${value}" (use font-size: var(--text-*))`,
+                    );
+                }
+
+                if (/^border(?:-\w+){0,2}-radius$/.test(prop)) {
                     const parts = value.split(/\s+/);
                     const allowed = parts.every(
                         (part) =>
@@ -525,7 +671,7 @@ describe('design tokens', () => {
                     );
                     if (!allowed) {
                         violations.push(
-                            `${rel}:${line}: raw border-radius "${value}" (use var(--radius-*))`,
+                            `${rel}:${line}: raw ${prop} "${value}" (use var(--radius-*))`,
                         );
                     }
                 }

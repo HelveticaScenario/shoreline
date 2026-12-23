@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react';
+import { type ReactNode, useRef } from 'react';
 import Markdown, { type Components, type ExtraProps } from 'react-markdown';
 import {
     combineReleaseNotes,
@@ -107,6 +107,8 @@ export function ReleaseNotesDialog({
         { label: 'Close', onClick: onClose, primary: true },
     ];
 
+    const primaryRef = useRef<HTMLButtonElement>(null);
+
     const isEmpty =
         combined.breaking.length === 0 && combined.releases.length === 0;
 
@@ -117,6 +119,7 @@ export function ReleaseNotesDialog({
             size="lg"
             title={title}
             subtitle={summary}
+            initialFocus={primaryRef}
             panelClassName="release-notes-panel"
             bodyClassName="release-notes-body"
             footer={
@@ -136,7 +139,7 @@ export function ReleaseNotesDialog({
                             key={action.label}
                             variant={action.primary ? 'primary' : 'secondary'}
                             onClick={action.onClick}
-                            autoFocus={action.primary}
+                            ref={action.primary ? primaryRef : undefined}
                         >
                             {action.label}
                         </Button>
