@@ -70,7 +70,8 @@ one. It keeps track in the buffer that is playing; elsewhere, and before anyone
 else joins, edits belong to no one.
 
 - A **slot** is one top-level statement of a patch, usually a track. A **facet**
-  is a part of one that can change by itself: a parameter, a pattern, a module.
+  is a part of one that can change by itself: a parameter, a pattern, a module,
+  the order of the modules.
 - `hostEditLog.ts` remembers who last typed or deleted each character.
 - `hostFacetTracker.ts` compares the text with what is playing, and gives every
   slot and facet that differs to its last editor.
@@ -85,7 +86,8 @@ is changed by someone else. Leaving the session does not end it.
 Whoever presses Update, the host does the work (`hostPlaybackRunner.ts`):
 
 1. **Compose.** Take the text as it is now. Where a slot does not parse, go back
-   to the text without what others typed there (`ownBuffer.ts`). Then take the
+   to the text without what others typed there (`ownBuffer.ts`), which brings
+   back a slot their broken line swallowed. Then take the
    sender's edits from it and everything else from what is playing
    (`hostRunScope.ts`).
 2. **Check.** Run the result without playing it. Any error refuses the update,

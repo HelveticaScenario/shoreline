@@ -17,9 +17,11 @@ import {
     deletionOf,
     editorOfFacet,
     facetState,
+    isSameFacet,
     NO_OWNERS,
     ownersOf,
     renumberedFacet,
+    splitOwner,
     type BufferEdits,
     type EditContext,
     type PendingFacet,
@@ -138,7 +140,7 @@ export class HostFacetTracker {
                     log.editorOf(facet?.span ?? slot.span) ??
                     coveringOwner(old, id) ??
                     null;
-                pending.set(id, { owner, state });
+                pending.set(id, { order: facet?.order, owner, state });
             }
             if (pending.size === 0) {
                 clean.push(slot.span);
@@ -262,10 +264,13 @@ export class HostFacetTracker {
               );
     }
 
-    /** Whether an edit left `slot` meaning what it meant, reformatted at most. */
-    private isUnchanged({ before }: EditContext, slot: PatchSlotNode): boolean {
+    /** What an edit changed in `slot`, or null when it did not parse before. */
+    private changesTo(
+        { before }: EditContext,
+        slot: PatchSlotNode,
+    ): readonly DirtySlotFacet[] | null {
         const old = before.byId.get(slot.id);
-        return isSlotValid(old) && this.diff(old.sourceText, slot).length === 0;
+        return isSlotValid(old) ? this.diff(old.sourceText, slot) : null;
     }
 
     private pendingNewSlot(
@@ -276,7 +281,8 @@ export class HostFacetTracker {
         const state = slot.sourceText;
         const old = buffer.pending.get(slot.id)?.get(slot.id);
         const keeps =
-            old && (old.state === state || this.isUnchanged(edit, slot));
+            old &&
+            (old.state === state || this.changesTo(edit, slot)?.length === 0);
         let owner: string | null | undefined = keeps ? old.owner : author;
         if (!keeps && !isSlotValid(before.byId.get(slot.id))) {
             owner = buffer.log.editorOf(slot.span);
@@ -292,11 +298,14 @@ export class HostFacetTracker {
         committedText: string,
     ): PendingFacets {
         const old = edit.buffer.pending.get(slot.id);
-        const unchanged = this.isUnchanged(edit, slot);
+        // Moving steps, or reformatting them, leaves every other facet alone.
+        const onlyMoved =
+            this.changesTo(edit, slot)?.every((f) => f.order) ?? false;
         const facets = this.diff(committedText, slot);
         const stateOf = (facet: DirtySlotFacet) =>
             facetState(edit.buffer.log.text, facet);
         const states = new Map(facets.map((f) => [f.facetId, stateOf(f)]));
+        const split = onlyMoved ? splitOwner(old, states) : undefined;
         return new Map(
             facets.map((facet) => {
                 const state = stateOf(facet);
@@ -305,11 +314,16 @@ export class HostFacetTracker {
                     same?.state === state || facet.kind === 'removed'
                         ? same
                         : (renumberedFacet(old, states, facet.facetId) ?? same);
-                const owner =
-                    last && (unchanged || last.state === state)
-                        ? last.owner
-                        : editorOfFacet(edit, slot, facet, facets, old);
-                return [facet.facetId, { owner, state }];
+                const keeps =
+                    last &&
+                    (isSameFacet(last, facet, state) ||
+                        (onlyMoved && !facet.order));
+                const owner = keeps
+                    ? last.owner
+                    : split !== undefined && !facet.order && !last
+                      ? split
+                      : editorOfFacet(edit, slot, facet, facets, old);
+                return [facet.facetId, { order: facet.order, owner, state }];
             }),
         );
     }

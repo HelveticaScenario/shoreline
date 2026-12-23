@@ -22,8 +22,10 @@ export interface ChainPlan {
     readonly cTail: readonly TailStep[];
     readonly lTail: readonly TailStep[];
     readonly headAligned: boolean;
-    /** Tail steps paired by kind and name, in order on both sides. */
+    /** Tail steps paired by kind and name, in live order. */
     readonly paired: ReadonlyArray<{ ci: number; li: number }>;
+    /** Whether some paired steps changed places. */
+    readonly isReordered: boolean;
     readonly pairedByC: ReadonlyMap<number, number>;
     readonly pairedByL: ReadonlyMap<number, number>;
     readonly swapByC: ReadonlyMap<number, StepSwap>;
@@ -53,9 +55,8 @@ function gapOf(
 }
 
 /**
- * Lines up two fluent chains, or returns null when they do not line up:
- * steps that changed order change the signal's routing, so the whole
- * expression changes as one facet.
+ * Lines up two fluent chains, or returns null when they have nothing in
+ * common to line up.
  */
 export function planChain(
     cUn: ShorelineNode,
@@ -79,12 +80,12 @@ export function planChain(
     const lTail = lSteps.slice(1).filter(isTailStep);
     const headAligned = headsAlign(c0, l0);
     const paired = pairChainTails(cTail, lTail);
-    const isMonotonic = paired.every(
-        (p, idx) => idx === 0 || p.ci > paired[idx - 1].ci,
-    );
-    if (!isMonotonic || (!headAligned && paired.length === 0)) {
+    if (!headAligned && paired.length === 0) {
         return null;
     }
+    const isReordered = paired.some(
+        (p, idx) => idx > 0 && p.ci < paired[idx - 1].ci,
+    );
 
     const pairedByC = new Map(paired.map(({ ci, li }) => [ci, li]));
     const pairedByL = new Map(paired.map(({ ci, li }) => [li, ci]));
@@ -106,14 +107,16 @@ export function planChain(
 
     // A step alone in the same gap on both sides is replaced in place: an
     // output tap swap (`._wet` -> `._dry`) or a method swap (`.lpf(400)` ->
-    // `.hpf(800)`).
+    // `.hpf(800)`). Where steps changed places there are no gaps to compare.
     const swapByC = new Map<number, StepSwap>();
     const swapByL = new Map<number, number>();
-    const bounds = [
-        { ci: -1, li: -1 },
-        ...paired,
-        { ci: cTail.length, li: lTail.length },
-    ];
+    const bounds = isReordered
+        ? []
+        : [
+              { ci: -1, li: -1 },
+              ...paired,
+              { ci: cTail.length, li: lTail.length },
+          ];
     let tapSwaps = 0;
     for (let g = 0; g < bounds.length - 1; g++) {
         const cGap = gapOf(bounds[g].ci, bounds[g + 1].ci, pairedByC);
@@ -151,6 +154,7 @@ export function planChain(
         c0,
         cTail,
         headAligned,
+        isReordered,
         joinStep,
         l0,
         lTail,

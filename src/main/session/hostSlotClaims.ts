@@ -153,16 +153,23 @@ export class HostSlotClaims {
 
     /**
      * The pending edits a run from `senderId` leaves out: every other
-     * performer's, and each missing slot that code which does not parse may
-     * yet hold. An edit whose owner left is still theirs.
+     * performer's, and each slot missing from `tree`, the buffer the run
+     * plays, that code which does not parse may yet hold. An edit whose owner
+     * left is still theirs.
      */
-    editsOfOthers(normalized: string, senderId: string): ReadonlySet<string> {
+    editsOfOthers(
+        normalized: string,
+        senderId: string,
+        tree: PatchDocumentTree,
+    ): ReadonlySet<string> {
         const edits = this.claims.slotsClaimedByOthers(normalized, senderId);
         for (const slotId of this.facetTracker.unsettledMissing(
             normalized,
             this.deps.playback.getCommittedSlotSources(normalized),
         )) {
-            edits.add(makeFacetId(slotId, 'delete'));
+            if (!tree.byId.has(slotId)) {
+                edits.add(makeFacetId(slotId, 'delete'));
+            }
         }
         return edits;
     }

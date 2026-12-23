@@ -208,7 +208,7 @@ export class HostPlaybackRunner {
             normalized,
             own.source,
             playingThisBuffer
-                ? deps.slotClaims.editsOfOthers(normalized, senderId)
+                ? deps.slotClaims.editsOfOthers(normalized, senderId, own.tree)
                 : undefined,
             own.tree,
         );

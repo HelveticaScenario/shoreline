@@ -49,8 +49,9 @@ export function takeFacet(
     kind: DirtyFacetKind,
     label: string,
     liveSpan: SourceSpan,
+    order?: readonly number[],
 ): boolean {
-    const facetId = reportFacet(ctx, facetKey, kind, label, liveSpan);
+    const facetId = reportFacet(ctx, facetKey, kind, label, liveSpan, order);
     if (!isSelected(ctx, facetId)) {
         return false;
     }
@@ -65,6 +66,7 @@ export function reportFacet(
     kind: DirtyFacetKind,
     label: string,
     { end, start }: SourceSpan,
+    order?: readonly number[],
 ): string {
     const facetId = makeFacetId(ctx.slotId, facetKey);
     ctx.facets.push({
@@ -72,6 +74,7 @@ export function reportFacet(
         facetKey,
         kind,
         label,
+        ...(order ? { order } : {}),
         slotId: ctx.slotId,
         span: { end: end + ctx.liveOffset, start: start + ctx.liveOffset },
     });

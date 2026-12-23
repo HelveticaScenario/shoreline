@@ -16,6 +16,8 @@ export interface PendingFacet {
     /** Its kind and live text, which tell whether an edit changed it. */
     readonly state: string;
     readonly owner: string | null;
+    /** `DirtySlotFacet.order`, for the order of a chain's steps. */
+    readonly order?: readonly number[];
 }
 
 /** A slot's pending facets by id; one entry under its own id when it is new. */
@@ -63,14 +65,65 @@ export function deletionOf(
     return new Map(owner ? [[makeFacetId(slotId, 'delete'), owner]] : []);
 }
 
-/** A removed facet has no text: its span is a gap other removed ones can share. */
+/**
+ * A removed facet has no text: its span is a gap other removed ones can share.
+ * Nor has an order, whose span holds other facets.
+ */
 export function facetState(
     source: string,
-    { kind, span }: DirtySlotFacet,
+    { kind, order, span }: DirtySlotFacet,
 ): string {
-    return kind === 'removed'
+    return kind === 'removed' || order
         ? kind
         : `${kind}\0${source.slice(span.start, span.end)}`;
+}
+
+/**
+ * Whether going from the step order `old` to `next` moved no step: those in
+ * both keep their order, and one only `next` has is in its committed place.
+ */
+function movesNothing(
+    old: readonly number[],
+    next: readonly number[],
+): boolean {
+    return next.every((b, i) =>
+        next.slice(0, i).every((a) => {
+            const [atA, atB] = [old.indexOf(a), old.indexOf(b)];
+            return atA === -1 || atB === -1 ? a < b : atA < atB;
+        }),
+    );
+}
+
+/** Whether `facet`, in `state`, is what it was when it was `last` seen. */
+export function isSameFacet(
+    last: PendingFacet,
+    facet: DirtySlotFacet,
+    state: string,
+): boolean {
+    return facet.order && last.order
+        ? movesNothing(last.order, facet.order)
+        : last.state === state;
+}
+
+/**
+ * The owner of a replaced step that a move of its neighbours split into a
+ * removed and an added one: the replacement in `pending` that `states` no
+ * longer has as one.
+ */
+export function splitOwner(
+    pending: PendingFacets | undefined,
+    states: ReadonlyMap<string, string>,
+): string | null | undefined {
+    for (const [id, { order, owner, state }] of pending ?? []) {
+        if (
+            !order &&
+            state.startsWith('modified') &&
+            !states.get(id)?.startsWith('modified')
+        ) {
+            return owner;
+        }
+    }
+    return undefined;
 }
 
 /**
