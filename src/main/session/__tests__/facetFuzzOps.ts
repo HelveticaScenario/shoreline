@@ -311,7 +311,6 @@ export class FuzzDriver {
                 const t = this.track(op.track);
                 if (
                     t.broken ||
-                    isReordered(t) ||
                     hasPendingAdd(t) ||
                     hasPendingRemove(t) ||
                     t.liveOrder.length < 2
@@ -339,7 +338,7 @@ export class FuzzDriver {
                     const key = unitKey.mod(t, x);
                     m.versions.set(key, (m.versions.get(key) ?? 0) + 1);
                 }
-                touch(m, unitKey.body(t), p);
+                touch(m, unitKey.order(t), p);
                 this.endLocalOp(p, { kind: 'opaque' });
                 return `${p} swaps .${a} and .${b} in ${t.spec.name}`;
             }
@@ -347,7 +346,7 @@ export class FuzzDriver {
                 const t = this.track(op.track);
                 // One track breaks at a time: the parser recovers two
                 // consecutive broken statements as one broken stretch.
-                if (m.tracks.some((x) => x.broken) || isReordered(t)) {
+                if (m.tracks.some((x) => x.broken)) {
                     return null;
                 }
                 const choices = t.liveOrder.filter(
@@ -534,11 +533,7 @@ export class FuzzDriver {
         const t = this.model.tracks.find((x) =>
             top.key.startsWith(`${x.spec.name}:`),
         );
-        if (
-            t &&
-            (isReordered(t) ||
-                (t.broken && top.key === unitKey.mod(t, t.broken.mod)))
-        ) {
+        if (t?.broken && top.key === unitKey.mod(t, t.broken.mod)) {
             return null;
         }
         if (!this.editable(top.key)) {

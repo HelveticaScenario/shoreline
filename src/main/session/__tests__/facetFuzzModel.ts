@@ -128,9 +128,9 @@ export function createModel(): Model {
 }
 
 export const unitKey = {
-    body: (t: TrackModel) => `${t.spec.name}:body`,
     const: 'const',
     mod: (t: TrackModel, name: string) => `${t.spec.name}:mod:${name}`,
+    order: (t: TrackModel) => `${t.spec.name}:order`,
     src: (t: TrackModel) => `${t.spec.name}:src`,
     state: (t: TrackModel) => `${t.spec.name}:state`,
 };
@@ -180,11 +180,10 @@ export function dirtyUnits(model: Model): DirtyUnit[] {
         }
         if (isReordered(t)) {
             out.push({
-                facetId: `${slot}::body`,
-                key: unitKey.body(t),
+                facetId: `${slot}::order`,
+                key: unitKey.order(t),
                 track: t,
             });
-            continue;
         }
         if (t.src.committed !== t.src.live) {
             out.push({
@@ -264,6 +263,9 @@ export function unitValue(t: TrackModel, key: string): string | null {
     if (key === unitKey.src(t)) {
         return t.src.live;
     }
+    if (key === unitKey.order(t)) {
+        return t.liveOrder.join(',');
+    }
     const name = key.slice(`${t.spec.name}:mod:`.length);
     return t.mods.get(name)?.live ?? null;
 }
@@ -314,12 +316,7 @@ export function brokenTrackNames(model: Model): Set<string> {
 /** Sets the live value of a unit, recording `peer` as its editor. */
 export function touch(model: Model, key: string, peer: string): void {
     model.versions.set(key, (model.versions.get(key) ?? 0) + 1);
-    const t = model.tracks.find((x) => key.startsWith(`${x.spec.name}:`));
-    if (t && isReordered(t) && key !== unitKey.state(t)) {
-        model.owners.set(unitKey.body(t), peer);
-    } else {
-        model.owners.set(key, peer);
-    }
+    model.owners.set(key, peer);
 }
 
 function commitTrackUnit(t: TrackModel, key: string): void {
@@ -331,19 +328,19 @@ function commitTrackUnit(t: TrackModel, key: string): void {
         t.src.committed = t.src.live;
         return;
     }
-    const body = key === unitKey.body(t);
-    if (body) {
-        t.src.committed = t.src.live;
+    if (key === unitKey.order(t)) {
+        t.committedOrder = [...t.liveOrder];
+        return;
     }
+    const wasReordered = isReordered(t);
     for (const [name, m] of t.mods) {
-        if (body || key === unitKey.mod(t, name)) {
+        if (key === unitKey.mod(t, name)) {
             m.committed = m.live;
         }
     }
-    const keepsRemoved = hasPendingRemove(t);
-    t.committedOrder = (
-        body || !keepsRemoved ? t.liveOrder : t.committedOrder
-    ).filter((n) => t.mods.get(n)!.committed !== null);
+    const order =
+        hasPendingRemove(t) || wasReordered ? t.committedOrder : t.liveOrder;
+    t.committedOrder = order.filter((n) => t.mods.get(n)!.committed !== null);
     for (const [name, m] of [...t.mods]) {
         if (m.committed === null && m.live === null) {
             t.mods.delete(name);

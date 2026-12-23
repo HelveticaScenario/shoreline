@@ -10,12 +10,15 @@ import {
 import type { SlotOwners } from './hostClaims';
 import type { EditLog, LogRange } from './hostEditLog';
 import { isSlotValid } from './hostSlotTree';
+import type { TakenOut } from './takenOutFacets';
 
 /** A pending facet as last seen, and who edited it, or null for nobody. */
 export interface PendingFacet {
     /** Its kind and live text, which tell whether an edit changed it. */
     readonly state: string;
     readonly owner: string | null;
+    /** `DirtySlotFacet.order`, for the order of a chain's steps. */
+    readonly order?: readonly number[];
 }
 
 /** A slot's pending facets by id; one entry under its own id when it is new. */
@@ -34,6 +37,8 @@ export interface BufferEdits {
     readonly ranges: Map<string, LogRange>;
     /** Who deleted each slot that is gone, played or, until a run lands, not. */
     readonly deletedBy: Map<string, string | null>;
+    /** Per slot, what performers took out of it and have not put back. */
+    readonly takenOut: Map<string, TakenOut[]>;
 }
 
 /** What one edit is judged against. */
@@ -63,15 +68,68 @@ export function deletionOf(
     return new Map(owner ? [[makeFacetId(slotId, 'delete'), owner]] : []);
 }
 
-/** A removed facet has no text: its span is a gap other removed ones can share. */
+/**
+ * A removed facet has no text: its span is a gap other removed ones can share.
+ * Nor has an order, whose span holds other facets.
+ */
 export function facetState(
     source: string,
-    { kind, span }: DirtySlotFacet,
+    { kind, order, span }: DirtySlotFacet,
 ): string {
-    return kind === 'removed'
+    return kind === 'removed' || order
         ? kind
         : `${kind}\0${source.slice(span.start, span.end)}`;
 }
+
+/**
+ * Whether going from the step order `old` to `next` moved no step: those in
+ * both keep their order, and one only `next` has is in its committed place.
+ */
+function movesNothing(
+    old: readonly number[],
+    next: readonly number[],
+): boolean {
+    return next.every((b, i) =>
+        next.slice(0, i).every((a) => {
+            const [atA, atB] = [old.indexOf(a), old.indexOf(b)];
+            return atA === -1 || atB === -1 ? a < b : atA < atB;
+        }),
+    );
+}
+
+/** Whether a facet is what it was when it was `last` seen. */
+export function isSameFacet(
+    last: PendingFacet,
+    { order, state }: Pick<PendingFacet, 'order' | 'state'>,
+): boolean {
+    return order && last.order
+        ? movesNothing(last.order, order)
+        : last.state === state;
+}
+
+/**
+ * The owner of a replaced step that a move of its neighbours split into a
+ * removed and an added one: the replacement in `pending` that `states` no
+ * longer has as one.
+ */
+export function splitOwner(
+    pending: PendingFacets | undefined,
+    states: ReadonlyMap<string, string>,
+): string | null | undefined {
+    for (const [id, { order, owner, state }] of pending ?? []) {
+        if (
+            !order &&
+            state.startsWith('modified') &&
+            !states.get(id)?.startsWith('modified')
+        ) {
+            return owner;
+        }
+    }
+    return undefined;
+}
+
+/** A facet's ID with its numbers left out, which its neighbours can change. */
+export const unnumbered = (facetId: string) => facetId.replace(/\d+/g, '#');
 
 /**
  * The pending facet in `state` that `id` held under another number: adding or
@@ -82,7 +140,6 @@ export function renumberedFacet(
     states: ReadonlyMap<string, string>,
     id: string,
 ): PendingFacet | undefined {
-    const unnumbered = (facetId: string) => facetId.replace(/\d+/g, '#');
     const state = states.get(id);
     for (const [oldId, facet] of pending ?? []) {
         if (

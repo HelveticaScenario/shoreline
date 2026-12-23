@@ -296,7 +296,7 @@ describe('semanticFacets', () => {
         expect(onlyDelLpf.sourceText).toContain('}).reverb(2)');
 
         // 3. Reordering chain steps (`.lpf(800).reverb(2)` -> `.reverb(4).lpf(800)`)
-        //    is a structural routing change and falls back cleanly to `::body`.
+        //    is a facet beside the param edit made with it.
         const swapped = [
             "keys: $enosc('c', $enosc.scale.fifthsMinor, {",
             '  crossFm:2,',
@@ -304,7 +304,54 @@ describe('semanticFacets', () => {
             '}).reverb(4).lpf(800)',
         ].join('\n');
         const swapDiff = diffSlotFacets(committed, swapped, 'track:keys');
-        expect(swapDiff.map((f) => f.facetId)).toEqual(['track:keys::body']);
+        expect(swapDiff.map((f) => f.facetId)).toEqual([
+            'track:keys::reverb.0',
+            'track:keys::order',
+        ]);
+        const splice = (id: string) =>
+            spliceSlotFacets(
+                committed,
+                swapped,
+                'track:keys',
+                new Set([`track:keys::${id}`]),
+            ).sourceText;
+        expect(splice('reverb.0')).toContain('}).lpf(800).reverb(4)');
+        expect(splice('order')).toContain('}).reverb(2).lpf(800)');
+    });
+
+    it('reaches the live chain whichever order its facets apply in', () => {
+        const chains = [
+            'a: $saw(1).lpf(1).hpf(2).amp(3)._wet',
+            'a: $saw(2).amp(3).hpf(2).lpf(4)._wet',
+            'a: $saw(1).amp(3).fold(5).lpf(1)._dry',
+            'a: $saw(1).reverb(1).hpf(2).lpf(1).amp(9)',
+            'a: $saw(1).hpf(2).delay(1).reverb(2).lpf(1)',
+            'a: $saw(1).lpf(1).amp(3).lpf(7).hpf(2)',
+        ];
+        // Applying one facet can split another, such as a replaced module, but
+        // only so many times.
+        const applyAll = (from: string, to: string, left = 12): void => {
+            expect(left, `${from} -> ${to}`).toBeGreaterThan(0);
+            const facets = diffSlotFacets(from, to, 'track:a');
+            if (facets.length === 0) {
+                expect(from).toBe(to);
+            }
+            for (const { facetId } of facets) {
+                const next = spliceSlotFacets(
+                    from,
+                    to,
+                    'track:a',
+                    new Set([facetId]),
+                );
+                expect(next.changed, `${facetId}: ${from} -> ${to}`).toBe(true);
+                applyAll(next.sourceText, to, left - 1);
+            }
+        };
+        for (const from of chains) {
+            for (const to of chains) {
+                applyAll(from, to);
+            }
+        }
     });
 
     it('granularly handles source swaps, member tap swaps, duplicate modules, arrays, and binary routing', () => {
@@ -420,11 +467,22 @@ describe('semanticFacets', () => {
             'track:keys::lpf.0',
         ]);
 
-        // 7. Parenthesized receivers must fall back cleanly to `::body` rather than slicing unbalanced `)`
+        // 7. A move after a parenthesized receiver keeps the parentheses whole, whichever facets apply
         const parenC = "bass: ($saw('c2') + $sine('g2')).lpf(800).reverb(0.3)";
-        const parenL = "bass: ($saw('c2') + $sine('g2')).reverb(0.3).lpf(800)";
+        const parenL = "bass: ($saw('c2') + $sine('g3')).reverb(0.3).lpf(800)";
         const parenDiff = diffSlotFacets(parenC, parenL, 'track:bass');
-        expect(parenDiff.map((f) => f.facetId)).toEqual(['track:bass::body']);
+        expect(parenDiff.map((f) => f.facetId)).toEqual([
+            'track:bass::base.rhs/sine.0',
+            'track:bass::order',
+        ]);
+        expect(
+            spliceSlotFacets(
+                parenC,
+                parenL,
+                'track:bass',
+                new Set(['track:bass::order']),
+            ).sourceText,
+        ).toBe("bass: ($saw('c2') + $sine('g2')).reverb(0.3).lpf(800)");
 
         // 8. Non-contiguous positional argument addition must NOT shift arg 3 into parameter slot 2
         const posC = "bass: $saw('c2', 0.5)";

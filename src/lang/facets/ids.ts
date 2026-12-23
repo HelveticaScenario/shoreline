@@ -25,6 +25,12 @@ export type DirtyFacetKind = 'modified' | 'added' | 'removed' | 'structural';
 
 export interface DirtySlotFacet extends SlotFacet {
     readonly kind: DirtyFacetKind;
+    /**
+     * Set when the facet is the order of a chain's steps: the committed place
+     * of each step both sides have, in live order. Its span holds the moved
+     * steps, whose own edits are other facets.
+     */
+    readonly order?: readonly number[];
 }
 
 export interface SplicedSlotResult {
@@ -111,14 +117,8 @@ export function formatFacetLabel(facetKey: string | null): string {
     if (facetKey === 'tap') {
         return 'output';
     }
-    if (facetKey.startsWith('order.')) {
-        return `move .${facetKey.slice('order.'.length)}`;
-    }
     const slashParts = facetKey.split('/');
     const tail = slashParts[slashParts.length - 1] ?? facetKey;
-    if (tail.startsWith('order.')) {
-        return `move .${tail.slice('order.'.length)}`;
-    }
     if (tail === 'op' || tail.endsWith('.op')) {
         return 'mix/op';
     }

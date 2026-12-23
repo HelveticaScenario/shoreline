@@ -234,14 +234,16 @@ describe('HostFacetTracker', () => {
             'track:keys::reverb.0': h.hostPeerId,
         });
 
-        // Reordering `.lpf(800)` & `.reverb(4)` falls back cleanly to `::body` owned by the reordering peer.
+        // Reordering `.lpf(800)` & `.reverb(4)` is the reordering peer's, and leaves the edits inside with their owners.
         h.editReplace(
             'peer-guest',
             '.lpf(800).reverb(4)',
             '.reverb(4).lpf(800)',
         );
         expect(h.claimOwners()).toEqual({
-            'track:keys::body': 'peer-guest',
+            'track:keys::delay': 'peer-guest',
+            'track:keys::order': 'peer-guest',
+            'track:keys::reverb.0': h.hostPeerId,
         });
     });
 

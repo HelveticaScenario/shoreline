@@ -195,9 +195,52 @@ function takeRemovedSteps(
     return taken;
 }
 
+/** A step of the spliced chain, and its place in the live chain if it has one. */
+interface Piece {
+    readonly li: number | null;
+    readonly text: string;
+}
+
+/** Reports a change of the steps' order; returns whether it is selected. */
+function takeOrder(plan: ChainPlan, ctx: DiffContext): boolean {
+    if (!plan.isReordered) {
+        return false;
+    }
+    const order = plan.paired.map(({ ci }) => ci);
+    const committed = order.toSorted((a, b) => a - b);
+    const isMoved = (ci: number, i: number) => ci !== committed[i];
+    const first = plan.lTail[plan.paired[order.findIndex(isMoved)].li];
+    const last = plan.lTail[plan.paired[order.findLastIndex(isMoved)].li];
+    return takeFacet(
+        ctx,
+        plan.joinStep('order'),
+        'modified',
+        'order',
+        { end: last.node.end, start: liveStepSpan(ctx, first).start },
+        order,
+    );
+}
+
+/**
+ * `pieces`, in committed order, put in live order. One that is gone from the
+ * live chain stays after the piece it follows.
+ */
+function inLiveOrder(pieces: readonly Piece[]): Piece[] {
+    const groups: Piece[][] = [[]];
+    for (const piece of pieces) {
+        if (piece.li === null) {
+            groups.at(-1)!.push(piece);
+        } else {
+            groups.push([piece]);
+        }
+    }
+    const [leading, ...rest] = groups;
+    return [...leading, ...rest.sort((a, b) => a[0].li! - b[0].li!).flat()];
+}
+
 /**
  * Diffs two fluent chains step by step: added, removed and swapped steps,
- * member taps, and argument edits each change as their own facet. Returns the
+ * their order, member taps, and argument edits each change as their own facet. Returns the
  * spliced committed chain, or null when the chains do not line up.
  */
 export function diffAndSpliceChain(
@@ -214,22 +257,24 @@ export function diffAndSpliceChain(
     const stepTexts = splicePairedSteps(plan, ctx);
     const added = takeAddedSteps(plan, ctx);
     const removed = takeRemovedSteps(plan, ctx, lUn.end);
+    const takesOrder = takeOrder(plan, ctx);
     if (!ctx.selected) {
         return '';
     }
 
     // The committed steps, less the removed ones, with each added step after
     // the step before it in the live chain.
-    const pieces: Array<{ li: number | null; text: string }> = [];
+    const kept: Piece[] = [];
     plan.cTail.forEach((cStep, ci) => {
         if (removed.has(ci)) {
             return;
         }
-        pieces.push({
+        kept.push({
             li: plan.swapByC.get(ci)?.li ?? plan.pairedByC.get(ci) ?? null,
             text: stepTexts.get(ci) ?? stepText(ctx.committedSource, cStep),
         });
     });
+    const pieces = takesOrder ? inLiveOrder(kept) : kept;
     for (const li of [...added].sort((a, b) => a - b)) {
         let at = 0;
         for (let prevLi = li - 1; prevLi >= 0; prevLi--) {
