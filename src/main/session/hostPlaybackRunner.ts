@@ -1,47 +1,34 @@
 import type { QueuedTrigger } from '@modular/core';
 import type {
-    AssetManifestEntry,
     SessionCancelRunResult,
     SessionPlaybackRunResult,
 } from '../../shared/sessionTypes';
-import {
-    cleanAssetLiteral,
-    findReferencedManifestEntries,
-    indexManifest,
-    lookupManifestEntry,
-} from './assetHelpers';
 import { reportRunActivity } from '../runActivity';
-import type { HostAssetBarrier } from './hostAssetBarrier';
-import type { HostAssetStore } from './hostAssetStore';
 import type { HostControlCommitQueue } from './hostControlQueue';
-import type { HostFileStore } from './hostFileStore';
-import type { HostPeerRegistry } from './hostPeers';
 import type { HostPlaybackController } from './hostPlayback';
+import { HostRunPrepare, type HostRunPrepareDeps } from './hostRunPrepare';
 import type { PreparedRun } from './hostRunScope';
 import type { HostSlotClaims } from './hostSlotClaims';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import { ownBuffer } from './ownBuffer';
-import type { PendingOwners } from './pendingFacets';
 import { matchesOrUnder } from './sessionPathMaps';
-import type { SessionHostBridge } from './sessionTypesInternal';
 import type { WorkspaceDocStore } from './workspaceDoc';
 
-export interface HostPlaybackRunnerDeps {
-    bridge: SessionHostBridge;
+/** Someone's update that a cancel stopped from playing, whole or in part. */
+export interface DroppedRun {
+    readonly senderId: string;
+    readonly cancelledBy: string;
+    readonly isPartial: boolean;
+}
+
+export interface HostPlaybackRunnerDeps extends HostRunPrepareDeps {
     docs: WorkspaceDocStore;
-    files: HostFileStore;
     playback: HostPlaybackController;
-    assetStore: HostAssetStore;
-    assetBarrier: HostAssetBarrier;
-    peerRegistry: HostPeerRegistry;
     controlQueue: HostControlCommitQueue;
     slotClaims: HostSlotClaims;
     isDisposed: () => boolean;
-    /**
-     * `senderIds`' updates could not be queued again after `cancelledBy`
-     * cancelled theirs, so their edits are pending again.
-     */
-    onRunsDropped: (senderIds: readonly string[], cancelledBy: string) => void;
+    /** Its edits that will not play are pending again. */
+    onRunDropped: (run: DroppedRun) => void;
 }
 
 /** A run being prepared. */
@@ -73,75 +60,32 @@ class SupersededRun extends Error {
     }
 }
 
-function matchManifestEntries(
-    source: string,
-    accessedAssets: readonly string[],
-    manifest: readonly AssetManifestEntry[],
-): { entries: AssetManifestEntry[]; unindexed: string[] } {
-    const index = indexManifest(manifest);
-    const matched = new Map<string, AssetManifestEntry>();
-    const unindexed: string[] = [];
-    for (const raw of accessedAssets) {
-        const cleaned = cleanAssetLiteral(raw);
-        if (!cleaned || cleaned.startsWith('builtin/')) {
-            continue;
-        }
-        const exact = lookupManifestEntry(index, cleaned);
-        if (exact) {
-            matched.set(exact.path, exact);
-        } else {
-            unindexed.push(cleaned);
-        }
-    }
-    for (const entry of findReferencedManifestEntries(source, index)) {
-        matched.set(entry.path, entry);
-    }
-    return { entries: [...matched.values()], unindexed };
-}
-
 /**
  * Runs a buffer for every peer: scopes the run by slot claims, validates it,
  * holds a prepare barrier until every guest has the assets and a staged
  * patch, then commits. A newer run or a stop supersedes a run in flight.
  */
 export class HostPlaybackRunner {
-    private playbackRequestGen = 0;
-    /**
-     * Accessed asset paths still missing from the manifest after a refresh,
-     * so a run does not relist the workspace for them again until the
-     * workspace changes.
-     */
-    private readonly unindexedAfterRefresh = new Set<string>();
-    private activeHostPrepareAc: AbortController | null = null;
+    private readonly prepare: HostRunPrepare;
     /** The run in flight, while one is. */
     private request: RunRequest | null = null;
-    /** Who owned the pending edits before each run the queued update holds. */
-    private ownersBeforeRuns: PendingOwners[] = [];
     /** Who last cancelled an update that held someone else's run. */
     private cancelledBy = '';
 
-    constructor(private readonly deps: HostPlaybackRunnerDeps) {}
+    constructor(private readonly deps: HostPlaybackRunnerDeps) {
+        this.prepare = new HostRunPrepare(deps);
+    }
 
     /** Forgets assets known to be unindexed, after the workspace changes. */
     clearUnindexed(): void {
-        this.unindexedAfterRefresh.clear();
+        this.prepare.clearUnindexed();
     }
 
-    /** Supersedes any run in flight and discards its staged patch. */
+    /** Supersedes any run in flight, on every peer preparing it. */
     cancelPending(): void {
-        this.playbackRequestGen += 1;
-        if (this.request?.senderId === null) {
-            this.deps.playback.forgetOwed();
-        }
         this.request = null;
         this.deps.playback.forgetPrepared();
-        this.abortHostPrepare();
-    }
-
-    abortHostPrepare(): void {
-        this.activeHostPrepareAc?.abort();
-        this.activeHostPrepareAc = null;
-        this.deps.bridge.discardPreparedSessionPatch();
+        this.prepare.cancel();
     }
 
     /**
@@ -156,14 +100,7 @@ export class HostPlaybackRunner {
             return;
         }
         this.cancelPending();
-        this.cancelBarrier();
         this.queueOwed();
-    }
-
-    private cancelBarrier(): void {
-        if (this.deps.assetBarrier.isActive()) {
-            this.deps.assetBarrier.cancel();
-        }
     }
 
     /**
@@ -173,37 +110,40 @@ export class HostPlaybackRunner {
      * starts over without them.
      */
     cancelQueued(senderId: string): SessionCancelRunResult {
-        const { playback, slotClaims } = this.deps;
+        const { onRunDropped, playback, slotClaims } = this.deps;
         let isCancelled = false;
         if (
             this.request?.senderId === senderId &&
             this.request.trigger !== 'Immediate'
         ) {
             this.cancelPending();
-            this.cancelBarrier();
             isCancelled = true;
         }
-        const { changed, outcome } = playback.cancelQueued(senderId);
+        const { changed, outcome, stranded } = playback.cancelQueued(senderId);
         if (changed) {
             this.cancelledBy = senderId;
-            const playing = playback.getActiveBufferPath();
-            if (playing !== null) {
-                slotClaims.settleCancelledRun(playing, this.ownersBeforeRuns);
-            }
+            slotClaims.settleCancelledRun();
             if (this.request) {
                 this.request.attempt += 1;
                 playback.forgetPrepared();
-                this.abortHostPrepare();
-                this.cancelBarrier();
+                this.prepare.cancel();
+            }
+            const kept = playback.getOwed()?.senderIds;
+            for (const id of stranded) {
+                onRunDropped({
+                    cancelledBy: senderId,
+                    isPartial: kept?.includes(id) ?? false,
+                    senderId: id,
+                });
             }
         }
         this.queueOwed();
-        return isCancelled ? 'cancelled' : outcome;
+        return isCancelled && outcome === 'none' ? 'cancelled' : outcome;
     }
 
     /** Queues the runs a cancelled update held for others again. */
     private queueOwed(): void {
-        const { isDisposed, onRunsDropped, playback } = this.deps;
+        const { isDisposed, playback } = this.deps;
         const owed = playback.getOwed();
         if (this.request || !owed || isDisposed()) {
             return;
@@ -216,24 +156,37 @@ export class HostPlaybackRunner {
         };
         void this.runRequest(request, () => this.mergeOwed(request)).catch(
             (err) => {
-                const dropped = playback.getOwed();
-                if (dropped) {
-                    playback.forgetOwed();
+                if (playback.getOwed()) {
                     console.warn('[session] an update could not wait:', err);
-                    onRunsDropped(dropped.senderIds, this.cancelledBy);
                 }
+                this.dropOwed(this.cancelledBy);
             },
         );
     }
 
-    cancelAssetSync(): boolean {
-        if (!this.deps.assetBarrier.isActive() && !this.activeHostPrepareAc) {
+    /** Gives up on the owed runs, and tells whoever made them. */
+    private dropOwed(cancelledBy: string): void {
+        const { onRunDropped, playback } = this.deps;
+        const owed = playback.getOwed();
+        playback.forgetOwed();
+        for (const senderId of owed?.senderIds ?? []) {
+            onRunDropped({ cancelledBy, isPartial: false, senderId });
+        }
+    }
+
+    /** Cancels the update being prepared for everyone. */
+    cancelAssetSync(cancelledBy: string): boolean {
+        if (!this.prepare.isActive()) {
             return false;
         }
+        const isRequeue = this.request?.senderId === null;
         this.cancelPending();
-        const isCancelled = this.deps.assetBarrier.cancel();
-        this.queueOwed();
-        return isCancelled;
+        if (isRequeue) {
+            this.dropOwed(cancelledBy);
+        } else {
+            this.queueOwed();
+        }
+        return true;
     }
 
     /**
@@ -262,17 +215,20 @@ export class HostPlaybackRunner {
         request: RunRequest,
         merge: (assertCurrent: () => void) => Promise<MergedRun>,
     ): Promise<SessionPlaybackRunResult> {
-        const gen = ++this.playbackRequestGen;
         this.request = request;
         const isLatest = () =>
-            !this.deps.isDisposed() && gen === this.playbackRequestGen;
+            !this.deps.isDisposed() && this.request === request;
         try {
             while (true) {
                 const { attempt } = request;
                 const isCurrent = () =>
                     isLatest() && attempt === request.attempt;
                 try {
-                    const result = await this.runAttempt(merge, isCurrent);
+                    const result = await this.runAttempt(
+                        merge,
+                        isCurrent,
+                        request.senderId === null,
+                    );
                     if (result !== CANCELLED || isCurrent()) {
                         return result;
                     }
@@ -286,7 +242,7 @@ export class HostPlaybackRunner {
                 }
             }
         } finally {
-            if (gen === this.playbackRequestGen) {
+            if (this.request === request) {
                 this.request = null;
                 this.deps.playback.forgetPrepared();
                 if (request.senderId !== null) {
@@ -299,6 +255,7 @@ export class HostPlaybackRunner {
     private async runAttempt(
         merge: (assertCurrent: () => void) => Promise<MergedRun>,
         isCurrent: () => boolean,
+        isRequeue: boolean,
     ): Promise<SessionPlaybackRunResult> {
         const { deps } = this;
         const assertCurrent = () => {
@@ -319,7 +276,7 @@ export class HostPlaybackRunner {
         // on the exact `effectiveSource` BEFORE the host stamps
         // `originHostMs` / `atBar` and broadcasts the Phase 2 commit.
         if (deps.peerRegistry.guests.size > 0) {
-            const outcome = await this.prepareGuests(
+            const outcome = await this.prepare.prepare(
                 bufferPath,
                 effectiveSource,
                 accessedAssets,
@@ -333,15 +290,13 @@ export class HostPlaybackRunner {
         await this.awaitResetSwitch(bufferPath, trigger, assertCurrent);
         assertCurrent();
 
-        if (!deps.playback.hasQueued()) {
-            this.ownersBeforeRuns = [];
-        }
-        this.ownersBeforeRuns.push(deps.slotClaims.captureOwners());
+        deps.slotClaims.noteOwnersBeforeRun();
         const command = deps.playback.finalizeRun(
             bufferPath,
             trigger,
             senderId,
             prepared,
+            isRequeue,
         );
         deps.controlQueue.clearBuffer(bufferPath);
         deps.slotClaims.settleCommittedRun(bufferPath);
@@ -445,101 +400,6 @@ export class HostPlaybackRunner {
                 setTimeout(resolve, Math.max(1, landingMs - Date.now() + 1)),
             );
             assertCurrent();
-        }
-    }
-
-    /**
-     * Holds the prepare barrier: matches the run's assets to the manifest
-     * (relisting the workspace once for unindexed ones), then waits for every
-     * guest's asset sync and staged patch alongside the host's own. Returns
-     * `'cancelled'` when the barrier was cancelled without a failure.
-     */
-    private async prepareGuests(
-        normalized: string,
-        effectiveSource: string,
-        accessedAssets: readonly string[],
-        isCurrent: () => boolean,
-        assertCurrent: () => void,
-    ): Promise<'ready' | 'cancelled'> {
-        const { deps } = this;
-        let manifest = await deps.assetStore.waitReady();
-        assertCurrent();
-        let matched = matchManifestEntries(
-            effectiveSource,
-            accessedAssets,
-            manifest,
-        );
-        if (matched.unindexed.some((p) => !this.unindexedAfterRefresh.has(p))) {
-            await deps.files.refreshWorkspace();
-            assertCurrent();
-            manifest = await deps.assetStore.waitReady();
-            assertCurrent();
-            matched = matchManifestEntries(
-                effectiveSource,
-                accessedAssets,
-                manifest,
-            );
-            for (const p of matched.unindexed) {
-                this.unindexedAfterRefresh.add(p);
-            }
-        }
-        const hostPrepareAc = new AbortController();
-        this.activeHostPrepareAc?.abort();
-        this.activeHostPrepareAc = hostPrepareAc;
-        const barrierPromise = deps.assetBarrier.prepare(
-            normalized,
-            matched.entries,
-            deps.peerRegistry.guests,
-            effectiveSource,
-        );
-        const hostPreparePromise = deps.bridge.prepareSessionPatch(
-            normalized,
-            effectiveSource,
-            matched.entries,
-            hostPrepareAc.signal,
-        );
-        // Once the host's own patch is staged, what is left is the guests'.
-        void hostPreparePromise.then(
-            () => {
-                if (isCurrent() && deps.assetBarrier.isActive()) {
-                    reportRunActivity({ kind: 'waitingForPeers' });
-                }
-            },
-            () => {},
-        );
-        try {
-            const [result] = await Promise.all([
-                barrierPromise,
-                hostPreparePromise.catch((err) => {
-                    if (isCurrent()) {
-                        deps.assetBarrier.cancel();
-                    }
-                    throw err;
-                }),
-            ]);
-            if (result.ready) {
-                assertCurrent();
-                return 'ready';
-            }
-            if (result.error !== undefined) {
-                throw new Error(result.error);
-            }
-            if (isCurrent()) {
-                deps.bridge.discardPreparedSessionPatch();
-            }
-            return 'cancelled';
-        } catch (err) {
-            hostPrepareAc.abort();
-            // A superseded run leaves the barrier and the staged
-            // patch to the run that replaced it.
-            if (isCurrent()) {
-                deps.bridge.discardPreparedSessionPatch();
-            }
-            throw err;
-        } finally {
-            if (this.activeHostPrepareAc === hostPrepareAc) {
-                this.activeHostPrepareAc = null;
-            }
         }
     }
 }

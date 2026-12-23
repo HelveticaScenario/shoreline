@@ -27,7 +27,7 @@ export class HostOpenEditors {
     private activeEditor: string | null = null;
     /** The highest `untitled:N` this session or the host's buffers have used. */
     private lastUntitled: number;
-    /** The guests who asked the host to close each tab: names by peer id. */
+    /** The guests who asked the host to close each tab: names then, by peer id. */
     private readonly closeRequests = new Map<string, Map<string, string>>();
 
     constructor(
@@ -82,9 +82,12 @@ export class HostOpenEditors {
         this.closeRequests.set(path, asking);
     }
 
-    getCloseRequests(): SessionCloseRequest[] {
+    /** `currentName` is unknown for a guest who has left. */
+    getCloseRequests(
+        currentName: (peerId: string) => string | undefined,
+    ): SessionCloseRequest[] {
         return [...this.closeRequests].map(([path, asking]) => ({
-            names: [...asking.values()],
+            names: [...asking].map(([id, name]) => currentName(id) ?? name),
             path,
         }));
     }

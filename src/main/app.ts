@@ -2109,7 +2109,7 @@ registerIPCHandler('FS_SHOW_SAVE_DIALOG', async (defaultPath?: string) => {
             workspaceLinkedFolders,
         );
         if (contained) {
-            return path.relative(saveRoot, contained);
+            return path.relative(saveRoot, contained).split(path.sep).join('/');
         }
 
         await dialog.showMessageBox({

@@ -132,12 +132,14 @@ export function useEditorBuffers({
     const openRemoteUntitled = (
         id: string,
         content: string,
+        savedContent: string,
         activate: boolean,
     ) =>
         dispatch({
             activate,
             content,
             id,
+            savedContent,
             type: 'openRemoteUntitled',
         });
 

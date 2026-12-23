@@ -49,6 +49,28 @@ function partitionClaims(claimIds: Iterable<string>): {
 }
 
 /**
+ * Slot `slotId` of `from` with the facets of `to` that `isAllowed` accepts, or
+ * null when it accepts none of what differs. `changed` is false when those
+ * have no place in `from`.
+ */
+export function spliceAllowedFacets(
+    from: string,
+    to: string,
+    slotId: string,
+    isAllowed: (facetId: string) => boolean,
+    paramResolver: FacetParamResolver | undefined,
+): { changed: boolean; sourceText: string } | null {
+    const allowed = new Set(
+        diffSlotFacets(from, to, slotId, 0, paramResolver)
+            .map((f) => f.facetId)
+            .filter(isAllowed),
+    );
+    return allowed.size > 0
+        ? spliceSlotFacets(from, to, slotId, allowed, paramResolver)
+        : null;
+}
+
+/**
  * The slots of `liveTree` a run applies when it leaves out `editsOfOthers`,
  * and the edits that put back what plays where someone else edited a facet.
  */
@@ -74,28 +96,14 @@ function scopeAroundOthers(
         if (!committed || others.has(makeFacetId(slot.id, 'delete'))) {
             continue;
         }
-        const facets = diffSlotFacets(
+        const spliced = spliceAllowedFacets(
             committed.sourceText,
             slot.sourceText,
             slot.id,
-            0,
+            (id) => ![...others].some((o) => facetsConflict(o, id)),
             paramResolver,
         );
-        const allowed = new Set(
-            facets
-                .map((f) => f.facetId)
-                .filter(
-                    (id) => ![...others].some((o) => facetsConflict(o, id)),
-                ),
-        );
-        const spliced = spliceSlotFacets(
-            committed.sourceText,
-            slot.sourceText,
-            slot.id,
-            allowed,
-            paramResolver,
-        );
-        if (!spliced.changed) {
+        if (!spliced?.changed) {
             continue;
         }
         targets.add(slot.id);

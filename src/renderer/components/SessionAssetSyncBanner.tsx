@@ -84,13 +84,16 @@ export function SessionAssetSyncBanner({
                     />
                 </div>
             </div>
-            <button
-                type="button"
-                className="session-asset-sync-cancel"
-                onClick={onCancel}
-            >
-                Cancel
-            </button>
+            {/* Without it, this guest alone would not hear what everyone plays. */}
+            {!sync.isOwnDownload && (
+                <button
+                    type="button"
+                    className="session-asset-sync-cancel"
+                    onClick={onCancel}
+                >
+                    Cancel
+                </button>
+            )}
         </div>
     );
 }

@@ -412,11 +412,10 @@ export class GuestSession implements GuestMessageContext {
     }
 
     async cancelAssetSync(): Promise<boolean> {
-        const localCancelled = this.localAssets.cancelLocal();
         const res = (await this.transport.sendRpc('cancelAssetSync', {})) as {
             ok?: boolean;
         } | null;
-        return Boolean(res?.ok) || localCancelled;
+        return Boolean(res?.ok);
     }
 
     async ensureAssetsForSource(source: string): Promise<void> {

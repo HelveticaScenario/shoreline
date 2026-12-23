@@ -143,6 +143,7 @@ export function useBufferTabs({
                         activate: true,
                         content: defaultPatch,
                         id,
+                        savedContent: defaultPatch,
                         type: 'openRemoteUntitled',
                     });
                 } else {
@@ -172,15 +173,29 @@ export function useBufferTabs({
         }
     };
 
-    /** Closes a tab, in a session for everyone; `discard` drops its edits. */
-    const finishClose = (bufferId: string, discard: boolean) => {
-        dispatch({ bufferId, type: 'close' });
+    /**
+     * Closes a tab, in a session for everyone; `discard` drops its edits.
+     * Without it, a tab a guest has just typed in stays open.
+     */
+    const finishClose = async (bufferId: string, discard: boolean) => {
         const rel = activeSessionBufferPath(bufferId);
         if (rel && !isManagedByHost(bufferId)) {
-            void electronAPI.session
-                .closeSharedEditor(rel, discard)
-                .catch(() => {});
+            const session = currentSessionKey();
+            const closed = await orNull(
+                electronAPI.session.closeSharedEditor(rel, discard),
+            );
+            if (!closed) {
+                if (currentSessionKey() === session) {
+                    showNotice(
+                        closed === null
+                            ? `Couldn't close ${sessionTabName(rel)}`
+                            : `Kept ${sessionTabName(rel)} open: it has new edits`,
+                    );
+                }
+                return;
+            }
         }
+        dispatch({ bufferId, type: 'close' });
     };
 
     const discardAndClose = (bufferId: string) => finishClose(bufferId, true);
@@ -195,7 +210,7 @@ export function useBufferTabs({
             showNotice(getErrorMessage(error, 'Failed to save file'));
         });
         if (savedId !== undefined && currentSessionKey() === session) {
-            finishClose(savedId, false);
+            await finishClose(savedId, false);
         }
     };
 
@@ -210,7 +225,7 @@ export function useBufferTabs({
             return;
         }
         if (!buffer.dirty) {
-            finishClose(bufferId, false);
+            await finishClose(bufferId, false);
             return;
         }
 
@@ -224,7 +239,7 @@ export function useBufferTabs({
         if (response === 0) {
             await saveAndClose(bufferId);
         } else {
-            discardAndClose(bufferId);
+            await discardAndClose(bufferId);
         }
     };
 

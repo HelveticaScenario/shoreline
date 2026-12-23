@@ -41,6 +41,7 @@ export type BufferAction =
           type: 'openRemoteUntitled';
           id: string;
           content: string;
+          savedContent: string;
           activate: boolean;
       }
     /** Replace the entire open buffer list and active buffer (e.g. Guest enter/leave session). */
@@ -199,7 +200,7 @@ export const bufferReducer = (
                     ...buffers,
                     {
                         content: action.content,
-                        dirty: false,
+                        dirty: action.content !== action.savedContent,
                         id: action.id,
                         kind: 'untitled',
                     },
@@ -240,7 +241,9 @@ export const bufferReducer = (
             return {
                 ...state,
                 buffers: updateBuffer(buffers, action.bufferId, (b) =>
-                    withBufferContent(b, action.content),
+                    b.content === action.content
+                        ? b
+                        : withBufferContent(b, action.content),
                 ),
             };
         case 'adoptId':

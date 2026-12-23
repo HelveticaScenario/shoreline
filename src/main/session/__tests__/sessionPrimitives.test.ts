@@ -599,10 +599,10 @@ describe('WorkspaceDocStore', () => {
         expect(store.getContent('sub/a.sl')).toBe('line1\nline2\n');
 
         netUpdates = 0;
-        store.syncFromDisk('sub/a.sl', 'line1\nline2-updated\n', 'host');
+        store.syncFromDisk('sub/a.sl', 'line1\nline2-updated\n');
         expect(netUpdates).toBe(1);
         expect(store.getContent('sub/a.sl')).toBe('line1\nline2-updated\n');
-        store.syncFromDisk('sub/a.sl', 'line1\nline2-updated\n', 'host');
+        store.syncFromDisk('sub/a.sl', 'line1\nline2-updated\n');
         expect(netUpdates).toBe(1);
 
         // In-place rename preserves Y.Doc clientID and handles folder prefixes.

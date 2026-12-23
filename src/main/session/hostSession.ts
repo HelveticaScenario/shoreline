@@ -109,15 +109,15 @@ export class HostSession implements HostRpcTarget {
             onTextMutated: (mutation) => {
                 if (
                     !this.disposed &&
-                    this.playback.isPlayingBuffer(mutation.filePath)
+                    this.playback.isHeard(mutation.filePath)
                 ) {
                     this.slotClaims.handleTextMutation(mutation);
                 }
             },
-            // Only the playing buffer takes scoped runs, which read its
+            // Only a buffer being heard takes scoped runs, which read its
             // history; every other buffer runs whole.
             parsesWhole: (filePath, text) =>
-                !this.playback.isPlayingBuffer(filePath) ||
+                !this.playback.isHeard(filePath) ||
                 this.slotClaims.parsesWhole(filePath, text),
         });
         this.playback = new HostPlaybackController(bridge, (command) => {
@@ -142,6 +142,7 @@ export class HostSession implements HostRpcTarget {
             bridge,
             docs: this.docs,
             isDisposed: () => this.disposed,
+            isListed: (path) => this.editors.isOpen(path),
             onFileSaved: (filePath, content) =>
                 this.peerRegistry.broadcastControl({
                     content,
@@ -252,12 +253,12 @@ export class HostSession implements HostRpcTarget {
             files: this.files,
             isDisposed: () => this.disposed,
             peerRegistry: this.peerRegistry,
-            onRunsDropped: (senderIds, cancelledBy) => {
-                const by = this.nameOf(cancelledBy);
-                for (const senderId of senderIds) {
-                    this.notify(senderId, { by, kind: 'updateDropped' });
-                }
-            },
+            onRunDropped: ({ cancelledBy, isPartial, senderId }) =>
+                this.notify(senderId, {
+                    by: this.nameOf(cancelledBy),
+                    isPartial,
+                    kind: 'updateDropped',
+                }),
             playback: this.playback,
             slotClaims: this.slotClaims,
         });
@@ -276,7 +277,9 @@ export class HostSession implements HostRpcTarget {
             hostName: this.peerRegistry.selfName,
             ...this.editors.getState(),
             peers: this.peerRegistry.getPeersSnapshot(),
-            closeRequests: this.editors.getCloseRequests(),
+            closeRequests: this.editors.getCloseRequests((peerId) =>
+                this.currentNameOf(peerId),
+            ),
             pendingJoinRequests: this.peerRegistry.getPendingJoinRequests(),
             role: 'host',
             roomCode: this.roomCode,
@@ -376,8 +379,7 @@ export class HostSession implements HostRpcTarget {
 
     private async runDispose(): Promise<void> {
         this.slotClaims.dispose();
-        this.runner.abortHostPrepare();
-        this.assetBarrier.cancel();
+        this.runner.cancelPending();
         await this.peerRegistry.disposeAll();
         this.files.clearPendingOpens();
 
@@ -402,7 +404,7 @@ export class HostSession implements HostRpcTarget {
     openFile(
         relativePath: string,
     ): Promise<{ content: string; savedContent: string; state: Uint8Array }> {
-        return this.files.loadFile(normalizeRelativePath(relativePath));
+        return this.files.openFile(normalizeRelativePath(relativePath));
     }
 
     closeFile(_relativePath: string): void {
@@ -423,11 +425,7 @@ export class HostSession implements HostRpcTarget {
     syncHostFileFromDisk(relativePath: string, diskContent: string): void {
         try {
             const normalized = normalizeRelativePath(relativePath);
-            this.docs.syncFromDisk(
-                normalized,
-                diskContent,
-                this.peerRegistry.selfId,
-            );
+            this.docs.syncFromDisk(normalized, diskContent);
         } catch {
             // Ignore paths outside workspace or ignored names.
         }
@@ -500,11 +498,7 @@ export class HostSession implements HostRpcTarget {
         relativePath: string,
         rawContent: string,
     ): Promise<{ path: string; savedContent: string }> {
-        return this.files.writeFileContent(
-            relativePath,
-            rawContent,
-            this.peerRegistry.selfId,
-        );
+        return this.files.writeFileContent(relativePath, rawContent);
     }
 
     getOpenEditorsState(): { openEditors: string[]; openEditorsRev: number } {
@@ -513,7 +507,7 @@ export class HostSession implements HostRpcTarget {
 
     async openSharedEditor(relativePath: string): Promise<void> {
         const normalized = normalizeRelativePath(relativePath);
-        await this.files.loadFile(normalized);
+        await this.files.openFile(normalized);
         this.editors.open(normalized);
     }
 
@@ -528,16 +522,22 @@ export class HostSession implements HostRpcTarget {
     }
 
     /**
-     * Closes a tab for everyone. An untitled buffer goes with its text;
-     * `discard` puts a file's text back to what was last saved.
+     * Closes a tab for everyone, and returns whether it did: one with unsaved
+     * edits closes only with `discard`, which drops them.
      */
-    closeSharedEditor(relativePath: string, discard = false): void {
+    closeSharedEditor(relativePath: string, discard = false): boolean {
         const normalized = normalizeRelativePath(relativePath);
+        if (
+            !discard &&
+            this.editors.isOpen(normalized) &&
+            this.hasUnsavedEdits(normalized)
+        ) {
+            return false;
+        }
         this.editors.close(normalized, () => {
             if (!isSessionUntitledPath(normalized)) {
-                const saved = this.docs.getSavedContent(normalized);
-                if (discard && saved !== null) {
-                    this.syncHostFileFromDisk(normalized, saved);
+                if (discard) {
+                    this.files.discardEdits(normalized);
                 }
                 return;
             }
@@ -545,6 +545,7 @@ export class HostSession implements HostRpcTarget {
             this.docs.delete(normalized);
             this.forgetPath(normalized, wasPlaying);
         });
+        return true;
     }
 
     /**
@@ -556,8 +557,7 @@ export class HostSession implements HostRpcTarget {
         if (!this.editors.isOpen(normalized)) {
             return false;
         }
-        if (!this.hasUnsavedEdits(normalized)) {
-            this.closeSharedEditor(normalized);
+        if (this.closeSharedEditor(normalized)) {
             return false;
         }
         this.editors.requestClose(normalized, peerId, this.nameOf(peerId));
@@ -583,11 +583,13 @@ export class HostSession implements HostRpcTarget {
         this.emitState();
     }
 
+    private currentNameOf(peerId: string): string | undefined {
+        return this.peerRegistry.getPeersSnapshot().find((p) => p.id === peerId)
+            ?.name;
+    }
+
     private nameOf(peerId: string): string {
-        return (
-            this.peerRegistry.getPeersSnapshot().find((p) => p.id === peerId)
-                ?.name ?? 'Someone'
-        );
+        return this.currentNameOf(peerId) ?? 'Someone';
     }
 
     private notify(peerId: string, notice: SessionNotice): void {
@@ -669,15 +671,14 @@ export class HostSession implements HostRpcTarget {
         return this.runner.cancelQueued(senderId);
     }
 
-    cancelAssetSync(): boolean {
-        return this.runner.cancelAssetSync();
+    cancelAssetSync(senderId = this.peerRegistry.selfId): boolean {
+        return this.runner.cancelAssetSync(senderId);
     }
 
     requestPlaybackStop(
         senderId = this.peerRegistry.selfId,
     ): SessionPlaybackCommand {
         this.runner.cancelPending();
-        this.assetBarrier.cancel();
         this.slotClaims.clearForStop();
         return this.playback.stop(senderId);
     }
@@ -689,7 +690,7 @@ export class HostSession implements HostRpcTarget {
     loadFile(
         normalizedPath: string,
     ): Promise<{ content: string; savedContent: string; state: Uint8Array }> {
-        return this.files.loadFile(normalizedPath);
+        return this.files.openFile(normalizedPath);
     }
 
     waitAssetManifest() {

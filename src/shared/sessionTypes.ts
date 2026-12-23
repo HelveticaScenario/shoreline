@@ -119,8 +119,11 @@ export type SessionPlaybackCommand =
           clock: SessionClockState;
           senderId: string;
           seq: number;
-          /** What goes on playing, for a peer whose engine already took the update. */
-          playing: { bufferPath: string; source: string } | null;
+          /**
+           * What goes on playing, and the `seq` of the run that started it,
+           * for a peer that plays something else.
+           */
+          playing: { bufferPath: string; source: string; seq: number };
       };
 
 /**
@@ -132,8 +135,8 @@ export type SessionCancelRunResult = 'cancelled' | 'late' | 'none';
 /** Something the host tells one peer, to show in passing. */
 export type SessionNotice =
     | { kind: 'closeDeclined'; path: string }
-    /** The peer's queued update could not play without one `by` cancelled. */
-    | { kind: 'updateDropped'; by: string };
+    /** The peer's queued update, or part of it, will not play since `by` cancelled. */
+    | { kind: 'updateDropped'; by: string; isPartial: boolean };
 
 /** A tab with unsaved edits that guests asked the host to close. */
 export interface SessionCloseRequest {

@@ -70,7 +70,9 @@ a new untitled buffer or a close, and its own tabs change when the host's list
 does. A tab without unsaved edits closes at once. Otherwise the host's user is
 asked to save, drop or keep the edits
 (`src/renderer/components/SessionCloseRequests.tsx`), and a guest hears if the
-tab is kept. The host never gives an untitled number out twice in a session, as a
+tab is kept. A tab someone has typed in since the host's user chose to save stays
+open. A closed file is read from disk again when it is next opened, as another
+program may have changed it. The host never gives an untitled number out twice in a session, as a
 guest may still hold the text of a closed one.
 
 The editor uses a Yjs document outside a session too, so undo works the same
@@ -79,7 +81,8 @@ alone and together: it takes back only your own edits.
 ## Whose edit is whose
 
 An update plays only its sender's edits, so the host has to know who made each
-one. It keeps track in the buffer that is playing; elsewhere, and before anyone
+one. It keeps track in the buffer that is playing, which includes the one still
+heard while a switch to another waits for its bar; elsewhere, and before anyone
 else joins, edits belong to no one.
 
 - A **slot** is one top-level statement of a patch, usually a track. A **facet**
@@ -105,7 +108,7 @@ Whoever presses Update, the host does the work (`hostPlaybackRunner.ts`):
    and only the sender sees it.
 3. **Prepare.** Every computer fetches the samples it lacks, compiles the text
    and builds its modules (`hostAssetBarrier.ts`, `guestPrepareAssets.ts`,
-   `src/main/sessionPatchStaging.ts`). The host waits for all of them, but goes
+   `src/main/sessionPatchStaging.ts`). The host (`hostRunPrepare.ts`) waits for all of them, but goes
    on without a guest that cannot build the patch or has stopped answering. A
    guest that cannot get a sample stops the update.
 4. **Commit.** The host picks where in the bar count the update lands: the next
@@ -119,8 +122,10 @@ Cancelling takes back only the canceller's own updates. An update waiting for it
 bar can hold several people's, so the host keeps what each one changed and what
 plays until they land (`hostRunQueue.ts`, `hostQueuedRuns.ts`). On a cancel it
 tells every engine to drop the update, returns to what plays, and queues the
-others' changes again, perhaps for a later bar. If those no longer run on their
-own, whoever made them is told. A cancel too close to the bar for every peer to
+others' changes again, perhaps for a later bar. If all or part of those cannot
+play without what was cancelled, whoever made them is told. A computer that is not
+playing what the session returns to, such as one that joined while the update
+waited, starts it (`src/renderer/app/sessionPlayhead.ts`). A cancel too close to the bar for every peer to
 hear of it is refused.
 
 ## One clock
@@ -164,6 +169,10 @@ The host lists its workspace's samples, images and video by the hash of their
 contents (`hostAssetStore.ts`). A guest downloads what a patch uses, checks it
 against its hash and keeps it for later sessions (`guestAssetCache.ts`). It sees
 them in a folder laid out like the host's, so patches need no changes.
+
+Anyone can cancel the download an update waits for, which cancels the update for
+everyone. A guest cannot cancel one it makes to catch up with what already plays,
+as it alone would then hear something else.
 
 ## Rules
 

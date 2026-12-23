@@ -230,9 +230,9 @@ export class HostFacetTracker {
         this.buffers.clear();
     }
 
-    clearExcept(keepPath: string): void {
+    clearExcept(keepPaths: readonly (string | null)[]): void {
         for (const path of [...this.buffers.keys()]) {
-            if (path !== keepPath) {
+            if (!keepPaths.includes(path)) {
                 this.buffers.delete(path);
             }
         }

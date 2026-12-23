@@ -125,9 +125,11 @@ const SessionPlaybackCommandSchema: z.ZodType<SessionPlaybackCommand> =
         z.object({
             clock: SessionClockStateSchema,
             kind: z.literal('cancel'),
-            playing: z
-                .object({ bufferPath: z.string(), source: z.string() })
-                .nullable(),
+            playing: z.object({
+                bufferPath: z.string(),
+                seq: z.number().int().nonnegative(),
+                source: z.string(),
+            }),
             senderId: z.string(),
             seq: z.number().int().nonnegative(),
         }),
@@ -142,6 +144,7 @@ const SessionNoticeSchema: z.ZodType<SessionNotice> = z.discriminatedUnion(
         }),
         z.object({
             by: z.string().max(64),
+            isPartial: z.boolean(),
             kind: z.literal('updateDropped'),
         }),
     ],

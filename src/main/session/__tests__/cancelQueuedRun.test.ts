@@ -49,7 +49,7 @@ describe('cancelling a queued update', () => {
         expect(lastCommand()).toMatchObject({
             clock: { playing: true },
             kind: 'cancel',
-            playing: { bufferPath: 'song.sl', source: SONG },
+            playing: { bufferPath: 'song.sl', seq: 1, source: SONG },
         });
         expect(sim.committedSource()).toBe(SONG);
         expect(sim.docText()).toContain('g2');
@@ -157,7 +157,9 @@ describe('cancelling a queued update', () => {
         sim.cancel(SAM);
         await settle();
         warn.mockRestore();
-        expect(sim.dropped).toEqual([{ by: SAM, senderIds: [ADA] }]);
+        expect(sim.dropped).toEqual([
+            { cancelledBy: SAM, isPartial: false, senderId: ADA },
+        ]);
         expect(sim.committedSource()).toContain('c2');
         expect(sim.committedSource()).toContain('e4');
     });

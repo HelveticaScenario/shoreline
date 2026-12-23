@@ -68,7 +68,7 @@ export interface HostRpcTarget {
     ) => Promise<SessionPlaybackRunResult>;
     cancelQueuedRun: (senderId: string) => SessionCancelRunResult;
     requestPlaybackStop: (senderId: string) => SessionPlaybackCommand;
-    cancelAssetSync: () => boolean;
+    cancelAssetSync: (senderId: string) => boolean;
     waitAssetManifest: () => Promise<AssetManifestEntry[]>;
     onAssetSyncProgress: (peerId: string, update: AssetProgressUpdate) => void;
     onControlApply: (event: SessionControlApplyEvent, senderId: string) => void;
@@ -160,7 +160,9 @@ export function registerHostRpcResponders(
 
     rpc.respond('playbackStop', () => target.requestPlaybackStop(peerId));
 
-    rpc.respond('cancelAssetSync', () => ({ ok: target.cancelAssetSync() }));
+    rpc.respond('cancelAssetSync', () => ({
+        ok: target.cancelAssetSync(peerId),
+    }));
 
     rpc.respond('waitManifest', async () => {
         const manifest = await target.waitAssetManifest();

@@ -15,6 +15,8 @@ export function noticeMessage(notice: SessionNotice): string {
         case 'closeDeclined':
             return `The host kept ${sessionTabName(notice.path)} open`;
         case 'updateDropped':
-            return `Your update was dropped: it built on one ${notice.by} cancelled`;
+            return notice.isPartial
+                ? `Part of your update was dropped when ${notice.by} cancelled`
+                : `Your update was dropped when ${notice.by} cancelled`;
     }
 }

@@ -14,7 +14,7 @@ import type { EditorBuffer } from '../../../types/editor';
 const api = vi.hoisted(() => ({
     onContextMenuCommand: vi.fn(() => () => {}),
     session: {
-        closeSharedEditor: vi.fn(async () => {}),
+        closeSharedEditor: vi.fn(async () => true),
         createUntitled: vi.fn(),
         requestEditorClose: vi.fn(),
     },
@@ -244,6 +244,34 @@ describe('closing with unsaved edits', () => {
         );
     });
 
+    test('edits typed while the host saved keep it open', async () => {
+        setRole('host');
+        api.showUnsavedChangesDialog.mockResolvedValue(0);
+        api.session.closeSharedEditor.mockResolvedValueOnce(false);
+        expect(await close(file(SONG, true))).toBe(false);
+        expect(showNotice).toHaveBeenCalledWith(
+            'Kept song.sl open: it has new edits',
+        );
+    });
+
+    test('a close that fails keeps it open', async () => {
+        setRole('host');
+        api.session.closeSharedEditor.mockRejectedValueOnce(new Error('gone'));
+        expect(await close(file(SONG, false))).toBe(false);
+        expect(showNotice).toHaveBeenCalledWith("Couldn't close song.sl");
+    });
+
+    test('a save that fails keeps it open', async () => {
+        const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+        setRole('host');
+        api.showUnsavedChangesDialog.mockResolvedValue(0);
+        saveFile.mockRejectedValueOnce(new Error('disk full'));
+        expect(await close(file(SONG, true))).toBe(false);
+        expect(api.session.closeSharedEditor).not.toHaveBeenCalled();
+        expect(showNotice).toHaveBeenCalledWith('disk full');
+        logged.mockRestore();
+    });
+
     test('an answer given after joining a session closes nothing', async () => {
         setRole(null);
         api.showUnsavedChangesDialog.mockImplementation(async () => {
@@ -269,6 +297,7 @@ describe('a new untitled buffer in a session', () => {
                 activate: true,
                 content: DEFAULT,
                 id: 'untitled-4',
+                savedContent: DEFAULT,
                 type: 'openRemoteUntitled',
             },
         ]);

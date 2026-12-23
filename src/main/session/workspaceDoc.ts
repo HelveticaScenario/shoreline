@@ -173,10 +173,14 @@ export class WorkspaceDocStore {
         return entry;
     }
 
+    private localAuthor(): string {
+        return this.callbacks.localPeerId?.() ?? LOCAL_RENDERER_ORIGIN;
+    }
+
     /** The performer who typed a transaction with `origin`, or null for any other change. */
     private typedBy(origin: unknown): string | null {
         if (origin === LOCAL_RENDERER_ORIGIN) {
-            return this.callbacks.localPeerId?.() ?? LOCAL_RENDERER_ORIGIN;
+            return this.localAuthor();
         }
         return isRemotePeerOrigin(origin) ? (origin.peerId ?? null) : null;
     }
@@ -357,13 +361,9 @@ export class WorkspaceDocStore {
 
     /**
      * Replace a file's content with what was written to disk on the Host, as
-     * an edit by `authorPeerId`.
+     * an edit by the Host.
      */
-    syncFromDisk(
-        filePath: string,
-        diskContent: string,
-        authorPeerId: string,
-    ): void {
+    syncFromDisk(filePath: string, diskContent: string): void {
         const entry = this.docs.get(filePath);
         if (!entry) {
             return;
@@ -399,7 +399,7 @@ export class WorkspaceDocStore {
                     text: normalized.slice(prefix, normalized.length - suffix),
                 },
             ],
-            authorPeerId,
+            this.localAuthor(),
         );
     }
 

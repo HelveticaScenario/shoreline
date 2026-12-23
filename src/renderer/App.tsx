@@ -204,9 +204,7 @@ function App() {
         onRemoteFileOpened: (absPath, content, savedContent, activate) => {
             files.openRemoteFile(absPath, content, savedContent, activate);
         },
-        onRemoteUntitledOpened: (id, content, activate) => {
-            files.openRemoteUntitled(id, content, activate);
-        },
+        onRemoteUntitledOpened: files.openRemoteUntitled,
         onRemoteControlApply: (event) =>
             applyRemoteControl(event, {
                 codeStyle,

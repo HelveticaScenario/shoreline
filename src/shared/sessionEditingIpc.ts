@@ -24,7 +24,7 @@ export interface SessionEditingIPCHandlers {
     [SESSION_EDITING_CHANNELS.SESSION_CLOSE_SHARED_EDITOR]: (
         relativePath: string,
         discard: boolean,
-    ) => Promise<void>;
+    ) => Promise<boolean>;
     [SESSION_EDITING_CHANNELS.SESSION_REQUEST_EDITOR_CLOSE]: (
         relativePath: string,
     ) => Promise<boolean>;

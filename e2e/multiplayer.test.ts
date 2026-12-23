@@ -1026,6 +1026,27 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 });
                 await expect(hostUntitledItem).toHaveCount(0);
                 await expect(closePrompt).toHaveCount(0);
+
+                // The Host saves on the Guest's request: the edits reach the disk and the tab closes for both.
+                const songItem = ({ window }: Instance) =>
+                    window.locator('.buffer-item', { hasText: 'song.sl' });
+                await songItem(guest).click();
+                await guest.window.locator('.view-line').first().click();
+                await guest.window.keyboard.press('Home');
+                await guest.window.keyboard.insertText('// from the guest ');
+                const songPath = path.join(hostWs, 'song.sl');
+                await songItem(guest).hover();
+                await songItem(guest).locator('.close-button').click();
+                await host.window
+                    .getByRole('alertdialog', { name: 'Close song.sl?' })
+                    .getByRole('button', { exact: true, name: 'Save' })
+                    .click();
+                for (const peer of [host, guest]) {
+                    await expect(songItem(peer)).toHaveCount(0);
+                }
+                expect(fs.readFileSync(songPath, 'utf8')).toContain(
+                    '// from the guest ',
+                );
             } catch (err) {
                 if (host.logs.length > 0) {
                     console.log('--- HOST LOGS ---\n' + host.logs.join('\n'));
@@ -1181,6 +1202,19 @@ base.describe('Multiplayer 2-instance E2E', () => {
                         queued: t.hasQueuedUpdate,
                     };
                 });
+            /** Leaves most of a bar to queue and cancel in. */
+            const nextBarStart = () =>
+                expect
+                    .poll(
+                        () =>
+                            host.window.evaluate(async () => {
+                                const { synthesizer } = window.electronAPI;
+                                return (await synthesizer.getTransportState())
+                                    .barPhase;
+                            }),
+                        { intervals: [50], timeout: 15_000 },
+                    )
+                    .toBeLessThan(0.15);
             const queued = async (peer: Instance) =>
                 (await lastUpdate(peer)).queued;
             try {
@@ -1194,6 +1228,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                         .toEqual(['bass']);
                 }
 
+                await nextBarStart();
                 await queueTrack(guest, "pad: $sine('e3')");
                 for (const peer of [host, guest]) {
                     await expect.poll(() => queued(peer)).toBe(true);
@@ -1212,6 +1247,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 }
 
                 // Both queue one; taking the Guest's back leaves the Host's.
+                await nextBarStart();
                 await guest.window
                     .getByRole('button', { name: /update/i })
                     .first()

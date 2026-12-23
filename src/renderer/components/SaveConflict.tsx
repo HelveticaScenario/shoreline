@@ -5,6 +5,7 @@ import { fontFamilyWithFallback } from '../../shared/fonts';
 import { useOverlayPanel } from '../hooks/useOverlayPanel';
 import { useSettings } from '../settings/SettingsContext';
 import { MONACO_THEME_ID } from './monaco/theme';
+import './NoticeCard.css';
 import './SaveConflict.css';
 import { PATCH_LANGUAGE } from './monaco/patchLanguage';
 
@@ -25,7 +26,7 @@ export function SaveConflictNotification({
     onDismiss,
 }: NotificationProps) {
     return (
-        <div className="save-conflict-notification" role="alert">
+        <div className="notice-card save-conflict-notification" role="alert">
             <div className="save-conflict-notification__row">
                 <span className="save-conflict-notification__message">
                     Failed to save &apos;{baseName(filePath)}&apos;: The content
@@ -42,14 +43,14 @@ export function SaveConflictNotification({
                     ×
                 </button>
             </div>
-            <div className="save-conflict-notification__actions">
+            <div className="notice-card__actions">
                 <button
-                    className="save-conflict__btn save-conflict__btn--primary"
+                    className="notice-card__btn notice-card__btn--primary"
                     onClick={onCompare}
                 >
                     Compare
                 </button>
-                <button className="save-conflict__btn" onClick={onOverwrite}>
+                <button className="notice-card__btn" onClick={onOverwrite}>
                     Overwrite
                 </button>
             </div>
@@ -108,7 +109,7 @@ export function SaveConflictDiff({
                     <div className="save-conflict-choice">
                         <span>File on disk</span>
                         <button
-                            className="save-conflict__btn"
+                            className="notice-card__btn"
                             onClick={onRevertLocal}
                             title="Discard your changes and revert to file contents"
                         >
@@ -118,7 +119,7 @@ export function SaveConflictDiff({
                     <div className="save-conflict-choice">
                         <span>Your changes</span>
                         <button
-                            className="save-conflict__btn save-conflict__btn--primary"
+                            className="notice-card__btn notice-card__btn--primary"
                             onClick={onAcceptLocal}
                             title="Use your changes and overwrite file contents"
                         >

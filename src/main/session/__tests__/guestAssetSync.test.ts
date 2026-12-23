@@ -129,4 +129,17 @@ describe('a guest downloading a sample for an Update', () => {
         expect(prepared).toEqual(['// second']);
         expect(unhandled).toEqual([]);
     });
+
+    it('shows a download of its own as one it cannot cancel', async () => {
+        const { streams, sync } = guest();
+        const fetched = sync.ensureEntriesWithLocalBanner([KICK]);
+        await vi.waitFor(() => expect(streams).toHaveLength(1));
+        expect(sync.getOwnDownload()).toMatchObject({
+            assetCount: 1,
+            isOwnDownload: true,
+        });
+        await streams[0].send();
+        await fetched;
+        expect(sync.getOwnDownload()).toBeNull();
+    });
 });

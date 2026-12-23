@@ -14,10 +14,11 @@ export interface SessionEditingAPI {
     openSharedEditor: (relativePath: string) => Promise<void>;
     createUntitled: (content: string) => Promise<{ path: string }>;
     /** On the host: closes a tab for everyone. */
+    /** Resolves to whether it closed: not with unsaved edits, unless `discard`. */
     closeSharedEditor: (
         relativePath: string,
         discard: boolean,
-    ) => Promise<void>;
+    ) => Promise<boolean>;
     /** On a guest: resolves to whether the host's user has to decide. */
     requestEditorClose: (relativePath: string) => Promise<boolean>;
     declineClose: (relativePath: string) => Promise<void>;

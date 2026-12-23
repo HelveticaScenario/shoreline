@@ -75,7 +75,7 @@ export function applyHostControlEvent(
         }
     }
     deps.heldGates.note(event, senderId);
-    if (!isLive && deps.playback.isPlayingBuffer(event.bufferPath)) {
+    if (!isLive && deps.playback.isHeard(event.bufferPath)) {
         const intent = controlApplyEventToIntent(event);
         if (
             intent &&

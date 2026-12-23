@@ -12,11 +12,11 @@ import {
     type LiveControlCommitOptions,
 } from './hostCommittedControl';
 import {
-    involvesPath,
     playsTheSame,
     remapPlayback,
     remapRuns,
     replayRuns,
+    runsWithControl,
     type PlayingState,
     type QueuedRun,
     type QueuedUpdate,
@@ -33,7 +33,11 @@ export interface CancelledRuns {
     restored: PlayingState | null;
     /** Whether the baseline or the owed runs changed. */
     changed: boolean;
+    /** Everyone else with a change that needed the cancelled ones to play. */
+    stranded: ReadonlySet<string>;
 }
+
+const NOBODY: ReadonlySet<string> = new Set();
 
 /** The runs waiting for their bar, and those a cancelled update held for others. */
 export class HostRunQueue {
@@ -44,11 +48,6 @@ export class HostRunQueue {
      * wait here to be queued again, and any run committed first carries them.
      */
     private owed: readonly QueuedRun[] = [];
-    /** The run that queues the owed ones again, and the runs it carries. */
-    private requeue: {
-        prepared: PreparedRun;
-        runs: readonly QueuedRun[];
-    } | null = null;
 
     /** `landingMs` tells when the last committed run lands, or landed. */
     constructor(
@@ -87,47 +86,67 @@ export class HostRunQueue {
 
     forgetOwed(): void {
         this.owed = [];
-        this.requeue = null;
     }
 
     private replay(playing: PlayingState, runs: readonly QueuedRun[]) {
         return replayRuns(playing, runs, this.paramResolver());
     }
 
+    /** `committed` with the owed runs in it. */
+    private withOwed(committed: PlayingState): {
+        bufferPath: string | null;
+        registry: SlotRegistry;
+    } {
+        const { bufferPath, slots } = this.replay(committed, this.owed);
+        const registry = new SlotRegistry();
+        registry.commit(slots);
+        return { bufferPath, registry };
+    }
+
     /**
-     * Takes `senderId`'s runs out of the update waiting for its bar, which
-     * plays buffer `scheduled`. Everyone else's runs in it are owed. An update
+     * Takes `senderId`'s runs out of the update waiting for its bar, after
+     * which `committed` plays. Everyone else's runs in it are owed. An update
      * that plays the same without them stays queued.
      */
     cancel(
         senderId: string,
-        scheduled: string | null,
+        committed: PlayingState,
         now: number,
     ): CancelledRuns {
+        const unchanged = {
+            changed: false,
+            restored: null,
+            stranded: NOBODY,
+        } as const;
         const others = (runs: readonly QueuedRun[]) =>
             runs.filter((r) => r.senderId !== senderId);
         const owed = others(this.owed);
         if (owed.length < this.owed.length) {
-            this.owed = owed;
-            this.requeue = null;
-            return { changed: true, outcome: 'cancelled', restored: null };
+            const { runs, stranded } = this.replay(committed, owed);
+            this.owed = runs;
+            return {
+                changed: true,
+                outcome: 'cancelled',
+                restored: null,
+                stranded,
+            };
         }
         const queued = this.waiting(now);
         if (!queued?.runs.some((r) => r.senderId === senderId)) {
-            return { changed: false, outcome: 'none', restored: null };
+            return { ...unchanged, outcome: 'none' };
         }
         const kept = this.replay(queued.playing, others(queued.runs));
         const all = this.replay(queued.playing, queued.runs);
         if (
             kept.runs.length > 0 &&
-            kept.bufferPath === scheduled &&
+            kept.bufferPath === committed.bufferPath &&
             playsTheSame(kept.slots, all.slots)
         ) {
             queued.runs = kept.runs;
-            return { changed: false, outcome: 'cancelled', restored: null };
+            return { ...unchanged, outcome: 'cancelled' };
         }
         if (this.landingMs() - now < PLAY_START_LEAD_MS) {
-            return { changed: false, outcome: 'late', restored: null };
+            return { ...unchanged, outcome: 'late' };
         }
         this.queued = null;
         this.owed = kept.runs;
@@ -135,6 +154,7 @@ export class HostRunQueue {
             changed: true,
             outcome: 'cancelled',
             restored: queued.playing,
+            stranded: kept.stranded,
         };
     }
 
@@ -143,18 +163,19 @@ export class HostRunQueue {
         path: string;
         prepared: PreparedRun;
     } {
-        const { bufferPath, runs, slots } = this.replay(committed, this.owed);
-        const registry = new SlotRegistry();
-        registry.commit(slots);
-        const runSource = assembleCommittedSource(topoOrderCommitted(slots));
-        const prepared: PreparedRun = {
-            effectiveTargetSet: new Set(),
-            registry,
-            runSource,
-            tree: parseTree(runSource),
+        const { bufferPath, registry } = this.withOwed(committed);
+        const runSource = assembleCommittedSource(
+            topoOrderCommitted(registry.snapshots),
+        );
+        return {
+            path: bufferPath ?? '',
+            prepared: {
+                effectiveTargetSet: new Set(),
+                registry,
+                runSource,
+                tree: parseTree(runSource),
+            },
         };
-        this.requeue = { prepared, runs };
-        return { path: bufferPath ?? '', prepared };
     }
 
     /** `committed` with the owed runs in it, when that plays buffer `path`. */
@@ -165,24 +186,20 @@ export class HostRunQueue {
         if (this.owed.length === 0) {
             return null;
         }
-        const { bufferPath, slots } = this.replay(committed, this.owed);
-        if (bufferPath !== path) {
-            return null;
-        }
-        const registry = new SlotRegistry();
-        registry.commit(slots);
-        return registry;
+        const { bufferPath, registry } = this.withOwed(committed);
+        return bufferPath === path ? registry : null;
     }
 
     /**
-     * Every run the commit of `prepared` holds: those still waiting for their
-     * bar, the owed ones, and its own `run`. The owed ones are owed no longer.
+     * Every run a commit holds: those still waiting for their bar, the owed
+     * ones, which are owed no longer, and its own `run` if it has one.
      */
-    takeRuns(prepared: PreparedRun, run: QueuedRun): readonly QueuedRun[] {
-        const runs =
-            this.requeue?.prepared === prepared
-                ? this.requeue.runs
-                : [...(this.queued?.runs ?? []), ...this.owed, run];
+    takeRuns(run: QueuedRun | null): readonly QueuedRun[] {
+        const runs = [
+            ...(this.queued?.runs ?? []),
+            ...this.owed,
+            ...(run ? [run] : []),
+        ];
         this.forgetOwed();
         return runs;
     }
@@ -191,17 +208,34 @@ export class HostRunQueue {
         this.queued = queued;
     }
 
+    /** The buffer still heard while a switch to another waits for its bar. */
+    getSoundingPath(now: number): string | null {
+        return this.waiting(now)?.playing.bufferPath ?? null;
+    }
+
+    /** What plays of buffer `path` until the update lands. */
+    getSoundingRegistry(path: string, now: number): SlotRegistry | null {
+        const playing = this.waiting(now)?.playing;
+        return playing?.bufferPath === path ? playing.registry : null;
+    }
+
     /**
-     * Commits a control edit into what plays until the update lands: the
-     * engines play the control already, so it stays if the update is cancelled.
+     * Commits a control edit into what plays until the update lands, and into
+     * the runs a cancel would queue again: the engines play the control
+     * already, so it stays whoever cancels.
      */
     applyControl(
         path: string,
         intent: SemanticControlIntent,
         options: LiveControlCommitOptions,
     ): void {
-        const playing = this.queued?.playing;
-        if (playing?.bufferPath !== path) {
+        this.owed = runsWithControl(this.owed, path, intent, options);
+        if (!this.queued) {
+            return;
+        }
+        const { playing, runs } = this.queued;
+        this.queued.runs = runsWithControl(runs, path, intent, options);
+        if (playing.bufferPath !== path) {
             return;
         }
         const committed = commitControlToRegistry(
@@ -241,12 +275,26 @@ export class HostRunQueue {
         );
     }
 
+    /**
+     * Drops the runs of a removed buffer. When it is the one still heard, a
+     * cancel leaves nothing playing.
+     */
     deletePath(path: string): void {
-        if (this.queued && involvesPath(this.queued, path)) {
-            this.queued = null;
+        const without = (runs: readonly QueuedRun[]) =>
+            runs.filter((r) => !matchesOrUnder(r.bufferPath, path));
+        this.owed = without(this.owed);
+        if (!this.queued) {
+            return;
         }
-        if (this.owed.some((r) => matchesOrUnder(r.bufferPath, path))) {
-            this.forgetOwed();
+        this.queued.runs = without(this.queued.runs);
+        const { bufferPath, clock } = this.queued.playing;
+        if (bufferPath !== null && matchesOrUnder(bufferPath, path)) {
+            this.queued.playing = {
+                bufferPath: null,
+                clock,
+                lastPlayback: null,
+                registry: new SlotRegistry(),
+            };
         }
     }
 }

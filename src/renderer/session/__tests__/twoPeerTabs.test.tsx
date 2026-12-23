@@ -17,7 +17,7 @@ vi.mock('../../components/monaco/languageServer/formatStatement', () => ({
     requestStatementFormat: vi.fn(async () => null),
 }));
 
-import { startSession } from './sessionFixture';
+import { admitGuest, startSession } from './sessionFixture';
 import { createPeers, waitFor, type Peer } from './sessionPeers';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
@@ -91,7 +91,9 @@ describe('a guest closing a tab', () => {
     it('sees it close, without the edits, on Don’t Save', async () => {
         const { guest, host } = await inSession();
         await askToCloseEdited(host, guest);
-        host.run(() => host.ui.files.discardAndClose(host.absPath('main.sl')!));
+        void host.run(() =>
+            host.ui.files.discardAndClose(host.absPath('main.sl')!),
+        );
         await waitFor(() => tabs(guest).length === 0, 'the guest closing it');
         await waitFor(() => tabs(host).length === 0, 'the host closing it');
         await host.run(() => host.ui.files.openFile('main.sl'));
@@ -122,6 +124,28 @@ it('a buffer the host opens while its session starts is shared', async () => {
     expect(tabs(host)).toEqual(['untitled-1']);
 });
 
+it('an untitled buffer opened before the session keeps whether it is edited', async () => {
+    const peers = await createPeers({ 'main.sl': MAIN });
+    cleanup = peers.dispose;
+    const { guest, host } = peers;
+    await waitFor(() => !!host.ui.files && !!guest.ui.files, 'mount');
+    host.run(() => host.ui.files.createUntitledFile());
+    await waitFor(() => tabs(host).length === 1, 'the untouched one');
+    host.run(() => host.ui.files.createUntitledFile());
+    await waitFor(() => host.ui.files.activeBufferId === 'untitled-2', 'two');
+    host.run(() => host.ui.files.handlePatchChange("pad: $sine('e3')\n"));
+    await waitFor(() => host.ui.files.buffers[1].dirty, 'the edit');
+    await admitGuest(host, guest);
+    await waitFor(() => tabs(guest).length === 2, 'the guest having both');
+    expect(guest.ui.files.buffers.map((b) => b.dirty)).toEqual([false, true]);
+    for (const id of ['untitled-1', 'untitled-2']) {
+        await guest.run(() => guest.ui.files.closeBuffer(id));
+    }
+    await waitFor(() => requests(host).length === 1, 'the request');
+    expect(requests(host)[0].path).toBe('untitled:2');
+    await waitFor(() => tabs(host).length === 1, 'the untouched one closing');
+});
+
 it('the text of a closed untitled buffer never shows in the next one', async () => {
     const { guest, host } = await inSession();
     const openNew = async (id: string) => {
@@ -138,7 +162,7 @@ it('the text of a closed untitled buffer never shows in the next one', async () 
             false,
         'the edit',
     );
-    host.run(() => host.ui.files.discardAndClose('untitled-1'));
+    void host.run(() => host.ui.files.discardAndClose('untitled-1'));
     await openNew('untitled-2');
     await settle();
     expect(guest.text('untitled:2')).toBe(fresh);

@@ -37,7 +37,7 @@ export interface BufferEdits {
 }
 
 /** The owners of each buffer's pending edits at one moment, by path. */
-export type PendingOwners = ReadonlyMap<
+export type PendingOwners = Map<
     string,
     Pick<BufferEdits, 'deletedBy' | 'pending'>
 >;

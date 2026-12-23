@@ -2,16 +2,21 @@ import type { QueuedTrigger } from '@modular/core';
 import {
     diffSlotFacets,
     facetsConflict,
-    spliceSlotFacets,
     type FacetParamResolver,
 } from '@shoreline/lang';
 import type {
+    SemanticControlIntent,
     SessionClockState,
     SessionPlaybackCommand,
 } from '../../shared/sessionTypes';
-import type { CommittedSlot, SlotRegistry } from '../dsl/slotRegistry';
+import { SlotRegistry, type CommittedSlot } from '../dsl/slotRegistry';
 import { placeSlots } from '../dsl/slots/slotOrder';
-import { matchesOrUnder, remapPath } from './sessionPathMaps';
+import {
+    commitControlToRegistry,
+    type LiveControlCommitOptions,
+} from './hostCommittedControl';
+import { spliceAllowedFacets } from './hostRunScope';
+import { remapPath } from './sessionPathMaps';
 
 export type CommittedSlots = ReadonlyMap<string, CommittedSlot>;
 
@@ -20,7 +25,8 @@ export interface QueuedRun {
     readonly senderId: string;
     readonly trigger: QueuedTrigger;
     readonly bufferPath: string;
-    readonly before: CommittedSlots;
+    /** Null when it plays its buffer whole, over nothing that played of it. */
+    readonly before: CommittedSlots | null;
     readonly after: CommittedSlots;
 }
 
@@ -34,85 +40,92 @@ export interface PlayingState {
 
 /** The runs one queued update holds, and what plays until it lands. */
 export interface QueuedUpdate {
-    readonly playing: PlayingState;
+    playing: PlayingState;
     runs: readonly QueuedRun[];
 }
 
-/** A patch after `runs`, with each run's change as it applied there. */
+/** What plays after some runs. */
 export interface ReplayedRuns {
     readonly bufferPath: string | null;
     readonly slots: CommittedSlots;
+    /** The runs that change something there. */
     readonly runs: readonly QueuedRun[];
+    /** Who made the runs with a change that has nothing to apply to there. */
+    readonly stranded: ReadonlySet<string>;
 }
 
-/** `slot` with what `run` changed in it, or `slot` itself when nothing applies. */
+/** `slot` with what a run changed in it, or null when it has no place there. */
 function withRunEdits(
     slot: CommittedSlot,
     before: CommittedSlot,
     after: CommittedSlot,
     paramResolver: FacetParamResolver | undefined,
-): CommittedSlot {
+): CommittedSlot | null {
     if (slot.sourceText === before.sourceText) {
         return after;
     }
-    const diff = (from: string) =>
-        diffSlotFacets(from, after.sourceText, after.id, 0, paramResolver).map(
-            (f) => f.facetId,
-        );
-    const edited = diff(before.sourceText);
-    const allowed = new Set(
-        diff(slot.sourceText).filter((id) =>
-            edited.some((own) => facetsConflict(own, id)),
-        ),
+    const edited = diffSlotFacets(
+        before.sourceText,
+        after.sourceText,
+        after.id,
+        0,
+        paramResolver,
     );
-    const { changed, sourceText } = spliceSlotFacets(
+    const spliced = spliceAllowedFacets(
         slot.sourceText,
         after.sourceText,
         after.id,
-        allowed,
+        (id) => edited.some(({ facetId }) => facetsConflict(facetId, id)),
         paramResolver,
     );
-    return changed
+    if (!spliced) {
+        return slot;
+    }
+    return spliced.changed
         ? {
               ...slot,
               hardDeps: [...new Set([...slot.hardDeps, ...after.hardDeps])],
-              sourceText,
+              sourceText: spliced.sourceText,
           }
-        : slot;
+        : null;
 }
 
-/** `slots` with what `run` added, changed and removed. */
+/** `slots` with what a run added, changed and removed. */
 function applyRun(
     slots: CommittedSlots,
-    run: QueuedRun,
+    before: CommittedSlots,
+    after: CommittedSlots,
     paramResolver: FacetParamResolver | undefined,
-): CommittedSlots {
+): { slots: CommittedSlots; isStranded: boolean } {
     const next = new Map(slots);
     const touched = new Set<string>();
-    for (const id of run.before.keys()) {
-        if (!run.after.has(id)) {
+    let isStranded = false;
+    for (const id of before.keys()) {
+        if (!after.has(id)) {
             next.delete(id);
         }
     }
-    for (const [id, after] of run.after) {
-        const before = run.before.get(id);
-        if (before?.sourceText === after.sourceText) {
+    for (const [id, changed] of after) {
+        const old = before.get(id);
+        if (old?.sourceText === changed.sourceText) {
             continue;
         }
         const slot = next.get(id);
-        if (!before) {
-            next.set(id, after);
+        const edited = old
+            ? slot && withRunEdits(slot, old, changed, paramResolver)
+            : changed;
+        if (edited) {
+            next.set(id, edited);
             touched.add(id);
-        } else if (slot) {
-            next.set(id, withRunEdits(slot, before, after, paramResolver));
-            touched.add(id);
+        } else {
+            isStranded = true;
         }
     }
-    const documentIds = [...run.after.values()]
+    const documentIds = [...after.values()]
         .sort((a, b) => a.order - b.order)
         .map(({ id }) => id);
     placeSlots(next, slots, documentIds, touched);
-    return next;
+    return { isStranded, slots: next };
 }
 
 /**
@@ -126,25 +139,24 @@ export function replayRuns(
 ): ReplayedRuns {
     let { bufferPath } = playing;
     let slots = playing.registry.snapshots;
-    const replayed: QueuedRun[] = [];
+    const effective: QueuedRun[] = [];
+    const stranded = new Set<string>();
     for (const run of runs) {
-        const before =
-            run.bufferPath === bufferPath
-                ? slots
-                : new Map<string, CommittedSlot>();
-        const after =
-            run.bufferPath === bufferPath
-                ? applyRun(slots, run, paramResolver)
-                : run.after;
+        const isSwitch = run.bufferPath !== bufferPath;
+        const applied =
+            isSwitch || !run.before
+                ? { isStranded: false, slots: run.after }
+                : applyRun(slots, run.before, run.after, paramResolver);
+        if (isSwitch || !playsTheSame(slots, applied.slots)) {
+            effective.push(run);
+        }
+        if (applied.isStranded) {
+            stranded.add(run.senderId);
+        }
         ({ bufferPath } = run);
-        slots = after;
-        replayed.push({ ...run, after, before });
+        ({ slots } = applied);
     }
-    return {
-        bufferPath,
-        runs: replayed,
-        slots,
-    };
+    return { bufferPath, runs: effective, slots, stranded };
 }
 
 /** Whether two sets of slots play the same. */
@@ -155,12 +167,28 @@ export function playsTheSame(a: CommittedSlots, b: CommittedSlots): boolean {
     );
 }
 
-/** Whether `update` plays or replaces anything at or under `path`. */
-export function involvesPath(update: QueuedUpdate, path: string): boolean {
-    return [
-        update.playing.bufferPath,
-        ...update.runs.map((r) => r.bufferPath),
-    ].some((p) => p !== null && matchesOrUnder(p, path));
+/** `runs` with a control edit of buffer `path` in them, as in what plays. */
+export function runsWithControl(
+    runs: readonly QueuedRun[],
+    path: string,
+    intent: SemanticControlIntent,
+    options: LiveControlCommitOptions,
+): QueuedRun[] {
+    const edited = (slots: CommittedSlots) => {
+        const registry = new SlotRegistry();
+        registry.commit(slots);
+        commitControlToRegistry(registry, intent, options);
+        return registry.snapshots;
+    };
+    return runs.map((run) =>
+        run.bufferPath === path
+            ? {
+                  ...run,
+                  after: edited(run.after),
+                  before: run.before && edited(run.before),
+              }
+            : run,
+    );
 }
 
 /** `runs` with their buffers carried along by a rename. */

@@ -53,6 +53,7 @@ interface UseSessionParams {
     onRemoteUntitledOpened: (
         id: string,
         content: string,
+        savedContent: string,
         activate: boolean,
     ) => void;
     onRemoteBufferClosed: (bufferId: string) => void;
@@ -222,7 +223,12 @@ export function useSession({
         if (isSessionUntitledPath(rel)) {
             const id = fromUntitledSessionPath(rel);
             if (id) {
-                onRemoteUntitledOpened(id, loaded.content, activate);
+                onRemoteUntitledOpened(
+                    id,
+                    loaded.content,
+                    loaded.savedContent,
+                    activate,
+                );
             }
             return;
         }

@@ -62,6 +62,7 @@ export class GuestAssetSync {
             assetCount,
             bytesDone,
             bytesTotal,
+            isOwnDownload: true,
             peers: [{ bytesDone, bytesTotal, done: false, name, peerId }],
             syncId,
         };
@@ -97,19 +98,6 @@ export class GuestAssetSync {
         superseded?.ac.abort();
     }
 
-    /** Cancels this guest's own download; returns whether one was running. */
-    cancelLocal(): boolean {
-        if (!this.localEnsureAc) {
-            return false;
-        }
-        this.localEnsureAc.abort();
-        this.localEnsureAc = null;
-        if (this.ownDownload) {
-            this.setOwnDownload(null);
-        }
-        return true;
-    }
-
     /** Downloads `assets`, showing a banner while any are missing. */
     async ensureEntriesWithLocalBanner(
         assets: readonly AssetManifestEntry[],
@@ -122,7 +110,7 @@ export class GuestAssetSync {
             return;
         }
 
-        const syncId = `local:${randomUUID()}`;
+        const syncId = randomUUID();
         const ac = new AbortController();
         this.localEnsureAc = ac;
         const throttle = createProgressThrottle(

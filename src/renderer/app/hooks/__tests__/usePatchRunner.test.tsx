@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { mount } from '../../../__tests__/mount';
 import { realTextModel } from '../../__tests__/textModel';
 
-const { electronAPI, editorNow, inSession } = vi.hoisted(() => ({
+const { electronAPI, editorNow, inSession, isGuest } = vi.hoisted(() => ({
     editorNow: { current: null as unknown },
     electronAPI: {
         executeDSL: vi.fn(),
@@ -19,12 +19,14 @@ const { electronAPI, editorNow, inSession } = vi.hoisted(() => ({
         },
     },
     inSession: { current: false },
+    isGuest: { current: false },
 }));
 vi.mock('../../../electronAPI', () => ({ default: electronAPI }));
 vi.mock('../../../session/sessionBridge', async (importActual) => ({
     ...(await importActual<object>()),
     activeSessionBufferPath: (bufferId: string) =>
         inSession.current ? bufferId : null,
+    isGuestSession: () => isGuest.current,
     isInMultiplayerSession: () => inSession.current,
     toSessionBufferPath: (bufferId: string) => bufferId,
 }));
@@ -129,6 +131,7 @@ beforeEach(() => {
     electronAPI.synthesizer.getModuleParams.mockResolvedValue({});
     editorNow.current = null;
     inSession.current = false;
+    isGuest.current = false;
 });
 
 describe('a run', () => {
@@ -263,16 +266,23 @@ describe('cancelling the queued update', () => {
         clock: {} as never,
         kind: 'run',
         senderId: 'sam',
-        seq: 1,
+        seq: 2,
         source: 'kick: $saw(2)',
         trigger: 'NextBar',
+    } as const;
+    /** What plays before `run`, which `cancel` returns to. */
+    const playing = {
+        ...run,
+        seq: 1,
+        source: 'kick: $saw(1)',
+        trigger: 'Immediate',
     } as const;
     const cancel = {
         clock: {} as never,
         kind: 'cancel',
-        playing: { bufferPath: 'song.sl', source: 'kick: $saw(1)' },
+        playing: { bufferPath: 'song.sl', seq: 1, source: 'kick: $saw(1)' },
         senderId: 'sam',
-        seq: 2,
+        seq: 3,
     } as const;
     const returnedTo = () =>
         electronAPI.executeDSL.mock.calls
@@ -288,6 +298,8 @@ describe('cancelling the queued update', () => {
     test('drops it on every peer, which play on', async () => {
         inSession.current = true;
         const runner = mountRunner();
+        await act(async () => runner.applySessionPlayback(playing));
+        electronAPI.executeDSL.mockClear();
         await act(async () => runner.applySessionPlayback(run));
         await act(async () => runner.applySessionPlayback(cancel));
         expect(
@@ -295,7 +307,62 @@ describe('cancelling the queued update', () => {
         ).toHaveBeenCalledOnce();
         await act(async () => runner.settleQueuedUpdate(transport(0, QUEUED)));
         expect(returnedTo()).toEqual([]);
-        expect(runner.runningBufferId).toBeNull();
+        expect(runner.runningBufferId).toBe('song.sl');
+    });
+
+    test('starts what plays for someone who joined while it waited', async () => {
+        inSession.current = true;
+        isGuest.current = true;
+        const runner = mountRunner();
+        await act(async () => runner.applySessionPlayback(run));
+        await act(async () => runner.applySessionPlayback(cancel));
+        await act(async () => runner.settleQueuedUpdate(transport(0, QUEUED)));
+        expect(returnedTo()).toEqual(['kick: $saw(1)']);
+        expect(runner.runningBufferId).toBe('song.sl');
+    });
+
+    test('replaces what a guest played on their own', async () => {
+        const runner = mountRunner();
+        await act(() => runner.submit());
+        inSession.current = true;
+        isGuest.current = true;
+        await act(async () => runner.applySessionPlayback(run));
+        await act(async () => runner.applySessionPlayback(cancel));
+        await act(async () => runner.settleQueuedUpdate(transport(0, QUEUED)));
+        expect(returnedTo()).toEqual(['kick: $saw(1)']);
+    });
+
+    test('keeps what a host was already playing when they began', async () => {
+        const runner = mountRunner();
+        await act(() => runner.submit());
+        inSession.current = true;
+        await act(async () => runner.applySessionPlayback(run));
+        await act(async () => runner.applySessionPlayback(cancel));
+        await act(async () => runner.settleQueuedUpdate(transport(0, QUEUED)));
+        expect(returnedTo()).toEqual([]);
+    });
+
+    test('plays on when it was still compiling', async () => {
+        inSession.current = true;
+        const runner = mountRunner();
+        await act(async () => runner.applySessionPlayback(playing));
+        electronAPI.executeDSL.mockClear();
+        let finish = (_: unknown) => {};
+        electronAPI.executeDSL.mockReturnValueOnce(
+            new Promise((resolve) => {
+                finish = resolve;
+            }),
+        );
+        await act(async () => runner.applySessionPlayback(run));
+        await act(async () => runner.applySessionPlayback(cancel));
+        expect(
+            electronAPI.synthesizer.cancelQueuedUpdate,
+        ).toHaveBeenCalledOnce();
+        await act(async () => finish({ cancelled: true, success: false }));
+        expect(returnedTo()).toEqual([]);
+        await act(async () => runner.applySessionPlayback({ ...run, seq: 4 }));
+        await act(async () => runner.settleQueuedUpdate(transport(QUEUED)));
+        expect(returnedTo()).toEqual([]);
     });
 
     test('returns to what played when the engine applied it first', async () => {
@@ -325,7 +392,7 @@ describe('cancelling the queued update', () => {
         await act(async () => runner.applySessionPlayback(run));
         await act(async () => runner.applySessionPlayback(cancel));
         electronAPI.executeDSL.mockResolvedValue({ ...PLAYED, updateId: 8 });
-        await act(async () => runner.applySessionPlayback({ ...run, seq: 3 }));
+        await act(async () => runner.applySessionPlayback({ ...run, seq: 4 }));
         await act(async () => runner.settleQueuedUpdate(transport(8)));
         expect(returnedTo()).toEqual([]);
     });

@@ -320,7 +320,10 @@ export class SessionManager {
     }
 
     /** Closes a tab for everyone; `discard` drops a file's unsaved edits. */
-    closeSharedEditor(relativePath: string, discard: boolean): Promise<void> {
+    closeSharedEditor(
+        relativePath: string,
+        discard: boolean,
+    ): Promise<boolean> {
         return Promise.resolve().then(() =>
             this.requireHost().closeSharedEditor(relativePath, discard),
         );
