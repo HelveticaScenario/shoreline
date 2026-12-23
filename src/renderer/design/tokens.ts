@@ -26,7 +26,6 @@ const primitives = {
     green400: '#52be8c',
     amber400: '#d4a855',
     blue400: '#61afef',
-    sage400: '#9ec27a',
     lavender400: '#a99cd9',
 
     crimson500: '#b8434e',
@@ -136,7 +135,7 @@ export const tokens = {
                 CHALK_PALETTE.apricot,
                 CHALK_PALETTE.sky,
                 CHALK_PALETTE.mauve,
-                primitives.sage400,
+                CHALK_PALETTE.sage,
                 CHALK_PALETTE.coral,
                 CHALK_PALETTE.gold,
                 CHALK_PALETTE.teal,
@@ -219,16 +218,14 @@ export const tokens = {
         shadowDialog: '0 12px 40px rgba(0, 0, 0, 0.55)',
     },
     z: {
-        sticky: '10',
         sash: '20',
         popover: '1000',
+        toast: '1500',
         modal: '2000',
-        toast: '3000',
         dropdown: '3500',
         alert: '4000',
     },
     transition: {
         fast: '100ms ease',
-        normal: '150ms ease',
     },
 } as const;

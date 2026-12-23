@@ -466,7 +466,6 @@ function App() {
                         <div className="empty-state">
                             <Button
                                 variant="primary-soft"
-                                className="open-folder-button"
                                 onClick={() => void switchWorkspace()}
                             >
                                 Open Folder

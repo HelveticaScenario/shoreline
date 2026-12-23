@@ -6,8 +6,7 @@ export type ButtonVariant =
     | 'secondary'
     | 'warning'
     | 'danger'
-    | 'danger-solid'
-    | 'ghost';
+    | 'danger-solid';
 
 export type ButtonSize = 'xs' | 'sm' | 'md';
 

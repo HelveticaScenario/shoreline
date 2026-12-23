@@ -197,7 +197,7 @@ export function ReleaseNotesDialog({
                         return (
                             <div
                                 key={kind}
-                                className={`release-notes-kind release-notes-kind--${kind.toLowerCase()}`}
+                                className={`release-notes-kind--${kind.toLowerCase()}`}
                             >
                                 <h4>{kind}</h4>
                                 <ul>

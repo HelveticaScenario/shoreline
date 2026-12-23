@@ -117,7 +117,6 @@ export function ModuleProfile({ isOpen, onClose }: ModuleProfileProps) {
             onClose={onClose}
             title="Module Profile"
             size="lg"
-            panelClassName="module-profile-panel"
             headerActions={
                 <div className="module-profile-controls">
                     <SegmentedControl

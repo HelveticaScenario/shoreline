@@ -25,7 +25,6 @@ export function TextInput({
 interface SelectOption {
     value: string;
     label: string;
-    disabled?: boolean;
 }
 
 interface SelectOptionGroup {
@@ -39,7 +38,7 @@ function isOptionGroup(item: SelectItemSpec): item is SelectOptionGroup {
     return 'options' in item;
 }
 
-// Base UI treats `""` as an unselected value for placeholder/filled state.
+// Base UI treats `""` as an unselected value.
 // Map empty-string options to a private sentinel so options like "System
 // Default" (`value=""`) resolve and display their label normally.
 const EMPTY_VALUE_SENTINEL = '\u0000__empty__';
@@ -59,7 +58,6 @@ export interface SelectProps {
     disabled?: boolean;
     compact?: boolean;
     className?: string;
-    placeholder?: string;
     /** Tooltip, and the name read out unless a label is given. */
     title?: string;
     onPointerEnter?: PointerEventHandler<HTMLButtonElement>;
@@ -75,7 +73,6 @@ export function Select({
     disabled = false,
     compact = false,
     className,
-    placeholder,
     title,
     onPointerEnter,
     onFocus,
@@ -96,6 +93,12 @@ export function Select({
             : [{ label: entry.label, value: toBaseValue(entry.value) }],
     );
 
+    // Base UI prints a value no option has as its own text, so an empty value
+    // without an option is passed as unselected, which shows nothing.
+    const baseValue = toBaseValue(value);
+    const isUnselected =
+        value === '' && !flatItems.some((item) => item.value === baseValue);
+
     const triggerClasses = [
         'ui-select',
         compact ? 'ui-select--sm' : '',
@@ -106,7 +109,7 @@ export function Select({
 
     return (
         <BaseSelect.Root
-            value={toBaseValue(value)}
+            value={isUnselected ? null : baseValue}
             items={flatItems}
             disabled={disabled}
             open={open}
@@ -125,10 +128,7 @@ export function Select({
                 aria-label={ariaLabel ?? (ariaLabelledBy ? undefined : title)}
                 aria-labelledby={ariaLabelledBy}
             >
-                <BaseSelect.Value
-                    className="ui-select-value"
-                    placeholder={placeholder}
-                />
+                <BaseSelect.Value className="ui-select-value" />
                 <BaseSelect.Icon className="ui-select-icon">
                     <ChevronDown size={13} aria-hidden="true" />
                 </BaseSelect.Icon>
@@ -155,7 +155,6 @@ export function Select({
                                                 <BaseSelect.Item
                                                     key={itemValue}
                                                     value={itemValue}
-                                                    disabled={opt.disabled}
                                                     className="ui-select-item"
                                                 >
                                                     <BaseSelect.ItemText className="ui-select-item-text">
@@ -180,7 +179,6 @@ export function Select({
                                             <BaseSelect.Item
                                                 key={itemValue}
                                                 value={itemValue}
-                                                disabled={entry.disabled}
                                                 className="ui-select-item"
                                             >
                                                 <BaseSelect.ItemText className="ui-select-item-text">
@@ -211,7 +209,6 @@ export interface CheckboxProps {
     label?: ReactNode;
     disabled?: boolean;
     wrapperClassName?: string;
-    className?: string;
     'aria-label'?: string;
     'aria-labelledby'?: string;
 }
@@ -222,7 +219,6 @@ export function Checkbox({
     label,
     disabled = false,
     wrapperClassName,
-    className,
     'aria-label': ariaLabel,
     'aria-labelledby': ariaLabelledBy,
 }: CheckboxProps) {
@@ -231,9 +227,6 @@ export function Checkbox({
         disabled ? 'ui-checkbox--disabled' : '',
         wrapperClassName ?? '',
     ]
-        .filter(Boolean)
-        .join(' ');
-    const boxClasses = ['ui-checkbox-box', className ?? '']
         .filter(Boolean)
         .join(' ');
 
@@ -245,7 +238,7 @@ export function Checkbox({
                 onCheckedChange={(next) => onCheckedChange(Boolean(next))}
                 aria-label={ariaLabel}
                 aria-labelledby={ariaLabelledBy}
-                className={boxClasses}
+                className="ui-checkbox-box"
             >
                 <BaseCheckbox.Indicator className="ui-checkbox-indicator">
                     <Check size={11} strokeWidth={2.5} aria-hidden="true" />

@@ -10,75 +10,6 @@
     font-size: var(--text-base);
 }
 
-.file-explorer-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: var(--space-1-5) var(--space-2-5);
-    border-bottom: 1px solid var(--border-subtle);
-    background: var(--bg-tertiary);
-}
-
-.file-explorer-title {
-    display: flex;
-    align-items: center;
-    gap: var(--space-1-5);
-}
-
-.file-explorer-header h3 {
-    margin: 0;
-    font-size: var(--text-sm);
-    font-weight: 600;
-    color: var(--text-secondary);
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-}
-
-.file-count {
-    font-size: var(--text-sm);
-    color: var(--text-tertiary);
-    background: transparent;
-    border: none;
-    padding: 0;
-}
-
-.file-count::before {
-    content: '[';
-    color: var(--text-muted);
-}
-
-.file-count::after {
-    content: ']';
-    color: var(--text-muted);
-}
-
-.file-explorer-actions {
-    display: flex;
-    align-items: center;
-    gap: var(--space-1);
-}
-
-.action-button,
-.refresh-button {
-    background: transparent;
-    border: none;
-    border-radius: var(--radius-sm);
-    color: var(--text-secondary);
-    font-family: var(--font-mono);
-    font-size: var(--text-md);
-    padding: var(--space-0-5) var(--space-1);
-    cursor: pointer;
-    transition:
-        color var(--transition-fast),
-        background-color var(--transition-fast);
-}
-
-.action-button:hover,
-.refresh-button:hover {
-    color: var(--text-primary);
-    background: var(--bg-hover);
-}
-
 .file-list {
     flex: 1;
     overflow-y: auto;
@@ -103,7 +34,8 @@
 }
 
 .section-header {
-    padding: var(--space-1-5) var(--space-2-5);
+    height: var(--control-md);
+    padding: 0 var(--space-2-5);
     color: var(--text-tertiary);
     font-size: var(--text-sm);
     font-weight: 600;
@@ -139,32 +71,6 @@
     background: var(--bg-hover);
 }
 
-.action-buttons {
-    display: flex;
-    gap: var(--space-2);
-    padding: var(--space-1-5) var(--space-2-5);
-    flex-wrap: wrap;
-}
-
-.action-button.danger {
-    color: var(--status-error);
-}
-
-.action-button.danger:hover {
-    color: var(--status-error);
-    background: var(--tint-error-bg);
-}
-
-.action-button:disabled {
-    opacity: 0.35;
-    cursor: not-allowed;
-}
-
-.action-button:disabled:hover {
-    color: var(--text-secondary);
-    background: transparent;
-}
-
 .file-list ul {
     list-style: none;
     margin: 0;
@@ -172,11 +78,11 @@
 }
 
 .file-list li {
-    padding: var(--space-1) var(--space-2-5);
+    height: var(--control-sm);
+    padding: 0 var(--space-2-5);
     cursor: pointer;
-    color: var(--text-secondary);
+    color: var(--text-primary);
     font-size: var(--text-md);
-    line-height: var(--leading-normal);
     transition:
         background-color var(--transition-fast),
         color var(--transition-fast);
@@ -196,7 +102,7 @@
     background: transparent;
     border: none;
     border-radius: var(--radius-sm);
-    color: var(--text-tertiary);
+    color: var(--text-primary);
     font-family: var(--font-mono);
     font-size: var(--text-base);
     cursor: pointer;
@@ -220,7 +126,6 @@
 
 .file-list li:hover {
     background: var(--bg-hover);
-    color: var(--text-primary);
 }
 
 .file-list li.active {
@@ -246,7 +151,6 @@
 
 .file-list li.preview .file-name {
     font-style: italic;
-    color: var(--text-tertiary);
 }
 
 .file-name {
@@ -258,13 +162,6 @@
 .dirty-dot {
     color: var(--status-warning);
     font-weight: 400;
-}
-
-.badge {
-    background: transparent;
-    color: var(--status-success);
-    padding: 0;
-    font-size: var(--text-md);
 }
 
 .empty-message {
@@ -302,24 +199,21 @@
 .tree-file,
 .tree-folder {
     cursor: pointer;
-    color: var(--text-secondary);
+    color: var(--text-primary);
     font-size: var(--text-md);
 }
 
 .tree-file {
-    padding: var(--space-0-5) var(--space-2-5);
-    line-height: var(--leading-normal);
+    height: var(--control-sm);
+    padding: 0 var(--space-2-5);
     display: flex;
     align-items: center;
     gap: var(--space-1-5);
-    transition:
-        background-color var(--transition-fast),
-        color var(--transition-fast);
+    transition: background-color var(--transition-fast);
 }
 
 .tree-file:hover {
     background: var(--bg-hover);
-    color: var(--text-primary);
 }
 
 .tree-file-asset {
@@ -331,19 +225,16 @@
 }
 
 .folder-header {
-    padding: var(--space-0-5) var(--space-2-5);
-    line-height: var(--leading-normal);
+    height: var(--control-sm);
+    padding: 0 var(--space-2-5);
     display: flex;
     align-items: center;
     gap: var(--space-1-5);
-    transition:
-        background-color var(--transition-fast),
-        color var(--transition-fast);
+    transition: background-color var(--transition-fast);
 }
 
 .folder-header:hover {
     background: var(--bg-hover);
-    color: var(--text-primary);
 }
 
 .file-icon,
@@ -369,7 +260,8 @@
     outline: none;
     font-family: var(--font-mono);
     font-size: var(--text-md);
-    padding: var(--space-0-5) var(--space-1-5);
+    padding: 0 var(--space-1-5);
     width: 100%;
+    height: 100%;
     margin-right: var(--space-1-5);
 }

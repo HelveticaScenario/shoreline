@@ -101,7 +101,6 @@ const SHARED_CSS_TOKENS: Readonly<Record<string, string>> = {
     '--shadow-popover': tokens.elevation.shadowPopover,
     '--shadow-dialog': tokens.elevation.shadowDialog,
 
-    '--z-sticky': tokens.z.sticky,
     '--z-sash': tokens.z.sash,
     '--z-popover': tokens.z.popover,
     '--z-modal': tokens.z.modal,
@@ -110,7 +109,6 @@ const SHARED_CSS_TOKENS: Readonly<Record<string, string>> = {
     '--z-alert': tokens.z.alert,
 
     '--transition-fast': tokens.transition.fast,
-    '--transition-normal': tokens.transition.normal,
 };
 
 /** CSS custom properties set dynamically on elements by JS/CSS layout code. */
@@ -192,7 +190,7 @@ function srgbToLinear(c: number): number {
     return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
 }
 
-function hexToOklch(hex: string): { l: number; c: number; h: number } {
+function hexToOklab(hex: string): [l: number, a: number, b: number] {
     const [r, g, b] = hexToRgb(hex).map(srgbToLinear);
     const l_ = Math.cbrt(
         0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b,
@@ -206,9 +204,12 @@ function hexToOklch(hex: string): { l: number; c: number; h: number } {
     const L = 0.2104542553 * l_ + 0.793617785 * m_ - 0.0040720468 * s_;
     const A = 1.9779984951 * l_ - 2.428592205 * m_ + 0.4505937099 * s_;
     const B = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.808675766 * s_;
-    const C = Math.hypot(A, B);
-    const H = ((Math.atan2(B, A) * 180) / Math.PI + 360) % 360;
-    return { l: L, c: C, h: H };
+    return [L, A, B];
+}
+
+function hexToOklch(hex: string): { l: number; c: number } {
+    const [l, a, b] = hexToOklab(hex);
+    return { l, c: Math.hypot(a, b) };
 }
 
 function relativeLuminance(hex: string): number {
@@ -320,6 +321,25 @@ describe('design tokens', () => {
                 0.85,
             );
         }
+    });
+
+    it('keeps every pair of peer hues far enough apart to tell people by', () => {
+        for (const [i, a] of PEER_PALETTE.entries()) {
+            for (const b of PEER_PALETTE.slice(i + 1)) {
+                const [la, aa, ba] = hexToOklab(a);
+                const [lb, ab, bb] = hexToOklab(b);
+                expect(
+                    Math.hypot(la - lb, aa - ab, ba - bb),
+                    `${a} and ${b}`,
+                ).toBeGreaterThanOrEqual(0.06);
+            }
+        }
+    });
+
+    it('stacks toasts under dialogs, and dropdowns and alerts over them', () => {
+        const { toast, modal, dropdown, alert } = tokens.z;
+        const layers = [toast, modal, dropdown, alert].map(Number);
+        expect(layers).toEqual([...layers].sort((a, b) => a - b));
     });
 
     it('meets WCAG 2.2 AA contrast (>= 4.5:1) for readable text and status pairings', () => {

@@ -24,6 +24,7 @@ export function AudioSettingsTab({ isActive }: AudioSettingsTabProps) {
         refreshDeviceList,
         select,
         selection,
+        unlistedInputName,
         unlistedOutputName,
         warning,
     } = useAudioSettings(isActive);
@@ -35,6 +36,7 @@ export function AudioSettingsTab({ isActive }: AudioSettingsTabProps) {
         sampleRates,
         selectedInputDevice,
         selectedOutputDevice,
+        unlistedInputDeviceId,
         unlistedOutputDeviceId,
     } = options;
 
@@ -124,6 +126,14 @@ export function AudioSettingsTab({ isActive }: AudioSettingsTabProps) {
                         }
                         options={[
                             { label: 'None (No Input)', value: '' },
+                            ...(unlistedInputDeviceId
+                                ? [
+                                      {
+                                          label: `${unlistedInputName} (not connected)`,
+                                          value: unlistedInputDeviceId,
+                                      },
+                                  ]
+                                : []),
                             ...inputDevices.map((d) => ({
                                 label: `${d.name} (${d.inputChannels} ch)${
                                     d.isDefault && !d.followsDefault

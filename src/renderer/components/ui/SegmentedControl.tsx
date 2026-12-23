@@ -17,7 +17,6 @@ export interface SegmentedControlProps<T extends string> {
     fullWidth?: boolean;
     disabled?: boolean;
     ariaLabel: string;
-    className?: string;
 }
 
 export function SegmentedControl<T extends string>({
@@ -28,13 +27,11 @@ export function SegmentedControl<T extends string>({
     fullWidth = false,
     disabled = false,
     ariaLabel,
-    className,
 }: SegmentedControlProps<T>) {
     const classes = [
         'ui-seg',
         size === 'sm' ? 'ui-seg--sm' : '',
         fullWidth ? 'ui-seg--full' : '',
-        className ?? '',
     ]
         .filter(Boolean)
         .join(' ');
@@ -76,7 +73,6 @@ export interface TabsProps<T extends string> {
     value: T;
     onChange: (value: T) => void;
     ariaLabel?: string;
-    className?: string;
 }
 
 export function Tabs<T extends string>({
@@ -84,7 +80,6 @@ export function Tabs<T extends string>({
     value,
     onChange,
     ariaLabel,
-    className,
 }: TabsProps<T>) {
     return (
         <BaseTabs.Root
@@ -95,12 +90,7 @@ export function Tabs<T extends string>({
                 }
             }}
         >
-            <BaseTabs.List
-                className={['ui-tabs', className ?? '']
-                    .filter(Boolean)
-                    .join(' ')}
-                aria-label={ariaLabel}
-            >
+            <BaseTabs.List className="ui-tabs" aria-label={ariaLabel}>
                 {tabs.map((tab) => (
                     <BaseTabs.Tab
                         key={tab.id}

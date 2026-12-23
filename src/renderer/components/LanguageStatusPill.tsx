@@ -75,7 +75,6 @@ export function LanguageStatusPill() {
     const retryButton = retry && (
         <Button
             size="sm"
-            className="language-status-retry"
             onClick={() =>
                 void electronAPI.languageServer.retry().catch(console.error)
             }
