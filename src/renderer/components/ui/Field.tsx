@@ -123,7 +123,8 @@ export function Select({
             open={open}
             onOpenChange={setOpen}
             onValueChange={(next) => {
-                if (typeof next === 'string') {
+                // Base UI also reports a press on the selected option.
+                if (typeof next === 'string' && next !== baseValue) {
                     onChange(fromBaseValue(next));
                 }
             }}
