@@ -33,12 +33,7 @@ export function SettingsPanel({
 
     return (
         <div className="settings-sidebar" hidden={hidden}>
-            <Tabs
-                tabs={TABS}
-                value={activeTab}
-                onChange={setActiveTab}
-                className="settings-tabs"
-            />
+            <Tabs tabs={TABS} value={activeTab} onChange={setActiveTab} />
 
             <div className="settings-body">
                 {activeTab === 'editor' && (

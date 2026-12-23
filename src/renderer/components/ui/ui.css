@@ -60,6 +60,9 @@
 
 .ui-btn--full {
     width: 100%;
+    padding-block: var(--space-1);
+    line-height: var(--leading-tight);
+    white-space: normal;
 }
 
 .ui-btn--primary {
@@ -122,18 +125,6 @@
     background: var(--tint-danger-hover);
     border-color: var(--tint-danger-hover);
     color: var(--status-danger-ink);
-}
-
-.ui-btn--ghost {
-    border-color: transparent;
-    background: transparent;
-    color: var(--text-secondary);
-}
-
-.ui-btn--ghost:hover:not(:disabled) {
-    background: var(--bg-hover);
-    border-color: transparent;
-    color: var(--text-primary);
 }
 
 .ui-icon-btn {
@@ -240,30 +231,6 @@
     color: var(--status-info);
     border-color: var(--tint-info-border);
     background: var(--tint-info-bg);
-}
-
-.ui-badge--solid.ui-badge--accent {
-    background: var(--accent-primary);
-    border-color: var(--accent-primary);
-    color: var(--text-inverse);
-}
-
-.ui-badge--solid.ui-badge--info {
-    background: var(--status-info);
-    border-color: var(--status-info);
-    color: var(--text-inverse);
-}
-
-.ui-badge--solid.ui-badge--warning {
-    background: var(--status-warning);
-    border-color: var(--status-warning);
-    color: var(--text-inverse);
-}
-
-.ui-badge--solid.ui-badge--error {
-    background: var(--status-error);
-    border-color: var(--status-error);
-    color: var(--text-inverse);
 }
 
 .ui-badge--outline {
@@ -478,12 +445,6 @@
     color: var(--text-primary);
     font-size: var(--text-md);
     line-height: var(--leading-normal);
-}
-
-.ui-callout--accent {
-    background: var(--tint-accent-bg);
-    border-color: var(--tint-accent-border);
-    border-left-color: var(--accent-primary);
 }
 
 .ui-callout--info {
@@ -722,11 +683,6 @@
 
 .ui-select-item[data-selected][data-highlighted] {
     background: var(--tint-accent-bg);
-}
-
-.ui-select-item[data-disabled] {
-    opacity: 0.45;
-    cursor: not-allowed;
 }
 
 .ui-select-item-text {

@@ -161,6 +161,7 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
         <Dialog
             open
             onClose={onClose}
+            dismissOnBackdrop={false}
             size="xl"
             title="Trace to SVG"
             subtitle={path}

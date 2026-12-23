@@ -108,7 +108,9 @@ export function UpdateNotification({
             }
         >
             <span className="update-notification__message">
-                {message}
+                <span className="update-notification__text" title={message}>
+                    {message}
+                </span>
                 {state.status === 'available' && state.hasBreakingChanges && (
                     <Badge
                         tone="warning"

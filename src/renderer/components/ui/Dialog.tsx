@@ -18,7 +18,8 @@ export interface DialogProps {
     tone?: DialogTone;
     role?: 'dialog' | 'alertdialog';
     dismissible?: boolean;
-    overlayClassName?: string;
+    /** Whether a press outside the panel closes it, when it is dismissible. */
+    dismissOnBackdrop?: boolean;
     panelClassName?: string;
     bodyClassName?: string;
     children: ReactNode;
@@ -37,7 +38,7 @@ export function Dialog({
     tone = 'default',
     role = 'dialog',
     dismissible = true,
-    overlayClassName,
+    dismissOnBackdrop = true,
     panelClassName,
     bodyClassName,
     children,
@@ -54,7 +55,6 @@ export function Dialog({
     const backdropClasses = [
         'ui-dialog-backdrop',
         role === 'alertdialog' ? 'ui-dialog-backdrop--alert' : '',
-        overlayClassName ?? '',
     ]
         .filter(Boolean)
         .join(' ');
@@ -129,7 +129,7 @@ export function Dialog({
         <BaseDialog.Root
             open={open}
             onOpenChange={handleOpenChange}
-            disablePointerDismissal={!canDismiss}
+            disablePointerDismissal={!canDismiss || !dismissOnBackdrop}
         >
             {content}
         </BaseDialog.Root>

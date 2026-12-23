@@ -3,7 +3,7 @@ import type { HTMLAttributes, ReactNode } from 'react';
 export type BadgeTone =
     'neutral' | 'accent' | 'success' | 'warning' | 'error' | 'info';
 
-export type BadgeVariant = 'subtle' | 'outline' | 'solid';
+export type BadgeVariant = 'subtle' | 'outline';
 
 export interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
     tone?: BadgeTone;

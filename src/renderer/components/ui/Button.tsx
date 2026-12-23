@@ -1,12 +1,7 @@
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 
 export type ButtonVariant =
-    | 'primary'
-    | 'primary-soft'
-    | 'secondary'
-    | 'danger'
-    | 'danger-solid'
-    | 'ghost';
+    'primary' | 'primary-soft' | 'secondary' | 'danger' | 'danger-solid';
 
 export type ButtonSize = 'xs' | 'sm' | 'md';
 

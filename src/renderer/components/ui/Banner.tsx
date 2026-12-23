@@ -1,6 +1,6 @@
 import type { HTMLAttributes, ReactNode } from 'react';
 
-export type NoticeTone = 'neutral' | 'accent' | 'info' | 'warning' | 'error';
+export type NoticeTone = 'neutral' | 'info' | 'warning' | 'error';
 
 export interface BannerProps extends HTMLAttributes<HTMLDivElement> {
     tone?: NoticeTone;

@@ -341,7 +341,6 @@
 .scope-mode-badge[data-mode='trig'][data-trigger-role='follower'] {
     color: var(--text-secondary);
     border-color: var(--tint-accent-border);
-    background: var(--tint-accent-bg);
 }
 
 .scope-header-actions {

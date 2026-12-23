@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import electronAPI from '../electronAPI';
 import type { AudioDeviceNotice } from '../../shared/ipcTypes';
 import { Banner, Button } from './ui';
-import './AudioDeviceBanner.css';
 
 /** How long a notice stays up unless it persists. */
 const NOTICE_MS = 10_000;
@@ -49,9 +48,7 @@ export function AudioDeviceBanner({ playing }: { playing: boolean }) {
                 </Button>
             }
         >
-            <span className="audio-device-banner__message">
-                {notice.message}
-            </span>
+            {notice.message}
         </Banner>
     );
 }

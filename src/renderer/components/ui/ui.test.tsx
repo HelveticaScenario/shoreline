@@ -33,6 +33,24 @@ function queryByRole(role: string, name?: string): HTMLElement | null {
     );
 }
 
+function pressBackdrop() {
+    const backdrop = document.body.querySelector('.ui-dialog-backdrop')!;
+    act(() => {
+        for (const type of [
+            'pointerdown',
+            'mousedown',
+            'pointerup',
+            'mouseup',
+            'click',
+        ]) {
+            const Kind = type.startsWith('pointer') ? PointerEvent : MouseEvent;
+            backdrop.dispatchEvent(
+                new Kind(type, { bubbles: true, button: 0 }),
+            );
+        }
+    });
+}
+
 describe('Dialog', () => {
     test('renders title, role, and closes on close button and closePanel command', () => {
         const onClose = vi.fn();
@@ -89,7 +107,44 @@ describe('Dialog', () => {
     });
 });
 
+describe('Dialog backdrop', () => {
+    test.each([
+        { closes: 1, name: 'closes a dismissible dialog', props: {} },
+        {
+            closes: 0,
+            name: 'leaves a dialog open that opts out',
+            props: { dismissOnBackdrop: false },
+        },
+        {
+            closes: 0,
+            name: 'leaves a non-dismissible dialog open',
+            props: { dismissible: false },
+        },
+    ])('a press $name', ({ closes, props }) => {
+        const onClose = vi.fn();
+        mount(
+            <Dialog open onClose={onClose} title="Trace" {...props}>
+                <p>Body copy</p>
+            </Dialog>,
+        );
+        pressBackdrop();
+        expect(onClose).toHaveBeenCalledTimes(closes);
+    });
+});
+
 describe('Select', () => {
+    test('shows nothing for an empty value that has no option', () => {
+        mount(
+            <Select
+                aria-label="Audio Host"
+                value=""
+                options={[]}
+                onChange={() => {}}
+            />,
+        );
+        expect(queryByRole('combobox', 'Audio Host')!.textContent).toBe('');
+    });
+
     test('resolves empty-string labels, selects flat and grouped options, and fires approach callbacks', () => {
         const onChange = vi.fn();
         const onPointerEnter = vi.fn();
@@ -101,7 +156,6 @@ describe('Select', () => {
                 <Select
                     aria-label="Output"
                     value={value}
-                    placeholder="Pick device"
                     onPointerEnter={onPointerEnter}
                     onFocus={onFocus}
                     onChange={(next) => {
