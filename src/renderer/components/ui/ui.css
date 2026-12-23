@@ -620,6 +620,19 @@
     padding: var(--space-0-5) var(--space-2);
 }
 
+.ui-select--xs {
+    min-height: var(--control-sm);
+    padding: 0 var(--space-1-5);
+    gap: var(--space-1);
+    font-size: var(--text-sm);
+    line-height: var(--leading-none);
+}
+
+.ui-select--xs .ui-select-icon svg {
+    width: 9px;
+    height: 9px;
+}
+
 .ui-select-value {
     overflow: hidden;
     text-overflow: ellipsis;

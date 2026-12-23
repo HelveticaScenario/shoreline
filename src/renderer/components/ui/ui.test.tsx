@@ -255,6 +255,41 @@ describe('Select', () => {
         expect(onChange).not.toHaveBeenCalled();
     });
 
+    test('a menu opened with the pointer can give the focus back to the code', async () => {
+        const container = mount(
+            <>
+                <textarea />
+                <Select
+                    aria-label="Timebase"
+                    returnFocusAfterPress
+                    value="20"
+                    onChange={() => {}}
+                    options={[
+                        { label: '20 ms', value: '20' },
+                        { label: '50 ms', value: '50' },
+                    ]}
+                />
+            </>,
+        );
+        const code = container.querySelector('textarea')!;
+        const trigger = queryByRole('combobox', 'Timebase')!;
+        const pickFrom = async (open: Event) => {
+            act(() => {
+                trigger.dispatchEvent(open);
+                trigger.click();
+            });
+            await act(async () => queryByRole('option', '50 ms')!.click());
+        };
+
+        code.focus();
+        await pickFrom(new MouseEvent('pointerdown', { bubbles: true }));
+        expect(document.activeElement).toBe(code);
+
+        trigger.focus();
+        await pickFrom(new KeyboardEvent('keydown', { bubbles: true }));
+        expect(document.activeElement).toBe(trigger);
+    });
+
     test('closePanel closes an open Select before its enclosing Dialog', () => {
         const onDialogClose = vi.fn();
         mount(

@@ -6,6 +6,7 @@ import {
     type InputHTMLAttributes,
     type PointerEventHandler,
     type ReactNode,
+    useRef,
     useState,
 } from 'react';
 import { useClosePanel } from '../../keybindings/surfaceCommands';
@@ -68,7 +69,12 @@ export interface SelectProps {
     options: readonly SelectItemSpec[];
     onChange: (value: string) => void;
     disabled?: boolean;
-    compact?: boolean;
+    size?: 'xs' | 'sm' | 'md';
+    /**
+     * Opened with the pointer, the menu gives the focus back to what had it
+     * before the press, so a dropdown beside the code never takes the typing.
+     */
+    returnFocusAfterPress?: boolean;
     className?: string;
     /** Tooltip, and the name read out unless a label is given. */
     title?: string;
@@ -83,7 +89,8 @@ export function Select({
     options,
     onChange,
     disabled = false,
-    compact = false,
+    size = 'md',
+    returnFocusAfterPress = false,
     className,
     title,
     onPointerEnter,
@@ -95,6 +102,8 @@ export function Select({
     // Register on the panel stack so `shoreline.closePanel` (Escape) closes
     // only this popup rather than an enclosing Dialog.
     useClosePanel(open, () => setOpen(false));
+    /** What had the focus before the press that opened the menu. */
+    const focusBeforePress = useRef<Element | null>(null);
 
     const flatItems = options
         .flatMap((entry) => (isOptionGroup(entry) ? entry.options : [entry]))
@@ -111,7 +120,7 @@ export function Select({
 
     const triggerClasses = classNames(
         'ui-select',
-        compact && 'ui-select--sm',
+        size !== 'md' && `ui-select--${size}`,
         className,
     );
 
@@ -131,6 +140,14 @@ export function Select({
         >
             <BaseSelect.Trigger
                 className={triggerClasses}
+                onPointerDown={() => {
+                    if (!open) {
+                        focusBeforePress.current = document.activeElement;
+                    }
+                }}
+                onKeyDown={() => {
+                    focusBeforePress.current = null;
+                }}
                 onPointerEnter={onPointerEnter}
                 onFocus={onFocus}
                 title={title}
@@ -148,7 +165,17 @@ export function Select({
                     alignItemWithTrigger={false}
                     sideOffset={4}
                 >
-                    <BaseSelect.Popup className="ui-select-popup">
+                    <BaseSelect.Popup
+                        className="ui-select-popup"
+                        finalFocus={() => {
+                            const before = focusBeforePress.current;
+                            return returnFocusAfterPress &&
+                                before instanceof HTMLElement &&
+                                before !== document.body
+                                ? before
+                                : true;
+                        }}
+                    >
                         <BaseSelect.List className="ui-select-list">
                             {options.map((entry) =>
                                 isOptionGroup(entry) ? (

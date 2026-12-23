@@ -91,8 +91,6 @@ export function buildScopeZone(
         ? new ScopeGroupBar({
               initialRange: view.range,
               initialTimebase: view.timebase,
-              initialTriggerSourceKey: view.triggerSourceKey ?? null,
-              rangeExplicit: Boolean(view.rangeExplicit),
               triggerOptions: scopeTriggerOptions(rows),
           })
         : null;
@@ -164,7 +162,6 @@ export function buildScopeZone(
                 initialRange: view.range,
                 initialTimebase: view.timebase,
                 onWriteConfig,
-                rangeExplicit: Boolean(view.rangeExplicit),
                 sideLabel: spec.sideLabel,
             });
             cleanups.push(() => scopeChrome.dispose());

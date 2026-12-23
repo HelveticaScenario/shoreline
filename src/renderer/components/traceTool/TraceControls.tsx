@@ -73,7 +73,7 @@ export function Choice<T extends string | number>({
         <label className="trace-field">
             <span className="trace-label">{label}</span>
             <Select
-                compact
+                size="sm"
                 value={String(value)}
                 aria-label={label}
                 options={options.map((o) => ({

@@ -16,9 +16,7 @@ import { ScopeChordStabilizer } from './scopeSignalStabilizer';
 export interface ScopeGroupBarOptions {
     triggerOptions: ScopeTriggerOption[];
     initialTimebase?: ScopeTimebase;
-    initialRange?: [number, number];
-    rangeExplicit?: boolean;
-    initialTriggerSourceKey?: string | null;
+    initialRange: [number, number];
 }
 
 /**
@@ -36,19 +34,12 @@ export class ScopeGroupBar {
     constructor({
         triggerOptions,
         initialTimebase,
-        initialRange = [-5, 5],
-        rangeExplicit = false,
-        initialTriggerSourceKey = null,
+        initialRange,
     }: ScopeGroupBarOptions) {
         this.root = document.createElement('div');
         this.root.className = 'scope-group-bar';
         this.root.style.height = `${SCOPE_GROUP_BAR_HEIGHT}px`;
-        this.state = new ScopeControlState(
-            initialTimebase,
-            initialRange,
-            rangeExplicit,
-            initialTriggerSourceKey,
-        );
+        this.state = new ScopeControlState(initialTimebase, initialRange);
         this.unmount = mountScopeControls(
             this.root,
             createElement(ScopeGroupBarControls, {
@@ -82,17 +73,12 @@ export class ScopeGroupBar {
         this.state.setRange(range);
     }
 
-    syncRangeFromDefault(range: [number, number]): void {
-        this.state.syncRangeFromDefault(range);
-    }
-
     /** Show the scale a run configured, as a freshly built bar would. */
     resetScale(
         timebase: ScopeTimebase | undefined,
         range: [number, number],
-        rangeExplicit: boolean,
     ): void {
-        this.state.reset(timebase, range, rangeExplicit);
+        this.state.reset(timebase, range);
     }
 
     setTriggerSource(laneKey: string | null): void {

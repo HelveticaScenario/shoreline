@@ -100,6 +100,14 @@ test.describe('scope controls', () => {
         await expect
             .poll(() => getCode(window), { timeout: 5_000 })
             .toMatch(/range:\s*\[0,\s*5\]/);
+        await chooseSelectOption(
+            window,
+            wrap.locator('.scope-overlay-range'),
+            '2V',
+        );
+        await expect
+            .poll(() => getCode(window), { timeout: 5_000 })
+            .toMatch(/range:\s*\[0,\s*2\]/);
         await window.evaluate(() => window.__TEST_API__!.executePatch());
 
         // Switching back to ROLL after range edit + re-execute must still work.
@@ -164,6 +172,17 @@ test.describe('scope controls', () => {
         await expect
             .poll(() => getCode(window), { timeout: 5_000 })
             .not.toContain('triggerSource');
+
+        // A pane too narrow for its readouts keeps its mode button.
+        const pane = panes.nth(0);
+        await pane.evaluate((el) => {
+            el.style.flex = '0 0 200px';
+        });
+        await expect(pane.locator('.scope-signal-line')).toBeHidden();
+        await pane.locator('.scope-mode-badge').click();
+        await expect(pane.locator('.scope-mode-label')).toHaveText('ROLL', {
+            timeout: 5_000,
+        });
     });
 
     test('paused scope controls keep working after Stop (timebase zoom, ROLL/TRIG toggle, Auto)', async ({
@@ -177,6 +196,27 @@ test.describe('scope controls', () => {
         await expect(wrap.locator('.scope-signal-line')).toContainText('a4', {
             timeout: 10_000,
         });
+
+        // Picking the option already shown leaves the patch as it is, and a
+        // menu opened with the mouse gives the focus back to the code.
+        const codeFocused = () =>
+            window.evaluate(
+                () => !!document.activeElement?.closest('.monaco-editor'),
+            );
+        await window.evaluate(() => {
+            (window as any).monaco.editor
+                .getEditors()
+                .find((e: any) => e.getModel()?.getValue().includes('.scope('))
+                .focus();
+        });
+        const shownCode = await getCode(window);
+        await chooseSelectOption(
+            window,
+            wrap.locator('.scope-overlay-timebase'),
+            '500 ms',
+        );
+        await expect.poll(codeFocused).toBe(true);
+        expect(await getCode(window)).toBe(shownCode);
 
         // Stop playback; controls must continue updating the frozen full-rate ring.
         await window.getByRole('button', { name: /Stop/ }).click();

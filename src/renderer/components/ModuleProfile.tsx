@@ -129,7 +129,7 @@ export function ModuleProfile({ isOpen, onClose }: ModuleProfileProps) {
                     <label className="module-profile-rate-label">
                         Sample
                         <Select
-                            compact
+                            size="sm"
                             aria-label="Sample rate"
                             value={String(sampleRate)}
                             options={SAMPLE_RATE_OPTIONS}

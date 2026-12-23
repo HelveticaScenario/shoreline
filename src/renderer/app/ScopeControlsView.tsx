@@ -9,12 +9,12 @@ import type {
     ScopeTriggerRole,
 } from './scopeControlState';
 import {
-    RANGE_OPTIONS,
-    TIMEBASE_OPTIONS,
+    parseRangeValue,
     parseTimebaseValue,
     rangeOption,
+    rangeOptions,
     timebaseOption,
-    withCurrent,
+    timebaseOptions,
 } from './scopeScale';
 
 export interface ScopeTriggerOption {
@@ -38,14 +38,14 @@ function useSnapshot(state: ScopeControlState): ScopeControlSnapshot {
 }
 
 function TimebaseSelect({ snapshot, getHandlers }: PartProps) {
-    const current = timebaseOption(snapshot.timebase);
     return (
         <Select
-            compact
-            className="scope-select scope-overlay-timebase"
+            size="xs"
+            returnFocusAfterPress
+            className="scope-overlay-timebase"
             title="Scope timebase"
-            value={current.value}
-            options={withCurrent(TIMEBASE_OPTIONS, current)}
+            value={timebaseOption(snapshot.timebase).value}
+            options={timebaseOptions(snapshot.customTimebase)}
             onChange={(value) =>
                 getHandlers()?.onSelectTimebase(parseTimebaseValue(value))
             }
@@ -54,40 +54,41 @@ function TimebaseSelect({ snapshot, getHandlers }: PartProps) {
 }
 
 function RangeControls({ snapshot, getHandlers }: PartProps) {
-    const current = rangeOption(snapshot.range);
-    const { bipolar, magnitude } = current;
-    const select = (size: number, isBipolar: boolean) =>
-        getHandlers()?.onSelectRange([isBipolar ? -size : 0, size]);
+    const { bipolar, label, magnitude, value } = rangeOption(snapshot.range);
     return (
         <>
             <Select
-                compact
-                className="scope-select scope-overlay-range"
-                title={`Scope voltage range: ${current.label}`}
-                value={current.value}
-                options={withCurrent(RANGE_OPTIONS, current)}
-                onChange={(value) => {
-                    if (value !== current.value) {
-                        select(Number(value), bipolar);
-                    }
-                }}
+                size="xs"
+                returnFocusAfterPress
+                className="scope-overlay-range"
+                title={`Scope voltage range: ${label}`}
+                value={value}
+                options={rangeOptions(snapshot.customRange)}
+                onChange={(next) =>
+                    getHandlers()?.onSelectRange(parseRangeValue(next, bipolar))
+                }
             />
             <Button
                 size="xs"
                 variant={bipolar ? 'secondary' : 'primary-soft'}
-                className="scope-btn scope-overlay-polarity"
+                className="scope-overlay-polarity"
                 title={
                     bipolar
                         ? 'Bipolar (±V) — click to switch to unipolar (0..+V)'
                         : 'Unipolar (0..+V) — click to switch to bipolar (±V)'
                 }
-                onClick={() => select(magnitude, !bipolar)}
+                onClick={() =>
+                    getHandlers()?.onSelectRange([
+                        bipolar ? 0 : -magnitude,
+                        magnitude,
+                    ])
+                }
             >
                 {bipolar ? '±' : '+'}
             </Button>
             <Button
                 size="xs"
-                className="scope-btn scope-overlay-auto"
+                className="scope-overlay-auto"
                 title="Auto-scale timebase, voltage range, and trigger mode to the current signal"
                 onClick={() => getHandlers()?.onAutoScale()}
             >
@@ -106,7 +107,7 @@ function SingleButton({ snapshot, getHandlers }: PartProps) {
         <Button
             size="xs"
             variant={active ? 'warning' : 'secondary'}
-            className="scope-btn scope-overlay-single"
+            className="scope-overlay-single"
             aria-pressed={active}
             title={
                 active
@@ -127,7 +128,7 @@ function RearmButton({ snapshot, getHandlers }: PartProps) {
     return (
         <Button
             size="xs"
-            className="scope-btn scope-overlay-rearm"
+            className="scope-overlay-rearm"
             title="Re-arm single-shot capture"
             aria-label="Re-arm single-shot capture"
             onClick={() => getHandlers()?.onRearmSingle()}
@@ -173,7 +174,7 @@ function ModeButton({ snapshot, getHandlers }: PartProps) {
         <Button
             size="xs"
             variant={modeVariant(mode, triggerRole)}
-            className="scope-btn scope-mode-badge"
+            className="scope-mode-badge"
             title={
                 mode === 'roll'
                     ? 'Rolling mode — click to switch to Triggered (TRIG)'
@@ -197,8 +198,8 @@ export function ScopePaneControls({
     readout,
     showScale,
 }: ControlsProps & {
-    /** Element the frame loop writes the live readouts into. */
-    readout: HTMLElement;
+    /** Elements the frame loop writes the live readouts into. */
+    readout: readonly HTMLElement[];
     showScale: boolean;
 }) {
     const part = { getHandlers, snapshot: useSnapshot(state) };
@@ -215,7 +216,7 @@ export function ScopePaneControls({
             </div>
             <div
                 className="scope-readout-slot"
-                ref={(slot) => slot?.replaceChildren(readout)}
+                ref={(slot) => slot?.replaceChildren(...readout)}
             />
             {showScale && (
                 <div className="scope-scale-grid">
@@ -266,8 +267,9 @@ export function ScopeGroupBarControls({
                     <span className="scope-group-bar-sep" />
                     <BarGroup label="Trigger">
                         <Select
-                            compact
-                            className={`scope-select scope-overlay-trigger${triggerSource ? ' scope-select--source' : ''}`}
+                            size="xs"
+                            returnFocusAfterPress
+                            className={`scope-overlay-trigger${triggerSource ? ' scope-select--source' : ''}`}
                             title="Align all panes to one trigger source, or trigger each lane independently"
                             value={triggerSource ?? ''}
                             options={[

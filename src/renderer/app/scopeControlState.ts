@@ -1,6 +1,6 @@
 import type { ScopeActiveMode } from '@modular/core';
 import type { ScopeTimebase } from '../../shared/dsl/scopeConstants';
-import { statsToTimebase } from './scopeScale';
+import { isPresetRange, isPresetTimebase, statsToTimebase } from './scopeScale';
 
 /** Which pane a split scope's shared trigger comes from, seen from one pane. */
 export type ScopeTriggerRole = 'self' | 'source' | 'follower';
@@ -8,6 +8,9 @@ export type ScopeTriggerRole = 'self' | 'source' | 'follower';
 export interface ScopeControlSnapshot {
     timebase: ScopeTimebase;
     range: [number, number];
+    /** The last shown timebase and range that are no preset, kept in the menus. */
+    customTimebase: ScopeTimebase | null;
+    customRange: [number, number] | null;
     mode: ScopeActiveMode;
     triggerRole: ScopeTriggerRole;
     /** Lane every pane triggers from, or null when each triggers itself. */
@@ -25,23 +28,19 @@ export class ScopeControlState {
     private snapshot: ScopeControlSnapshot;
     private readonly listeners = new Set<() => void>();
     private timebaseSettled = false;
-    private rangeSettled = false;
 
-    constructor(
-        timebase: ScopeTimebase | undefined,
-        range: [number, number],
-        rangeExplicit: boolean,
-        triggerSource: string | null = null,
-    ) {
+    constructor(timebase: ScopeTimebase | undefined, range: [number, number]) {
         this.snapshot = {
             chordName: null,
+            customRange: null,
+            customTimebase: null,
             mode: 'roll',
             range,
             timebase: DEFAULT_TIMEBASE,
             triggerRole: 'self',
-            triggerSource,
+            triggerSource: null,
         };
-        this.reset(timebase, range, rangeExplicit);
+        this.reset(timebase, range);
     }
 
     readonly getSnapshot = (): ScopeControlSnapshot => this.snapshot;
@@ -51,37 +50,36 @@ export class ScopeControlState {
         return () => this.listeners.delete(listener);
     };
 
-    private set<K extends keyof ScopeControlSnapshot>(
-        key: K,
-        value: ScopeControlSnapshot[K],
-    ): void {
-        if (this.snapshot[key] === value) {
+    private set(changes: Partial<ScopeControlSnapshot>): void {
+        const next = { ...this.snapshot, ...changes };
+        const keys = Object.keys(changes) as (keyof ScopeControlSnapshot)[];
+        if (keys.every((key) => next[key] === this.snapshot[key])) {
             return;
         }
-        this.snapshot = { ...this.snapshot, [key]: value };
+        this.snapshot = next;
         for (const listener of this.listeners) {
             listener();
         }
     }
 
     /**
-     * Show the configured timebase and range. Unconfigured ones follow the
-     * engine's stats and the default range until set.
+     * Show the configured timebase and range. An unconfigured timebase follows
+     * the engine's stats until set.
      */
-    reset(
-        timebase: ScopeTimebase | undefined,
-        range: [number, number],
-        rangeExplicit: boolean,
-    ): void {
+    reset(timebase: ScopeTimebase | undefined, range: [number, number]): void {
+        this.set({ customRange: null, customTimebase: null });
         this.setTimebase(timebase ?? DEFAULT_TIMEBASE);
         this.timebaseSettled = timebase !== undefined;
         this.setRange(range);
-        this.rangeSettled = rangeExplicit;
     }
 
     setTimebase(timebase: ScopeTimebase): void {
         this.timebaseSettled = true;
-        this.set('timebase', timebase);
+        this.set(
+            isPresetTimebase(timebase)
+                ? { timebase }
+                : { customTimebase: timebase, timebase },
+        );
     }
 
     syncTimebaseFromStats(msPerFrame: number, label: string | null): void {
@@ -95,32 +93,31 @@ export class ScopeControlState {
     }
 
     setRange(range: [number, number]): void {
-        this.rangeSettled = true;
-        const [lo, hi] = this.snapshot.range;
-        if (lo !== range[0] || hi !== range[1]) {
-            this.set('range', [range[0], range[1]]);
-        }
-    }
-
-    syncRangeFromDefault(range: [number, number]): void {
-        if (!this.rangeSettled) {
-            this.setRange(range);
-        }
+        const shown = this.snapshot.range;
+        const next: [number, number] =
+            shown[0] === range[0] && shown[1] === range[1]
+                ? shown
+                : [range[0], range[1]];
+        this.set(
+            isPresetRange(next)
+                ? { range: next }
+                : { customRange: next, range: next },
+        );
     }
 
     setMode(mode: ScopeActiveMode): void {
-        this.set('mode', mode);
+        this.set({ mode });
     }
 
     setTriggerRole(role: ScopeTriggerRole): void {
-        this.set('triggerRole', role);
+        this.set({ triggerRole: role });
     }
 
     setTriggerSource(laneKey: string | null): void {
-        this.set('triggerSource', laneKey);
+        this.set({ triggerSource: laneKey });
     }
 
     setChordName(chordName: string | null): void {
-        this.set('chordName', chordName);
+        this.set({ chordName });
     }
 }

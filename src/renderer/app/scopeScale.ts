@@ -66,7 +66,9 @@ export function rangeOption([lo, hi]: [number, number]): RangeOption {
     const isSymmetric = lo < 0 && Math.abs(lo + hi) < 1e-6;
     const round = (volts: number) => Math.round(volts * 100) / 100;
     if (isUnipolar || isSymmetric) {
-        const magnitude = round(hi);
+        // The smallest size the patch can hold, so flipping the polarity
+        // always leaves a range.
+        const magnitude = Math.max(round(hi), 0.01);
         return {
             bipolar: isSymmetric,
             label: `${magnitude}V`,
@@ -78,22 +80,53 @@ export function rangeOption([lo, hi]: [number, number]): RangeOption {
         bipolar: lo < 0,
         label: `${round(lo)}..${round(hi)}V`,
         magnitude: round(Math.max(Math.abs(lo), Math.abs(hi), 0.25)),
-        value: 'custom',
+        value: `${lo},${hi}`,
     };
 }
 
-export const TIMEBASE_OPTIONS = TIMEBASE_VALUES.map(timebaseOption);
+const TIMEBASE_OPTIONS = TIMEBASE_VALUES.map(timebaseOption);
 
-export const RANGE_OPTIONS: readonly ScaleOption[] = SCOPE_RANGE_STEPS.map(
+const RANGE_OPTIONS: readonly ScaleOption[] = SCOPE_RANGE_STEPS.map(
     (volts) => ({ label: `${volts}V`, value: String(volts) }),
 );
 
-/** `options`, with `current` listed last when it is not a preset. */
-export function withCurrent(
-    options: readonly ScaleOption[],
-    { label, value }: ScaleOption,
+/** The range a menu value names. A plain size keeps the scope's polarity. */
+export function parseRangeValue(
+    value: string,
+    bipolar: boolean,
+): [number, number] {
+    const [first, second] = value.split(',').map(Number);
+    return second === undefined
+        ? [bipolar ? -first : 0, first]
+        : [first, second];
+}
+
+function isListed(options: readonly ScaleOption[], value: string): boolean {
+    return options.some((option) => option.value === value);
+}
+
+export function isPresetTimebase(timebase: ScopeTimebase): boolean {
+    return isListed(TIMEBASE_OPTIONS, timebaseOption(timebase).value);
+}
+
+export function isPresetRange(range: [number, number]): boolean {
+    return isListed(RANGE_OPTIONS, rangeOption(range).value);
+}
+
+/** The timebase menu, with `custom` listed last. */
+export function timebaseOptions(
+    custom: ScopeTimebase | null,
 ): readonly ScaleOption[] {
-    return options.some((option) => option.value === value)
-        ? options
-        : [...options, { label, value }];
+    return custom === null
+        ? TIMEBASE_OPTIONS
+        : [...TIMEBASE_OPTIONS, timebaseOption(custom)];
+}
+
+/** The range menu, with `custom` listed last. */
+export function rangeOptions(
+    custom: [number, number] | null,
+): readonly ScaleOption[] {
+    return custom === null
+        ? RANGE_OPTIONS
+        : [...RANGE_OPTIONS, rangeOption(custom)];
 }

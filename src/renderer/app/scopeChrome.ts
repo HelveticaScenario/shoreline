@@ -30,7 +30,6 @@ export interface ScopeChromeOptions {
     flex: boolean;
     initialTimebase?: ScopeTimebase;
     initialRange?: [number, number];
-    rangeExplicit?: boolean;
     sideLabel?: 'L' | 'R';
     groupBar?: ScopeGroupBar | null;
     onWriteConfig?: (patch: ScopeConfigPatch) => void;
@@ -57,7 +56,6 @@ export class ScopeChrome {
     private readonly maxVal: HTMLSpanElement;
     private readonly ppVal: HTMLSpanElement;
     private heightPx: number;
-    private lastRange: [number, number];
     private readonly signalStabilizer = new ScopeSignalStabilizer();
     private handlers: ScopeControlHandlers | null = null;
 
@@ -69,7 +67,6 @@ export class ScopeChrome {
         flex,
         initialTimebase,
         initialRange = [-5, 5],
-        rangeExplicit = false,
         sideLabel,
         groupBar = null,
         onWriteConfig,
@@ -77,7 +74,6 @@ export class ScopeChrome {
         this.heightPx = heightPx;
         this.groupBar = groupBar;
         this.onWriteConfig = onWriteConfig ?? null;
-        this.lastRange = [initialRange[0], initialRange[1]];
         const showControls = !groupBar;
 
         this.root = document.createElement('div');
@@ -109,7 +105,7 @@ export class ScopeChrome {
             onCommit: (volts) => this.handlers?.onCommitTriggerThreshold(volts),
             onDrag: (volts) => this.handlers?.onDragTriggerThreshold(volts),
             plotArea: this.plotArea,
-            range: () => this.lastRange,
+            range: () => this.state.getSnapshot().range,
         });
 
         this.plotArea.appendChild(this.canvas);
@@ -149,21 +145,12 @@ export class ScopeChrome {
         statsGrid.appendChild(maxStat.row);
         statsGrid.appendChild(ppStat.row);
 
-        const readout = document.createElement('div');
-        readout.className = 'scope-readout';
-        readout.appendChild(this.signalLine);
-        readout.appendChild(statsGrid);
-
-        this.state = new ScopeControlState(
-            initialTimebase,
-            initialRange,
-            rangeExplicit,
-        );
+        this.state = new ScopeControlState(initialTimebase, initialRange);
         this.unmountControls = mountScopeControls(
             rightGutter,
             createElement(ScopePaneControls, {
                 getHandlers: () => this.handlers,
-                readout,
+                readout: [this.signalLine, statsGrid],
                 showScale: showControls,
                 state: this.state,
             }),
@@ -202,11 +189,8 @@ export class ScopeChrome {
         this.heightPx = heightPx;
         this.root.style.height = `${heightPx}px`;
         this.canvas.style.height = `${heightPx}px`;
-        this.ticks.updateZeroTick(
-            this.lastRange[0],
-            this.lastRange[1],
-            heightPx,
-        );
+        const [lo, hi] = this.state.getSnapshot().range;
+        this.ticks.updateZeroTick(lo, hi, heightPx);
         this.updateTriggerHandle();
     }
 
@@ -221,37 +205,27 @@ export class ScopeChrome {
         this.state.setTimebase(timebase);
     }
 
-    private applyRangeTicks(range: [number, number]): void {
-        if (this.lastRange[0] === range[0] && this.lastRange[1] === range[1]) {
-            return;
-        }
-        this.lastRange = [range[0], range[1]];
-        this.ticks.setRange(range, this.heightPx);
-    }
-
-    private syncRange(range: [number, number]): void {
-        this.applyRangeTicks(range);
-        this.updateTriggerHandle();
-    }
-
     setRange(range: [number, number]): void {
-        this.state.setRange(range);
-        this.syncRange(range);
+        const [lo, hi] = this.state.getSnapshot().range;
+        if (lo !== range[0] || hi !== range[1]) {
+            this.state.setRange(range);
+            this.syncRange();
+        }
     }
 
     /** Show the scale a run configured, as a freshly built chrome would. */
     resetScale(
         timebase: ScopeTimebase | undefined,
         range: [number, number],
-        rangeExplicit: boolean,
     ): void {
-        this.state.reset(timebase, range, rangeExplicit);
-        this.syncRange(range);
+        this.state.reset(timebase, range);
+        this.syncRange();
     }
 
-    syncRangeFromDefault(range: [number, number]): void {
-        this.state.syncRangeFromDefault(range);
-        this.syncRange(range);
+    /** Bring the ticks and trigger handle to the range the controls show. */
+    private syncRange(): void {
+        this.ticks.setRange(this.state.getSnapshot().range, this.heightPx);
+        this.updateTriggerHandle();
     }
 
     setTriggerRole(role: ScopeTriggerRole): void {
@@ -266,7 +240,7 @@ export class ScopeChrome {
 
     /** Update HTML gutters from the latest engine frame, touching DOM only on change. */
     update(readout: ScopeChromeReadout): void {
-        this.applyRangeTicks(readout.range);
+        this.setRange(readout.range);
 
         const justFrozeSingle =
             this.state.getSnapshot().mode !== 'single' &&

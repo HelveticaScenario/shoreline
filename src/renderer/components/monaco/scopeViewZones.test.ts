@@ -142,7 +142,7 @@ describe('createScopeViewZones', () => {
         handle.dispose();
     });
 
-    test('a split view registers one canvas per lane in a single zone', () => {
+    test('a split view registers one canvas per lane in a single zone', async () => {
         const view = (key: string, split: ScopeSplit | null): ScopeView => ({
             laneKeys: ['lane0', 'lane1', 'lane2'],
             decorationIndex: 0,
@@ -161,7 +161,17 @@ describe('createScopeViewZones', () => {
                 2 * SCOPE_SPLIT_GAP,
         );
         expect(vertical.registered).toEqual(['v#0', 'v#1', 'v#2']);
+
+        // The bar and every pane mount their controls and unmount them with the zone.
+        const buttons = () =>
+            vertical.addedZones[0].domNode.querySelectorAll(
+                '.scope-group-bar .scope-overlay-timebase, .scope-mode-badge',
+            ).length;
+        await Promise.resolve();
+        expect(buttons()).toBe(4);
         vertical.handle.dispose();
+        await Promise.resolve();
+        expect(buttons()).toBe(0);
 
         const horizontal = zonesFor([view('h', 'horizontal')], line);
         expect(horizontal.addedZones).toHaveLength(1);
