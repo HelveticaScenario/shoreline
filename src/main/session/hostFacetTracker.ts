@@ -28,6 +28,7 @@ import {
     type PendingFacets,
 } from './pendingFacets';
 import { deleteMapKeysUnder, remapMapKeys } from './sessionPathMaps';
+import { noteGone, takenOutBy, withPutBack } from './takenOutFacets';
 
 /**
  * Decides who owns each pending edit of the playing buffer: every slot and
@@ -76,7 +77,11 @@ export class HostFacetTracker {
             const pending =
                 committedText === undefined
                     ? this.pendingNewSlot(edit, slot)
-                    : this.pendingFacets(edit, slot, committedText);
+                    : this.settleTakenOut(
+                          edit,
+                          slot.id,
+                          this.pendingFacets(edit, slot, committedText),
+                      );
             buffer.pending.set(slot.id, pending);
             buffer.ranges.set(slot.id, buffer.log.rangeOf(slot.span));
             buffer.deletedBy.delete(slot.id);
@@ -144,6 +149,7 @@ export class HostFacetTracker {
             }
             if (pending.size === 0) {
                 clean.push(slot.span);
+                buffer.takenOut.delete(slot.id);
             }
             buffer.pending.set(slot.id, pending);
             buffer.ranges.set(slot.id, log.rangeOf(slot.span));
@@ -163,6 +169,7 @@ export class HostFacetTracker {
                 buffer.pending.delete(id);
                 buffer.ranges.delete(id);
                 buffer.deletedBy.delete(id);
+                buffer.takenOut.delete(id);
             }
         }
         if (missing.length === 0 && clean.length === tree.slots.length) {
@@ -227,6 +234,7 @@ export class HostFacetTracker {
                     .filter((slot) => isSlotValid(slot))
                     .map((slot) => [slot.id, log.rangeOf(slot.span)]),
             ),
+            takenOut: new Map(),
             tree,
         };
         this.buffers.set(path, buffer);
@@ -316,7 +324,7 @@ export class HostFacetTracker {
                         : (renumberedFacet(old, states, facet.facetId) ?? same);
                 const keeps =
                     last &&
-                    (isSameFacet(last, facet, state) ||
+                    (isSameFacet(last, { order: facet.order, state }) ||
                         (onlyMoved && !facet.order));
                 const owner = keeps
                     ? last.owner
@@ -326,6 +334,30 @@ export class HostFacetTracker {
                 return [facet.facetId, { order: facet.order, owner, state }];
             }),
         );
+    }
+
+    /**
+     * Gives what the author put back in a slot to who owned it, and records
+     * what they took out.
+     */
+    private settleTakenOut(
+        { author, buffer }: EditContext,
+        slotId: string,
+        edited: PendingFacets,
+    ): PendingFacets {
+        const records = [...(buffer.takenOut.get(slotId) ?? [])];
+        const old = buffer.pending.get(slotId);
+        const taken = author && old && takenOutBy(author, old, edited);
+        if (taken) {
+            records.push(taken);
+        }
+        noteGone(records, edited);
+        const pending = withPutBack(edited, records);
+        buffer.takenOut.set(
+            slotId,
+            records.filter(({ facets }) => facets.size > 0),
+        );
+        return pending;
     }
 
     /**

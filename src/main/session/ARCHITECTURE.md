@@ -75,6 +75,9 @@ else joins, edits belong to no one.
 - `hostEditLog.ts` remembers who last typed or deleted each character.
 - `hostFacetTracker.ts` compares the text with what is playing, and gives every
   slot and facet that differs to its last editor.
+- `takenOutFacets.ts` gives a module back to its owner when whoever took it out
+  puts the same one back, so moving a module by cut and paste, or by retyping
+  it, leaves the changes in it with who made them.
 - `hostClaims.ts` holds the result, which every peer gets so that its editor can
   outline the edits (`src/renderer/components/monaco/liveSlotStatus.ts`).
 

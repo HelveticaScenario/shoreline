@@ -10,6 +10,7 @@ import {
 import type { SlotOwners } from './hostClaims';
 import type { EditLog, LogRange } from './hostEditLog';
 import { isSlotValid } from './hostSlotTree';
+import type { TakenOut } from './takenOutFacets';
 
 /** A pending facet as last seen, and who edited it, or null for nobody. */
 export interface PendingFacet {
@@ -36,6 +37,8 @@ export interface BufferEdits {
     readonly ranges: Map<string, LogRange>;
     /** Who deleted each slot that is gone, played or, until a run lands, not. */
     readonly deletedBy: Map<string, string | null>;
+    /** Per slot, what performers took out of it and have not put back. */
+    readonly takenOut: Map<string, TakenOut[]>;
 }
 
 /** What one edit is judged against. */
@@ -94,14 +97,13 @@ function movesNothing(
     );
 }
 
-/** Whether `facet`, in `state`, is what it was when it was `last` seen. */
+/** Whether a facet is what it was when it was `last` seen. */
 export function isSameFacet(
     last: PendingFacet,
-    facet: DirtySlotFacet,
-    state: string,
+    { order, state }: Pick<PendingFacet, 'order' | 'state'>,
 ): boolean {
-    return facet.order && last.order
-        ? movesNothing(last.order, facet.order)
+    return order && last.order
+        ? movesNothing(last.order, order)
         : last.state === state;
 }
 
@@ -126,6 +128,9 @@ export function splitOwner(
     return undefined;
 }
 
+/** A facet's ID with its numbers left out, which its neighbours can change. */
+export const unnumbered = (facetId: string) => facetId.replace(/\d+/g, '#');
+
 /**
  * The pending facet in `state` that `id` held under another number: adding or
  * removing an element renumbers those after it.
@@ -135,7 +140,6 @@ export function renumberedFacet(
     states: ReadonlyMap<string, string>,
     id: string,
 ): PendingFacet | undefined {
-    const unnumbered = (facetId: string) => facetId.replace(/\d+/g, '#');
     const state = states.get(id);
     for (const [oldId, facet] of pending ?? []) {
         if (
