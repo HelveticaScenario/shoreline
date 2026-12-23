@@ -8,6 +8,7 @@ import {
     sliderText,
     snapshotsOf,
 } from '../../__tests__/playedRunsFixture';
+import { localHistory } from '../historyAccess';
 import { HistoryRecorder } from '../historyRecorder';
 import { CONTROL_WINDOW_MS } from '../historyRecorderTypes';
 import {
@@ -22,7 +23,7 @@ import {
  * and the `seed` and `path` a failure prints, passed back as
  * `SHORELINE_FUZZ_SEED` and `SHORELINE_FUZZ_PATH`, replay its shrunk case.
  */
-const NUM_RUNS = Number(process.env.SHORELINE_FUZZ_RUNS ?? 60);
+const NUM_RUNS = Number(process.env.SHORELINE_FUZZ_RUNS ?? 400);
 const SEED_ENV = process.env.SHORELINE_FUZZ_SEED ?? '20261219';
 const SEED = SEED_ENV === 'random' ? undefined : Number(SEED_ENV);
 const PATH = process.env.SHORELINE_FUZZ_PATH;
@@ -58,6 +59,8 @@ type Op =
     | { op: 'wait' }
     | { op: 'stop' }
     | { op: 'star'; source: Source }
+    | { op: 'restore'; source: Source; pick: number }
+    | { op: 'undoRestore'; source: Source }
     | { op: 'saveUntitled' };
 
 const opArb: fc.Arbitrary<Op> = fc.oneof(
@@ -102,6 +105,21 @@ const opArb: fc.Arbitrary<Op> = fc.oneof(
         }),
         weight: 3,
     },
+    {
+        arbitrary: fc.record({
+            op: fc.constant('restore' as const),
+            pick: fc.nat(20),
+            source: fc.constantFrom<Source>('a', 'a', 'b', UNTITLED),
+        }),
+        weight: 3,
+    },
+    {
+        arbitrary: fc.record({
+            op: fc.constant('undoRestore' as const),
+            source: fc.constantFrom<Source>('a', 'a', 'b', UNTITLED),
+        }),
+        weight: 2,
+    },
     { arbitrary: fc.constant({ op: 'saveUntitled' as const }), weight: 1 },
 );
 
@@ -136,6 +154,7 @@ async function runScenario(ops: Op[]): Promise<void> {
         transport: () => ({ bar: 3, bpm: 120 }),
     });
     recorder.setStore(store);
+    const access = localHistory(recorder);
     const events: ModelEvent[] = [];
     const files = new Map<string, string>(Object.entries(FILES));
     const fileOf = (source: string) => files.get(source) ?? source;
@@ -153,6 +172,9 @@ async function runScenario(ops: Op[]): Promise<void> {
         }),
     );
     let nextId = 1;
+    let nextRestore = 0;
+    /** The restores of each buffer not undone, oldest first, as its undo stack has them. */
+    const restored = new Map<string, { id: string; restore: number }[]>();
     /** The run waiting to land; a newer one takes its place. */
     let waiting: { id: number; source: string } | null = null;
 
@@ -179,6 +201,11 @@ async function runScenario(ops: Op[]): Promise<void> {
                     sourceId: op.source,
                 });
                 submit(id, snapshots, op.source);
+                events.push({
+                    file: fileOf(op.source),
+                    kind: 'submitted',
+                    updateId: id,
+                });
                 waiting = { id, source: op.source };
                 break;
             }
@@ -219,9 +246,38 @@ async function runScenario(ops: Op[]): Promise<void> {
                 await starring;
                 break;
             }
+            case 'restore': {
+                const file = fileOf(op.source);
+                const ids = store.updateIds(file);
+                if (ids.length === 0) {
+                    break;
+                }
+                const index = op.pick % ids.length;
+                const restore = nextRestore++;
+                await access.restore(file, ids[index]);
+                events.push({ file, index, kind: 'restored', restore });
+                restored.set(op.source, [
+                    ...(restored.get(op.source) ?? []),
+                    { id: ids[index], restore },
+                ]);
+                break;
+            }
+            case 'undoRestore': {
+                const file = fileOf(op.source);
+                const last = restored.get(op.source)?.pop();
+                if (last) {
+                    await access.undoRestore(file, last.id);
+                    events.push({
+                        file,
+                        kind: 'undone',
+                        restore: last.restore,
+                    });
+                }
+                break;
+            }
             case 'saveUntitled':
                 if (!files.has(UNTITLED)) {
-                    playedRuns.played();
+                    playedRuns.check();
                     files.set(UNTITLED, SAVED_AS);
                     events.push({
                         from: UNTITLED,

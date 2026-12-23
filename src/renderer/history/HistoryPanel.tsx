@@ -44,7 +44,7 @@ export function HistoryPanel({
     const preview = useHistoryPreview();
     const open = (row: HistoryRow) => {
         if (target !== null) {
-            openHistoryPreview(target, row, guest).catch((error: unknown) => {
+            openHistoryPreview(target, row).catch((error: unknown) => {
                 console.error('Failed to read the history update:', error);
             });
         }

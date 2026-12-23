@@ -37,6 +37,7 @@ const api = vi.hoisted(() => ({
         watchOpenFiles: vi.fn(),
         writeFile: vi.fn(),
     },
+    history: { untitledClosed: vi.fn() },
     showUnsavedChangesDialog: vi.fn(),
 }));
 
@@ -594,6 +595,27 @@ describe('external changes to open files', () => {
         emitFileChange(`${WORKSPACE}/a.mjs`, 'same');
 
         expect(hookRef.current.buffers[0].dirty).toBe(false);
+    });
+});
+
+describe('the history of an untitled buffer', () => {
+    test('goes when the buffer closes, here or on another player’s computer', async () => {
+        const hookRef = renderBuffersHook();
+        act(() => hookRef.current.createUntitledFile());
+        await act(() => hookRef.current.closeBuffer('untitled-1'));
+        expect(api.history.untitledClosed.mock.calls).toEqual([['untitled-1']]);
+        act(() => hookRef.current.createUntitledFile());
+        act(() => hookRef.current.closeRemoteBuffer('untitled-1'));
+        expect(api.history.untitledClosed).toHaveBeenCalledTimes(2);
+    });
+
+    test('stays while a session sets the buffer aside', () => {
+        const hookRef = renderBuffersHook();
+        act(() => hookRef.current.createUntitledFile());
+        act(() => hookRef.current.enterGuestSession());
+        act(() => hookRef.current.leaveGuestSession());
+        expect(hookRef.current.buffers).toHaveLength(1);
+        expect(api.history.untitledClosed).not.toHaveBeenCalled();
     });
 });
 

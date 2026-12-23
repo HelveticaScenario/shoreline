@@ -1033,6 +1033,22 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 }, code);
             };
             try {
+                // The guest's own jam, set aside while in the session.
+                await guest.window.evaluate(() =>
+                    window.__TEST_API__!.newUntitledFile(),
+                );
+                await expect(
+                    guest.window.locator('.monaco-editor').first(),
+                ).toBeVisible();
+                await play(guest, "jam: $saw('a2')\n");
+                const jam = () =>
+                    guest.window.evaluate(
+                        async () =>
+                            (await window.electronAPI.history.get('untitled-1'))
+                                ?.rows.length,
+                    );
+                await expect.poll(jam).toBe(1);
+
                 await connect(host, guest);
                 await play(host, "bass: $saw('c2')\n");
                 await play(host, "bass: $saw('c3')\n");
@@ -1098,6 +1114,15 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 expect(
                     fs.existsSync(path.join(workspaces[1], '.shoreline')),
                 ).toBe(false);
+
+                await guest.window
+                    .getByRole('button', { name: /^Session/ })
+                    .click();
+                await guest.window
+                    .getByRole('button', { name: 'Leave Session' })
+                    .click();
+                await expect.poll(() => text(guest)).toBe("jam: $saw('a2')\n");
+                await expect.poll(jam).toBe(1);
             } finally {
                 await Promise.all([host.close(), guest.close()]);
                 for (const ws of workspaces) {

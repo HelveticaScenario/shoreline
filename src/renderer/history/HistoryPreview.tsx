@@ -1,6 +1,12 @@
 import { createFacetParamResolver } from '@shoreline/lang';
 import { X } from 'lucide-react';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+    useEffect,
+    useEffectEvent,
+    useRef,
+    useState,
+    useSyncExternalStore,
+} from 'react';
 import type { editor } from 'monaco-editor';
 import { useModuleSchemas } from '../app/moduleSchemasStore';
 import {
@@ -16,6 +22,7 @@ import { useClosePanel } from '../keybindings/surfaceCommands';
 import { useSettings } from '../settings/SettingsContext';
 import { formatTime } from './historyFormat';
 import {
+    firstChangedLine,
     previewDecorations,
     previewHighlights,
 } from './historyPreviewDecorations';
@@ -33,6 +40,9 @@ import './HistoryPreview.css';
 /** The live buffer's edits re-diff the preview once typing pauses. */
 const REDIFF_DEBOUNCE_MS = 150;
 
+/** Lines left in view above the first change as a preview opens. */
+const LINES_ABOVE_CHANGE = 3;
+
 const SHARED_RESTORE_WARNING =
     "Restore this for everyone? It replaces all the code in the shared buffer, including other players' edits that haven't played yet. Undo brings it back.";
 
@@ -45,14 +55,17 @@ function PreviewOverlay({
     liveEditor,
     liveModel,
     shared,
+    guest,
 }: {
     preview: HistoryPreviewState;
     monaco: Monaco;
     liveEditor: editor.IStandaloneCodeEditor;
     liveModel: editor.ITextModel;
     shared: boolean;
+    guest: boolean;
 }) {
     const hostRef = useRef<HTMLDivElement>(null);
+    const editorRef = useRef<editor.IStandaloneCodeEditor>(null);
     const { cursorStyle, font, fontLigatures, fontSize } = useSettings();
     const schemas = useModuleSchemas();
     const [restoring, setRestoring] = useState(false);
@@ -70,6 +83,13 @@ function PreviewOverlay({
     }, [liveEditor]);
 
     const { text } = preview;
+    const appearance = patchEditorOptions({
+        cursorStyle,
+        font,
+        fontLigatures,
+        fontSize,
+    });
+    const initialOptions = useEffectEvent(() => appearance);
     useEffect(() => {
         const host = hostRef.current;
         if (!host) {
@@ -77,12 +97,7 @@ function PreviewOverlay({
         }
         const model = acquireExampleModel(monaco, text);
         const ed = monaco.editor.create(host, {
-            ...patchEditorOptions({
-                cursorStyle,
-                font,
-                fontLigatures,
-                fontSize,
-            }),
+            ...initialOptions(),
             domReadOnly: true,
             model,
             readOnly: true,
@@ -91,36 +106,41 @@ function PreviewOverlay({
         const decorations = ed.createDecorationsCollection([]);
         const resolver =
             schemas.length > 0 ? createFacetParamResolver(schemas) : undefined;
-        const diff = () =>
-            decorations.set(
-                previewDecorations(
-                    monaco,
-                    previewHighlights(liveModel.getValue(), text, resolver),
+        const diff = () => {
+            const highlights = previewHighlights(
+                liveModel.getValue(),
+                text,
+                resolver,
+            );
+            decorations.set(previewDecorations(monaco, highlights));
+            return firstChangedLine(highlights);
+        };
+        const changedLine = diff();
+        if (changedLine !== null) {
+            ed.setPosition({ column: 1, lineNumber: changedLine });
+            ed.setScrollTop(
+                ed.getTopForLineNumber(
+                    Math.max(1, changedLine - LINES_ABOVE_CHANGE),
                 ),
             );
-        diff();
+        }
         let timer: ReturnType<typeof setTimeout> | undefined;
         const liveEdits = liveModel.onDidChangeContent(() => {
             clearTimeout(timer);
             timer = setTimeout(diff, REDIFF_DEBOUNCE_MS);
         });
         ed.focus();
+        editorRef.current = ed;
         return () => {
             clearTimeout(timer);
             liveEdits.dispose();
             ed.dispose();
             releaseExampleModel(text);
         };
-    }, [
-        monaco,
-        text,
-        liveModel,
-        schemas,
-        cursorStyle,
-        font,
-        fontLigatures,
-        fontSize,
-    ]);
+    }, [monaco, text, liveModel, schemas]);
+    useEffect(() => {
+        editorRef.current?.updateOptions(appearance);
+    }, [appearance]);
 
     /** Whether the live buffer's code may go: the user is asked when history lacks it. */
     const mayReplace = async (): Promise<boolean> => {
@@ -170,7 +190,7 @@ function PreviewOverlay({
                 </div>
                 <RowSummary row={row} />
                 <div className="history-preview-actions">
-                    {!preview.guest && (
+                    {!guest && (
                         <button
                             className="history-preview-restore"
                             disabled={restoring}
@@ -203,10 +223,13 @@ function PreviewOverlay({
 export function HistoryPreview({
     liveEditor,
     shared,
+    guest,
 }: {
     liveEditor: editor.IStandaloneCodeEditor | null;
     /** Other players edit the live buffer too, so a restore asks first. */
     shared: boolean;
+    /** A session guest previews updates but never restores them. */
+    guest: boolean;
 }) {
     const preview = useHistoryPreview();
     const monaco = useCustomMonaco();
@@ -225,10 +248,10 @@ export function HistoryPreview({
     const showsFile =
         shownUri !== null && liveModel?.uri.toString() === shownUri;
     useEffect(() => {
-        if (shownUri !== null && liveModel !== null && !showsFile) {
+        if (shownUri !== null && !showsFile) {
             closeHistoryPreview();
         }
-    }, [shownUri, liveModel, showsFile]);
+    }, [shownUri, showsFile]);
 
     if (!showsFile || !preview || !monaco || !liveEditor || !liveModel) {
         return null;
@@ -241,6 +264,7 @@ export function HistoryPreview({
             liveEditor={liveEditor}
             liveModel={liveModel}
             shared={shared}
+            guest={guest}
         />
     );
 }

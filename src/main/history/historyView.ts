@@ -3,7 +3,7 @@ import type {
     HistoryView,
     TagEdit,
 } from '../../shared/historyTypes';
-import type { HistoryFold } from './historyFold';
+import { tagRecord, type HistoryFold } from './historyFold';
 import type { TagRecord } from './historyRecords';
 
 /** A history as the History panel lists it; `sounding` is the update that plays now. */
@@ -28,23 +28,16 @@ export function historyViewOf(
     return { rows, sounding };
 }
 
-/** The tag records a panel edit by session player `by` writes, stamped `ts`, with ids from `newId`. */
+/** The records that make `edit`, made at `now` by session player `by`, in the history `fold` is of. */
 export function tagRecordsOf(
+    fold: HistoryFold,
     edit: TagEdit,
-    ts: number,
-    newId: () => string,
+    now: number,
     by?: string,
 ): TagRecord[] {
-    const record = (op: 'set' | 'del', name: string): TagRecord => ({
-        id: newId(),
-        kind: edit.kind,
-        name,
-        node: edit.node,
-        op,
-        t: 'tag',
-        ts,
-        ...(by === undefined ? {} : { by }),
-    });
+    const { kind, node } = edit;
+    const record = (op: 'set' | 'del', name: string) =>
+        tagRecord(fold, { kind, name, node, op }, now, by);
     if (edit.kind === 'star') {
         return [record(edit.op, '')];
     }

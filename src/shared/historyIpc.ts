@@ -9,6 +9,7 @@ export const HISTORY_CHANNELS = {
     HISTORY_HOLDS: 'modular:history:holds',
     HISTORY_RESTORE: 'modular:history:restore',
     HISTORY_UNDO_RESTORE: 'modular:history:undo-restore',
+    HISTORY_UNTITLED_CLOSED: 'modular:history:untitled-closed',
     HISTORY_ON_CHANGE: 'modular:history:on-change',
 } as const;
 
@@ -53,6 +54,11 @@ export interface HistoryIPCHandlers {
         filePath: string,
         id: string,
     ) => Promise<void>;
+    /**
+     * Untitled buffer `id` closed unsaved, and its history goes with it. A
+     * session guest's own buffers are only set aside, and keep theirs.
+     */
+    [HISTORY_CHANNELS.HISTORY_UNTITLED_CLOSED]: (id: string) => void;
     /** Sent when the patch's history gains records or what plays of it changes, on a session guest the host's. */
     [HISTORY_CHANNELS.HISTORY_ON_CHANGE]: (filePath: string) => void;
 }

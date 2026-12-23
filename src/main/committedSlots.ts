@@ -39,6 +39,7 @@ export interface PlayedSubmission {
 /** An update the engine plays or holds for its bar. */
 export interface StandingSubmission {
     run: SubmittedRun;
+    snapshots: ReadonlyMap<string, CommittedSlot>;
     source: string;
     sourceId: string | null;
     updateId: number;
@@ -135,9 +136,9 @@ export class CommittedSlots {
             if (!submission || submission.updateId === lastCancelledUpdateId) {
                 return [];
             }
-            const { run, source, sourceId, updateId } = submission;
+            const { run, snapshots, source, sourceId, updateId } = submission;
             const waiting = updateId > lastAppliedUpdateId;
-            return [{ run, source, sourceId, updateId, waiting }];
+            return [{ run, snapshots, source, sourceId, updateId, waiting }];
         });
     }
 

@@ -6,6 +6,7 @@ import {
     type HistoryRow,
     type TagEdit,
 } from '../../shared/historyTypes';
+import { useClosePanel } from '../keybindings/surfaceCommands';
 import { formatTime } from './historyFormat';
 import { type Naming, showHistoryRowMenu } from './historyRowMenu';
 import type { ShownRow, ShownRows } from './historyViews';
@@ -41,6 +42,7 @@ function LabelField({
         }
         onClose();
     };
+    useClosePanel(true, onClose);
     return (
         <input
             className="history-label-field"
@@ -55,8 +57,6 @@ function LabelField({
                 event.stopPropagation();
                 if (event.key === 'Enter') {
                     submit(event.currentTarget.value);
-                } else if (event.key === 'Escape') {
-                    onClose();
                 }
             }}
         />

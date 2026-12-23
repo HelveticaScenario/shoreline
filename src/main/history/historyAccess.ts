@@ -4,7 +4,6 @@ import type {
     TagEdit,
 } from '../../shared/historyTypes';
 import type { HistoryRecorder } from './historyRecorder';
-import { newId } from './historyRecords';
 import { historyViewOf, tagRecordsOf } from './historyView';
 
 /**
@@ -43,9 +42,6 @@ export function localHistory(
         'read' | 'recorded' | 'restore' | 'star' | 'undoRestore' | 'withStore'
     >,
 ): HistoryAccess {
-    // Tags fold last-writer-wins by time, so two edits in one millisecond
-    // still take effect in the order they were made.
-    let lastTagTs = 0;
     return {
         holds: async (file, text) => {
             const updates = (await recorder.read(file))?.fold.updates;
@@ -67,13 +63,13 @@ export function localHistory(
             (await recorder.read(file))?.fold.updates.get(id)?.src ?? null,
         star: (file, bufferText, by) => recorder.star(file, bufferText, by),
         tag: async (file, edit, by) => {
-            const ts = (lastTagTs = Math.max(Date.now(), lastTagTs + 1));
+            const now = Date.now();
             await recorder.withStore(async (store) => {
                 const opened = await store.read(file);
                 if (!opened?.fold.updates.has(edit.node)) {
                     throw new Error('No such history update');
                 }
-                for (const record of tagRecordsOf(edit, ts, newId, by)) {
+                for (const record of tagRecordsOf(opened.fold, edit, now, by)) {
                     store.append(opened.history, record);
                 }
                 await store.flush();

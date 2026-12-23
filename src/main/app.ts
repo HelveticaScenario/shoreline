@@ -1017,7 +1017,6 @@ lspSupervisor.updateSettings(configStore.load().prettier ?? {});
 registerIPCHandler('LANGUAGE_RETRY', () => lspSupervisor.retry());
 registerIPCHandler('LANGUAGE_PATCH_CLOSED', (uri) => {
     lspSupervisor.forgetRunRecords(uri);
-    histories.noteModelClosed(uri);
 });
 
 // Renderer connects directly to `shoreline-lsp` via a transferred MessagePort.

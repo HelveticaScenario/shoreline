@@ -35,7 +35,7 @@ describe('HistoryWriter', () => {
         const appended: AppendResult[] = [];
         const writer = new HistoryWriter(dir, (r) => appended.push(r));
         writer.append('root', path1('a'));
-        writer.append('root', () => path1('b'));
+        writer.append('root', path1('b'));
         expect(fs.existsSync(historyFilePath(dir, 'root'))).toBe(false);
 
         await vi.advanceTimersByTimeAsync(300);
@@ -103,19 +103,6 @@ describe('HistoryWriter', () => {
         );
     });
 
-    it('drops a record that fails to build and writes the rest', async () => {
-        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-        const writer = new HistoryWriter(dir);
-        writer.append('root', () => {
-            throw new Error('no');
-        });
-        writer.append('root', path1('a'));
-        await writer.flush();
-        expect(parseLines(read('root')).map((r) => r.id)).toEqual(['a']);
-        expect(warn).toHaveBeenCalledOnce();
-        warn.mockRestore();
-    });
-
     it('logs a failed write once and writes it, ahead of later records, once it can', async () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -142,14 +129,14 @@ describe('HistoryWriter', () => {
         warn.mockRestore();
     });
 
-    it('lists the records not yet on disk, built once', async () => {
+    it('lists the records not yet on disk', async () => {
         const writer = new HistoryWriter(dir);
-        const build = vi.fn(() => path1('b'));
         writer.append('root', path1('a'));
-        writer.append('root', build);
+        const flushed = writer.flush();
+        writer.append('root', path1('b'));
         expect(writer.pending('root').map((r) => r.id)).toEqual(['a', 'b']);
+        await flushed;
         await writer.flush();
-        expect(build).toHaveBeenCalledOnce();
         expect(writer.pending('root')).toEqual([]);
     });
 });

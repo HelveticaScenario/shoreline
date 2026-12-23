@@ -61,7 +61,7 @@ export const GUIDE_CHAPTERS: readonly GuideChapter[] = [
     },
     {
         id: 'history',
-        lede: 'Every update and save of a patch, kept so you can go back to any moment and branch from it.',
+        lede: 'Every sound a patch made, kept so you can go back to any of them and branch from it.',
         title: 'History',
     },
     {

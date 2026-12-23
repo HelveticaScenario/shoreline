@@ -2,6 +2,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type {
+    HISTORY_CHANNELS,
+    HistoryIPCHandlers,
+} from '../../../shared/historyIpc';
 import type { SessionSnapshot } from '../../../shared/sessionTypes';
 import {
     playedRunsWithEngine,
@@ -45,6 +49,12 @@ const recordsIn = (workspace: string) => {
         );
 };
 
+type Handlers = {
+    [
+        C in keyof typeof HISTORY_CHANNELS
+    ]: HistoryIPCHandlers[(typeof HISTORY_CHANNELS)[C]];
+};
+
 function setup(snapshot: SessionSnapshot) {
     let current = snapshot;
     const session = {
@@ -69,6 +79,10 @@ function setup(snapshot: SessionSnapshot) {
         current = next;
         wiring.sessionChanged(next);
     };
+    const handlers = {} as Handlers;
+    wiring.registerIpc((channel, handler) => {
+        Object.assign(handlers, { [channel]: handler });
+    });
     let updateId = 0;
     /** Lands a run of `source` from the buffer of `file`, sent by `senderId`. */
     const play = async (file: string, source: string, senderId?: string) => {
@@ -80,10 +94,18 @@ function setup(snapshot: SessionSnapshot) {
         });
         engine.recordSource(file, source, updateId);
         engine.land(updateId);
-        engine.playedRuns.played();
+        engine.playedRuns.check();
         await wiring.flush();
     };
-    return { become, engine, notifyWindow, play, session, wiring };
+    return {
+        become,
+        engine,
+        handlers,
+        notifyWindow,
+        play,
+        session,
+        wiring,
+    };
 }
 
 describe('history wiring', () => {
@@ -156,12 +178,16 @@ describe('history wiring', () => {
         expect(fs.existsSync(path.join(root, '.shoreline'))).toBe(false);
     });
 
-    it('forgets an untitled buffer whose model closes, and no file’s', () => {
-        const { wiring } = setup(SOLO);
-        const closed = vi.spyOn(wiring.recorder, 'noteUntitledClosed');
-        wiring.noteModelClosed('file:///ws/untitled-1.mts');
-        wiring.noteModelClosed('file:///untitled-2.mts');
-        expect(closed.mock.calls).toEqual([['untitled-2']]);
+    it('forgets an untitled buffer as it closes, and keeps the ones a session sets aside', async () => {
+        const { become, handlers, play } = setup(SOLO);
+        const history = () => handlers.HISTORY_GET('untitled-1');
+        await play('untitled-1', 'bass: $saw("c2")');
+        become(inSession('guest'));
+        handlers.HISTORY_UNTITLED_CLOSED('untitled-1');
+        become(SOLO);
+        expect((await history())?.rows).toHaveLength(1);
+        handlers.HISTORY_UNTITLED_CLOSED('untitled-1');
+        expect(await history()).toBeNull();
     });
 
     it('tells the window and, on a host, every guest when a history changes', async () => {

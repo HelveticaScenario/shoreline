@@ -18,6 +18,9 @@ const fakes = vi.hoisted(() => {
         decorations: unknown[];
         focus: ReturnType<typeof vi.fn>;
         dispose: ReturnType<typeof vi.fn>;
+        setPosition: ReturnType<typeof vi.fn>;
+        setScrollTop: ReturnType<typeof vi.fn>;
+        updateOptions: ReturnType<typeof vi.fn>;
     }[] = [];
     class Range {
         constructor(
@@ -36,6 +39,9 @@ const fakes = vi.hoisted(() => {
                     dispose: vi.fn(),
                     focus: vi.fn(),
                     options,
+                    setPosition: vi.fn(),
+                    setScrollTop: vi.fn(),
+                    updateOptions: vi.fn(),
                 };
                 created.push(made);
                 return {
@@ -46,6 +52,10 @@ const fakes = vi.hoisted(() => {
                     }),
                     dispose: made.dispose,
                     focus: made.focus,
+                    getTopForLineNumber: (line: number) => line * 10,
+                    setPosition: made.setPosition,
+                    setScrollTop: made.setScrollTop,
+                    updateOptions: made.updateOptions,
                 };
             },
         },
@@ -63,6 +73,13 @@ const fakes = vi.hoisted(() => {
         },
         created,
         monaco,
+        schemas: [],
+        settings: {
+            cursorStyle: 'line',
+            font: 'Fira Code',
+            fontLigatures: false,
+            fontSize: 14,
+        },
         released: vi.fn(),
     };
 });
@@ -78,15 +95,10 @@ vi.mock('../../components/monaco/theme', () => ({
     MONACO_THEME_ID: 'modular-dark',
 }));
 vi.mock('../../settings/SettingsContext', () => ({
-    useSettings: () => ({
-        cursorStyle: 'line',
-        font: 'Fira Code',
-        fontLigatures: false,
-        fontSize: 14,
-    }),
+    useSettings: () => fakes.settings,
 }));
 vi.mock('../../app/moduleSchemasStore', () => ({
-    useModuleSchemas: () => [],
+    useModuleSchemas: () => fakes.schemas,
 }));
 vi.mock('../HistoryPanel.css', () => ({}));
 vi.mock('../HistoryPreview.css', () => ({}));
@@ -142,9 +154,9 @@ function liveEditor() {
     };
 }
 
-async function open(guest = false) {
-    fakes.api.history.source.mockResolvedValue(NODE);
-    await act(() => openHistoryPreview(FILE, ROW, guest));
+async function open(text = NODE) {
+    fakes.api.history.source.mockResolvedValue(text);
+    await act(() => openHistoryPreview(FILE, ROW));
 }
 
 const banner = () => document.querySelector('.history-preview-banner');
@@ -162,7 +174,7 @@ afterEach(() => {
 describe('HistoryPreview', () => {
     test("shows the update read-only under a banner naming it, the buffer's differences marked", async () => {
         const { editor: ed } = liveEditor();
-        mount(<HistoryPreview liveEditor={ed} shared={false} />);
+        mount(<HistoryPreview liveEditor={ed} shared={false} guest={false} />);
         expect(banner()).toBeNull();
         await open();
 
@@ -188,7 +200,7 @@ describe('HistoryPreview', () => {
     test('Esc closes it, focusing the live editor, whose model never changed', async () => {
         const { editor: ed, focus, live } = liveEditor();
         const version = live.model.getAlternativeVersionId();
-        mount(<HistoryPreview liveEditor={ed} shared={false} />);
+        mount(<HistoryPreview liveEditor={ed} shared={false} guest={false} />);
         await open();
 
         act(() => {
@@ -209,7 +221,7 @@ describe('HistoryPreview', () => {
 
     test('Close returns to the buffer too', async () => {
         const { editor: ed, focus, live } = liveEditor();
-        mount(<HistoryPreview liveEditor={ed} shared={false} />);
+        mount(<HistoryPreview liveEditor={ed} shared={false} guest={false} />);
         await open();
         act(() => button('Close preview')!.click());
         expect(banner()).toBeNull();
@@ -219,7 +231,7 @@ describe('HistoryPreview', () => {
 
     test('closes when the live editor takes the focus, so no typing goes unseen', async () => {
         const { editor: ed, takeFocus } = liveEditor();
-        mount(<HistoryPreview liveEditor={ed} shared={false} />);
+        mount(<HistoryPreview liveEditor={ed} shared={false} guest={false} />);
         await open();
         expect(banner()).not.toBeNull();
         act(takeFocus);
@@ -228,8 +240,8 @@ describe('HistoryPreview', () => {
 
     test('offers no Restore to a session guest', async () => {
         const { editor: ed } = liveEditor();
-        mount(<HistoryPreview liveEditor={ed} shared={false} />);
-        await open(true);
+        mount(<HistoryPreview liveEditor={ed} shared={false} guest />);
+        await open();
         expect(banner()).not.toBeNull();
         expect(button('Restore')).toBeUndefined();
     });
@@ -238,7 +250,7 @@ describe('HistoryPreview', () => {
         const { editor: ed, live } = liveEditor();
         fakes.api.history.holds.mockResolvedValue(true);
         fakes.api.history.restore.mockResolvedValue(NODE);
-        mount(<HistoryPreview liveEditor={ed} shared={false} />);
+        mount(<HistoryPreview liveEditor={ed} shared={false} guest={false} />);
         await open();
         await act(async () => button('Restore')!.click());
         expect(fakes.api.history.holds).toHaveBeenCalledWith(FILE, LIVE);
@@ -252,7 +264,7 @@ describe('HistoryPreview', () => {
         fakes.api.history.holds.mockResolvedValue(false);
         fakes.api.history.restore.mockResolvedValue(NODE);
         const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-        mount(<HistoryPreview liveEditor={ed} shared={false} />);
+        mount(<HistoryPreview liveEditor={ed} shared={false} guest={false} />);
         await open();
         await act(async () => button('Restore')!.click());
         expect(confirm).toHaveBeenCalledWith(
@@ -271,7 +283,7 @@ describe('HistoryPreview', () => {
         const { editor: ed, live } = liveEditor();
         fakes.api.history.restore.mockResolvedValue(NODE);
         const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-        mount(<HistoryPreview liveEditor={ed} shared />);
+        mount(<HistoryPreview liveEditor={ed} shared guest={false} />);
         await open();
         await act(async () => button('Restore')!.click());
         expect(confirm).toHaveBeenCalledOnce();
@@ -287,11 +299,63 @@ describe('HistoryPreview', () => {
 
     test('closes when the editor shows another buffer', async () => {
         const { editor: ed, swapTo } = liveEditor();
-        mount(<HistoryPreview liveEditor={ed} shared={false} />);
+        mount(<HistoryPreview liveEditor={ed} shared={false} guest={false} />);
         await open();
         expect(banner()).not.toBeNull();
         act(() => swapTo(realTextModel('', formatPath('/ws/other.sl')).model));
         expect(banner()).toBeNull();
         expect(fakes.created[0].dispose).toHaveBeenCalled();
+    });
+
+    test('stays closed once its buffer closed, when the same file opens again', async () => {
+        const show = (ed: editor.IStandaloneCodeEditor | null) =>
+            mount(
+                <HistoryPreview liveEditor={ed} shared={false} guest={false} />,
+            );
+        show(liveEditor().editor);
+        await open();
+        expect(banner()).not.toBeNull();
+        show(null);
+        show(liveEditor().editor);
+        expect(banner()).toBeNull();
+    });
+
+    test('opens a few lines above the first change', async () => {
+        const { editor: ed } = liveEditor();
+        mount(<HistoryPreview liveEditor={ed} shared={false} guest={false} />);
+        await open(`${'// intro\n'.repeat(20)}${NODE}`);
+        const [preview] = fakes.created;
+        expect(preview.setPosition).toHaveBeenCalledWith({
+            column: 1,
+            lineNumber: 21,
+        });
+        expect(preview.setScrollTop.mock.calls).toEqual([[180]]);
+    });
+
+    test('opens at the top when nothing differs from the buffer', async () => {
+        const { editor: ed } = liveEditor();
+        mount(<HistoryPreview liveEditor={ed} shared={false} guest={false} />);
+        await open(LIVE);
+        expect(fakes.created[0].setScrollTop).not.toHaveBeenCalled();
+    });
+
+    test('takes a new appearance without taking the focus or its place again', async () => {
+        const { editor: ed } = liveEditor();
+        const { settings } = fakes;
+        const show = () =>
+            mount(
+                <HistoryPreview liveEditor={ed} shared={false} guest={false} />,
+            );
+        show();
+        await open();
+        fakes.settings = { ...settings, fontSize: 20 };
+        show();
+        expect(fakes.created).toHaveLength(1);
+        const [preview] = fakes.created;
+        expect(preview.updateOptions).toHaveBeenLastCalledWith(
+            expect.objectContaining({ fontSize: 20 }),
+        );
+        expect(preview.focus).toHaveBeenCalledOnce();
+        fakes.settings = settings;
     });
 });

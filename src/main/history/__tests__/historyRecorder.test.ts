@@ -32,12 +32,12 @@ describe('HistoryRecorder on disk', () => {
         recorder.noteSubmitted(1, { filePath: file, sourceId: 'song' });
         recordSource('song', 'bass: $saw("c2")', 1);
         land(1);
-        playedRuns.played();
+        playedRuns.check();
         const source = 'bass: $saw("c2")\npad: $tri("e3")';
         recorder.noteSubmitted(2, { filePath: file, sourceId: 'song' });
         recordSource('song', source, 2);
         land(2);
-        playedRuns.played();
+        playedRuns.check();
         await recorder.star(file, source, undefined);
         await recorder.flush();
 

@@ -56,16 +56,19 @@ Click a row to see its code over the editor, read only. Highlights show how it
 differs from your buffer: changed settings are outlined, tracks your buffer
 doesn't have are shaded, and tracks only your buffer has are named, struck
 through, where they would sit. Nothing you hear changes, and updating still
-plays your buffer. Press <Key command="shoreline.closePanel" /> or the **✕**
-button in the banner to return to it. Jumping to a control's code from the
-Control or Mixer panel returns to it too.
+plays your buffer. The preview opens at the first difference. Press
+<Key command="shoreline.closePanel" /> or the **✕** button in the banner to
+return to it. Jumping to a control's code from the Control or Mixer panel
+returns to it too.
 
 ## Restoring and branching
 
 **Restore** in the preview's banner puts that point's code in your buffer. If
 the buffer holds edits you haven't played, Shoreline asks first, as the history
 doesn't have them. It is a single edit, so one undo brings your code back, and
-your next update carries on as if you had never restored.
+your next update carries on as if you had never restored. In a session, if
+another player has edited the patch since, undo leaves their edit in place and
+your next update still branches from the restored point.
 
 Restoring doesn't change the sound by itself: update when you are ready. That
 update carries on from the restored point, starting a new branch beside the old

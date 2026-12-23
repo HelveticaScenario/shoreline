@@ -50,10 +50,11 @@ engine lands an update ─> played runs ─> recorder ─> store ─> writer
 - `playedText.ts` picks the text to keep. A session run plays only its sender's
   edits and is made of bare statements, so its text goes back into the layout of
   the buffer it came from, comments and all.
-- `historyStore.ts` finds the history of a file or untitled buffer. When Git brings records along with the
-  file's new text, the head (`historyHeads.ts`) moves to the newest of them. When Git
-  takes records away, as switching branches can, the next one recorded writes them
-  back first, so the file never holds records without the path they belong to.
+- `historyStore.ts` finds the history of a file or untitled buffer. When Git brings
+  records along with the file's new text, the head (`historyHeads.ts`) moves to the
+  newest of them. When Git takes records away, as switching branches can, the next
+  one recorded writes them back first, so the file never holds records without the
+  path they belong to.
 
 `historyWiring.ts` joins these to the app.
 
@@ -76,8 +77,11 @@ starred update does not play, the app says so.
 
 The update's text replaces the buffer's as one undo step, and the next run follows
 that update, which starts a branch. Nothing plays until then. Undoing that step
-takes the restore back too. History holds only what played, so the user is asked
-first when the buffer's code never did.
+takes the restore back too, unless another player has edited the buffer since: the
+undo is recognised by the text it brings back. A run follows the restore that stood
+when it was submitted, whatever is restored or undone while it waits for its bar.
+History holds only what played, so the user is asked first when the buffer's code
+never did.
 
 ## In a session
 

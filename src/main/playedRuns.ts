@@ -5,7 +5,7 @@ import type {
     StandingSubmission,
 } from './committedSlots';
 
-/** How often runs still waiting on the engine are looked at while someone listens. */
+/** How often runs still waiting on the engine are looked at. */
 const WAITING_POLL_MS = 250;
 
 /**
@@ -24,7 +24,7 @@ export type PlayedListener = (
  * which run landed from the update ids the engine reports.
  */
 export class PlayedRuns {
-    private readonly listeners = new Set<PlayedListener>();
+    private readonly listeners: PlayedListener[] = [];
     /** What plays as listeners last heard it. */
     private heard: Pick<PlayedSubmission, 'source' | 'updateId'> | null = null;
     private poll: ReturnType<typeof setInterval> | null = null;
@@ -34,10 +34,12 @@ export class PlayedRuns {
         private readonly synth: Pick<Synthesizer, 'getTransportState'>,
     ) {}
 
-    /** The patch the engine plays, or null when it plays no run. */
-    played(): PlayedSubmission | null {
-        this.check(false);
-        return this.playedNow();
+    /** Tells listeners of a run that landed since what plays was last read. */
+    check(): void {
+        if (this.poll && !this.isWaiting()) {
+            this.stopPolling();
+        }
+        this.notify(false);
     }
 
     /** The run the engine holds for its bar, or null when none will change what plays. */
@@ -52,22 +54,16 @@ export class PlayedRuns {
             : null;
     }
 
-    /** Calls `listener` on every change until the returned function is called. */
-    watchPlayed(listener: PlayedListener): () => void {
-        this.listeners.add(listener);
-        return () => {
-            this.listeners.delete(listener);
-            if (this.listeners.size === 0) {
-                this.stopPolling();
-            }
-        };
+    /** Calls `listener` on every change. */
+    watchPlayed(listener: PlayedListener): void {
+        this.listeners.push(listener);
     }
 
     /** Notes a newly recorded run, heard once it lands. */
     submitted(): void {
-        this.check(false);
-        if (this.listeners.size > 0 && this.isWaiting()) {
-            this.poll ??= setInterval(() => this.check(false), WAITING_POLL_MS);
+        this.check();
+        if (this.isWaiting()) {
+            this.poll ??= setInterval(() => this.check(), WAITING_POLL_MS);
         }
     }
 
@@ -76,7 +72,7 @@ export class PlayedRuns {
      * that landed before it is heard first, as a change of its own.
      */
     revise(edit: () => void): void {
-        this.check(false);
+        this.check();
         edit();
         this.notify(true);
     }
@@ -86,7 +82,7 @@ export class PlayedRuns {
      * before it is heard first.
      */
     clear(clear: () => void): void {
-        this.check(false);
+        this.check();
         clear();
         this.stopPolling();
         this.notify(false);
@@ -108,13 +104,6 @@ export class PlayedRuns {
             .some(({ waiting }) => waiting);
     }
 
-    private check(revised: boolean): void {
-        if (this.poll && !this.isWaiting()) {
-            this.stopPolling();
-        }
-        this.notify(revised);
-    }
-
     private stopPolling(): void {
         if (this.poll) {
             clearInterval(this.poll);
@@ -123,9 +112,6 @@ export class PlayedRuns {
     }
 
     private notify(revised: boolean): void {
-        if (this.listeners.size === 0) {
-            return;
-        }
         const played = this.playedNow();
         const { heard } = this;
         if (

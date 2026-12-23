@@ -61,16 +61,20 @@ describe('historyViewOf', () => {
 });
 
 describe('tagRecordsOf', () => {
-    let next = 0;
-    const id = () => `t${++next}`;
+    const fold = foldHistory([u('n', 5, null)]);
 
     it('writes one record per edit, two for a label rename', () => {
         expect(
-            tagRecordsOf({ kind: 'star', node: 'n', op: 'set' }, 7, id, 'Hana'),
+            tagRecordsOf(
+                fold,
+                { kind: 'star', node: 'n', op: 'set' },
+                7,
+                'Hana',
+            ),
         ).toEqual([
             {
                 by: 'Hana',
-                id: 't1',
+                id: expect.any(String),
                 kind: 'star',
                 name: '',
                 node: 'n',
@@ -81,13 +85,22 @@ describe('tagRecordsOf', () => {
         ]);
         expect(
             tagRecordsOf(
+                fold,
                 { kind: 'label', name: 'a', node: 'n', op: 'rename', to: 'b' },
                 7,
-                id,
             ).map((r) => [r.op, r.name]),
         ).toEqual([
             ['del', 'a'],
             ['set', 'b'],
         ]);
+    });
+
+    it('replaces a tag stamped by a clock that is ahead', () => {
+        const star = { kind: 'star', node: 'n' } as const;
+        const records = tagRecordsOf(fold, { ...star, op: 'set' }, 9_000);
+        const starred = foldHistory([u('n', 5, null), ...records]);
+        expect(starred.stars.has('n')).toBe(true);
+        records.push(...tagRecordsOf(starred, { ...star, op: 'del' }, 1));
+        expect(foldHistory([u('n', 5, null), ...records]).stars.size).toBe(0);
     });
 });

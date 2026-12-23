@@ -9,8 +9,6 @@ export interface HistoryPreviewState {
     row: HistoryRow;
     /** The update's text. */
     text: string;
-    /** A session guest previews updates but never restores them. */
-    guest: boolean;
 }
 
 let current: HistoryPreviewState | null = null;
@@ -39,12 +37,11 @@ export function useHistoryPreview(): HistoryPreviewState | null {
 export async function openHistoryPreview(
     filePath: string,
     row: HistoryRow,
-    guest: boolean,
 ): Promise<void> {
     const opened = ++generation;
     const text = await electronAPI.history.source(filePath, row.id);
     if (opened === generation && text !== null) {
-        show({ filePath, guest, row, text });
+        show({ filePath, row, text });
     }
 }
 

@@ -2,14 +2,9 @@ import type { StarResult } from '../../shared/historyTypes';
 import { isSamePath } from '../../shared/sessionPaths';
 import type { PlayedSubmission } from '../committedSlots';
 import { withFacetSummary } from './historyFacets';
+import { tagRecord, type HistoryFold } from './historyFold';
+import { newId, stampAfter, type UpdateRecord } from './historyRecords';
 import {
-    newId,
-    stampAfter,
-    type TagRecord,
-    type UpdateRecord,
-} from './historyRecords';
-import {
-    type Branch,
     CONTROL_WINDOW_MS,
     type ControlEdit,
     type Heard,
@@ -26,22 +21,6 @@ import { movedFile } from './historyRenames';
 import { headOf, type HeadNode } from './historyHeads';
 import type { PatchHistory } from './historyStore';
 import { playedText } from './playedText';
-
-/** A record starring update `node`, by session player `by`. */
-export const starRecord = (
-    node: string,
-    ts: number,
-    by: string | undefined,
-): TagRecord => ({
-    id: newId(),
-    kind: 'star',
-    name: '',
-    node,
-    op: 'set',
-    t: 'tag',
-    ts,
-    ...(by === undefined ? {} : { by }),
-});
 
 /**
  * Records each patch's history as the engine plays it: an update whenever
@@ -63,9 +42,7 @@ export class HistoryRecorder {
     /** The control edit being applied. */
     private control: ControlEdit | undefined;
     private lastSubmitted = 0;
-    /** Restored nodes the next run of each history follows, once a run submitted after `after` lands. */
-    private readonly branches = new WeakMap<PatchHistory, Branch>();
-    /** Restores of each history that can still be undone, oldest first. */
+    /** Restores of each history that a run may still follow, oldest first. */
     private readonly restores = new WeakMap<PatchHistory, Restore[]>();
     private work: Promise<void> = Promise.resolve();
 
@@ -179,7 +156,7 @@ export class HistoryRecorder {
             await this.starting.settled;
         }
         // Hears of a run that landed since what plays was last read.
-        this.deps.playedRuns.played();
+        this.deps.playedRuns.check();
         const waiting = this.deps.playedRuns.waiting();
         const waitingFile =
             waiting?.sourceId && this.files.get(waiting.sourceId);
@@ -189,7 +166,7 @@ export class HistoryRecorder {
             const run = this.runs.get(updateId);
             return {
                 star: 'waiting',
-                unplayed: run?.bufferText !== bufferText,
+                unplayed: playedText(waiting, run?.bufferText) !== bufferText,
             };
         }
         const ts = Date.now();
@@ -199,10 +176,8 @@ export class HistoryRecorder {
                 return null;
             }
             const { fold, head, history } = recorded;
-            if (!fold.stars.has(head.id)) {
-                store.append(history, starRecord(head.id, ts, by));
-                await store.flush();
-            }
+            this.starUpdate(store, history, fold, head, ts, by);
+            await store.flush();
             return head;
         }, true);
         return starred
@@ -271,38 +246,49 @@ export class HistoryRecorder {
      * follow what plays.
      */
     restore(history: PatchHistory, node: HeadNode): void {
-        const branch = { after: this.lastSubmitted, node: headOf(node) };
         const restores = this.restores.get(history) ?? [];
         this.restores.set(history, restores);
-        restores.push({
-            before: this.branches.get(history),
-            branch,
-            id: node.id,
-        });
-        this.branches.set(history, branch);
+        restores.push({ after: this.lastSubmitted, node: headOf(node) });
     }
 
     /**
-     * Takes back the last restore of node `id`, and any after it. A run made
-     * since keeps its place, and the next one follows it.
+     * Takes back the last restore of node `id`, and any after it. A run
+     * submitted since still follows it.
      */
     undoRestore(history: PatchHistory, id: string): void {
         const restores = this.restores.get(history) ?? [];
-        const at = restores.findLastIndex((restore) => restore.id === id);
+        const at = restores.findLastIndex(
+            ({ node, until }) => until === undefined && node.id === id,
+        );
         if (at === -1) {
             return;
         }
-        const undone = restores.splice(at);
-        const branch = this.branches.get(history);
-        if (!undone.some((restore) => restore.branch === branch)) {
-            return;
+        for (const restore of restores.slice(at)) {
+            restore.until ??= this.lastSubmitted;
         }
-        const { before } = undone[0];
-        if (before) {
-            this.branches.set(history, before);
-        } else {
-            this.branches.delete(history);
+    }
+
+    /** The restored update the next run of `history` follows, or undefined when it follows the last played. */
+    private restoredIn(history: PatchHistory): HeadNode | undefined {
+        return this.restores
+            .get(history)
+            ?.findLast(({ until }) => until === undefined)?.node;
+    }
+
+    /** Makes the update that stood restored when run `updateId` was submitted, if any, the head of `history`. */
+    private followRestored(history: PatchHistory, updateId: number): void {
+        const restores = this.restores.get(history) ?? [];
+        const followed = restores.findLast(
+            ({ after, until = Infinity }) =>
+                after < updateId && updateId <= until,
+        );
+        if (followed) {
+            history.updateHead = followed.node;
         }
+        this.restores.set(
+            history,
+            restores.filter(({ after }) => after >= updateId),
+        );
     }
 
     /** The update the engine plays now and its history, or null when it plays none. */
@@ -355,7 +341,7 @@ export class HistoryRecorder {
         const { history } = opened;
         return {
             ...opened,
-            head: this.branches.get(history)?.node ?? history.updateHead,
+            head: this.restoredIn(history) ?? history.updateHead,
             sounding: this.soundingIn(history),
         };
     }
@@ -380,7 +366,7 @@ export class HistoryRecorder {
     /** Writes everything recorded so far. */
     async flush(): Promise<void> {
         // Hears of a run that landed since what plays was last read.
-        this.deps.playedRuns.played();
+        this.deps.playedRuns.check();
         this.enqueue(() => this.commitPending());
         await this.work;
         await this.store?.flush();
@@ -439,15 +425,13 @@ export class HistoryRecorder {
             return;
         }
         this.commitPending();
-        const branch = this.branches.get(history);
-        if (branch && control === undefined && played.updateId > branch.after) {
-            this.branches.delete(history);
-            history.updateHead = branch.node;
+        if (control === undefined) {
+            this.followRestored(history, played.updateId);
         }
         const head = history.updateHead;
         if (head?.src === source) {
             this.sounding = { history, node: head };
-            this.starLanded(store, history, played, head);
+            await this.starLanded(store, file!, played, head, ts);
             return;
         }
         const by = control ? control.by : run?.by;
@@ -465,8 +449,8 @@ export class HistoryRecorder {
         };
         this.advance(history, node);
         if (control === undefined) {
-            this.queue(store, history, node, head);
-            this.starLanded(store, history, played, node);
+            this.append(store, history, node, head);
+            await this.starLanded(store, file!, played, node, ts);
             return;
         }
         this.pending = {
@@ -479,20 +463,45 @@ export class HistoryRecorder {
         this.armCommit(this.pending);
     }
 
-    /** Stars `node`, which the run `played` landed as, when that run was to get a star. */
-    private starLanded(
+    /** Stars `node`, which the run `played` of `file` landed as at `ts`, when that run was to get a star. */
+    private async starLanded(
         store: RecorderStore,
-        history: PatchHistory,
+        file: string,
         played: PlayedSubmission,
         node: HeadNode,
-    ): void {
+        ts: number,
+    ): Promise<void> {
         if (!this.starred || this.starred.updateId > played.updateId) {
             return;
         }
         const { by, updateId } = this.starred;
         this.starred = null;
-        if (updateId === played.updateId) {
-            store.append(history, starRecord(node.id, stampAfter(0, node), by));
+        const opened =
+            updateId === played.updateId ? await store.read(file) : null;
+        if (opened) {
+            this.starUpdate(store, opened.history, opened.fold, node, ts, by);
+        }
+    }
+
+    /** Stars update `node` of `history`, folded as `fold`, unless it is starred. */
+    private starUpdate(
+        store: RecorderStore,
+        history: PatchHistory,
+        fold: HistoryFold,
+        { id: node }: HeadNode,
+        ts: number,
+        by: string | undefined,
+    ): void {
+        if (!fold.stars.has(node)) {
+            store.append(
+                history,
+                tagRecord(
+                    fold,
+                    { kind: 'star', name: '', node, op: 'set' },
+                    ts,
+                    by,
+                ),
+            );
         }
     }
 
@@ -547,7 +556,7 @@ export class HistoryRecorder {
         this.pending = null;
         clearTimeout(pending.timer);
         if (this.store) {
-            this.queue(
+            this.append(
                 this.store,
                 pending.history,
                 pending.node,
@@ -556,14 +565,14 @@ export class HistoryRecorder {
         }
     }
 
-    /** Queues `node`; its facet summary is worked out when it is written. */
-    private queue(
+    /** Writes `node` with its facet summary. */
+    private append(
         store: RecorderStore,
         history: PatchHistory,
         node: UpdateRecord,
         parent: HeadNode | null,
     ): void {
-        store.append(history, () => this.withFacets(node, parent));
+        store.append(history, this.withFacets(node, parent));
     }
 
     private withFacets(node: UpdateRecord, parent: HeadNode | null) {

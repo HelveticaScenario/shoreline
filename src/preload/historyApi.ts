@@ -2,7 +2,12 @@ import type {
     HISTORY_CHANNELS,
     HistoryIPCHandlers,
 } from '../shared/historyIpc';
-import type { IPC_CHANNELS, IPCRequest, IPCResponse } from '../shared/ipcTypes';
+import type {
+    IPC_CHANNELS,
+    IPCRequest,
+    IPCResponse,
+    Promisify,
+} from '../shared/ipcTypes';
 
 type InvokeIPC = <T extends keyof typeof IPC_CHANNELS>(
     channel: T,
@@ -21,6 +26,7 @@ export interface HistoryAPI {
     holds: Handler<'HISTORY_HOLDS'>;
     restore: Handler<'HISTORY_RESTORE'>;
     undoRestore: Handler<'HISTORY_UNDO_RESTORE'>;
+    untitledClosed: Promisify<Handler<'HISTORY_UNTITLED_CLOSED'>>;
     /** Calls back with a patch file's path when its history gains records. */
     onChange: (callback: (filePath: string) => void) => () => void;
 }
@@ -40,5 +46,6 @@ export function historyApi(
         tag: (filePath, edit) => invokeIPC('HISTORY_TAG', filePath, edit),
         undoRestore: (filePath, id) =>
             invokeIPC('HISTORY_UNDO_RESTORE', filePath, id),
+        untitledClosed: (id) => invokeIPC('HISTORY_UNTITLED_CLOSED', id),
     };
 }

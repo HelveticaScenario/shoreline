@@ -52,7 +52,7 @@ function setup() {
     };
     const land = async (id: number) => {
         landRun(id);
-        playedRuns.played();
+        playedRuns.check();
         await recorder.flush();
     };
     /** Moves the slider of `PLAYED` to 2, which then plays `TWEAKED`. */
@@ -176,6 +176,71 @@ describe('a star after a restore', () => {
         await land(submit(next));
         await access.star(file, next);
         expect(await starred()).toEqual([first, await idOf(next)]);
+    });
+});
+
+describe('a run waiting for its bar', () => {
+    const WAITED = 'bass: $saw("d3")';
+    const NEXT = 'bass: $saw("e2")';
+
+    it('follows the update restored before it, whatever is restored since', async () => {
+        const { access, idOf, land, submit, updates } = setup();
+        await start(land, submit);
+        const first = await idOf(FIRST);
+        const playing = await idOf(PLAYED);
+        await access.restore(file, first);
+        const waiting = submit(WAITED);
+        await access.restore(file, playing);
+        await land(waiting);
+        await land(submit(NEXT));
+        const all = await updates();
+        expect(parentOf(all, WAITED)).toBe(first);
+        expect(parentOf(all, NEXT)).toBe(playing);
+    });
+
+    it('follows it still once the restore is undone, and the next run follows that run', async () => {
+        const { access, idOf, land, submit, updates } = setup();
+        await start(land, submit);
+        const first = await idOf(FIRST);
+        await access.restore(file, first);
+        const waiting = submit(WAITED);
+        await access.undoRestore(file, first);
+        await land(waiting);
+        await land(submit(NEXT));
+        const all = await updates();
+        expect(parentOf(all, WAITED)).toBe(first);
+        expect(parentOf(all, NEXT)).toBe(await idOf(WAITED));
+    });
+
+    it('is followed by the next run once a later restore is undone', async () => {
+        const { access, idOf, land, submit, updates } = setup();
+        await start(land, submit);
+        const playing = await idOf(PLAYED);
+        await access.restore(file, await idOf(FIRST));
+        const waiting = submit(WAITED);
+        await access.restore(file, playing);
+        await land(waiting);
+        await access.undoRestore(file, playing);
+        await land(submit(NEXT));
+        expect(parentOf(await updates(), NEXT)).toBe(await idOf(WAITED));
+    });
+
+    it('stars a restored update that plays again, though its star was removed before', async () => {
+        const { access, idOf, land, submit } = setup();
+        await start(land, submit);
+        const node = await idOf(FIRST);
+        await access.tag(file, { kind: 'star', node, op: 'set' });
+        await access.tag(file, { kind: 'star', node, op: 'del' });
+        await access.restore(file, node);
+        const waiting = submit(FIRST);
+        expect(await access.star(file, FIRST)).toMatchObject({
+            star: 'waiting',
+        });
+        await land(waiting);
+        const starred = (await access.view(file))!.rows.filter(
+            (r) => r.starred,
+        );
+        expect(starred.map((r) => r.id)).toEqual([node]);
     });
 });
 

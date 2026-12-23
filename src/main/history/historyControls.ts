@@ -3,8 +3,8 @@ import type { SemanticControlIntent } from '../../shared/sessionTypes';
 
 /**
  * The control `intent` edits, without the value it sets, so consecutive edits
- * of one control share a key; null for an edit that leaves audio alone. EQ,
- * keyframe and scope edits are told apart by their call's anchor.
+ * of one control share a key; null for an edit that leaves audio alone. EQ
+ * and keyframe edits are told apart by their call's anchor.
  */
 export function controlKeyOf(intent: SemanticControlIntent): string | null {
     if (!isLiveAppliedControlIntent(intent)) {
@@ -13,7 +13,6 @@ export function controlKeyOf(intent: SemanticControlIntent): string | null {
     switch (intent.kind) {
         case 'slider':
         case 'button':
-        case 'groupCollapse':
             return JSON.stringify([
                 intent.kind,
                 intent.bufferPath,
@@ -34,11 +33,13 @@ export function controlKeyOf(intent: SemanticControlIntent): string | null {
         }
         case 'eq':
         case 'keyframes':
-        case 'scope':
             return JSON.stringify([
                 intent.kind,
                 intent.bufferPath,
                 intent.anchorRelPos ?? intent.anchorOffset ?? null,
             ]);
+        case 'groupCollapse':
+        case 'scope':
+            return null;
     }
 }

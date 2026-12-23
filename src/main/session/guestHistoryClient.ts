@@ -12,7 +12,11 @@ import type { HistoryMarker } from '../history/historyAccess';
  * file outside it, which has no history.
  */
 export function guestHistoryClient(
-    sendRpc: (method: string, params: unknown) => Promise<unknown>,
+    sendRpc: (
+        method: string,
+        params: unknown,
+        timeoutMs?: number,
+    ) => Promise<unknown>,
     relPathOf: (filePath: string) => string | null,
 ): HistoryMarker {
     return {
@@ -30,7 +34,8 @@ export function guestHistoryClient(
             return path === null
                 ? { star: 'none', unplayed: false }
                 : starResultSchema.parse(
-                      await sendRpc('historyStar', { bufferText, path }),
+                      // A star may wait while guests download what a run needs.
+                      await sendRpc('historyStar', { bufferText, path }, 0),
                   );
         },
         tag: async (filePath, edit) => {

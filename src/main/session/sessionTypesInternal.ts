@@ -111,8 +111,10 @@ export interface SessionHostBridge {
     onYjsUpdate: (event: SessionYjsUpdateEvent) => void;
     /** High-frequency peer cursor update (kept off `SessionSnapshot` to avoid React re-renders). */
     onCursor?: (event: SessionCursorEvent) => void;
-    /** Remote live control apply (sliders/toggle/mixer/inline panels on commit, `$btn` on press/release). */
-    /** `senderId` is the peer who made the edit, given on the host only. */
+    /**
+     * Remote live control apply (sliders/toggle/mixer/inline panels on commit, `$btn` on press/release).
+     * `senderId` is the peer who made the edit, given on the host only.
+     */
     onControlApply?: (
         event: SessionControlApplyEvent,
         senderId?: string,

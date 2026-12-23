@@ -44,7 +44,7 @@ export interface ControlEdit {
 }
 
 export interface HistoryRecorderDeps {
-    playedRuns: Pick<PlayedRuns, 'played' | 'waiting' | 'watchPlayed'>;
+    playedRuns: Pick<PlayedRuns, 'check' | 'waiting' | 'watchPlayed'>;
     /** The tempo and bar of the transport now. */
     transport: () => { bpm: number; bar: number };
     resolveParamName?: () => FacetParamResolver | undefined;
@@ -69,17 +69,14 @@ export interface RecordedHistory {
     sounding: HeadNode | null;
 }
 
-/** A restored node the next run follows, once one submitted after run `after` lands. */
-export interface Branch {
+/**
+ * A restore of `node`, which a run submitted after run `after` follows, up to
+ * run `until` once the restore was undone.
+ */
+export interface Restore {
     node: HeadNode;
     after: number;
-}
-
-/** A restore of node `id`, and the branch it took the place of. */
-export interface Restore {
-    id: string;
-    branch: Branch;
-    before: Branch | undefined;
+    until?: number;
 }
 
 /** When a change in what plays was heard, and the control edit that made it. */

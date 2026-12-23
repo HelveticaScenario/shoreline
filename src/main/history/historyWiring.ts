@@ -6,6 +6,7 @@ import type {
     SessionControlApplyEvent,
     SessionSnapshot,
 } from '../../shared/sessionTypes';
+import { z } from 'zod';
 import type { SessionManager } from '../session/sessionManager';
 import { cachedFacetParamResolver } from '../session/facetParamResolver';
 import { guestHistoryClient } from '../session/guestHistoryClient';
@@ -68,7 +69,7 @@ export function createHistoryWiring(deps: HistoryWiringDeps) {
     });
     const local = localHistory(recorder);
     const guestMarker = guestHistoryClient(
-        (method, params) => deps.session().sendHostRpc(method, params),
+        (...request) => deps.session().sendHostRpc(...request),
         relPathOf,
     );
     let store: HistoryStore | null = null;
@@ -143,14 +144,6 @@ export function createHistoryWiring(deps: HistoryWiringDeps) {
             }
         },
 
-        /** Notes that the editor model at `uri` closed. */
-        noteModelClosed(uri: string): void {
-            const match = /^file:\/\/\/(untitled-\d+)\.mts$/.exec(uri);
-            if (match) {
-                recorder.noteUntitledClosed(match[1]);
-            }
-        },
-
         /** Applies a live control edit the window committed, crediting whoever made it. */
         commitLiveControl<T>(intent: SemanticControlIntent, apply: () => T): T {
             const key = controlKeyOf(intent);
@@ -172,6 +165,11 @@ export function createHistoryWiring(deps: HistoryWiringDeps) {
                 () => (paused ? guestMarker : null),
                 selfName,
             );
+            register('HISTORY_UNTITLED_CLOSED', (id) => {
+                if (!paused) {
+                    recorder.noteUntitledClosed(z.string().parse(id));
+                }
+            });
         },
 
         flush: () => recorder.flush(),

@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { toUntitledSessionPath } from '../../shared/sessionPaths';
+import { matchesOrUnder, remapPath } from '../session/sessionPathMaps';
 import {
     readHistoryFile,
     readPatchFile,
@@ -11,13 +12,12 @@ import {
 import { foldHistory, type HistoryFold } from './historyFold';
 import { headAfter, headIn, type HeadNode } from './historyHeads';
 import { newId, type HistoryRecord } from './historyRecords';
-import { HistoryContents, movedPath } from './historyRenames';
+import { HistoryContents } from './historyRenames';
 import { PatchIdentities } from './patchIdentities';
 import {
     historyFilePath,
     HistoryWriter,
     type AppendResult,
-    type PendingRecord,
 } from './historyWriter';
 
 /** The live state of one patch's history. */
@@ -150,13 +150,10 @@ export class HistoryStore {
     }
 
     /** Queues `record` for `history`'s file. An untitled buffer's holds it at once. */
-    append(history: PatchHistory, record: PendingRecord): void {
+    append(history: PatchHistory, record: HistoryRecord): void {
         const untitled = this.untitledOf(history);
         if (untitled) {
-            hold(
-                untitled.loaded,
-                typeof record === 'function' ? record() : record,
-            );
+            hold(untitled.loaded, record);
             this.options.onChanged?.(untitled.id);
             return;
         }
@@ -252,19 +249,16 @@ export class HistoryStore {
                 ...this.contents.byPath().keys(),
                 ...this.loaded.keys(),
             ]) {
-                if (
-                    movedPath(rel, to, to) !== null &&
-                    movedPath(rel, from, to) === null
-                ) {
+                if (matchesOrUnder(rel, to) && !matchesOrUnder(rel, from)) {
                     this.loaded.delete(rel);
                     this.identities.replaced.add(rel);
                 }
             }
             for (const [rel, { historyId }] of this.contents.byPath()) {
-                const next = movedPath(rel, from, to);
-                if (next === null) {
+                if (!matchesOrUnder(rel, from)) {
                     continue;
                 }
+                const next = remapPath(rel, from, to);
                 this.identities.replaced.delete(next);
                 const record = this.contents.pathRecord(historyId, next);
                 const loaded = this.byId.get(historyId);
@@ -275,10 +269,9 @@ export class HistoryStore {
                 }
             }
             for (const [rel, loaded] of [...this.loaded]) {
-                const next = movedPath(rel, from, to);
-                if (next !== null) {
+                if (matchesOrUnder(rel, from)) {
                     this.loaded.delete(rel);
-                    this.loaded.set(next, loaded);
+                    this.loaded.set(remapPath(rel, from, to), loaded);
                 }
             }
         });

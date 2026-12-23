@@ -118,7 +118,7 @@ function setup() {
         });
         recordSource(sourceId, source, updateId);
         land(updateId);
-        playedRuns.played();
+        playedRuns.check();
         await recorder.flush();
     };
     return {
@@ -274,6 +274,19 @@ describe('host history over a session', () => {
         expect(rows).toHaveLength(2);
         expect(starred).toHaveLength(1);
         expect(await guestMarker.source(file, starred[0].id)).toBe(next);
+    });
+
+    it('waits as long as the host does for a star, and not for a read', async () => {
+        const send = vi.fn(async (method: string) =>
+            method === 'historyStar' ? { star: 'none', unplayed: false } : null,
+        );
+        const marker = guestHistoryClient(send, () => 'song.sl');
+        await marker.star('song.sl', '');
+        await marker.view('song.sl');
+        expect(send.mock.calls).toEqual([
+            ['historyStar', { bufferText: '', path: 'song.sl' }, 0],
+            ['historyGet', { path: 'song.sl' }],
+        ]);
     });
 
     it('records nothing for a guest’s own bridge', () => {

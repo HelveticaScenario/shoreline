@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { playedRunsWithEngine } from '../../__tests__/playedRunsFixture';
 import { HistoryRecorder } from '../historyRecorder';
 import { parseLines, type HistoryRecord } from '../historyRecords';
-import { HistoryContents, movedFile, movedPath } from '../historyRenames';
+import { HistoryContents, movedFile } from '../historyRenames';
 import { DEFAULT_PATCH } from '../../../shared/defaultPatch';
 import {
     patchIdOf,
@@ -41,13 +41,8 @@ const pathOf = (historyId: string) => {
     return contents.pathOf(historyId);
 };
 
-describe('moved paths', () => {
-    it('follows a file or folder move to the paths under it, and only those', () => {
-        expect(movedPath('songs/a.sl', 'songs/a.sl', 'x.sl')).toBe('x.sl');
-        expect(movedPath('songs/a.sl', 'songs', 'live/set')).toBe(
-            'live/set/a.sl',
-        );
-        expect(movedPath('songs2/a.sl', 'songs', 'live')).toBeNull();
+describe('moved files', () => {
+    it('follow a file or folder move to the files under it, and only those', () => {
         expect(movedFile('/ws/songs/a.sl', '/ws/songs', '/ws/live')).toBe(
             path.join('/ws/live', 'a.sl'),
         );
@@ -179,7 +174,7 @@ describe('renames inside the app', () => {
         fs.renameSync(patch('songs/a.sl'), patch('songs/lead.sl'));
         recorder.notePathMoved(patch('songs/a.sl'), patch('songs/lead.sl'));
         land(1);
-        playedRuns.played();
+        playedRuns.check();
         await recorder.flush();
 
         const records = recordsOf(history.historyId);

@@ -15,21 +15,6 @@ import {
 } from './historyRecords';
 import { historyFilePath } from './historyWriter';
 
-/**
- * `rel` once the file or folder `from` moved to `to`, or null when the move
- * leaves it where it is. Paths are workspace-relative and `/`-separated.
- */
-export function movedPath(
-    rel: string,
-    from: string,
-    to: string,
-): string | null {
-    if (rel === from) {
-        return to;
-    }
-    return rel.startsWith(`${from}/`) ? to + rel.slice(from.length) : null;
-}
-
 /** Absolute `file` once the file or folder `from` moved to `to`, or null when the move leaves it. */
 export function movedFile(
     file: string,

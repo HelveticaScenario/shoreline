@@ -49,7 +49,7 @@ async function setup(options: { guest?: HistoryMarker } = {}) {
         recorder.noteSubmitted(updateId, { filePath: file, sourceId: 'song' });
         recordSource('song', source, updateId);
         land(updateId);
-        playedRuns.played();
+        playedRuns.check();
         await recorder.flush();
     };
     const call = (channel: string, ...args: unknown[]) =>

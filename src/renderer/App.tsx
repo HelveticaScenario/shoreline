@@ -519,6 +519,7 @@ function App() {
                                 shared={session.snapshot.peers.some(
                                     ({ id }) => id !== session.snapshot.selfId,
                                 )}
+                                guest={session.snapshot.role === 'guest'}
                             />
                         </div>
                     )}

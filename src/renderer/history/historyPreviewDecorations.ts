@@ -107,6 +107,18 @@ export function previewHighlights(
     return { added, changed };
 }
 
+/** The first line `highlights` mark, or null when nothing differs. */
+export function firstChangedLine({
+    added,
+    changed,
+}: PreviewHighlights): number | null {
+    const starts = [
+        ...added.map(({ startLine }) => startLine),
+        ...changed.map(({ range }) => range.startLineNumber),
+    ];
+    return starts.length > 0 ? Math.min(...starts) : null;
+}
+
 /** The preview editor's decorations for `highlights`, in the slot diff look. */
 export function previewDecorations(
     monaco: Monaco,

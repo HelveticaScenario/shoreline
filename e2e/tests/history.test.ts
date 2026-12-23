@@ -6,7 +6,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { ElectronApplication, Page } from '@playwright/test';
-import { test, expect, openUntitledBuffer } from '../fixtures';
+import { test, expect, dragBy, openUntitledBuffer } from '../fixtures';
 
 const FIRST = "// opening\nbass: $saw('c2').scope();\n";
 const SECOND = "// opening\nbass: $saw('c3').scope();\nlead: $sine('c5');\n";
@@ -294,4 +294,126 @@ test('looking changes nothing, and an undone restore leaves no branch', async ({
     await run(window);
     await expect.poll(() => historyTexts(root)).toContain(next);
     expect(parentText(root, next)).toBe(second);
+});
+
+/** The history of the patch at `file`, as the app gives it to its window. */
+const historyRows = (window: Page, file: string) =>
+    window.evaluate(
+        async (at) => (await window.electronAPI.history.get(at))?.rows ?? null,
+        file,
+    );
+
+test('a slider, a rename, Stop and closing a buffer reach the history', async ({
+    electronApp,
+    window,
+}) => {
+    const root = await workspaceRoot(window);
+    const file = path.join(root, 'song.sl');
+    fs.writeFileSync(file, `const cut = $slider('cut', 1, 0, 5);\n${FIRST}`);
+    await electronApp.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()[0].webContents.send(
+            'modular:fs:tree-on-change',
+        ),
+    );
+    await window.getByText('song.sl').first().click();
+    await expect.poll(() => bufferText(window)).toContain('$slider');
+    await run(window);
+    await expect
+        .poll(async () => (await historyRows(window, file))?.length)
+        .toBe(1);
+
+    // One drag moves the slider many times and makes one point.
+    await window.getByRole('button', { name: 'Control' }).click();
+    await dragBy(window, window.locator('input[type="range"]').first(), {
+        x: 40,
+        y: 0,
+    });
+    await expect
+        .poll(async () =>
+            (await historyRows(window, file))?.map((r) => r.control ?? false),
+        )
+        .toEqual([false, true]);
+
+    await window.getByRole('button', { name: 'History' }).click();
+    const sounding = window.locator('.history-row[data-sounding]');
+    await expect(sounding).toHaveCount(1);
+    await window.getByRole('button', { name: /Stop/ }).click();
+    await expect(sounding).toHaveCount(0);
+
+    // Its file holds no history ID yet, so only the rename itself ties them.
+    expect(fs.readFileSync(file, 'utf8')).not.toContain('@id');
+    await window.evaluate(() =>
+        window.electronAPI.filesystem.renameFile('song.sl', 'tune.sl'),
+    );
+    expect(await historyRows(window, path.join(root, 'tune.sl'))).toHaveLength(
+        2,
+    );
+
+    await electronApp.evaluate(({ ipcMain }) => {
+        ipcMain.removeHandler('ui:show-unsaved-changes-dialog');
+        ipcMain.handle('ui:show-unsaved-changes-dialog', () => 1);
+    });
+    await openUntitledBuffer(window);
+    await setBuffer(window, SECOND);
+    await run(window);
+    await expect
+        .poll(async () => (await historyRows(window, 'untitled-1'))?.length)
+        .toBe(1);
+    await window.locator('.monaco-editor').first().click();
+    await window.keyboard.press('ControlOrMeta+w');
+    await expect.poll(() => historyRows(window, 'untitled-1')).toBeNull();
+});
+
+test('saving while an update compiles stars it, and so does the command', async ({
+    electronApp,
+    window,
+}) => {
+    await acceptSaveDialogs(electronApp);
+    const root = await workspaceRoot(window);
+    const file = path.join(root, 'untitled.sl');
+    const starred = async () =>
+        (await historyRows(window, file))?.map((r) => r.starred);
+    await openUntitledBuffer(window);
+    await setBuffer(window, FIRST);
+    await window.locator('.monaco-editor').first().click();
+    await window.evaluate(() => {
+        void window.__TEST_API__!.executePatch();
+    });
+    await window.keyboard.press('ControlOrMeta+s');
+    await expect.poll(starred).toEqual([true]);
+
+    await setBuffer(window, SECOND);
+    await run(window);
+    await expect.poll(starred).toEqual([true, false]);
+    await window.keyboard.press('ControlOrMeta+Shift+P');
+    await window.locator('.command-palette-input').fill('Star Last Update');
+    await window.keyboard.press('Enter');
+    await expect.poll(starred).toEqual([true, true]);
+});
+
+test('a preview opens a few lines above the first change', async ({
+    window,
+}, testInfo) => {
+    const intro = Array.from({ length: 120 }, (_, i) => `// line ${i + 1}\n`);
+    await openUntitledBuffer(window);
+    await setBuffer(window, `${intro.join('')}${FIRST}`);
+    await run(window);
+    await setBuffer(
+        window,
+        `${intro.join('')}${FIRST.replace('c2', 'c3')}${intro.join('')}`,
+    );
+    await run(window);
+    await window.getByRole('button', { name: 'History' }).click();
+    const rows = window.locator('.history-row');
+    await expect(rows).toHaveCount(2);
+    await rows.last().click();
+    const lines = window.getByLabel('History preview').locator('.view-line');
+    const line = (text: string) => lines.getByText(text, { exact: true });
+    await expect(
+        window.getByLabel('History preview').locator('.shoreline-dirty-span'),
+    ).toBeInViewport();
+    // The change is on line 122.
+    await expect(line('// line 119')).toBeInViewport();
+    await expect(line('// line 118')).not.toBeInViewport();
+    await window.screenshot({ path: testInfo.outputPath('scrolled.png') });
 });

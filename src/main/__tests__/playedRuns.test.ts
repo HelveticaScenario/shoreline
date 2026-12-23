@@ -12,10 +12,10 @@ const B = snapshotsOf({ 'const:cut': sliderText('cut', 1), bass: 'b2' });
 function watched() {
     const fixture = playedRunsWithEngine();
     const heard: [string | undefined, boolean][] = [];
-    const stop = fixture.playedRuns.watchPlayed((played, revised) =>
+    fixture.playedRuns.watchPlayed((played, revised) =>
         heard.push([played?.source, revised]),
     );
-    return { ...fixture, heard, stop };
+    return { ...fixture, heard };
 }
 
 afterEach(() => {
@@ -28,8 +28,8 @@ describe('PlayedRuns', () => {
         submit(1, A);
         expect(heard).toEqual([]);
         land(1);
-        playedRuns.played();
-        playedRuns.played();
+        playedRuns.check();
+        playedRuns.check();
         expect(heard).toEqual([[assembleSnapshots(A), false]]);
     });
 
@@ -39,7 +39,7 @@ describe('PlayedRuns', () => {
         land(1);
         submit(2, B);
         cancel(2);
-        playedRuns.played();
+        playedRuns.check();
         expect(heard).toEqual([[assembleSnapshots(A), false]]);
     });
 
@@ -50,11 +50,11 @@ describe('PlayedRuns', () => {
         const { heard, land, playedRuns, submit } = watched();
         submit(1, A, 'one');
         land(1);
-        playedRuns.played();
+        playedRuns.check();
         submit(2, A, sourceId);
         land(2);
-        playedRuns.played();
-        playedRuns.played();
+        playedRuns.check();
+        playedRuns.check();
         expect(heard).toHaveLength(2);
     });
 
@@ -74,11 +74,11 @@ describe('PlayedRuns', () => {
         submit(1, A);
         land(1);
         clear();
+        playedRuns.check();
         expect(heard).toEqual([
             [assembleSnapshots(A), false],
             [undefined, false],
         ]);
-        expect(playedRuns.played()).toBeNull();
     });
 
     it('looks for a landing every 250 ms while a run waits, and stops once none does', async () => {
@@ -93,14 +93,17 @@ describe('PlayedRuns', () => {
         expect(vi.getTimerCount()).toBe(0);
     });
 
-    it('calls nobody and keeps no timer once unsubscribed', () => {
-        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-        const { heard, land, playedRuns, stop, submit } = watched();
-        submit(1, A);
-        stop();
-        expect(vi.getTimerCount()).toBe(0);
+    it('holds a run for its bar only when it will change what plays', () => {
+        const { land, playedRuns, submit } = watched();
+        submit(1, A, 'one');
+        expect(playedRuns.waiting()?.updateId).toBe(1);
         land(1);
-        playedRuns.played();
-        expect(heard).toEqual([]);
+        expect(playedRuns.waiting()).toBeNull();
+        submit(2, A, 'one');
+        expect(playedRuns.waiting()).toBeNull();
+        submit(3, A, 'two');
+        expect(playedRuns.waiting()?.updateId).toBe(3);
+        submit(4, B, 'one');
+        expect(playedRuns.waiting()?.updateId).toBe(4);
     });
 });

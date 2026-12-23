@@ -8,9 +8,6 @@ export const UNION_MERGE_LINE = 'history/**/*.jsonl merge=union';
 const FLUSH_INTERVAL_MS = 300;
 const RETRY_MS = 5_000;
 
-/** A record, or one whose final form, like its facet summary, is built at flush time. */
-export type PendingRecord = HistoryRecord | (() => HistoryRecord);
-
 /** What a flush appended to one history file. */
 export interface AppendResult {
     historyId: string;
@@ -77,19 +74,6 @@ async function ensureGitAttributes(shorelineDir: string): Promise<void> {
     await fs.promises.appendFile(file, `${separator}${UNION_MERGE_LINE}\n`);
 }
 
-/** `pending` built, leaving out a record whose builder fails. */
-function build(pending: readonly PendingRecord[]): HistoryRecord[] {
-    const records: HistoryRecord[] = [];
-    for (const record of pending) {
-        try {
-            records.push(typeof record === 'function' ? record() : record);
-        } catch (error) {
-            console.warn('History record dropped:', error);
-        }
-    }
-    return records;
-}
-
 /**
  * Appends records to the history files of one workspace's `.shoreline`
  * folder, in batches: every 300 ms, or at once on `flush`. Each file's batch
@@ -99,7 +83,7 @@ function build(pending: readonly PendingRecord[]): HistoryRecord[] {
  * ahead of the records queued after it.
  */
 export class HistoryWriter {
-    private readonly queues = new Map<string, PendingRecord[]>();
+    private readonly queues = new Map<string, HistoryRecord[]>();
     /** Records taken from the queues to write and not yet appended, by history id. */
     private readonly unwritten = new Map<string, HistoryRecord[]>();
     private timer: ReturnType<typeof setTimeout> | null = null;
@@ -113,7 +97,7 @@ export class HistoryWriter {
     ) {}
 
     /** Queues `record` for the history file of `historyId`. */
-    append(historyId: string, record: PendingRecord): void {
+    append(historyId: string, record: HistoryRecord): void {
         const queue = this.queues.get(historyId);
         if (queue) {
             queue.push(record);
@@ -123,14 +107,12 @@ export class HistoryWriter {
         this.schedule(FLUSH_INTERVAL_MS);
     }
 
-    /** The records for `historyId`'s file not yet on disk, oldest first, built now. */
+    /** The records for `historyId`'s file not yet on disk, oldest first. */
     pending(historyId: string): HistoryRecord[] {
-        const queue = this.queues.get(historyId);
-        const built = queue ? build(queue) : [];
-        if (queue) {
-            this.queues.set(historyId, built);
-        }
-        return [...(this.unwritten.get(historyId) ?? []), ...built];
+        return [
+            ...(this.unwritten.get(historyId) ?? []),
+            ...(this.queues.get(historyId) ?? []),
+        ];
     }
 
     /** Writes every queued record; settles once they and every earlier write are on disk, or failed. */
@@ -142,7 +124,7 @@ export class HistoryWriter {
         for (const [historyId, queue] of this.queues) {
             this.unwritten.set(historyId, [
                 ...(this.unwritten.get(historyId) ?? []),
-                ...build(queue),
+                ...queue,
             ]);
         }
         this.queues.clear();

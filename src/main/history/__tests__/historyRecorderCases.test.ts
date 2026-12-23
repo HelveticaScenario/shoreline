@@ -35,6 +35,7 @@ function setup(deps: Partial<HistoryRecorderDeps> = {}) {
         texts: Record<string, string>,
         options: {
             sourceId?: string;
+            bufferText?: string;
             file?: string;
             senderId?: string;
         } = {},
@@ -42,7 +43,7 @@ function setup(deps: Partial<HistoryRecorderDeps> = {}) {
         const id = nextId++;
         const sourceId = options.sourceId ?? 'a';
         recorder.noteSubmitted(id, {
-            bufferText: sourceOf(texts),
+            bufferText: options.bufferText ?? sourceOf(texts),
             filePath: 'file' in options ? options.file : FILE,
             senderId: options.senderId,
             sourceId,
@@ -52,7 +53,7 @@ function setup(deps: Partial<HistoryRecorderDeps> = {}) {
     };
     const land = (id: number) => {
         landRun(id);
-        playedRuns.played();
+        playedRuns.check();
     };
     /** Moves the `cut` slider to `value`, keyed `key`. */
     const control = (key: string | null, value: number, by?: string) =>
@@ -118,7 +119,7 @@ describe('HistoryRecorder', () => {
         expect(store.records().map(({ t, ts }) => [t, ts])).toEqual([
             ['u', 5_000],
             ['u', 5_001],
-            ['tag', 1_000],
+            ['tag', 5_002],
         ]);
     });
 
@@ -317,6 +318,18 @@ describe('starring', () => {
             false,
             true,
         ]);
+    });
+
+    it('says when the buffer holds a track the run it waits for leaves out', async () => {
+        const { recorder, run } = setup();
+        run(BASE, { bufferText: `${sourceOf(BASE)}\nlead: $sine('c5')` });
+        expect(
+            await recorder.star(
+                FILE,
+                `${sourceOf(BASE)}\nlead: $sine('c5')`,
+                undefined,
+            ),
+        ).toEqual({ star: 'waiting', unplayed: true });
     });
 
     it('stars nothing when the run it waits for is cancelled', async () => {

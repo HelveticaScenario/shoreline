@@ -13,7 +13,7 @@ import { readUnsavedBuffers, saveUnsavedBuffers } from '../buffers';
 import { createEditorViewStates } from '../editorViewStates';
 import { useBufferDiskSync } from './useBufferDiskSync';
 import { useBufferSaving } from './useBufferSaving';
-import { useBufferTabs } from './useBufferTabs';
+import { forgetUntitledHistory, useBufferTabs } from './useBufferTabs';
 import { useFileRenameDelete } from './useFileRenameDelete';
 
 interface UseEditorBuffersParams {
@@ -134,8 +134,10 @@ export function useEditorBuffers({
             type: 'openRemoteUntitled',
         });
 
-    const closeRemoteBuffer = (bufferId: string) =>
+    const closeRemoteBuffer = (bufferId: string) => {
         dispatch({ bufferId, type: 'close' });
+        forgetUntitledHistory(bufferId);
+    };
 
     const applyRemotePathRenamed = (oldPath: string, newPath: string) => {
         const prefix = `${oldPath}/`;

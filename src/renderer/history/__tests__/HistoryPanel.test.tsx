@@ -45,6 +45,10 @@ const api = vi.hoisted(() => {
 vi.mock('../../electronAPI', () => ({ default: api.default }));
 vi.mock('../HistoryPanel.css', () => ({}));
 
+import {
+    bindPanelCommands,
+    runSurfaceCommand,
+} from '../../keybindings/surfaceCommands';
 import { HistoryPanel } from '../HistoryPanel';
 import { closeHistoryPreview } from '../historyPreviewStore';
 
@@ -323,12 +327,12 @@ describe('row menu', () => {
     const field = (container: HTMLElement) =>
         container.querySelector('.history-label-field') as HTMLInputElement;
 
-    async function type(container: HTMLElement, name: string, key = 'Enter') {
+    async function type(container: HTMLElement, name: string) {
         const input = field(container);
         input.value = name;
         act(() => {
             input.dispatchEvent(
-                new KeyboardEvent('keydown', { bubbles: true, key }),
+                new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' }),
             );
         });
         await flush();
@@ -387,16 +391,30 @@ describe('row menu', () => {
         });
     });
 
-    test.each([
-        ['an empty name', '   ', 'Enter'],
-        ['Escape', 'drop', 'Escape'],
-    ])('%s labels nothing', async (_case, name, key) => {
+    test('an empty name labels nothing', async () => {
         const container = await openMenu('u2');
         menu().choose('Add label…');
-        await type(container, name, key);
+        await type(container, '   ');
         expect(field(container)).toBeNull();
         expect(api.default.history.tag).not.toHaveBeenCalled();
         expect(api.default.history.source).not.toHaveBeenCalled();
+    });
+
+    test('Escape in the label field closes it alone, labelling nothing', async () => {
+        const closePreview = vi.fn(() => true);
+        const unbind = bindPanelCommands({
+            'shoreline.closePanel': closePreview,
+        });
+        const container = await openMenu('u2');
+        menu().choose('Add label…');
+        field(container).value = 'drop';
+        act(() => {
+            runSurfaceCommand('shoreline.closePanel', undefined);
+        });
+        expect(field(container)).toBeNull();
+        expect(closePreview).not.toHaveBeenCalled();
+        expect(api.default.history.tag).not.toHaveBeenCalled();
+        unbind();
     });
 
     test('a tag refetches the history', async () => {

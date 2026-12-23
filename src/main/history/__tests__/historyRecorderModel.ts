@@ -2,7 +2,6 @@ import { expect } from 'vitest';
 import { foldHistory } from '../historyFold';
 import type { HistoryRecord } from '../historyRecords';
 import type { PatchHistory } from '../historyStore';
-import type { PendingRecord } from '../historyWriter';
 
 /** What a test saw happen, in order. */
 export type ModelEvent =
@@ -15,6 +14,12 @@ export type ModelEvent =
       }
     /** `waiting` is the run of `file` still to land, which gets the star. */
     | { kind: 'star'; file: string; waiting: number | null }
+    /** Run `updateId` of `file` was submitted. */
+    | { kind: 'submitted'; file: string; updateId: number }
+    /** The `index`th update of `file` was restored, as the restore `restore`. */
+    | { kind: 'restored'; file: string; index: number; restore: number }
+    /** Restore `restore` of `file` was undone. */
+    | { kind: 'undone'; file: string; restore: number }
     /** The untitled buffer `from` was saved as the file `to`. */
     | { kind: 'saved'; from: string; to: string };
 
@@ -32,7 +37,7 @@ export interface UpdateShape {
 /** A store holding histories in memory, one for every patch that plays. */
 export class MemoryStore {
     private readonly histories = new Map<string, PatchHistory>();
-    private queued: { history: PatchHistory; record: PendingRecord }[] = [];
+    private queued: { history: PatchHistory; record: HistoryRecord }[] = [];
     private readonly log: { history: PatchHistory; record: HistoryRecord }[] =
         [];
 
@@ -66,19 +71,14 @@ export class MemoryStore {
         return { fold: foldHistory(this.recordsOf(history)), history };
     }
 
-    append(history: PatchHistory, record: PendingRecord): void {
+    append(history: PatchHistory, record: HistoryRecord): void {
         this.queued.push({ history, record });
     }
 
     changed(): void {}
 
     async flush(): Promise<void> {
-        for (const { history, record } of this.queued) {
-            this.log.push({
-                history,
-                record: typeof record === 'function' ? record() : record,
-            });
-        }
+        this.log.push(...this.queued);
         this.queued = [];
     }
 
@@ -91,6 +91,15 @@ export class MemoryStore {
         return this.log
             .filter((entry) => entry.history === history)
             .map(({ record }) => record);
+    }
+
+    /** The ids of the updates of `file`, in the order recorded. */
+    updateIds(file: string): string[] {
+        void this.flush();
+        const history = this.histories.get(file);
+        return history
+            ? this.recordsOf(history).flatMap((r) => (r.t === 'u' ? r.id : []))
+            : [];
     }
 
     /** The updates written, in order. */
@@ -137,7 +146,9 @@ interface Group {
  * patch differs from its head, edits of one control within `windowMs` of each
  * other merged into one, which disappears when they return to its parent's
  * text. A star goes to the run of the patch still to land once it does, or
- * else to the patch's head.
+ * else to the patch's head, which is the update restored last while its
+ * restore stands. A run follows the restore standing when it was submitted,
+ * and uses up every one made until then.
  */
 export function recorderModel(
     events: readonly ModelEvent[],
@@ -147,17 +158,52 @@ export function recorderModel(
     const heads = new Map<string, ModelNode | null>();
     let group = null as Group | null;
     let starred: number | null = null;
+    const standing = new Map<string, { node: ModelNode; restore: number }[]>();
+    const standingIn = (file: string) => standing.get(file) ?? [];
+    /** The newest restore made when each run was submitted, and the update it follows. */
+    const submitted = new Map<number, { last: number; node?: ModelNode }>();
+    let lastRestore = -1;
 
     for (const event of events) {
         if (event.kind === 'saved') {
             group = null;
             heads.set(event.to, heads.get(event.from) ?? null);
             heads.delete(event.from);
+            standing.set(event.to, standingIn(event.from));
+            standing.delete(event.from);
             for (const node of nodes) {
                 if (node.file === event.from) {
                     node.file = event.to;
                 }
             }
+            continue;
+        }
+        if (event.kind === 'submitted') {
+            submitted.set(event.updateId, {
+                last: lastRestore,
+                node: standingIn(event.file).at(-1)?.node,
+            });
+            continue;
+        }
+        if (event.kind === 'restored') {
+            group = null;
+            lastRestore = event.restore;
+            const node = nodes.filter(
+                (n) => !n.removed && n.file === event.file,
+            )[event.index];
+            standing.set(event.file, [
+                ...standingIn(event.file),
+                { node, restore: event.restore },
+            ]);
+            continue;
+        }
+        if (event.kind === 'undone') {
+            standing.set(
+                event.file,
+                standingIn(event.file).filter(
+                    ({ restore }) => restore !== event.restore,
+                ),
+            );
             continue;
         }
         if (event.kind === 'star') {
@@ -166,7 +212,8 @@ export function recorderModel(
                 continue;
             }
             group = null;
-            const head = heads.get(event.file);
+            const head =
+                standingIn(event.file).at(-1)?.node ?? heads.get(event.file);
             if (head) {
                 head.starred = true;
             }
@@ -197,6 +244,16 @@ export function recorderModel(
             continue;
         }
         group = null;
+        const run = control === undefined && submitted.get(updateId);
+        if (run) {
+            if (run.node) {
+                heads.set(file, run.node);
+            }
+            standing.set(
+                file,
+                standingIn(file).filter(({ restore }) => restore > run.last),
+            );
+        }
         let head = heads.get(file) ?? null;
         const isNew = head?.src !== source;
         if (isNew) {

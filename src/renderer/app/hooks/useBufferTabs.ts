@@ -1,5 +1,8 @@
 import { useState, type Dispatch } from 'react';
-import { fromUntitledSessionPath } from '../../../shared/sessionPaths';
+import {
+    fromUntitledSessionPath,
+    toUntitledSessionPath,
+} from '../../../shared/sessionPaths';
 import electronAPI from '../../electronAPI';
 import {
     isInMultiplayerSession,
@@ -27,6 +30,13 @@ const createFileReader = () => {
         return read;
     };
 };
+
+/** Drops the history of `bufferId` as it closes, when it is an untitled buffer. */
+export function forgetUntitledHistory(bufferId: string): void {
+    if (toUntitledSessionPath(bufferId) !== null) {
+        void electronAPI.history.untitledClosed(bufferId);
+    }
+}
 
 interface UseBufferTabsParams {
     buffers: EditorBuffer[];
@@ -146,6 +156,7 @@ export function useBufferTabs({
     const closeBuffer = async (bufferId: string) => {
         const finishClose = (idToClose: string) => {
             dispatch({ bufferId: idToClose, type: 'close' });
+            forgetUntitledHistory(idToClose);
             if (!isInMultiplayerSession()) {
                 return;
             }
