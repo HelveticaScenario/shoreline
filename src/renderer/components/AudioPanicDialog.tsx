@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import electronAPI from '../electronAPI';
 import { Badge, Button, Callout, Dialog } from './ui';
 import './AudioPanicDialog.css';
@@ -10,6 +10,7 @@ export function AudioPanicDialog() {
     const [restarting, setRestarting] = useState(false);
     const [restartError, setRestartError] = useState<string | null>(null);
     const [logDir, setLogDir] = useState<string | null>(null);
+    const restartRef = useRef<HTMLButtonElement>(null);
 
     useEffect(() => {
         let cancelled = false;
@@ -69,13 +70,14 @@ export function AudioPanicDialog() {
             dismissible={false}
             title="Audio engine crashed"
             headerActions={<Badge tone="error">ALERT</Badge>}
+            initialFocus={restartRef}
             panelClassName="audio-panic-panel"
             footer={
                 <Button
                     variant="danger-solid"
                     onClick={handleRestart}
                     disabled={restarting}
-                    autoFocus
+                    ref={restartRef}
                 >
                     {restarting ? 'Restarting…' : 'Restart Audio'}
                 </Button>

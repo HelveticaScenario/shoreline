@@ -289,26 +289,7 @@
     opacity: 1;
 }
 
-.transport-queued {
-    color: var(--status-warning);
-    background: var(--tint-warning-bg);
-    font-weight: 600;
-    font-size: var(--text-sm);
-    padding: var(--space-0-5) var(--space-1-5);
-    border: 1px solid var(--tint-warning-border);
-    border-radius: var(--radius-sm);
-    line-height: var(--leading-tight);
-}
-
 .transport-armed {
-    color: var(--accent-secondary);
-    background: var(--tint-info-bg);
-    font-weight: 600;
-    font-size: var(--text-sm);
-    padding: var(--space-0-5) var(--space-1-5);
-    border: 1px solid var(--tint-info-border);
-    border-radius: var(--radius-sm);
-    line-height: var(--leading-tight);
     animation: transport-armed-pulse 1s ease-in-out infinite;
 }
 

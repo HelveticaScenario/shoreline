@@ -2,6 +2,7 @@ import { Tabs as BaseTabs } from '@base-ui/react/tabs';
 import { Toggle } from '@base-ui/react/toggle';
 import { ToggleGroup } from '@base-ui/react/toggle-group';
 import type { ReactNode } from 'react';
+import { classNames } from './classNames';
 
 export interface SegmentedOption<T extends string> {
     value: T;
@@ -28,13 +29,11 @@ export function SegmentedControl<T extends string>({
     disabled = false,
     ariaLabel,
 }: SegmentedControlProps<T>) {
-    const classes = [
+    const classes = classNames(
         'ui-seg',
-        size === 'sm' ? 'ui-seg--sm' : '',
-        fullWidth ? 'ui-seg--full' : '',
-    ]
-        .filter(Boolean)
-        .join(' ');
+        size === 'sm' && 'ui-seg--sm',
+        fullWidth && 'ui-seg--full',
+    );
 
     return (
         <ToggleGroup

@@ -96,5 +96,5 @@
 
 /* Context shown as a dimmed prefix before the command name. */
 .command-palette-item-category {
-    color: var(--text-tertiary);
+    color: var(--text-secondary);
 }

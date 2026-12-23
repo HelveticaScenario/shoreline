@@ -9,17 +9,13 @@ import {
     useState,
 } from 'react';
 import { useClosePanel } from '../../keybindings/surfaceCommands';
+import { classNames } from './classNames';
 
 export function TextInput({
     className,
     ...rest
 }: InputHTMLAttributes<HTMLInputElement>) {
-    return (
-        <input
-            className={['ui-input', className ?? ''].filter(Boolean).join(' ')}
-            {...rest}
-        />
-    );
+    return <input className={classNames('ui-input', className)} {...rest} />;
 }
 
 interface SelectOption {
@@ -49,6 +45,22 @@ function toBaseValue(value: string): string {
 
 function fromBaseValue(value: string): string {
     return value === EMPTY_VALUE_SENTINEL ? '' : value;
+}
+
+function SelectItem({ option }: { option: SelectOption }) {
+    return (
+        <BaseSelect.Item
+            value={toBaseValue(option.value)}
+            className="ui-select-item"
+        >
+            <BaseSelect.ItemText className="ui-select-item-text">
+                {option.label}
+            </BaseSelect.ItemText>
+            <BaseSelect.ItemIndicator className="ui-select-item-indicator">
+                <Check size={12} aria-hidden="true" />
+            </BaseSelect.ItemIndicator>
+        </BaseSelect.Item>
+    );
 }
 
 export interface SelectProps {
@@ -84,14 +96,12 @@ export function Select({
     // only this popup rather than an enclosing Dialog.
     useClosePanel(open, () => setOpen(false));
 
-    const flatItems = options.flatMap((entry) =>
-        isOptionGroup(entry)
-            ? entry.options.map((opt) => ({
-                  label: opt.label,
-                  value: toBaseValue(opt.value),
-              }))
-            : [{ label: entry.label, value: toBaseValue(entry.value) }],
-    );
+    const flatItems = options
+        .flatMap((entry) => (isOptionGroup(entry) ? entry.options : [entry]))
+        .map(({ label, value: optionValue }) => ({
+            label,
+            value: toBaseValue(optionValue),
+        }));
 
     // Base UI prints a value no option has as its own text, so an empty value
     // without an option is passed as unselected, which shows nothing.
@@ -99,13 +109,11 @@ export function Select({
     const isUnselected =
         value === '' && !flatItems.some((item) => item.value === baseValue);
 
-    const triggerClasses = [
+    const triggerClasses = classNames(
         'ui-select',
-        compact ? 'ui-select--sm' : '',
-        className ?? '',
-    ]
-        .filter(Boolean)
-        .join(' ');
+        compact && 'ui-select--sm',
+        className,
+    );
 
     return (
         <BaseSelect.Root
@@ -147,52 +155,18 @@ export function Select({
                                         <BaseSelect.GroupLabel className="ui-select-group-label">
                                             {entry.label}
                                         </BaseSelect.GroupLabel>
-                                        {entry.options.map((opt) => {
-                                            const itemValue = toBaseValue(
-                                                opt.value,
-                                            );
-                                            return (
-                                                <BaseSelect.Item
-                                                    key={itemValue}
-                                                    value={itemValue}
-                                                    className="ui-select-item"
-                                                >
-                                                    <BaseSelect.ItemText className="ui-select-item-text">
-                                                        {opt.label}
-                                                    </BaseSelect.ItemText>
-                                                    <BaseSelect.ItemIndicator className="ui-select-item-indicator">
-                                                        <Check
-                                                            size={12}
-                                                            aria-hidden="true"
-                                                        />
-                                                    </BaseSelect.ItemIndicator>
-                                                </BaseSelect.Item>
-                                            );
-                                        })}
+                                        {entry.options.map((option) => (
+                                            <SelectItem
+                                                key={option.value}
+                                                option={option}
+                                            />
+                                        ))}
                                     </BaseSelect.Group>
                                 ) : (
-                                    (() => {
-                                        const itemValue = toBaseValue(
-                                            entry.value,
-                                        );
-                                        return (
-                                            <BaseSelect.Item
-                                                key={itemValue}
-                                                value={itemValue}
-                                                className="ui-select-item"
-                                            >
-                                                <BaseSelect.ItemText className="ui-select-item-text">
-                                                    {entry.label}
-                                                </BaseSelect.ItemText>
-                                                <BaseSelect.ItemIndicator className="ui-select-item-indicator">
-                                                    <Check
-                                                        size={12}
-                                                        aria-hidden="true"
-                                                    />
-                                                </BaseSelect.ItemIndicator>
-                                            </BaseSelect.Item>
-                                        );
-                                    })()
+                                    <SelectItem
+                                        key={entry.value}
+                                        option={entry}
+                                    />
                                 ),
                             )}
                         </BaseSelect.List>
@@ -222,13 +196,11 @@ export function Checkbox({
     'aria-label': ariaLabel,
     'aria-labelledby': ariaLabelledBy,
 }: CheckboxProps) {
-    const wrapperClasses = [
+    const wrapperClasses = classNames(
         'ui-checkbox',
-        disabled ? 'ui-checkbox--disabled' : '',
-        wrapperClassName ?? '',
-    ]
-        .filter(Boolean)
-        .join(' ');
+        disabled && 'ui-checkbox--disabled',
+        wrapperClassName,
+    );
 
     return (
         <label className={wrapperClasses}>

@@ -1,6 +1,6 @@
 .trace-panel {
     width: min(1180px, 95vw);
-    height: min(820px, 92vh);
+    height: min(820px, 90vh);
     font-size: var(--text-md);
 }
 
