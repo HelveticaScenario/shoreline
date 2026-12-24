@@ -114,6 +114,7 @@ export function computeLiveBufferVisuals(
         if (committedText === undefined) {
             pushDirtyFacet(
                 {
+                    committedSpan: null,
                     committedText: null,
                     facetId: slot.id,
                     kind: 'added',

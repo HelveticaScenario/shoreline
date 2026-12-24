@@ -1,5 +1,4 @@
 import type { ModuleSchema, QueuedTrigger } from '@modular/core';
-import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
 import type { HostAssetBarrier } from '../hostAssetBarrier';
 import type { HostAssetStore } from '../hostAssetStore';
 import type { HostControlCommitQueue } from '../hostControlQueue';
@@ -44,13 +43,8 @@ export function createSessionSim(options: {
         hostPeerId,
         initialSource: options.initialSource,
         onTextMutated: (mutation) => {
-            if (playback.isPlayingBuffer(mutation.filePath)) {
-                slotClaims?.handleTextMutation(mutation);
-            }
+            slotClaims?.handleTextMutation(mutation);
         },
-        parsesWhole: (path, text) =>
-            !playback.isPlayingBuffer(path) ||
-            (slotClaims?.parsesWhole(path, text) ?? true),
         undoCaptureTimeout: options.undoCaptureTimeout,
     });
     const { docs } = peerDocs;
@@ -59,6 +53,7 @@ export function createSessionSim(options: {
         docs,
         emitState: () => {},
         getSchemas: () => options.schemas,
+        hostId: () => hostPeerId,
         isDisposed: () => false,
         playback,
     });
@@ -83,14 +78,20 @@ export function createSessionSim(options: {
     });
     const claims = slotClaims;
 
-    const run = async (
+    /** Asks for an update, whatever comes of it. */
+    const ask = (
         senderId: string,
         trigger: QueuedTrigger = 'Immediate',
-    ) =>
-        (await runner.run(filePath, trigger, senderId)) as Extract<
-            SessionPlaybackCommand,
-            { kind: 'run' }
-        >;
+        withNeeds = false,
+    ) => runner.run(filePath, trigger, senderId, withNeeds);
+
+    const run = async (senderId: string, trigger?: QueuedTrigger) => {
+        const result = await ask(senderId, trigger);
+        if (result.kind !== 'run') {
+            throw new Error(`The run gave ${JSON.stringify(result)}`);
+        }
+        return result;
+    };
 
     /** Claim owners in this buffer, keyed by claim id. */
     const claimOwners = (): Record<string, string> => {
@@ -108,6 +109,7 @@ export function createSessionSim(options: {
     };
 
     return {
+        ask,
         claimOwners,
         committedSource,
         dispose: peerDocs.dispose,

@@ -368,9 +368,19 @@ export class FuzzDriver {
                     before: new Map(
                         dirtyUnits(m)
                             .filter((u) => u.track === t)
+                            // Adding to code that never played takes it over.
+                            .filter(
+                                ({ key }) =>
+                                    key !== unitKey.mod(t, name) ||
+                                    ((op.unclosed || !m.retyped.has(key)) &&
+                                        t.mods.get(name)!.committed !== null),
+                            )
                             .map((u) => [
                                 u.key,
                                 {
+                                    isDeleted:
+                                        op.unclosed &&
+                                        u.key === unitKey.mod(t, name),
                                     owner: m.owners.get(u.key)!,
                                     value: unitValue(t, u.key),
                                 },
@@ -411,17 +421,16 @@ export class FuzzDriver {
         p: string,
         trigger: QueuedTrigger = 'Immediate',
     ): Promise<string> {
-        const hasClaims = Object.values(this.sim.claimOwners()).includes(p);
         const ownError = brokenBy(this.model, p);
         if (ownError) {
             await expect(this.sim.run(p, trigger)).rejects.toThrow(
-                /DSL execution error/,
+                /not finished/,
             );
             return `${p} commits (${trigger}), refused by its own syntax error`;
         }
         await this.sim.run(p, trigger);
-        commitRun(this.model, p, hasClaims);
-        return `${p} commits (${trigger}${hasClaims ? '' : ', unscoped'})`;
+        commitRun(this.model, p);
+        return `${p} commits (${trigger})`;
     }
 
     fix(t: TrackModel, p: string, val: string): string {
@@ -436,11 +445,24 @@ export class FuzzDriver {
         } else {
             this.edit(p, start, mod.live!.length + 2, val);
         }
+        const key = unitKey.mod(t, broken.mod);
+        if (mod.live !== val) {
+            this.retype(key, val === mod.committed);
+        }
         mod.live = val;
-        touch(this.model, unitKey.mod(t, broken.mod), p);
+        touch(this.model, key, p);
         settleFixedTrack(this.model, t);
         this.endLocalOp(p, { kind: 'opaque' });
         return `${p} fixes .${broken.mod}(${val}) in ${t.spec.name}`;
+    }
+
+    /** Notes that a value was typed anew, unless as it plays. */
+    private retype(key: string, isAsPlayed: boolean) {
+        if (isAsPlayed) {
+            this.model.retyped.delete(key);
+        } else {
+            this.model.retyped.add(key);
+        }
     }
 
     private valueEdit(
@@ -453,12 +475,14 @@ export class FuzzDriver {
             key: string;
             pool: string[];
             get: () => string;
+            played: () => string | null;
             set: (v: string) => void;
         };
         const targets: Target[] = [
             {
                 get: () => m.constVal.live,
                 key: unitKey.const,
+                played: () => m.constVal.committed,
                 pool: CONST_POOL,
                 seg: 'const:val',
                 set: (v) => {
@@ -470,6 +494,7 @@ export class FuzzDriver {
             targets.push({
                 get: () => t.src.live,
                 key: unitKey.src(t),
+                played: () => t.src.committed,
                 pool: t.spec.srcPool,
                 seg: `${t.spec.name}:src`,
                 set: (v) => {
@@ -484,6 +509,7 @@ export class FuzzDriver {
                 targets.push({
                     get: () => mod.live!,
                     key: unitKey.mod(t, name),
+                    played: () => mod.committed,
                     pool: PARAM_POOL,
                     seg: `${t.spec.name}:m:${name}:val`,
                     set: (v) => {
@@ -508,6 +534,9 @@ export class FuzzDriver {
             this.edit(p, start, len, next);
         }
         target.set(next);
+        if (op.retype || next === target.played()) {
+            this.retype(target.key, next === target.played());
+        }
         touch(m, target.key, p);
         this.pushValueUndo(p, target.key, () => target.set(before));
         return `${p} ${op.retype ? 'retypes' : 'edits'} ${target.seg} ${before} -> ${next}`;

@@ -49,6 +49,7 @@ function diffAndSplice(
 ): string {
     const whole = (): string => {
         ctx.facets.push({
+            committedSpan: { end: ctx.committedSource.length, start: 0 },
             committedText: ctx.committedSource,
             facetId: ctx.slotId,
             facetKey: null,

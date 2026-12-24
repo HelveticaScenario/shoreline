@@ -7,6 +7,8 @@ export class Cursor {
     /** How many holes the text leaves without writing `_`. */
     gaps = 0;
     protected at = 0;
+    /** Where the last token read ends in the text. */
+    protected end = 0;
     /** Comments passed over, waiting for the next list they can join. */
     protected comments: Token[] = [];
     protected readonly tokens: readonly Token[];
@@ -93,6 +95,7 @@ export class Cursor {
         const token = this.peek();
         if (token.kind !== 'end') {
             this.at += 1;
+            ({ end: this.end } = token);
         }
         return token;
     }

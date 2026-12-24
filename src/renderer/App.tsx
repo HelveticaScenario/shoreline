@@ -443,6 +443,7 @@ function App() {
                 onCancel={() => void electronAPI.session.cancelAssetSync()}
             />
             <ErrorDisplay
+                action={errors.action}
                 error={errors.error}
                 errors={errors.validationErrors}
                 onDismiss={errors.clear}

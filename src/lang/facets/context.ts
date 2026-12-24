@@ -84,6 +84,7 @@ export function reportFacet(
 ): string {
     const facetId = makeFacetId(ctx.slotId, facetKey);
     ctx.facets.push({
+        committedSpan: committed,
         committedText: committed && committedText(ctx, committed),
         facetId,
         facetKey,

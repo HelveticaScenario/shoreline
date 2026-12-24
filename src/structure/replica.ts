@@ -1,10 +1,12 @@
-import { Differ } from './diff';
+import { type Cut, Differ } from './diff';
 import { EditLog, type Field, type Fields, type Op } from './ops';
 import { parsePatch } from './parser';
+import { keyOf, type Syntax } from './syntax';
 import { printPatch } from './print';
-import { type Claim, claimsOn } from './claims';
+import { type Claim, claimsOn, madeRoomFor } from './claims';
 import { composeRun, type Run } from './run';
-import { buildTree, type Node, type Tree } from './tree';
+import { buildTree, fieldKey, type Node, type Tree } from './tree';
+import { withoutUndone } from './undone';
 
 /** How many pieces of code taken out can come back as themselves. */
 const CUT_LIMIT = 20;
@@ -18,7 +20,7 @@ export class Replica {
     private tree: Tree | null = null;
     private playing: Tree = buildTree([]);
     private edits = 0;
-    private cut: readonly Node[] = [];
+    private cut: readonly Cut[] = [];
 
     /** `site` is this copy's own: letters and digits, as no other has. */
     constructor(
@@ -81,6 +83,21 @@ export class Replica {
         );
     }
 
+    /** Makes the whole patch be `patch`, as an edit by `author` made here. */
+    become(patch: Syntax, author: string): void {
+        const { items } = this.live.root.slots;
+        this.change(
+            (differ) =>
+                differ.members(
+                    this.live.root.id,
+                    'items',
+                    items,
+                    patch.slots.items,
+                ),
+            author,
+        );
+    }
+
     /** Sets one field of one node, as a knob or a switch does. */
     set<F extends 'value' | 'off'>(
         node: string,
@@ -109,11 +126,50 @@ export class Replica {
         this.playing = tree;
     }
 
+    /**
+     * Makes `patch` what plays, as when a knob is turned. Edits that are not
+     * playing yet stay as they are.
+     */
+    playAs(patch: Syntax): void {
+        const selection = new Map(this.playing.selection);
+        const { root } = this.playing;
+        const differ = new Differ(
+            this.playing,
+            (node, field, data) => {
+                this.log.clock += 1;
+                selection.set(fieldKey(node, field), {
+                    author: this.author,
+                    clock: this.log.clock,
+                    data,
+                    field,
+                    node,
+                    site: this.site,
+                } as Op);
+            },
+            this.nextUnique(),
+            [],
+        );
+        differ.members(root.id, 'items', root.slots.items, patch.slots.items);
+        differ.finish();
+        this.playing = buildTree(selection.values());
+    }
+
+    /** Forgets the edits to each line that reads the same as it plays. */
+    forgetUndone(): void {
+        this.playing = withoutUndone(this.live, this.playing);
+    }
+
+    private nextUnique(): string {
+        this.edits += 1;
+        return `${this.site}${this.edits.toString(36)}x`;
+    }
+
     private change(
         edit: (
             differ: Differ,
             emit: <F extends Field>(n: string, f: F, d: Fields[F]) => void,
         ) => void,
+        author = this.author,
     ): Op[] {
         const ops: Op[] = [];
         const emit = <F extends Field>(
@@ -123,7 +179,7 @@ export class Replica {
         ) => {
             this.log.clock += 1;
             const op = {
-                author: this.author,
+                author,
                 clock: this.log.clock,
                 data,
                 field,
@@ -137,11 +193,32 @@ export class Replica {
                 if (from !== undefined && from !== to) {
                     emit(from, 'touch', true);
                 }
+                // Whoever takes out code that took the place of what plays
+                // has taken that out too.
+                if (data === null) {
+                    const isPlaced = (id: string) =>
+                        ops.some((o) => o.node === id && o.field === 'place');
+                    for (const { id } of madeRoomFor(
+                        this.live,
+                        this.playing,
+                        node,
+                    ).filter((each) => !isPlaced(each.id))) {
+                        emit(id, 'place', null);
+                    }
+                }
             }
         };
-        this.edits += 1;
-        const unique = `${this.site}${this.edits.toString(36)}x`;
-        const differ = new Differ(this.live, emit, unique, this.cut);
+        const plays = (node: Node) => {
+            const played = this.playing.nodes.get(node.id);
+            return played !== undefined && keyOf(played) === keyOf(node);
+        };
+        const differ = new Differ(
+            this.live,
+            emit,
+            this.nextUnique(),
+            this.cut,
+            plays,
+        );
         edit(differ, emit);
         const gone = differ.finish();
         this.cut = [...gone, ...this.cut].slice(0, CUT_LIMIT);

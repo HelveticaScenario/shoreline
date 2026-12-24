@@ -156,7 +156,7 @@ class Session {
         const peer = PEERS[p % PEERS.length];
         this.trace.push(`${peer} runs${during ? ', meanwhile' : ''}`);
         if ([...this.tracks.values()].some((t) => t.breaker === peer)) {
-            await expect(this.sim.run(peer)).rejects.toThrow(/execution error/);
+            await expect(this.sim.run(peer)).rejects.toThrow(/not finished/);
             return;
         }
         for (const track of this.tracks.values()) {

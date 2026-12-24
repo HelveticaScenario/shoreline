@@ -98,14 +98,14 @@ describe('facet attribution across peers', () => {
         });
     });
 
-    it('keeps a facet whose edit was undone while the track was broken with the peer who owned it', async () => {
+    it('gives a value to whoever typed it last, though someone else had typed the same', async () => {
         const s = await start(["lead: $sine('e4').hpf(300)"]);
         edit('g1', "'e4'", "'g4'");
         edit('host', '(300)', '(300 +)');
         edit('host', "'g4'", "'c5'");
         edit('host', "'c5'", "'g4'");
         edit('host', '(300 +)', '(300)');
-        expect(s.claimOwners()).toEqual({ 'track:lead::sine.freq': 'g1' });
+        expect(s.claimOwners()).toEqual({ 'track:lead::sine.freq': 'host' });
     });
 
     it('keeps an edit a peer made to a broken track before disconnecting theirs', async () => {

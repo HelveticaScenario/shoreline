@@ -9,6 +9,7 @@ import type { PatchUpdateDiff } from '../../../shared/dsl/slotTypes';
 import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
 import {
     fromSessionBufferPath,
+    getSessionBridgeState,
     isInMultiplayerSession,
     toSessionBufferPath,
 } from '../../session/sessionBridge';
@@ -40,6 +41,7 @@ import {
     recordSlotRun,
     renameSlotRunBuffer,
 } from '../slotRunState';
+import { neededEditsMessage } from '../neededEdits';
 import { runActivity } from '../runActivity';
 import { type RunBuffer, saveRunBuffers } from '../runBuffers';
 import type { PatchErrors } from './usePatchErrors';
@@ -444,7 +446,12 @@ export function usePatchRunner({
         }
     };
 
-    const run = async (trigger?: QueuedTrigger, targetBufferId?: string) => {
+    /** `withNeeds` plays what the update needs of others' edits too. */
+    const run = async (
+        trigger?: QueuedTrigger,
+        targetBufferId?: string,
+        withNeeds = false,
+    ) => {
         const effectiveBufferId = targetBufferId ?? activeBufferId;
         if (!effectiveBufferId) {
             return;
@@ -458,10 +465,29 @@ export function usePatchRunner({
                 flushControlEdits();
                 // A superseded run settles as `cancelled`, which is not an
                 // error; the Host's broadcast applies a committed one.
-                await electronAPI.session.playbackRun(
+                const result = await electronAPI.session.playbackRun(
                     relPath,
                     trigger ?? 'Immediate',
+                    withNeeds,
                 );
+                if (result.kind === 'needs') {
+                    const { edits, isUnfinished } = result;
+                    const { peers } = getSessionBridgeState().snapshot;
+                    errors.fail(
+                        neededEditsMessage(edits, isUnfinished, peers),
+                        isUnfinished
+                            ? undefined
+                            : {
+                                  label: 'Update with those edits',
+                                  run: () =>
+                                      void submit(
+                                          trigger,
+                                          effectiveBufferId,
+                                          true,
+                                      ),
+                              },
+                    );
+                }
                 return;
             }
         }
@@ -488,9 +514,13 @@ export function usePatchRunner({
         });
     };
 
-    const submit = (trigger?: QueuedTrigger, targetBufferId?: string) => {
+    const submit = (
+        trigger?: QueuedTrigger,
+        targetBufferId?: string,
+        withNeeds?: boolean,
+    ) => {
         const token = runActivity.begin();
-        return run(trigger, targetBufferId)
+        return run(trigger, targetBufferId, withNeeds)
             .catch((err) => {
                 errors.fail(getErrorMessage(err, 'Unknown error'));
             })

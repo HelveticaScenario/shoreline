@@ -58,10 +58,11 @@ per buffer, so each keeps its undo history. Typing goes from the model to React.
 Text goes the other way only when the editor did not produce it, such as a reload
 from disk (`components/patchEditor/useBufferModels.ts`).
 
-With Structural Editing on, `components/patchEditor/structuralEdits.ts` follows
+With Structural Editing on, and always in a file a session shares,
+`components/patchEditor/structuralEdits.ts` follows
 each edit with a correction in the same undo step, so the patch always parses:
-see [the patch tree](../structure/ARCHITECTURE.md). Undo, reloads and buffers a
-session shares are left alone.
+see [the patch tree](../structure/ARCHITECTURE.md). Undo, reloads and what others
+type are left alone.
 
 What a patch shows inside its code has two parts:
 
@@ -86,7 +87,9 @@ is struck through on a line of its own (`components/monaco/removedSlotZones.ts`)
 1. Write any panel or mixer drag in progress into the text, then read the text.
    With Structural Editing on, a `_` still to be written ends the run here.
 2. Send it to main and wait. [The map](../../ARCHITECTURE.md) says what happens
-   there. In a session, ask the host to run it.
+   there. In a session, ask the host to run it. If it needs edits that others have
+   not played, the banner says whose and offers to play them too
+   (`app/neededEdits.ts`).
 3. If the run fails, show why in the error banner, and leave the running patch's
    scopes and panels alone.
 4. If it succeeds, build what the new patch shows and place its anchors at once

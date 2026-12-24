@@ -3,11 +3,7 @@ import { holesIn } from '../../../structure/holes';
 import { changeBetween, settleEdit } from '../../../structure/settle';
 import type { TextEdit } from '../../../structure/guard';
 import type { Monaco } from '../../hooks/useCustomMonaco';
-import {
-    isInMultiplayerSession,
-    isSessionApplyingRemote,
-    modelUriToSessionBufferPath,
-} from '../../session/sessionBridge';
+import { isSessionApplyingRemote } from '../../session/sessionBridge';
 import { showEditorMessage } from '../monaco/languageServer/languageCommands';
 import { PATCH_LANGUAGE } from '../monaco/patchLanguage';
 import { rangeOfSpan } from '../monaco/positions';
@@ -19,7 +15,7 @@ const REFUSED = 'That would leave code that cannot be read.';
  * Keeps the patch in `editor` one that parses: each edit is completed, with a
  * `_` where code is missing, or taken back. The correction follows the edit
  * before anything is drawn, in the same undo step. Undo, writes for which
- * `isAppWrite` holds and buffers a session shares are left alone.
+ * `isAppWrite` holds and edits by others in a session are left alone.
  */
 export function keepParsing(
     editor: editor.IStandaloneCodeEditor,
@@ -113,15 +109,10 @@ export function keepParsing(
             queueMicrotask(settle);
         }),
         editor.onDidChangeModelContent((event) => {
-            const uri = editor.getModel()?.uri;
-            const isShared =
-                isInMultiplayerSession() &&
-                modelUriToSessionBufferPath(uri) !== null;
             if (
                 event.isFlush ||
                 event.isUndoing ||
                 event.isRedoing ||
-                isShared ||
                 isAppWrite() ||
                 isSessionApplyingRemote()
             ) {

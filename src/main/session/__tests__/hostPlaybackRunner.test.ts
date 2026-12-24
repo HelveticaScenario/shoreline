@@ -1,5 +1,4 @@
 import { describe, expect, test, vi } from 'vitest';
-import { buildPatchDocumentTree, parseShoreline } from '@shoreline/lang';
 import type { AssetManifestEntry } from '../../../shared/sessionTypes';
 import type { AssetBarrierResult } from '../hostAssetBarrier';
 import {
@@ -79,13 +78,14 @@ function makeRunner({
             },
         },
         slotClaims: {
+            momentOf: () => null,
             settleCommittedRun: vi.fn(),
-            treeOf: (_path: string, text: string) =>
-                buildPatchDocumentTree(parseShoreline(text, { recover: true })),
+            startBuffer: vi.fn(),
         },
     } as unknown as HostPlaybackRunnerDeps;
     const runner = new HostPlaybackRunner(deps);
-    const run = () => runner.run('song.sl', 'NextBar', 'host');
+    const run = (senderId = 'host') =>
+        runner.run('song.sl', 'NextBar', senderId);
     return {
         assetBarrier,
         dispose: () => {
@@ -120,6 +120,47 @@ describe('a session run', () => {
         await expect(first).resolves.toEqual(CANCELLED);
         await expect(second).resolves.toBe(COMMAND);
         expect(finalizeRun).toHaveBeenCalledOnce();
+    });
+
+    test('waits for one that another performer asked for first', async () => {
+        const firstValidation = gate<void>();
+        let validations = 0;
+        const { finalizeRun, run } = makeRunner({
+            validate: () =>
+                ++validations === 1
+                    ? firstValidation.promise
+                    : Promise.resolve(),
+        });
+        const first = run('ana');
+        await vi.waitFor(() => expect(validations).toBe(1));
+        const second = run('ben');
+        const third = run('ben');
+        await expect(second).resolves.toEqual(CANCELLED);
+        expect(validations).toBe(1);
+        firstValidation.release();
+        await expect(Promise.all([first, third])).resolves.toEqual([
+            COMMAND,
+            COMMAND,
+        ]);
+        expect(finalizeRun).toHaveBeenCalledTimes(2);
+    });
+
+    test('runs after one that failed', async () => {
+        const failure = gate<void>();
+        let validations = 0;
+        const { run } = makeRunner({
+            validate: () =>
+                ++validations === 1
+                    ? failure.promise.then(() => {
+                          throw new Error('not a patch');
+                      })
+                    : Promise.resolve(),
+        });
+        const first = run('ana');
+        const second = run('ben');
+        failure.release();
+        await expect(first).rejects.toThrow('not a patch');
+        await expect(second).resolves.toBe(COMMAND);
     });
 
     test('stopped while guests prepare settles as cancelled', async () => {

@@ -137,6 +137,15 @@ export const KINDS = spec({
         slots: { else: one('expr'), test: one('expr'), then: one('expr') },
         sorts: EXPR,
     },
+    /**
+     * A line kept as it is written, as the tree has no place for what is in it.
+     * It holds the names it declares and every name it could be using.
+     */
+    code: {
+        slots: { declares: many('field'), uses: many('expr') },
+        sorts: ['item'],
+        value: (v) => v.trim() !== '',
+    },
     /** `name = value`; a lambda value makes it `name(params) = value`. */
     decl: {
         slots: { body: one('expr') },

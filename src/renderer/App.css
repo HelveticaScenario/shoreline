@@ -347,6 +347,21 @@
     color: color-mix(in srgb, var(--color-error) 80%, var(--text-primary));
 }
 
+.error-action {
+    flex-shrink: 0;
+    padding: 0 var(--sp-1);
+    border: 1px solid var(--border-default);
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: var(--font-size);
+    cursor: pointer;
+}
+
+.error-action:hover {
+    background: var(--bg-hover);
+}
+
 .error-dismiss {
     flex-shrink: 0;
     width: 2ch;

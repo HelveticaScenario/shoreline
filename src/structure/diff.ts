@@ -1,54 +1,156 @@
-import { lcsPairs } from '@shoreline/lang';
+import { align, isSameThing } from './align';
 import { specOf } from './kinds';
 import { keyBetween } from './order';
-import type { Field, Fields, Place } from './ops';
+import { type Field, type Fields, type Place, ROOT } from './ops';
 import { keyOf, type Syntax, walk } from './syntax';
-import { fieldKey, type Node, type Tree } from './tree';
+import { fieldKey, type Node, selected, type Tree } from './tree';
 
 type Emit = <F extends Field>(node: string, field: F, data: Fields[F]) => void;
 
+/** The order of what is in a slot for one node. */
+const ONLY = 'V';
+
+/** Code to put in a slot, after a sibling and before another. */
 interface Birth {
     readonly syntax: Syntax;
-    readonly place: Place;
+    readonly parent: string;
+    readonly slot: string;
+    readonly before: Birth | string | undefined;
+    readonly after: string | undefined;
+}
+
+/** Where code can go in a slot: between two orders, if there are any. */
+interface Gap {
+    readonly parent: string;
+    readonly slot: string;
+    readonly before: string | undefined;
+    readonly after: string | undefined;
+}
+
+/** Code taken out of a patch, the top-level line it was in or is, and
+ * where it stood. */
+export interface Cut {
+    readonly node: Node;
+    readonly line: string;
+    readonly place: Place | null;
+}
+
+/** Code taken out that can live on, elsewhere in its line if it `canMove`. */
+interface Spare extends Cut {
+    readonly canMove: boolean;
 }
 
 /**
  * Turns the difference between code in a tree and code as it should read into
- * edits. What reads the same keeps its nodes, wherever it went, so that edits
- * others make to it still land.
+ * edits. What reads the same keeps its nodes wherever it went in its line, and
+ * a line wherever it went, so that edits others make to it still land. Code
+ * taken out by an earlier edit is itself again where it stood.
  */
 export class Differ {
     private readonly removed: Node[] = [];
+    /** The nodes in `removed`. */
+    private readonly loose = new Set<string>();
     private readonly born: Birth[] = [];
     /** Nodes given a new place by this difference. */
     private readonly moved = new Set<string>();
-    private readonly pool = new Map<string, Node[]>();
+    private readonly pool = new Map<string, Spare[]>();
+    /** What the nodes made here are. */
+    private readonly kinds = new Map<string, Syntax['kind']>();
     private made = 0;
 
     /**
      * `unique` marks the nodes and orders this difference makes, and is given
-     * to no other. `cut` are nodes taken out lately that code may reuse.
+     * to no other. `cut` is code taken out lately that may come back.
      */
     constructor(
         private readonly tree: Tree,
         private readonly emit: Emit,
         private readonly unique: string,
-        private readonly cut: readonly Node[],
+        private readonly cut: readonly Cut[],
+        /** Whether a node reads as it plays. */
+        private readonly plays: (node: Node) => boolean = () => false,
     ) {}
 
-    /** The nodes this difference took out of the tree. */
-    finish(): readonly Node[] {
-        for (const node of [...this.removed, ...this.cut]) {
-            this.addToPool(node);
+    /** The code this difference took out of the tree. */
+    finish(): readonly Cut[] {
+        const takenOut = this.takenOut();
+        for (const cut of takenOut) {
+            this.addToPool(cut, true);
         }
-        for (const { place, syntax } of this.born) {
-            this.create(syntax, place);
+        this.cut.forEach((cut, i) => {
+            const later = [...takenOut, ...this.cut.slice(0, i)];
+            if (this.plays(cut.node) || !this.isReplaced(cut, later)) {
+                this.addToPool(cut, false);
+            }
+        });
+        // Bringing back a line under its name can bear more code to make.
+        const orders = new Map<Birth, string>();
+        for (const birth of this.born) {
+            const { after, before, parent, slot, syntax } = birth;
+            const line = parent === ROOT ? null : this.lineOf(parent);
+            const least =
+                typeof before === 'object' ? orders.get(before) : before;
+            const order = this.create(
+                syntax,
+                { after, before: least, parent, slot },
+                line,
+            );
+            orders.set(birth, order);
         }
-        const gone = this.removed.filter(({ id }) => !this.moved.has(id));
-        for (const { id } of gone) {
-            this.emit(id, 'place', null);
+        const gone = this.takenOut();
+        for (const { node } of gone) {
+            this.emit(node.id, 'place', null);
         }
         return gone;
+    }
+
+    /** Whether other code has since come and gone where `cut` stood. */
+    private isReplaced({ node, place }: Cut, later: readonly Cut[]): boolean {
+        const parent = place && this.tree.nodes.get(place.parent);
+        const isAlone =
+            parent && specOf(parent.kind).slots[place.slot].arity !== 'many';
+        return (
+            (isAlone || node.kind === 'arg') &&
+            later.some(
+                (each) =>
+                    !this.isKept(each.node) &&
+                    each.place?.parent === place?.parent &&
+                    each.place?.slot === place?.slot,
+            )
+        );
+    }
+
+    /** Whether a node is in the patch and stays there. */
+    private isKept({ id }: Node): boolean {
+        return this.tree.nodes.has(id) && !this.loose.has(id);
+    }
+
+    private takeOut(node: Node): void {
+        this.removed.push(node);
+        for (const each of walk(node)) {
+            this.loose.add((each as Node).id);
+        }
+    }
+
+    private takenOut(): Cut[] {
+        return this.removed
+            .filter((node) => this.isFree(node))
+            .map((node) => ({
+                line: this.lineOf(node.id),
+                node,
+                place: this.placeOf(node),
+            }));
+    }
+
+    /** The top-level line that a node is, or is in. */
+    private lineOf(node: string): string {
+        let at = node;
+        let parent = this.tree.parents.get(at);
+        while (parent && parent.id !== ROOT) {
+            at = parent.id;
+            parent = this.tree.parents.get(at);
+        }
+        return at;
     }
 
     /** Makes the run of members `old`, all of one slot, read as `next`. */
@@ -60,15 +162,21 @@ export class Differ {
         bounds: { after?: Node; before?: Node } = {},
     ): void {
         const pairs = align(old, next);
-        const kept = new Map(pairs.map(([o, n]) => [n, old[o]]));
+        const kept = new Map(
+            pairs
+                .filter(([o, n]) => !this.isBack(old[o], next[n], parent, slot))
+                .map(([o, n]) => [n, old[o]]),
+        );
         const matched = new Set(kept.values());
-        this.removed.push(...old.filter((node) => !matched.has(node)));
+        old.filter((node) => !matched.has(node)).forEach((node) =>
+            this.takeOut(node),
+        );
         const orderOf = (node: Node | undefined) => {
             const op =
                 node && this.tree.selection.get(fieldKey(node.id, 'place'));
             return op?.field === 'place' ? op.data?.order : undefined;
         };
-        let before = orderOf(bounds.before);
+        let before: Birth['before'] = orderOf(bounds.before);
         next.forEach((syntax, i) => {
             const node = kept.get(i);
             if (node) {
@@ -78,10 +186,30 @@ export class Differ {
             }
             const following = next.findIndex((_, n) => n > i && kept.has(n));
             const after = following < 0 ? bounds.after : kept.get(following);
-            before = keyBetween(before, orderOf(after), this.nextUnique());
-            const place = { order: before, parent, slot };
-            this.born.push({ place, syntax });
+            before = { after: orderOf(after), before, parent, slot, syntax };
+            this.born.push(before);
         });
+    }
+
+    /** Whether `next` is what plays in a slot where `old` took its place. */
+    private isBack(
+        old: Node,
+        next: Syntax,
+        parent: string,
+        slot: string,
+    ): boolean {
+        const key = keyOf(next);
+        return (
+            keyOf(old) !== key &&
+            this.cut.some(
+                ({ node, place }) =>
+                    place?.parent === parent &&
+                    place.slot === slot &&
+                    !this.tree.nodes.has(node.id) &&
+                    keyOf(node) === key &&
+                    this.plays(node),
+            )
+        );
     }
 
     private sync(node: Node, syntax: Syntax): void {
@@ -115,16 +243,26 @@ export class Differ {
         for (const id of this.tree.hidden.get(`${parent}/${slot}`) ?? []) {
             this.emit(id, 'place', null);
         }
-        if (old && next && isSameThing(old, next)) {
+        const isEdited =
+            old &&
+            next &&
+            isSameThing(old, next) &&
+            !this.isBack(old, next, parent, slot);
+        if (isEdited) {
             this.sync(old, next);
             return;
         }
         if (old) {
-            this.removed.push(old);
+            this.takeOut(old);
         }
         if (next) {
-            const place = { order: this.nextUnique(), parent, slot };
-            this.born.push({ place, syntax: next });
+            this.born.push({
+                after: undefined,
+                before: undefined,
+                parent,
+                slot,
+                syntax: next,
+            });
         }
     }
 
@@ -133,42 +271,139 @@ export class Differ {
         return `${this.unique}${this.made.toString(36)}z`;
     }
 
-    private addToPool(node: Node): void {
+    private addToPool({ line, node, place }: Cut, canMove: boolean): void {
         for (const each of walk(node)) {
             const key = keyOf(each);
-            this.pool.set(key, [...(this.pool.get(key) ?? []), each as Node]);
+            const inner = each as Node;
+            const cut = {
+                canMove,
+                line,
+                node: inner,
+                place: inner === node ? place : this.placeOf(inner),
+            };
+            this.pool.set(key, [...(this.pool.get(key) ?? []), cut]);
         }
     }
 
-    /** A node taken out that reads as `syntax`, for it to live on in. */
-    private reuse(syntax: Syntax): Node | undefined {
+    /**
+     * A node taken out that reads as `syntax`, for it to live on in at `gap`:
+     * one of `line`, or for null a whole line.
+     */
+    private reuse(
+        syntax: Syntax,
+        gap: Gap,
+        line: string | null,
+    ): Cut | undefined {
         const found = this.pool
             .get(keyOf(syntax))
-            ?.find((node) =>
-                [...walk(node)].every((n) => this.isFree(n as Node)),
+            ?.find(
+                (cut) =>
+                    cut.line === (line ?? cut.node.id) &&
+                    (cut.canMove ||
+                        (cut.place?.parent === gap.parent &&
+                            cut.place.slot === gap.slot)) &&
+                    [...walk(cut.node)].every((n) => this.isFree(n as Node)),
             );
         if (found) {
-            for (const each of walk(found)) {
+            for (const each of walk(found.node)) {
                 this.moved.add((each as Node).id);
             }
         }
         return found;
     }
 
-    private isFree({ id }: Node): boolean {
-        return !this.moved.has(id);
+    /** Gives code that comes back the insides it had when it was taken out. */
+    private restore(node: Node): void {
+        for (const [slot, children] of Object.entries(node.slots)) {
+            let before: string | undefined;
+            children.forEach((child, i) => {
+                const placed = this.placeOf(child);
+                const isThere =
+                    placed?.parent === node.id &&
+                    placed.slot === slot &&
+                    (before === undefined || placed.order > before);
+                if (isThere) {
+                    before = placed.order;
+                } else {
+                    const next = children
+                        .slice(i + 1)
+                        .map((each) => this.placeOf(each))
+                        .find((place) => place?.parent === node.id);
+                    before = this.orderIn({
+                        after: next?.order,
+                        before,
+                        parent: node.id,
+                        slot,
+                    });
+                    const place = { order: before, parent: node.id, slot };
+                    this.emit(child.id, 'place', place);
+                }
+                for (const field of ['value', 'off'] as const) {
+                    const op = selected(this.tree.selection, child.id, field);
+                    if (op && op.data !== child[field]) {
+                        this.emit(child.id, field, child[field]);
+                    }
+                }
+                this.restore(child);
+            });
+        }
     }
 
-    private create(syntax: Syntax, place: Place): void {
-        const reused = this.reuse(syntax);
+    private placeOf({ id }: Node): Place | null {
+        return selected(this.tree.selection, id, 'place')?.data ?? null;
+    }
+
+    /** A track or declaration taken out that `syntax` is, edited. */
+    private known(syntax: Syntax): Cut | undefined {
+        const { kind, off, value } = syntax;
+        if (kind !== 'track' && kind !== 'decl') {
+            return undefined;
+        }
+        const found = [...this.pool.values()]
+            .flat()
+            .find(
+                ({ line, node }) =>
+                    node.id === line &&
+                    node.kind === kind &&
+                    node.value === value &&
+                    node.off === off &&
+                    [...walk(node)].every((n) => this.isFree(n as Node)),
+            );
+        if (found) {
+            this.moved.add(found.node.id);
+        }
+        return found;
+    }
+
+    /** Whether a node is not in the patch, and nothing has reused it. */
+    private isFree(node: Node): boolean {
+        return !this.isKept(node) && !this.moved.has(node.id);
+    }
+
+    /** Makes code in a slot, and returns the order it has there. */
+    private create(syntax: Syntax, gap: Gap, line: string | null): string {
+        const reused = this.reuse(syntax, gap, line);
         if (reused) {
-            this.emit(reused.id, 'place', place);
-            if (reused.gap !== syntax.gap) {
-                this.emit(reused.id, 'gap', syntax.gap);
+            const { node } = reused;
+            const place = this.placeIn(gap, reused.place);
+            this.emit(node.id, 'place', place);
+            if (node.gap !== syntax.gap) {
+                this.emit(node.id, 'gap', syntax.gap);
             }
-            return;
+            this.restore(node);
+            return place.order;
+        }
+        const known = line === null && this.known(syntax);
+        if (known) {
+            const place = this.placeIn(gap, known.place);
+            this.emit(known.node.id, 'place', place);
+            this.restore(known.node);
+            this.sync(known.node, syntax);
+            return place.order;
         }
         const id = this.nextUnique();
+        this.kinds.set(id, syntax.kind);
+        const place = this.placeIn(gap, null);
         this.emit(id, 'kind', syntax.kind);
         this.emit(id, 'place', place);
         if (specOf(syntax.kind).value) {
@@ -181,93 +416,43 @@ export class Differ {
             this.emit(id, 'gap', true);
         }
         for (const [slot, children] of Object.entries(syntax.slots)) {
-            let order: string | undefined;
+            let before: string | undefined;
             for (const child of children) {
-                order = keyBetween(order, undefined, this.nextUnique());
-                this.create(child, { order, parent: id, slot });
+                const next = { after: undefined, before, parent: id, slot };
+                before = this.create(child, next, line ?? id);
             }
         }
+        return place.order;
     }
-}
 
-/**
- * Whether `old` became `next` by edits inside it, rather than by `next` being
- * put around it, taken out of it or typed over it.
- */
-function isSameThing(old: Node, next: Syntax): boolean {
-    if (old.kind !== next.kind) {
-        return false;
+    /**
+     * An order in a gap. A slot for one node has no use for it, so that all in
+     * it have the same, and code that comes back to it has not moved.
+     */
+    private orderIn({ after, before, parent, slot }: Gap): string {
+        const kind =
+            this.tree.nodes.get(parent)?.kind ?? this.kinds.get(parent);
+        return kind && specOf(kind).slots[slot].arity !== 'many'
+            ? ONLY
+            : keyBetween(before, after, this.nextUnique());
     }
-    if (old.kind === 'chain') {
-        const [head, nextHead] = [old.slots.head[0], next.slots.head[0]];
-        if (head && nextHead && keyOf(head) === keyOf(nextHead)) {
-            return true;
-        }
+
+    /** A place in a gap: `old`, where the code was, if that is in it. */
+    private placeIn(
+        { after, before, parent, slot }: Gap,
+        old: Place | null,
+    ): Place {
+        const isThere =
+            old?.parent === parent &&
+            old.slot === slot &&
+            (before === undefined || before < old.order) &&
+            (after === undefined || old.order < after);
+        return isThere
+            ? old
+            : {
+                  order: this.orderIn({ after, before, parent, slot }),
+                  parent,
+                  slot,
+              };
     }
-    return !contains(next, keyOf(old)) && !contains(old, keyOf(next));
-}
-
-function contains(outer: Syntax, key: string): boolean {
-    return walk(outer).some((inner) => keyOf(inner) === key);
-}
-
-/** What stays recognisable in a member while its insides are edited. */
-function nameOf({ kind, slots, value }: Syntax): string {
-    if (kind === 'run' || kind === 'arg') {
-        const body: Syntax | undefined = slots.body[0];
-        const head: Syntax | undefined = body?.slots.head?.[0];
-        return `${kind} ${head?.kind} ${head?.value}`;
-    }
-    return kind === 'note' ? kind : `${kind} ${value}`;
-}
-
-const contentOf = (syntax: Syntax) => keyOf(syntax).replace(/^~/, '');
-
-/**
- * Pairs the members of a list before and after an edit, in order: first those
- * that read the same, then between them those with the same name, then those
- * of the same kind. A member that has only moved is left for `reuse` to find.
- */
-function align(
-    old: readonly Syntax[],
-    next: readonly Syntax[],
-): [number, number][] {
-    const [oldKeys, nextKeys] = [old.map(contentOf), next.map(contentOf)];
-    const isMoved = (key: string) =>
-        oldKeys.includes(key) && nextKeys.includes(key);
-    const levels = [
-        (syntax: Syntax) => contentOf(syntax),
-        ...[nameOf, (syntax: Syntax) => syntax.kind].map(
-            (level) => (syntax: Syntax) => {
-                const key = contentOf(syntax);
-                return isMoved(key) ? key : level(syntax);
-            },
-        ),
-    ];
-    let pairs: [number, number][] = [];
-    for (const level of levels) {
-        const [a, b] = [old.map(level), next.map(level)];
-        const found: [number, number][] = [];
-        let [o, n] = [0, 0];
-        for (const [oEnd, nEnd] of [...pairs, [old.length, next.length]]) {
-            const [oFrom, nFrom] = [o, n];
-            const inside = lcsPairs(
-                oEnd - oFrom,
-                nEnd - nFrom,
-                (i, j) => a[oFrom + i] === b[nFrom + j],
-            );
-            found.push(
-                ...inside.map(({ ci, li }): [number, number] => [
-                    oFrom + ci,
-                    nFrom + li,
-                ]),
-            );
-            if (oEnd < old.length && nEnd < next.length) {
-                found.push([oEnd, nEnd]);
-            }
-            [o, n] = [oEnd + 1, nEnd + 1];
-        }
-        pairs = found;
-    }
-    return pairs;
 }

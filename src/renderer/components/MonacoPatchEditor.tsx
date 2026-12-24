@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import Editor from '@monaco-editor/react';
 import type { editor } from 'monaco-editor';
 import { codeStyleFromPrettier } from '@shoreline/lang';
@@ -24,6 +24,10 @@ import { useEditorViewZones } from './patchEditor/useEditorViewZones';
 import { useMonacoRegistrations } from './patchEditor/useMonacoRegistrations';
 import { useStructuralEditing } from './patchEditor/useStructuralEditing';
 import { PATCH_LANGUAGE } from './monaco/patchLanguage';
+import {
+    activeSessionBufferPath,
+    subscribeSessionBridge,
+} from '../session/sessionBridge';
 import { useSessionEditorSync } from '../session/useSessionEditorSync';
 
 export interface PatchEditorProps {
@@ -91,6 +95,13 @@ export function MonacoPatchEditor({
         prettierConfig,
         structuralEditing,
     } = useSettings();
+    // A shared buffer always parses, so that nobody's typing gets in the way of
+    // what the others do.
+    const isShared = useSyncExternalStore(
+        subscribeSessionBridge,
+        () => activeSessionBufferPath(currentFile) !== null,
+    );
+    const isStructural = structuralEditing || isShared;
     const codeStyle = codeStyleFromPrettier(
         resolvePrettierOptions(prettierConfig),
     );
@@ -132,7 +143,7 @@ export function MonacoPatchEditor({
     });
     useStructuralEditing({
         editor,
-        enabled: structuralEditing,
+        enabled: isStructural,
         isWriting,
         monaco,
     });
@@ -152,7 +163,7 @@ export function MonacoPatchEditor({
         font,
         fontLigatures,
         fontSize,
-        structuralEditing,
+        structuralEditing: isStructural,
     });
 
     return (

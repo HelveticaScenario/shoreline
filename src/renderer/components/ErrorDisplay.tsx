@@ -1,12 +1,19 @@
 import type { ValidationError } from '@modular/core';
+import type { ErrorAction } from '../app/hooks/usePatchErrors';
 
 interface ErrorDisplayProps {
     error: string | null;
+    action?: ErrorAction | null;
     errors?: ValidationError[] | null;
     onDismiss: () => void;
 }
 
-export function ErrorDisplay({ error, errors, onDismiss }: ErrorDisplayProps) {
+export function ErrorDisplay({
+    action,
+    error,
+    errors,
+    onDismiss,
+}: ErrorDisplayProps) {
     if (!error && (!errors || errors.length === 0)) {
         return null;
     }
@@ -40,6 +47,17 @@ export function ErrorDisplay({ error, errors, onDismiss }: ErrorDisplayProps) {
                         </ul>
                     )}
                 </div>
+                {action && (
+                    <button
+                        className="error-action"
+                        onClick={() => {
+                            onDismiss();
+                            action.run();
+                        }}
+                    >
+                        {action.label}
+                    </button>
+                )}
                 <button className="error-dismiss" onClick={onDismiss}>
                     ×
                 </button>

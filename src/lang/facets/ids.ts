@@ -33,6 +33,8 @@ export interface DirtySlotFacet extends SlotFacet {
     readonly kind: DirtyFacetKind;
     /** The code this changes, which plays until it is applied; null if added. */
     readonly committedText: string | null;
+    /** Where that code is in the committed slot. */
+    readonly committedSpan: SourceSpan | null;
     /** For an item taken out of a list, what would join it to those left. */
     readonly joint?: ItemJoint;
 }

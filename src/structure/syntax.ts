@@ -47,16 +47,30 @@ export function* walk(root: Syntax): Generator<Syntax> {
 }
 
 const keys = new WeakMap<Syntax, string>();
+const playedKeys = new WeakMap<Syntax, string>();
 
 /** A text two pieces of syntax share exactly when they read the same. */
-export function keyOf(syntax: Syntax): string {
-    let key = keys.get(syntax);
+export const keyOf = (syntax: Syntax) => makeKey(syntax, keys, () => true);
+
+/** A text two pieces of syntax share exactly when they play the same. */
+export const playedKeyOf = (syntax: Syntax) =>
+    makeKey(syntax, playedKeys, ({ off }) => !off);
+
+function makeKey(
+    syntax: Syntax,
+    known: WeakMap<Syntax, string>,
+    counts: (child: Syntax) => boolean,
+): string {
+    let key = known.get(syntax);
     if (key === undefined) {
         const slots = Object.keys(syntax.slots)
             .sort()
-            .map((slot) => `${slot}[${syntax.slots[slot].map(keyOf).join()}]`);
+            .map((slot) => {
+                const children = syntax.slots[slot].filter(counts);
+                return `${slot}[${children.map((each) => makeKey(each, known, counts)).join()}]`;
+            });
         key = `${syntax.off ? '~' : ''}${syntax.kind}${JSON.stringify(syntax.value)}${slots.join('')}`;
-        keys.set(syntax, key);
+        known.set(syntax, key);
     }
     return key;
 }

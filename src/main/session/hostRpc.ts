@@ -83,6 +83,7 @@ export interface HostRpcTarget {
     requestPlaybackRun: (
         bufferPath: string,
         trigger: QueuedTrigger,
+        withNeeds: boolean,
         senderId: string,
     ) => Promise<SessionPlaybackRunResult>;
     requestPlaybackStop: (senderId: string) => SessionPlaybackCommand;
@@ -214,10 +215,12 @@ export function registerHostRpcResponders(
     });
 
     rpc.respond('playbackRun', (params) => {
-        const { bufferPath, trigger } = RpcPlaybackRunParamSchema.parse(params);
+        const { bufferPath, trigger, withNeeds } =
+            RpcPlaybackRunParamSchema.parse(params);
         return target.requestPlaybackRun(
             bufferPath,
             trigger as QueuedTrigger,
+            withNeeds,
             peerId,
         );
     });

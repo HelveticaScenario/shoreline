@@ -109,6 +109,7 @@ export function removedSlots(
         return {
             afterLine,
             facet: {
+                committedSpan: { end: committedText.length, start: 0 },
                 committedText,
                 facetId: makeFacetId(slotId, 'delete'),
                 kind: 'removed' as const,

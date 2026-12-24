@@ -417,12 +417,14 @@ export class GuestSession implements GuestMessageContext {
     requestPlaybackRun(
         bufferPath: string,
         trigger: QueuedTrigger,
+        withNeeds = false,
     ): Promise<SessionPlaybackRunResult> {
         return this.transport.sendRpc(
             'playbackRun',
             {
                 bufferPath: normalizeRelativePath(bufferPath),
                 trigger,
+                withNeeds,
             },
             // Starting from stopped may wait while guests download large assets;
             // cancellation or disconnect still rejects immediately.

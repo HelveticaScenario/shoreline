@@ -17,6 +17,10 @@ export function resolveNames<S extends Syntax>(patch: S): Names<S> {
         if (item.kind === 'track' && !item.off && !tracks.has(name)) {
             tracks.set(name, item);
         }
+        // A function can be called above the line it is on.
+        for (const declared of declaredBy(item)) {
+            tracks.set(declared.value, declared);
+        }
     }
     readItems(patch.slots.items as readonly S[], tracks, found);
     return found;
@@ -28,6 +32,10 @@ export const trackName = (label: string) =>
 
 const childrenOf = <S extends Syntax>({ slots }: S) =>
     Object.values(slots).flat() as S[];
+
+/** The names that a line kept as written declares. */
+const declaredBy = <S extends Syntax>({ kind, off, slots }: S) =>
+    kind === 'code' && !off ? (slots.declares as readonly S[]) : [];
 
 function readItems<S extends Syntax>(
     items: readonly S[],
@@ -46,6 +54,9 @@ function readItems<S extends Syntax>(
         read(item, own, found);
         if (item.kind === 'decl' && item.value) {
             names.set(item.value, item);
+        }
+        for (const declared of declaredBy(item)) {
+            names.set(declared.value, declared);
         }
     }
 }

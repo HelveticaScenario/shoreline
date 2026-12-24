@@ -4,12 +4,20 @@ import { BINARY_PRECEDENCE, holds, type Sort, withSafeEscapes } from './kinds';
 import { node, type Syntax } from './syntax';
 import { insertionEnd, type Token } from './tokens';
 
+/** A stretch of a text, as offsets. */
+export interface Span {
+    readonly start: number;
+    readonly end: number;
+}
+
 export interface Parsed {
     readonly patch: Syntax;
     /** Text that has no place in the tree, in source order. */
     readonly dropped: readonly Token[];
     /** How many holes the text leaves without writing `_`. */
     readonly gaps: number;
+    /** Where each piece of the patch is in the text. */
+    readonly spans: ReadonlyMap<Syntax, Span>;
 }
 
 /** Words that declare a name. Which one it is follows from the other lines. */
@@ -26,6 +34,7 @@ export function parsePatch(source: string): Parsed {
         dropped: parser.dropped,
         gaps: parser.gaps,
         patch: node('patch', '', { items }),
+        spans: parser.spans,
     };
 }
 
@@ -40,6 +49,18 @@ export function parseMembers(source: string, sort: Sort): Fragment {
 }
 
 class Parser extends Cursor {
+    readonly spans = new Map<Syntax, Span>();
+
+    /** Reads a piece of the patch and notes where it is. */
+    private placed<T extends Syntax | null>(read: () => T): T {
+        const { start } = this.peek();
+        const piece = read();
+        if (piece && !this.spans.has(piece)) {
+            this.spans.set(piece, { end: this.end, start });
+        }
+        return piece;
+    }
+
     /** Members of `sort` up to the end of the text. */
     members(sort: Sort): Syntax[] {
         switch (sort) {
@@ -78,12 +99,16 @@ class Parser extends Cursor {
             }
             const gap = token.breaks > 1;
             const from = this.at;
-            const item = this.item(sort, isPart ? null : declared);
+            const item = this.placed(() =>
+                this.item(sort, isPart ? null : declared),
+            );
             if (item) {
                 if (item.kind === 'decl') {
                     declared.add(item.value);
                 }
-                items.push({ ...item, gap });
+                const spaced = { ...item, gap };
+                this.spans.set(spaced, this.spans.get(item)!);
+                items.push(spaced);
             }
             if (this.at === from) {
                 this.drop();
@@ -144,6 +169,10 @@ class Parser extends Cursor {
     }
 
     private expr(): Syntax | null {
+        return this.placed(() => this.anyExpr());
+    }
+
+    private anyExpr(): Syntax | null {
         const token = this.peek();
         if (this.startsLambda()) {
             const params =
@@ -240,7 +269,8 @@ class Parser extends Cursor {
     }
 
     private binary(level: number): Syntax | null {
-        let left = this.unary();
+        const { start } = this.peek();
+        let left = this.placed(() => this.unary());
         while (true) {
             const op = this.peek().text;
             const isHole =
@@ -265,6 +295,7 @@ class Parser extends Cursor {
                 this.gaps += 1;
             }
             left = node('binary', operator, { left: [left], right: [right] });
+            this.spans.set(left, { end: this.end, start });
         }
     }
 
@@ -288,7 +319,7 @@ class Parser extends Cursor {
     }
 
     private chain(): Syntax | null {
-        const head = this.primary();
+        const head = this.placed(() => this.primary());
         if (!head) {
             const after = this.peek(1).text;
             if (!this.is('_') || !['.', '(', '['].includes(after)) {
@@ -370,19 +401,28 @@ class Parser extends Cursor {
             ) {
                 steps.push(...this.takeComments('step'));
             }
-            if (this.skip('.')) {
-                steps.push(this.namedStep());
-            } else if (this.skip('(')) {
-                steps.push(node('call', '', { args: this.args() }));
-            } else if (this.skip('[')) {
-                const at = this.need();
-                this.dropUntil((t) => t.text === ']');
-                this.close(']');
-                steps.push(node('index', '', { at }));
-            } else {
+            const step = this.placed(() => this.step());
+            if (!step) {
                 return steps;
             }
+            steps.push(step);
         }
+    }
+
+    private step(): Syntax | null {
+        if (this.skip('.')) {
+            return this.namedStep();
+        }
+        if (this.skip('(')) {
+            return node('call', '', { args: this.args() });
+        }
+        if (this.skip('[')) {
+            const at = this.need();
+            this.dropUntil((t) => t.text === ']');
+            this.close(']');
+            return node('index', '', { at });
+        }
+        return null;
     }
 
     private namedStep(): Syntax {
@@ -456,7 +496,7 @@ class Parser extends Cursor {
                 return members;
             }
             const from = this.at;
-            const member = read();
+            const member = this.placed(read);
             if (member) {
                 members.push(member);
             }
@@ -469,9 +509,13 @@ class Parser extends Cursor {
     private takeComments(sort: Sort): Syntax[] {
         const taken = this.comments;
         this.comments = [];
-        return sort === 'param' || sort === 'field'
-            ? []
-            : readComments(taken, sort, parseMembers);
+        if (taken.length === 0 || sort === 'param' || sort === 'field') {
+            return [];
+        }
+        const members = readComments(taken, sort, parseMembers);
+        const span = { end: taken.at(-1)!.end, start: taken[0].start };
+        members.forEach((member) => this.spans.set(member, span));
+        return members;
     }
 }
 

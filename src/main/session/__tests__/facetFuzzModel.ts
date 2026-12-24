@@ -90,7 +90,15 @@ export interface TrackModel {
         /** The peer whose edit broke the track. */
         breaker: string;
         /** Dirty units when the track broke, with their values and owners. */
-        before: Map<string, { value: string | null; owner: string }>;
+        before: Map<
+            string,
+            {
+                value: string | null;
+                owner: string;
+                /** Whether the break deleted it, until it is typed back. */
+                isDeleted: boolean;
+            }
+        >;
     } | null;
 }
 
@@ -99,6 +107,10 @@ export interface Model {
     tracks: TrackModel[];
     /** The last editor of each dirty unit, who may have left. */
     owners: Map<string, string>;
+    /** Units whose value was typed anew, not edited, since they played. */
+    retyped: Set<string>;
+    /** Units that either of two peers may own, until the next check. */
+    either: Map<string, readonly string[]>;
     connected: Set<string>;
     /** Bumped on every live change of a unit, so an undo only reverts its own edit. */
     versions: Map<string, number>;
@@ -109,6 +121,8 @@ export function createModel(): Model {
         connected: new Set(PEERS),
         constVal: { committed: CONST_POOL[0], live: CONST_POOL[0] },
         owners: new Map(),
+        either: new Map(),
+        retyped: new Set(),
         tracks: TRACK_SPECS.map((spec) => ({
             broken: null,
             committedOrder: spec.mods.map(([n]) => n),
@@ -184,7 +198,6 @@ export function dirtyUnits(model: Model): DirtyUnit[] {
                 key: unitKey.body(t),
                 track: t,
             });
-            continue;
         }
         if (t.src.committed !== t.src.live) {
             out.push({
@@ -214,7 +227,8 @@ export function dirtyUnits(model: Model): DirtyUnit[] {
  * Where the host's claims disagree with the model: each dirty unit outside a
  * broken track must sit under a claim of its owner (the most specific claim
  * covering it), whether or not that owner is still there, and every claim
- * must cover a dirty unit.
+ * must cover a dirty unit. The one claim on a reordered chain is of someone who
+ * edited something in it.
  */
 export function ownershipProblems(
     model: Model,
@@ -226,6 +240,24 @@ export function ownershipProblems(
     const dirty = dirtyUnits(model).filter((u) => !inBroken(u.facetId));
     const problems: string[] = [];
     for (const u of dirty) {
+        const isInReordered =
+            u.track && isReordered(u.track) && u.key !== unitKey.state(u.track);
+        if (isInReordered) {
+            const owner = claims[`track:${u.track!.spec.name}::body`];
+            const prefix = `${u.track!.spec.name}:`;
+            const owners = [...model.owners]
+                .filter(([key]) => key.startsWith(prefix))
+                .map(([, each]) => each);
+            if (!owners.includes(owner)) {
+                problems.push(`${u.facetId} is owned by ${owner}`);
+            }
+            continue;
+        }
+        const either = model.either.get(u.key);
+        const found = claims[u.facetId];
+        if (either?.includes(found)) {
+            model.owners.set(u.key, found);
+        }
         const expected = model.owners.get(u.key) ?? null;
         const claimId = coveringClaim(claims, u.facetId);
         const actual = claimId === null ? null : claims[claimId];
@@ -274,7 +306,17 @@ export function unitValue(t: TrackModel, key: string): string | null {
  * edited them last.
  */
 export function settleFixedTrack(model: Model, t: TrackModel): void {
-    const before = t.broken!.before;
+    const { before, mod } = t.broken!;
+    const key = unitKey.mod(t, mod);
+    const deleted = before.get(key);
+    // A value typed anew twice, the same, is whose it was or the typist's.
+    if (deleted?.isDeleted && deleted.value === unitValue(t, key)) {
+        const isEither = model.retyped.has(key);
+        const typist = model.owners.get(key)!;
+        model.either = new Map(
+            isEither ? [[key, [deleted.owner, typist]]] : [],
+        );
+    }
     t.broken = null;
     for (const u of dirtyUnits(model)) {
         const then = before.get(u.key);
@@ -314,12 +356,7 @@ export function brokenTrackNames(model: Model): Set<string> {
 /** Sets the live value of a unit, recording `peer` as its editor. */
 export function touch(model: Model, key: string, peer: string): void {
     model.versions.set(key, (model.versions.get(key) ?? 0) + 1);
-    const t = model.tracks.find((x) => key.startsWith(`${x.spec.name}:`));
-    if (t && isReordered(t) && key !== unitKey.state(t)) {
-        model.owners.set(unitKey.body(t), peer);
-    } else {
-        model.owners.set(key, peer);
-    }
+    model.owners.set(key, peer);
 }
 
 function commitTrackUnit(t: TrackModel, key: string): void {
@@ -331,19 +368,16 @@ function commitTrackUnit(t: TrackModel, key: string): void {
         t.src.committed = t.src.live;
         return;
     }
-    const body = key === unitKey.body(t);
-    if (body) {
-        t.src.committed = t.src.live;
-    }
+    const isInLiveOrder = key === unitKey.body(t) || !isReordered(t);
     for (const [name, m] of t.mods) {
-        if (body || key === unitKey.mod(t, name)) {
+        if (key === unitKey.mod(t, name)) {
             m.committed = m.live;
         }
     }
-    const keepsRemoved = hasPendingRemove(t);
-    t.committedOrder = (
-        body || !keepsRemoved ? t.liveOrder : t.committedOrder
-    ).filter((n) => t.mods.get(n)!.committed !== null);
+    const keepsLive = isInLiveOrder && !hasPendingRemove(t);
+    t.committedOrder = (keepsLive ? t.liveOrder : t.committedOrder).filter(
+        (n) => t.mods.get(n)!.committed !== null,
+    );
     for (const [name, m] of [...t.mods]) {
         if (m.committed === null && m.live === null) {
             t.mods.delete(name);
@@ -352,33 +386,28 @@ function commitTrackUnit(t: TrackModel, key: string): void {
 }
 
 /**
- * Applies a run by `peer`, which never has a syntax error of its own: with
- * claims it commits the units that peer owns, without any it commits the
- * units nobody owns, each at its value in the peer's view.
+ * Applies a run by `peer`, which never has a syntax error of its own: it
+ * commits the units that peer owns, each at its value in the peer's view.
  */
-export function commitRun(
-    model: Model,
-    peer: string,
-    peerHasClaims: boolean,
-): void {
+export function commitRun(model: Model, peer: string): void {
     // A unit's claim is its owner's while the patch parses; a broken track's
     // claims stay as they were when it broke.
     const claimOwner = new Map<string, string | null>();
     for (const u of dirtyUnits(model)) {
         const before = u.track?.broken?.before;
-        claimOwner.set(
-            u.key,
-            before
-                ? (before.get(u.key)?.owner ?? null)
-                : (model.owners.get(u.key) ?? null),
-        );
+        const then = before?.get(u.key);
+        const owner = before
+            ? !then?.isDeleted && then?.owner
+            : model.owners.get(u.key);
+        claimOwner.set(u.key, owner || null);
     }
     const leave = enterView(model);
     const selected = dirtyUnits(model).filter((u) => {
         const owner = claimOwner.get(u.key) ?? null;
-        return owner === (peerHasClaims ? peer : null);
+        return owner === peer;
     });
     for (const u of selected) {
+        model.retyped.delete(u.key);
         if (u.track === null) {
             model.constVal.committed = model.constVal.live;
         } else {

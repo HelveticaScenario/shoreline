@@ -60,6 +60,7 @@ const PLAYED = {
 const QUEUED = 7;
 
 const errors = {
+    action: null,
     clear: vi.fn(),
     error: null,
     fail: vi.fn(),
@@ -238,6 +239,7 @@ describe('a run in a session', () => {
         expect(electronAPI.session.playbackRun).toHaveBeenCalledWith(
             'song.sl',
             'NextBar',
+            false,
         );
         expect(electronAPI.executeDSL).not.toHaveBeenCalled();
     });
@@ -261,6 +263,42 @@ describe('a run in a session', () => {
         await act(() => runner.submit());
         expect(errors.fail).toHaveBeenCalledWith(
             'Asset sync failed for Guest: disk full',
+        );
+    });
+});
+
+describe("a run that needs others' edits", () => {
+    const needs = (isUnfinished: boolean) => ({
+        edits: [{ peerId: 'gone', statement: 'cutoff' }],
+        isUnfinished,
+        kind: 'needs',
+    });
+
+    test('says so and offers to bring them in', async () => {
+        inSession.current = true;
+        const runner = mountRunner();
+        const { playbackRun } = electronAPI.session;
+        playbackRun.mockResolvedValue(needs(false));
+        await act(() => runner.submit('NextBar'));
+        const [message, action] = errors.fail.mock.calls[0];
+        expect(message).toContain('`cutoff`');
+        playbackRun.mockResolvedValue({ kind: 'run' });
+        await act(async () => action.run());
+        expect(playbackRun).toHaveBeenLastCalledWith(
+            'song.sl',
+            'NextBar',
+            true,
+        );
+    });
+
+    test('offers nothing while those are unfinished', async () => {
+        inSession.current = true;
+        const runner = mountRunner();
+        electronAPI.session.playbackRun.mockResolvedValue(needs(true));
+        await act(() => runner.submit());
+        expect(errors.fail).toHaveBeenCalledWith(
+            expect.stringContaining('not finished'),
+            undefined,
         );
     });
 });

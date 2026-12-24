@@ -7,9 +7,10 @@ whatever order it reaches each of them, two things hold:
 - **An update plays one performer's edits.** It holds what was playing plus
   their own changes, and nothing anyone else has yet to play.
 
-The editor uses it for one performer while Structural Editing is on in the
-settings. Files stay ordinary Shoreline, and sessions work on text. It depends only on `@shoreline/lang`, and uses no Node, Electron or DOM
-API.
+A session's host uses it to tell performers' edits apart. The editor uses part of
+it to keep the text whole, in a session and while Structural Editing is on in the
+settings. Files stay ordinary Shoreline. It depends only on `@shoreline/lang`,
+and uses no Node, Electron or DOM API.
 
 **Covers:** `src/structure/`
 
@@ -43,7 +44,8 @@ fits. `parser.ts` reads any text at all and reports what it had to leave out.
    into the lines around them.
 3. `diff.ts` compares them with the tree and makes edits (`ops.ts`), each of
    one field of one node: its value, its place, or whether it is off. Code that
-   moved keeps its nodes, so what others do to it follows it.
+   moved in its line keeps its nodes, so what others do to it follows it. Code
+   that was just deleted and is typed back is itself again, as after an undo.
 4. Every copy adds the edits to its log and builds the tree from it
    (`tree.ts`). For each field the latest edit wins, by a clock all copies
    agree on.
@@ -85,6 +87,20 @@ stay with whoever holds them until it lands, so dropping it changes nothing.
 When it lands, what it held is playing and is no longer claimed, and anything
 written since still is.
 
+## Shared text
+
+In a session, performers write one text, and `sharedPatch.ts` keeps the tree of
+it on the host.
+
+- `statements.ts` reads the text one statement at a time. One that the tree has no
+  place for, such as a loop, is kept as written, as one piece. One that does not
+  parse is a hole.
+- Each edit is the difference between the tree and the text after it.
+- `undone.ts` forgets the edits to a line that reads as it plays.
+- An update is written with the text of each statement as someone wrote it, with
+  its comments and spacing. Only a statement that mixes performers' code is
+  printed from the tree.
+
 ## In the editor
 
 `src/renderer/components/patchEditor/structuralEdits.ts` hands each edit to
@@ -102,7 +118,7 @@ written since still is.
 ## Limits
 
 - The tree has no place for some code, such as a loop or a function that changes
-  a variable outside it.
+  a variable outside it. In shared text, such a statement is one claim.
 - The engine can still refuse an update the tree allows, such as one that leaves
   out an argument a module needs.
 

@@ -117,10 +117,24 @@ export type SessionPlaybackCommand =
 /**
  * What a run request settles to: the command every peer applies, or
  * `cancelled` when a newer run, a stop or a cancelled asset sync superseded
- * it. A cancelled run is not a failure; a failure rejects.
+ * it. A cancelled run is not a failure; a failure rejects. `needs` is an update
+ * that makes no sense without edits others have not played.
  */
 export type SessionPlaybackRunResult =
-    SessionPlaybackCommand | { kind: 'cancelled' };
+    | SessionPlaybackCommand
+    | { kind: 'cancelled' }
+    | {
+          kind: 'needs';
+          edits: SessionNeededEdit[];
+          /** Whether the code to bring in is still being written. */
+          isUnfinished: boolean;
+      };
+
+/** Someone else's edit, by the statement it is in. */
+export interface SessionNeededEdit {
+    peerId: string;
+    statement: string;
+}
 
 export type MixerControlAction =
     | { type: 'state'; prop: 'mute' | 'solo'; value: boolean }

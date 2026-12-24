@@ -104,18 +104,10 @@ export class HostSession implements HostRpcTarget {
             },
             localPeerId: () => this.peerRegistry.selfId,
             onTextMutated: (mutation) => {
-                if (
-                    !this.disposed &&
-                    this.playback.isPlayingBuffer(mutation.filePath)
-                ) {
+                if (!this.disposed) {
                     this.slotClaims.handleTextMutation(mutation);
                 }
             },
-            // Only the playing buffer takes scoped runs, which read its
-            // history; every other buffer runs whole.
-            parsesWhole: (filePath, text) =>
-                !this.playback.isPlayingBuffer(filePath) ||
-                this.slotClaims.parsesWhole(filePath, text),
         });
         this.playback = new HostPlaybackController(bridge, (command) => {
             this.peerRegistry.broadcastControl({ command, type: 'playback' });
@@ -125,6 +117,7 @@ export class HostSession implements HostRpcTarget {
             docs: this.docs,
             emitState: () => this.emitState(),
             getSchemas: () => this.bridge.getSchemas?.(),
+            hostId: () => this.peerRegistry.selfId,
             isDisposed: () => this.disposed,
             playback: this.playback,
         });
@@ -578,9 +571,10 @@ export class HostSession implements HostRpcTarget {
     requestPlaybackRun(
         bufferPath: string,
         trigger: QueuedTrigger,
+        withNeeds = false,
         senderId = this.peerRegistry.selfId,
     ): Promise<SessionPlaybackRunResult> {
-        return this.runner.run(bufferPath, trigger, senderId);
+        return this.runner.run(bufferPath, trigger, senderId, withNeeds);
     }
 
     cancelAssetSync(): boolean {

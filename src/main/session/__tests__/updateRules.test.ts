@@ -1,0 +1,164 @@
+import type { ModuleSchema } from '@modular/core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import schemasJson from '../../../../crates/modular/schemas.json';
+import { createSessionSim, type SessionSim } from './sessionSim';
+
+const schemas = schemasJson as unknown as ModuleSchema[];
+const PATCH = ["bass: $saw('c2').lpf(800)", "lead: $sine('e4')"];
+
+let sim: SessionSim;
+/** Called once while the next run is checked. */
+let meanwhile: (() => void) | null = null;
+
+async function start(lines: string[] = PATCH): Promise<void> {
+    sim = createSessionSim({
+        guestPeerIds: ['ana', 'fred'],
+        hostPeerId: 'host',
+        initialSource: lines.join('\n'),
+        schemas,
+        whileValidating: () => {
+            const now = meanwhile;
+            meanwhile = null;
+            now?.();
+        },
+    });
+    await sim.run('host');
+}
+
+function edit(peer: string, search: string, replacement: string): void {
+    const text = sim.docText();
+    const at = text.indexOf(search);
+    expect(at, `"${search}" in ${text}`).toBeGreaterThanOrEqual(0);
+    sim.editAt(peer, at, search.length, replacement);
+}
+
+const append = (peer: string, line: string) =>
+    sim.editAt(peer, sim.docText().length, 0, `\n${line}`);
+
+const playing = () => sim.committedSource()!.split('\n').sort();
+
+afterEach(() => {
+    vi.useRealTimers();
+    sim.dispose();
+    meanwhile = null;
+});
+
+describe("an update that uses someone else's edit", () => {
+    const share = () => {
+        edit('fred', 'bass:', 'const cutoff = 400\nbass:');
+        edit('ana', '800', 'cutoff');
+    };
+
+    it('is held back, naming the edit and whose it is', async () => {
+        await start();
+        share();
+        expect(await sim.ask('ana')).toEqual({
+            edits: [{ peerId: 'fred', statement: 'cutoff' }],
+            isUnfinished: false,
+            kind: 'needs',
+        });
+        expect(playing()).toEqual(PATCH);
+        expect(sim.claimOwners()['const:cutoff']).toBe('fred');
+    });
+
+    it('plays with that edit once asked to, and leaves the rest of theirs', async () => {
+        await start();
+        share();
+        edit('fred', "'e4'", "'g4'");
+        await sim.ask('ana', 'Immediate', true);
+        expect(playing()).toEqual([
+            "bass: $saw('c2').lpf(cutoff)",
+            'const cutoff = 400',
+            "lead: $sine('e4')",
+        ]);
+        expect(sim.claimOwners()).toEqual({ 'track:lead::sine.freq': 'fred' });
+    });
+
+    it('plays that edit as it was at the press, and what follows stays theirs', async () => {
+        await start();
+        share();
+        meanwhile = () => edit('fred', '400', '500');
+        await sim.ask('ana', 'Immediate', true);
+        expect(playing()).toContain('const cutoff = 400');
+        expect(Object.values(sim.claimOwners())).toEqual(['fred']);
+        await sim.run('fred');
+        expect(playing()).toContain('const cutoff = 500');
+        expect(sim.claimOwners()).toEqual({});
+    });
+
+    it('stays held back while that edit is unfinished', async () => {
+        await start();
+        share();
+        edit('fred', '= 400', '=');
+        for (const withNeeds of [false, true]) {
+            expect(await sim.ask('ana', 'Immediate', withNeeds)).toMatchObject({
+                isUnfinished: true,
+                kind: 'needs',
+            });
+        }
+        expect(playing()).toEqual(PATCH);
+    });
+
+    it('plays the value that is playing when only a new value is theirs', async () => {
+        await start(['const cutoff = 800', "bass: $saw('c2')"]);
+        edit('fred', '800', '400');
+        edit('ana', "$saw('c2')", "$saw('c2').lpf(cutoff)");
+        await sim.run('ana');
+        expect(playing()).toEqual([
+            "bass: $saw('c2').lpf(cutoff)",
+            'const cutoff = 800',
+        ]);
+        expect(Object.values(sim.claimOwners())).toEqual(['fred']);
+    });
+});
+
+describe('code that has never played', () => {
+    it('is one claim, of whoever edited it last', async () => {
+        await start();
+        append('fred', "pad: $saw('c3').lpf(300)");
+        edit('ana', '300', '600');
+        expect(sim.claimOwners()).toEqual({ 'track:pad': 'ana' });
+        await sim.run('fred');
+        expect(playing()).toEqual(PATCH);
+        await sim.run('ana');
+        expect(playing()).toContain("pad: $saw('c3').lpf(600)");
+    });
+
+    it('is one claim as a new module in a track that plays', async () => {
+        await start();
+        edit('fred', '.lpf(800)', '.lpf(800).hpf(100)');
+        edit('ana', '100', '200');
+        expect(Object.values(sim.claimOwners())).toEqual(['ana']);
+        await sim.run('fred');
+        expect(playing()).toEqual(PATCH);
+        await sim.run('ana');
+        expect(playing()).toContain("bass: $saw('c2').lpf(800).hpf(200)");
+    });
+});
+
+describe('several performers', () => {
+    it('can update at the same moment, each getting their own edits', async () => {
+        await start();
+        edit('ana', "'c2'", "'d2'");
+        edit('fred', "'e4'", "'g4'");
+        const results = await Promise.all([sim.run('ana'), sim.run('fred')]);
+        expect(results.map(({ senderId }) => senderId)).toEqual([
+            'ana',
+            'fred',
+        ]);
+        expect(playing()).toEqual([
+            "bass: $saw('d2').lpf(800)",
+            "lead: $sine('g4')",
+        ]);
+        expect(sim.claimOwners()).toEqual({});
+    });
+
+    it('get text that their edits together left broken completed for them', async () => {
+        await start();
+        vi.useFakeTimers();
+        edit('fred', "'e4')", "'e4'");
+        expect(sim.docText()).toContain("lead: $sine('e4'");
+        vi.advanceTimersByTime(2000);
+        expect(sim.docText()).toBe(PATCH.join('\n'));
+    });
+});

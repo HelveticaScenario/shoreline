@@ -1,5 +1,4 @@
 import type { QueuedTrigger } from '@modular/core';
-import type { FacetParamResolver, PatchDocumentTree } from '@shoreline/lang';
 import type {
     SemanticControlIntent,
     SessionClockState,
@@ -13,7 +12,6 @@ import {
     settleClockAtHostMs,
     toLocalClockConfig,
 } from './clockSync';
-import { cachedFacetParamResolver } from './facetParamResolver';
 import type { AdoptedRun } from './hostAdoptPlaying';
 import {
     commitControlToRegistry,
@@ -24,9 +22,10 @@ import { resetSwitchToAwait, scheduleRunClock } from './hostRunClock';
 import { buildRunCommand } from './hostRunCommand';
 import {
     mergedRunSource,
-    prepareScopedRun,
+    runWithoutBrokenTypes,
     type PreparedRun,
 } from './hostRunScope';
+import type { PlayingBuffer } from './sharedBuffers';
 import {
     deleteMapKeysUnder,
     matchesOrUnder,
@@ -69,16 +68,12 @@ export class HostPlaybackController {
         }>;
     } | null = null;
 
-    private readonly paramResolver: () => FacetParamResolver | undefined;
-
     constructor(
         private readonly bridge: SessionHostBridge,
         private readonly broadcastPlayback: (
             command: SessionPlaybackCommand,
         ) => void,
-    ) {
-        this.paramResolver = cachedFacetParamResolver(bridge.getSchemas);
-    }
+    ) {}
 
     getClock(): SessionClockState {
         return settleClockAtHostMs(this.clock, Date.now());
@@ -209,6 +204,16 @@ export class HostPlaybackController {
         deleteMapKeysUnder(this.committedRegistries, normalized);
     }
 
+    /** What plays of `normalizedPath`, or null if another buffer plays. */
+    getPlayingBuffer(normalizedPath: string): PlayingBuffer | null {
+        const committed = this.getCommittedSlotSources(normalizedPath);
+        return committed &&
+            this.isPlayingBuffer(normalizedPath) &&
+            this.lastPlayback?.kind === 'run'
+            ? { committed, source: this.lastPlayback.source }
+            : null;
+    }
+
     getCommittedSlotSources(
         normalizedPath: string,
     ): ReadonlyMap<string, string> | null {
@@ -268,25 +273,13 @@ export class HostPlaybackController {
         return true;
     }
 
-    /** `sourceTree`, when given, is `source` already parsed. */
-    prepareRun(
-        normalizedPath: string,
-        source: string,
-        editsOfOthers: ReadonlySet<string> = new Set(),
-        sourceTree?: PatchDocumentTree,
-    ): PreparedRun {
+    prepareRun(normalizedPath: string, source: string): PreparedRun {
         // A buffer without a baseline gets a detached registry that joins
         // `committedRegistries` only when `finalizeRun` commits it, so a run
         // that fails or is superseded leaves every baseline untouched.
         const registry =
             this.committedRegistries.get(normalizedPath) ?? new SlotRegistry();
-        const prepared = prepareScopedRun(
-            registry,
-            source,
-            editsOfOthers,
-            this.paramResolver,
-            sourceTree,
-        );
+        const prepared = runWithoutBrokenTypes(registry, source);
         this.controlsSincePrepare = {
             edits: [],
             path: normalizedPath,

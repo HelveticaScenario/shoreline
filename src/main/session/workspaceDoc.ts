@@ -11,7 +11,6 @@ import {
     type DocTextMutation,
     type HostControlOrigin,
 } from './docTextMutation';
-import { PeerEditHistory, type ViewChar } from './peerEditHistory';
 
 const CONTENT_KEY = 'content';
 const LOCAL_RENDERER_ORIGIN = 'local-renderer';
@@ -46,11 +45,6 @@ export interface WorkspaceDocCallbacks {
     onTextMutated?: (mutation: DocTextMutation) => void;
     /** The peer id of this process's own performer, the author of local renderer edits. */
     localPeerId?: () => string;
-    /**
-     * Whether `text` of `filePath` parses whole, so its edit history can be
-     * forgotten. Without it every edit is forgotten at once.
-     */
-    parsesWhole?: (filePath: string, text: string) => boolean;
 }
 
 interface TrackedDoc {
@@ -59,7 +53,6 @@ interface TrackedDoc {
     doc: Y.Doc;
     text: Y.Text;
     savedContent: string | null;
-    history: PeerEditHistory;
 }
 
 /**
@@ -110,13 +103,6 @@ export class WorkspaceDocStore {
                 : undefined;
         const entry: TrackedDoc = {
             doc,
-            history: new PeerEditHistory(
-                text,
-                [LOCAL_RENDERER_ORIGIN],
-                (origin) => this.typedBy(origin),
-                (content) =>
-                    this.callbacks.parsesWhole?.(entry.path, content) ?? true,
-            ),
             path: filePath,
             savedContent: normalizedInit ?? null,
             text,
@@ -179,14 +165,6 @@ export class WorkspaceDocStore {
             return this.callbacks.localPeerId?.() ?? LOCAL_RENDERER_ORIGIN;
         }
         return isRemotePeerOrigin(origin) ? (origin.peerId ?? null) : null;
-    }
-
-    /**
-     * `filePath` without the edits others than `peerId` made since it last
-     * parsed whole, or null when nobody else edited it since.
-     */
-    viewOf(filePath: string, peerId: string): readonly ViewChar[] | null {
-        return this.docs.get(filePath)?.history.viewOf(peerId) ?? null;
     }
 
     /** Encode full Yjs state for hydrating the local renderer's `Y.Doc`. */

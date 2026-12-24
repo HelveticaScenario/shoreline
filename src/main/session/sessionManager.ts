@@ -405,9 +405,14 @@ export class SessionManager {
     requestPlaybackRun(
         bufferPath: string,
         trigger: QueuedTrigger,
+        withNeeds = false,
     ): Promise<SessionPlaybackRunResult> {
         return Promise.resolve().then(() =>
-            this.requireActive().requestPlaybackRun(bufferPath, trigger),
+            this.requireActive().requestPlaybackRun(
+                bufferPath,
+                trigger,
+                withNeeds,
+            ),
         );
     }
 

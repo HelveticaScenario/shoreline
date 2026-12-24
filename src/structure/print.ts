@@ -179,6 +179,8 @@ class Printer {
                     : slots.steps;
                 return this.head(syntax, write) + steps.map(write).join('');
             }
+            case 'code':
+                return value;
             case 'cond':
                 return `${slot('test', CONDITION + 1)} ? ${slot('then')} : ${slot('else')}`;
             case 'decl':

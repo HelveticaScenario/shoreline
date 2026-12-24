@@ -12,9 +12,8 @@ export async function runPlaybackValidated(
     source: string,
     trigger: QueuedTrigger,
     senderId: string,
-    editsOfOthers?: ReadonlySet<string>,
 ): Promise<SessionPlaybackCommand> {
-    const prepared = playback.prepareRun(normalizedPath, source, editsOfOthers);
+    const prepared = playback.prepareRun(normalizedPath, source);
     await playback.validatePrepared(normalizedPath, prepared, source);
     return playback.finalizeRun(normalizedPath, trigger, senderId, prepared);
 }
@@ -26,8 +25,7 @@ export function runPlayback(
     source: string,
     trigger: QueuedTrigger,
     senderId: string,
-    editsOfOthers?: ReadonlySet<string>,
 ): SessionPlaybackCommand {
-    const prepared = playback.prepareRun(normalizedPath, source, editsOfOthers);
+    const prepared = playback.prepareRun(normalizedPath, source);
     return playback.finalizeRun(normalizedPath, trigger, senderId, prepared);
 }

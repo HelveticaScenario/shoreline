@@ -1,9 +1,9 @@
 import { type Claim, claimsOn } from './claims';
-import { holds, specOf } from './kinds';
+import { specOf } from './kinds';
 import { isSameEdit, type Op, ROOT } from './ops';
-import { isLive } from './print';
 import { type Names, resolveNames } from './scope';
 import { buildTree, fieldKey, type Node, selected, type Tree } from './tree';
+import { holesOf, isUnfinished, liveNodes } from './unfinished';
 
 /** Code that cannot play, whoever updates it. */
 export interface Problem {
@@ -90,8 +90,8 @@ class Update {
                 [...this.taken][0];
             problems.push({ author: claim.author, name, node });
         };
-        for (const node of liveNodes(tree)) {
-            if (!holds(node.kind, node.value) || holesOf(node).length > 0) {
+        for (const node of liveNodes(tree.root)) {
+            if (isUnfinished(node)) {
                 report(node.id, null);
             }
         }
@@ -123,7 +123,7 @@ class Update {
             ...[...this.taken].flatMap(({ edits }) =>
                 edits.flatMap((op) => this.neededToHold(tree, op)),
             ),
-            ...liveNodes(tree).flatMap((node) => this.neededToFill(node)),
+            ...liveNodes(tree.root).flatMap((node) => this.neededToFill(node)),
             ...[...names].flatMap(([node, declared]) =>
                 this.neededToMean(node, declared),
             ),
@@ -229,23 +229,5 @@ class Update {
     }
 }
 
-/** The nodes of a tree that are not switched off. */
-function liveNodes({ root }: Tree): Node[] {
-    const found: Node[] = [];
-    const visit = (node: Node) => {
-        found.push(node);
-        Object.values(node.slots).flat().filter(isLive).forEach(visit);
-    };
-    visit(root);
-    return found;
-}
-
 const isSingle = ({ kind }: Node, slot: string) =>
     specOf(kind).slots[slot].arity !== 'many';
-
-const holesOf = ({ kind, slots }: Node) =>
-    Object.keys(slots).filter(
-        (slot) =>
-            specOf(kind).slots[slot].arity === 'one' &&
-            slots[slot].length === 0,
-    );

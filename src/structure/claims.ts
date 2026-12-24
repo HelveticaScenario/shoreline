@@ -66,6 +66,10 @@ function isTouch(live: Tree, op: Op): boolean {
 /** What an edit belongs to. Edits that share a key are one claim. */
 function keysOf(live: Tree, playing: Tree, op: Op): string[] {
     const { field, node } = op;
+    const line = writtenLine(live, playing, node);
+    if (line !== null) {
+        return [`value:${line}`];
+    }
     if (!live.nodes.has(node)) {
         return playing.nodes.has(node) ? removalKeys(live, playing, node) : [];
     }
@@ -75,11 +79,21 @@ function keysOf(live: Tree, playing: Tree, op: Op): string[] {
     if (field === 'place') {
         return [seat(live, playing, node), seatIn(playing, node)];
     }
-    return field === 'off' && isPositional(live.nodes.get(node)!)
+    return field === 'off' && isPositional(live, node)
         ? [seat(live, playing, node)]
         : field === 'touch'
           ? []
           : [`${field}:${node}`];
+}
+
+/** The line kept as written that `node` is one of the names of, if it plays. */
+function writtenLine(live: Tree, playing: Tree, node: string): string | null {
+    const parent = live.parents.get(node) ?? playing.parents.get(node);
+    const isKept =
+        parent?.kind === 'code' &&
+        live.nodes.has(parent.id) &&
+        playing.nodes.has(parent.id);
+    return isKept ? parent.id : null;
 }
 
 /** The claim on taking out the code that `node` was in. */
@@ -119,7 +133,7 @@ function seatIn(tree: Tree, node: string): string {
     }
     const slot = slotOf(parent, node);
     const isAlone = specOf(parent.kind).slots[slot].arity === 'many';
-    return isAlone && !isPositional(tree.nodes.get(node)!)
+    return isAlone && !isPositional(tree, node)
         ? `place:${node}`
         : `slot:${parent.id}/${slot}`;
 }
@@ -129,9 +143,28 @@ const slotOf = (parent: Node, node: string) =>
         parent.slots[slot].some(({ id }) => id === node),
     )!;
 
-/** Members whose meaning is their position. */
-function isPositional({ kind }: Node): boolean {
-    return kind === 'arg' || kind === 'param' || kind === 'unpack';
+/** Whether a member's meaning is its position, as an argument's is. */
+function isPositional({ nodes, parents }: Tree, node: string): boolean {
+    const { kind } = nodes.get(node)!;
+    return (
+        (kind === 'arg' && parents.get(node)?.kind !== 'list') ||
+        kind === 'param' ||
+        kind === 'unpack'
+    );
+}
+
+/** What played where `node` stands and was taken out to make room for it. */
+export function madeRoomFor(live: Tree, playing: Tree, node: string): Node[] {
+    const parent = live.parents.get(node);
+    const slot = parent && slotOf(parent, node);
+    if (!isNew(live, playing, node) || !parent || !slot) {
+        return [];
+    }
+    const played = playing.nodes.get(parent.id)?.slots[slot] ?? [];
+    const place = seatIn(live, node);
+    return played.filter(
+        ({ id }) => !live.nodes.has(id) && seatIn(playing, id) === place,
+    );
 }
 
 /** Edits grouped by the keys they share. */

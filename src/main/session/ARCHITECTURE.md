@@ -69,25 +69,39 @@ An update plays only its sender's edits, so the host has to know who made each
 one. It keeps track in the buffer that is playing; elsewhere, and before anyone
 else joins, edits belong to no one.
 
+- `sharedBuffers.ts` holds the buffer as [a tree](../../structure/ARCHITECTURE.md)
+  beside its text, and hands it every edit with its author. The tree says whose
+  each difference from what is playing is: a track or module that has never
+  played is one claim, and so is each value in code that plays.
 - A **slot** is one top-level statement of a patch, usually a track. A **facet**
   is a part of one that can change by itself: a parameter, a pattern, a module.
-- `hostEditLog.ts` remembers who last typed or deleted each character.
-- `hostFacetTracker.ts` compares the text with what is playing, and gives every
-  slot and facet that differs to its last editor.
-- `hostClaims.ts` holds the result, which every peer gets so that its editor can
-  outline the edits (`src/renderer/components/monaco/liveSlotStatus.ts`).
+  The editor outlines edits by these, so the buffer looks up who holds each one.
+- `hostClaims.ts` holds the result, which every peer gets
+  (`src/renderer/components/monaco/liveSlotStatus.ts`).
 
 An edit stops having an owner when it plays, is put back to what is playing, or
 is changed by someone else. Leaving the session does not end it.
+
+## Text that does not parse
+
+Shared files are always edited with Structural Editing, so what each editor
+sends is whole. Text can still break: for the moment between a key and its
+completion, or when edits made at the same moment meet. The host's tree holds
+the text completed as an editor would complete it, so nobody else's edits are
+disturbed. If the text is still broken a second later, the host writes that
+completion into it (`hostSlotClaims.ts`). Until then it stops only the updates of
+whoever left it broken.
 
 ## An update
 
 Whoever presses Update, the host does the work (`hostPlaybackRunner.ts`):
 
-1. **Compose.** Take the text as it is now. Where a slot does not parse, go back
-   to the text without what others typed there (`ownBuffer.ts`). Then take the
-   sender's edits from it and everything else from what is playing
-   (`hostRunScope.ts`).
+1. **Compose.** Take the text as it was at the press, and from it all of the
+   sender's claims and nothing of anyone else's (`hostUpdate.ts`). The update is
+   refused if the sender's own edits are unfinished. If they need code someone
+   else has not played, such as a new `const`, the sender is asked first. If
+   they agree, that code plays as it was at the press, and its owner keeps
+   whatever they have changed in it since.
 2. **Check.** Run the result without playing it. Any error refuses the update,
    and only the sender sees it.
 3. **Prepare.** Every computer fetches the samples it lacks, compiles the text
@@ -100,7 +114,8 @@ Whoever presses Update, the host does the work (`hostPlaybackRunner.ts`):
    everyone the text and that position. Each engine already holds the finished
    patch and swaps it in when the position comes.
 
-A newer update or a stop takes the place of one still being prepared.
+Updates from different people land one after another. A newer update by the same
+person, or a stop, takes the place of theirs.
 
 ## One clock
 
