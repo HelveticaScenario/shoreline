@@ -264,6 +264,33 @@ describe('what plays until an edit is applied', () => {
         expect(playingIn(committed, live)).toEqual(expected);
     });
 
+    it.each([
+        ['$mix([x, y])', '$mix([x])', '$mix([x{, y}])'],
+        ['$mix([x, y, z])', '$mix([x])', '$mix([x{, y}{, z}])'],
+        ['$mix([x, y, z])', '$mix([x, z])', '$mix([x{, y}, z])'],
+        ['$mix([x, y, z])', '$mix([z])', '$mix([{x, }{y, }z])'],
+        ['$mix([x, y])', '$mix([])', '$mix([{x}{, y}])'],
+        ['$f(1, 2, 3)', '$f(1)', '$f(1{, 2}{, 3})'],
+        ['$f(1, 2)', '$f()', '$f({1}{, 2})'],
+        ['$f({ b: 1, c: 2 })', '$f({ b: 1 })', '$f({ b: 1{, c: 2} })'],
+        ['$f({ b: 1, c: 2 })', '$f({ c: 2 })', '$f({{ b: 1,} c: 2 })'],
+        ['x.lpf(1).gain(2)', 'x.gain(2)', 'x{.lpf(1)}.gain(2)'],
+    ])('reads as it did where it was in %s', (committed, live, expected) => {
+        const source = `a: ${live}`;
+        const highlights = dirtyHighlights(
+            computeLiveBufferVisuals(source, {
+                committedSources: new Map([['track:a', `a: ${committed}`]]),
+                isRunningBuffer: true,
+            }).dirtyFacets,
+            false,
+        );
+        const shown = highlights.toReversed().reduce((text, h) => {
+            const at = h.range.endColumn - 1;
+            return `${text.slice(0, at)}{${h.ghost}}${text.slice(at)}`;
+        }, source);
+        expect(shown).toBe(`a: ${expected}`);
+    });
+
     it('is the old value of a name', () => {
         const { dirtyFacets } = computeLiveBufferVisuals(
             'const n = 2\nlead: $saw(n)',

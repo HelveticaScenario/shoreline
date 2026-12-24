@@ -2,6 +2,7 @@ import type { ObjectExpression, Property } from '../ast';
 import {
     committedText,
     committedWith,
+    jointOf,
     listEdits,
     takeFacet,
     type DiffContext,
@@ -85,11 +86,13 @@ export function diffAndSpliceObject(
             return;
         }
         let anchor = Math.min(lObj.start + 1, lObj.end);
+        let hasBefore = false;
         for (let prev = ci - 1; prev >= 0; prev--) {
             const prevKey = propertyKeyName(cObj.properties[prev]);
             const prevLive = prevKey ? lByKey.get(prevKey) : undefined;
             if (prevLive) {
                 anchor = prevLive.end;
+                hasBefore = true;
                 break;
             }
         }
@@ -104,6 +107,13 @@ export function diffAndSpliceObject(
                     start: anchor,
                 },
                 cProp,
+                jointOf(
+                    ctx,
+                    anchor,
+                    lObj.properties.length,
+                    hasBefore,
+                    ci === 0,
+                ),
             )
         ) {
             removed.add(ci);

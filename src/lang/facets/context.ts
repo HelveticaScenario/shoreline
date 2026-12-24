@@ -5,6 +5,7 @@ import {
     makeFacetId,
     type DirtyFacetKind,
     type DirtySlotFacet,
+    type ItemJoint,
 } from './ids';
 import type { FacetParamResolver } from './params';
 
@@ -50,6 +51,7 @@ export function takeFacet(
     label: string,
     liveSpan: SourceSpan,
     committed: SourceSpan | null,
+    joint?: ItemJoint,
 ): boolean {
     const facetId = reportFacet(
         ctx,
@@ -58,6 +60,7 @@ export function takeFacet(
         label,
         liveSpan,
         committed,
+        joint,
     );
     if (!isSelected(ctx, facetId)) {
         return false;
@@ -77,18 +80,41 @@ export function reportFacet(
     label: string,
     { end, start }: SourceSpan,
     committed: SourceSpan | null,
+    joint?: ItemJoint,
 ): string {
     const facetId = makeFacetId(ctx.slotId, facetKey);
     ctx.facets.push({
         committedText: committed && committedText(ctx, committed),
         facetId,
         facetKey,
+        ...(joint && { joint }),
         kind,
         label,
         slotId: ctx.slotId,
         span: { end: end + ctx.liveOffset, start: start + ctx.liveOffset },
     });
     return facetId;
+}
+
+/**
+ * What joins an item taken out of a list to the live items. `at` is where it
+ * was in the live text, `hasBefore` whether a live item comes before it, and
+ * `isFirst` whether it was the first of the committed list.
+ */
+export function jointOf(
+    ctx: DiffContext,
+    at: number,
+    liveCount: number,
+    hasBefore: boolean,
+    isFirst: boolean,
+): ItemJoint {
+    if (hasBefore || liveCount === 0) {
+        return { after: '', before: isFirst ? '' : ', ' };
+    }
+    // The live text keeps its own space after the bracket.
+    return /\s/.test(ctx.liveSource[at] ?? '')
+        ? { after: ',', before: ' ' }
+        : { after: ', ', before: '' };
 }
 
 export function isSelected(ctx: DiffContext, facetId: string): boolean {

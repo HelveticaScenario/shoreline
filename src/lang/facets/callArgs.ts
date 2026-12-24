@@ -5,6 +5,7 @@ import {
     committedText,
     committedWith,
     isSelected,
+    jointOf,
     listEdits,
     liveText,
     reportFacet,
@@ -172,7 +173,7 @@ export function diffAndSpliceCallArgs(
         }
     }
 
-    const anchorStart = Math.max(lStep.node.start, lStep.node.end - 1);
+    const anchor = Math.max(lStep.node.start, lStep.node.end - 1);
     const removable = cArgs.map((cArg, i) => {
         if (i < shared) {
             return null;
@@ -184,10 +185,11 @@ export function diffAndSpliceCallArgs(
             'removed',
             formatFacetLabel(key),
             {
-                end: lStep.node.end,
-                start: anchorStart,
+                end: anchor,
+                start: anchor,
             },
             outerRange(cArg),
+            jointOf(ctx, anchor, lArgs.length, shared > 0, i === 0),
         );
     });
     const removed = new Set<number>();

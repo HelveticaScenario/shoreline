@@ -12,6 +12,7 @@ export {
     parseFacetId,
     type DirtyFacetKind,
     type DirtySlotFacet,
+    type ItemJoint,
     type ParsedFacetId,
     type SlotFacet,
     type SplicedSlotResult,

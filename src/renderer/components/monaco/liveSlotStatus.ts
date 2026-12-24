@@ -6,6 +6,7 @@ import {
     LineIndex,
     parseShoreline,
     type DirtyFacetKind,
+    type ItemJoint,
 } from '@shoreline/lang';
 import type {
     BufferSlotClaims,
@@ -37,6 +38,8 @@ export interface LiveDirtyFacetVisual {
     message: string;
     /** The code that plays until this is applied; null if there is none. */
     playing: string | null;
+    /** What would join `playing` to the list it was taken out of. */
+    joint?: ItemJoint;
 }
 
 export interface LiveBufferVisuals {

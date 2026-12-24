@@ -8,6 +8,7 @@ import {
     liveText,
     reportFacet,
     isSelected,
+    jointOf,
     takeFacet,
     type DiffContext,
     type TextReplace,
@@ -205,6 +206,7 @@ export function diffAndSpliceArray(
                     start: anchor,
                 },
                 outerRange(cEls[ci]),
+                jointOf(ctx, anchor, lEls.length, prevLive !== null, ci === 0),
             );
             if (isSelected(ctx, facetId)) {
                 ctx.applied.add(facetId);

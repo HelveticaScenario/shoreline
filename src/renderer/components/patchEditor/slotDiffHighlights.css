@@ -86,7 +86,9 @@
     margin: 0 4px;
 }
 
+/* Reads as part of the code it was in. */
 .monaco-editor .shoreline-playing-ghost--removed {
+    margin: 0;
     text-decoration: line-through;
 }
 

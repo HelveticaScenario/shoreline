@@ -23,10 +23,18 @@ export interface SlotFacet {
 
 export type DirtyFacetKind = 'modified' | 'added' | 'removed' | 'structural';
 
+/** What joins a list item to the items around it. */
+export interface ItemJoint {
+    readonly before: string;
+    readonly after: string;
+}
+
 export interface DirtySlotFacet extends SlotFacet {
     readonly kind: DirtyFacetKind;
     /** The code this changes, which plays until it is applied; null if added. */
     readonly committedText: string | null;
+    /** For an item taken out of a list, what would join it to those left. */
+    readonly joint?: ItemJoint;
 }
 
 export interface SplicedSlotResult {

@@ -52,7 +52,7 @@ export function createDirtyFacetPusher(
     { claims, lines, peerById, selfId, source }: DirtyFacetContext,
 ): (facet: DirtyFacet, isNewSlot?: boolean) => void {
     return (
-        { committedText, facetId, kind, label, slotId, span },
+        { committedText, facetId, joint, kind, label, slotId, span },
         isNewSlot = false,
     ) => {
         const { end: endOffset, start: startOffset } = span;
@@ -94,6 +94,7 @@ export function createDirtyFacetPusher(
             facetId,
             isOrphaned,
             isSelf,
+            ...(joint && { joint }),
             kind,
             label,
             message,

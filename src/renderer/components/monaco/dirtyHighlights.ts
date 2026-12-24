@@ -91,7 +91,7 @@ export function dirtyHighlights(
             ghost:
                 facet.playing === null || isCommentedOut
                     ? null
-                    : shorten(facet.playing),
+                    : `${facet.joint?.before ?? ''}${shorten(facet.playing)}${facet.joint?.after ?? ''}`,
             hover:
                 facet.playing === null
                     ? facet.message
