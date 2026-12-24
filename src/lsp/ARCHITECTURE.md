@@ -69,6 +69,9 @@ There are two ways to ask tsc:
 5. `tscDiagnostics.ts` maps tsc's errors to the patch and drops those that one
    of the patch's own already covers. `tscMessages.ts` takes generated names out
    and rewords errors about buses and sends.
+6. Where the errors are about a `_`, which stands for code still to be written,
+   the editor shows one hint instead
+   (`src/renderer/components/monaco/languageServer/holeDiagnostics.ts`).
 
 If tsc stops during a check, the check starts over. If tsc cannot run, the
 patch's own errors still show.
