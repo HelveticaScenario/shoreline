@@ -84,7 +84,10 @@
     font-size: 0.85em;
     font-style: italic;
     margin: 0 4px;
-    pointer-events: none;
+}
+
+.monaco-editor .shoreline-playing-ghost--removed {
+    text-decoration: line-through;
 }
 
 .monaco-editor .shoreline-playing-ghost--self {

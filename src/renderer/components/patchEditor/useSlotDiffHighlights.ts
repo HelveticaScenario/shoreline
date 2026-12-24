@@ -37,7 +37,8 @@ interface UseSlotDiffHighlightsParams {
  *   one color for edits you own (`.shoreline-dirty-span--self`) and a distinct
  *   shared color for edits owned by any other peer (`.shoreline-dirty-span--other`)
  *   and another for edits whose owner left (`.shoreline-dirty-span--orphaned`).
- * - After each edit, a ghost of the code that plays until it is applied.
+ * - After each edit, a ghost of the code that plays until it is applied,
+ *   struck through where the edit takes that code out.
  * - Transient 1.8s flash on slots just applied by a patch update, fading out.
  */
 export function useSlotDiffHighlights({
@@ -186,11 +187,11 @@ export function useSlotDiffHighlights({
                                   }),
                             ...(ghost !== null && {
                                 after: {
-                                    content: `▸ ${ghost}`,
+                                    content: isRemoved ? ghost : `▸ ${ghost}`,
                                     cursorStops:
                                         monaco.editor.InjectedTextCursorStops
                                             .Left,
-                                    inlineClassName: `shoreline-playing-ghost shoreline-playing-ghost--${group}`,
+                                    inlineClassName: `shoreline-playing-ghost shoreline-playing-ghost--${group}${isRemoved ? ' shoreline-playing-ghost--removed' : ''}`,
                                 },
                             }),
                         },

@@ -17,12 +17,42 @@ export interface DirtyHighlight {
 
 const GHOST_LENGTH = 28;
 
-/** `code` on one line, cut to a length that leaves the line readable. */
+/** Text in quotes, or one character. */
+const TEXT_OR_CHAR = /(['"`])(?:\\[^]|(?!\1)[^\\])*\1|[^]/g;
+
+/** `code` with `...` for all that is inside its outermost brackets. */
+function collapse(code: string): string {
+    let depth = 0;
+    let isShown = true;
+    let out = '';
+    for (const [part] of code.matchAll(TEXT_OR_CHAR)) {
+        if (')]}'.includes(part)) {
+            depth -= 1;
+        }
+        if (depth === 0) {
+            out += part;
+            isShown = true;
+        } else if (isShown) {
+            out += '...';
+            isShown = false;
+        }
+        if ('([{'.includes(part)) {
+            depth += 1;
+        }
+    }
+    return out;
+}
+
+/** `code` on one line, with only its outline if all of it is too long. */
 function shorten(code: string): string {
     const line = code.replace(/\s+/g, ' ').trim();
-    return line.length > GHOST_LENGTH
-        ? `${line.slice(0, GHOST_LENGTH - 1).trimEnd()}…`
-        : line;
+    if (line.length <= GHOST_LENGTH) {
+        return line;
+    }
+    const outline = collapse(line);
+    return outline.length > GHOST_LENGTH
+        ? `${outline.slice(0, GHOST_LENGTH - 1).trimEnd()}…`
+        : outline;
 }
 
 /** A code block of `code`, fenced by more backticks than it holds in a row. */

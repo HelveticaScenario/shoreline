@@ -217,10 +217,27 @@ describe('dirtyHighlights', () => {
     });
 
     it('shows long code short, and all of it on hover', () => {
-        const playing = '$`c e`\n  .scale("c(major)")\n  .fast(4)';
+        const playing = '$`c e`\n  .scale("c(major)")\n  .rev()';
         const [{ ghost, hover }] = dirtyHighlights([facet({ playing })], true);
-        expect(ghost).toBe('$`c e` .scale("c(major)") .…');
+        expect(ghost).toBe('$`c e` .scale(...) .rev()');
         expect(hover).toContain(`\n\`\`\`typescript\n${playing}\n\`\`\``);
+    });
+
+    it.each([
+        ['.amp($perc($clock._beatTrigger))', '.amp(...)'],
+        [".lpf('800hz', 2)", ".lpf('800hz', 2)"],
+        [
+            '.track({ gain: 4 }).scope().reverb(2)',
+            '.track(...).scope().reverb(…',
+        ],
+        ['.say("a ) in text, and more of it")', '.say(...)'],
+        ['squash: { threshold: 1, ratio: 4, mix: 2 }', 'squash: {...}'],
+        ['[$saw(1), $sine(2), $tri(3), $pulse(4)]', '[...]'],
+        ['$`c2 eb2 <g2 bb2> f2 ab2 c3 d3 f3`', '$`c2 eb2 <g2 bb2> f2 ab2 c3…'],
+    ])('shortens %s to %s', (playing, expected) => {
+        expect(dirtyHighlights([facet({ playing })], true)[0].ghost).toBe(
+            expected,
+        );
     });
 });
 
