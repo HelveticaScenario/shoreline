@@ -83,13 +83,16 @@
 .monaco-editor .shoreline-playing-ghost {
     font-size: 0.85em;
     font-style: italic;
-    text-decoration: line-through;
 }
 
-/* Set apart from the edit that replaces it. Taken out code reads as part of
-   the line it was in. */
 .monaco-editor .shoreline-playing-ghost--replaced {
     margin-right: 4px;
+}
+
+/* Struck through only where nothing replaces it, and flush, to read as part of
+   the line it was in. */
+.monaco-editor .shoreline-playing-ghost--removed {
+    text-decoration: line-through;
 }
 
 .monaco-editor .shoreline-playing-ghost--self {
