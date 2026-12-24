@@ -1,375 +1,251 @@
+import { type Claim, claimsOn } from './claims';
 import { holds, specOf } from './kinds';
-import {
-    type EditLog,
-    type Field,
-    isSameEdit,
-    type Op,
-    type Place,
-    ROOT,
-} from './ops';
+import { isSameEdit, type Op, ROOT } from './ops';
 import { isLive } from './print';
-import { type Names, resolveNames, trackName } from './scope';
+import { type Names, resolveNames } from './scope';
 import { buildTree, fieldKey, type Node, selected, type Tree } from './tree';
 
-/** A field that differs from what plays, and who made it so. */
-export interface PendingEdit {
-    readonly node: string;
-    readonly field: Field;
-    readonly author: string;
-}
-
-/** What in a performer's own code stops their update. */
+/** Code that cannot play, whoever updates it. */
 export interface Problem {
     readonly node: string;
-    /** A name that only someone else's waiting code declares, if not a hole. */
-    readonly name?: string;
+    /** Who has to fix it. */
+    readonly author: string;
+    /** The name that nothing declares any more, or null for a hole. */
+    readonly name: string | null;
 }
 
 export interface Run {
-    /** Why the update is refused. It lands only if there is no problem. */
+    /** What stops the update, in the claims it plays. */
     readonly problems: readonly Problem[];
-    /** What plays once the update lands, or what plays now if it is refused. */
-    readonly tree: Tree;
-    /**
-     * The performer's edits the update leaves out, because they only have a
-     * place inside code someone else has yet to play.
-     */
-    readonly heldBack: readonly PendingEdit[];
+    /** Others' claims that the update makes no sense without. */
+    readonly needs: readonly Claim[];
+    /** What plays if the update lands, or null if it cannot as asked. */
+    readonly tree: Tree | null;
 }
-
-const FIELDS: readonly Field[] = ['kind', 'place', 'value', 'off', 'gap'];
-
-/** Every edit in `live` that is not playing yet. */
-export function pendingEdits(live: Tree, playing: Tree): PendingEdit[] {
-    const pending: PendingEdit[] = [];
-    for (const node of new Set([
-        ...live.nodes.keys(),
-        ...playing.nodes.keys(),
-    ])) {
-        for (const field of FIELDS) {
-            const op = selected(live.selection, node, field);
-            const played = selected(playing.selection, node, field);
-            if (op && !isSameEdit(op, played) && !isDefault(op, played)) {
-                pending.push({ author: op.author, field, node });
-            }
-        }
-    }
-    return pending;
-}
-
-const isDefault = (op: Op, played: Op | undefined) =>
-    !played && op.data === false;
 
 /**
- * What plays when `authors` update, together if there are several: what is
- * playing with their edits made to it, and nobody else's. Code of theirs that
- * is unfinished refuses the whole update, and nobody else's code ever does. An
- * update also settles their edits to code that is not playing yet, which then
- * needs only its own author's update.
+ * What plays when `author` updates: what is playing with all of their claims
+ * made to it, as everyone sees them, and nobody else's. It is refused whole if
+ * any of that is unfinished, and if it needs someone else's claims, unless it
+ * is told to bring those in. Claims it does not need never matter to it.
  */
 export function composeRun(
-    log: EditLog,
     live: Tree,
     playing: Tree,
-    authors: readonly string[],
+    author: string,
+    withNeeds: boolean,
 ): Run {
-    const draft = new Draft(live, playing, choose(log, live, playing, authors));
-    const tree = draft.settle();
-    if (draft.problems.size > 0) {
-        const problems = [...draft.problems.values()];
-        return { heldBack: [], problems, tree: playing };
-    }
-    const heldBack = pendingEdits(live, playing).filter(
-        ({ author: owner, field, node }) =>
-            authors.includes(owner) &&
-            !isSameEdit(
-                selected(live.selection, node, field),
-                selected(tree.selection, node, field),
-            ),
-    );
-    return { heldBack, problems: [], tree };
+    const claims = claimsOn(live, playing);
+    const taken = new Set(claims.filter((claim) => claim.author === author));
+    const update = new Update(live, playing, claims, taken);
+    const tree = update.complete();
+    const needs = [...taken].filter((claim) => claim.author !== author);
+    const problems = taken.size > 0 ? update.problemsIn(tree) : [];
+    const isRefused = problems.length > 0 || (needs.length > 0 && !withNeeds);
+    return { needs, problems, tree: isRefused ? null : tree };
 }
 
-/** The edit of each field that the performer's update starts from. */
-function choose(
-    log: EditLog,
-    live: Tree,
-    playing: Tree,
-    authors: readonly string[],
-): Map<string, Op> {
-    const chosen = new Map<string, Op>();
-    for (const [node, field, edits] of log.entries()) {
-        const now = selected(live.selection, node, field);
-        const played = selected(playing.selection, node, field);
-        // Stays undefined for a field nobody has set of a node that plays.
-        let op: Op | undefined;
-        if (now && authors.includes(now.author)) {
-            op = now;
-        } else if (played) {
-            op = played;
-        } else if (!selected(playing.selection, node, 'kind')) {
-            const own = edits.findLast(({ author }) =>
-                authors.includes(author),
-            );
-            // Code someone else deleted stays deleted, unless that broke this.
-            const isKept =
-                field !== 'place' || now?.data || leavesHole(live, own);
-            op = isKept ? own : undefined;
-        }
-        if (op) {
-            chosen.set(fieldKey(node, field), op);
-        }
-    }
-    return chosen;
-}
-
-/** Whether the place an edit fills is a hole in `live`. */
-function leavesHole(live: Tree, op: Op | undefined): boolean {
-    if (op?.field !== 'place' || !op.data) {
-        return false;
-    }
-    const { parent, slot } = op.data;
-    const node = live.nodes.get(parent);
-    return node !== undefined && isHole(node, slot);
-}
-
-const isHole = ({ kind, slots }: Node, slot: string) =>
-    specOf(kind).slots[slot]?.arity === 'one' && slots[slot].length === 0;
-
-/** Takes back the performer's edits that cannot play, one at a time. */
-class Draft {
-    /** What is wrong in the performer's code as everyone sees it, by place. */
-    readonly problems = new Map<string, Problem>();
-
+/** Claims being put together into something that can play. */
+class Update {
     private readonly liveNames: Names<Node>;
     private readonly playingNames: Names<Node>;
-    private readonly liveDeclared: ReadonlySet<string>;
+    private readonly claimOf = new Map<string, Claim>();
 
     constructor(
         private readonly live: Tree,
         private readonly playing: Tree,
-        private readonly chosen: Map<string, Op>,
+        claims: readonly Claim[],
+        private readonly taken: Set<Claim>,
     ) {
         this.liveNames = resolveNames(live.root);
         this.playingNames = resolveNames(playing.root);
-        this.liveDeclared = new Set(
-            [...live.nodes.values()].filter(isLive).flatMap((node) => {
-                const { kind, value } = node;
-                return kind === 'track'
-                    ? [trackName(value)]
-                    : kind === 'decl'
-                      ? [value]
-                      : [];
-            }),
-        );
-    }
-
-    /** Each step puts one more field back to what plays, so this ends. */
-    settle(): Tree {
-        while (true) {
-            const tree = this.build();
-            if (!this.takeBackOne(tree)) {
-                return tree;
+        for (const claim of claims) {
+            for (const { field, node } of claim.edits) {
+                this.claimOf.set(fieldKey(node, field), claim);
             }
         }
+    }
+
+    /** Takes in what the taken claims need until they need no more. */
+    complete(): Tree {
+        while (true) {
+            const tree = this.build();
+            const needed = this.neededBy(tree).filter(
+                (claim) => !this.taken.has(claim),
+            );
+            if (needed.length === 0) {
+                return tree;
+            }
+            for (const claim of needed) {
+                this.taken.add(claim);
+            }
+        }
+    }
+
+    problemsIn(tree: Tree): Problem[] {
+        const problems: Problem[] = [];
+        const report = (node: string, name: string | null) => {
+            const claim =
+                this.claimsAround(node).find((each) => this.taken.has(each)) ??
+                [...this.taken][0];
+            problems.push({ author: claim.author, name, node });
+        };
+        for (const node of liveNodes(tree)) {
+            if (!holds(node.kind, node.value) || holesOf(node).length > 0) {
+                report(node.id, null);
+            }
+        }
+        for (const [node, declared] of resolveNames(tree.root)) {
+            if (declared === null && this.wasDeclared(node)) {
+                report(node.id, node.value);
+            }
+        }
+        return problems;
     }
 
     /** A node whose new place is impossible stays where it plays. */
     private build(): Tree {
-        const played = this.playing.selection.values();
-        const places = played.filter(({ field }) => field === 'place');
-        return buildTree([...places, ...this.chosen.values()]);
+        const chosen = new Map<string, Op>(this.playing.selection);
+        for (const { edits } of this.taken) {
+            for (const op of edits) {
+                chosen.set(fieldKey(op.node, op.field), op);
+            }
+        }
+        const places = [...this.playing.selection.values()].filter(
+            ({ field }) => field === 'place',
+        );
+        return buildTree([...places, ...chosen.values()]);
     }
 
-    private takeBackOne(tree: Tree): boolean {
+    private neededBy(tree: Tree): Claim[] {
         const names = resolveNames(tree.root);
-        const visit = (node: Node): boolean => {
-            for (const [slot, children] of Object.entries(node.slots)) {
-                if (isHole(node, slot)) {
-                    const now = this.live.nodes.get(node.id);
-                    if (now && now.kind === node.kind && isHole(now, slot)) {
-                        this.problems.set(`${node.id}/${slot}`, {
-                            node: node.id,
-                        });
-                    }
-                    if (this.fillHole(tree, node, slot)) {
-                        return true;
-                    }
-                }
-                if (children.filter(isLive).some(visit)) {
-                    return true;
-                }
-            }
-            return (
-                (this.isBlank(node) || this.isWaiting(node, names)
-                    ? this.takeBackValue(tree, node)
-                    : false) ||
-                (this.isShifted(tree, node) && this.takeBackShifted(tree, node))
-            );
-        };
-        return visit(tree.root);
-    }
-
-    private isBlank({ id, kind, value }: Node): boolean {
-        const isBlank = !holds(kind, value);
-        if (isBlank && this.live.nodes.get(id)?.value === value) {
-            this.problems.set(id, { node: id });
-        }
-        return isBlank;
-    }
-
-    /** Whether a name means something only once someone else updates. */
-    private isWaiting(node: Node, names: Names<Node>): boolean {
-        const { id, kind, value } = node;
-        if (kind !== 'name' || names.get(node) !== null) {
-            return false;
-        }
-        const played = this.playing.nodes.get(id);
-        const wasMissing = played && this.playingNames.get(played) === null;
-        if (wasMissing && played.value === value) {
-            return false;
-        }
-        const now = this.live.nodes.get(id);
-        if (now?.value === value) {
-            const isDeclared = (this.liveNames.get(now) ?? null) !== null;
-            if (isDeclared) {
-                this.problems.set(id, { name: value, node: id });
-            }
-            return isDeclared;
-        }
-        return this.isChanged(id, 'value') && this.liveDeclared.has(value);
-    }
-
-    /**
-     * Whether an argument the performer added or moved would play at another
-     * position than the one it was written at.
-     */
-    private isShifted(tree: Tree, node: Node): boolean {
-        if (!isPositional(node) || !this.isChanged(node.id, 'place')) {
-            return false;
-        }
-        const written = positionOf(this.live, node.id);
-        return written >= 0 && written !== positionOf(tree, node.id);
-    }
-
-    /**
-     * An argument that was only added waits alone for those before it. Where
-     * others were also moved or replaced, the list stays as it plays.
-     */
-    private takeBackShifted(tree: Tree, node: Node): boolean {
-        const parent = tree.parents.get(node.id)!.id;
-        const slot = slotOf(tree, node.id);
-        const played = this.playing.nodes.get(parent)?.slots[slot] ?? [];
-        const isOnlyAdded = !played.some(({ id }) =>
-            this.isChanged(id, 'place'),
-        );
-        return (
-            (isOnlyAdded && this.takeBack(node.id, 'place')) ||
-            this.takeOut(tree, node)
-        );
-    }
-
-    private isChanged(node: string, field: Field): boolean {
-        const played = selected(this.playing.selection, node, field);
-        const op = this.chosen.get(fieldKey(node, field));
-        return !isSameEdit(op, played) && !(op && isDefault(op, played));
-    }
-
-    /** Puts a field back to what plays. False when it is there already. */
-    private takeBack(node: string, field: Field): boolean {
-        if (!this.isChanged(node, field)) {
-            return false;
-        }
-        const played = selected(this.playing.selection, node, field);
-        if (played) {
-            this.chosen.set(fieldKey(node, field), played);
-        } else {
-            this.chosen.delete(fieldKey(node, field));
-        }
-        return true;
-    }
-
-    private fillHole(tree: Tree, node: Node, slot: string): boolean {
-        const [played] = this.playing.nodes.get(node.id)?.slots[slot] ?? [];
-        if (played && this.takeBack(played.id, 'place')) {
-            return true;
-        }
-        return this.takeOut(tree, node);
-    }
-
-    private takeBackValue(tree: Tree, node: Node): boolean {
-        return this.takeBack(node.id, 'value') || this.takeOut(tree, node);
-    }
-
-    /**
-     * Takes back the edit that brought `node` into the patch: one to it, or to
-     * the nearest node around it. Looks first for a node the rest makes sense
-     * without.
-     */
-    private takeOut(tree: Tree, node: Node): boolean {
-        const around: Node[] = [];
-        let at: Node | undefined = node;
-        while (at && at.id !== ROOT) {
-            around.push(at);
-            at = tree.parents.get(at.id);
-        }
-        return (
-            around.some((each) => {
-                const parent = tree.parents.get(each.id)!;
-                return (
-                    this.takeBack(each.id, 'off') ||
-                    (this.canLeaveOut(each, parent) &&
-                        this.takeBackNode(tree, each, parent))
-                );
-            }) ||
-            around.some((each) =>
-                this.takeBackNode(tree, each, tree.parents.get(each.id)!),
-            )
-        );
-    }
-
-    private takeBackNode(tree: Tree, node: Node, parent: Node): boolean {
-        return isPositional(node)
-            ? this.takeBackList(tree, parent.id, node.id)
-            : this.takeBack(node.id, 'place') || this.takeBack(node.id, 'kind');
-    }
-
-    /** Whether `parent` still makes sense without `node`. */
-    private canLeaveOut({ kind }: Node, parent: Node): boolean {
-        return (
-            this.playing.nodes.has(parent.id) ||
-            ['decl', 'method', 'option', 'run', 'track'].includes(kind)
-        );
-    }
-
-    /** Puts every argument of a list back, since one moves the others. */
-    private takeBackList(tree: Tree, parent: string, node: string): boolean {
-        const slot = slotOf(tree, node);
-        const members = [
-            ...(tree.nodes.get(parent)?.slots[slot] ?? []),
-            ...(this.playing.nodes.get(parent)?.slots[slot] ?? []),
+        return [
+            ...[...this.taken].flatMap(({ edits }) =>
+                edits.flatMap((op) => this.neededToHold(tree, op)),
+            ),
+            ...liveNodes(tree).flatMap((node) => this.neededToFill(node)),
+            ...[...names].flatMap(([node, declared]) =>
+                this.neededToMean(node, declared),
+            ),
         ];
-        const taken = members.flatMap(({ id }) => [
-            this.takeBack(id, 'place'),
-            this.takeBack(id, 'kind'),
-            this.takeBack(id, 'off'),
-        ]);
-        return taken.includes(true);
+    }
+
+    /** What an edit needs to do in `tree` what it does for everyone. */
+    private neededToHold(tree: Tree, op: Op): Claim[] {
+        const isThere =
+            !this.live.nodes.has(op.node) || tree.nodes.has(op.node);
+        const held = selected(tree.selection, op.node, op.field);
+        return isThere && isSameEdit(op, held)
+            ? []
+            : this.claimsAround(op.node);
+    }
+
+    /** What fills the holes of a node that everyone sees filled. */
+    private neededToFill(node: Node): Claim[] {
+        const now = this.live.nodes.get(node.id);
+        if (!now) {
+            return holesOf(node).length > 0 ? this.claimsAround(node.id) : [];
+        }
+        return holesOf(node).flatMap((slot) =>
+            now.slots[slot].flatMap(({ id }) => this.claimsAround(id)),
+        );
+    }
+
+    /** What gives a name the meaning that its author sees. */
+    private neededToMean(node: Node, declared: Node | null): Claim[] {
+        const now = this.live.nodes.get(node.id);
+        const seen = now && this.liveNames.get(now);
+        if (now?.value === node.value && seen !== undefined) {
+            const isLost = declared === null && this.wasDeclared(node);
+            if (!seen || seen.id === declared?.id) {
+                return [];
+            }
+            if (!isLost && !this.isOurs(node)) {
+                return [];
+            }
+            // The lines that declare the name come first, then the one it is on.
+            return (
+                [seen, declared, node]
+                    .map((each) => (each ? this.claimsAround(each.id) : []))
+                    .find((claims) =>
+                        claims.some((claim) => !this.taken.has(claim)),
+                    ) ?? []
+            );
+        }
+        // Someone else took out the use of a name this update takes away.
+        return declared === null && this.wasDeclared(node)
+            ? this.claimsAround(node.id)
+            : [];
+    }
+
+    /** Whether this update brings in the use of a name. */
+    private isOurs({ id }: Node): boolean {
+        const played = this.playing.nodes.get(id);
+        const value = this.claimOf.get(fieldKey(id, 'value'));
+        return (
+            !played ||
+            !this.playingNames.has(played) ||
+            (value !== undefined && this.taken.has(value))
+        );
+    }
+
+    private wasDeclared({ id, value }: Node): boolean {
+        const played = this.playing.nodes.get(id);
+        return (
+            played?.value === value && Boolean(this.playingNames.get(played))
+        );
+    }
+
+    /** The claims on a node and on what it is in, now or as it plays. */
+    private claimsAround(node: string): Claim[] {
+        const around = new Set<string>();
+        for (const tree of [this.live, this.playing]) {
+            let at: string | undefined = node;
+            while (at !== undefined && at !== ROOT) {
+                around.add(at);
+                at = tree.parents.get(at)?.id;
+            }
+        }
+        for (const id of [...around]) {
+            // What stands in the slot of a node now is what took it out.
+            const parent = this.playing.parents.get(id);
+            const now = parent && this.live.nodes.get(parent.id);
+            if (now && !this.live.nodes.has(id)) {
+                Object.entries(parent.slots)
+                    .filter(([, played]) => played.some((n) => n.id === id))
+                    .filter(([slot]) => isSingle(now, slot))
+                    .flatMap(([slot]) => now.slots[slot])
+                    .forEach((taker) => around.add(taker.id));
+            }
+        }
+        const claims = [...around].flatMap((id) =>
+            (['value', 'place', 'off'] as const).flatMap(
+                (field) =>
+                    (id === node || field !== 'value') &&
+                    (this.claimOf.get(fieldKey(id, field)) ?? []),
+            ),
+        );
+        return [...new Set(claims.filter((claim) => claim !== false))];
     }
 }
 
-/** Members whose meaning is their position. */
-function isPositional({ kind }: Node): boolean {
-    return kind === 'arg' || kind === 'param' || kind === 'unpack';
+/** The nodes of a tree that are not switched off. */
+function liveNodes({ root }: Tree): Node[] {
+    const found: Node[] = [];
+    const visit = (node: Node) => {
+        found.push(node);
+        Object.values(node.slots).flat().filter(isLive).forEach(visit);
+    };
+    visit(root);
+    return found;
 }
 
-function placeOf(tree: Tree, node: string): Place | undefined {
-    return selected(tree.selection, node, 'place')?.data ?? undefined;
-}
+const isSingle = ({ kind }: Node, slot: string) =>
+    specOf(kind).slots[slot].arity !== 'many';
 
-const slotOf = (tree: Tree, node: string) => placeOf(tree, node)?.slot ?? '';
-
-function positionOf(tree: Tree, node: string): number {
-    const siblings = tree.parents.get(node)?.slots[slotOf(tree, node)] ?? [];
-    return siblings.filter(isLive).findIndex(({ id }) => id === node);
-}
+const holesOf = ({ kind, slots }: Node) =>
+    Object.keys(slots).filter(
+        (slot) =>
+            specOf(kind).slots[slot].arity === 'one' &&
+            slots[slot].length === 0,
+    );

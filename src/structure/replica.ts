@@ -2,7 +2,8 @@ import { Differ } from './diff';
 import { EditLog, type Field, type Fields, type Op } from './ops';
 import { parsePatch } from './parser';
 import { printPatch } from './print';
-import { composeRun, pendingEdits, type PendingEdit, type Run } from './run';
+import { type Claim, claimsOn } from './claims';
+import { composeRun, type Run } from './run';
 import { buildTree, type Node, type Tree } from './tree';
 
 /** How many pieces of code taken out can come back as themselves. */
@@ -40,8 +41,9 @@ export class Replica {
         return printPatch(this.live.root);
     }
 
-    get pending(): readonly PendingEdit[] {
-        return pendingEdits(this.live, this.playing);
+    /** Everything that is not playing yet, and who it is waiting for. */
+    get claims(): readonly Claim[] {
+        return claimsOn(this.live, this.playing);
     }
 
     receive(ops: Iterable<Op>): void {
@@ -88,10 +90,12 @@ export class Replica {
         return this.change((_, emit) => emit(node, field, data));
     }
 
-    /** What plays if these performers update, or else this one. */
-    compose(...authors: readonly string[]): Run {
-        const updating = authors.length > 0 ? authors : [this.author];
-        return composeRun(this.log, this.live, this.playing, updating);
+    /**
+     * What plays if `author` updates. `withNeeds` brings in what others have
+     * claimed that it makes no sense without, as it is at this moment.
+     */
+    compose(author = this.author, withNeeds = false): Run {
+        return composeRun(this.live, this.playing, author, withNeeds);
     }
 
     /**
@@ -99,7 +103,9 @@ export class Replica {
      * update can arrive before the edits in it, so it brings them along.
      */
     commit(tree: Tree): void {
-        this.receive(tree.selection.values());
+        this.receive(
+            [...tree.selection.values()].filter(({ isImplied }) => !isImplied),
+        );
         this.playing = tree;
     }
 
@@ -125,6 +131,13 @@ export class Replica {
                 site: this.site,
             } as Op;
             ops.push(op);
+            if (field === 'place') {
+                const from = this.live.parents.get(node)?.id;
+                const to = (data as Fields['place'])?.parent;
+                if (from !== undefined && from !== to) {
+                    emit(from, 'touch', true);
+                }
+            }
         };
         this.edits += 1;
         const unique = `${this.site}${this.edits.toString(36)}x`;

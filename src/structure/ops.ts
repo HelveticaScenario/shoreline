@@ -14,6 +14,8 @@ export interface Fields {
     readonly off: boolean;
     readonly gap: boolean;
     readonly place: Place | null;
+    /** Set when code is taken out of a node, which leaves no other trace. */
+    readonly touch: true;
 }
 
 export type Field = keyof Fields;
@@ -30,6 +32,8 @@ export type Op = {
         readonly node: string;
         readonly field: F;
         readonly data: Fields[F];
+        /** Set on what follows from other edits, and that nobody made. */
+        readonly isImplied?: true;
     };
 }[Field];
 
@@ -84,23 +88,11 @@ export class EditLog {
         }
     }
 
-    /** The edits of a field, oldest first. */
-    of<F extends Field>(node: string, field: F): readonly OpOf<F>[] {
-        const edits = this.nodes.get(node)?.get(field) ?? [];
-        return edits as readonly OpOf<F>[];
-    }
-
-    *entries(): Generator<[node: string, field: Field, edits: Register]> {
-        for (const [node, fields] of this.nodes) {
-            for (const [field, edits] of fields) {
-                yield [node, field, edits];
-            }
-        }
-    }
-
     *all(): Generator<Op> {
-        for (const [, , edits] of this.entries()) {
-            yield* edits;
+        for (const fields of this.nodes.values()) {
+            for (const edits of fields.values()) {
+                yield* edits;
+            }
         }
     }
 }

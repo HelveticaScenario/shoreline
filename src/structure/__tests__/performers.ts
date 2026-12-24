@@ -97,12 +97,13 @@ export class Jam {
     }
 
     /** The first copy settles what plays, as the host does. */
-    update(...authors: readonly string[]): Tree {
+    update(author: string, withNeeds: boolean): void {
         const [host] = this.copies;
-        const { tree } = host.compose(...authors);
-        host.commit(tree);
-        this.copies.forEach((_, i) => i > 0 && this.inboxes[i].push(tree));
-        return tree;
+        const { tree } = host.compose(author, withNeeds);
+        if (tree) {
+            host.commit(tree);
+            this.copies.forEach((_, i) => i > 0 && this.inboxes[i].push(tree));
+        }
     }
 
     /** Delivers some messages: edits in any order, updates in theirs. */

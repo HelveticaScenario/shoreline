@@ -51,23 +51,39 @@ fits. `parser.ts` reads any text at all and reports what it had to leave out.
 `buildTree` accepts any edits: it leaves out a node that does not fit and a
 move into itself. This is why no merge can fail.
 
+## A claim
+
+A claim (`claims.ts`) is edits that are not playing yet and that only play
+together. Whoever made the last of them holds it, all of it.
+
+- Code that has never played is one claim with everything inside it, whether it
+  is a track, a line, a step or an argument. Any edit in it, even taking a piece
+  out, claims the whole. Blank lines do not count.
+- In code that plays, each value, switch and moved piece is a claim. So is what
+  stands in a slot, and so are the arguments of a call, since adding one moves
+  the others.
+
+Claims follow from the edits and from what plays, so nothing stores them and
+every copy works out the same ones.
+
 ## An update
 
-`composeRun` (`run.ts`) builds what plays from what is playing and the
-performer's own edits. If those leave a hole, or use a name only someone else's
-waiting edit declares, it returns the `problems` and nothing changes: an update
-plays all of a performer's work or none of it. Nobody else's code can refuse it,
-finished or not.
+`composeRun` (`run.ts`) adds all of one performer's claims to what is playing. A
+claim plays whole, as everyone sees it, or not at all. The update is refused for
+one of two reasons:
 
-An edit can also have no place yet, because it is inside code someone else has
-still to play. Such edits are taken back one field at a time, which always ends
-at something that plays, and are returned in `heldBack`.
+1. **Something in it is broken**: a hole, or a name that plays and that nothing
+   would declare any more. These are its `problems`.
+2. **It needs someone else's claim**, such as a `const` they have not played.
+   These are its `needs`, and theirs in turn. The performer can bring them in,
+   and then only a problem in those can refuse the update.
 
-An update also settles the performer's edits to code that is not playing yet,
-so two performers who built something together each update once. A few edits
-only make sense together, such as one performer moving code into a call the
-other has just put around it. Those wait until both update as one, which
-`composeRun` does for any number of authors.
+No other code can refuse it, whatever state it is in.
+
+A run holds what everyone's code was when it was asked for. Claims it brings in
+stay with whoever holds them until it lands, so dropping it changes nothing.
+When it lands, what it held is playing and is no longer claimed, and anything
+written since still is.
 
 ## In the editor
 
