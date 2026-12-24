@@ -29,14 +29,14 @@ function stepText(
     return source.slice(step.dotStart, step.node.end);
 }
 
-/** The live span of a tail step from its `.`, past any comment before it. */
-function liveStepSpan(
-    ctx: DiffContext,
+/** The span of a tail step from its `.`, past any comment before it. */
+function stepSpan(
+    source: string,
     step: { dotStart: number; node: ShorelineNode },
 ) {
     return {
         end: step.node.end,
-        start: skipTrivia(ctx.liveSource, step.dotStart, step.node.end),
+        start: skipTrivia(source, step.dotStart, step.node.end),
     };
 }
 
@@ -55,7 +55,14 @@ function spliceHead(plan: ChainPlan, ctx: DiffContext): string {
         ]);
     const committed = () => (ctx.selected ? committedText(ctx, c0.outer) : '');
     if (!plan.headAligned) {
-        return takeFacet(ctx, joinStep('base'), 'modified', l0.name, l0.node)
+        return takeFacet(
+            ctx,
+            joinStep('base'),
+            'modified',
+            l0.name,
+            l0.node,
+            c0.outer,
+        )
             ? liveText(ctx, l0.outer)
             : committed();
     }
@@ -74,6 +81,7 @@ function spliceHead(plan: ChainPlan, ctx: DiffContext): string {
             'modified',
             'pattern',
             l0.node,
+            c0.node,
         )
             ? liveText(ctx, l0.outer)
             : committed();
@@ -121,7 +129,8 @@ function splicePairedSteps(
             swap.key,
             'modified',
             swap.label,
-            liveStepSpan(ctx, lStep),
+            stepSpan(ctx.liveSource, lStep),
+            stepSpan(ctx.committedSource, plan.cTail[ci]),
         );
         if (ctx.selected) {
             out.set(
@@ -144,7 +153,14 @@ function takeAddedSteps(plan: ChainPlan, ctx: DiffContext): Set<number> {
         }
         const key = plan.joinStep(plan.allocateStepKey(lStep.name, lStep.key));
         if (
-            takeFacet(ctx, key, 'added', lStep.name, liveStepSpan(ctx, lStep))
+            takeFacet(
+                ctx,
+                key,
+                'added',
+                lStep.name,
+                stepSpan(ctx.liveSource, lStep),
+                null,
+            )
         ) {
             taken.add(li);
         }
@@ -178,7 +194,7 @@ function takeRemovedSteps(
         }
         const anchor = prevLi >= 0 ? plan.lTail[prevLi].node.end : headEnd;
         const next = plan.lTail[prevLi + 1];
-        const gapEnd = next ? liveStepSpan(ctx, next).start : lEnd;
+        const gapEnd = next ? stepSpan(ctx.liveSource, next).start : lEnd;
         const span = { end: Math.max(anchor, gapEnd), start: anchor };
         if (
             takeFacet(
@@ -187,6 +203,7 @@ function takeRemovedSteps(
                 'removed',
                 cStep.name,
                 span,
+                stepSpan(ctx.committedSource, cStep),
             )
         ) {
             taken.add(ci);

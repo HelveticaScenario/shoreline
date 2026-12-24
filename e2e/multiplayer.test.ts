@@ -734,7 +734,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     )
                     .toBe(1);
 
-                // Guest applies `.lpf(800)`, then deletes `.lpf(800)` -> removal chip `−lpf` appears!
+                // Guest applies `.lpf(800)`, then deletes `.lpf(800)` -> it shows as a ghost, as it still plays
                 await guest.window.evaluate(() =>
                     window.__TEST_API__!.executePatch(),
                 );
@@ -759,12 +759,12 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 }
                 await expect(
                     host.window
-                        .locator('.shoreline-dirty-removed--other')
+                        .locator('.shoreline-playing-ghost--other')
                         .first(),
                 ).toBeVisible({ timeout: 10_000 });
                 await expect(
                     guest.window
-                        .locator('.shoreline-dirty-removed--self')
+                        .locator('.shoreline-playing-ghost--self')
                         .first(),
                 ).toBeVisible({ timeout: 10_000 });
 
@@ -776,7 +776,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     .poll(
                         () =>
                             host.window
-                                .locator('.shoreline-dirty-removed')
+                                .locator('.shoreline-playing-ghost')
                                 .count(),
                         { timeout: 10_000 },
                     )

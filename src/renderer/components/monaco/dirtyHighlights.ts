@@ -6,10 +6,30 @@ export type DirtyHighlightGroup = 'self' | 'other' | 'orphaned' | 'unclaimed';
 
 export interface DirtyHighlight {
     group: DirtyHighlightGroup;
-    message: string;
     range: IRange;
-    /** What was taken out at an empty `range`; null for text still there. */
-    removed: string | null;
+    /** Markdown: what the edit is, whose, and all of the code that plays. */
+    hover: string;
+    /** The code that plays, in short, to show after `range`. */
+    ghost: string | null;
+    /** Whether nothing is left in the text for the highlight to outline. */
+    isRemoved: boolean;
+}
+
+const GHOST_LENGTH = 28;
+
+/** `code` on one line, cut to a length that leaves the line readable. */
+function shorten(code: string): string {
+    const line = code.replace(/\s+/g, ' ').trim();
+    return line.length > GHOST_LENGTH
+        ? `${line.slice(0, GHOST_LENGTH - 1).trimEnd()}…`
+        : line;
+}
+
+/** A code block of `code`, fenced by more backticks than it holds in a row. */
+function codeBlock(code: string): string {
+    const runs = [...code.matchAll(/`+/g)].map(([ticks]) => ticks.length);
+    const fence = '`'.repeat(Math.max(2, ...runs) + 1);
+    return `${fence}typescript\n${code}\n${fence}`;
 }
 
 function groupOf(
@@ -34,16 +54,25 @@ export function dirtyHighlights(
         const isEmpty =
             facet.startLine === facet.endLine &&
             facet.startColumn === facet.endColumn;
+        // A step taken out by commenting it still shows what it was.
+        const isCommentedOut = facet.kind === 'removed' && !isEmpty;
         return {
             group: groupOf(facet, connected),
-            message: facet.message,
+            ghost:
+                facet.playing === null || isCommentedOut
+                    ? null
+                    : shorten(facet.playing),
+            hover:
+                facet.playing === null
+                    ? facet.message
+                    : `${facet.message}\n\nPlaying:\n\n${codeBlock(facet.playing)}`,
+            isRemoved: facet.kind === 'removed' && isEmpty,
             range: {
                 endColumn: facet.endColumn,
                 endLineNumber: facet.endLine,
                 startColumn: facet.startColumn,
                 startLineNumber: facet.startLine,
             },
-            removed: facet.kind === 'removed' && isEmpty ? facet.label : null,
         };
     });
 }

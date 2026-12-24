@@ -49,8 +49,16 @@ export function takeFacet(
     kind: DirtyFacetKind,
     label: string,
     liveSpan: SourceSpan,
+    committed: SourceSpan | null,
 ): boolean {
-    const facetId = reportFacet(ctx, facetKey, kind, label, liveSpan);
+    const facetId = reportFacet(
+        ctx,
+        facetKey,
+        kind,
+        label,
+        liveSpan,
+        committed,
+    );
     if (!isSelected(ctx, facetId)) {
         return false;
     }
@@ -58,16 +66,21 @@ export function takeFacet(
     return true;
 }
 
-/** Reports a dirty facet at `liveSpan` of the live text, and returns its ID. */
+/**
+ * Reports a dirty facet at a span of the live text, in place of `committed` in
+ * the committed text, and returns its ID.
+ */
 export function reportFacet(
     ctx: DiffContext,
     facetKey: string,
     kind: DirtyFacetKind,
     label: string,
     { end, start }: SourceSpan,
+    committed: SourceSpan | null,
 ): string {
     const facetId = makeFacetId(ctx.slotId, facetKey);
     ctx.facets.push({
+        committedText: committed && committedText(ctx, committed),
         facetId,
         facetKey,
         kind,

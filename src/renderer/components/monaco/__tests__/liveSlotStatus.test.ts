@@ -166,6 +166,7 @@ describe('dirtyHighlights', () => {
         message: 'Unapplied x edit · you',
         ownerName: 'you',
         ownerPeerId: 'peer-a',
+        playing: '800',
         slotId: 'track:a',
         startColumn: 1,
         startLine: 1,
@@ -187,50 +188,73 @@ describe('dirtyHighlights', () => {
         expect(groupOf(nobody, false)).toBe('self');
     });
 
-    it('covers the whole facet, and labels one removed from an empty range', () => {
-        const highlights = dirtyHighlights(
+    it('covers the whole facet, and says where nothing is left of it', () => {
+        const [edited, removed, commentedOut] = dirtyHighlights(
             [
                 facet({ endColumn: 13, endLine: 3 }),
                 facet({
                     endColumn: 6,
-                    endLine: 2,
                     kind: 'removed',
-                    label: 'reverb',
+                    playing: '.reverb(2)',
                     startColumn: 6,
-                    startLine: 2,
                 }),
                 facet({ endColumn: 9, kind: 'removed', startColumn: 6 }),
             ],
             true,
         );
-        expect(highlights.map((h) => [h.range, h.removed])).toEqual([
-            [
-                {
-                    endColumn: 13,
-                    endLineNumber: 3,
-                    startColumn: 1,
-                    startLineNumber: 1,
-                },
-                null,
-            ],
-            [
-                {
-                    endColumn: 6,
-                    endLineNumber: 2,
-                    startColumn: 6,
-                    startLineNumber: 2,
-                },
-                'reverb',
-            ],
-            [
-                {
-                    endColumn: 9,
-                    endLineNumber: 1,
-                    startColumn: 6,
-                    startLineNumber: 1,
-                },
-                null,
-            ],
-        ]);
+        expect(edited).toMatchObject({
+            ghost: '800',
+            isRemoved: false,
+            range: {
+                endColumn: 13,
+                endLineNumber: 3,
+                startColumn: 1,
+                startLineNumber: 1,
+            },
+        });
+        expect(removed).toMatchObject({ ghost: '.reverb(2)', isRemoved: true });
+        expect(commentedOut).toMatchObject({ ghost: null, isRemoved: false });
+    });
+
+    it('shows long code short, and all of it on hover', () => {
+        const playing = '$`c e`\n  .scale("c(major)")\n  .fast(4)';
+        const [{ ghost, hover }] = dirtyHighlights([facet({ playing })], true);
+        expect(ghost).toBe('$`c e` .scale("c(major)") .…');
+        expect(hover).toContain(`\n\`\`\`typescript\n${playing}\n\`\`\``);
+    });
+});
+
+describe('what plays until an edit is applied', () => {
+    const playingIn = (committed: string, live: string) =>
+        computeLiveBufferVisuals(live, {
+            committedSources: new Map([['track:a', committed]]),
+            isRunningBuffer: true,
+        }).dirtyFacets.map(({ playing }) => playing);
+
+    it.each([
+        ["a: $saw('c2')", "a: $saw('d2')", ["'c2'"]],
+        ['a: $saw(1).lpf(800, 2)', 'a: $saw(1)', ['.lpf(800, 2)']],
+        ['a: $saw(1)', 'a: $saw(1).lpf(800)', [null]],
+        ['a: $saw(1).lpf(8)', 'a: $saw(1).hpf(8)', ['.lpf(8)']],
+        ['a: $f(1, 2)', 'a: $f(1)', ['2']],
+        ['a: $f({ b: 1, c: 2 })', 'a: $f({ b: 3 })', ['1', 'c: 2']],
+        ['a: $mix([x, y, z])', 'a: $mix([x, z])', ['y']],
+        ['a: $mix([x, y])', 'a: $mix([y, x])', ['[x, y]']],
+        ['a: $`c e`.fast(2)', 'a: $`c g`.fast(2)', ['$`c e`']],
+        ['a: 1', '_a: 1', ['a']],
+        ['a$bus: x', 'a$group: x', ['$bus']],
+    ])('is the code of %s that %s changes', (committed, live, expected) => {
+        expect(playingIn(committed, live)).toEqual(expected);
+    });
+
+    it('is the old value of a name', () => {
+        const { dirtyFacets } = computeLiveBufferVisuals(
+            'const n = 2\nlead: $saw(n)',
+            {
+                committedSources: new Map([['const:n', 'const n = 1']]),
+                isRunningBuffer: true,
+            },
+        );
+        expect(dirtyFacets.map(({ playing }) => playing)).toEqual(['1', null]);
     });
 });

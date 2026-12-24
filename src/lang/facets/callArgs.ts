@@ -65,7 +65,9 @@ function spliceSpreadCall(
     if (canonicalEqual(cStep.node, lStep.node)) {
         return;
     }
-    if (!takeFacet(ctx, stepKey, 'modified', cStep.name, lStep.node)) {
+    if (
+        !takeFacet(ctx, stepKey, 'modified', cStep.name, lStep.node, cStep.node)
+    ) {
         return;
     }
     const cOpen = callArgsOpenParen(ctx.committedSource, cStep.node);
@@ -162,7 +164,7 @@ export function diffAndSpliceCallArgs(
         const key = argKey(lStep, i);
         const lArg = lArgs[i];
         const label = labelForArgNode(lStep.name, lArgs, i, lArg, key);
-        const facetId = reportFacet(ctx, key, 'added', label, lArg);
+        const facetId = reportFacet(ctx, key, 'added', label, lArg, null);
         addable &&= isSelected(ctx, facetId);
         if (addable) {
             ctx.applied.add(facetId);
@@ -171,15 +173,22 @@ export function diffAndSpliceCallArgs(
     }
 
     const anchorStart = Math.max(lStep.node.start, lStep.node.end - 1);
-    const removable = cArgs.map((_, i) => {
+    const removable = cArgs.map((cArg, i) => {
         if (i < shared) {
             return null;
         }
         const key = argKey(cStep, i);
-        return reportFacet(ctx, key, 'removed', formatFacetLabel(key), {
-            end: lStep.node.end,
-            start: anchorStart,
-        });
+        return reportFacet(
+            ctx,
+            key,
+            'removed',
+            formatFacetLabel(key),
+            {
+                end: lStep.node.end,
+                start: anchorStart,
+            },
+            outerRange(cArg),
+        );
     });
     const removed = new Set<number>();
     for (let i = cArgs.length - 1; i >= shared; i--) {

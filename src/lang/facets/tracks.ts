@@ -31,10 +31,20 @@ export function diffAndSpliceTrack(
         const stateEnd = lTrack.label.start + lPrefixLen + lParts.name.length;
         const label = lState.solo ? 'solo' : lState.mute ? 'mute' : 'mute/solo';
         if (
-            takeFacet(ctx, 'state', 'modified', label, {
-                end: stateEnd,
-                start: lTrack.label.start,
-            })
+            takeFacet(
+                ctx,
+                'state',
+                'modified',
+                label,
+                {
+                    end: stateEnd,
+                    start: lTrack.label.start,
+                },
+                {
+                    end: cTrack.label.start + cPrefixLen + cParts.name.length,
+                    start: cTrack.label.start,
+                },
+            )
         ) {
             nextPrefix = lTrack.label.raw.slice(0, lPrefixLen);
             labelChanged = true;
@@ -50,13 +60,22 @@ export function diffAndSpliceTrack(
                       start: lTrack.label.start + dollarIdx,
                   }
                 : { end: lTrack.label.end, start: lTrack.label.end };
+        const cSuffix =
+            cParts.suffix === null
+                ? null
+                : {
+                      end: cTrack.label.end,
+                      start:
+                          cTrack.label.start +
+                          cTrack.label.raw.indexOf('$', cPrefixLen),
+                  };
         const kind =
             lParts.suffix === null
                 ? 'removed'
                 : cParts.suffix === null
                   ? 'added'
                   : 'modified';
-        if (takeFacet(ctx, 'routing', kind, 'routing', span)) {
+        if (takeFacet(ctx, 'routing', kind, 'routing', span, cSuffix)) {
             nextSuffix = lParts.suffix;
             labelChanged = true;
         }

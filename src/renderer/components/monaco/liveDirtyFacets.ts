@@ -1,6 +1,6 @@
 import {
     facetCovers,
-    type DirtyFacetKind,
+    type DirtySlotFacet,
     type LineIndex,
 } from '@shoreline/lang';
 import type {
@@ -41,6 +41,8 @@ export interface DirtyFacetContext {
     selfId: string | null | undefined;
 }
 
+type DirtyFacet = Omit<DirtySlotFacet, 'facetKey'>;
+
 /**
  * Returns a function that appends the visual for one dirty code span to
  * `dirtyFacets`, with the peer that claimed it and its hover message.
@@ -48,24 +50,12 @@ export interface DirtyFacetContext {
 export function createDirtyFacetPusher(
     dirtyFacets: LiveDirtyFacetVisual[],
     { claims, lines, peerById, selfId, source }: DirtyFacetContext,
-): (
-    slotId: string,
-    facetId: string,
-    kind: DirtyFacetKind,
-    label: string,
-    startOffset: number,
-    endOffset: number,
-    isNewSlot?: boolean,
-) => void {
+): (facet: DirtyFacet, isNewSlot?: boolean) => void {
     return (
-        slotId: string,
-        facetId: string,
-        kind: DirtyFacetKind,
-        label: string,
-        startOffset: number,
-        endOffset: number,
+        { committedText, facetId, kind, label, slotId, span },
         isNewSlot = false,
     ) => {
+        const { end: endOffset, start: startOffset } = span;
         const clampedStart = Math.max(0, Math.min(startOffset, source.length));
         const clampedEnd =
             kind === 'removed' && startOffset === endOffset
@@ -109,6 +99,7 @@ export function createDirtyFacetPusher(
             message,
             ownerName,
             ownerPeerId: claim?.peerId ?? null,
+            playing: committedText,
             slotId,
             startColumn: startPos.character + 1,
             startLine: startPos.line + 1,

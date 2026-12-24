@@ -103,8 +103,9 @@ export function diffAndSpliceExpr(
                   'modified',
                   isPattern ? 'pattern' : fallbackLabel,
                   lNode,
+                  cNode,
               )
-            : takeBody(ctx, lNode, isPattern ? 'pattern' : fallbackLabel)
+            : takeBody(ctx, cNode, lNode, isPattern ? 'pattern' : fallbackLabel)
     ) {
         return liveText(ctx, outerRange(lNode));
     }
@@ -113,10 +114,11 @@ export function diffAndSpliceExpr(
 
 function takeBody(
     ctx: DiffContext,
+    cNode: ShorelineNode,
     lNode: ShorelineNode,
     label: string,
 ): boolean {
-    return takeFacet(ctx, 'body', 'structural', label, lNode);
+    return takeFacet(ctx, 'body', 'structural', label, lNode, cNode);
 }
 
 /**
@@ -134,7 +136,7 @@ export function diffAndSpliceRoot(
     if (ctx.facets.length > reported || sameMeaning(cNode, lNode)) {
         return text;
     }
-    return takeBody(ctx, lNode, label)
+    return takeBody(ctx, cNode, lNode, label)
         ? liveText(ctx, outerRange(lNode))
         : text;
 }

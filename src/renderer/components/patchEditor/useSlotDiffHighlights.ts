@@ -37,6 +37,7 @@ interface UseSlotDiffHighlightsParams {
  *   one color for edits you own (`.shoreline-dirty-span--self`) and a distinct
  *   shared color for edits owned by any other peer (`.shoreline-dirty-span--other`)
  *   and another for edits whose owner left (`.shoreline-dirty-span--orphaned`).
+ * - After each edit, a ghost of the code that plays until it is applied.
  * - Transient 1.8s flash on slots just applied by a patch update, fading out.
  */
 export function useSlotDiffHighlights({
@@ -164,27 +165,34 @@ export function useSlotDiffHighlights({
 
             liveDecorations.set(
                 dirtyHighlights(dirtyFacets, connected).map(
-                    ({ group, message, range, removed }) => ({
+                    ({ ghost, group, hover, isRemoved, range }) => ({
                         options: {
-                            hoverMessage: { value: message },
+                            hoverMessage: { value: hover },
                             overviewRuler: {
                                 color: overviewColorFor(group),
                                 position: monaco.editor.OverviewRulerLane.Left,
                             },
+                            // Typing at the end of an edit stays before its ghost.
                             stickiness:
-                                monaco.editor.TrackedRangeStickiness
-                                    .NeverGrowsWhenTypingAtEdges,
-                            ...(removed === null
-                                ? {
-                                      className: `shoreline-dirty-span shoreline-dirty-span--${group}`,
-                                  }
+                                ghost === null
+                                    ? monaco.editor.TrackedRangeStickiness
+                                          .NeverGrowsWhenTypingAtEdges
+                                    : monaco.editor.TrackedRangeStickiness
+                                          .GrowsOnlyWhenTypingAfter,
+                            ...(isRemoved
+                                ? { showIfCollapsed: true }
                                 : {
-                                      after: {
-                                          content: ` ${removed}`,
-                                          inlineClassName: `shoreline-dirty-removed shoreline-dirty-removed--${group}`,
-                                      },
-                                      showIfCollapsed: true,
+                                      className: `shoreline-dirty-span shoreline-dirty-span--${group}`,
                                   }),
+                            ...(ghost !== null && {
+                                after: {
+                                    content: `▸ ${ghost}`,
+                                    cursorStops:
+                                        monaco.editor.InjectedTextCursorStops
+                                            .Left,
+                                    inlineClassName: `shoreline-playing-ghost shoreline-playing-ghost--${group}`,
+                                },
+                            }),
                         },
                         range,
                     }),

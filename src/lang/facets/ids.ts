@@ -25,6 +25,8 @@ export type DirtyFacetKind = 'modified' | 'added' | 'removed' | 'structural';
 
 export interface DirtySlotFacet extends SlotFacet {
     readonly kind: DirtyFacetKind;
+    /** The code this changes, which plays until it is applied; null if added. */
+    readonly committedText: string | null;
 }
 
 export interface SplicedSlotResult {

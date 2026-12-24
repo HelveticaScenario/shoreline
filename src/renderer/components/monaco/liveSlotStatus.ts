@@ -35,6 +35,8 @@ export interface LiveDirtyFacetVisual {
     /** Its owner left the session with the edit unapplied. */
     isOrphaned: boolean;
     message: string;
+    /** The code that plays until this is applied; null if there is none. */
+    playing: string | null;
 }
 
 export interface LiveBufferVisuals {
@@ -98,12 +100,14 @@ export function computeLiveBufferVisuals(
         const committedText = committedSources.get(slot.id);
         if (committedText === undefined) {
             pushDirtyFacet(
-                slot.id,
-                slot.id,
-                'added',
-                'new',
-                slot.span.start,
-                slot.span.end,
+                {
+                    committedText: null,
+                    facetId: slot.id,
+                    kind: 'added',
+                    label: 'new',
+                    slotId: slot.id,
+                    span: slot.span,
+                },
                 true,
             );
         } else if (committedText !== slot.sourceText) {
@@ -117,14 +121,7 @@ export function computeLiveBufferVisuals(
             const removedSpans = visibleRemovedSpans(source, facets);
             for (const facet of facets) {
                 const span = removedSpans.get(facet) ?? facet.span;
-                pushDirtyFacet(
-                    slot.id,
-                    facet.facetId,
-                    facet.kind,
-                    facet.label,
-                    span.start,
-                    span.end,
-                );
+                pushDirtyFacet({ ...facet, span });
             }
         }
     }

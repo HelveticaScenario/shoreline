@@ -47,7 +47,7 @@ export function diffAndSpliceObject(
         }
         const cProp = cByKey.get(key);
         if (!cProp) {
-            if (takeFacet(ctx, keyOf(key), 'added', key, lProp)) {
+            if (takeFacet(ctx, keyOf(key), 'added', key, lProp, null)) {
                 added.push(ctx.liveSource.slice(lProp.start, lProp.end));
             }
             continue;
@@ -94,10 +94,17 @@ export function diffAndSpliceObject(
             }
         }
         if (
-            takeFacet(ctx, keyOf(key), 'removed', key, {
-                end: anchor,
-                start: anchor,
-            })
+            takeFacet(
+                ctx,
+                keyOf(key),
+                'removed',
+                key,
+                {
+                    end: anchor,
+                    start: anchor,
+                },
+                cProp,
+            )
         ) {
             removed.add(ci);
         }

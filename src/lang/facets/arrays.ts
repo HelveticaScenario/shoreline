@@ -140,7 +140,7 @@ export function diffAndSpliceArray(
     }
 
     if (reordered) {
-        if (takeFacet(ctx, keyAt('order'), 'modified', 'reorder', lArr)) {
+        if (takeFacet(ctx, keyAt('order'), 'modified', 'reorder', lArr, cArr)) {
             return liveText(ctx, lArr);
         }
         return ctx.selected ? committedText(ctx, cArr) : '';
@@ -178,7 +178,14 @@ export function diffAndSpliceArray(
             const itemKey = keyAt(li);
             const lEl = lEls[li];
             if (
-                takeFacet(ctx, itemKey, 'added', formatFacetLabel(itemKey), lEl)
+                takeFacet(
+                    ctx,
+                    itemKey,
+                    'added',
+                    formatFacetLabel(itemKey),
+                    lEl,
+                    null,
+                )
             ) {
                 out.push(liveText(ctx, outerRange(lEl)));
             }
@@ -197,6 +204,7 @@ export function diffAndSpliceArray(
                     end: anchor,
                     start: anchor,
                 },
+                outerRange(cEls[ci]),
             );
             if (isSelected(ctx, facetId)) {
                 ctx.applied.add(facetId);
