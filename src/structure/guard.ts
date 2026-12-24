@@ -112,7 +112,7 @@ function waysToType(
     const close = closeAround(source, at);
     if (close !== null && (key === ',' || key === '=')) {
         const rest = source.slice(at, close + 1);
-        ways.push(put(`${rest} =`, close + 1), put(`${rest} =>`, close + 1));
+        ways.push(put(`${rest} =>`, close + 1));
         ways.push(put(`${rest} => _`, close + 1));
     }
     const long = LONG_MARKS.filter((mark) => mark.startsWith(key));

@@ -12,7 +12,7 @@ export interface Parsed {
     readonly gaps: number;
 }
 
-/** Words of a TypeScript declaration that this language does without. */
+/** Words that declare a name. Which one it is follows from the other lines. */
 const DECLARATION_WORDS = new Set(['const', 'let', 'var']);
 
 /**
@@ -53,12 +53,18 @@ class Parser extends Cursor {
             case 'member':
                 return this.list(sort, () => this.option());
             default:
-                return this.items(sort);
+                return this.items(sort, undefined, true);
         }
     }
 
-    items(sort: Sort, close?: string): Syntax[] {
+    /**
+     * The lines of a patch or a block. One in a block can only give a value to
+     * a name the block declares: functions change nothing outside themselves.
+     * `isPart` text stands among lines that may declare its names.
+     */
+    items(sort: Sort, close?: string, isPart = false): Syntax[] {
         const items: Syntax[] = [];
+        const declared = new Set<string>();
         while (true) {
             const token = this.peek();
             items.push(...this.takeComments(sort));
@@ -72,8 +78,11 @@ class Parser extends Cursor {
             }
             const gap = token.breaks > 1;
             const from = this.at;
-            const item = this.item(sort);
+            const item = this.item(sort, isPart ? null : declared);
             if (item) {
+                if (item.kind === 'decl') {
+                    declared.add(item.value);
+                }
                 items.push({ ...item, gap });
             }
             if (this.at === from) {
@@ -82,7 +91,8 @@ class Parser extends Cursor {
         }
     }
 
-    private item(sort: Sort): Syntax | null {
+    /** A line, below those that declare `declared` in the same list. */
+    private item(sort: Sort, declared: Set<string> | null): Syntax | null {
         const isDeclaration = DECLARATION_WORDS.has(this.peek().text);
         if (isDeclaration || this.is('return')) {
             this.next();
@@ -101,26 +111,17 @@ class Parser extends Cursor {
                 const kind = isDeclaration ? 'decl' : 'track';
                 return node(kind, value, { body: this.need() });
             }
-            if (after.text === '=') {
+            const canAssign =
+                sort === 'item' || !value || (declared?.has(value) ?? true);
+            if (after.text === '=' && (isDeclaration || canAssign)) {
                 this.next();
                 this.next();
                 return node('decl', value, { body: this.need() });
             }
-            if (after.text === '(') {
-                const close = this.pairs.get(this.indexOf(1));
-                if (close && this.tokens[close + 1].text === '=') {
-                    this.next();
-                    const params = this.params();
-                    this.next();
-                    const body = this.body();
-                    return node('decl', value, {
-                        body: [node('lambda', '', { body, params })],
-                    });
-                }
-            }
             if (isDeclaration) {
-                // `let x` names nothing until the line that gives it a value.
+                // `let x` is nothing until the line that gives it a value.
                 this.next();
+                declared?.add(value);
                 return null;
             }
         }

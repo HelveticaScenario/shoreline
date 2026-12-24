@@ -35,7 +35,7 @@ function checkReadsBack(tree: Tree): void {
 /** An update holds no hole, no broken code and nobody else's edit. */
 function checkUpdate(tree: Tree, playing: Tree, author: string): void {
     expect(holesIn(tree.root)).toEqual([]);
-    const run = printPatch(tree.root, 'shoreline');
+    const run = printPatch(tree.root, 'run');
     expect(parseShoreline(run, { cache: false }).broken).toEqual([]);
     for (const node of tree.nodes.keys()) {
         for (const field of FIELDS) {

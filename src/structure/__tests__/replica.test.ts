@@ -135,14 +135,34 @@ describe("edits that need someone else's", () => {
         expect(printPatch(ana.played.root)).toBe(ana.text);
     });
 
-    it('can redeclare a name the other declared', () => {
+    it('can give a name the other declared a new value', () => {
         const { ana, ben } = duet('n = $`c e`\nlead: $saw(n)');
         const ops = ben.write('n = $`c e`\nn = n.fast(2)\nlead: $saw(n)');
         ana.receive(ops);
         expect(played(ana, 'ana')).toBe(tidy('n = $`c e`\nlead: $saw(n)'));
         const { tree } = ana.compose('ben');
-        expect(printPatch(tree.root, 'shoreline')).toBe(
-            'const n_1 = $`c e`\nconst n = n_1.fast(2)\nlead: $saw(n)\n',
+        expect(printPatch(tree.root, 'run')).toBe(
+            'let n = $`c e`\nn = n.fast(2)\nlead: $saw(n)\n',
         );
+    });
+
+    it('keep a name one gives a value while the other takes its first', () => {
+        const source = 'let n = $`c e`\nlead: $saw(1)';
+        const result = together(
+            source,
+            'let n = $`c e`\nn = $`g b`\nlead: $saw(1)',
+            'lead: $saw(1)',
+        );
+        expect(result.both).toBe('const n = $`g b`\nlead: $saw(1)\n');
+    });
+
+    it('share one name when both declare it', () => {
+        const result = together(
+            'lead: $saw(1)',
+            'const n = 1\nlead: $saw(1)',
+            'lead: $saw(1)\nconst n = 2',
+        );
+        expect(result.both).toBe('let n = 1\nlead: $saw(1)\nn = 2\n');
+        expect(result.ben).toBe('lead: $saw(1)\nconst n = 2\n');
     });
 });

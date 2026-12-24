@@ -15,20 +15,25 @@ API.
 
 ## The language
 
-The tree holds Shoreline with the TypeScript taken out:
+The tree is written as Shoreline, with two additions: `_` is a hole, and code
+that is commented out is still in the tree, switched off. A hole never plays:
+what was playing there goes on. Comments that hold no code are notes.
 
-- `name = value` and `name(a, b) = value` declare. A name means the nearest
-  declaration above it, so a name can be declared again.
-- `label: value` is a track, and any call can be a line of its own.
-- `_` is a hole. A hole never plays: what was playing there goes on.
-- Code that is commented out is still in the tree, switched off. Comments that
-  hold no code are notes.
+A name can be given a new value with `let` and `name = value`. Every such line
+is a declaration in the tree, whichever word it starts with, and a name means
+the nearest one above it. `naming.ts` picks the words when a patch is written:
+the first line of a name says `let` if a later one gives it another value, and
+`const` if none does. So taking out the first line, or two performers declaring
+the same name, leaves code that runs.
+
+A line inside a function can give a new value only to a name the function
+declares. What a function did to a variable outside it would depend on when it
+is called, so no one line of the patch would say what a name means, and one
+performer's edits could not be told apart.
 
 `kinds.ts` is the grammar: which pieces there are, what each holds and where it
-fits. `parser.ts` reads any text at all, today's Shoreline included, and
-reports what it had to leave out. `print.ts` writes a tree back, either as this
-language or as the Shoreline the app compiles; for the second, `redeclare.ts`
-gives repeated names names of their own.
+fits. `parser.ts` reads any text at all and reports what it had to leave out.
+`print.ts` writes a tree back, either whole or only the code that runs.
 
 ## An edit
 
@@ -78,9 +83,8 @@ other has just put around it. Those wait until both update as one, which
 
 ## Limits
 
-- Shoreline text declares each name once, so the editor does not offer a second
-  `const` of a name.
-- A patch with code the tree has no place for, such as a loop, runs as written,
+- A patch with code the tree has no place for, such as a loop or a
+  function that changes a variable outside it, runs as written,
   so a `_` in it is an error.
 
 - One value, such as a pattern or a string, is one field: when two performers

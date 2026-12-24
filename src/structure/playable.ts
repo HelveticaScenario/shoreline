@@ -1,7 +1,8 @@
 import { parseShoreline } from '@shoreline/lang';
 import { holds, specOf } from './kinds';
 import { parsePatch } from './parser';
-import { isLive, printPatch } from './print';
+import { separateNames } from './naming';
+import { isLive, linesOf } from './print';
 import { Replica } from './replica';
 import { keyOf, type Syntax } from './syntax';
 
@@ -25,18 +26,25 @@ export function playablePatch(source: string, played: string | null): string {
     editor.write(source);
     const texts = statementTexts(source, editor.live.root.slots.items);
     const { root } = editor.compose().tree;
+    const lines = linesOf(root, 'run').map((line) => line.trim());
+    const isRenamed = separateNames(root) !== root;
     return root.slots.items
         .filter(isLive)
-        .map((item) => {
+        .map((item, i) => {
             const live = editor.live.nodes.get(item.id);
-            const text =
-                live && keyOf(live) === keyOf(item) && texts?.get(live);
-            const slots = { items: [item] };
-            return (
-                text || printPatch({ ...root, slots }, 'shoreline').trimEnd()
-            );
+            const isSame = live && keyOf(live) === keyOf(item) && !isRenamed;
+            const text = isSame ? texts?.get(live) : undefined;
+            return text && startsAlike(text, lines[i]) ? text : lines[i];
         })
         .join('\n;\n');
+}
+
+/** Whether a line can start as `text` does where it has to start as `line`. */
+function startsAlike(text: string, line: string): boolean {
+    const word = (from: string) => /^(?:const|let|var)\b/.exec(from)?.[0];
+    const needed = word(line);
+    const given = word(text);
+    return needed === 'const' ? given !== undefined : needed === given;
 }
 
 /** The text of each statement as it was written, if the two readings agree. */

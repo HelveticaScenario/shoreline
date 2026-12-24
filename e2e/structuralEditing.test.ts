@@ -140,3 +140,16 @@ test('pasting, commenting out and formatting leave the patch whole', async ({
         .poll(() => patchText(window))
         .toBe('a: $saw(`c2`).lpf($sine(2))\nb: $sine(1)');
 });
+
+test('an update keeps the value a variable is being given', async ({
+    window,
+}) => {
+    await setPatch(window, '|let n = 1\nn = 2\na: $saw(n)');
+    expect(await runPatch(window)).toEqual([]);
+    await setPatch(window, 'let n = 1\nn = 2|\na: $saw(n)');
+    await window.keyboard.press('Backspace');
+    await expect
+        .poll(() => patchText(window))
+        .toBe('let n = 1\nn = _\na: $saw(n)');
+    expect(await runPatch(window)).toEqual([]);
+});

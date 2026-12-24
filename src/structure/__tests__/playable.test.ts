@@ -40,6 +40,36 @@ describe('what an update plays', () => {
         expect(playablePatch(source, PLAYED)).toBe(expected.join('\n;\n'));
     });
 
+    it.each([
+        [
+            'let n = _\nn = 2\nlead: $saw(n)\n',
+            ['let n = 1', 'n = 2', 'lead: $saw(n)'],
+        ],
+        [
+            'let n = 1\nn = _\nlead: $sine(n)\n',
+            ['let n = 1', 'n = 5', 'lead: $sine(n)'],
+        ],
+        [
+            'let n = 7\n// n = 5\nlead: $saw(_)\n',
+            ['let n = 7', 'lead: $saw(n)'],
+        ],
+    ])('gives names values as written: %j', (source, expected) => {
+        const played = 'let n = 1\nn = 5\nlead: $saw(n)\n';
+        expect(playablePatch(source, played)).toBe(expected.join('\n;\n'));
+    });
+
+    it('declares a name on its first line that plays', () => {
+        const source = 'let n = _\nn = 2\nlead: $saw(n)\n';
+        expect(playablePatch(source, null)).toBe(
+            ['const n = 2', 'lead: $saw(n)'].join('\n;\n'),
+        );
+    });
+
+    it('is the patch as written where a function changes what is outside', () => {
+        const source = 'let n = 1\nconst f = () => { n = 2 }\nlead: _\n';
+        expect(playablePatch(source, null)).toBe(source);
+    });
+
     it('is only what is finished on a first run', () => {
         const source = 'bass: $saw(1)\nlead: 1 + _\n';
         expect(playablePatch(source, null)).toBe('bass: $saw(1)');

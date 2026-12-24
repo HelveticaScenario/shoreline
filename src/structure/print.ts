@@ -1,21 +1,21 @@
 import { BINARY_PRECEDENCE, holds, type Kind, STATEMENT_WORDS } from './kinds';
 import { isPrimary } from './parser';
 import { isTelling } from './comments';
-import { separateNames } from './redeclare';
+import { declaringWords, separateNames } from './naming';
 import type { Syntax } from './syntax';
 
 const WIDTH = 80;
 const INDENT = '  ';
 
-/**
- * How a patch is written. `shoreline` is the TypeScript dialect the app
- * compiles, which has no room for holes, code that is off, or notes.
- */
-export type Dialect = 'tree' | 'shoreline';
+/** A patch as text: all of it to edit, or only the code that runs. */
+export function printPatch(patch: Syntax, use: 'edit' | 'run' = 'edit') {
+    return linesOf(patch, use).join('');
+}
 
-export function printPatch(patch: Syntax, dialect: Dialect = 'tree'): string {
-    const { slots } = dialect === 'shoreline' ? separateNames(patch) : patch;
-    return new Printer(dialect).lines(slots.items, '');
+/** The text of each line of a patch, or of each that runs. */
+export function linesOf(patch: Syntax, use: 'edit' | 'run'): string[] {
+    const { slots } = use === 'run' ? separateNames(patch) : patch;
+    return new Printer(use === 'run').lines(slots.items, '');
 }
 
 const LAMBDA = 0;
@@ -42,17 +42,23 @@ function precedenceOf({ kind, value }: Syntax): number {
 class Printer {
     private readonly flats = new Map<Syntax, string | null>();
 
-    constructor(private readonly dialect: Dialect) {}
+    private readonly words = new Map<Syntax, string>();
 
-    lines(items: readonly Syntax[], indent: string): string {
-        const isShoreline = this.dialect === 'shoreline';
-        const shown = isShoreline ? items.filter(isLive) : items;
-        return shown
-            .map((item, i) => {
-                const gap = item.gap && i > 0 ? '\n' : '';
-                return `${gap}${indent}${this.member(item, indent).trimEnd()}\n`;
-            })
-            .join('');
+    constructor(private readonly isRun: boolean) {}
+
+    lines(items: readonly Syntax[], indent: string, result?: Syntax): string[] {
+        const shown = this.isRun ? items.filter(isLive) : items;
+        declaringWords(shown).forEach((word, item) =>
+            this.words.set(item, word),
+        );
+        return shown.map((item, i) => {
+            const gap = item.gap && i > 0 ? '\n' : '';
+            const text =
+                item === result
+                    ? `return ${this.child(item.slots.body[0], LAMBDA, (child) => this.write(child, indent))}`
+                    : this.member(item, indent).trimEnd();
+            return `${gap}${indent}${text}\n`;
+        });
     }
 
     /** A member of a list, commented out when it is off. */
@@ -63,7 +69,9 @@ class Printer {
         if (!member.off) {
             return this.write(member, indent) + end;
         }
-        const written = this.write({ ...member, off: false }, '');
+        const on = { ...member, off: false };
+        this.words.set(on, this.words.get(member) ?? '');
+        const written = this.write(on, '');
         const text = end ? written : written.trimEnd();
         const isPlain =
             end === '' && !isStep(member.kind) && !isTelling(member);
@@ -144,11 +152,10 @@ class Printer {
     /** `syntax` with each child written by `write`, adding no line breaks. */
     private text(syntax: Syntax, write: (child: Syntax) => string): string {
         const { kind, slots, value } = syntax;
-        const isShoreline = this.dialect === 'shoreline';
         const slot = (name: string, least = LAMBDA) =>
             this.child(slots[name][0], least, write);
         const list = (name: string) =>
-            (isShoreline ? slots[name].filter(isLive) : slots[name])
+            (this.isRun ? slots[name].filter(isLive) : slots[name])
                 .map(write)
                 .join(', ');
         const named = value || '_';
@@ -167,7 +174,7 @@ class Printer {
             case 'call':
                 return `(${list('args')})`;
             case 'chain': {
-                const steps = isShoreline
+                const steps = this.isRun
                     ? slots.steps.filter(isLive)
                     : slots.steps;
                 return this.head(syntax, write) + steps.map(write).join('');
@@ -175,7 +182,7 @@ class Printer {
             case 'cond':
                 return `${slot('test', CONDITION + 1)} ? ${slot('then')} : ${slot('else')}`;
             case 'decl':
-                return this.declaration(syntax, write);
+                return `${this.words.get(syntax) ?? 'const '}${named} = ${slot('body')}`;
             case 'fill':
                 return `\${${slot('body')}}`;
             case 'index':
@@ -214,7 +221,7 @@ class Printer {
             case 'track': {
                 const body = slot('body');
                 // TypeScript reads a `{` after a label as a block.
-                const isBlock = isShoreline && body.startsWith('{');
+                const isBlock = body.startsWith('{');
                 return `${named}: ${isBlock ? `(${body})` : body}`;
             }
             case 'unary': {
@@ -295,36 +302,12 @@ class Printer {
             : text;
     }
 
-    private declaration(
-        { slots, value }: Syntax,
-        write: (child: Syntax) => string,
-    ): string {
-        const name = value || '_';
-        const body: Syntax | undefined = slots.body[0];
-        if (this.dialect === 'shoreline') {
-            return `const ${name} = ${this.child(body, LAMBDA, write)}`;
-        }
-        if (body?.kind !== 'lambda') {
-            return `${name} = ${this.child(body, LAMBDA, write)}`;
-        }
-        const params = body.slots.params.map(write).join(', ');
-        return `${name}(${params}) = ${this.lambdaBody(body, write)}`;
-    }
-
+    /** Its last line is its result, if it is an expression. */
     private block(items: readonly Syntax[], indent: string): string {
-        const deeper = indent + INDENT;
-        if (this.dialect === 'tree') {
-            return `{\n${this.lines(items, deeper)}${indent}}`;
-        }
-        const live = items.filter(isLive);
-        const last = live.at(-1);
-        if (last?.kind !== 'run') {
-            return `{\n${this.lines(live, deeper)}${indent}}`;
-        }
-        const result = this.child(last.slots.body[0], LAMBDA, (child) =>
-            this.write(child, deeper),
-        );
-        return `{\n${this.lines(live.slice(0, -1), deeper)}${deeper}return ${result}\n${indent}}`;
+        const last = items.findLast(isLive);
+        const result = last?.kind === 'run' ? last : undefined;
+        const lines = this.lines(items, indent + INDENT, result);
+        return `{\n${lines.join('')}${indent}}`;
     }
 
     private group(
@@ -333,8 +316,7 @@ class Printer {
         close: string,
         indent: string,
     ): string {
-        const shown =
-            this.dialect === 'shoreline' ? members.filter(isLive) : members;
+        const shown = this.isRun ? members.filter(isLive) : members;
         if (shown.length === 0) {
             return open + close;
         }
@@ -375,10 +357,9 @@ class Printer {
     }
 
     private brokenChain(syntax: Syntax, indent: string): string {
-        const steps =
-            this.dialect === 'shoreline'
-                ? syntax.slots.steps.filter(isLive)
-                : syntax.slots.steps;
+        const steps = this.isRun
+            ? syntax.slots.steps.filter(isLive)
+            : syntax.slots.steps;
         const deeper = indent + INDENT;
         const first = steps.findIndex((step, i) => {
             const isLed =

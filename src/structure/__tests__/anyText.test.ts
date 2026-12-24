@@ -96,10 +96,7 @@ describe('any text is a patch', () => {
                 source = source.slice(0, at) + added + source.slice(at + cut);
             }
             checkReads(source);
-            const run = printPatch(
-                filled(parsePatch(source).patch),
-                'shoreline',
-            );
+            const run = printPatch(filled(parsePatch(source).patch), 'run');
             const { broken } = parseShoreline(run, { cache: false });
             expect(
                 broken,
