@@ -91,6 +91,22 @@ other has just put around it. Those wait until both update as one, which
   change the same one at once, the later edit wins whole.
 - The log keeps every author's last edit of every field, deleted code included.
 
+## Prior work
+
+The code here is Shoreline's own; these ideas come from others.
+
+- [Hazel](https://hazel.org/): holes, which keep an unfinished program whole.
+- [tylr](https://tylr.fun), Hazel's editor: typing almost as in plain text while
+  the editor supplies what is missing.
+- [Grove](https://arxiv.org/abs/2412.18116): a shared program as pieces with
+  permanent IDs, whose edits can arrive in any order. Grove keeps conflicting
+  edits for people to settle; here the latest wins.
+- Fractional indexing, as David Greenspan describes it and the
+  `fractional-indexing` package implements it: `order.ts` puts an item between two
+  others without renumbering any.
+- Edits ordered by logical clocks, and moves into oneself left out, are common in
+  research on replicated trees.
+
 ## Tests
 
 `__tests__/jam.test.ts` has performers type, delete, move and switch off code over a
