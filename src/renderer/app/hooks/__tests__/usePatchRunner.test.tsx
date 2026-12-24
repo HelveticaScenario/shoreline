@@ -220,29 +220,13 @@ describe('a run', () => {
     });
 });
 
-test('a run with something still to be written plays on what was there', async () => {
-    clearSlotRunState();
-    let code = 'kick: $saw(1).gain(2)';
-    const runner = mountRunner(() => code, true);
-    electronAPI.executeDSL.mockResolvedValue({
-        ...PLAYED,
-        slotDiff: {
-            addedSlots: ['track:kick'],
-            removedSlots: [],
-            unchangedSlots: [],
-            updatedSlots: [],
-        },
-    });
+test('code still to be written refuses the run', async () => {
+    const runner = mountRunner(() => 'kick: $saw(1)\nlead: $saw(_)', true);
     await act(() => runner.submit());
-    expect(electronAPI.executeDSL.mock.lastCall?.[0]).not.toHaveProperty(
-        'editorSource',
+    expect(electronAPI.executeDSL).not.toHaveBeenCalled();
+    expect(errors.fail).toHaveBeenCalledWith(
+        expect.stringContaining('(line 2)'),
     );
-    code = 'kick: $saw(3).gain(_)\nlead: _';
-    await act(() => runner.submit());
-    expect(electronAPI.executeDSL.mock.lastCall?.[0]).toMatchObject({
-        editorSource: code,
-        source: 'kick: $saw(3).gain(2)',
-    });
 });
 
 describe('a run in a session', () => {

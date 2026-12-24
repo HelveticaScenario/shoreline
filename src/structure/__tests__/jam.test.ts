@@ -67,7 +67,13 @@ describe('a jam', () => {
                     }
                     const copy = random.pick(jam.copies);
                     const author = random.pick(NAMES);
-                    const { tree } = copy.compose(author);
+                    const { problems, tree } = copy.compose(author);
+                    if (problems.length > 0) {
+                        expect(tree).toBe(copy.played);
+                        expect(
+                            copy.pending.some((edit) => edit.author === author),
+                        ).toBe(true);
+                    }
                     checkUpdate(tree, copy.played, author);
                     if (random.chance(0.1)) {
                         story.push(`${author} updates`);

@@ -18,12 +18,21 @@ export interface PendingEdit {
     readonly author: string;
 }
 
+/** What in a performer's own code stops their update. */
+export interface Problem {
+    readonly node: string;
+    /** A name that only someone else's waiting code declares, if not a hole. */
+    readonly name?: string;
+}
+
 export interface Run {
-    /** What plays once the update lands. */
+    /** Why the update is refused. It lands only if there is no problem. */
+    readonly problems: readonly Problem[];
+    /** What plays once the update lands, or what plays now if it is refused. */
     readonly tree: Tree;
     /**
-     * The performer's edits the update leaves out: each is unfinished, or
-     * makes no sense without an edit someone else has yet to play.
+     * The performer's edits the update leaves out, because they only have a
+     * place inside code someone else has yet to play.
      */
     readonly heldBack: readonly PendingEdit[];
 }
@@ -53,9 +62,10 @@ const isDefault = (op: Op, played: Op | undefined) =>
 
 /**
  * What plays when `authors` update, together if there are several: what is
- * playing with their edits made to it, and nobody else's. It also settles their edits to code
- * that is not playing yet, which then needs only its own author's update. Where those edits leave a hole, what
- * was playing there stays.
+ * playing with their edits made to it, and nobody else's. Code of theirs that
+ * is unfinished refuses the whole update, and nobody else's code ever does. An
+ * update also settles their edits to code that is not playing yet, which then
+ * needs only its own author's update.
  */
 export function composeRun(
     log: EditLog,
@@ -65,6 +75,10 @@ export function composeRun(
 ): Run {
     const draft = new Draft(live, playing, choose(log, live, playing, authors));
     const tree = draft.settle();
+    if (draft.problems.size > 0) {
+        const problems = [...draft.problems.values()];
+        return { heldBack: [], problems, tree: playing };
+    }
     const heldBack = pendingEdits(live, playing).filter(
         ({ author: owner, field, node }) =>
             authors.includes(owner) &&
@@ -73,7 +87,7 @@ export function composeRun(
                 selected(tree.selection, node, field),
             ),
     );
-    return { heldBack, tree };
+    return { heldBack, problems: [], tree };
 }
 
 /** The edit of each field that the performer's update starts from. */
@@ -87,13 +101,20 @@ function choose(
     for (const [node, field, edits] of log.entries()) {
         const now = selected(live.selection, node, field);
         const played = selected(playing.selection, node, field);
+        // Stays undefined for a field nobody has set of a node that plays.
         let op: Op | undefined;
         if (now && authors.includes(now.author)) {
             op = now;
         } else if (played) {
             op = played;
-        } else if (field !== 'place' || now?.data) {
-            op = edits.findLast(({ author }) => authors.includes(author));
+        } else if (!selected(playing.selection, node, 'kind')) {
+            const own = edits.findLast(({ author }) =>
+                authors.includes(author),
+            );
+            // Code someone else deleted stays deleted, unless that broke this.
+            const isKept =
+                field !== 'place' || now?.data || leavesHole(live, own);
+            op = isKept ? own : undefined;
         }
         if (op) {
             chosen.set(fieldKey(node, field), op);
@@ -102,9 +123,26 @@ function choose(
     return chosen;
 }
 
+/** Whether the place an edit fills is a hole in `live`. */
+function leavesHole(live: Tree, op: Op | undefined): boolean {
+    if (op?.field !== 'place' || !op.data) {
+        return false;
+    }
+    const { parent, slot } = op.data;
+    const node = live.nodes.get(parent);
+    return node !== undefined && isHole(node, slot);
+}
+
+const isHole = ({ kind, slots }: Node, slot: string) =>
+    specOf(kind).slots[slot]?.arity === 'one' && slots[slot].length === 0;
+
 /** Takes back the performer's edits that cannot play, one at a time. */
 class Draft {
+    /** What is wrong in the performer's code as everyone sees it, by place. */
+    readonly problems = new Map<string, Problem>();
+
     private readonly liveNames: Names<Node>;
+    private readonly playingNames: Names<Node>;
     private readonly liveDeclared: ReadonlySet<string>;
 
     constructor(
@@ -113,6 +151,7 @@ class Draft {
         private readonly chosen: Map<string, Op>,
     ) {
         this.liveNames = resolveNames(live.root);
+        this.playingNames = resolveNames(playing.root);
         this.liveDeclared = new Set(
             [...live.nodes.values()].filter(isLive).flatMap((node) => {
                 const { kind, value } = node;
@@ -146,13 +185,16 @@ class Draft {
         const names = resolveNames(tree.root);
         const visit = (node: Node): boolean => {
             for (const [slot, children] of Object.entries(node.slots)) {
-                const { arity } = specOf(node.kind).slots[slot];
-                if (
-                    arity === 'one' &&
-                    children.length === 0 &&
-                    this.fillHole(tree, node, slot)
-                ) {
-                    return true;
+                if (isHole(node, slot)) {
+                    const now = this.live.nodes.get(node.id);
+                    if (now && now.kind === node.kind && isHole(now, slot)) {
+                        this.problems.set(`${node.id}/${slot}`, {
+                            node: node.id,
+                        });
+                    }
+                    if (this.fillHole(tree, node, slot)) {
+                        return true;
+                    }
                 }
                 if (children.filter(isLive).some(visit)) {
                     return true;
@@ -168,8 +210,12 @@ class Draft {
         return visit(tree.root);
     }
 
-    private isBlank({ kind, value }: Node): boolean {
-        return !holds(kind, value);
+    private isBlank({ id, kind, value }: Node): boolean {
+        const isBlank = !holds(kind, value);
+        if (isBlank && this.live.nodes.get(id)?.value === value) {
+            this.problems.set(id, { node: id });
+        }
+        return isBlank;
     }
 
     /** Whether a name means something only once someone else updates. */
@@ -178,9 +224,18 @@ class Draft {
         if (kind !== 'name' || names.get(node) !== null) {
             return false;
         }
+        const played = this.playing.nodes.get(id);
+        const wasMissing = played && this.playingNames.get(played) === null;
+        if (wasMissing && played.value === value) {
+            return false;
+        }
         const now = this.live.nodes.get(id);
         if (now?.value === value) {
-            return (this.liveNames.get(now) ?? null) !== null;
+            const isDeclared = (this.liveNames.get(now) ?? null) !== null;
+            if (isDeclared) {
+                this.problems.set(id, { name: value, node: id });
+            }
+            return isDeclared;
         }
         return this.isChanged(id, 'value') && this.liveDeclared.has(value);
     }

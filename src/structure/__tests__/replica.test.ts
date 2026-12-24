@@ -87,37 +87,58 @@ describe('two performers', () => {
 
 describe('unfinished code', () => {
     it.each([
-        [
-            'bass: $saw(1).lpf(800)',
-            'bass: $saw(1).lpf(_)',
-            'bass: $saw(1).lpf(800)',
-        ],
-        ['bass: $saw(1)', 'bass: $saw(1).lpf(', 'bass: $saw(1).lpf()'],
-        ['bass: $saw(1)', 'bass: $saw(1).', 'bass: $saw(1)'],
-        [
-            'bass: $saw(1)',
-            'bass: $saw(1)\nkick: $sine(',
-            'bass: $saw(1)\nkick: $sine()',
-        ],
-        ['bass: $saw(1)', 'bass: $saw(1)\nkick: ', 'bass: $saw(1)'],
-        ['a = 1 + 2', 'a = 1 + ', 'a = 1 + 2'],
-        ['a = $x(1, 2)', 'a = $x(1, 2, $y(_))', 'a = $x(1, 2)'],
-        ['a = $x({ b: 1 })', 'a = $x({ b: 1, c: })', 'a = $x({ b: 1 })'],
-    ])('%s, typed on to %s, plays %s', (source, typed, expected) => {
-        const { ana } = duet(source);
-        ana.write(typed);
-        expect(played(ana, 'ana')).toBe(tidy(expected));
+        'bass: $saw(2).lpf(_)\nkick: $sine(1)',
+        'bass: $saw(1).lpf(800).\nkick: $sine(2)',
+        'bass: $saw(1).lpf(800)\nkick: $sine(2)\nlead: ',
+        'bass: $mix([$saw(1), $saw(_)])\nkick: $sine(1)',
+        'const _ = 1\nbass: $saw(1).lpf(800)\nkick: $sine(2)',
+    ])('refuses its own author the whole of %j', (typed) => {
+        const { ana, ben } = duet('bass: $saw(1).lpf(800)\nkick: $sine(1)');
+        ben.receive(ana.write(typed));
+        const run = ben.compose('ana');
+        expect(run.problems).toHaveLength(1);
+        expect(run.tree).toBe(ben.played);
+    });
+
+    it('never stops anyone else', () => {
+        const result = duet('bass: $saw(1).lpf(800)\nkick: $sine(1)');
+        const { ana, ben } = result;
+        ben.receive(ana.write('bass: $saw(1).lpf(_)\nkick: '));
+        ben.write('bass: $saw(3).lpf(_)\nkick: ');
+        expect(ben.compose().problems).toEqual([]);
+        expect(played(ben, 'ben')).toBe(
+            tidy('bass: $saw(3).lpf(800)\nkick: $sine(1)'),
+        );
+    });
+
+    it('is not that of someone whose edit another undid', () => {
+        const source = 'const n = 1\nlead: $saw(n)';
+        const { ana, ben } = duet(source);
+        ben.receive(ana.write('// const n = 1\nlead: $saw(n)'));
+        ana.receive(ben.write(source));
+        expect(ana.compose().problems).toEqual([]);
+        expect(played(ana, 'ana')).toBe(tidy(source));
+    });
+
+    it('is not that of someone whose waiting code another broke', () => {
+        const { ana, ben } = duet('bass: $saw(1)');
+        ben.receive(ana.write('bass: $saw(1)\nlead: 1 + 2'));
+        ana.receive(ben.write('bass: $saw(1)\nlead: 1 + _'));
+        expect(ana.compose().problems).toEqual([]);
+        expect(played(ana, 'ana')).toBe(tidy('bass: $saw(1)\nlead: 1 + 2'));
+        ana.commit(ana.compose().tree);
+        expect(ana.compose('ben').problems).toHaveLength(1);
     });
 });
 
 describe("edits that need someone else's", () => {
-    it('wait for the name they use', () => {
+    it('are refused for a name only the other declares', () => {
         const { ana, ben } = duet('lead: $saw(1)');
-        ana.receive(ben.write('notes = $`c e`\nlead: $saw(1)'));
-        ana.write('notes = $`c e`\nlead: $saw(notes).lpf(800)');
+        ana.receive(ben.write('const notes = $`c e`\nlead: $saw(1)'));
+        ana.write('const notes = $`c e`\nlead: $saw(notes).lpf(800)');
         const run = ana.compose();
-        expect(printPatch(run.tree.root)).toBe(tidy('lead: $saw(1).lpf(800)'));
-        expect(run.heldBack.length).toBeGreaterThan(0);
+        expect(run.problems.map(({ name }) => name)).toEqual(['notes']);
+        expect(run.tree).toBe(ana.played);
         ana.commit(ana.compose('ben').tree);
         expect(played(ana, 'ana')).toBe(ana.text);
     });

@@ -16,8 +16,8 @@ API.
 ## The language
 
 The tree is written as Shoreline, with two additions: `_` is a hole, and code
-that is commented out is still in the tree, switched off. A hole never plays:
-what was playing there goes on. Comments that hold no code are notes.
+that is commented out is still in the tree, switched off. A hole stops
+its author's updates and nobody else's. Comments that hold no code are notes.
 
 A name can be given a new value with `let` and `name = value`. Every such line
 is a declaration in the tree, whichever word it starts with, and a name means
@@ -54,10 +54,14 @@ move into itself. This is why no merge can fail.
 ## An update
 
 `composeRun` (`run.ts`) builds what plays from what is playing and the
-performer's own edits. Then it takes back, one field at a time, the edits that
-leave a hole or use a name only someone else's waiting edit declares. What
-plays has no holes, so this always ends at something that does. The edits taken
-back are returned in `heldBack`.
+performer's own edits. If those leave a hole, or use a name only someone else's
+waiting edit declares, it returns the `problems` and nothing changes: an update
+plays all of a performer's work or none of it. Nobody else's code can refuse it,
+finished or not.
+
+An edit can also have no place yet, because it is inside code someone else has
+still to play. Such edits are taken back one field at a time, which always ends
+at something that plays, and are returned in `heldBack`.
 
 An update also settles the performer's edits to code that is not playing yet,
 so two performers who built something together each update once. A few edits
@@ -77,25 +81,21 @@ other has just put around it. Those wait until both update as one, which
 - A key typed at a `_` takes its place. `holes.ts` finds them for the editor.
 - A patch that does not parse, such as an old file, takes any edit, until it
   parses.
-- `playable.ts` decides what Update runs. Where a `_` is left, it builds a run as
-  above from what is playing and the text. The editor's text is sent along, so
-  errors and scopes land in it.
+- A `_` left in the text refuses Update, which says where it is.
 
 ## Limits
 
-- A patch with code the tree has no place for, such as a loop or a
-  function that changes a variable outside it, runs as written,
-  so a `_` in it is an error.
-
-- One value, such as a pattern or a string, is one field: when two performers
-  change the same one at once, the later edit wins whole.
-- The log keeps every author's last edit of every field, deleted code included.
+- The tree has no place for some code, such as a loop or a function that changes
+  a variable outside it.
+- The engine can still refuse an update the tree allows, such as one that leaves
+  out an argument a module needs.
 
 ## Prior work
 
 The code here is Shoreline's own; these ideas come from others.
 
-- [Hazel](https://hazel.org/): holes, which keep an unfinished program whole.
+- [Hazel](https://hazel.org/): holes, which keep an unfinished program whole. Hazel runs
+  a program around its holes; here a hole refuses its author's update.
 - [tylr](https://tylr.fun), Hazel's editor: typing almost as in plain text while
   the editor supplies what is missing.
 - [Grove](https://arxiv.org/abs/2412.18116): a shared program as pieces with

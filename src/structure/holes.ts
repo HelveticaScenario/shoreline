@@ -26,3 +26,19 @@ export function holesIn(source: string): [number, number][] {
     });
     return holes;
 }
+
+/** Why a patch with holes cannot run, or null if it has none. */
+export function unfinishedCode(source: string): string | null {
+    const lines = holesIn(source).map(
+        ([start]) => source.slice(0, start).split('\n').length,
+    );
+    const [first, ...others] = new Set(lines);
+    if (first === undefined) {
+        return null;
+    }
+    const where =
+        others.length > 0
+            ? `lines ${[first, ...others].join(', ')}`
+            : `line ${first}`;
+    return `Still to be written: fill in each _ (${where}), then update again.`;
+}

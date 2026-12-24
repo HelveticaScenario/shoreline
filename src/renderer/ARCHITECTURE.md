@@ -81,7 +81,7 @@ differs from what is playing (`components/patchEditor/useSlotDiffHighlights.ts`)
 `app/hooks/usePatchRunner.ts` owns a run:
 
 1. Write any panel or mixer drag in progress into the text, then read the text.
-   With Structural Editing on, what is still to be written plays on as it was.
+   With Structural Editing on, a `_` still to be written ends the run here.
 2. Send it to main and wait. [The map](../../ARCHITECTURE.md) says what happens
    there. In a session, ask the host to run it.
 3. If the run fails, show why in the error banner, and leave the running patch's

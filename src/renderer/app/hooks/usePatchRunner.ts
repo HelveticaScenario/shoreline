@@ -15,7 +15,7 @@ import {
 import { modelShowsBuffer } from '../../components/monaco/monacoHelpers';
 import { flushActiveSliderDrag } from '../../session/sessionControlDrag';
 import { setInterpolationResolutions } from '../../components/monaco/moduleStateTracking';
-import { playablePatch } from '../../../structure/playable';
+import { unfinishedCode } from '../../../structure/holes';
 import electronAPI from '../../electronAPI';
 import { getActiveEditor } from '../../keybindings/dispatch';
 import type { EqPanelController } from '../../eq/eqPanelController';
@@ -37,7 +37,6 @@ import {
     beginSlotRun,
     clearSlotRunState,
     dropSlotRun,
-    playedSource,
     recordSlotRun,
     renameSlotRunBuffer,
 } from '../slotRunState';
@@ -118,7 +117,7 @@ export function usePatchRunner({
     keyframesController: KeyframesPanelController;
     mixer: MixerController;
     errors: PatchErrors;
-    /** Whether what is still to be written plays on as it was. */
+    /** Whether a run is refused while a `_` stands for missing code. */
     structuralEditing: boolean;
 }) {
     const [isClockRunning, setIsClockRunning] = useState(true);
@@ -473,13 +472,14 @@ export function usePatchRunner({
                 ? null
                 : buffers.find((b) => getBufferId(b) === effectiveBufferId);
         const written = matching ? matching.content : getCode();
-        const code = structuralEditing
-            ? playablePatch(written, playedSource(effectiveBufferId))
-            : written;
+        const unfinished = structuralEditing && unfinishedCode(written);
+        if (unfinished) {
+            errors.fail(unfinished);
+            return;
+        }
         await executeLocal({
             bufferId: effectiveBufferId,
-            code,
-            ...(code === written ? {} : { editorSource: written }),
+            code: written,
             sourceId:
                 effectiveBufferId === activeBufferId
                     ? (activeSourceId ?? null)
