@@ -15,6 +15,7 @@ import {
 import { computeLiveBufferVisuals } from '../monaco/liveSlotStatus';
 import {
     dirtyHighlights,
+    type DirtyHighlight,
     type DirtyHighlightGroup,
 } from '../monaco/dirtyHighlights';
 import { tokens } from '../../design/tokens';
@@ -30,6 +31,25 @@ interface UseSlotDiffHighlightsParams {
     monaco: Monaco | null;
 }
 
+type Ghosted = Pick<DirtyHighlight, 'ghost' | 'range'>;
+
+/** Whether an edit's outline goes on around its ghost, as on one line it can. */
+const isJoined = ({ ghost, range }: Ghosted) =>
+    ghost !== null && range.startLineNumber === range.endLineNumber;
+
+function ghostClass({
+    group,
+    isRemoved,
+    ...ghosted
+}: Omit<DirtyHighlight, 'hover'>): string {
+    const base = `shoreline-playing-ghost shoreline-playing-ghost--${group}`;
+    if (isRemoved) {
+        return `${base} shoreline-playing-ghost--removed`;
+    }
+    const joined = isJoined(ghosted) ? ' shoreline-playing-ghost--joined' : '';
+    return `${base} shoreline-playing-ghost--replaced shoreline-dirty-span shoreline-dirty-span--${group}${joined}`;
+}
+
 /**
  * Visualizes live code state directly inside the Monaco patch buffer:
  * - In-code highlight + crisp outline on every dirty expression/facet
@@ -37,8 +57,8 @@ interface UseSlotDiffHighlightsParams {
  *   one color for edits you own (`.shoreline-dirty-span--self`) and a distinct
  *   shared color for edits owned by any other peer (`.shoreline-dirty-span--other`)
  *   and another for edits whose owner left (`.shoreline-dirty-span--orphaned`).
- * - Before each edit, a ghost of the code that plays until it is applied: with an
- *   arrow to the code that replaces it, or struck through where nothing does.
+ * - A ghost of the code that plays until each edit is applied: at the end of the
+ *   edit's outline, or struck through where nothing replaces it.
  * - Transient 1.8s flash on slots just applied by a patch update, fading out.
  */
 export function useSlotDiffHighlights({
@@ -173,27 +193,32 @@ export function useSlotDiffHighlights({
                                 color: overviewColorFor(group),
                                 position: monaco.editor.OverviewRulerLane.Left,
                             },
-                            // Typing at the start of an edit stays after its ghost.
+                            // Typing at the end of an edit stays before its ghost.
                             stickiness:
                                 ghost === null || isRemoved
                                     ? monaco.editor.TrackedRangeStickiness
                                           .NeverGrowsWhenTypingAtEdges
                                     : monaco.editor.TrackedRangeStickiness
-                                          .GrowsOnlyWhenTypingBefore,
+                                          .GrowsOnlyWhenTypingAfter,
                             ...(isRemoved
                                 ? { showIfCollapsed: true }
                                 : {
-                                      className: `shoreline-dirty-span shoreline-dirty-span--${group}`,
+                                      className: `shoreline-dirty-span shoreline-dirty-span--${group}${isJoined({ ghost, range }) ? ' shoreline-dirty-span--joined' : ''}`,
                                   }),
                             ...(ghost !== null && {
-                                before: {
-                                    content: isRemoved ? ghost : `${ghost} →`,
-                                    cursorStops: isRemoved
-                                        ? monaco.editor.InjectedTextCursorStops
-                                              .Left
-                                        : monaco.editor.InjectedTextCursorStops
-                                              .Right,
-                                    inlineClassName: `shoreline-playing-ghost shoreline-playing-ghost--${group} shoreline-playing-ghost--${isRemoved ? 'removed' : 'replaced'}`,
+                                after: {
+                                    // A space rather than padding, which would shift the caret.
+                                    content: isRemoved ? ghost : ` ← ${ghost}`,
+                                    cursorStops:
+                                        monaco.editor.InjectedTextCursorStops
+                                            .Left,
+                                    inlineClassName: ghostClass({
+                                        ghost,
+                                        group,
+                                        isRemoved,
+                                        range,
+                                    }),
+                                    inlineClassNameAffectsLetterSpacing: true,
                                 },
                             }),
                         },

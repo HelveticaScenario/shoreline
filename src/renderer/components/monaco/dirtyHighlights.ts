@@ -9,7 +9,7 @@ export interface DirtyHighlight {
     range: IRange;
     /** Markdown: what the edit is, whose, and all of the code that plays. */
     hover: string;
-    /** The code that plays, in short, to show before `range`. */
+    /** The code that plays, in short, to show after `range`. */
     ghost: string | null;
     /** Whether nothing is left in the text for the highlight to outline. */
     isRemoved: boolean;

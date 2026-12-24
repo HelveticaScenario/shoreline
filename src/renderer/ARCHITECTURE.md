@@ -75,8 +75,8 @@ What a patch shows inside its code has two parts:
 Playing pattern steps are decorations too
 (`components/monaco/moduleStateTracking.ts`), and so are the marks on code that
 differs from what is playing (`components/patchEditor/useSlotDiffHighlights.ts`).
-Each of those shows the code that still plays before it: with an arrow to what
-replaces it, or struck through where nothing does.
+Each of those shows the code that still plays: inside the end of its outline, or
+struck through where nothing replaces it.
 
 ## Pressing Update
 
