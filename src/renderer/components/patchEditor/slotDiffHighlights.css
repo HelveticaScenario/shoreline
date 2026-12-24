@@ -102,7 +102,13 @@
     vertical-align: top;
 }
 
+/* Laps over the outline by a pixel, since the editor rounds where that ends.
+   The solid ground keeps the two fills from adding up there. */
 .monaco-editor .shoreline-playing-ghost--joined {
+    margin-left: -1px;
+    padding-left: 1px;
+    background-color: var(--bg-primary);
+    background-image: linear-gradient(var(--dirty-fill), var(--dirty-fill));
     border-bottom-left-radius: 0;
     border-top-left-radius: 0;
     box-shadow:
