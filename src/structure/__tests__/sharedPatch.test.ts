@@ -1,6 +1,8 @@
 import { parseShoreline } from '@shoreline/lang';
 import { describe, expect, it } from 'vitest';
 import { SharedPatch } from '../sharedPatch';
+import { keyOf } from '../syntax';
+import { Random, seeds } from './random';
 
 const BASS = "bass:   $saw('c2').lpf( 800, 2 )";
 const LEAD = "lead: $sine('e4')";
@@ -196,4 +198,52 @@ it('reads back what it plays', () => {
     const patch = shared([BASS, LEAD], ['ana', text(LEAD, BASS, '// done')]);
     const { source } = patch.compose('ana', false);
     expect(parseShoreline(source!, { cache: false }).recovered).toBe(false);
+});
+
+describe('a patch whose code comes and goes', () => {
+    const CODE = [
+        "$saw('c2')",
+        "$saw('e3')",
+        '$saw(_)',
+        "$saw('c2', 3)",
+        "$saw('e3').lpf(800)",
+        "$saw('e3').lpf(800, 2).amp(3)",
+        '$mix([$saw(1), $sine(2)])',
+        '$mix([$sine(2)])',
+    ];
+
+    it('always has the tree its text reads as', () => {
+        for (const seed of seeds(40)) {
+            const random = new Random(seed);
+            const lines = ['bass', 'lead'].map((n) => `${n}: ${CODE[0]}`);
+            const patch = shared(lines);
+            const steps = [text(...lines)];
+            for (let k = 0; k < 30; k += 1) {
+                const author = random.pick(['ana', 'ben']);
+                const name = random.pick(['bass', 'lead', 'kick']);
+                const at = lines.findIndex((line) => line.startsWith(name));
+                const line = `${name}: ${random.pick(CODE)}`;
+                if (at < 0) {
+                    lines.splice(random.below(lines.length + 1), 0, line);
+                } else if (random.chance(0.5)) {
+                    lines.splice(at, 1);
+                } else {
+                    lines[at] = line;
+                }
+                patch.edit(text(...lines), author);
+                steps.push(`-- ${author}`, text(...lines));
+                const { tree, written } = patch.now;
+                expect(
+                    keyOf(tree.root),
+                    `seed ${seed}:\n${steps.join('\n')}`,
+                ).toBe(keyOf(written.patch));
+                const update = patch.compose(author, true);
+                if (update.tree && random.chance(0.3)) {
+                    const played = update.source!.split('\n');
+                    patch.commit(update.tree, played);
+                    steps.push('-- plays');
+                }
+            }
+        }
+    });
 });

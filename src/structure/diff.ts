@@ -54,6 +54,8 @@ export class Differ {
     /** Nodes given a new place by this difference. */
     private readonly moved = new Set<string>();
     private readonly pool = new Map<string, Spare[]>();
+    /** The nodes last put in each slot, by `parent/slot`. */
+    private placed: ReadonlyMap<string, readonly string[]> | null = null;
     /** What the nodes made here are. */
     private readonly kinds = new Map<string, Syntax['kind']>();
     private made = 0;
@@ -312,9 +314,15 @@ export class Differ {
         return found;
     }
 
-    /** Gives code that comes back the insides it had when it was taken out. */
+    /** Gives code that comes back just the insides `node` has. */
     private restore(node: Node): void {
         for (const [slot, children] of Object.entries(node.slots)) {
+            const inside = new Set(children.map(({ id }) => id));
+            for (const id of this.placedIn(node.id, slot)) {
+                if (!inside.has(id) && !this.moved.has(id)) {
+                    this.emit(id, 'place', null);
+                }
+            }
             let before: string | undefined;
             children.forEach((child, i) => {
                 const placed = this.placeOf(child);
@@ -347,6 +355,20 @@ export class Differ {
                 this.restore(child);
             });
         }
+    }
+
+    private placedIn(parent: string, slot: string): readonly string[] {
+        if (!this.placed) {
+            const placed = new Map<string, string[]>();
+            for (const op of this.tree.selection.values()) {
+                if (op.field === 'place' && op.data) {
+                    const key = `${op.data.parent}/${op.data.slot}`;
+                    placed.set(key, [...(placed.get(key) ?? []), op.node]);
+                }
+            }
+            this.placed = placed;
+        }
+        return this.placed.get(`${parent}/${slot}`) ?? [];
     }
 
     private placeOf({ id }: Node): Place | null {
