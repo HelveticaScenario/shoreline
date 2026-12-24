@@ -131,6 +131,8 @@ export interface AppConfig {
     font?: MonospaceFont;
     fontLigatures?: boolean;
     fontSize?: number;
+    /** Whether typing always leaves a patch that parses. Default false. */
+    structuralEditing?: boolean;
     prettier?: PrettierConfig;
     lastOpenedFolder?: string;
     audioConfig?: AudioConfig;

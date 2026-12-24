@@ -4,6 +4,7 @@ import {
     type CodeStyle,
     type PatchSlotNode,
 } from '@shoreline/lang';
+import { assembleCommittedSource } from '../../shared/dsl/slotAssembly';
 import type { PatchUpdateDiff } from '../../shared/dsl/slotTypes';
 import {
     applyLiveControlIntentToSlotSources,
@@ -116,6 +117,18 @@ export function recordSlotRun(
         runSeq: currentState.runSeq + 1,
     };
     notify();
+}
+
+/** The patch `bufferId` plays, or null when it plays none. */
+export function playedSource(bufferId: string): string | null {
+    const { bufferId: playing, committedSources } = currentState;
+    return playing === bufferId
+        ? assembleCommittedSource(
+              [...committedSources.values()].map((sourceText) => ({
+                  sourceText,
+              })),
+          )
+        : null;
 }
 
 /** The slots the last recorded run changed, where they are in `source`. */

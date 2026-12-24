@@ -25,6 +25,7 @@ interface SettingsContextValue {
     codeBackdropOpacity: number;
     performanceScale: number;
     performanceView: PerformanceViewSettings;
+    structuralEditing: boolean;
 }
 
 const EMPTY_PRETTIER_CONFIG: PrettierConfig = {};
@@ -68,6 +69,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
             performanceScale: config.performanceScale ?? 1,
             performanceView: performanceViewSettings(config),
             prettierConfig: config.prettier ?? EMPTY_PRETTIER_CONFIG,
+            structuralEditing: config.structuralEditing ?? false,
         }),
         [config],
     );

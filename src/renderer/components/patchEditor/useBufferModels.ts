@@ -153,6 +153,8 @@ export function useBufferModels({
 
     return {
         handleEditorChange,
+        /** Whether the app is writing a buffer's text into its model. */
+        isWriting: () => writingValueRef.current,
         noteModelSynced: (text: string) => valueSync.noteEmitted(text),
     };
 }

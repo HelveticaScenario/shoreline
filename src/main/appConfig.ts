@@ -25,6 +25,7 @@ export const AppConfigSchema = z.object({
     lastSeenVersion: z.string().optional(),
     prettier: z.record(z.string(), z.unknown()).optional(),
     skippedUpdateVersion: z.string().optional(),
+    structuralEditing: z.boolean().optional(),
     codeBackdropOpacity: z.number().min(0).max(1).optional(),
     performanceAspect: z
         .enum(['free', '16:9', '4:3', '1:1', '9:16'])

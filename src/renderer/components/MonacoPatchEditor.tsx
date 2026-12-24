@@ -22,6 +22,7 @@ import { useEditorInstance } from './patchEditor/useEditorInstance';
 import { useEditorMouseGestures } from './patchEditor/useEditorMouseGestures';
 import { useEditorViewZones } from './patchEditor/useEditorViewZones';
 import { useMonacoRegistrations } from './patchEditor/useMonacoRegistrations';
+import { useStructuralEditing } from './patchEditor/useStructuralEditing';
 import { PATCH_LANGUAGE } from './monaco/patchLanguage';
 import { useSessionEditorSync } from '../session/useSessionEditorSync';
 
@@ -82,8 +83,14 @@ export function MonacoPatchEditor({
     const monaco = useCustomMonaco();
     const { editor, handleMount } = useEditorInstance(onEditorChange);
 
-    const { cursorStyle, font, fontLigatures, fontSize, prettierConfig } =
-        useSettings();
+    const {
+        cursorStyle,
+        font,
+        fontLigatures,
+        fontSize,
+        prettierConfig,
+        structuralEditing,
+    } = useSettings();
     const codeStyle = codeStyleFromPrettier(
         resolvePrettierOptions(prettierConfig),
     );
@@ -106,7 +113,7 @@ export function MonacoPatchEditor({
         videoPreviewDecorations,
         videoPreviewZones,
     });
-    const { handleEditorChange, noteModelSynced } = useBufferModels({
+    const { handleEditorChange, isWriting, noteModelSynced } = useBufferModels({
         currentFile,
         editor,
         monaco,
@@ -123,6 +130,12 @@ export function MonacoPatchEditor({
         onRemoteBufferContent,
         openFiles,
     });
+    useStructuralEditing({
+        editor,
+        enabled: structuralEditing,
+        isWriting,
+        monaco,
+    });
     useSlotDiffHighlights({ editor, monaco });
     useCodeDecorations({ editor, monaco, runningBufferId });
     useEditorContextKeys(editor);
@@ -132,13 +145,14 @@ export function MonacoPatchEditor({
         editor,
     });
 
-    // Its own statement, so the object changes only with the appearance:
+    // Its own statement, so the object changes only with the settings:
     // the Editor wrapper calls `updateOptions` for each new one.
     const options = patchEditorOptions({
         cursorStyle,
         font,
         fontLigatures,
         fontSize,
+        structuralEditing,
     });
 
     return (

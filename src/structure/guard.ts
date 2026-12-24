@@ -1,3 +1,4 @@
+import { FORM_AHEAD, HOLE_AHEAD } from './holes';
 import { parsePatch } from './parser';
 import { bracketPairs, type Token, tokenize } from './tokens';
 
@@ -23,7 +24,7 @@ const PARTNERS: Readonly<Record<string, string>> = {
 };
 
 /** Marks that only mean something whole, by the character that starts them. */
-const LONG_MARKS = [':=', '=>', '//', '...', '==', '!=', '&&', '||'];
+const LONG_MARKS = [':=', '=>', '...', '==', '!=', '&&', '||'];
 
 /**
  * Makes an edit so that it leaves no bracket, quote or longer mark in part: an
@@ -33,12 +34,18 @@ const LONG_MARKS = [':=', '=>', '//', '...', '==', '!=', '&&', '||'];
  * place in a patch, which is not made at all.
  */
 export function guardEdit(source: string, edit: TextEdit): Guarded | null {
+    const attempts = waysToEdit(source, edit);
+    return attempts.find(({ text }) => isWhole(text)) ?? null;
+}
+
+/** What an edit could mean, the likeliest first. */
+export function waysToEdit(source: string, edit: TextEdit): Guarded[] {
     const { from, text, to } = edit;
     const isTyped = from === to && text.length === 1;
     const inside = isTyped ? markAround(source, from) : null;
     const step = isTyped ? stepOver(source, from, text) : null;
     if (step !== null || (inside && source[from] === text)) {
-        return { caret: step ?? from + 1, text: source };
+        return [{ caret: step ?? from + 1, text: source }];
     }
     const put = (added: string, after = '', start = from, end = to) => ({
         caret: start + added.length,
@@ -47,36 +54,31 @@ export function guardEdit(source: string, edit: TextEdit): Guarded | null {
     const kept = keptMarks(source, edit);
     const closing = closingFor(text);
     const attempts = [put(text), put(text, kept)];
-    const hole = /^ ?_(?![\p{ID_Continue}$])/u.exec(source.slice(from));
-    if (isTyped && hole && !/[\s,)\]}]/.test(text)) {
-        const lead = hole[0].length - 1;
-        const added = source.slice(from, from + lead) + text;
-        const end = from + hole[0].length;
-        attempts.unshift(put(added, '', from, end));
-        attempts.push(put(added, closing, from, end));
+    const rest = source.slice(to);
+    const hole = HOLE_AHEAD.exec(rest);
+    if (hole) {
+        const end = to + hole[0].length;
+        const lead = hole[0].slice(0, -1);
+        if (text === '') {
+            const form = FORM_AHEAD.exec(rest);
+            attempts.unshift(put('', '', from, end));
+            if (form) {
+                attempts.unshift(put('', '', from, to + form[0].length));
+            }
+        } else if (/^[^\s,)\]}]/.test(text)) {
+            attempts.unshift(put(lead + text, '', from, end));
+            attempts.push(put(lead + text, closing, from, end));
+        } else {
+            attempts.push(put(hole[0] + text, '', from, end));
+        }
     }
     attempts.push(put(text, closing), put(text, closing + kept));
     if (isTyped) {
-        // Parameters are only that with what follows their bracket.
-        const close = closeAround(source, from);
-        if (close !== null && (text === ',' || text === '=')) {
-            const rest = source.slice(to, close + 1);
-            for (const mark of [' =', ' =>']) {
-                attempts.push(put(text, rest + mark, from, close + 1));
-            }
-        }
-        if (text === '/') {
+        attempts.push(...waysToType(source, from, text, inside));
+        const isLineStart = /(?:^|\n)[ \t]*$/.test(source.slice(0, from));
+        if (text === '/' && isLineStart && isCode(source, from)) {
             // A comment takes the rest of its line, so that moves down.
-            attempts.push(put(text, '\n'), put(text, '/\n'));
-        }
-        const long = LONG_MARKS.filter((mark) => mark.startsWith(text));
-        attempts.push(...long.map((mark) => put(text, mark.slice(1))));
-        if (inside && /\d/.test(text) && source[inside.start] === '.') {
-            // The first dot was that of a number.
-            attempts.unshift(put(`.${text}`, '', inside.start, inside.end));
-        }
-        if (inside) {
-            attempts.push(put(text, '', inside.end, inside.end));
+            attempts.unshift(put(text, '/'), put(text, '/\n'));
         }
     } else if (text === '') {
         const cut = markAround(source, from) ?? markAround(source, to);
@@ -85,7 +87,40 @@ export function guardEdit(source: string, edit: TextEdit): Guarded | null {
             attempts.push(put('', '', start, Math.max(cut.end, to)));
         }
     }
-    return attempts.find((attempt) => isWhole(attempt.text)) ?? null;
+    const isNumber = inside && source[inside.start] === '.' && /\d/.test(text);
+    if (isNumber) {
+        // The first dot was that of a number.
+        const end = inside.end + (source[inside.end] === '_' ? 1 : 0);
+        attempts.unshift(put(`.${text}`, '', inside.start, end));
+    }
+    return attempts;
+}
+
+/** What one key could start or finish, by adding what comes with it. */
+function waysToType(
+    source: string,
+    at: number,
+    key: string,
+    inside: Mark | null,
+): Guarded[] {
+    const put = (after: string, end = at, start = at) => ({
+        caret: start + 1,
+        text: source.slice(0, start) + key + after + source.slice(end),
+    });
+    const ways: Guarded[] = [];
+    // Parameters are only that with what follows their bracket.
+    const close = closeAround(source, at);
+    if (close !== null && (key === ',' || key === '=')) {
+        const rest = source.slice(at, close + 1);
+        ways.push(put(`${rest} =`, close + 1), put(`${rest} =>`, close + 1));
+        ways.push(put(`${rest} => _`, close + 1));
+    }
+    const long = LONG_MARKS.filter((mark) => mark.startsWith(key));
+    ways.push(...long.map((mark) => put(mark.slice(1))));
+    if (inside) {
+        ways.push(put('', inside.end, inside.end));
+    }
+    return ways;
 }
 
 /** Where the brackets around `at` close, if they are parentheses. */
@@ -102,12 +137,23 @@ function closeAround(source: string, at: number): number | null {
     return inner?.[0].text === '(' ? inner[1].start : null;
 }
 
+/** Whether `at` is in code, rather than in text or a comment. */
+export function isCode(source: string, at: number): boolean {
+    return !tokenize(source).some(
+        ({ end, kind, start }) =>
+            (kind === 'str' && start < at && at < end) ||
+            (kind === 'comment' && start < at && at <= end),
+    );
+}
+
+interface Mark {
+    readonly start: number;
+    readonly end: number;
+}
+
 /** The longer mark that `at` is in the middle of. */
-function markAround(
-    source: string,
-    at: number,
-): { start: number; end: number } | null {
-    for (const mark of LONG_MARKS) {
+export function markAround(source: string, at: number): Mark | null {
+    for (const mark of [...LONG_MARKS, '//']) {
         for (let k = 1; k < mark.length; k += 1) {
             if (k <= at && source.startsWith(mark, at - k)) {
                 return { end: at - k + mark.length, start: at - k };
@@ -162,8 +208,16 @@ function stepOver(source: string, at: number, key: string): number | null {
     if (key === '=' && after) {
         return at + after[0].indexOf('=') + 1;
     }
-    if (key === ' ' && /^ =/.test(rest)) {
+    if (key === ' ' && /^ (?:=|: _|_(?![\p{ID_Continue}$]))/u.test(rest)) {
         return at + 1;
+    }
+    const otherwise = /^\s*:(?= _)/.exec(rest);
+    if (key === ':' && otherwise) {
+        return at + otherwise[0].length;
+    }
+    if (/^[)\]}]$/.test(key) && HOLE_AHEAD.test(rest)) {
+        const { length } = HOLE_AHEAD.exec(rest)![0];
+        return stepOver(source, at + length, key);
     }
     const end = at + rest.search(/\S/);
     if (source[end] !== key) {

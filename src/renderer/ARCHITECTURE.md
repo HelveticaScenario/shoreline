@@ -58,6 +58,11 @@ per buffer, so each keeps its undo history. Typing goes from the model to React.
 Text goes the other way only when the editor did not produce it, such as a reload
 from disk (`components/patchEditor/useBufferModels.ts`).
 
+With Structural Editing on, `components/patchEditor/structuralEdits.ts` follows
+each edit with a correction in the same undo step, so the patch always parses:
+see [the patch tree](../structure/ARCHITECTURE.md). Undo, reloads and buffers a
+session shares are left alone.
+
 What a patch shows inside its code has two parts:
 
 - **Anchors.** A run reports where in the text each scope, control and panel is.
@@ -76,6 +81,7 @@ differs from what is playing (`components/patchEditor/useSlotDiffHighlights.ts`)
 `app/hooks/usePatchRunner.ts` owns a run:
 
 1. Write any panel or mixer drag in progress into the text, then read the text.
+   With Structural Editing on, what is still to be written plays on as it was.
 2. Send it to main and wait. [The map](../../ARCHITECTURE.md) says what happens
    there. In a session, ask the host to run it.
 3. If the run fails, show why in the error banner, and leave the running patch's

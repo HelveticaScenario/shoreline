@@ -78,7 +78,10 @@ const panel = {
 let mixer: MixerController;
 
 /** A mounted runner, whose fields follow each render. */
-function mountRunner(getCode = () => 'kick: $saw(1)') {
+function mountRunner(
+    getCode = () => 'kick: $saw(1)',
+    structuralEditing = false,
+) {
     const runner = {} as ReturnType<typeof usePatchRunner>;
     mixer = new MixerController({
         setMixerMuteSolo: () => Promise.resolve({}),
@@ -97,6 +100,7 @@ function mountRunner(getCode = () => 'kick: $saw(1)') {
                 keyframesController:
                     panel as unknown as KeyframesPanelController,
                 mixer,
+                structuralEditing,
             }),
         );
         return null;
@@ -213,6 +217,31 @@ describe('a run', () => {
         expect(runner.runningBufferId).toBe('song.sl');
         expect(runner.patchUi.sliderDefs).toEqual([SLIDER]);
         expect(errors.clear).toHaveBeenCalledOnce();
+    });
+});
+
+test('a run with something still to be written plays on what was there', async () => {
+    clearSlotRunState();
+    let code = 'kick: $saw(1).gain(2)';
+    const runner = mountRunner(() => code, true);
+    electronAPI.executeDSL.mockResolvedValue({
+        ...PLAYED,
+        slotDiff: {
+            addedSlots: ['track:kick'],
+            removedSlots: [],
+            unchangedSlots: [],
+            updatedSlots: [],
+        },
+    });
+    await act(() => runner.submit());
+    expect(electronAPI.executeDSL.mock.lastCall?.[0]).not.toHaveProperty(
+        'editorSource',
+    );
+    code = 'kick: $saw(3).gain(_)\nlead: _';
+    await act(() => runner.submit());
+    expect(electronAPI.executeDSL.mock.lastCall?.[0]).toMatchObject({
+        editorSource: code,
+        source: 'kick: $saw(3).gain(2)',
     });
 });
 

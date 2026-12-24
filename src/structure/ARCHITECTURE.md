@@ -7,8 +7,8 @@ whatever order it reaches each of them, two things hold:
 - **An update plays one performer's edits.** It holds what was playing plus
   their own changes, and nothing anyone else has yet to play.
 
-Nothing outside this folder uses it: the app's editor and sessions work on
-text. It depends only on `@shoreline/lang`, and uses no Node, Electron or DOM
+The editor uses it for one performer while Structural Editing is on in the
+settings. Files stay ordinary Shoreline, and sessions work on text. It depends only on `@shoreline/lang`, and uses no Node, Electron or DOM
 API.
 
 **Covers:** `src/structure/`
@@ -60,7 +60,28 @@ only make sense together, such as one performer moving code into a call the
 other has just put around it. Those wait until both update as one, which
 `composeRun` does for any number of authors.
 
+## In the editor
+
+`src/renderer/components/patchEditor/structuralEdits.ts` hands each edit to
+`settle.ts`, which completes it, leaves it or takes it back.
+
+- `typing.ts` does this for Shoreline text. It tries what the edit could mean,
+  the likeliest first, and takes the first that `@shoreline/lang` parses, with a
+  `_` at the caret where code is missing. It works on the statements the edit
+  touches, and those around them stay as they are.
+- A key typed at a `_` takes its place. `holes.ts` finds them for the editor.
+- A patch that does not parse, such as an old file, takes any edit, until it
+  parses.
+- `playable.ts` decides what Update runs. Where a `_` is left, it builds a run as
+  above from what is playing and the text. The editor's text is sent along, so
+  errors and scopes land in it.
+
 ## Limits
+
+- Shoreline text declares each name once, so the editor does not offer a second
+  `const` of a name.
+- A patch with code the tree has no place for, such as a loop, runs as written,
+  so a `_` in it is an error.
 
 - One value, such as a pattern or a string, is one field: when two performers
   change the same one at once, the later edit wins whole.
