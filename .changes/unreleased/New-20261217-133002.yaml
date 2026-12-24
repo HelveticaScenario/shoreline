@@ -1,3 +1,3 @@
 kind: New
-body: 'In a session, edits that are not playing yet are outlined: one color for yours, another for everyone else''s. An edit belongs to whoever changed it last. If someone leaves, their edits turn a third color and wait for them to come back, or for someone else to change them. Beside each edit, in a session or alone, a faint ghost shows the code that is still playing.'
+body: 'In a session, edits that are not playing yet are outlined: one color for yours, another for everyone else''s. An edit belongs to whoever changed it last. If someone leaves, their edits turn a third color and wait for them to come back, or for someone else to change them. Before each edit, in a session or alone, the code that is still playing shows faintly, crossed out.'
 time: 2026-12-17T13:30:02.000000-05:00

@@ -37,8 +37,7 @@ interface UseSlotDiffHighlightsParams {
  *   one color for edits you own (`.shoreline-dirty-span--self`) and a distinct
  *   shared color for edits owned by any other peer (`.shoreline-dirty-span--other`)
  *   and another for edits whose owner left (`.shoreline-dirty-span--orphaned`).
- * - After each edit, a ghost of the code that plays until it is applied,
- *   struck through where the edit takes that code out.
+ * - Before each edit, struck through, the code that plays until it is applied.
  * - Transient 1.8s flash on slots just applied by a patch update, fading out.
  */
 export function useSlotDiffHighlights({
@@ -173,25 +172,27 @@ export function useSlotDiffHighlights({
                                 color: overviewColorFor(group),
                                 position: monaco.editor.OverviewRulerLane.Left,
                             },
-                            // Typing at the end of an edit stays before its ghost.
+                            // Typing at the start of an edit stays after its ghost.
                             stickiness:
-                                ghost === null
+                                ghost === null || isRemoved
                                     ? monaco.editor.TrackedRangeStickiness
                                           .NeverGrowsWhenTypingAtEdges
                                     : monaco.editor.TrackedRangeStickiness
-                                          .GrowsOnlyWhenTypingAfter,
+                                          .GrowsOnlyWhenTypingBefore,
                             ...(isRemoved
                                 ? { showIfCollapsed: true }
                                 : {
                                       className: `shoreline-dirty-span shoreline-dirty-span--${group}`,
                                   }),
                             ...(ghost !== null && {
-                                after: {
-                                    content: isRemoved ? ghost : `▸ ${ghost}`,
-                                    cursorStops:
-                                        monaco.editor.InjectedTextCursorStops
-                                            .Left,
-                                    inlineClassName: `shoreline-playing-ghost shoreline-playing-ghost--${group}${isRemoved ? ' shoreline-playing-ghost--removed' : ''}`,
+                                before: {
+                                    content: ghost,
+                                    cursorStops: isRemoved
+                                        ? monaco.editor.InjectedTextCursorStops
+                                              .Left
+                                        : monaco.editor.InjectedTextCursorStops
+                                              .Right,
+                                    inlineClassName: `shoreline-playing-ghost shoreline-playing-ghost--${group}${isRemoved ? '' : ' shoreline-playing-ghost--replaced'}`,
                                 },
                             }),
                         },
