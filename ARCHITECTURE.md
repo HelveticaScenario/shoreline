@@ -11,6 +11,8 @@ hold everywhere. Each area has a page of its own, beside its code:
 
 - [The language](src/lang/ARCHITECTURE.md): parsing, checking and lowering a
   patch.
+- [The patch tree](src/structure/ARCHITECTURE.md): a patch as a shared tree
+  that is never broken; no part of the app uses it yet.
 - [Patch runs](src/main/dsl/ARCHITECTURE.md): from a patch's text to an update
   that plays.
 - [Patterns](crates/modular_pattern/ARCHITECTURE.md): from pattern text to
