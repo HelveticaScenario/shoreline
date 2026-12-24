@@ -77,7 +77,7 @@ Playing pattern steps are decorations too
 differs from what is playing (`components/patchEditor/useSlotDiffHighlights.ts`).
 Each of those shows the code that still plays: inside the end of its outline, or
 struck through where nothing replaces it. A statement that is gone from the text
-is struck through on a line of its own (`removedSlotZones.ts`).
+is struck through on a line of its own (`components/monaco/removedSlotZones.ts`).
 
 ## Pressing Update
 
