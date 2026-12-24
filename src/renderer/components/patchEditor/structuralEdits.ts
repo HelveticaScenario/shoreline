@@ -1,7 +1,8 @@
+import { parseShoreline } from '@shoreline/lang';
 import type { editor, IPosition } from 'monaco-editor';
 import { holesIn } from '../../../structure/holes';
 import { changeBetween, settleEdit } from '../../../structure/settle';
-import type { TextEdit } from '../../../structure/guard';
+import type { TextEdit } from '../../../structure/marks';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import { isSessionApplyingRemote } from '../../session/sessionBridge';
 import { showEditorMessage } from '../monaco/languageServer/languageCommands';
@@ -9,12 +10,15 @@ import { PATCH_LANGUAGE } from '../monaco/patchLanguage';
 import { rangeOfSpan } from '../monaco/positions';
 import './structuralEdits.css';
 
-const REFUSED = 'That would leave code that cannot be read.';
+const REFUSED = 'That paste would leave code that cannot be read.';
+
+type Span = readonly [number, number];
 
 /**
- * Keeps the patch in `editor` one that parses: each edit is completed, with a
- * `_` where code is missing, or taken back. The correction follows the edit
- * before anything is drawn, in the same undo step. Undo, writes for which
+ * Keeps the patch in `editor` one that parses where it can be: each edit is
+ * completed, with a `_` where code is missing. What nothing completes stays,
+ * marked, and only a paste is taken back for it. The correction follows the
+ * edit before anything is drawn, in the same undo step. Undo, writes for which
  * `isAppWrite` holds and edits by others in a session are left alone.
  */
 export function keepParsing(
@@ -22,19 +26,26 @@ export function keepParsing(
     monaco: Monaco,
     isAppWrite: () => boolean,
 ): () => void {
-    const holes = editor.createDecorationsCollection([]);
+    const marks = editor.createDecorationsCollection([]);
     let known: { model: editor.ITextModel; text: string } | null = null;
     let made: TextEdit[][] = [];
     let isComposing = false;
 
-    const showHoles = () => {
+    const showMarks = () => {
         const { model, text } = known ?? {};
-        holes.set(
+        const mark = (inlineClassName: string, [start, end]: Span) => ({
+            options: { inlineClassName },
+            range: rangeOfSpan(model!, { end, start }),
+        });
+        marks.set(
             model && text !== undefined
-                ? holesIn(text).map(([start, end]) => ({
-                      options: { inlineClassName: 'shoreline-hole' },
-                      range: rangeOfSpan(model, { end, start }),
-                  }))
+                ? [
+                      ...holesIn(text).map((at) => mark('shoreline-hole', at)),
+                      ...parseShoreline(text).diagnostics.map(
+                          ({ end, start }) =>
+                              mark('shoreline-unreadable', [start, end]),
+                      ),
+                  ]
                 : [],
         );
     };
@@ -47,7 +58,7 @@ export function keepParsing(
             model?.getLanguageId() === PATCH_LANGUAGE
                 ? { model, text: model.getValue() }
                 : null;
-        showHoles();
+        showMarks();
     };
 
     const settle = () => {
@@ -131,7 +142,7 @@ export function keepParsing(
     ];
     return () => {
         known = null;
-        holes.clear();
+        marks.clear();
         subscriptions.forEach((subscription) => subscription.dispose());
     };
 }

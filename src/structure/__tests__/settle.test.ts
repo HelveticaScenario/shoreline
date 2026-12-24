@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { TextEdit } from '../guard';
+import type { TextEdit } from '../marks';
 import { holesIn } from '../holes';
 import { changeBetween, settleEdit } from '../settle';
 
@@ -56,13 +56,21 @@ describe('settling an edit an editor made', () => {
         });
     });
 
-    it('takes back an edit no patch could take', () => {
+    it('takes back a paste that leaves code which does not parse', () => {
         const source = 'a: $f(1)\nb: 2';
-        expect(settle(source, [{ from: 7, text: '', to: 10 }])).toEqual({
+        const paste = { from: 7, text: '2 3', to: 7 };
+        expect(settle(source, [paste])).toEqual({
             isRefused: true,
-            selections: [[7, 10]],
+            selections: [[7, 7]],
             text: source,
         });
+    });
+
+    it('leaves what is typed or deleted where nothing completes it', () => {
+        const cut = { from: 5, text: '', to: 6 };
+        expect(settle('a: 1 + 2', [cut])).toMatchObject({ text: 'a: 1  2' });
+        const typed = { from: 4, text: '#', to: 4 };
+        expect(settle('a: 1', [typed])).toMatchObject({ text: 'a: 1#' });
     });
 
     it('lets a patch that does not parse be mended', () => {

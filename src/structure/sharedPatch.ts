@@ -30,6 +30,11 @@ export interface Update {
         readonly name: string | null;
     }[];
     readonly needs: readonly Need[];
+    /** Where in the text the needed code is, and whose it is. */
+    readonly needed: readonly {
+        readonly author: string;
+        readonly span: Span;
+    }[];
     readonly tree: Tree | null;
 }
 
@@ -121,6 +126,10 @@ export class SharedPatch {
         const spans = new Map<string, Span>();
         pair(live.root, written.patch, written.spans, spans);
         return {
+            needed: needs.flatMap(({ author: whose, node }) => {
+                const span = spans.get(node);
+                return span ? [{ author: whose, span }] : [];
+            }),
             needs: unique(
                 needs.map((claim) => ({
                     author: claim.author,

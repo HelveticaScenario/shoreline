@@ -2,3 +2,8 @@
     border-radius: var(--radius-md);
     background-color: color-mix(in srgb, var(--palette-gold) 22%, transparent);
 }
+
+.shoreline-unreadable {
+    border-radius: var(--radius-md);
+    background-color: color-mix(in srgb, var(--palette-coral) 30%, transparent);
+}

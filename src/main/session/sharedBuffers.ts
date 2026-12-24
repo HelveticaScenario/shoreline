@@ -3,21 +3,20 @@ import {
     makeFacetId,
     type FacetParamResolver,
 } from '@shoreline/lang';
-import { changeBetween, settleEdit } from '../../structure/settle';
+import type { TextEdit } from '../../structure/marks';
+import { type Broken, ReadableText } from '../../structure/readable';
 import {
     type Moment,
     SharedPatch,
     type Update,
 } from '../../structure/sharedPatch';
-import { parses } from '../../structure/typing';
 import type { SlotOwners } from './hostClaims';
 import { parseTree } from './hostSlotTree';
 import { matchesOrUnder, remapPath } from './sessionPathMaps';
 
 /** The buffer at one moment, for an update asked for then. */
 export interface BufferMoment extends Moment {
-    /** Who left the text unable to parse, and on which 1-based line. */
-    readonly broken: { readonly author: string; readonly line: number } | null;
+    readonly broken: readonly Broken[];
 }
 
 /** What of a buffer plays: its slots, and the source they ran from. */
@@ -31,70 +30,30 @@ export interface PlayingBuffer {
  * and what each performer's update plays.
  */
 export class SharedBuffer {
-    /** Holds the text completed as an editor would, where it does not parse. */
+    /** Holds what the text reads as, so that it always parses. */
     private readonly patch: SharedPatch;
-    private lastAuthor: string;
-    /** Who left the text unable to parse, until it parses again. */
-    private breaker: string | null = null;
+    private readonly shown: ReadableText;
     private owners: SlotOwners = new Map();
 
     /** `author` made whatever in `text` does not play. */
     constructor(
         public path: string,
         playing: PlayingBuffer,
-        private written: string,
+        text: string,
         author: string,
         private readonly paramResolver: () => FacetParamResolver | undefined,
     ) {
-        this.patch = new SharedPatch(statementsOf(playing), written, author);
-        this.lastAuthor = author;
+        this.shown = new ReadableText(text, author);
+        this.patch = new SharedPatch(statementsOf(playing), text, author);
     }
 
     get text(): string {
-        return this.written;
+        return this.shown.text;
     }
 
     edit(text: string, author: string): void {
-        const isWhole = parses(text);
-        this.breaker = isWhole ? null : (this.breaker ?? author);
-        const completed = isWhole ? text : this.complete(text, author);
-        this.patch.edit(completed ?? text, author);
-        this.written = text;
-        this.lastAuthor = author;
-    }
-
-    /**
-     * `text` as an editor leaves it so that it parses: with what is missing, or
-     * without an edit no patch could take. Null if neither parses.
-     */
-    private complete(text: string, author: string): string | null {
-        const before = this.patch.source;
-        const change = changeBetween(this.written, text);
-        const added = changeBetween(this.written, before);
-        const growth = before.length - this.written.length;
-        // An edit goes before or after what completes the text. Where it could
-        // be either, whoever left the text broken writes on before it.
-        const shifts = [
-            ...(change.to <= added.from ? [0] : []),
-            ...(change.from >= added.to ? [growth] : []),
-        ];
-        if (author !== this.lastAuthor) {
-            shifts.reverse();
-        }
-        for (const shift of shifts) {
-            const from = change.from + shift;
-            const to = change.to + shift;
-            const { isRefused, text: completed } = settleEdit({
-                after: before.slice(0, from) + change.text + before.slice(to),
-                before,
-                carets: [],
-                changes: [{ from, text: change.text, to }],
-            });
-            if (!isRefused && parses(completed)) {
-                return completed;
-            }
-        }
-        return shifts.length > 0 && parses(before) ? before : null;
+        this.shown.edit(text, author);
+        this.patch.edit(this.shown.readable, author);
     }
 
     /** Takes `playing` as what plays. */
@@ -103,28 +62,31 @@ export class SharedBuffer {
     }
 
     get now(): BufferMoment {
-        const { breaker, patch, written } = this;
-        const at = changeBetween(written, patch.source).from;
-        const line = written.slice(0, at).split('\n').length;
-        const broken = breaker === null ? null : { author: breaker, line };
-        return { ...patch.now, broken };
+        return { ...this.patch.now, broken: this.shown.broken };
     }
 
     /**
      * What `author`'s update plays. Text that does not parse stops whoever
-     * left it so, and those whose update brings in their edits.
+     * wrote in it, and those whose update brings in the code it is in.
      */
     compose(author: string, withNeeds: boolean, moment: BufferMoment): Update {
         const update = this.patch.compose(author, withNeeds, moment);
-        const { broken } = moment;
-        const isPlayed =
-            broken?.author === author ||
-            (withNeeds &&
-                update.needs.some((need) => need.author === broken?.author));
-        if (!broken || !isPlayed || update.problems.length > 0) {
+        const played = moment.broken.filter(
+            ({ author: whose, span: { end, start } }) =>
+                whose === author ||
+                (withNeeds &&
+                    update.needed.some(
+                        ({ span }) => span.start <= end && start <= span.end,
+                    )),
+        );
+        if (played.length === 0 || update.problems.length > 0) {
             return update;
         }
-        const problems = [{ ...broken, name: null }];
+        const problems = played.map(({ author: whose, line }) => ({
+            author: whose,
+            line,
+            name: null,
+        }));
         return { ...update, problems, source: null, tree: null };
     }
 
@@ -134,23 +96,9 @@ export class SharedBuffer {
         }
     }
 
-    /**
-     * The edit that completes the text after edits that met in it, and whose
-     * it is, or null if it is complete or nothing completes it.
-     */
-    mend(): {
-        author: string;
-        end: number;
-        start: number;
-        text: string;
-    } | null {
-        const { patch, written } = this;
-        const author = this.breaker ?? this.lastAuthor;
-        if (patch.source === written) {
-            return null;
-        }
-        const { from, text, to } = changeBetween(written, patch.source);
-        return { author, end: to, start: from, text };
+    /** The edit that completes text which only lacks an ending, if any does. */
+    get completion(): { author: string; edit: TextEdit } | null {
+        return this.shown.completion;
     }
 
     /**

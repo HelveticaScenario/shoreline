@@ -60,7 +60,8 @@ from disk (`components/patchEditor/useBufferModels.ts`).
 
 With Structural Editing on, and always in a file a session shares,
 `components/patchEditor/structuralEdits.ts` follows
-each edit with a correction in the same undo step, so the patch always parses:
+each edit with a correction in the same undo step, so the patch parses wherever
+it can be completed, and marks what cannot be read:
 see [the patch tree](../structure/ARCHITECTURE.md). Undo, reloads and what others
 type are left alone.
 

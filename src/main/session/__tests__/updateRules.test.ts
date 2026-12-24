@@ -99,6 +99,23 @@ describe("an update that uses someone else's edit", () => {
         expect(playing()).toEqual(PATCH);
     });
 
+    it('stays held back only by code it uses that cannot be read', async () => {
+        await start();
+        share();
+        edit('fred', "$sine('e4')", "$sine('e4' 5)");
+        expect(await sim.ask('ana')).toMatchObject({ isUnfinished: false });
+        edit('fred', '= 400', '= 400 5');
+        expect(await sim.ask('ana')).toMatchObject({ isUnfinished: true });
+        edit('fred', '= 400 5', '= 400');
+        await sim.ask('ana', 'Immediate', true);
+        expect(playing()).toEqual([
+            "bass: $saw('c2').lpf(cutoff)",
+            'const cutoff = 400',
+            "lead: $sine('e4')",
+        ]);
+        expect(sim.docText()).toContain("$sine('e4' 5)");
+    });
+
     it('plays the value that is playing when only a new value is theirs', async () => {
         await start(['const cutoff = 800', "bass: $saw('c2')"]);
         edit('fred', '800', '400');
@@ -160,5 +177,35 @@ describe('several performers', () => {
         expect(sim.docText()).toContain("lead: $sine('e4'");
         vi.advanceTimersByTime(2000);
         expect(sim.docText()).toBe(PATCH.join('\n'));
+    });
+
+    it('wait for no one whose code cannot be read, and none of it is lost', async () => {
+        await start([
+            "bass: $saw('c2').lpf(800)",
+            "lead: $sine('e4')",
+            'pad: 1 + 2',
+        ]);
+        vi.useFakeTimers();
+        edit('ana', '1 + 2', '1  2');
+        edit('fred', "'e4')", "'e4' 5)");
+        edit('host', "'c2'", "'d2'");
+        vi.advanceTimersByTime(2000);
+        vi.useRealTimers();
+        expect(sim.docText()).toBe(
+            "bass: $saw('d2').lpf(800)\nlead: $sine('e4' 5)\npad: 1  2",
+        );
+        await sim.run('host');
+        expect(playing()).toEqual([
+            "bass: $saw('d2').lpf(800)",
+            "lead: $sine('e4')",
+            'pad: 1 + 2',
+        ]);
+        await expect(sim.run('ana')).rejects.toThrow('not finished (line 3)');
+        await expect(sim.run('fred')).rejects.toThrow('not finished (line 2)');
+        edit('ana', '1  2', '1 * 2');
+        await sim.run('ana');
+        expect(playing()).toContain('pad: 1 * 2');
+        expect(playing()).toContain("lead: $sine('e4')");
+        expect(sim.docText()).toContain("$sine('e4' 5)");
     });
 });

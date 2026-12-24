@@ -200,13 +200,13 @@ export class HostSlotClaims {
         this.cancelMend();
         this.mendTimer = setTimeout(() => {
             this.mendTimer = null;
-            const mended = this.shared?.mend();
-            if (mended && this.shared && !this.deps.isDisposed()) {
-                const { author, ...edit } = mended;
+            const found = this.shared?.completion;
+            if (found && this.shared && !this.deps.isDisposed()) {
+                const { from, text, to } = found.edit;
                 this.deps.docs.applyHostAtomicEdits(
                     this.shared.path,
-                    [edit],
-                    author,
+                    [{ end: to, start: from, text }],
+                    found.author,
                 );
             }
         }, MEND_AFTER_MS);

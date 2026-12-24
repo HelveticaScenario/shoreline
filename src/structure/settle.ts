@@ -1,4 +1,4 @@
-import type { TextEdit } from './guard';
+import type { TextEdit } from './marks';
 import { parses, typeInPatch } from './typing';
 
 /** An edit an editor has made, and where it left the caret. */
@@ -20,15 +20,13 @@ export interface Settled {
 
 /**
  * What the text becomes after an edit an editor has made: completed so that it
- * parses, or as it was if no patch could take the edit.
+ * parses, or left as made where nothing completes it. A paste that leaves code
+ * which does not parse is taken back.
  */
 export function settleEdit(edit: MadeEdit): Settled {
     const { after, before } = edit;
     const changes = [...edit.changes].sort((a, b) => a.from - b.from);
     const keep = { isRefused: false, selections: null, text: after };
-    if (!parses(before)) {
-        return keep;
-    }
     if (!isTyped(changes, edit.carets) && parses(after)) {
         return keep;
     }
@@ -36,7 +34,7 @@ export function settleEdit(edit: MadeEdit): Settled {
     if (made) {
         return made.text === after ? keep : { ...made, isRefused: false };
     }
-    if (parses(after)) {
+    if (parses(after) || !parses(before)) {
         return keep;
     }
     return {
@@ -67,7 +65,7 @@ function isTyped(
     );
 }
 
-/** Makes changes one at a time, each leaving a patch that parses. */
+/** Makes changes one at a time, each completed. */
 function typeEach(
     source: string,
     changes: readonly TextEdit[],

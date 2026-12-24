@@ -84,13 +84,16 @@ is changed by someone else. Leaving the session does not end it.
 
 ## Text that does not parse
 
-Shared files are always edited with Structural Editing, so what each editor
-sends is whole. Text can still break: for the moment between a key and its
-completion, or when edits made at the same moment meet. The host's tree holds
-the text completed as an editor would complete it, so nobody else's edits are
-disturbed. If the text is still broken a second later, the host writes that
-completion into it (`hostSlotClaims.ts`). Until then it stops only the updates of
-whoever left it broken.
+Shared files are always edited with Structural Editing, which completes most of
+what each performer types. Text can still break: when nothing completes an edit,
+for the moment between a key and its completion, or when edits made at the same
+moment meet. The host's tree holds what the text reads as
+(`src/structure/readable.ts`), in which each broken stretch is completed or as it
+was before it broke. So broken text stops only the updates of whoever wrote in
+it, and everyone else's edits play as usual, even in the same line.
+
+Text that only lacks an ending a second later is completed by the host
+(`hostSlotClaims.ts`). Any other broken text stays as it was typed.
 
 ## An update
 

@@ -72,11 +72,41 @@ test('suggestions open at a hole and fill it', async ({ window }) => {
     expect(await patchText(window)).not.toContain('_');
 });
 
-test('an edit no patch can take is taken back', async ({ window }) => {
-    await setPatch(window, 'a: $saw(1)|\nb: $sine(2)');
-    await window.keyboard.type(']');
-    await expect.poll(() => shown(window)).toBe('a: $saw(1)|\nb: $sine(2)');
+test('what nothing completes stays and is marked, until it parses', async ({
+    window,
+}) => {
+    const unreadable = window.locator('.shoreline-unreadable');
+    await setPatch(window, 'a: 1 +| 2\nb: $sine(2)');
+    await window.keyboard.press('Backspace');
+    await expect.poll(() => shown(window)).toBe('a: 1 | 2\nb: $sine(2)');
+    await expect(unreadable).toHaveText('2');
+    await window.keyboard.type('*');
+    await expect.poll(() => shown(window)).toBe('a: 1 *| 2\nb: $sine(2)');
+    await expect(unreadable).toHaveCount(0);
+});
+
+test('a paste that would leave code that cannot be read is taken back', async ({
+    window,
+}) => {
+    await setPatch(window, 'a: $saw(1|)');
+    await window.evaluate(() => navigator.clipboard.writeText('2 3'));
+    await window.keyboard.press('ControlOrMeta+v');
     await expect(window.locator('.monaco-editor-overlaymessage')).toBeVisible();
+    expect(await shown(window)).toBe('a: $saw(1|)');
+});
+
+test('comments and brackets go around the code beside them', async ({
+    window,
+}) => {
+    await setPatch(window, 'a: $saw(1|)');
+    await type(window, [[' // hi', 'a: $saw(1 // hi|\n)']]);
+    await setPatch(window, 'a: |$saw(1)');
+    await type(window, [['$lpf(', 'a: $lpf(|$saw(1))']]);
+    await setPatch(window, 'a: 1 + $saw(1)|');
+    for (let i = 0; i < 7; i += 1) {
+        await window.keyboard.press('Backspace');
+    }
+    await expect.poll(() => shown(window)).toBe('a: 1 + |_');
 });
 
 test('undo takes a key and what completed it back together', async ({

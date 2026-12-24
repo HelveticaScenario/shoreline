@@ -3,7 +3,7 @@
 A patch as a tree that several performers edit at once. Whatever they do, in
 whatever order it reaches each of them, two things hold:
 
-- **The patch is never broken.** Every state prints as code that parses.
+- **The tree is never broken.** Every state prints as code that parses.
 - **An update plays one performer's edits.** It holds what was playing plus
   their own changes, and nothing anyone else has yet to play.
 
@@ -39,7 +39,8 @@ fits. `parser.ts` reads any text at all and reports what it had to leave out.
 ## An edit
 
 1. `guard.ts` turns what was typed into text that is whole, by closing
-   brackets, stepping over what is there or refusing the edit.
+   brackets, putting them around the code after them or stepping over what is
+   there. `marks.ts` pairs brackets and quotes, and `commentMarks.ts` comments.
 2. `replica.ts` parses only the lines that were edited, so no edit can reach
    into the lines around them.
 3. `diff.ts` compares them with the tree and makes edits (`ops.ts`), each of
@@ -96,6 +97,12 @@ it on the host.
   place for, such as a loop, is kept as written, as one piece. One that does not
   parse is a hole.
 - Each edit is the difference between the tree and the text after it.
+- `readable.ts` stands between the two. The text can be broken in several places
+  at once, by different performers, and what it reads as always parses. A
+  stretch that only lacks an ending is completed, and any other reads as it did
+  before it broke. Edits elsewhere, even in the same line, go through, and a
+  stretch reads as written again once it parses. Everyone who wrote in it since
+  it broke has their updates refused until then.
 - `undone.ts` forgets the edits to a line that reads as it plays.
 - An update is written with the text of each statement as someone wrote it, with
   its comments and spacing. Only a statement that mixes performers' code is
@@ -104,15 +111,18 @@ it on the host.
 ## In the editor
 
 `src/renderer/components/patchEditor/structuralEdits.ts` hands each edit to
-`settle.ts`, which completes it, leaves it or takes it back.
+`settle.ts`, which completes it or leaves it.
 
 - `typing.ts` does this for Shoreline text. It tries what the edit could mean,
   the likeliest first, and takes the first that `@shoreline/lang` parses, with a
   `_` at the caret where code is missing. It works on the statements the edit
   touches, and those around them stay as they are.
+- An edit that nothing completes stays as it was made, and the editor marks where
+  it stops making sense. Its brackets and quotes are still closed where they can
+  be, so the statements around it are read as before and typing in them is
+  completed as usual. Only a paste is taken back instead, all of it.
 - A key typed at a `_` takes its place. `holes.ts` finds them for the editor.
-- A patch that does not parse, such as an old file, takes any edit, until it
-  parses.
+- A statement that does not parse, such as one in an old file, takes any edit.
 - A `_` left in the text refuses Update, which says where it is.
 
 ## Limits

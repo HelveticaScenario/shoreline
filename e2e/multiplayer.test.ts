@@ -763,7 +763,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 // Host types a unique marker at end of `lead:` header line
                 await typeAtEndOfLine(
                     host.window,
-                    'lead: $saw(melody._cv)',
+                    'lead: $saw(melody)',
                     ' /*H*/',
                 );
                 await expect
@@ -789,7 +789,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     .toContain('/*G*/');
 
                 // Host presses Cmd+Z -> MUST undo ONLY `/*H*/` and keep `/*G*/` intact!
-                await caretAtEndOfLine(host.window, 'lead: $saw(melody._cv)');
+                await caretAtEndOfLine(host.window, 'lead: $saw(melody)');
                 await host.window.keyboard.press(`${mod}+z`);
                 await expect
                     .poll(() =>
@@ -1055,6 +1055,99 @@ base.describe('Multiplayer 2-instance E2E', () => {
                         barBefore,
                     );
                 }
+            } finally {
+                await Promise.all([host.close(), guest.close()]);
+                for (const ws of workspaces) {
+                    fs.rmSync(ws, { force: true, recursive: true });
+                }
+            }
+        },
+    );
+
+    base(
+        'an update offers the edits it needs, and waits for no broken code',
+        async () => {
+            const workspaces = ['host', 'guest'].map((tag) =>
+                fs.mkdtempSync(path.join(os.tmpdir(), `modular-mp-${tag}-ws-`)),
+            );
+            fs.writeFileSync(
+                path.join(workspaces[0], 'song.sl'),
+                [
+                    'const level = 3',
+                    "bass: $saw('c2').track({ gain: level })",
+                    "lead: $saw('c3').track({ gain: 1 + 2 })",
+                    '',
+                ].join('\n'),
+                'utf8',
+            );
+            const [host, guest] = await Promise.all([
+                launchInstance('host', workspaces[0]),
+                launchInstance('guest', workspaces[1]),
+            ]);
+            const textOf = ({ window }: Instance) =>
+                window.evaluate(() => window.__TEST_API__!.getEditorValue());
+            const update = ({ window }: Instance) =>
+                window.evaluate(() => window.__TEST_API__!.executePatch());
+            const played = ({ window }: Instance) =>
+                window.evaluate(() =>
+                    JSON.stringify(window.__TEST_API__!.getLastPatchResult()),
+                );
+            const press = async (
+                peer: Instance,
+                key: string,
+                times: number,
+            ) => {
+                for (let i = 0; i < times; i += 1) {
+                    await peer.window.keyboard.press(key);
+                }
+            };
+            try {
+                await connect(host, guest);
+                await update(host);
+
+                // Guest adds a const, and Host uses it.
+                await typeAtEndOfLine(
+                    guest.window,
+                    'const level = 3',
+                    '\nconst cutoff = 400',
+                );
+                await expect
+                    .poll(() => textOf(host))
+                    .toContain('const cutoff = 400');
+                await caretAtEndOfLine(host.window, "bass: $saw('c2')");
+                await press(
+                    host,
+                    'ArrowLeft',
+                    '.track({ gain: level })'.length,
+                );
+                await host.window.keyboard.type('.lpf(cutoff)', { delay: 10 });
+                await expect
+                    .poll(() => textOf(guest))
+                    .toContain("$saw('c2').lpf(cutoff).track");
+
+                // Guest leaves code elsewhere that cannot be read.
+                await caretAtEndOfLine(guest.window, 'gain: 1 + 2');
+                await press(guest, 'ArrowLeft', ' 2 })'.length);
+                await guest.window.keyboard.press('Backspace');
+                await expect.poll(() => textOf(host)).toContain('gain: 1  2 }');
+
+                // Host's update needs only the const, so it is offered.
+                await update(host);
+                const error = host.window.locator('.error-display');
+                await expect(error).toContainText('cutoff');
+                await host.window.locator('.error-action').click();
+                await expect(error).toHaveCount(0);
+                await expect.poll(() => played(host)).toContain('$lpf');
+                await expect(
+                    host.window.locator('.cdr.shoreline-dirty-span--self'),
+                ).toHaveCount(0);
+
+                // What Guest typed is still there, and is theirs once it reads.
+                expect(await textOf(host)).toContain('gain: 1  2 }');
+                await guest.window.keyboard.type('*');
+                await expect(
+                    host.window.locator('.cdr.shoreline-dirty-span--other'),
+                ).toHaveCount(1);
             } finally {
                 await Promise.all([host.close(), guest.close()]);
                 for (const ws of workspaces) {
