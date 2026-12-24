@@ -219,7 +219,7 @@ describe('dirtyHighlights', () => {
     it('shows long code short, and all of it on hover', () => {
         const playing = '$`c e`\n  .scale("c(major)")\n  .rev()';
         const [{ ghost, hover }] = dirtyHighlights([facet({ playing })], true);
-        expect(ghost).toBe('$`c e` .scale(...) .rev()');
+        expect(ghost).toBe('$`c e`.scale(...).rev()');
         expect(hover).toContain(`\n\`\`\`typescript\n${playing}\n\`\`\``);
     });
 

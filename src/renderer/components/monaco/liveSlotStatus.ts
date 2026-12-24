@@ -14,6 +14,7 @@ import type {
 } from '../../../shared/sessionTypes';
 import { createDirtyFacetPusher } from './liveDirtyFacets';
 import { visibleRemovedSpans } from './removedFacetSpans';
+import { removedSlots } from './removedSlots';
 
 export interface LiveDirtyFacetVisual {
     slotId: string;
@@ -38,6 +39,11 @@ export interface LiveDirtyFacetVisual {
     message: string;
     /** The code that plays until this is applied; null if there is none. */
     playing: string | null;
+    /**
+     * For a statement that is not in the text, how many lines are above the
+     * place it had there.
+     */
+    afterLine?: number;
     /** What would join `playing` to the list it was taken out of. */
     joint?: ItemJoint;
 }
@@ -52,7 +58,8 @@ export interface LiveBufferVisuals {
  * committed sources (mute/solo, patterns, params, slider values, EQ and
  * keyframes, track options, or new slots), with owner peer metadata so the
  * editor outlines what is dirty and who claimed it. A slot that does not
- * parse has no spans: its diagnostics say what is wrong.
+ * parse has no spans: its diagnostics say what is wrong. Last come the slots
+ * that play and are not in `source`.
  */
 export function computeLiveBufferVisuals(
     source: string,
@@ -63,9 +70,12 @@ export function computeLiveBufferVisuals(
         peers?: readonly SessionPeer[];
         selfId?: string | null;
         schemas?: readonly ModuleSchema[];
+        /** The 1-based line of the caret, if it is in `source`. */
+        caretLine?: number | null;
     },
 ): LiveBufferVisuals {
     const {
+        caretLine = null,
         claims,
         committedSources,
         isRunningBuffer,
@@ -73,7 +83,7 @@ export function computeLiveBufferVisuals(
         schemas,
         selfId,
     } = options;
-    if (!source.trim() || !isRunningBuffer || committedSources.size === 0) {
+    if (!isRunningBuffer || committedSources.size === 0) {
         return { dirtyFacets: [] };
     }
     const tree = buildPatchDocumentTree(
@@ -111,7 +121,7 @@ export function computeLiveBufferVisuals(
                     slotId: slot.id,
                     span: slot.span,
                 },
-                true,
+                { isNewSlot: true },
             );
         } else if (committedText !== slot.sourceText) {
             const facets = diffSlotFacets(
@@ -127,6 +137,16 @@ export function computeLiveBufferVisuals(
                 pushDirtyFacet({ ...facet, span });
             }
         }
+    }
+
+    const removed = removedSlots(committedSources, {
+        caretLine,
+        lineIndex: lines,
+        slots: tree.slots,
+        source,
+    });
+    for (const { afterLine, facet } of removed) {
+        pushDirtyFacet(facet, { afterLine });
     }
 
     return { dirtyFacets };

@@ -18,6 +18,7 @@ import {
     type DirtyHighlight,
     type DirtyHighlightGroup,
 } from '../monaco/dirtyHighlights';
+import { createRemovedSlotZones } from '../monaco/removedSlotZones';
 import { tokens } from '../../design/tokens';
 import { formatPath } from '../monaco/monacoHelpers';
 import { rangeOfSpan } from '../monaco/positions';
@@ -31,6 +32,10 @@ interface UseSlotDiffHighlightsParams {
     monaco: Monaco | null;
 }
 
+/** The highlight of a statement not in the text, whose ghost has its own line. */
+const withoutGhost = (highlight: DirtyHighlight): DirtyHighlight =>
+    highlight.afterLine === null ? highlight : { ...highlight, ghost: null };
+
 type Ghosted = Pick<DirtyHighlight, 'ghost' | 'range'>;
 
 /** Whether an edit's outline goes on around its ghost, as on one line it can. */
@@ -41,7 +46,7 @@ function ghostClass({
     group,
     isRemoved,
     ...ghosted
-}: Omit<DirtyHighlight, 'hover'>): string {
+}: Omit<DirtyHighlight, 'afterLine' | 'hover' | 'title'>): string {
     const base = `shoreline-playing-ghost shoreline-playing-ghost--${group}`;
     if (isRemoved) {
         return `${base} shoreline-playing-ghost--removed`;
@@ -58,7 +63,8 @@ function ghostClass({
  *   shared color for edits owned by any other peer (`.shoreline-dirty-span--other`)
  *   and another for edits whose owner left (`.shoreline-dirty-span--orphaned`).
  * - A ghost of the code that plays until each edit is applied: at the end of the
- *   edit's outline, or struck through where nothing replaces it.
+ *   edit's outline, or struck through where nothing replaces it. A statement
+ *   that is gone from the text has one on a line of its own.
  * - Transient 1.8s flash on slots just applied by a patch update, fading out.
  */
 export function useSlotDiffHighlights({
@@ -143,11 +149,13 @@ export function useSlotDiffHighlights({
             return;
         }
         const liveDecorations = editor.createDecorationsCollection([]);
+        const removedZones = createRemovedSlotZones(editor);
 
         const applyLive = () => {
             const model = editor.getModel();
             if (!model || model.isDisposed()) {
                 liveDecorations.clear();
+                removedZones.show([]);
                 return;
             }
             const state = runStateRef.current;
@@ -164,6 +172,7 @@ export function useSlotDiffHighlights({
             const bufferClaims = relPath ? sess.claims?.[relPath] : undefined;
 
             const { dirtyFacets } = computeLiveBufferVisuals(model.getValue(), {
+                caretLine: editor.getPosition()?.lineNumber,
                 claims: bufferClaims,
                 committedSources: isRunningBuffer
                     ? state.committedSources
@@ -184,9 +193,14 @@ export function useSlotDiffHighlights({
                         ? tokens.color.text.secondary
                         : tokens.color.session.accent;
 
+            const highlights = dirtyHighlights(dirtyFacets, connected);
+            removedZones.show(
+                highlights.filter(({ afterLine }) => afterLine !== null),
+            );
             liveDecorations.set(
-                dirtyHighlights(dirtyFacets, connected).map(
-                    ({ ghost, group, hover, isRemoved, range }) => ({
+                highlights
+                    .map(withoutGhost)
+                    .map(({ ghost, group, hover, isRemoved, range }) => ({
                         options: {
                             hoverMessage: { value: hover },
                             overviewRuler: {
@@ -223,8 +237,7 @@ export function useSlotDiffHighlights({
                             }),
                         },
                         range,
-                    }),
-                ),
+                    })),
             );
         };
 
@@ -249,6 +262,7 @@ export function useSlotDiffHighlights({
             }
             modelSub?.dispose();
             modelSub = null;
+            removedZones.reset();
             applyLive();
             const model = editor.getModel();
             if (!model || model.isDisposed()) {
@@ -268,6 +282,7 @@ export function useSlotDiffHighlights({
             modelSub?.dispose();
             swapSub.dispose();
             liveDecorations.clear();
+            removedZones.show([]);
         };
     }, [editor, monaco]);
 }

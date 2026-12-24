@@ -11,11 +11,17 @@ export interface DirtyHighlight {
     hover: string;
     /** The code that plays, in short, to show after `range`. */
     ghost: string | null;
+    /** `hover` as plain text. */
+    title: string;
+    /** The line that `ghost` gets a line of its own after, 0 for the top. */
+    afterLine: number | null;
     /** Whether nothing is left in the text for the highlight to outline. */
     isRemoved: boolean;
 }
 
 const GHOST_LENGTH = 28;
+/** For code that has a line to itself. */
+const LINE_LENGTH = 80;
 
 /** Text in quotes, or one character. */
 const TEXT_OR_CHAR = /(['"`])(?:\\[^]|(?!\1)[^\\])*\1|[^]/g;
@@ -44,14 +50,17 @@ function collapse(code: string): string {
 }
 
 /** `code` on one line, with only its outline if all of it is too long. */
-function shorten(code: string): string {
-    const line = code.replace(/\s+/g, ' ').trim();
-    if (line.length <= GHOST_LENGTH) {
+function shorten(code: string, length: number): string {
+    const line = code
+        .replace(/\s*\n\s*(?=\.)/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    if (line.length <= length) {
         return line;
     }
     const outline = collapse(line);
-    return outline.length > GHOST_LENGTH
-        ? `${outline.slice(0, GHOST_LENGTH - 1).trimEnd()}…`
+    return outline.length > length
+        ? `${outline.slice(0, length - 1).trimEnd()}…`
         : outline;
 }
 
@@ -86,12 +95,15 @@ export function dirtyHighlights(
             facet.startColumn === facet.endColumn;
         // A step taken out by commenting it still shows what it was.
         const isCommentedOut = facet.kind === 'removed' && !isEmpty;
+        const afterLine = facet.afterLine ?? null;
+        const length = afterLine === null ? GHOST_LENGTH : LINE_LENGTH;
         return {
+            afterLine,
             group: groupOf(facet, connected),
             ghost:
                 facet.playing === null || isCommentedOut
                     ? null
-                    : `${facet.joint?.before ?? ''}${shorten(facet.playing)}${facet.joint?.after ?? ''}`,
+                    : `${facet.joint?.before ?? ''}${shorten(facet.playing, length)}${facet.joint?.after ?? ''}`,
             hover:
                 facet.playing === null
                     ? facet.message
@@ -103,6 +115,10 @@ export function dirtyHighlights(
                 startColumn: facet.startColumn,
                 startLineNumber: facet.startLine,
             },
+            title:
+                facet.playing === null
+                    ? facet.message
+                    : `${facet.message}\n\nPlaying:\n\n${facet.playing}`,
         };
     });
 }

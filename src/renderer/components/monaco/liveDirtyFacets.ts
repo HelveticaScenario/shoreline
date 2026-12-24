@@ -50,10 +50,13 @@ type DirtyFacet = Omit<DirtySlotFacet, 'facetKey'>;
 export function createDirtyFacetPusher(
     dirtyFacets: LiveDirtyFacetVisual[],
     { claims, lines, peerById, selfId, source }: DirtyFacetContext,
-): (facet: DirtyFacet, isNewSlot?: boolean) => void {
+): (
+    facet: DirtyFacet,
+    slot?: { isNewSlot?: boolean; afterLine?: number | null },
+) => void {
     return (
         { committedText, facetId, joint, kind, label, slotId, span },
-        isNewSlot = false,
+        { afterLine = null, isNewSlot = false } = {},
     ) => {
         const { end: endOffset, start: startOffset } = span;
         const clampedStart = Math.max(0, Math.min(startOffset, source.length));
@@ -89,6 +92,7 @@ export function createDirtyFacetPusher(
                 ? `${what} (unapplied)`
                 : what;
         dirtyFacets.push({
+            ...(afterLine !== null && { afterLine }),
             endColumn: endPos.character + 1,
             endLine: endPos.line + 1,
             facetId,

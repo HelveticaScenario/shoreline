@@ -122,3 +122,9 @@
 .monaco-editor .shoreline-playing-ghost--removed {
     text-decoration: line-through;
 }
+
+/* Over the text, so that its title shows. */
+.monaco-editor .shoreline-removed-line {
+    white-space: pre;
+    z-index: 1;
+}
