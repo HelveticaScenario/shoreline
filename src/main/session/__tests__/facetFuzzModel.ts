@@ -80,6 +80,8 @@ export interface ModModel {
 export interface TrackModel {
     spec: TrackSpec;
     prefix: Pair<string>;
+    /** Whose edit it was to have no prefix, before someone else typed one. */
+    bareBy: string | null;
     src: Pair<string>;
     mods: Map<string, ModModel>;
     committedOrder: string[];
@@ -131,6 +133,7 @@ export function createModel(): Model {
                     { committed: v, fixed: v === 'cutoff', live: v },
                 ]),
             ),
+            bareBy: null,
             prefix: { committed: '', live: '' },
             spec,
             src: { committed: spec.srcPool[0], live: spec.srcPool[0] },
@@ -394,6 +397,7 @@ export function touchByControl(
 function commitTrackUnit(t: TrackModel, key: string): void {
     if (key === unitKey.state(t)) {
         t.prefix.committed = t.prefix.live;
+        t.bareBy = null;
         return;
     }
     if (key === unitKey.src(t)) {

@@ -47,14 +47,14 @@ const EDITS: Record<string, { bob: Edit; fred: Record<string, Edit> }> = {
         },
     },
     'a new track': {
-        bob: ["b: $sine('e4')", "b: $sine('e4')\nc: $tri('g3')"],
+        bob: ["b: $sine('e4')", "b: $sine('e4')\nc: $pulse('g3')"],
         fred: {
             'adds a module': ["'g3')", "'g3').amp(2)"],
-            'breaks it': ["$tri('g3')", "$tri('g3'"],
-            'comments it out': ['c: $tri', '// c: $tri'],
-            'deletes it': ["\nc: $tri('g3')", ''],
-            'renames it': ['c: $tri', 'cc: $tri'],
-            'types before it on its line': ['c: $tri', 'q; c: $tri'],
+            'breaks it': ["$pulse('g3')", "$pulse('g3'"],
+            'comments it out': ['c: $pulse', '// c: $pulse'],
+            'deletes it': ["\nc: $pulse('g3')", ''],
+            'renames it': ['c: $pulse', 'cc: $pulse'],
+            'types before it on its line': ['c: $pulse', 'q; c: $pulse'],
         },
     },
     'a new value': {
@@ -73,11 +73,14 @@ const EDITS: Record<string, { bob: Edit; fred: Record<string, Edit> }> = {
         },
     },
     'two new tracks': {
-        bob: ["b: $sine('e4')", "b: $sine('e4')\nc: $tri('g3')\nd: $saw('a3')"],
+        bob: [
+            "b: $sine('e4')",
+            "b: $sine('e4')\nc: $pulse('g3')\nd: $saw('a3')",
+        ],
         fred: {
-            'comments out the first': ['c: $tri', '// c: $tri'],
+            'comments out the first': ['c: $pulse', '// c: $pulse'],
             'comments out the second': ['d: $saw', '// d: $saw'],
-            'deletes the first': ["\nc: $tri('g3')", ''],
+            'deletes the first': ["\nc: $pulse('g3')", ''],
         },
     },
 };
@@ -127,18 +130,22 @@ function undoAll(peer: string): void {
     }
 }
 
+function begin(initialSource = PATCH): SessionSim {
+    return createSessionSim({
+        guestPeerIds: ['bob', 'fred', 'cy'],
+        hostPeerId: 'host',
+        initialSource,
+        schemas,
+    });
+}
+
 /** What is there once Bob is done, with what Fred did to it, if anything, undone. */
 async function leaves(
     bob: Edit,
     fred: Edit | null,
     meanwhile: () => Promise<void> | void,
 ): Promise<object> {
-    sim = createSessionSim({
-        guestPeerIds: ['bob', 'fred', 'cy'],
-        hostPeerId: 'host',
-        initialSource: PATCH,
-        schemas,
-    });
+    sim = begin();
     await sim.run('host');
     type('bob', bob);
     if (fred) {
@@ -168,6 +175,111 @@ describe('an edit that someone else edits and then undoes', () => {
                     await leaves(bob, null, meanwhile),
                 );
             }
+        },
+    );
+
+    // What Fred leaves of the lines plays, and is no longer part of Bob's track.
+    it.each([
+        ['both lines', '\nz: $noise()', "\nc: $pulse('g3')"],
+        ['what is on both', 'z: $noise()', "c: $pulse('g3')"],
+        [
+            'its line and what is on the other',
+            'z: $noise()',
+            "\nc: $pulse('g3')",
+        ],
+        [
+            'what is on it and the other line',
+            '\nz: $noise()',
+            "c: $pulse('g3')",
+        ],
+    ])(
+        'is its performer’s again: a new last track, when Fred deletes it and the one before, %s, and plays',
+        async (_, before, last) => {
+            sim = begin(PATCH.trimEnd());
+            await sim.run('host');
+            type('bob', ['z: $noise()', "z: $noise()\nc: $pulse('g3')"]);
+            type('fred', [before, '']);
+            const { undo } = sim.peer('fred');
+            undo.stopCapturing();
+            const text = sim.docText();
+            sim.editAt('fred', text.indexOf(last), last.length, '');
+            await sim.run('fred');
+            undo.undo();
+            expect(sim.docText()).toBe(text);
+            expect(sim.claimOwners()).toEqual({ 'track:c': 'bob' });
+        },
+    );
+});
+
+describe('an edit that someone else took', () => {
+    const add = (peer: string, code: string) =>
+        sim.editAt(peer, sim.docText().length, 0, code);
+
+    it('is its performer’s again when undone beside a line that is not finished', async () => {
+        sim = begin();
+        await sim.run('host');
+        type('bob', ["'e4'", "'g4'"]);
+        type('fred', ["$saw('c2').lpf(800, 1)", '$saw(']);
+        sim.peer('fred').undo.stopCapturing();
+        const text = sim.docText();
+        const line = "b: $sine('g4')";
+        sim.editAt('fred', text.indexOf(line), line.length, '');
+        sim.peer('fred').undo.undo();
+        expect(sim.docText()).toBe(text);
+        expect((await sim.run('bob')).source).toBe(
+            PATCH.replace("'e4'", "'g4'"),
+        );
+    });
+
+    it('stays theirs if they typed the same again, whatever they edit next', async () => {
+        sim = begin();
+        await sim.run('host');
+        add('bob', "c: $pulse('g3')\n");
+        type('cy', ["'g3'", "'a3'"]);
+        type('fred', ["'a3'", "'g3'"]);
+        add('fred', "d: $saw('c2')\n");
+        expect(sim.claimOwners()).toEqual({
+            'track:c': 'fred',
+            'track:d': 'fred',
+        });
+    });
+
+    it('takes the line break between two tracks with it', async () => {
+        sim = begin();
+        await sim.run('host');
+        add('bob', "\nc: $pulse('g3')");
+        add('bob', "\nd: $saw('a3')");
+        type('fred', ["'g3'", "'c3'"]);
+        type('fred', ["'a3'", "'d3'"]);
+        const { source } = await sim.run('fred');
+        expect(source).toBe(sim.docText());
+    });
+});
+
+describe('an edit that someone else replaced, and played', () => {
+    it.each([
+        ['delete the line above', ['z: $noise()\n', '']],
+        ['add a line below', ["'e3')", "'e3')\ny: $noise()"]],
+    ] as const)(
+        'is not found again in what they change it to, when they %s',
+        async (_, elsewhere) => {
+            sim = begin();
+            await sim.run('host');
+            type('bob', ['z: $noise()\n', "z: $noise()\nc: $pulse('e3')\n"]);
+            type('fred', ["'e3'", "'c2'"]);
+            await sim.run('fred');
+            sim.editAt('fred', sim.docText().indexOf("'c2')\n"), 4, "'e3'");
+            const { undo } = sim.peer('fred');
+            undo.undo();
+            undo.redo();
+            expect(sim.claimOwners()).toEqual({
+                'track:c::pulse.freq': 'fred',
+            });
+            const [from, to] = elsewhere;
+            sim.editAt('fred', sim.docText().indexOf(from), from.length, to);
+            expect(sim.claimOwners()).toMatchObject({
+                'track:c::pulse.freq': 'fred',
+            });
         },
     );
 });

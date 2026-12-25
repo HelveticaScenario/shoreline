@@ -74,7 +74,8 @@ function cut(
     const lead = isBlank ? '' : (above.exec(text)?.[0] ?? '');
     const tail = isBlank ? '' : (below.exec(text)?.[0] ?? '');
     // What comes before a line and what is added to the line are two things.
-    const lines = isAtLine
+    const isOnLine = isAtLine && /^.*\S/.test(playing.slice(to));
+    const lines = isOnLine
         ? (/^[^]*\S[^]*\n(?=.*\S.*$)/.exec(text)?.[0] ?? '')
         : '';
     const cuts = [

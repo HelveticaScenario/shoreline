@@ -21,22 +21,25 @@ export function remembered(state: State): State {
     return isSame ? state : recall(state, all);
 }
 
-/** An insertion or a deletion wherever it can be told, first to last. */
-function waysOf(playing: string, change: Change): Change[] {
+/**
+ * An insertion or a deletion wherever it can be told, last to first: the later
+ * of those remembered are given back first, and `.lpf(1)` before `lpf(1).`.
+ */
+export function waysOf(playing: string, change: Change): Change[] {
     const ways = [change];
     for (
         let prior = slid(playing, change, -1);
         prior;
         prior = slid(playing, prior, -1)
     ) {
-        ways.unshift(prior);
+        ways.push(prior);
     }
     for (
         let next = slid(playing, change, 1);
         next;
         next = slid(playing, next, 1)
     ) {
-        ways.push(next);
+        ways.unshift(next);
     }
     return ways;
 }

@@ -368,29 +368,54 @@ export function play(state: State, pick: Pick): State {
         }
     }
     const landed = state.changes.filter(pick);
+    const playing = updateOf(state, pick);
     return {
         changes: rest,
-        playing: updateOf(state, pick),
-        taken: state.taken.flatMap((each) => placesOf(each, landed)),
+        playing,
+        taken: state.taken.flatMap((each) => placesOf(each, landed, playing)),
     };
 }
 
 /**
- * Where a change that was taken can be once `landed` play. Code that both
- * insert in one place can be in either order.
+ * Where a change that was taken can be once `landed` play, which makes what
+ * plays `playing`. Code that both insert in one place can be in either order.
+ * The start or the end of what it adds can play there already.
  */
-function placesOf(change: Change, landed: readonly Change[]): Change[] {
-    const before = landed.filter(({ from }) => from < change.to);
-    if (before.some(({ to }) => to > change.from)) {
+function placesOf(
+    change: Change,
+    landed: readonly Change[],
+    playing: string,
+): Change[] {
+    const { from, text, to } = change;
+    const before = landed.filter((each) => each.from < to);
+    if (before.some((each) => each.to > from)) {
         return [];
     }
     const here = landed.filter(
-        ({ from, to }) =>
-            from === to && from === change.from && to === change.to,
+        (each) => each.from === each.to && each.from === from && each.to === to,
     );
-    return [[], ...here.map((_, k) => here.slice(0, k + 1))].map((passed) =>
-        moved(change, growth([...before, ...passed])),
+    return [[], ...here.map((_, k) => here.slice(0, k + 1))].flatMap(
+        (passed) => {
+            const place = moved(change, growth([...before, ...passed]));
+            const first = overlap(playing.slice(0, place.from), text);
+            const last = overlap(text, playing.slice(place.to));
+            return [
+                place,
+                ...[text.slice(first), text.slice(0, text.length - last)]
+                    .filter((each) => each !== text && each !== '')
+                    .map((each) => ({ ...place, text: each })),
+            ];
+        },
     );
+}
+
+/** How much of the end of `text` is the start of `next`. */
+export function overlap(text: string, next: string): number {
+    let length = Math.min(text.length, next.length);
+    while (!text.endsWith(next.slice(0, length))) {
+        length--;
+    }
+    return length;
 }
 
 const moved = (change: Change, shift: number): Change =>

@@ -17,23 +17,68 @@ module Landings {
       else [Change(c.from + shift, c.to + shift, c.text, c.owner)] + Rest(cs[1..], pick, shift, c.to, end)
   }
 
-  /** `c` moved by `shift`, and on past each insertion in `here`. */
-  opaque function Places(c: Change, shift: int, here: seq<Change>): (r: seq<Change>)
+  /**
+   * `c` moved by `shift`, and on past each insertion in `here`, whole and without
+   * what it adds that plays already. `q` is what plays.
+   */
+  opaque function Places(c: Change, shift: int, here: seq<Change>, q: string): (r: seq<Change>)
     requires c.from <= c.to && c.from + shift >= 0
-    ensures forall d <- r :: d.from <= d.to && d.owner == c.owner && d.text == c.text
+    ensures forall d <- r :: d.from <= d.to && d.owner == c.owner && IsOf(d.text, c)
     decreases |here|
   {
-    [Change(c.from + shift, c.to + shift, c.text, c.owner)]
-    + if here == [] then [] else Places(c, shift + |here[0].text|, here[1..])
+    [Part(c, shift, 0, |c.text|)]
+    + PartsLeft(c, shift, q)
+    + (if here == [] then [] else Places(c, shift + |here[0].text|, here[1..], q))
+  }
+
+  /** `c` moved by `shift`, without what it adds that plays already. */
+  function PartsLeft(c: Change, shift: int, q: string): (r: seq<Change>)
+    requires c.from <= c.to && c.from + shift >= 0
+    ensures forall d <- r :: d.from <= d.to && d.owner == c.owner && IsOf(d.text, c)
+  {
+    var (from, to, all) := (c.from + shift, c.to + shift, |c.text|);
+    var first := Overlap(if from <= |q| then q[..from] else q, c.text);
+    var last := Overlap(c.text, if to <= |q| then q[to..] else "");
+    (if 0 < first < all then [Part(c, shift, first, all)] else [])
+    + (if 0 < last < all then [Part(c, shift, 0, all - last)] else [])
+  }
+
+  /** `c` moved by `shift`, with only what it adds from `i` up to `j`. */
+  opaque function Part(c: Change, shift: int, i: nat, j: nat): (d: Change)
+    requires c.from <= c.to && c.from + shift >= 0 && i <= j <= |c.text|
+    ensures d.from <= d.to && d.owner == c.owner && IsOf(d.text, c)
+  {
+    reveal IsOf;
+    Change(c.from + shift, c.to + shift, c.text[i..j], c.owner)
+  }
+
+  /** Whether `text` is all or some of what `c` adds, in one piece. */
+  opaque predicate IsOf(text: string, c: Change) {
+    exists i: nat, j: nat :: i <= j <= |c.text| && text == c.text[i..j]
+  }
+
+  /** How much of the end of `text` is the start of `next`. */
+  opaque function Overlap(text: string, next: string): (n: nat)
+    ensures n <= |text| && n <= |next| && text[|text| - n..] == next[..n]
+  {
+    OverlapUpTo(text, next, if |text| < |next| then |text| else |next|)
+  }
+
+  function OverlapUpTo(text: string, next: string, most: nat): (n: nat)
+    requires most <= |text| && most <= |next|
+    ensures n <= most && text[|text| - n..] == next[..n]
+  {
+    if text[|text| - most..] == next[..most] then most else OverlapUpTo(text, next, most - 1)
   }
 
   /**
    * Those of `taken` in code that no change that plays is to, moved with it.
-   * Code that both insert in one place can be in either order.
+   * Code that both insert in one place can be in either order. The start or the
+   * end of what one adds can play there already: `q` is what plays.
    */
-  function RestTaken(landed: seq<Change>, taken: seq<Change>, end: nat): (r: seq<Change>)
+  function RestTaken(landed: seq<Change>, taken: seq<Change>, end: nat, q: string): (r: seq<Change>)
     requires Fits(landed, 0, end) && forall c <- taken :: c.from <= c.to
-    ensures forall c <- r :: c.from <= c.to && exists d <- taken :: d.owner == c.owner && d.text == c.text
+    ensures forall c <- r :: c.from <= c.to && exists d <- taken :: d.owner == c.owner && IsOf(c.text, d)
   {
     if taken == [] then []
     else
@@ -43,8 +88,8 @@ module Landings {
          BeforeFits(landed, c, end);
          GrowthLeast(before, 0, c.from);
          var here := Pick(landed, (d: Change) => d.from == d.to && d.from == c.from && d.to == c.to);
-         Places(c, Growth(before), here)
-       else []) + RestTaken(landed, taken[1..], end)
+         Places(c, Growth(before), here, q)
+       else []) + RestTaken(landed, taken[1..], end, q)
   }
 
   lemma BeforeFits(landed: seq<Change>, c: Change, end: nat)
@@ -81,7 +126,7 @@ module Landings {
     State(
       Update(s, pick),
       Rest(s.changes, pick, 0, 0, |s.playing|),
-      RestTaken(Pick(s.changes, pick), s.taken, |s.playing|)
+      RestTaken(Pick(s.changes, pick), s.taken, |s.playing|, Update(s, pick))
     )
   }
 

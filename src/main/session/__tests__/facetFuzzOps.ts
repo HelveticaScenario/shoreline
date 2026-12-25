@@ -261,6 +261,9 @@ export class FuzzDriver {
                 const key = `${t.spec.name}:prefix`;
                 const [start, len] = locate(m, key);
                 const before = t.prefix.live;
+                if (before === '') {
+                    t.bareBy = null;
+                }
                 if (op.ui) {
                     this.sim.hostControlEdit(p, start, start + len, next);
                     touchByControl(m, unitKey.state(t), p, () => {
@@ -270,7 +273,14 @@ export class FuzzDriver {
                     const was = holding(m, unitKey.state(t));
                     this.edit(p, start, len, next);
                     t.prefix.live = next;
-                    touch(m, unitKey.state(t), p);
+                    // Whoever types what plays is done with the edit.
+                    const isPlayed = next === t.prefix.committed;
+                    if (before === '' && !isPlayed && was.holder !== p) {
+                        t.bareBy = was.holder;
+                    }
+                    // Deleting what was added to an edit gives it back.
+                    const isBack = next === '' && t.prefix.committed !== '';
+                    touch(m, unitKey.state(t), (isBack && t.bareBy) || p);
                     this.pushValueUndo(p, unitKey.state(t), was, () => {
                         t.prefix.live = before;
                     });

@@ -63,8 +63,10 @@ An edit that someone else takes from you, by deleting it or typing in it, is
 remembered (`taken`), and is yours again once they undo that, delete what they
 added in it, or have what they typed against it stand as code of its own.
 `recalling.ts` keeps each in every form it can be told in, since edits beside it
-can leave room for only one of them. Only the last hundred or so are remembered,
-and one is forgotten once an update plays other code in its place.
+can leave room for only one of them. Once an update plays the start or the end of
+one, such as the line break left of a deleted track, the rest is kept too. Only
+the last hundred or so are remembered, and one is forgotten once an update plays
+other code in its place.
 Typing the same code again by hand is an edit like any other: it is theirs.
 
 The proof is in [Dafny](https://dafny.org), about its own copy of the functions in

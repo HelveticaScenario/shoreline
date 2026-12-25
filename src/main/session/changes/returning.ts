@@ -1,7 +1,15 @@
 import type { Written } from './backlog';
-import { type Change, has, retell, type State, textOf } from './changes';
+import {
+    type Change,
+    has,
+    overlap,
+    retell,
+    type State,
+    textOf,
+} from './changes';
 import { readPatch } from './patches';
 import { placesOf } from './places';
+import { waysOf } from './recalling';
 import { give, isSeparator } from './telling';
 
 /**
@@ -13,6 +21,7 @@ export function givenBack(before: State, now: State, made: Written): State {
     const own = new Set(
         before.changes
             .filter(({ owner }) => owner === made.author)
+            .flatMap((change) => waysOf(before.playing, change))
             .map(({ text }) => text),
     );
     const live = textOf(now);
@@ -23,6 +32,7 @@ export function givenBack(before: State, now: State, made: Written): State {
         readPatch(live).broken.some(
             ({ end, start }) => start <= made.start && made.start <= end,
         );
+    const gone = [...before.changes, ...cutFrom(before, made)];
     const canBeBack = (text: string) =>
         !isBroken &&
         live.includes(text) &&
@@ -30,17 +40,54 @@ export function givenBack(before: State, now: State, made: Written): State {
     return [...before.taken, ...before.changes]
         .filter(({ owner, text }) => owner !== made.author && canBeBack(text))
         .reduceRight(
-            (next, was) => withBack(next, was, made, before.changes),
+            (next, was) => withBack(next, was, made, before.changes, gone),
             now,
         );
 }
 
-/** `state` with changes in a row, of which some are new, told as `was` if they do what it did. */
+/** From where to where of what plays. */
+type Stretch = Pick<Change, 'from' | 'to'>;
+
+/** What plays of the code that an edit replaces. */
+function cutFrom(state: State, { end, start }: Written): Stretch[] {
+    const places = placesOf(state.changes);
+    return [...places, null]
+        .map((next, k) => {
+            const prior = places[k - 1];
+            const shift = (prior?.end ?? 0) - (prior?.change.to ?? 0);
+            return {
+                from: Math.max(start, prior?.end ?? 0) - shift,
+                to: Math.min(end, next?.start ?? end) - shift,
+            };
+        })
+        .filter(({ from, to }) => from < to);
+}
+
+/** Whether code that plays in a stretch is in none of `others`. */
+function hasMoreThan(
+    others: readonly Stretch[],
+    playing: string,
+    { from, to }: Stretch,
+): boolean {
+    for (let at = from; at < to; at++) {
+        const isIn = others.some((each) => each.from <= at && at < each.to);
+        if (!isIn && !isSeparator(playing[at])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * `state` with changes in a row, of which some are new, told as `was` if they do
+ * what it did. `gone` is what was replaced of the code that plays.
+ */
 function withBack(
     state: State,
     was: Change,
     made: Written,
     old: readonly Change[],
+    gone: readonly Stretch[],
 ): State {
     const { changes, playing } = state;
     const isDeletion = made.kind !== 'undo' && made.text === '';
@@ -54,8 +101,10 @@ function withBack(
             hasNew ||= !has(old, changes[j]);
             for (const length of hasNew ? new Set([0, lead]) : []) {
                 const told = toldAs(state, [i, j + 1], was, made, {
+                    gone,
                     isTakenOut,
                     lead: length,
+                    old,
                 });
                 if (told !== state) {
                     return told;
@@ -66,20 +115,12 @@ function withBack(
     return state;
 }
 
-/** How much of the end of `text` is the start of `next`. */
-function overlap(text: string, next: string): number {
-    let length = Math.min(text.length, next.length);
-    while (!text.endsWith(next.slice(0, length))) {
-        length--;
-    }
-    return length;
-}
-
 /**
  * `state` with changes `i` up to `j`, and the `lead` characters before them that
  * play, told as `was` and what their author added or deleted before and after
  * it. Left as it is where they are both, as code that plays is told as moved
- * past `was` then, or where their author typed what `was` did, unless
+ * past `was` then, where more would be replaced than what is `gone` and what the
+ * changes replace, or where their author typed what `was` did, unless
  * `isTakenOut`: they deleted what someone added to it.
  */
 function toldAs(
@@ -87,7 +128,17 @@ function toldAs(
     [i, j]: readonly [number, number],
     was: Change,
     { author, kind, start, text }: Written,
-    { isTakenOut, lead }: { isTakenOut: boolean; lead: number },
+    {
+        gone,
+        isTakenOut,
+        lead,
+        old,
+    }: {
+        gone: readonly Stretch[];
+        isTakenOut: boolean;
+        lead: number;
+        old: readonly Change[];
+    },
 ): State {
     const { playing } = state;
     const live = textOf(state);
@@ -102,6 +153,7 @@ function toldAs(
         ...run.flatMap((each) => [each.start, each.end]),
         last,
     ];
+    const replaced = [...run.map(({ change }) => change), ...gone];
     const isSeam = (at: number) =>
         seams.some((seam) =>
             isSeparator(live.slice(Math.min(seam, at), Math.max(seam, at))),
@@ -112,7 +164,7 @@ function toldAs(
         );
     for (let at = first; at + was.text.length <= last; at++) {
         const end = at + was.text.length;
-        if (!live.startsWith(was.text, at) || !isSeam(at) || !isSeam(end)) {
+        if (!live.startsWith(was.text, at)) {
             continue;
         }
         const [before, after] = [
@@ -121,6 +173,19 @@ function toldAs(
         ].map((each) =>
             each.text === playing.slice(each.from, each.to) ? [] : [each],
         );
+        const isApart =
+            (before.length === 0 || isSeam(at)) &&
+            (after.length === 0 || isSeam(end));
+        const isEdited = run.some(
+            (each) =>
+                !has(old, each.change) &&
+                (at === end
+                    ? each.start <= at && at <= each.end
+                    : each.start < end && at < each.end),
+        );
+        if (!isApart || !isEdited) {
+            continue;
+        }
         const added = [...before, ...after];
         const hasMore = added.length > 0;
         let isBack: boolean;
@@ -136,7 +201,11 @@ function toldAs(
         const isMixed =
             added.some((each) => each.from < each.to) &&
             added.some((each) => each.text !== '');
-        if (!isBack || isMixed) {
+        // `was` can read as code that plays, such as what it became.
+        const replacesMore = added.some((each) =>
+            hasMoreThan(replaced, playing, each),
+        );
+        if (!isBack || isMixed || replacesMore) {
             continue;
         }
         const told = retell(
