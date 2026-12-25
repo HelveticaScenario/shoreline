@@ -223,9 +223,11 @@ test.describe('scope controls', () => {
 
         // Zoom the timebase from its menu, which Escape closes unchanged.
         const timebase = wrap.locator('.scope-overlay-timebase');
+        const firstOption = window.getByRole('option').first();
         await timebase.click();
+        await expect(firstOption).toBeVisible();
         await window.keyboard.press('Escape');
-        await expect(window.getByRole('option').first()).toBeHidden();
+        await expect(firstOption).toBeHidden();
         await expect(timebase).toHaveText('500 ms');
         await chooseSelectOption(window, timebase, '20 ms');
         await expect(timebase).toHaveText('20 ms');
