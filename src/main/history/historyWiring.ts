@@ -14,11 +14,9 @@ import { localHistory } from './historyAccess';
 import { controlKeyOf } from './historyControls';
 import { registerHistoryIpc, type RegisterIPCHandler } from './historyIpc';
 import { HistoryRecorder } from './historyRecorder';
-import type {
-    HistoryRecorderDeps,
-    SubmittedRunOrigin,
-} from './historyRecorderTypes';
+import type { HistoryRecorderDeps } from './historyRecorderTypes';
 import { HistoryStore, type UntitledHistories } from './historyStore';
+import type { SubmittedRunOrigin } from './runOrigins';
 import { hostHistoryHooks, peerNameIn } from './sessionHistory';
 
 export interface HistoryWiringDeps {

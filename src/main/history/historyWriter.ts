@@ -96,6 +96,11 @@ export class HistoryWriter {
         private readonly onAppended: (result: AppendResult) => void = () => {},
     ) {}
 
+    /** The history file of `historyId`. */
+    fileOf(historyId: string): string {
+        return historyFilePath(this.shorelineDir, historyId);
+    }
+
     /** Queues `record` for the history file of `historyId`. */
     append(historyId: string, record: HistoryRecord): void {
         const queue = this.queues.get(historyId);
@@ -164,7 +169,7 @@ export class HistoryWriter {
         historyId: string,
         records: HistoryRecord[],
     ): Promise<boolean> {
-        const file = historyFilePath(this.shorelineDir, historyId);
+        const file = this.fileOf(historyId);
         let sizeBefore: number;
         let text: string;
         try {

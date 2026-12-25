@@ -12,13 +12,11 @@ import {
     type PendingControl,
     type RecordedHistory,
     type RecorderStore,
-    type StartingRun,
-    type Restore,
-    type SubmittedRunOrigin,
 } from './historyRecorderTypes';
-import { movedFile } from './historyRenames';
 import { headOf, type HeadNode } from './historyHeads';
-import type { PatchHistory } from './historyStore';
+import type { PatchHistory } from './openHistory';
+import { Restores } from './restores';
+import { RunOrigins, type SubmittedRunOrigin } from './runOrigins';
 
 /**
  * Records each patch's history as the engine plays it: an update whenever
@@ -28,21 +26,14 @@ import type { PatchHistory } from './historyStore';
  */
 export class HistoryRecorder {
     private store: RecorderStore | null = null;
-    /** The patch file of each buffer, by source id; an untitled buffer's id stands for its file. */
-    private readonly files = new Map<string, string>();
-    /** The name of the player who sent each run still to land, by update id. */
-    private readonly senders = new Map<number, string | undefined>();
-    private starting: StartingRun | null = null;
-    private readonly submissionWaits = new Set<() => void>();
+    private readonly origins = new RunOrigins();
+    private readonly restores = new Restores();
     /** The run held for its bar that gets a star once it plays. */
     private starred: { updateId: number; by: string | undefined } | null = null;
     private heardNode: { history: PatchHistory; node: HeadNode } | null = null;
     private pending: PendingControl | null = null;
     /** The control edit being applied. */
     private control: ControlEdit | undefined;
-    private lastSubmitted = 0;
-    /** Restores of each history that a run may still follow, oldest first. */
-    private readonly restores = new WeakMap<PatchHistory, Restore[]>();
     private work: Promise<void> = Promise.resolve();
 
     constructor(private readonly deps: HistoryRecorderDeps) {
@@ -52,9 +43,7 @@ export class HistoryRecorder {
                 ...deps.transport(),
                 ...(revised ? { control: this.control } : {}),
             };
-            const file = played?.sourceId
-                ? (this.files.get(played.sourceId) ?? null)
-                : null;
+            const file = this.origins.fileOf(played?.sourceId);
             this.enqueue(() => this.notePlayed(played, file, heard));
         });
     }
@@ -71,22 +60,10 @@ export class HistoryRecorder {
 
     /** Notes where run `updateId`, which the engine just took, came from. */
     noteSubmitted(updateId: number, origin: SubmittedRunOrigin): void {
-        this.lastSubmitted = Math.max(this.lastSubmitted, updateId);
-        if (origin.sourceId !== null) {
-            // The buffer may have been saved or moved since the run started.
-            this.files.set(
-                origin.sourceId,
-                this.starting?.sourceId === origin.sourceId
-                    ? this.starting.file
-                    : (origin.filePath ?? origin.sourceId),
-            );
-        }
-        for (const taken of this.submissionWaits) {
-            taken();
-        }
         const { senderId } = origin;
-        this.senders.set(
+        this.origins.submitted(
             updateId,
+            origin,
             senderId === undefined ? undefined : this.deps.peerName?.(senderId),
         );
     }
@@ -100,31 +77,12 @@ export class HistoryRecorder {
         run: Promise<unknown>,
         sourceId: string | null = null,
     ): void {
-        const starting: StartingRun = {
-            file,
-            settled: run
-                .catch(() => {})
-                .then(() => {
-                    if (this.starting === starting) {
-                        this.starting = null;
-                    }
-                }),
-            sourceId,
-        };
-        this.starting = starting;
+        this.origins.start(file, run, sourceId);
     }
 
     /** Settles once the engine takes a run, or after `ms` without one. */
     nextSubmission(ms: number): Promise<void> {
-        return new Promise((resolve) => {
-            const done = () => {
-                clearTimeout(timer);
-                this.submissionWaits.delete(done);
-                resolve();
-            };
-            const timer = setTimeout(done, ms);
-            this.submissionWaits.add(done);
-        });
+        return this.origins.nextSubmission(ms);
     }
 
     /** Applies live control edit `edit`. */
@@ -148,14 +106,17 @@ export class HistoryRecorder {
         bufferText: string,
         by: string | undefined,
     ): Promise<StarResult> {
-        while (this.starting && isSamePath(this.starting.file, file)) {
-            await this.starting.settled;
+        for (
+            let run = this.origins.startingOf(file);
+            run;
+            run = this.origins.startingOf(file)
+        ) {
+            await run;
         }
         // Hears of a run that landed since what plays was last read.
         this.deps.playedRuns.check();
         const waiting = this.deps.playedRuns.waiting();
-        const waitingFile =
-            waiting?.sourceId && this.files.get(waiting.sourceId);
+        const waitingFile = this.origins.fileOf(waiting?.sourceId);
         if (waiting && waitingFile && isSamePath(waitingFile, file)) {
             const { updateId } = waiting;
             this.starred = { by, updateId };
@@ -183,14 +144,7 @@ export class HistoryRecorder {
      * belong to that file's history.
      */
     noteUntitledSaved(sourceId: string, absPath: string): void {
-        // An id whose buffer has a file belongs to that file: a new untitled
-        // buffer takes the lowest id no open buffer has, and has not run.
-        if (this.files.get(sourceId) === sourceId) {
-            this.files.set(sourceId, absPath);
-        }
-        if (this.starting?.file === sourceId) {
-            this.starting.file = absPath;
-        }
+        this.origins.untitledSaved(sourceId, absPath);
         this.enqueue(async () => {
             // A held control edit is written into the file with the rest.
             this.commitPending();
@@ -200,9 +154,7 @@ export class HistoryRecorder {
 
     /** Notes that buffer `sourceId` closed: a new untitled buffer may take its id. */
     noteUntitledClosed(sourceId: string): void {
-        if (this.files.get(sourceId) === sourceId) {
-            this.files.delete(sourceId);
-        }
+        this.origins.untitledClosed(sourceId);
         this.enqueue(() => {
             this.commitPending();
             this.deps.untitled?.delete(sourceId);
@@ -215,18 +167,7 @@ export class HistoryRecorder {
      * histories.
      */
     notePathMoved(fromAbs: string, toAbs: string): void {
-        for (const [sourceId, file] of this.files) {
-            const moved =
-                file === sourceId ? null : movedFile(file, fromAbs, toAbs);
-            if (moved !== null) {
-                this.files.set(sourceId, moved);
-            }
-        }
-        if (this.starting) {
-            this.starting.file =
-                movedFile(this.starting.file, fromAbs, toAbs) ??
-                this.starting.file;
-        }
+        this.origins.moved(fromAbs, toAbs);
         this.enqueue(async () => {
             await this.store?.moved(fromAbs, toAbs);
         });
@@ -238,9 +179,7 @@ export class HistoryRecorder {
      * follow what plays.
      */
     restore(history: PatchHistory, node: HeadNode): void {
-        const restores = this.restores.get(history) ?? [];
-        this.restores.set(history, restores);
-        restores.push({ after: this.lastSubmitted, node: headOf(node) });
+        this.restores.add(history, node, this.origins.lastSubmitted);
     }
 
     /**
@@ -248,39 +187,7 @@ export class HistoryRecorder {
      * submitted since still follows it.
      */
     undoRestore(history: PatchHistory, id: string): void {
-        const restores = this.restores.get(history) ?? [];
-        const at = restores.findLastIndex(
-            ({ node, until }) => until === undefined && node.id === id,
-        );
-        if (at === -1) {
-            return;
-        }
-        for (const restore of restores.slice(at)) {
-            restore.until ??= this.lastSubmitted;
-        }
-    }
-
-    /** The restored update the next run of `history` follows, or undefined when it follows the last played. */
-    private restoredIn(history: PatchHistory): HeadNode | undefined {
-        return this.restores
-            .get(history)
-            ?.findLast(({ until }) => until === undefined)?.node;
-    }
-
-    /** Makes the update that stood restored when run `updateId` was submitted, if any, the head of `history`. */
-    private followRestored(history: PatchHistory, updateId: number): void {
-        const restores = this.restores.get(history) ?? [];
-        const followed = restores.findLast(
-            ({ after, until = Infinity }) =>
-                after < updateId && updateId <= until,
-        );
-        if (followed) {
-            history.updateHead = followed.node;
-        }
-        this.restores.set(
-            history,
-            restores.filter(({ after }) => after >= updateId),
-        );
+        this.restores.undo(history, id, this.origins.lastSubmitted);
     }
 
     /** The update the engine plays now and its history, or null when it plays none. */
@@ -333,7 +240,7 @@ export class HistoryRecorder {
         const { history } = opened;
         return {
             ...opened,
-            head: this.restoredIn(history) ?? history.updateHead,
+            head: this.restores.standing(history) ?? history.updateHead,
             sounding: this.soundingIn(history),
         };
     }
@@ -394,12 +301,9 @@ export class HistoryRecorder {
         if (store !== this.store) {
             return;
         }
-        const sender = played ? this.senders.get(played.updateId) : undefined;
-        for (const id of this.senders.keys()) {
-            if (played && id < played.updateId) {
-                this.senders.delete(id);
-            }
-        }
+        const sender = played
+            ? this.origins.landedSender(played.updateId)
+            : undefined;
         if (!played || !store || !history) {
             this.commitPending();
             this.sounding = null;
@@ -418,7 +322,8 @@ export class HistoryRecorder {
         }
         this.commitPending();
         if (control === undefined) {
-            this.followRestored(history, played.updateId);
+            const restored = this.restores.take(history, played.updateId);
+            history.updateHead = restored ?? history.updateHead;
         }
         const head = history.updateHead;
         if (head?.src === source) {

@@ -3,29 +3,11 @@ import type { PlayedRuns } from '../playedRuns';
 import type { HistoryFold } from './historyFold';
 import type { UpdateRecord } from './historyRecords';
 import type { HeadNode } from './historyHeads';
-import type { HistoryStore, PatchHistory } from './historyStore';
+import type { HistoryStore } from './historyStore';
+import type { PatchHistory } from './openHistory';
 
 /** Consecutive edits of one control this close together make one update. */
 export const CONTROL_WINDOW_MS = 10_000;
-
-/** Where a run submitted to the engine came from. */
-export interface SubmittedRunOrigin {
-    sourceId: string | null;
-    /** The patch file of the buffer run, absolute; none for an untitled buffer. */
-    filePath?: string;
-    /** The id of the session peer who sent the run. */
-    senderId?: string;
-}
-
-/** A run on its way to the engine. */
-export interface StartingRun {
-    /** The buffer it is of, when known. */
-    sourceId: string | null;
-    /** The patch it is of: its file, or an untitled buffer's id. */
-    file: string;
-    /** Settles once the engine took it, or it failed. */
-    settled: Promise<unknown>;
-}
 
 /** A live edit of a control. */
 export interface ControlEdit {
@@ -59,16 +41,6 @@ export interface RecordedHistory {
     head: HeadNode | null;
     /** The update the engine plays now, when it plays this patch. */
     sounding: HeadNode | null;
-}
-
-/**
- * A restore of `node`, which a run submitted after run `after` follows, up to
- * run `until` once the restore was undone.
- */
-export interface Restore {
-    node: HeadNode;
-    after: number;
-    until?: number;
 }
 
 /** When a change in what plays was heard, and the control edit that made it. */

@@ -1,7 +1,7 @@
 import { expect } from 'vitest';
 import { foldHistory } from '../historyFold';
 import type { HistoryRecord } from '../historyRecords';
-import type { PatchHistory } from '../historyStore';
+import type { PatchHistory } from '../openHistory';
 
 /** What a test saw happen, in order. */
 export type ModelEvent =

@@ -45,7 +45,7 @@ describe('HistoryStore', () => {
         await store.flush();
 
         const historyId = historyIdOf('songs/a.sl', 'a: $sine(440)');
-        expect(history).toEqual({ historyId, updateHead: null });
+        expect(history).toMatchObject({ historyId, updateHead: null });
         expect(recordsOf(historyId)).toEqual([
             expect.objectContaining({ path: 'songs/a.sl', t: 'path' }),
         ]);
