@@ -11,8 +11,6 @@ hold everywhere. Each area has a page of its own, beside its code:
 
 - [The language](src/lang/ARCHITECTURE.md): parsing, checking and lowering a
   patch.
-- [Structural Editing](src/structure/ARCHITECTURE.md): completing code as it is
-  typed, so that most keys leave a patch that parses.
 - [Patch runs](src/main/dsl/ARCHITECTURE.md): from a patch's text to an update
   that plays.
 - [Patterns](crates/modular_pattern/ARCHITECTURE.md): from pattern text to

@@ -85,14 +85,10 @@ is changed by someone else. Leaving the session does not end it.
 
 ## Text that does not parse
 
-Shared files are always edited with Structural Editing, which completes most of
-what each performer types. Text can still break: when nothing completes an edit,
-for the moment between a key and its completion, or when edits made at the same
-moment meet. It stays as it was typed.
-
-Broken text stops only the updates of whoever wrote it. An update is what plays
-with its sender's own changes made, so what anyone else has typed since is not
-in it, even in the same line.
+Someone is always halfway through a line, so shared text rarely parses as a
+whole. It stays as it was typed, and stops only the updates of whoever wrote it:
+an update is what plays with its sender's own changes made, so what anyone else
+has typed since is not in it, even in the same line.
 
 ## An update
 

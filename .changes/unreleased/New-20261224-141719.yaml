@@ -1,3 +1,0 @@
-kind: New
-body: 'Structural Editing, an experiment you can turn on in the Editor settings, finishes your code as you type it, so there are far fewer syntax errors. Brackets and quotes close themselves or go around the code after them, and a `_` marks what is still to be written. Anything that cannot be read yet stays as you typed it, highlighted. Update waits until nothing is left to finish. Files shared in a session are always edited this way.'
-time: 2026-12-24T14:17:19.513114257Z

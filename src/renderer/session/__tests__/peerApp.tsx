@@ -115,7 +115,6 @@ export function PeerApp({ peer }: { peer: Peer }): ReactElement | null {
         getCode: () => code,
         keyframesController: NO_PANEL as never,
         mixer: peer.mixer,
-        structuralEditing: false,
     });
     const running =
         useSyncExternalStore(peer.engine.subscribe, peer.engine.getSnapshot) ??

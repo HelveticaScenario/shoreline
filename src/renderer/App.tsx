@@ -105,12 +105,8 @@ const toggleLink = (enabled: boolean) => {
 };
 
 function App() {
-    const {
-        codeBackdropOpacity,
-        performanceScale,
-        prettierConfig,
-        structuralEditing,
-    } = useSettings();
+    const { codeBackdropOpacity, performanceScale, prettierConfig } =
+        useSettings();
     const prettierOptions = resolvePrettierOptions(prettierConfig);
     const codeStyle = codeStyleFromPrettier(prettierOptions);
 
@@ -170,7 +166,6 @@ function App() {
         getCode,
         keyframesController,
         mixer,
-        structuralEditing,
     });
     const { isClockRunning, patchUi } = patch;
     const playbackGenRef = useRef(0);

@@ -7,7 +7,6 @@ test('unusual line terminators leave the buffer unasked', () => {
         font: 'Fira Code',
         fontLigatures: false,
         fontSize: 14,
-        structuralEditing: false,
     });
     expect(options.unusualLineTerminators).toBe('auto');
 });

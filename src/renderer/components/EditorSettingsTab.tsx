@@ -65,14 +65,6 @@ export function EditorSettingsTab({
                 onChange={(fontLigatures) => onConfigChange({ fontLigatures })}
             />
 
-            <ToggleSetting
-                label="Structural Editing (experimental)"
-                checked={config.structuralEditing ?? false}
-                onChange={(structuralEditing) =>
-                    onConfigChange({ structuralEditing })
-                }
-            />
-
             <SelectSetting
                 label="Cursor Style"
                 value={config.cursorStyle ?? DEFAULT_CURSOR_STYLE}

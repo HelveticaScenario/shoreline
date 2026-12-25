@@ -535,14 +535,14 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 await caretAtEndOfLine(host.window, 'crossFm:2,');
                 await host.window.keyboard.press('ArrowLeft');
                 await host.window.keyboard.press('Backspace');
-                // The value still to be written shows as `_`, and Guest edits meanwhile.
+                // Guest edits while the text of `keys:` does not parse.
                 await expect
                     .poll(() =>
                         guest.window.evaluate(() =>
                             window.__TEST_API__!.getEditorValue(),
                         ),
                     )
-                    .toContain('crossFm:_,');
+                    .toContain('crossFm:,');
 
                 // While `keys:` is unfinished, Guest changes `.reverb(2)` -> Backspace -> `4`!
                 await caretAtEndOfLine(guest.window, '.reverb(2)');
@@ -558,8 +558,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     .toContain('}).reverb(4)');
 
                 // Host now finishes typing `3` in `crossFm:3,`
-                await caretAtEndOfLine(host.window, 'crossFm:_,');
-                await host.window.keyboard.press('ArrowLeft');
+                await caretAtEndOfLine(host.window, 'crossFm:,');
                 await host.window.keyboard.press('ArrowLeft');
                 await host.window.keyboard.type('3', { delay: 10 });
                 await expect

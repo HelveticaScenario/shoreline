@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import type { editor } from 'monaco-editor';
 import { codeStyleFromPrettier } from '@shoreline/lang';
@@ -22,12 +22,7 @@ import { useEditorInstance } from './patchEditor/useEditorInstance';
 import { useEditorMouseGestures } from './patchEditor/useEditorMouseGestures';
 import { useEditorViewZones } from './patchEditor/useEditorViewZones';
 import { useMonacoRegistrations } from './patchEditor/useMonacoRegistrations';
-import { useStructuralEditing } from './patchEditor/useStructuralEditing';
 import { PATCH_LANGUAGE } from './monaco/patchLanguage';
-import {
-    activeSessionBufferPath,
-    subscribeSessionBridge,
-} from '../session/sessionBridge';
 import { useSessionEditorSync } from '../session/useSessionEditorSync';
 
 export interface PatchEditorProps {
@@ -87,21 +82,8 @@ export function MonacoPatchEditor({
     const monaco = useCustomMonaco();
     const { editor, handleMount } = useEditorInstance(onEditorChange);
 
-    const {
-        cursorStyle,
-        font,
-        fontLigatures,
-        fontSize,
-        prettierConfig,
-        structuralEditing,
-    } = useSettings();
-    // A shared buffer always parses, so that nobody's typing gets in the way of
-    // what the others do.
-    const isShared = useSyncExternalStore(
-        subscribeSessionBridge,
-        () => activeSessionBufferPath(currentFile) !== null,
-    );
-    const isStructural = structuralEditing || isShared;
+    const { cursorStyle, font, fontLigatures, fontSize, prettierConfig } =
+        useSettings();
     const codeStyle = codeStyleFromPrettier(
         resolvePrettierOptions(prettierConfig),
     );
@@ -124,7 +106,7 @@ export function MonacoPatchEditor({
         videoPreviewDecorations,
         videoPreviewZones,
     });
-    const { handleEditorChange, isWriting, noteModelSynced } = useBufferModels({
+    const { handleEditorChange, noteModelSynced } = useBufferModels({
         currentFile,
         editor,
         monaco,
@@ -141,12 +123,6 @@ export function MonacoPatchEditor({
         onRemoteBufferContent,
         openFiles,
     });
-    useStructuralEditing({
-        editor,
-        enabled: isStructural,
-        isWriting,
-        monaco,
-    });
     useSlotDiffHighlights({ editor, monaco });
     useCodeDecorations({ editor, monaco, runningBufferId });
     useEditorContextKeys(editor);
@@ -156,14 +132,13 @@ export function MonacoPatchEditor({
         editor,
     });
 
-    // Its own statement, so the object changes only with the settings:
+    // Its own statement, so the object changes only with the appearance:
     // the Editor wrapper calls `updateOptions` for each new one.
     const options = patchEditorOptions({
         cursorStyle,
         font,
         fontLigatures,
         fontSize,
-        structuralEditing: isStructural,
     });
 
     return (

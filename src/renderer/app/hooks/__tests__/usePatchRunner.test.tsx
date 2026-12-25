@@ -79,10 +79,7 @@ const panel = {
 let mixer: MixerController;
 
 /** A mounted runner, whose fields follow each render. */
-function mountRunner(
-    getCode = () => 'kick: $saw(1)',
-    structuralEditing = false,
-) {
+function mountRunner(getCode = () => 'kick: $saw(1)') {
     const runner = {} as ReturnType<typeof usePatchRunner>;
     mixer = new MixerController({
         setMixerMuteSolo: () => Promise.resolve({}),
@@ -101,7 +98,6 @@ function mountRunner(
                 keyframesController:
                     panel as unknown as KeyframesPanelController,
                 mixer,
-                structuralEditing,
             }),
         );
         return null;
@@ -219,15 +215,6 @@ describe('a run', () => {
         expect(runner.patchUi.sliderDefs).toEqual([SLIDER]);
         expect(errors.clear).toHaveBeenCalledOnce();
     });
-});
-
-test('code still to be written refuses the run', async () => {
-    const runner = mountRunner(() => 'kick: $saw(1)\nlead: $saw(_)', true);
-    await act(() => runner.submit());
-    expect(electronAPI.executeDSL).not.toHaveBeenCalled();
-    expect(errors.fail).toHaveBeenCalledWith(
-        expect.stringContaining('(line 2)'),
-    );
 });
 
 describe('a run in a session', () => {

@@ -6,7 +6,6 @@ import { toMonacoPosition } from '../positions';
 import { guardCodeActions } from './codeActionGuard';
 import { completionsWhileTyping } from './completionsWhileTyping';
 import { docsDocumentsMiddleware } from './docsDocuments';
-import { noteHoles } from './holeDiagnostics';
 import { showEditorMessage } from './languageCommands';
 
 /** How long after the last change the editor asks for diagnostics. */
@@ -66,15 +65,7 @@ export function createMiddleware(monaco: Monaco): Middleware {
         ...docsDocumentsMiddleware(),
         async provideDiagnostics(document, previousResultId, token, next) {
             await delay(DIAGNOSTICS_DELAY_MS, token);
-            const report = await next(document, previousResultId, token);
-            if (
-                report &&
-                'items' in report &&
-                !(document instanceof vscode.Uri)
-            ) {
-                report.items = noteHoles(document, report.items);
-            }
-            return report;
+            return next(document, previousResultId, token);
         },
         async provideCodeActions(document, range, context, token, next) {
             const { version } = document;
