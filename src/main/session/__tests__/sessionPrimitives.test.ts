@@ -146,6 +146,7 @@ describe('protomux protocol & zod schemas', () => {
         }));
         const welcome: ControlMessage = {
             activeEditor: null,
+            assetSync: null,
             assignedPeerId: 'guest-1',
             claims: {},
             controlLocks: {},
@@ -225,6 +226,7 @@ describe('protomux protocol & zod schemas', () => {
         expect(
             ControlMessageSchema.safeParse({
                 activeEditor: null,
+                assetSync: null,
                 assignedPeerId: 'guest-1',
                 claims,
                 clock: {
@@ -249,6 +251,32 @@ describe('protomux protocol & zod schemas', () => {
                 type: 'welcome',
             }).success,
         ).toBe(true);
+    });
+
+    it("carries everyone's part of an asset sync, with why one failed", () => {
+        const message: ControlMessage = {
+            state: {
+                peers: [
+                    {
+                        bytesDone: 512,
+                        bytesTotal: 2048,
+                        done: true,
+                        error: 'Timed out',
+                        peerId: 'guest-1',
+                        reported: true,
+                    },
+                    {
+                        bytesDone: 0,
+                        bytesTotal: 0,
+                        done: false,
+                        peerId: 'guest-2',
+                        reported: false,
+                    },
+                ],
+            },
+            type: 'assetSync',
+        };
+        expect(ControlMessageSchema.parse(message)).toEqual(message);
     });
 
     it('leaves a large control message packed until its sender is accepted', async () => {

@@ -712,16 +712,10 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         await waitFor(
             () =>
                 hostStates.some(
-                    (s) =>
-                        s.assetSync !== null &&
-                        s.assetSync !== undefined &&
-                        s.assetSync.bytesTotal === bigA.byteLength,
+                    (s) => s.assetSync?.peers[0].bytesTotal === bigA.byteLength,
                 ) &&
                 guestStates.some(
-                    (s) =>
-                        s.assetSync !== null &&
-                        s.assetSync !== undefined &&
-                        s.assetSync.bytesTotal === bigA.byteLength,
+                    (s) => s.assetSync?.peers[0].bytesTotal === bigA.byteLength,
                 ),
         );
 
@@ -783,15 +777,15 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
                     .slice(hostStatesBeforeLive)
                     .some(
                         (s) =>
-                            s.assetSync?.assetCount === 1 &&
-                            s.assetSync.bytesTotal === bigB.byteLength,
+                            s.assetSync?.peers[0].bytesTotal ===
+                            bigB.byteLength,
                     ) &&
                 guestStates
                     .slice(guestStatesBeforeLive)
                     .some(
                         (s) =>
-                            s.assetSync?.assetCount === 1 &&
-                            s.assetSync.bytesTotal === bigB.byteLength,
+                            s.assetSync?.peers[0].bytesTotal ===
+                            bigB.byteLength,
                     ),
         );
 
@@ -1496,7 +1490,9 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
                 lateSyncEvents.length > 0 &&
                 !lateGuest.getSnapshot().assetSync,
         );
-        expect(lateSyncEvents[0].bytesTotal).toBe(sampleBytes.byteLength);
+        expect(lateSyncEvents[0].peers[0].bytesTotal).toBe(
+            sampleBytes.byteLength,
+        );
 
         // Once cached on both guests, re-running withAsset.sl produces ZERO flicker!
         const beforeCount = lateSyncEvents.length;

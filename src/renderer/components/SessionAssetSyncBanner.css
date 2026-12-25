@@ -1,9 +1,15 @@
-/* Asset caching progress shown to every session peer. */
+/* Everyone's download progress, shown to every session peer. */
 .session-asset-sync-main {
     display: flex;
     align-items: center;
     gap: var(--space-3);
     min-width: 0;
+}
+
+.session-asset-sync-summary {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
 }
 
 .session-asset-sync-label {
@@ -12,19 +18,46 @@
     white-space: nowrap;
 }
 
-.session-asset-sync-detail {
-    font-family: var(--font-mono);
+.session-asset-sync-count {
     font-size: var(--text-sm);
     color: var(--text-secondary);
     white-space: nowrap;
+}
+
+/* Three rows show at once; more scroll. */
+.session-asset-sync-peers {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+    column-gap: var(--space-6);
+    flex: 1;
+    min-width: 0;
+    max-height: 60px;
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
+}
+
+.session-asset-sync-peer {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    max-width: 480px;
+    height: 20px;
+    font-size: var(--text-sm);
+}
+
+.session-asset-sync-name {
+    flex: 0 0 84px;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .session-asset-sync-track {
     flex: 1;
-    min-width: 80px;
-    max-width: 240px;
+    min-width: 40px;
     height: 5px;
     border-radius: var(--radius-sm);
     background: var(--bg-surface);
@@ -36,4 +69,22 @@
     border-radius: var(--radius-sm);
     background: var(--status-info);
     transition: width 120ms linear;
+}
+
+.session-asset-sync-state {
+    flex: 0 0 26ch;
+    overflow: hidden;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.session-asset-sync-peer.ready .session-asset-sync-state {
+    color: var(--status-success);
+}
+
+.session-asset-sync-peer.error .session-asset-sync-state {
+    flex: 1;
+    color: var(--status-error);
 }

@@ -132,7 +132,7 @@ export class GuestSession implements GuestMessageContext {
             assetCache: this.assetCache,
             bridge: this.bridge,
             emitState: () => this.emitState(),
-            getSelf: () => ({ name: this.selfName, peerId: this.selfId }),
+            getPeerId: () => this.selfId,
             isDisposed: () => this.disposed,
             sendControl: (msg) => {
                 this.connection.channels?.sendControl(msg);
@@ -151,7 +151,7 @@ export class GuestSession implements GuestMessageContext {
 
     getSnapshot(): SessionSnapshot {
         return {
-            assetSync: this.assetSync ?? this.localAssets.getOwnDownload(),
+            assetSync: this.localAssets.withOwnDownload(this.assetSync),
             awaitingApproval: this.awaitingApproval,
             claims: this.claims,
             clockOffsetMs: this.clockSync.roundedOffsetMs,
@@ -465,7 +465,7 @@ export class GuestSession implements GuestMessageContext {
         if (!entry) {
             return null;
         }
-        if (!this.assetCache.hasBlob(entry.sha256) && !this.assetSync) {
+        if (!this.assetCache.hasBlob(entry.sha256)) {
             await this.localAssets.ensureEntriesWithLocalBanner([entry]);
         }
         return this.assetCache.ensureAsset(entry, this.streamBlob);

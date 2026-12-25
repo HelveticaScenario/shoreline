@@ -28,19 +28,16 @@ export interface AssetBarrierResult {
 export interface AssetProgressUpdate {
     syncId: string;
     bytesDone: number;
+    /** The size of the run's assets the guest lacks. */
     bytesTotal: number;
     done: boolean;
     error?: string;
-    /** How many of the run's assets the guest is downloading. */
-    assetCount: number;
     /** `error` is the guest's own staged compile failing, not the shared assets. */
     prepareFailed?: boolean;
 }
 
 interface ActiveBarrier {
     syncId: string;
-    /** The most assets any guest is downloading. */
-    assetCount: number;
     revealed: boolean;
     peers: Map<string, SessionPeerAssetProgress>;
     guests: Map<string, ConnectedGuest>;
@@ -48,6 +45,11 @@ interface ActiveBarrier {
     emitThrottle: ProgressThrottle<void>;
     lastHeardMs: Map<string, number>;
     stallTimer: ReturnType<typeof setInterval> | null;
+}
+
+/** The current name of a guest in the barrier. */
+function nameOf(barrier: ActiveBarrier, peerId: string): string | undefined {
+    return barrier.guests.get(peerId)?.peer.name;
 }
 
 /**
@@ -110,14 +112,13 @@ export class HostAssetBarrier {
                 bytesDone: 0,
                 bytesTotal: 0,
                 done: false,
-                name: guest.peer.name,
                 peerId,
+                reported: false,
             });
         }
 
         return new Promise<AssetBarrierResult>((resolve) => {
             const barrier: ActiveBarrier = {
-                assetCount: 0,
                 emitThrottle: createProgressThrottle(() => {
                     if (this.active === barrier) {
                         this.broadcastState(this.buildSnapshot(barrier));
@@ -162,7 +163,7 @@ export class HostAssetBarrier {
         barrier.lastHeardMs.set(peerId, Date.now());
         if (update.done && update.prepareFailed) {
             console.warn(
-                `[session] starting without ${peer.name}, who could not prepare the patch:`,
+                `[session] starting without ${nameOf(barrier, peerId)}, who could not prepare the patch:`,
                 update.error,
             );
             this.removePeer(barrier, peerId);
@@ -177,13 +178,13 @@ export class HostAssetBarrier {
             update.done && !update.error
                 ? total
                 : Math.min(total, Math.max(peer.bytesDone, update.bytesDone));
+        peer.reported = true;
         peer.done = update.done;
         if (update.error) {
             peer.error = update.error;
         }
-        barrier.assetCount = Math.max(barrier.assetCount, update.assetCount);
 
-        const justRevealed = !barrier.revealed && update.assetCount > 0;
+        const justRevealed = !barrier.revealed && update.bytesTotal > 0;
         if (justRevealed) {
             barrier.revealed = true;
         }
@@ -225,7 +226,7 @@ export class HostAssetBarrier {
                 type: 'cancelPrepareAssets',
             });
             console.warn(
-                `[session] starting without ${peer.name}, who stopped responding`,
+                `[session] starting without ${nameOf(barrier, peerId)}, who stopped responding`,
             );
             this.removePeer(barrier, peerId);
             dropped = true;
@@ -251,14 +252,9 @@ export class HostAssetBarrier {
         if (!this.allDone(barrier)) {
             return false;
         }
-        const failed = this.firstError(barrier);
+        const error = this.firstError(barrier);
         this.finishActive(
-            failed
-                ? {
-                      error: `Asset sync failed for ${failed.name}: ${failed.error}`,
-                      ready: false,
-                  }
-                : { ready: true },
+            error === undefined ? { ready: true } : { error, ready: false },
             barrier.revealed,
             false,
         );
@@ -273,15 +269,13 @@ export class HostAssetBarrier {
         return true;
     }
 
-    private firstError(
-        barrier: ActiveBarrier,
-    ): { name: string; error: string } | null {
-        for (const peer of barrier.peers.values()) {
-            if (peer.error) {
-                return { error: peer.error, name: peer.name };
+    private firstError(barrier: ActiveBarrier): string | undefined {
+        for (const { error, peerId } of barrier.peers.values()) {
+            if (error) {
+                return `Asset sync failed for ${nameOf(barrier, peerId)}: ${error}`;
             }
         }
-        return null;
+        return undefined;
     }
 
     private allDone(barrier: ActiveBarrier): boolean {
@@ -331,20 +325,8 @@ export class HostAssetBarrier {
     }
 
     private buildSnapshot(barrier: ActiveBarrier): SessionAssetSyncState {
-        let bytesDone = 0;
-        let bytesTotal = 0;
-        const peers: SessionPeerAssetProgress[] = [];
-        for (const peer of barrier.peers.values()) {
-            bytesDone += peer.bytesDone;
-            bytesTotal += peer.bytesTotal;
-            peers.push({ ...peer });
-        }
         return {
-            assetCount: barrier.assetCount,
-            bytesDone,
-            bytesTotal,
-            peers,
-            syncId: barrier.syncId,
+            peers: Array.from(barrier.peers.values(), (peer) => ({ ...peer })),
         };
     }
 }

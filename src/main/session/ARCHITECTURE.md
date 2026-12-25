@@ -28,8 +28,8 @@ user has time to click Allow (`guestConnection.ts`).
 
 A guest that connects waits in the lobby (`hostJoinGate.ts`), and can ask
 nothing of the host until the host lets it in. It then gets a welcome with
-everything it needs: the peers, the files, the open tabs, the clock, and the
-patch that is playing.
+everything it needs: the peers, the files, the open tabs, the clock, the patch
+that is playing, and the downloads an update is waiting for.
 
 The host remembers each guest by a key made from a secret on the guest's
 computer and the room code (`installIdentity.ts`). A guest that rejoins gets its
@@ -143,6 +143,12 @@ The host lists its workspace's samples, images and video by the hash of their
 contents (`hostAssetStore.ts`). A guest downloads what a patch uses, checks it
 against its hash and keeps it for later sessions (`guestAssetCache.ts`). It sees
 them in a folder laid out like the host's, so patches need no changes.
+
+Guests download at the same time, each over their own connection. A slow one
+delays the update it is preparing for, but nobody else's download. Each guest
+reports its progress to the host, which shows everyone's to everyone. What a
+guest fetches for itself, such as the playing patch's samples when it joins,
+only that guest sees.
 
 ## Rules
 

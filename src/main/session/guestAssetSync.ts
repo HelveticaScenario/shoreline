@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import type {
     AssetManifestEntry,
     SessionAssetSyncState,
@@ -26,7 +25,7 @@ export interface GuestAssetSyncDeps {
     sendControl: (msg: ControlMessage) => void;
     emitState: () => void;
     isDisposed: () => boolean;
-    getSelf: () => { peerId: string; name: string };
+    getPeerId: () => string;
 }
 
 /**
@@ -34,36 +33,43 @@ export interface GuestAssetSyncDeps {
  * and assets it fetches on its own for a patch or a file.
  */
 export class GuestAssetSync {
-    private ownDownload: SessionAssetSyncState | null = null;
-    private localEnsureAc: AbortController | null = null;
+    /** How far each download this guest started itself is, while it runs. */
+    private readonly ownDownloads = new Map<
+        AbortController,
+        { bytesDone: number; bytesTotal: number }
+    >();
     private activePrepare: { syncId: string; ac: AbortController } | null =
         null;
 
     constructor(private readonly deps: GuestAssetSyncDeps) {}
 
-    /** The banner state of a download this guest started itself; the host reports a barrier's. */
-    getOwnDownload(): SessionAssetSyncState | null {
-        return this.ownDownload;
-    }
-
-    private setOwnDownload(state: SessionAssetSyncState | null): void {
-        this.ownDownload = state;
-        this.deps.emitState();
-    }
-
-    private ownDownloadState(
-        syncId: string,
-        assetCount: number,
-        bytesDone: number,
-        bytesTotal: number,
-    ): SessionAssetSyncState {
-        const { name, peerId } = this.deps.getSelf();
+    /**
+     * The downloads to show here: everyone's in the host's barrier, `shared`,
+     * beside one row for all that this guest started itself, which only it
+     * knows of.
+     */
+    withOwnDownload(
+        shared: SessionAssetSyncState | null,
+    ): SessionAssetSyncState | null {
+        const peerId = this.deps.getPeerId();
+        const others = shared?.peers ?? [];
+        if (
+            this.ownDownloads.size === 0 ||
+            others.some((p) => p.peerId === peerId)
+        ) {
+            return shared;
+        }
+        let bytesDone = 0;
+        let bytesTotal = 0;
+        for (const download of this.ownDownloads.values()) {
+            bytesDone += download.bytesDone;
+            bytesTotal += download.bytesTotal;
+        }
         return {
-            assetCount,
-            bytesDone,
-            bytesTotal,
-            peers: [{ bytesDone, bytesTotal, done: false, name, peerId }],
-            syncId,
+            peers: [
+                ...others,
+                { bytesDone, bytesTotal, done: false, peerId, reported: true },
+            ],
         };
     }
 
@@ -97,47 +103,30 @@ export class GuestAssetSync {
         superseded?.ac.abort();
     }
 
-    /** Cancels this guest's own download; returns whether one was running. */
+    /** Cancels this guest's own downloads; returns whether any were running. */
     cancelLocal(): boolean {
-        if (!this.localEnsureAc) {
-            return false;
+        for (const ac of this.ownDownloads.keys()) {
+            ac.abort();
         }
-        this.localEnsureAc.abort();
-        this.localEnsureAc = null;
-        if (this.ownDownload) {
-            this.setOwnDownload(null);
-        }
-        return true;
+        return this.ownDownloads.size > 0;
     }
 
     /** Downloads `assets`, showing a banner while any are missing. */
     async ensureEntriesWithLocalBanner(
         assets: readonly AssetManifestEntry[],
     ): Promise<void> {
-        const { assetCache, isDisposed, streamBlob } = this.deps;
+        const { assetCache, emitState, streamBlob } = this.deps;
         const entries = partitionCached(assetCache, assets);
-        const assetCount = entries.missing.length;
-        if (assetCount === 0) {
+        if (entries.missing.length === 0) {
             await assetCache.ensureAssetsWithProgress(assets, streamBlob);
             return;
         }
 
-        const syncId = `local:${randomUUID()}`;
         const ac = new AbortController();
-        this.localEnsureAc = ac;
         const throttle = createProgressThrottle(
-            (p: { bytesDone: number; bytesTotal: number }) => {
-                if (isDisposed() || ac.signal.aborted) {
-                    return;
-                }
-                this.setOwnDownload(
-                    this.ownDownloadState(
-                        syncId,
-                        assetCount,
-                        p.bytesDone,
-                        p.bytesTotal,
-                    ),
-                );
+            (progress: { bytesDone: number; bytesTotal: number }) => {
+                this.ownDownloads.set(ac, progress);
+                emitState();
             },
             PROGRESS_INTERVAL_MS,
         );
@@ -151,11 +140,8 @@ export class GuestAssetSync {
                 assetCache,
                 entries,
                 streamBlob,
-                (bytesDone, bytesTotal) => {
-                    if (!ac.signal.aborted) {
-                        throttle.push({ bytesDone, bytesTotal });
-                    }
-                },
+                (bytesDone, bytesTotal) =>
+                    throttle.push({ bytesDone, bytesTotal }),
                 ac.signal,
             );
             if (ac.signal.aborted) {
@@ -166,20 +152,14 @@ export class GuestAssetSync {
             }
         } finally {
             throttle.cancel();
-            if (this.localEnsureAc === ac) {
-                this.localEnsureAc = null;
-            }
-            if (this.ownDownload?.syncId === syncId) {
-                this.setOwnDownload(null);
-            }
+            this.ownDownloads.delete(ac);
+            emitState();
         }
     }
 
     dispose(): void {
         this.activePrepare?.ac.abort();
         this.activePrepare = null;
-        this.localEnsureAc?.abort();
-        this.localEnsureAc = null;
-        this.ownDownload = null;
+        this.cancelLocal();
     }
 }

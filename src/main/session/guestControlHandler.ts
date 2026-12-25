@@ -103,6 +103,7 @@ export function handleGuestHostMessage(
             ctx.peers = msg.peers;
             ctx.claims = msg.claims;
             ctx.controlLocks = msg.controlLocks;
+            ctx.assetSync = msg.assetSync;
             ctx.fileTree = msg.fileTree;
             ctx.openEditors = [...msg.openEditors];
             ctx.openEditorsRev = msg.openEditorsRev;
