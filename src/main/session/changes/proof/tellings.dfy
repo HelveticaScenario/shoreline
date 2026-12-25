@@ -1,6 +1,6 @@
 include "texts.dfy"
 
-/** Changes that one performer made in a row, told another way. */
+/** Changes, those that are remembered too, told another way. */
 module Tellings {
   import opened Texts
 
@@ -81,5 +81,30 @@ module Tellings {
       assert s.changes == left + mid + right && mid[0] == s.changes[i];
       PickSwap(left, mid, right, cs, IsBy(you));
     }
+  }
+
+  /** Whether both change what plays into the same, by the same one. */
+  predicate IsAsGood(p: string, c: Change, d: Change) {
+    && c.owner == d.owner
+    && Fits([c], 0, |p|) && Fits([d], 0, |p|)
+    && Read(p, [c], 0, |p|) == Read(p, [d], 0, |p|)
+  }
+
+  lemma AsGoodJoin(p: string, c: Change, d: Change, e: Change)
+    requires IsAsGood(p, c, d) && IsAsGood(p, d, e)
+    ensures IsAsGood(p, c, e)
+  {}
+
+  /** Whether each of `cs` does what a change that is remembered does. */
+  predicate IsRecalled(s: State, cs: seq<Change>) {
+    forall c <- cs :: c in s.taken || exists d <- s.taken :: IsAsGood(s.playing, d, c)
+  }
+
+  /** What is remembered of others' edits told as `cs`. */
+  function Recall(s: State, cs: seq<Change>): (t: State)
+    requires Valid(s)
+    ensures Valid(t) && t.playing == s.playing && t.changes == s.changes
+  {
+    if IsRecalled(s, cs) then s.(taken := cs) else s
   }
 }

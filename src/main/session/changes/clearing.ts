@@ -94,7 +94,7 @@ function slidOff(state: State, made: Written): Written {
         theirs.every(
             (place) => place.end <= each.start || each.end <= place.start,
         );
-    if (isClear(made) || isSeparator(live.slice(start, end))) {
+    if (isClear(made)) {
         return made;
     }
     for (const place of theirs) {

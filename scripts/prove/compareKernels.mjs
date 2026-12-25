@@ -119,6 +119,8 @@ function loadModel(source) {
                     seqOf(cs),
                 ),
             ),
+        recall: (state, cs) =>
+            next(state, Session.Step.create_Recalling(seqOf(cs))),
         textOf: (state) => String(Texts.__default.Text(stateFor(state))),
         turn: writing('create_Turning'),
         type: writing('create_Typing'),
@@ -197,6 +199,31 @@ function retelling({ changes, playing }, read, { below, pick, text }) {
     return [[i, j], [from, to], cs];
 }
 
+/** What is remembered, some of it told further on or back, which is not always the same. */
+function recalling({ playing, taken }, { below, pick }) {
+    return taken
+        .filter(() => below(4) > 0)
+        .flatMap((change) => {
+            const { from, text, to } = change;
+            const [on, back] = [playing[to] ?? '', playing[from - 1] ?? ''];
+            const next = { ...change, from: from + 1, to: to + 1 };
+            const prior = {
+                ...change,
+                from: Math.max(0, from - 1),
+                to: Math.max(0, to - 1),
+            };
+            return pick([
+                [change],
+                [change, { ...next, text: text.slice(1) + (text && on) }],
+                [
+                    change,
+                    { ...prior, text: (text && back) + text.slice(0, -1) },
+                ],
+                below(6) > 0 ? [change] : [{ ...change, owner: pick(OWNERS) }],
+            ]);
+        });
+}
+
 function randomState({ below, pick, text }) {
     const playing = text(8);
     const changesOf = (count) => {
@@ -223,11 +250,13 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
         kept: 0,
         land: 0,
         move: 0,
+        recall: 0,
         retell: 0,
         turn: 0,
         type: 0,
         unfair: 0,
         unkept: 0,
+        unrecalled: 0,
         untold: 0,
     };
     const differences = [];
@@ -280,6 +309,13 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
             const args = [state, [from, to], text(3), pick(OWNERS), flags()];
             const app = kernel.move(...args);
             same('move', app, proved.move(...args), args);
+            return app;
+        },
+        recall(state) {
+            const args = [state, recalling(state, random)];
+            const app = kernel.recall(...args);
+            same('recall', app, proved.recall(...args), args);
+            counts.unrecalled += app === state ? 1 : 0;
             return app;
         },
         retell(state) {
@@ -349,7 +385,15 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
                 state,
             );
         }
-        const kind = pick(['land', 'move', 'retell', 'turn', 'type', 'type']);
+        const kind = pick([
+            'land',
+            'move',
+            'recall',
+            'retell',
+            'turn',
+            'type',
+            'type',
+        ]);
         counts[kind]++;
         state = steps[kind](state);
         if (
@@ -360,7 +404,7 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
             state = randomState(random);
         }
     }
-    const did = `${counts.type} edits (${counts.unfair} told unfairly), ${counts.turn} values that controls wrote, ${counts.land} updates, ${counts.move} control moves and ${counts.retell} other ways to tell an edit (${counts.untold} refused), seed ${seed}`;
+    const did = `${counts.type} edits (${counts.unfair} told unfairly), ${counts.turn} values that controls wrote, ${counts.land} updates, ${counts.move} control moves, ${counts.retell} other ways to tell an edit (${counts.untold} refused) and ${counts.recall} to tell those remembered (${counts.unrecalled} refused), seed ${seed}`;
     return {
         isDone:
             differences.length === 0 &&
@@ -370,6 +414,8 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
                 counts.unkept,
                 counts.untold,
                 counts.retell - counts.untold,
+                counts.unrecalled,
+                counts.recall - counts.unrecalled,
             ].every((n) => n > 0),
         output: [`Compared over ${did}`, ...differences].join('\n'),
     };

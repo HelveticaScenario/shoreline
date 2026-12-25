@@ -5,9 +5,9 @@
  * by one performer. Nothing here reads the language, so all of it holds for any
  * text, whether or not it parses.
  *
- * `type`, `turn`, `play`, `move` and `retell` are the only ways to a new state.
- * What they guarantee is proved in `proof/session.dfy`, about functions that do
- * the same: change the two together, and run `pnpm prove`.
+ * `type`, `turn`, `play`, `move`, `retell` and `recall` are the only ways to a
+ * new state. What they guarantee is proved in `proof/session.dfy`, about functions
+ * that do the same: change the two together, and run `pnpm prove`.
  */
 
 /** Holds what plays differently from the text because a control moved. */
@@ -192,7 +192,7 @@ export function edit(
 }
 
 /** Whether both make the same change, whoever holds them. */
-const isAlike = (one: Change, other: Change): boolean =>
+export const isAlike = (one: Change, other: Change): boolean =>
     one.from === other.from && one.to === other.to && one.text === other.text;
 
 const isSame = (one: Change, other: Change): boolean =>
@@ -328,6 +328,32 @@ export function retell(
         read(playing, cs, from, to) === read(playing, mid, from, to) &&
         [...mid, ...cs].every(({ owner }) => owner === mid[0].owner);
     return isRetold ? { ...state, changes: [...left, ...cs, ...right] } : state;
+}
+
+/** Whether both change what plays into the same, by the same one. */
+function isAsGood(playing: string, one: Change, other: Change): boolean {
+    const { length } = playing;
+    return (
+        one.owner === other.owner &&
+        growth([one]) === growth([other]) &&
+        fits([one], 0, length) &&
+        fits([other], 0, length) &&
+        read(playing, [one], 0, length) === read(playing, [other], 0, length)
+    );
+}
+
+/**
+ * What is remembered of others' edits, told as `cs`. Left as it is unless each
+ * of them does what one that is remembered does.
+ */
+export function recall(state: State, cs: readonly Change[]): State {
+    const { playing, taken } = state;
+    const isTold = cs.every(
+        (change) =>
+            has(taken, change) ||
+            taken.some((was) => isAsGood(playing, was, change)),
+    );
+    return isTold ? { ...state, taken: cs } : state;
 }
 
 /** The changes `pick` picks play. */

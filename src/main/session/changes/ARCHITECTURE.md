@@ -16,7 +16,7 @@ every change made. An update is the playing text with its sender's changes made.
 Nobody's edits are ever undone to work out an update, so nothing has to parse
 for one to be worked out.
 
-`changes.ts` holds this and nothing else. It has five ways to a new state:
+`changes.ts` holds this and nothing else. It has six ways to a new state:
 
 - **`type`**: someone edits the text, or undoes an edit. It becomes their change.
   If it is in or right beside a change of someone else's, it can take that one
@@ -28,6 +28,8 @@ for one to be worked out.
 - **`move`**: a control changes what plays.
 - **`retell`**: one performer's changes are told another way that reads the same,
   so that what someone else writes next is beside them and not in them.
+- **`recall`**: the same for edits that someone else took, so that they can be
+  given back whatever is edited beside them in the meantime.
 
 A control does both `turn` and `move`, in either order: its value plays at once,
 and is written in the text when the control is let go.
@@ -49,7 +51,8 @@ steps:
 5. **Updates add up.** After someone else's lands, yours plays both.
 6. **An update can land late.** It plays what it was asked to, and what was typed
    since is still in the text and still waiting.
-7. **Nobody can put code in your update** by typing, even in your edits.
+7. **Nobody can put code in your update** by typing, even in your edits. An edit
+   given back to you does to what plays just what yours did.
 8. **A control reaches everyone.** Its new value is in every update that has no
    edit to it, and changes nothing else there.
 9. **A control never changes who holds the code.** What it writes in stays with
@@ -58,9 +61,10 @@ steps:
 
 An edit that someone else takes from you, by deleting it or typing in it, is
 remembered (`taken`), and is yours again once they undo that, delete what they
-added in it, or have what they typed against it stand as code of its own. Only
-the last few hundred are, and one is forgotten once an update plays other code in
-its place.
+added in it, or have what they typed against it stand as code of its own.
+`recalling.ts` keeps each in every form it can be told in, since edits beside it
+can leave room for only one of them. Only the last hundred or so are remembered,
+and one is forgotten once an update plays other code in its place.
 Typing the same code again by hand is an edit like any other: it is theirs.
 
 The proof is in [Dafny](https://dafny.org), about its own copy of the functions in
@@ -70,7 +74,8 @@ Run it after any change to `changes.ts` or `proof/`. The unit tests do not.
 
 `proof/texts.dfy` is about texts with changes to them, `proof/edits.dfy` about
 `type`, `proof/turns.dfy` about `turn`, `proof/landings.dfy` about `play`,
-`proof/controls.dfy` about `move` and `proof/tellings.dfy` about `retell`.
+`proof/controls.dfy` about `move` and `proof/tellings.dfy` about `retell` and
+`recall`.
 
 ## What is not proved
 
@@ -111,4 +116,6 @@ this, `src/main/session/__tests__/besideEdits.test.ts` and
 `src/main/session/__tests__/besideEntries.test.ts` check code written right
 beside someone else's, and `src/main/session/__tests__/facetFuzz.test.ts` and
 `src/main/session/__tests__/trackFuzz.test.ts` check who ends up holding what.
+`src/main/session/__tests__/undoneEdits.test.ts` checks that undoing an edit to
+someone else's gives it back, whatever else happened since.
 `src/main/session/__tests__/controlHolders.test.ts` checks rules 8 and 9.

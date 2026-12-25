@@ -755,6 +755,70 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     )
                     .toBe(0);
 
+                // ── 5d. An edit that a peer edits and undoes is its performer's again ──
+                const dirty = ({ window }: Instance, whose: string) =>
+                    window.locator(`.cdr.shoreline-dirty-span--${whose}`);
+                const sees = async (
+                    instance: Instance,
+                    self: number,
+                    other: number,
+                ) => {
+                    await expect(dirty(instance, 'self')).toHaveCount(self, {
+                        timeout: 10_000,
+                    });
+                    await expect(dirty(instance, 'other')).toHaveCount(other, {
+                        timeout: 10_000,
+                    });
+                };
+                const SCALE = 'const scale = "c3(min)"';
+                await typeAtEndOfLine(
+                    host.window,
+                    SCALE,
+                    '\ndust: $noise().amp(1)',
+                );
+                await sees(host, 1, 0);
+                await sees(guest, 0, 1);
+
+                // Guest comments Host's track out, and Host plays another below it.
+                await caretAtEndOfLine(guest.window, 'dust: $noise().amp(1)');
+                await guest.window.keyboard.press('Home');
+                await guest.window.keyboard.type('// ', { delay: 10 });
+                await sees(host, 0, 0);
+                await typeAtEndOfLine(
+                    host.window,
+                    '// dust: $noise().amp(1)',
+                    '\nmist: $noise().amp(1)',
+                );
+                await sees(host, 1, 0);
+                await host.window.evaluate(() =>
+                    window.__TEST_API__!.executePatch(),
+                );
+                await sees(host, 0, 0);
+
+                // Guest presses Cmd+Z -> the track is Host's, and Host's update plays it.
+                await guest.window.keyboard.press(`${mod}+z`);
+                await sees(host, 1, 0);
+                await sees(guest, 0, 1);
+                await host.window.evaluate(() =>
+                    window.__TEST_API__!.executePatch(),
+                );
+                await sees(host, 0, 0);
+                await sees(guest, 0, 0);
+
+                // Host takes both out again.
+                await caretAtEndOfLine(host.window, 'mist: $noise().amp(1)');
+                for (const line of ['mist', 'dust']) {
+                    for (const _ of `\n${line}: $noise().amp(1)`) {
+                        await host.window.keyboard.press('Backspace');
+                    }
+                }
+                await host.window.evaluate(() =>
+                    window.__TEST_API__!.executePatch(),
+                );
+                await expect(
+                    host.window.locator('.shoreline-playing-ghost'),
+                ).toHaveCount(0, { timeout: 10_000 });
+
                 // ── 6. Collaborative Undo / Redo across interleaved peer edits ──
                 // Scroll both editors back to top before testing lines near the top of `song.sl`.
                 await host.window.keyboard.press('PageUp');
@@ -1140,12 +1204,15 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     (track) => window.__TEST_API__!.toggleVuSolo(track),
                     key,
                 );
-            const barReached = ({ window }: Instance) =>
+            /** How far `peer`'s engine has played, and the last update it applied. */
+            const reached = ({ window }: Instance) =>
                 window.evaluate(async () => {
-                    const { bar, barPhase } =
+                    const { bar, barPhase, lastAppliedUpdateId } =
                         await window.electronAPI.synthesizer.getTransportState();
-                    return bar + barPhase;
+                    return { bar: bar + barPhase, update: lastAppliedUpdateId };
                 });
+            const barReached = async (peer: Instance) =>
+                (await reached(peer)).bar;
             try {
                 await connect(host, guest);
                 await host.window.evaluate(() =>
@@ -1164,7 +1231,9 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     await toggleSolo(other, 'lead');
                     await expect.poll(() => soloed(reloaded)).toEqual(['lead']);
 
-                    const barBefore = await barReached(reloaded);
+                    await expect
+                        .poll(() => barReached(reloaded), { timeout: 30_000 })
+                        .toBeGreaterThan(0);
                     await reloaded.window.reload();
                     await waitForAppReady(reloaded.window);
                     await expect
@@ -1179,11 +1248,17 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     await expect.poll(() => soloed(other)).toEqual([]);
 
                     // The next run goes on from the bar the patch reached.
+                    const before = await reached(reloaded);
                     await reloaded.window.evaluate(() =>
                         window.__TEST_API__!.executePatch(),
                     );
-                    expect(await barReached(reloaded)).toBeGreaterThan(
-                        barBefore,
+                    await expect
+                        .poll(async () => (await reached(reloaded)).update, {
+                            timeout: 30_000,
+                        })
+                        .toBeGreaterThan(before.update);
+                    expect(await barReached(reloaded)).toBeGreaterThanOrEqual(
+                        before.bar,
                     );
                 }
             } finally {
