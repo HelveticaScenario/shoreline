@@ -4,10 +4,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { transpile } from '../../lsp/__tests__/tscCompiler';
 import type { DslExecuteRequest } from '../../shared/ipcTypes';
 import { AppliedPatchState } from '../appliedPatchState';
-import { SlotRegistry } from '../dsl/slotRegistry';
-import { CommittedSlots } from '../committedSlots';
 import { createSlotRuns } from '../slotRuns';
 import type { SlotRunHost } from '../slotRunHost';
+import { SubmittedRuns } from '../submittedRuns';
 import { VideoTapSlots } from '../videoTapSlots';
 
 /** An engine with one staged-patch slot, applying every update at once. */
@@ -75,7 +74,6 @@ class FakeEngine {
 
 function harness() {
     const engine = new FakeEngine();
-    const committedSlots = new CommittedSlots();
     const compiledUris: (string | undefined)[] = [];
     const lspSupervisor = {
         async compileForRuntime({
@@ -102,12 +100,12 @@ function harness() {
         activeWorkspaceRoot: () => '/ws',
         appliedPatch: new AppliedPatchState(),
         buildExecutionOptions: () => ({ sampleRate: 48_000 }),
-        committedSlots,
         history,
         lspSupervisor,
         maxBaselineRetries: 2,
         playedRuns: { submitted: vi.fn() },
         remapOptions: {},
+        submittedRuns: new SubmittedRuns(),
         synth: engine,
         videoTapSlots: new VideoTapSlots(),
     } as unknown as SlotRunHost;
@@ -131,11 +129,10 @@ function harness() {
         }
         const prepared = await runs.prepareSlotRun(
             request,
-            committedSlots.registryFor('song', engine.cancelled),
             0,
             new AbortController().signal,
         );
-        return runs.commitPreparedSlotSubprogram(request, 0, prepared);
+        return runs.commitPreparedRun(request, 0, prepared);
     }
     return { compiledUris, engine, history, run, runs };
 }
@@ -177,7 +174,6 @@ describe('slot runs against the engine', () => {
         expect(result.success).toBe(true);
         expect(engine.committed).toEqual([]);
         expect(engine.sent).toEqual([result.updateId]);
-        expect(result.slotDiff?.addedSlots).toEqual(['track:bass']);
     });
 
     it('commits a staged session patch when the run of its source arrives', async () => {
@@ -197,10 +193,9 @@ describe('slot runs against the engine', () => {
         expect(engine.committed).toEqual([staged]);
     });
 
-    it('notes for the history the file and the buffer text of each run', async () => {
+    it('notes for the history the file of each run', async () => {
         const { history, run } = harness();
         const sent = await run(['bass: $saw("c2")'], undefined, {
-            editorSource: '// mine\nbass: $saw("c2")\n',
             filePath: '/ws/song.sl',
         });
         await run(['bass: $saw("c3")']);
@@ -209,7 +204,6 @@ describe('slot runs against the engine', () => {
             [
                 sent.updateId,
                 {
-                    bufferText: '// mine\nbass: $saw("c2")\n',
                     filePath: '/ws/song.sl',
                     sourceId: 'song',
                 },
@@ -217,7 +211,6 @@ describe('slot runs against the engine', () => {
             [
                 expect.any(Number),
                 {
-                    bufferText: 'bass: $saw("c3")',
                     filePath: undefined,
                     sourceId: 'song',
                 },
@@ -278,16 +271,8 @@ describe('slot runs against the engine', () => {
             [],
             new AbortController().signal,
         );
-        await runs.validatePlaybackCandidate(
-            'untitled:1',
-            source,
-            new SlotRegistry(),
-        );
-        await runs.validatePlaybackCandidate(
-            'song.sl',
-            source,
-            new SlotRegistry(),
-        );
+        await runs.validatePlaybackCandidate('untitled:1', source, source);
+        await runs.validatePlaybackCandidate('song.sl', source, source);
 
         expect(new Set(compiledUris.slice(0, -1))).toEqual(
             new Set([undefined]),
@@ -297,16 +282,17 @@ describe('slot runs against the engine', () => {
 
     it('reports the tempo and time signature a validated patch works out', async () => {
         const { runs } = harness();
+        const source = [
+            'const bpm = 45',
+            'const beats = [3, 8]',
+            '$setTempo(bpm * 2)',
+            '$setTimeSignature(beats[0], beats[1])',
+            'bass: $saw("c2")',
+        ].join('\n');
         const { transport } = await runs.validatePlaybackCandidate(
             'song.sl',
-            [
-                'const bpm = 45',
-                'const beats = [3, 8]',
-                '$setTempo(bpm * 2)',
-                '$setTimeSignature(beats[0], beats[1])',
-                'bass: $saw("c2")',
-            ].join('\n'),
-            new SlotRegistry(),
+            source,
+            source,
         );
         expect(transport).toEqual({ denominator: 8, numerator: 3, tempo: 90 });
     });
@@ -318,8 +304,6 @@ describe('slot runs against the engine', () => {
             runs.validatePlaybackCandidate(
                 'song.sl',
                 made,
-                new SlotRegistry(),
-                undefined,
                 `// one\n// two\n${made}`,
             ),
         ).rejects.toThrow(/Frequency must be positive.*\(line 4\)$/);

@@ -1,5 +1,5 @@
 import { syncCommittedControlIntent } from '../app/slotRunState';
-import type { LiveControlAnchor } from '../../shared/liveControlSlotSync';
+import type { LiveControlAnchor } from '../../shared/playingControls';
 import type { SemanticControlIntent } from '../../shared/sessionTypes';
 import type { LiteralWrite } from '../app/editGesture';
 import {

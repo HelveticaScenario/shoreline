@@ -43,7 +43,7 @@ const overWire = (value: unknown) =>
  * reach the host's responders directly.
  */
 function setup() {
-    const { land, playedRuns, recordSource } = playedRunsWithEngine();
+    const { land, playedRuns, record } = playedRunsWithEngine();
     let snapshot = (): SessionSnapshot => {
         throw new Error('no session yet');
     };
@@ -116,7 +116,7 @@ function setup() {
             senderId,
             sourceId,
         });
-        recordSource(sourceId, source, updateId);
+        record(sourceId, source, updateId);
         land(updateId);
         playedRuns.check();
         await recorder.flush();

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { TransportSnapshot } from '@modular/core';
-import { CommittedSlots } from '../committedSlots';
 import { createStandingRunsReader } from '../standingRuns';
+import { SubmittedRuns } from '../submittedRuns';
 import { submittedRun } from './submittedRun';
 
 const FIRST = "bass: $saw('c2')\n";
@@ -9,16 +9,16 @@ const SECOND = "bass: $saw('e2')\n";
 const BASS = { key: 'bass', mute: false, solo: false };
 
 function reader({ applied = 0, cancelled = 0, stopped = false }) {
-    const slots = new CommittedSlots();
+    const submittedRuns = new SubmittedRuns();
     const runs = [FIRST, SECOND].map((source, i) => {
-        const run = submittedRun(source, { patch: { vuMeters: [BASS] } });
-        slots.record('song', source, run, i + 1);
+        const run = submittedRun({ patch: { vuMeters: [BASS] } });
+        submittedRuns.record('song', source, run, i + 1);
         return run;
     });
     const updateRunRecords = vi.fn();
     const read = createStandingRunsReader({
-        committedSlots: slots,
         lspSupervisor: { updateRunRecords },
+        submittedRuns,
         synth: {
             getTransportState: () =>
                 ({
@@ -30,7 +30,7 @@ function reader({ applied = 0, cancelled = 0, stopped = false }) {
             mixerGates: () => ({ bass: true }),
         },
     });
-    return { read, runs, slots, updateRunRecords };
+    return { read, runs, submittedRuns, updateRunRecords };
 }
 
 const summary = (runs: ReturnType<ReturnType<typeof reader>['read']>) =>
@@ -60,8 +60,8 @@ describe('the runs a reloaded window shows', () => {
     });
 
     it('carry the control edits made since', () => {
-        const { read, slots } = reader({ applied: 2 });
-        slots.applyLiveControl(
+        const { read, submittedRuns } = reader({ applied: 2 });
+        submittedRuns.applyLiveControl(
             {
                 action: { prop: 'mute', type: 'state', value: true },
                 bufferPath: 'song.sl',
@@ -83,9 +83,11 @@ describe('the runs a reloaded window shows', () => {
             version: 1,
         };
         read({ editor: { ...editor, sourceId: 'other' } });
-        expect(runs[1].sub.remapForEditor).not.toHaveBeenCalled();
+        expect(runs[1].executed.remapForEditor).not.toHaveBeenCalled();
         read({ editor: { ...editor, sourceId: 'song' } });
-        expect(runs[1].sub.remapForEditor).toHaveBeenCalledWith(editor.source);
+        expect(runs[1].executed.remapForEditor).toHaveBeenCalledWith(
+            editor.source,
+        );
         expect(updateRunRecords).toHaveBeenCalledWith(
             expect.objectContaining({ uri: editor.uri, version: 1 }),
         );

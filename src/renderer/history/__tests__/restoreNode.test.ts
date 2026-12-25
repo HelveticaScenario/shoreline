@@ -49,6 +49,20 @@ describe('restoreNode', () => {
         expect(text()).toBe(NODE);
     });
 
+    test('writes only what differs, so whoever holds the rest still does', async () => {
+        const { model } = realTextModel(`${PLAYING}pad: $sine('e4')\n`);
+        const written: Record<string, string> = {};
+        const before = model.getValue();
+        model.onDidChangeContent(({ changes }) => {
+            for (const { rangeLength, rangeOffset, text } of changes) {
+                const was = before.slice(rangeOffset).slice(0, rangeLength);
+                written[was] = text;
+            }
+        });
+        await restoreNode({ api: history(), filePath: FILE, id: 'n', model });
+        expect(written).toEqual({ c2: 'c1', e4: 'c4' });
+    });
+
     test('takes the restore back when its step is undone, and restores again when it is redone', async () => {
         const api = history();
         const { model, redo, type, undo } = realTextModel(PLAYING);

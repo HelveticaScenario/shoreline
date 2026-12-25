@@ -47,9 +47,6 @@ engine lands an update ─> played runs ─> recorder ─> store ─> writer
 - `historyRecorder.ts` turns that into an update that follows the history's
   **head**, the update last played or restored. Moves of one control become a
   single update once the control rests.
-- `playedText.ts` picks the text to keep. A session run plays only its sender's
-  edits and is made of bare statements, so its text goes back into the layout of
-  the buffer it came from, comments and all.
 - `historyStore.ts` finds the history of a file or untitled buffer. When Git brings
   records along with the file's new text, the head (`historyHeads.ts`) moves to the
   newest of them. When Git takes records away, as switching branches can, the next

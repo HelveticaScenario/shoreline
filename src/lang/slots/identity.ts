@@ -31,7 +31,6 @@ export interface SlotIdentity {
     readonly key: string;
     readonly name: string | null;
     readonly declaredNames: readonly string[];
-    readonly hoisted: boolean;
 }
 
 /**
@@ -161,7 +160,6 @@ function identity(
 ): SlotIdentity {
     return {
         declaredNames: [],
-        hoisted: false,
         name: null,
         ...fields,
     };
@@ -205,7 +203,6 @@ export function slotIdentity(
     if (declaredNames.length > 0) {
         return identity({
             declaredNames,
-            hoisted: stmt.type === 'FunctionDeclaration',
             key: `const:${declaredNames.join(',')}`,
             kind: 'const',
             name: declaredNames[0],

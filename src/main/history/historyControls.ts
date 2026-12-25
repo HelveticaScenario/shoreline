@@ -1,4 +1,4 @@
-import { isLiveAppliedControlIntent } from '../../shared/liveControlSlotSync';
+import { isLiveAppliedControlIntent } from '../../shared/playingControls';
 import type { SemanticControlIntent } from '../../shared/sessionTypes';
 
 /**

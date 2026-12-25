@@ -1,12 +1,8 @@
 import * as fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PlayedSubmission } from '../../committedSlots';
-import type { CommittedSlot } from '../../dsl/slotRegistry';
 import {
     playedRunsWithEngine,
-    slot,
     sliderText,
-    snapshotsOf,
 } from '../../__tests__/playedRunsFixture';
 import { localHistory } from '../historyAccess';
 import { HistoryRecorder } from '../historyRecorder';
@@ -33,15 +29,12 @@ const FILES: Record<string, string> = { a: '/ws/a.sl', b: '/ws/b.sl' };
 const UNTITLED = 'untitled-1';
 const SAVED_AS = '/ws/c.sl';
 type Source = 'a' | 'b' | typeof UNTITLED;
-const SLOTS = ['x', 'y', 'const:k1', 'const:k2'];
-/** Slot `id` holding `value`: a slider for a `const`, else plain text. */
-const textOf = (id: string, value: number) =>
-    id.startsWith('const:')
-        ? sliderText(id.slice('const:'.length), value)
-        : `${id}=${value}`;
-const INITIAL = snapshotsOf(
-    Object.fromEntries(SLOTS.map((id) => [id, textOf(id, 0)])),
-);
+/** The names each patch declares, a statement a line. */
+const NAMES = ['x', 'y', 'k1', 'k2'];
+/** The statement setting `name` to `value`: a slider for a `k`. */
+const textOf = (name: string, value: number) =>
+    name.startsWith('k') ? sliderText(name, value) : `const ${name} = ${value}`;
+const INITIAL = NAMES.map((name) => textOf(name, 0)).join('\n');
 /** Steps that never sum to the control window, so no edit lands on its edge. */
 const POLL_STEP_MS = 251;
 const WAIT_MS = 3_001;
@@ -50,7 +43,7 @@ type Op =
     | {
           op: 'run';
           source: Source;
-          slots: string[];
+          names: string[];
           values: number[];
       }
     | { op: 'settle'; applied: boolean }
@@ -66,8 +59,8 @@ type Op =
 const opArb: fc.Arbitrary<Op> = fc.oneof(
     {
         arbitrary: fc.record({
+            names: fc.subarray(NAMES, { minLength: 1 }),
             op: fc.constant('run' as const),
-            slots: fc.subarray(SLOTS, { minLength: 1 }),
             source: fc.constantFrom<Source>('a', 'a', 'b', UNTITLED),
             values: fc.array(fc.nat(2), { maxLength: 4, minLength: 4 }),
         }),
@@ -126,28 +119,10 @@ const opArb: fc.Arbitrary<Op> = fc.oneof(
 /** Lets the recorder's queued work run. */
 const drain = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-function withSlot(
-    snapshots: ReadonlyMap<string, CommittedSlot>,
-    id: string,
-    text: string,
-): Map<string, CommittedSlot> {
-    const next = new Map(snapshots);
-    next.set(id, slot(id, text, snapshots.get(id)?.order ?? next.size));
-    return next;
-}
-
 async function runScenario(ops: Op[]): Promise<void> {
     vi.clearAllTimers();
-    const {
-        cancel,
-        clear,
-        committed,
-        land,
-        moveSlider,
-        playedRuns,
-        submit,
-        updateIds,
-    } = playedRunsWithEngine();
+    const { cancel, clear, land, moveSlider, playedRuns, record, standing } =
+        playedRunsWithEngine();
     const store = new MemoryStore();
     const recorder = new HistoryRecorder({
         playedRuns,
@@ -159,7 +134,7 @@ async function runScenario(ops: Op[]): Promise<void> {
     const files = new Map<string, string>(Object.entries(FILES));
     const fileOf = (source: string) => files.get(source) ?? source;
     let key: string | null | undefined;
-    playedRuns.watchPlayed((played: PlayedSubmission | null, revised) =>
+    playedRuns.watchPlayed((played, revised) =>
         events.push({
             control: revised ? key : undefined,
             kind: 'played',
@@ -181,26 +156,19 @@ async function runScenario(ops: Op[]): Promise<void> {
     for (const op of ops) {
         switch (op.op) {
             case 'run': {
-                let { snapshots } = committed.registryFor(
-                    op.source,
-                    updateIds().cancelled,
+                const latest = standing().findLast(
+                    ({ sourceId }) => sourceId === op.source,
                 );
-                if (snapshots.size === 0) {
-                    snapshots = INITIAL;
-                }
-                op.slots.forEach((id, i) => {
-                    snapshots = withSlot(
-                        snapshots,
-                        id,
-                        textOf(id, op.values[i]),
-                    );
+                const lines = (latest?.source ?? INITIAL).split('\n');
+                op.names.forEach((name, i) => {
+                    lines[NAMES.indexOf(name)] = textOf(name, op.values[i]);
                 });
                 const id = nextId++;
                 recorder.noteSubmitted(id, {
                     filePath: files.get(op.source),
                     sourceId: op.source,
                 });
-                submit(id, snapshots, op.source);
+                record(op.source, lines.join('\n'), id);
                 events.push({
                     file: fileOf(op.source),
                     kind: 'submitted',

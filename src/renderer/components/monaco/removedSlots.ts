@@ -95,7 +95,7 @@ export function removedSlots(
     const live = new Set(text.slots.map(({ id }) => id));
     const ids = [...committed.keys()];
     return [...committed].flatMap(([slotId, committedText]) => {
-        if (live.has(slotId) || slotId.startsWith('type:')) {
+        if (live.has(slotId)) {
             return [];
         }
         const comment = commentOf(committedText, text.source);

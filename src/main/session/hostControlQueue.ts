@@ -4,7 +4,7 @@ import type {
     SemanticControlIntent,
 } from '../../shared/sessionTypes';
 import { computeSemanticControlCommit } from '../../shared/controlCommit';
-import { isLiveAppliedControlIntent } from '../../shared/liveControlSlotSync';
+import { isLiveAppliedControlIntent } from '../../shared/playingControls';
 import { matchesOrUnder, remapPath } from './sessionPathMaps';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import type { WorkspaceDocStore } from './workspaceDoc';
@@ -16,7 +16,7 @@ export interface HostControlQueueDeps {
         normalizedPath: string,
     ) => Promise<{ content: string; savedContent: string; state: Uint8Array }>;
     getCodeStyle: () => CodeStyle;
-    /** Called right before a live-applied control edit mutates Yjs so committed baselines stay in sync. */
+    /** Called right before a live-applied control edit changes the text, to write it in what plays first. */
     onBeforeApplyLiveControl?: (
         intent: SemanticControlIntent,
         style: CodeStyle,

@@ -45,7 +45,7 @@ describe('HostClaimStore', () => {
     });
 });
 
-describe('HostPlaybackController per-slot deterministic sync', () => {
+describe('HostPlaybackController', () => {
     it('plays the exact text of a whole run, comments included', () => {
         const playback = new HostPlaybackController(makeBridge(), vi.fn());
         const source = '// intro comment\nbass: $saw("c2")';
@@ -54,7 +54,7 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
         ).toMatchObject({ kind: 'run', source });
     });
 
-    it('refuses a run whose candidate fails validation, committing nothing, and clears prior buffer registry on switch', async () => {
+    it('refuses a run that fails validation, which changes nothing', async () => {
         const bridge = makeBridge();
         bridge.validatePlaybackCandidate = async (_path, source) => {
             if (source.includes('typo')) {
@@ -63,10 +63,11 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
             return {};
         };
         const playback = new HostPlaybackController(bridge, vi.fn());
+        const source = 'bass: $saw("c2")\nlead: $sine("e4")';
         await runPlaybackValidated(
             playback,
             'song.sl',
-            'bass: $saw("c2")\nlead: $sine("e4")',
+            source,
             'Immediate',
             'host',
         );
@@ -81,43 +82,21 @@ describe('HostPlaybackController per-slot deterministic sync', () => {
                 'host',
             ),
         ).rejects.toThrow(/typo is not defined/);
-        expect(
-            playback.getCommittedSlotSources('song.sl')?.get('track:lead'),
-        ).toBe('lead: $sine("e4")');
-
-        // Switching to a different buffer clears `song.sl`'s committed registry
-        await runPlaybackValidated(
-            playback,
-            'other.sl',
-            'pad: $tri("c3")',
-            'Immediate',
-            'host',
-        );
-        expect(playback.isPlayingBuffer('other.sl')).toBe(true);
-        expect(playback.isPlayingBuffer('song.sl')).toBe(false);
-        expect(playback.getCommittedSlotSources('song.sl')).toBeNull();
+        expect(playback.playingSource('song.sl')).toBe(source);
     });
 
-    it('keeps the playing buffer baseline until a run on another buffer commits', () => {
+    it('plays one buffer until a run of another takes over', () => {
         const playback = new HostPlaybackController(makeBridge(), vi.fn());
-        runPlayback(
-            playback,
-            'song.sl',
-            'bass: $saw("c2")',
-            'Immediate',
-            'host',
-        );
+        const song = 'bass: $saw("c2")';
+        const other = 'pad: $tri("c3")';
+        const playing = () =>
+            ['song.sl', 'other.sl'].map((path) => playback.playingSource(path));
+        runPlayback(playback, 'song.sl', song, 'Immediate', 'host');
 
-        const prepared = playback.prepareRun('other.sl', 'pad: $tri("c3")');
-        expect(
-            playback.getCommittedSlotSources('song.sl')?.has('track:bass'),
-        ).toBe(true);
-        expect(playback.getCommittedSlotSources('other.sl')).toBeNull();
+        const prepared = playback.prepareRun('other.sl', other);
+        expect(playing()).toEqual([song, null]);
 
-        playback.finalizeRun('other.sl', 'Immediate', 'host', prepared);
-        expect(playback.getCommittedSlotSources('song.sl')).toBeNull();
-        expect(
-            playback.getCommittedSlotSources('other.sl')?.has('track:pad'),
-        ).toBe(true);
+        playback.finalizeRun(prepared, 'Immediate', 'host');
+        expect(playing()).toEqual([null, other]);
     });
 });

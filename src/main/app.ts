@@ -117,10 +117,10 @@ import {
     togglePerformanceWindow,
     trackPerformanceWindow,
 } from './performanceWindow';
-import { CommittedSlots } from './committedSlots';
 import { PlayedRuns } from './playedRuns';
 import { createSlotRuns } from './slotRuns';
 import { createStandingRunsReader } from './standingRuns';
+import { SubmittedRuns } from './submittedRuns';
 import { PatchRuns } from './dsl/patchRuns';
 import { isQueued } from './patchUpdateRetry';
 import { editedValue, setValue } from '../shared/paramOps';
@@ -766,9 +766,9 @@ function startConfigWatcher() {
 // Patch reconciliation state (reset when a different file/buffer is evaluated)
 const appliedPatch = new AppliedPatchState();
 
-/** The slot snapshots of each patch update submitted to the engine. */
-const committedSlots = new CommittedSlots();
-const playedRuns = new PlayedRuns(committedSlots, synth);
+/** Each patch update submitted to the engine, and what it plays. */
+const submittedRuns = new SubmittedRuns();
+const playedRuns = new PlayedRuns(submittedRuns, synth);
 
 /** Each patch's history of what it played, in the workspace folder. */
 const histories = createHistoryWiring({
@@ -1140,7 +1140,7 @@ function buildExecutionOptions() {
 }
 
 const {
-    commitPreparedSlotSubprogram,
+    commitPreparedRun,
     discardPreparedSessionPatch,
     prepareSessionPatch,
     prepareSlotRun,
@@ -1151,7 +1151,6 @@ const {
     activeWorkspaceRoot,
     appliedPatch,
     buildExecutionOptions,
-    committedSlots,
     history: histories,
     lspSupervisor,
     maxBaselineRetries: MAX_BASELINE_RETRIES,
@@ -1161,6 +1160,7 @@ const {
         debugLog: DEBUG_LOG ? (message) => console.log(message) : undefined,
         matchThreshold: PATCH_REMAP_THRESHOLD,
     },
+    submittedRuns,
     synth,
     videoTapSlots,
 });
@@ -1192,18 +1192,9 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
                         throw new Error('Cancelled');
                     }
                 }
-                return prepareSlotRun(
-                    request,
-                    committedSlots.registryFor(
-                        sourceId,
-                        synth.getTransportState().lastCancelledUpdateId,
-                    ),
-                    stamp,
-                    signal,
-                );
+                return prepareSlotRun(request, stamp, signal);
             },
-            (prepared) =>
-                commitPreparedSlotSubprogram(request, stamp, prepared),
+            (prepared) => commitPreparedRun(request, stamp, prepared),
         );
         const patch = request.filePath ?? sourceId;
         if (patch !== undefined) {
@@ -1224,7 +1215,7 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
 
 registerIPCHandler(
     'DSL_STANDING_RUNS',
-    createStandingRunsReader({ committedSlots, lspSupervisor, synth }),
+    createStandingRunsReader({ lspSupervisor, submittedRuns, synth }),
 );
 
 registerIPCHandler('VIDEO_GET_SHADER', () => getVideoShader());
@@ -1356,7 +1347,7 @@ registerIPCHandler('SYNTH_STOP', () => {
     playedRuns.clear(() => {
         synth.stop();
         appliedPatch.clear();
-        committedSlots.clear();
+        submittedRuns.clear();
     });
 });
 
@@ -1387,7 +1378,7 @@ registerIPCHandler('SYNTH_COMMIT_LIVE_CONTROL', (intent, liveAnchor) => {
         playedRuns.revise(() => {
             const { lastAppliedUpdateId, lastCancelledUpdateId } =
                 synth.getTransportState();
-            committedSlots.applyLiveControl(
+            submittedRuns.applyLiveControl(
                 intent,
                 {
                     liveAnchor,
@@ -1469,7 +1460,7 @@ registerIPCHandler(
         if (change.engineReset) {
             playedRuns.clear(() => {
                 appliedPatch.clear();
-                committedSlots.clear();
+                submittedRuns.clear();
             });
             cvSent.values.clear();
         }
@@ -2978,7 +2969,7 @@ const sessionManager = new SessionManager({
             resolvePrettierOptions(configStore.load().prettier),
         ),
     getHostWorkspaceRoot: () => currentWorkspaceRoot,
-    getPlayingPatch: createPlayingPatchReader(synth, committedSlots),
+    getPlayingPatch: createPlayingPatchReader(synth, submittedRuns),
     getSchemas: () => schemas,
     listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
     onClockConfig: (config) => {

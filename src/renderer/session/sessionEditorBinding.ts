@@ -4,7 +4,7 @@ import type { SemanticControlIntent } from '../../shared/sessionTypes';
 import { unformatPath } from '../components/monaco/monacoHelpers';
 import { fromSessionBufferPath } from './sessionBridge';
 import type { PreviewOptions } from './yjsPreviewOps';
-import type { TextEdit } from './yjsPreviewRegions';
+import type { SourceEdit } from '@shoreline/lang';
 
 /** The slash `formatPath` puts before an untitled buffer or a Windows path. */
 const ADDED_SLASH = /^\/(?=untitled[-:]|[a-zA-Z]:[\\/]|\\)/;
@@ -29,7 +29,7 @@ export interface SessionEditorBinding {
     syncLocalPreviewToYjs(bufferId: string): boolean;
     applyCodePreviewEdits(
         bufferId: string,
-        edits: readonly TextEdit[],
+        edits: readonly SourceEdit[],
         options?: PreviewOptions,
     ): boolean;
     getModelText(bufferId: string): string | null;
@@ -71,7 +71,7 @@ export function syncLocalPreviewToYjs(bufferPath: string): boolean {
  */
 export function applySessionCodePreview(
     pathOrBufferId: string,
-    edits: readonly TextEdit[],
+    edits: readonly SourceEdit[],
     owner?: string,
 ): boolean {
     return (

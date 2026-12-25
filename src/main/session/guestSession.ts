@@ -19,7 +19,7 @@ import type {
     SessionStatus,
     EditKind,
 } from '../../shared/sessionTypes';
-import { isLiveControlApplyEvent } from '../../shared/liveControlSlotSync';
+import { isLiveControlApplyEvent } from '../../shared/playingControls';
 import { defaultClock, sanitizeCursor, sanitizeDisplayName } from './clockSync';
 import type { StreamBlobToWriter } from './assetBlobWriter';
 import { GuestAssetCache } from './guestAssetCache';

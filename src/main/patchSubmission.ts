@@ -2,24 +2,24 @@ import type { PatchGraph } from '@modular/core';
 import type { DslExecuteRequest, DSLExecuteResult } from '../shared/ipcTypes';
 import type { CompiledVideoShader } from '../shared/video/videoGraph';
 import { isBufferSwitch } from './bufferSwitch';
-import type { SubmittedRun } from './committedSlots';
 import type { DSLExecutionResult } from './dsl/executor';
-import type { SlotSubprogramResult } from './dsl/slotExecutor';
+import type { ExecutedPatch } from './dsl/patchExecution';
 import type { EnginePlacer } from './enginePlacement';
 import { executeResultOf, type EngineOutcome } from './executeResult';
 import { prepareRetry, stampToSend, waitsForBar } from './patchUpdateRetry';
 import type { SlotRunHost } from './slotRunHost';
+import type { SubmittedRun } from './submittedRuns';
 import { updateVideoShader } from './videoBridge';
 
 /** Submitting a run's patch to the engine and noting what it now plays. */
 export function createPatchSubmission(host: SlotRunHost) {
     const {
         appliedPatch,
-        committedSlots,
         history,
         lspSupervisor,
         maxBaselineRetries,
         playedRuns,
+        submittedRuns,
         synth,
     } = host;
 
@@ -29,14 +29,13 @@ export function createPatchSubmission(host: SlotRunHost) {
         run: SubmittedRun,
         updateId: number,
     ): void {
-        const { editorSource, filePath, senderId, source, sourceId } = request;
+        const { filePath, senderId, source, sourceId } = request;
         history.noteSubmitted(updateId, {
-            bufferText: editorSource ?? source,
             filePath,
             senderId,
             sourceId: sourceId ?? null,
         });
-        committedSlots.record(sourceId, source, run, updateId);
+        submittedRuns.record(sourceId, source, run, updateId);
         playedRuns.submitted();
     }
 
@@ -127,24 +126,24 @@ export function createPatchSubmission(host: SlotRunHost) {
         }
     }
 
-    /** Submits `sub`'s patch on the main thread, placing it with `place`. */
+    /** Submits `executed`'s patch on the main thread, placing it with `place`. */
     function submitExecution(
         request: DslExecuteRequest,
         stamp: number,
-        sub: Extract<SlotSubprogramResult, { status: 'ok' }>,
+        executed: ExecutedPatch,
         place: EnginePlacer,
     ): DSLExecuteResult {
-        const run = sub.execution;
+        const run = executed.execution;
         const outcome = submitPlaced(run.patch, place, request, stamp);
         if (outcome.errors.length === 0) {
             noteRun(request, run, outcome.updateId, outcome.placedVideo);
             recordRun(
                 request,
-                { moduleIdRemap: outcome.moduleIdRemap, sub },
+                { executed, moduleIdRemap: outcome.moduleIdRemap },
                 outcome.updateId,
             );
         }
-        return executeResultOf(run, outcome, sub);
+        return executeResultOf(run, outcome);
     }
 
     return { noteRun, recordRun, submitExecution };

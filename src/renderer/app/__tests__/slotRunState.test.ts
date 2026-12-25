@@ -1,5 +1,4 @@
-import { describe, expect, it } from 'vitest';
-import type { PatchUpdateDiff } from '../../../shared/dsl/slotTypes';
+import { beforeEach, describe, expect, it } from 'vitest';
 import {
     beginSlotRun,
     changedSlotsIn,
@@ -14,26 +13,13 @@ import {
 
 const SOURCE = "lead: $sine('c4').gain($slider('level', 0.5, 0, 1))\n";
 
-const NO_CHANGES: PatchUpdateDiff = {
-    addedSlots: [],
-    removedSlots: [],
-    unchangedSlots: [],
-    updatedSlots: [],
-};
 const BUFFER = 'untitled-1';
 
-const played = (source: string, diff: Partial<PatchUpdateDiff> = {}) => ({
-    diff: { ...NO_CHANGES, ...diff },
-    source,
-});
+/** Plays `source`, run from `bufferId`. */
+const play = (source: string, bufferId = BUFFER) =>
+    recordSlotRun(beginSlotRun(bufferId), { source });
 
-function recordRun(): void {
-    clearSlotRunState();
-    recordSlotRun(
-        beginSlotRun(BUFFER),
-        played(SOURCE, { addedSlots: ['track:lead'] }),
-    );
-}
+beforeEach(clearSlotRunState);
 
 /** Sets the `level` slider of `SOURCE`, as a live control edit. */
 const setLevel = (value: number) =>
@@ -45,78 +31,101 @@ const setLevel = (value: number) =>
         value,
     });
 
-const committedLead = () =>
-    getSlotRunState().committedSources.get('track:lead');
+const atLevel = (value: number) => SOURCE.replace('0.5', String(value));
 
-describe('slotRunState control syncs', () => {
-    it('updates committed sources without counting as a run', () => {
-        recordRun();
+describe('a control that moves', () => {
+    it('changes what plays without counting as a run', () => {
+        play(SOURCE);
         const recorded = getSlotRunState();
         setLevel(0.75);
-        const synced = getSlotRunState();
-        expect(synced.committedSources.get('track:lead')).toContain('0.75');
-        expect(synced.runSeq).toBe(recorded.runSeq);
-        expect(synced.changedSlotIds).toBe(recorded.changedSlotIds);
+        expect(getSlotRunState()).toEqual({
+            ...recorded,
+            source: atLevel(0.75),
+        });
     });
 
-    it('applies a remote control event the same way as its intent', () => {
-        recordRun();
+    it('does the same when another performer moves it', () => {
+        play(SOURCE);
         const recorded = getSlotRunState();
-        syncCommittedControlEvent('untitled-1', {
-            bufferPath: 'untitled-1',
+        syncCommittedControlEvent(BUFFER, {
+            bufferPath: BUFFER,
             group: ['lead'],
             kind: 'slider',
             label: 'level',
             live: false,
             value: 0.25,
         });
-        const synced = getSlotRunState();
-        expect(synced.committedSources.get('track:lead')).toContain('0.25');
-        expect(synced.runSeq).toBe(recorded.runSeq);
+        expect(getSlotRunState()).toEqual({
+            ...recorded,
+            source: atLevel(0.25),
+        });
+    });
+
+    it('changes nothing of a buffer that does not play', () => {
+        setLevel(0.75);
+        expect(getSlotRunState().source).toBeNull();
+        play(SOURCE, 'other');
+        setLevel(0.75);
+        expect(getSlotRunState().source).toBe(SOURCE);
+    });
+
+    it('lands in the EQ it is in when there are several', () => {
+        const eq = (freq: number) =>
+            `.eq({ sections: [{ type: 'bell', freq: ${freq}, gain: 0, q: 1 }] })`;
+        const live = `a: $saw('c')${eq(500)}\nb: $saw('e')${eq(700)}\n`;
+        const offset = live.lastIndexOf('eq(');
+        play(live);
+        syncCommittedControlIntent(
+            BUFFER,
+            {
+                anchorOffset: offset,
+                bufferPath: BUFFER,
+                kind: 'eq',
+                ops: [
+                    {
+                        field: 'freq',
+                        index: 0,
+                        kind: 'set',
+                        value: { text: '1200' },
+                    },
+                ],
+                target: { count: 1, list: null, listCount: 0 },
+            },
+            undefined,
+            { offset, source: live },
+        );
+        expect(getSlotRunState().source).toBe(live.replace('700', '1200'));
     });
 });
 
 describe('recordSlotRun', () => {
-    it('takes committed sources from the source that plays', () => {
-        clearSlotRunState();
-        recordSlotRun(
-            beginSlotRun(BUFFER),
-            played("lead: $sine('e4').gain(2)\npad: $tri('c3')\n"),
-        );
-        expect([...getSlotRunState().committedSources.keys()]).toEqual([
-            'track:lead',
-            'track:pad',
-        ]);
-        expect(committedLead()).toContain('gain(2)');
-    });
-
     it('keeps the controls moved while the run waited for its bar', () => {
-        recordRun();
+        play(SOURCE);
         setLevel(0.6);
         const waiting = beginSlotRun(BUFFER);
         setLevel(0.75);
-        recordSlotRun(waiting, played(SOURCE));
-        expect(committedLead()).toContain("'level', 0.75");
+        recordSlotRun(waiting, { source: SOURCE });
+        expect(getSlotRunState().source).toBe(atLevel(0.75));
 
         setLevel(0.9);
-        recordSlotRun(beginSlotRun(BUFFER), played(SOURCE));
-        expect(committedLead(), 'a run read after the move').toContain(
-            "'level', 0.5",
+        play(SOURCE);
+        expect(getSlotRunState().source, 'a run read after the move').toBe(
+            SOURCE,
         );
     });
 
     it('keeps controls moved while a later, refused run compiled', () => {
-        recordRun();
+        play(SOURCE);
         const waiting = beginSlotRun(BUFFER);
         const refused = beginSlotRun(BUFFER);
         setLevel(0.75);
         dropSlotRun(refused);
-        recordSlotRun(waiting, played(SOURCE));
-        expect(committedLead()).toContain("'level', 0.75");
+        recordSlotRun(waiting, { source: SOURCE });
+        expect(getSlotRunState().source).toBe(atLevel(0.75));
     });
 
     it('follows a rename, while it waits and once it plays, without a new run', () => {
-        recordRun();
+        play(SOURCE);
         const waiting = beginSlotRun(BUFFER);
         const { runSeq } = getSlotRunState();
         renameSlotRunBuffer(BUFFER, '/tmp/saved.sl');
@@ -124,7 +133,7 @@ describe('recordSlotRun', () => {
             bufferId: '/tmp/saved.sl',
             runSeq,
         });
-        recordSlotRun(waiting, played(SOURCE));
+        recordSlotRun(waiting, { source: SOURCE });
         expect(getSlotRunState()).toMatchObject({
             bufferId: '/tmp/saved.sl',
             runSeq: runSeq + 1,
@@ -135,59 +144,52 @@ describe('recordSlotRun', () => {
     });
 });
 
-describe('changedSlotsIn', () => {
-    it('finds the changed slots where the text has them now', () => {
-        clearSlotRunState();
-        const source = "bass: $saw('c2')\nlead: $sine('e4')\nhat: $noise()\n";
-        recordSlotRun(
-            beginSlotRun(BUFFER),
-            played(source, {
-                addedSlots: ['track:hat'],
-                updatedSlots: ['track:bass'],
-            }),
-        );
-        const edited = `// intro\n\n${source}`;
-        expect(
-            changedSlotsIn(edited).map(({ id, span }) => [id, span.start]),
-        ).toEqual([
-            ['track:bass', edited.indexOf('bass:')],
-            ['track:hat', edited.indexOf('hat:')],
+describe('the statements a run changed', () => {
+    const BEFORE = "bass: $saw('c2')\nlead: $sine('e4')\nhat: $noise()\n";
+    const AFTER = "bass: $saw('d2')\nlead: $sine('e4')\npad: $tri(1)\n";
+    const changedIn = (source: string) =>
+        changedSlotsIn(source).map(({ id }) => id);
+
+    it('are those edited or new since the run before', () => {
+        play(BEFORE);
+        play(AFTER);
+        expect(changedIn(AFTER)).toEqual(['track:bass', 'track:pad']);
+    });
+
+    it('leave out what only a control changed', () => {
+        play(SOURCE);
+        setLevel(0.75);
+        play(atLevel(0.75));
+        expect(changedIn(SOURCE)).toEqual([]);
+    });
+
+    it('are all of them when nothing or another buffer played', () => {
+        const all = ['track:bass', 'track:lead', 'track:pad'];
+        play(AFTER);
+        expect(changedIn(AFTER)).toEqual(all);
+        play(BEFORE, 'other');
+        play(AFTER);
+        expect(changedIn(AFTER)).toEqual(all);
+    });
+
+    it('are none when it played before the window loaded', () => {
+        recordSlotRun(beginSlotRun(BUFFER), {
+            source: AFTER,
+            wasPlaying: true,
+        });
+        expect(changedIn(AFTER)).toEqual([]);
+        expect(getSlotRunState().source).toBe(AFTER);
+    });
+
+    it('are found where the text has them now', () => {
+        play(BEFORE);
+        play(AFTER);
+        const edited = `// intro\n\n${AFTER}`;
+        expect(changedSlotsIn(edited).map(({ span }) => span.start)).toEqual([
+            edited.indexOf('bass:'),
+            edited.indexOf('pad:'),
         ]);
         clearSlotRunState();
-        expect(changedSlotsIn(edited)).toEqual([]);
-    });
-});
-
-describe('an EQ control sync', () => {
-    const a =
-        "a: $saw('c').eq({ sections: [{ type: 'bell', freq: 500, gain: 0, q: 1 }] })";
-    const b =
-        "b: $saw('e').eq({ sections: [{ type: 'bell', freq: 700, gain: 0, q: 1 }] })";
-    const live = `${a}\n${b}\n`;
-    const intent = {
-        anchorOffset: live.lastIndexOf('eq('),
-        bufferPath: 'untitled-1',
-        kind: 'eq' as const,
-        ops: [
-            {
-                field: 'freq' as const,
-                index: 0,
-                kind: 'set' as const,
-                value: { text: '1200' },
-            },
-        ],
-        target: { count: 1, list: null, listCount: 0 },
-    };
-
-    it('lands in the call at its live anchor when several calls could take it', () => {
-        clearSlotRunState();
-        recordSlotRun(beginSlotRun(BUFFER), played(live));
-        syncCommittedControlIntent('untitled-1', intent, undefined, {
-            offset: intent.anchorOffset,
-            source: live,
-        });
-        const committed = getSlotRunState().committedSources;
-        expect(committed.get('track:b')).toContain('freq: 1200');
-        expect(committed.get('track:a')).toContain('freq: 500');
+        expect(changedIn(edited)).toEqual([]);
     });
 });

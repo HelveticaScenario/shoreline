@@ -5,7 +5,6 @@ import type {
     DSLExecuteResult,
     TransportSnapshot,
 } from '../../../shared/ipcTypes';
-import type { PatchUpdateDiff } from '../../../shared/dsl/slotTypes';
 import { isSessionUntitledPath } from '../../../shared/sessionPaths';
 import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
 import {
@@ -50,14 +49,6 @@ import type { PatchErrors } from './usePatchErrors';
 type RunningBuffer = { [Field in keyof RunBuffer]: RunBuffer[Field] | null };
 
 const NOT_RUNNING: RunningBuffer = { bufferId: null, sourceId: null };
-
-/** What a patch that was already playing changed. */
-const NO_CHANGES: PatchUpdateDiff = {
-    addedSlots: [],
-    removedSlots: [],
-    unchangedSlots: [],
-    updatedSlots: [],
-};
 
 /** The active editor, when it shows buffer `bufferId`. */
 export function editorShowing(
@@ -134,7 +125,7 @@ export function usePatchRunner({
         clickMark: number;
         previousRunning: RunningBuffer;
         slotRun: PendingSlotRun;
-        played: { diff?: PatchUpdateDiff; source: string };
+        source: string;
     } | null>(null);
     const lastResultRef = useRef<DSLExecuteResult | null>(null);
     /** Bumped by each show and stop, so a `getModuleParams` reply for an
@@ -270,17 +261,18 @@ export function usePatchRunner({
         {
             bufferId,
             clickMark,
-            diff,
             slotRun,
             source,
             sourceId,
+            wasPlaying = false,
         }: {
             bufferId: string;
             clickMark: number;
-            diff: PatchUpdateDiff | undefined;
             slotRun: PendingSlotRun;
             source: string;
             sourceId: string | null;
+            /** Whether it played before this window loaded. */
+            wasPlaying?: boolean;
         },
     ) => {
         settledRef.current = true;
@@ -291,7 +283,6 @@ export function usePatchRunner({
             pendingRef.current?.previousRunning ?? runningRef.current;
         setIsClockRunning(true);
         setRunning({ bufferId, sourceId });
-        const played = { diff, source };
 
         // Read at call time, so a run started as the editor mounts still
         // decorates it, while never attaching decorations to a different tab.
@@ -313,16 +304,16 @@ export function usePatchRunner({
             // applies, so its view zones keep working meanwhile.
             pendingRef.current = {
                 clickMark,
-                played,
                 previousRunning,
                 slotRun,
+                source,
                 ui,
                 updateId: result.updateId,
             };
         } else {
             pendingRef.current = null;
             errors.clear();
-            recordSlotRun(slotRun, played);
+            recordSlotRun(slotRun, { source, wasPlaying });
             show(ui, clickMark);
         }
     };
@@ -401,7 +392,6 @@ export function usePatchRunner({
             {
                 bufferId,
                 clickMark,
-                diff: result.slotDiff,
                 slotRun,
                 source: code,
                 sourceId,
@@ -443,9 +433,9 @@ export function usePatchRunner({
             present(result, {
                 ...buffer,
                 clickMark,
-                diff: result.queued ? result.slotDiff : NO_CHANGES,
                 slotRun: beginSlotRun(buffer.bufferId),
                 source,
+                wasPlaying: !result.queued,
             });
         }
     };
@@ -571,7 +561,7 @@ export function usePatchRunner({
         if (transport.lastAppliedUpdateId >= pending.updateId) {
             pendingRef.current = null;
             errors.clear();
-            recordSlotRun(pending.slotRun, pending.played);
+            recordSlotRun(pending.slotRun, { source: pending.source });
             show(pending.ui, pending.clickMark);
         } else if (transport.lastCancelledUpdateId === pending.updateId) {
             pendingRef.current = null;

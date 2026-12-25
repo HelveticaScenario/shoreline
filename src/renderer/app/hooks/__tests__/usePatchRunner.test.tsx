@@ -355,15 +355,7 @@ describe('a run queued for the next bar', () => {
         const level = (value: number) =>
             `kick: $saw(1).gain($slider('level', ${value}, 0, 5))`;
         const runner = mountRunner(() => level(1));
-        electronAPI.executeDSL.mockResolvedValue({
-            ...PLAYED,
-            slotDiff: {
-                addedSlots: ['track:kick'],
-                removedSlots: [],
-                unchangedSlots: [],
-                updatedSlots: [],
-            },
-        });
+        electronAPI.executeDSL.mockResolvedValue(PLAYED);
         await act(() => runner.submit());
         await act(() => runner.submit('NextBar'));
         syncCommittedControlIntent('song.sl', {
@@ -374,9 +366,7 @@ describe('a run queued for the next bar', () => {
             value: 3,
         });
         await act(async () => runner.settleQueuedUpdate(transport(QUEUED)));
-        expect(getSlotRunState().committedSources.get('track:kick')).toBe(
-            level(3),
-        );
+        expect(getSlotRunState().source).toBe(level(3));
     });
 
     test("keeps the mixer's edits on the playing patch's buffer until it applies", async () => {
@@ -542,7 +532,6 @@ describe('a patch playing before the window loaded', () => {
             standing({
                 ...MIXED,
                 appliedPatch: { vuMeters: [solo] },
-                slotDiff: { addedSlots: ['kick'], updatedSlots: [] },
             } as unknown as DSLExecuteResult),
         ]);
         await act(() => runner.pickUp([SONG]));

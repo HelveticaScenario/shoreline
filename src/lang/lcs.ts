@@ -1,3 +1,5 @@
+import type { SourceSpan } from './ast';
+
 /**
  * The longest common subsequence of two sequences of lengths `m` and `n`,
  * where `eq(i, j)` says whether their elements `i` and `j` match, as matched
@@ -36,4 +38,23 @@ export function lcsPairs(
         }
     }
     return pairs;
+}
+
+/** Where the two differ: what each has, `c` and `l`, between matched pairs. */
+export function lcsGaps(
+    m: number,
+    n: number,
+    eq: (i: number, j: number) => boolean,
+): Array<{ c: SourceSpan; l: SourceSpan }> {
+    const gaps: Array<{ c: SourceSpan; l: SourceSpan }> = [];
+    let i = 0;
+    let j = 0;
+    for (const { ci, li } of [...lcsPairs(m, n, eq), { ci: m, li: n }]) {
+        if (ci > i || li > j) {
+            gaps.push({ c: { end: ci, start: i }, l: { end: li, start: j } });
+        }
+        i = ci + 1;
+        j = li + 1;
+    }
+    return gaps;
 }

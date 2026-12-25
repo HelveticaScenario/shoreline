@@ -13,11 +13,6 @@ export type PatchSlotKind =
     | 'type'
     | 'broken';
 
-export interface SlotDependencies {
-    /** The slots that declare the values this slot's code names. */
-    readonly consts: readonly string[];
-}
-
 /** A top-level statement of the patch, or a stretch of text that does not parse. */
 export interface PatchSlotNode {
     /**
@@ -35,8 +30,6 @@ export interface PatchSlotNode {
     readonly name: string | null;
     /** All top-level value binding names declared by this slot (e.g. `['a', 'b']` for `const { a, b } = ...`). */
     readonly declaredNames: readonly string[];
-    /** True for a `function` declaration, which is hoisted above every slot that reads it. */
-    readonly hoisted: boolean;
     /** Exact AST or broken span in source UTF-16 offsets. */
     readonly span: SourceSpan;
     /** Exact source slice (`source.slice(span.start, span.end)`). */
@@ -45,7 +38,6 @@ export interface PatchSlotNode {
     readonly node: Statement | null;
     /** Non-null when this slot came from a `BrokenStatement` span. */
     readonly broken: BrokenStatement | null;
-    readonly deps: SlotDependencies;
 }
 
 export interface PatchDocumentTree {
@@ -56,8 +48,6 @@ export interface PatchDocumentTree {
     readonly slots: readonly PatchSlotNode[];
     /** Slots indexed by canonical `id`. */
     readonly byId: ReadonlyMap<string, PatchSlotNode>;
-    /** All transitive hard upstream `const` dependencies of `slotId`, in source order. */
-    transitiveHardDependencies(slotId: string): readonly string[];
 }
 
 /** Global void calls that configure patch-wide settings rather than general side effects. */

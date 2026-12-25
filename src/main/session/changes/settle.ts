@@ -1,7 +1,6 @@
-import type { FacetParamResolver, SourceSpan } from '@shoreline/lang';
+import type { FacetParamResolver, Hunk, SourceSpan } from '@shoreline/lang';
 import { growth, type State, updateOf } from './changes';
 import { dividerOf, type Limits } from './dividing';
-import type { Hunk } from './hunks';
 import { type Patch, readPatch } from './patches';
 import { retell } from './telling';
 import { type Unit, type Units, unitsOf } from './units';

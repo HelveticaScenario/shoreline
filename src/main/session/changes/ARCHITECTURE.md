@@ -76,7 +76,7 @@ divide edits badly but cannot break the rules above:
   `undoing.ts` which one that puts code back does. Each then
   offers a tidier way to tell the result: `placing.ts` says which side of a
   deletion new code goes, `settle.ts` divides an author's changes into one for
-  each thing they edited (`units.ts`, `dividing.ts`, `hunks.ts`), and
+  each thing they edited (`units.ts`, `dividing.ts`, `src/lang/textDiff.ts`), and
   `telling.ts` holds the ways to retell them. `type` takes it only if the text
   is the same and nobody gained or lost a change by it (`isFair`), and keeps the
   plain change otherwise.

@@ -2,18 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { dirtyHighlights } from '../dirtyHighlights';
 import { computeLiveBufferVisuals } from '../liveSlotStatus';
 
-const PLAYING = new Map([
-    ['const:n', 'const n = 1'],
-    ['track:bass', 'bass: $saw(n)'],
-    ['track:lead', "lead: $sine('c4')\n  .lpf(800)"],
-    ['track:kick', 'kick: $sine(1)'],
-]);
+const PLAYING = `const n = 1
+bass: $saw(n)
+lead: $sine('c4')
+  .lpf(800)
+kick: $sine(1)
+`;
 
 const highlightsOf = (source: string, caretLine?: number) =>
     dirtyHighlights(
         computeLiveBufferVisuals(source, {
             caretLine,
-            committedSources: PLAYING,
+            playing: PLAYING,
         }).dirtyFacets,
         false,
     );
@@ -98,7 +98,7 @@ describe('statements that play and are gone from the text', () => {
                         slotId: 'track:lead::delete',
                     },
                 },
-                committedSources: PLAYING,
+                playing: PLAYING,
                 peers: [
                     { color: '#fff', id: 'ana', name: 'Ana', role: 'guest' },
                 ],

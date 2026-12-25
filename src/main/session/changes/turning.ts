@@ -1,6 +1,5 @@
-import type { FacetParamResolver } from '@shoreline/lang';
+import { type FacetParamResolver, hunksOf } from '@shoreline/lang';
 import { NOBODY, type State, type TextEdit, textOf, turn } from './changes';
-import { hunksOf } from './hunks';
 import { readPatch } from './patches';
 import { habitsIn, isWord, type Place, placesBeside } from './placing';
 import { settle } from './settle';

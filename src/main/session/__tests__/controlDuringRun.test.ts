@@ -7,6 +7,7 @@ import { makeBridge } from './sessionPeerDocs';
 const KICK = 'kick: $tr808.kick($`x ~ x ~`).track({ gain: 4 })';
 const KICK_EDIT = 'kick: $tr808.kick($`x x x ~`).track({ gain: 4 })';
 const BASS = "bass: $saw('c2').track({ gain: 4 })";
+const LOUDER = "bass: $saw('c2').track({ gain: 4.5 })";
 
 const BASS_GAIN: SemanticControlIntent = {
     action: { type: 'gain', value: 4.5 },
@@ -19,8 +20,8 @@ function controller(): HostPlaybackController {
     return new HostPlaybackController(makeBridge(), vi.fn());
 }
 
-describe('a control edit committed while a run waits to commit', () => {
-    it('stays in the committed baseline and the source the run plays', () => {
+describe('a control that moves while a run is on its way', () => {
+    it('keeps its value in what plays and in the run', () => {
         const playback = controller();
         runPlayback(playback, 'main.sl', `${KICK}\n${BASS}`, 'NextBar', 'a');
 
@@ -29,24 +30,11 @@ describe('a control edit committed while a run waits to commit', () => {
             `${KICK_EDIT}\n${BASS}`,
         );
         // Peer B settles the bass fader while the run waits on its guests.
-        expect(playback.applyLiveControlToCommitted('main.sl', BASS_GAIN)).toBe(
-            true,
-        );
-        const command = playback.finalizeRun(
-            'main.sl',
-            'NextBar',
-            'a',
-            prepared,
-        );
+        expect(playback.applyLiveControl('main.sl', BASS_GAIN)).toBe(true);
+        expect(playback.playingSource('main.sl')).toBe(`${KICK}\n${LOUDER}`);
+        const command = playback.finalizeRun(prepared, 'NextBar', 'a');
 
-        if (command.kind !== 'run') {
-            throw new Error('expected a run command');
-        }
-        expect(command.source).toContain('$`x x x ~`');
-        expect(command.source).toContain("$saw('c2').track({ gain: 4.5 })");
-        expect(
-            playback.getCommittedSlotSources('main.sl')?.get('track:bass'),
-        ).toBe("bass: $saw('c2').track({ gain: 4.5 })");
+        expect(command).toMatchObject({ source: `${KICK_EDIT}\n${LOUDER}` });
         expect(playback.getLastPlayback()).toEqual(command);
     });
 });

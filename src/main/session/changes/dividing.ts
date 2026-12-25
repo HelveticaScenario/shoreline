@@ -1,5 +1,4 @@
-import type { SourceSpan } from '@shoreline/lang';
-import { type Hunk, hunksOf } from './hunks';
+import { type Hunk, hunksOf, type SourceSpan } from '@shoreline/lang';
 import type { Patch } from './patches';
 import type { Unit, Units } from './units';
 

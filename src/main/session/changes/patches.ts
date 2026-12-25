@@ -1,5 +1,8 @@
-import type { PatchDocumentTree, SourceSpan } from '@shoreline/lang';
-import { parseTree } from '../hostSlotTree';
+import {
+    type PatchDocumentTree,
+    readPatchTree,
+    type SourceSpan,
+} from '@shoreline/lang';
 
 /** A text read as a patch. */
 export interface Patch {
@@ -9,24 +12,8 @@ export interface Patch {
     readonly broken: readonly SourceSpan[];
 }
 
-const KEPT = 16;
-const kept = new Map<string, Patch>();
-
-/** Reads `source`, once for as long as it is in use. */
+/** Reads `source`, whatever in it does not parse. */
 export function readPatch(source: string): Patch {
-    let patch = kept.get(source);
-    if (patch) {
-        kept.delete(source);
-    } else {
-        const tree = parseTree(source);
-        const broken = tree.slots.flatMap((slot) =>
-            slot.broken ? [slot.span] : [],
-        );
-        patch = { broken, source, tree };
-    }
-    kept.set(source, patch);
-    if (kept.size > KEPT) {
-        kept.delete(kept.keys().next().value!);
-    }
-    return patch;
+    const tree = readPatchTree(source);
+    return { broken: tree.parsed.broken, source, tree };
 }

@@ -16,8 +16,8 @@ import type {
     SessionPlaybackCommand,
     SessionSnapshot,
 } from '../../../shared/sessionTypes';
-import { CommittedSlots } from '../../committedSlots';
 import { createPlayingPatchReader } from '../../playingPatch';
+import { SubmittedRuns } from '../../submittedRuns';
 import { readWorkspaceTree } from '../../workspaceTree';
 import { SessionManager } from '../sessionManager';
 import type { PlayingPatch } from '../sessionTypesInternal';
@@ -65,13 +65,11 @@ afterEach(async () => {
 });
 
 function playingPatch(overrides: Partial<PlayingPatch> = {}): PlayingPatch {
-    const { plan } = submittedRun(PLAYING).sub;
     return {
         atMs: Date.now(),
         bar: 7.25,
         denominator: 4,
         numerator: 3,
-        snapshots: plan.nextCommitted,
         source: PLAYING,
         sourceId: 'buffer-1',
         tempo: 90,
@@ -217,10 +215,10 @@ describe('hosting while the engine plays', () => {
             "const cut = $slider('cut', 500, 100, 2000)\n" +
             "s: $sampler('loop.wav', $`x ~ x ~`)\n" +
             "bass: $saw('c2').lpf(cut)\n";
-        const slots = new CommittedSlots();
-        slots.record('buffer-1', ran, submittedRun(ran), 1);
+        const runs = new SubmittedRuns();
+        runs.record('buffer-1', ran, submittedRun(), 1);
         const live = (intent: SemanticControlIntent) =>
-            slots.applyLiveControl(intent, { style: STYLE }, 1, 0);
+            runs.applyLiveControl(intent, { style: STYLE }, 1, 0);
         live({
             action: { prop: 'mute', type: 'state', value: true },
             bufferPath: 'main.sl',
@@ -254,7 +252,7 @@ describe('hosting while the engine plays', () => {
                     >,
                 isStopped: () => false,
             },
-            slots,
+            runs,
         );
         const h = await hostPlaying(read, {
             path: 'main.sl',

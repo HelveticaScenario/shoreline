@@ -117,7 +117,7 @@ How much is proven depends on the edit:
 
 ## Compiling a run
 
-Main validates and lowers the patch (`src/main/dsl/slotExecutor.ts`) and sends
+Main validates and lowers the patch (`src/main/dsl/patchExecution.ts`) and sends
 the result to the server, where `runtimeCompiler.ts` has tsc's API write
 JavaScript and a source map. This finds syntax errors, never type errors, so a
 patch with type errors can still run.

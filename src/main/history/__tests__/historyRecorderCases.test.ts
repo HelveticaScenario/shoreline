@@ -1,9 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-    assembleSnapshots,
     playedRunsWithEngine,
     sliderText,
-    snapshotsOf,
 } from '../../__tests__/playedRunsFixture';
 import { HistoryRecorder } from '../historyRecorder';
 import type { HistoryRecorderDeps } from '../historyRecorderTypes';
@@ -12,7 +10,7 @@ import { MemoryStore } from './historyRecorderModel';
 const FILE = '/ws/a.sl';
 const BASE = { bass: 'b=0', 'const:cut': sliderText('cut', 0) };
 const sourceOf = (texts: Record<string, string>) =>
-    assembleSnapshots(snapshotsOf(texts));
+    Object.values(texts).join('\n');
 
 function setup(deps: Partial<HistoryRecorderDeps> = {}) {
     const {
@@ -20,7 +18,7 @@ function setup(deps: Partial<HistoryRecorderDeps> = {}) {
         land: landRun,
         moveSlider,
         playedRuns,
-        submit,
+        record,
     } = playedRunsWithEngine();
     const store = new MemoryStore();
     const recorder = new HistoryRecorder({
@@ -35,7 +33,6 @@ function setup(deps: Partial<HistoryRecorderDeps> = {}) {
         texts: Record<string, string>,
         options: {
             sourceId?: string;
-            bufferText?: string;
             file?: string;
             senderId?: string;
         } = {},
@@ -43,12 +40,11 @@ function setup(deps: Partial<HistoryRecorderDeps> = {}) {
         const id = nextId++;
         const sourceId = options.sourceId ?? 'a';
         recorder.noteSubmitted(id, {
-            bufferText: options.bufferText ?? sourceOf(texts),
             filePath: 'file' in options ? options.file : FILE,
             senderId: options.senderId,
             sourceId,
         });
-        submit(id, snapshotsOf(texts), sourceId);
+        record(sourceId, sourceOf(texts), id);
         return id;
     };
     const land = (id: number) => {
@@ -322,7 +318,7 @@ describe('starring', () => {
 
     it('says when the buffer holds a track the run it waits for leaves out', async () => {
         const { recorder, run } = setup();
-        run(BASE, { bufferText: `${sourceOf(BASE)}\nlead: $sine('c5')` });
+        run(BASE);
         expect(
             await recorder.star(
                 FILE,

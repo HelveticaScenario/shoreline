@@ -1,7 +1,12 @@
-import type { FacetParamResolver, SourceSpan } from '@shoreline/lang';
-import { type Change, move, NOBODY, play, read, type State } from './changes';
-import { hunksOf } from './hunks';
-import { readPatch } from './patches';
+import { diffEdits, type FacetParamResolver } from '@shoreline/lang';
+import {
+    type Change,
+    move,
+    NOBODY,
+    play,
+    type State,
+    updateOf,
+} from './changes';
 import { turnIn } from './turning';
 import { typeIn, type Written } from './typing';
 import { undoIn } from './undoing';
@@ -16,9 +21,6 @@ export class Moment {
 }
 
 const WAYS = { control: turnIn, typing: typeIn, undo: undoIn };
-
-/** What plays, statement by statement, in the order it ran. */
-export type Statements = ReadonlyMap<string, string>;
 
 /** The playing buffer over time: what plays of it, and whose the rest is. */
 export class Timeline {
@@ -47,11 +49,11 @@ export class Timeline {
         this.open.delete(moment);
     }
 
-    /** Takes `statements` as what plays, after a control moved. */
-    playingIs(statements: Statements): void {
-        this.state = playAs(this.state, statements);
+    /** Takes `playing` as what plays, after a control moved. */
+    playingIs(playing: string): void {
+        this.state = playAs(this.state, playing);
         for (const moment of this.open) {
-            moment.state = playAs(moment.state, statements);
+            moment.state = playAs(moment.state, playing);
         }
     }
 
@@ -86,79 +88,25 @@ export class Timeline {
     }
 }
 
-/** `state` once `statements` play, with the text everyone sees as it was. */
-export function playAs(state: State, statements: Statements): State {
-    let next = state;
-    for (const slot of statementsIn(state.playing)) {
-        const now = readPatch(next.playing).tree.byId.get(slot.id);
-        const text = statements.get(slot.id);
-        if (now && now.sourceText !== text) {
-            const written = changeTo(next, now.span, text);
-            next = written
-                ? play(next, (change) => change === written)
-                : replace(next, now.span, text ?? '');
-        }
+/** `state` once `playing` plays, with the text everyone sees as it was. */
+export function playAs(state: State, playing: string): State {
+    if (playing === state.playing) {
+        return state;
     }
-    let at = 0;
-    for (const [id, text] of statements) {
-        const slot = readPatch(next.playing).tree.byId.get(id);
-        if (slot) {
-            at = slot.span.end;
-        } else {
-            const added = at === 0 ? `${text}\n` : `\n${text}`;
-            next = move(next, [at, at], added, NOBODY, isLine);
-            at += added.length;
-        }
-    }
-    const found = statementsIn(next.playing);
-    const isPlaying =
-        found.length === statements.size &&
-        found.every(({ id, sourceText }) => statements.get(id) === sourceText);
-    // What plays is known, so nothing about whose an edit is can stand on less.
-    return isPlaying
-        ? next
-        : replace(
-              state,
-              { end: state.playing.length, start: 0 },
-              [...statements.values()].join('\n'),
-          );
+    // The control wrote its value in the text before it was heard to move.
+    const written = state.changes.find(
+        (change) => updateOf(state, (each) => each === change) === playing,
+    );
+    return written
+        ? play(state, (change) => change === written)
+        : diffEdits(state.playing, playing)
+              .toReversed()
+              .reduce(
+                  (next, { end, start, text }) =>
+                      move(next, [start, end], text, NOBODY, isLine),
+                  state,
+              );
 }
-
-const statementsIn = (text: string) =>
-    readPatch(text).tree.slots.filter(({ kind }) => kind !== 'type');
 
 /** Whether a change starts a line, so that nothing before it is added to it. */
 const isLine = ({ text }: Change) => text.startsWith('\n');
-
-/** The change that makes what plays at `span` read as `text`, if one does. */
-const changeTo = (
-    { changes, playing }: State,
-    { end, start }: SourceSpan,
-    text: string | undefined,
-) =>
-    changes.find(
-        (change) =>
-            start <= change.from &&
-            change.to <= end &&
-            read(playing, [change], start, end) === text,
-    );
-
-/** What plays at `span` is `text`, moved a token at a time. */
-function replace(
-    state: State,
-    { end, start }: SourceSpan,
-    text: string,
-): State {
-    const { playing } = state;
-    return hunksOf(
-        playing,
-        { a: 0, b: text.length, from: start, to: end },
-        text,
-    )
-        .toReversed()
-        .reduce(
-            (next, { a, b, from, to }) =>
-                move(next, [from, to], text.slice(a, b), NOBODY, isLine),
-            state,
-        );
-}

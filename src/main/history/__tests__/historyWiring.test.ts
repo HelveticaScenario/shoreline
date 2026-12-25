@@ -92,7 +92,7 @@ function setup(snapshot: SessionSnapshot) {
             senderId,
             sourceId: file,
         });
-        engine.recordSource(file, source, updateId);
+        engine.record(file, source, updateId);
         engine.land(updateId);
         engine.playedRuns.check();
         await wiring.flush();

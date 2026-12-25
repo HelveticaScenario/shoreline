@@ -5,7 +5,6 @@ import type { SemanticControlIntent } from '../../shared/sessionTypes';
 import { HostClaimStore } from './hostClaims';
 import { HostControlLockStore } from './hostControlLocks';
 import type { HostPlaybackController } from './hostPlayback';
-import { parseTree } from './hostSlotTree';
 import type { AskedRun } from './hostUpdate';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import type { ControlMessage } from './protocolSchemas';
@@ -49,14 +48,6 @@ function editsOf(delta: DocTextMutation['delta']): TextEdit[] {
     }
     return edits;
 }
-
-/** Every slot of `text`, as it plays once all of it runs. */
-const slotsOf = (text: string) =>
-    new Map(
-        parseTree(text)
-            .slots.filter(({ kind }) => kind !== 'type')
-            .map(({ id, sourceText }) => [id, sourceText]),
-    );
 
 /**
  * The host's slot claims, control locks and the shared buffer that tells whose
@@ -138,8 +129,8 @@ export class HostSlotClaims {
         }
     }
 
-    /** Re-syncs claims after the committed sources of a buffer change. */
-    syncCommitted(normalized: string): boolean {
+    /** Re-syncs claims after what plays of a buffer changes. */
+    syncPlaying(normalized: string): boolean {
         const text = this.deps.docs.getContent(normalized);
         const shared = text === null ? null : this.sharedAt(normalized, text);
         return shared
@@ -187,7 +178,7 @@ export class HostSlotClaims {
     startBuffer(normalized: string, text: string, senderId: string): void {
         this.starting = new SharedBuffer(
             normalized,
-            { committed: slotsOf(text), source: text },
+            text,
             text,
             senderId,
             this.paramResolver,
@@ -200,8 +191,8 @@ export class HostSlotClaims {
 
     /** The playing buffer, brought to `text` and to what plays of it. */
     private sharedAt(path: string, text: string): SharedBuffer | null {
-        const playing = this.deps.playback.getPlayingBuffer(path);
-        if (!playing) {
+        const playing = this.deps.playback.playingSource(path);
+        if (playing === null) {
             return null;
         }
         if (this.shared?.path !== path) {
@@ -221,8 +212,7 @@ export class HostSlotClaims {
     }
 
     private updateClaims(shared: SharedBuffer): boolean {
-        const playing = this.deps.playback.getPlayingBuffer(shared.path);
-        return playing !== null && this.claims.set(shared.path, shared.owners);
+        return this.claims.set(shared.path, shared.owners);
     }
 
     setControlLock(
@@ -277,15 +267,15 @@ export class HostSlotClaims {
         'moment' | 'normalized' | 'senderId' | 'withNeeds'
     >): void {
         const cleared = this.claims.clearExcept(normalized);
-        const playing = this.deps.playback.getPlayingBuffer(normalized);
-        if (moment && playing && this.shared?.path === normalized) {
+        const playing = this.deps.playback.playingSource(normalized);
+        if (moment && playing !== null && this.shared?.path === normalized) {
             this.shared.commit(senderId, withNeeds, moment, playing);
         } else {
             this.shared =
                 this.starting?.path === normalized ? this.starting : null;
         }
         this.starting = null;
-        const settled = this.syncCommitted(normalized);
+        const settled = this.syncPlaying(normalized);
         if (cleared || settled) {
             this.broadcastClaims();
         }

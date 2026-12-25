@@ -628,6 +628,18 @@ describe('WorkspaceDocStore', () => {
         expect(store.getContent('sub/a.sl')).toBe('line1\nline2-updated\n');
         store.syncFromDisk('sub/a.sl', 'line1\nline2-updated\n', 'host');
         expect(netUpdates).toBe(1);
+        const deltas: unknown[] = [];
+        aDoc.text.observe(({ delta }) => deltas.push(delta));
+        store.syncFromDisk('sub/a.sl', 'line0\nline2-updated\n!', 'host');
+        expect(deltas, 'as edits to only what differs').toEqual([
+            [
+                { delete: 5 },
+                { insert: 'line0' },
+                { retain: '\nline2-updated\n'.length },
+                { insert: '!' },
+            ],
+        ]);
+        store.syncFromDisk('sub/a.sl', 'line1\nline2-updated\n', 'host');
 
         // In-place rename preserves Y.Doc clientID and handles folder prefixes.
         store.rename('sub', 'renamed');

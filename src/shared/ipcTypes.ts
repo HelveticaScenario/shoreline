@@ -10,8 +10,7 @@ import {
     SESSION_EDITING_CHANNELS,
     type SessionEditingIPCHandlers,
 } from './sessionEditingIpc';
-import type { SlotRunRequest, SlotRunResult } from './slotRunIpcTypes';
-import type { LiveControlAnchor } from './liveControlSlotSync';
+import type { LiveControlAnchor } from './playingControls';
 import type { ParamOp } from './paramOps';
 import type { PatchLocation, ResolvedInterpolation } from '@shoreline/lang';
 import type { AssetKind } from './assetFiles';
@@ -233,8 +232,13 @@ export interface SourceLocationInfo extends PatchLocation {
     idIsExplicit: boolean;
 }
 
-export interface DslExecuteRequest extends SlotRunRequest {
+export interface DslExecuteRequest {
     source: string;
+    /**
+     * The text in the editor, when it differs from `source`: places in the
+     * result are where the same code is in it.
+     */
+    editorSource?: string;
     sourceId?: string;
     /** The patch file of the buffer run, absolute; none for an untitled buffer. */
     filePath?: string;
@@ -282,7 +286,7 @@ export interface ScopeIpcUpdate {
     triggerSource?: ScopeBufferKey | null;
 }
 
-export interface DSLExecuteResult extends SlotRunResult {
+export interface DSLExecuteResult {
     success: boolean;
     /** The run gave way to a newer one, a stop or another workspace. */
     cancelled?: true;

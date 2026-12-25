@@ -13,16 +13,8 @@ export interface SubmittedRunOrigin {
     sourceId: string | null;
     /** The patch file of the buffer run, absolute; none for an untitled buffer. */
     filePath?: string;
-    /** The buffer text the run was submitted from. */
-    bufferText?: string;
     /** The id of the session peer who sent the run. */
     senderId?: string;
-}
-
-/** A run submitted and still to land: its buffer's text, and the name of the player who sent it. */
-export interface WaitingRun {
-    bufferText?: string;
-    by?: string;
 }
 
 /** A run on its way to the engine. */

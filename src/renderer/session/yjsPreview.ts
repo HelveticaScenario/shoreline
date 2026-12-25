@@ -1,8 +1,9 @@
+import type { SourceEdit } from '@shoreline/lang';
 import { normalizeLf } from '../../shared/sessionPaths';
+import { rangeOfSpan } from '../components/monaco/positions';
 import { CONTROL_ORIGIN, type RendererDocEntry } from './yjsDocEntry';
 import {
     applyLocalChangesToYText,
-    rangeBetween,
     type BindableTextModel,
     type LocalContentChange,
 } from './yjsModelOps';
@@ -14,13 +15,12 @@ import {
     shiftRegion,
     textDiff,
     type PreviewRegion,
-    type TextEdit,
 } from './yjsPreviewRegions';
 
 /** Apply sequential offset edits to `model`, inside `withApplyingRemote` so listeners ignore them. */
 export function applyPreviewEditsToModel(
     model: BindableTextModel,
-    edits: readonly TextEdit[],
+    edits: readonly SourceEdit[],
     withApplyingRemote: (fn: () => void) => void,
 ): void {
     withApplyingRemote(() => {
@@ -28,7 +28,7 @@ export function applyPreviewEditsToModel(
             model.applyEdits([
                 {
                     forceMoveMarkers: false,
-                    range: rangeBetween(model, start, end),
+                    range: rangeOfSpan(model, { end, start }),
                     text,
                 },
             ]);

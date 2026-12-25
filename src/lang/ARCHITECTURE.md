@@ -58,8 +58,8 @@ Beside that line:
   `lowerSlotsForRuntime` that every run and the tests share: the errors that
   refuse a patch, and its compiled form.
 - A **slot** (`slotTree.ts`, `slots/`) is one top-level statement, with an ID
-  that survives edits. A session's update takes the sender's slots from the
-  editor and every other as it plays (`src/main/dsl/slotRegistry.ts`).
+  that survives edits. By it the editor, a session and history tell what
+  changed between two texts. `readPatchTree` gives the slots of any text.
 - `buildRunTable` (`runTable/`) reads every call's span and literal arguments,
   so the executor and the panels can name the code a module came from.
 - The edit tools (`edits/`, `controls/`, `extract/`, `inline/`, `rename/`) and
@@ -144,7 +144,7 @@ nothing inside them, so broken text shows only its syntax error.
 
 ### The cache
 
-A recovering parse is cached by source text (`PARSE_CACHE_LIMIT` entries),
+A recovering parse is cached by source text (`keepingLast.ts`),
 and scopes and hoist targets are memoised per `Program` (`oncePer.ts`).
 Results are shared: nothing may mutate a parsed program. Code that parses a
 text once, such as a candidate edit or a formatted result, passes

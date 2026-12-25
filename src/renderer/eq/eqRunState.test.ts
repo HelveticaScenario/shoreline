@@ -37,15 +37,7 @@ beforeEach(() => {
         },
     });
     clearSlotRunState();
-    recordSlotRun(beginSlotRun(BUFFER), {
-        diff: {
-            addedSlots: ['track:bass'],
-            removedSlots: [],
-            unchangedSlots: [],
-            updatedSlots: [],
-        },
-        source: CODE,
-    });
+    recordSlotRun(beginSlotRun(BUFFER), { source: CODE });
 });
 
 afterEach(() => {
@@ -69,7 +61,7 @@ function drag(steps: number, codeOnly: boolean): void {
     changeSection(ctx, panel, 0, { gainDb: -steps / 10 }, 'commit', codeOnly);
 }
 
-const played = () => getSlotRunState().committedSources.get('track:bass');
+const played = () => getSlotRunState().source;
 
 describe('an EQ drag in what plays', () => {
     test.each([false, true])(

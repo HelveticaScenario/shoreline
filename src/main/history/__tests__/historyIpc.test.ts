@@ -26,7 +26,7 @@ type Handler = (...args: unknown[]) => Promise<unknown>;
 
 /** The registered `HISTORY_*` handlers over a recorder, and `play`, which lands a run of the file. */
 async function setup(options: { guest?: HistoryMarker } = {}) {
-    const { land, playedRuns, recordSource } = playedRunsWithEngine();
+    const { land, playedRuns, record } = playedRunsWithEngine();
     const recorder = new HistoryRecorder({
         playedRuns,
         transport: () => ({ bar: 2, bpm: 100 }),
@@ -47,7 +47,7 @@ async function setup(options: { guest?: HistoryMarker } = {}) {
     const play = async (source: string) => {
         updateId += 1;
         recorder.noteSubmitted(updateId, { filePath: file, sourceId: 'song' });
-        recordSource('song', source, updateId);
+        record('song', source, updateId);
         land(updateId);
         playedRuns.check();
         await recorder.flush();

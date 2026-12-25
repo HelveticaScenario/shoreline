@@ -7,43 +7,20 @@ import {
 } from '@shoreline/lang';
 import type { DSLExecutionResult } from '../executor';
 import { ARGUMENT_SPANS_KEY } from '../factories';
-import type { AssembledSlotRange, CommittedSlot } from '../slotRegistry';
 import { buildOffsetMapper } from './offsetMapper';
-
-/**
- * The slots of a program an execution's locations are in, where each sits in
- * it, and its text.
- */
-export interface LocationFrame {
-    readonly slots: readonly Pick<CommittedSlot, 'id' | 'sourceText'>[];
-    readonly ranges: readonly AssembledSlotRange[];
-    readonly text: string;
-}
-
-export function treeFrame(tree: PatchDocumentTree): LocationFrame {
-    return {
-        ranges: tree.slots.map((slot) => ({
-            end: slot.span.end,
-            id: slot.id,
-            start: slot.span.start,
-        })),
-        slots: tree.slots,
-        text: tree.source,
-    };
-}
 
 export function editorTreeOf(source: string): PatchDocumentTree {
     return buildPatchDocumentTree(parseShoreline(source));
 }
 
 /**
- * Remaps the source offsets and lines of `execution`, which are in `from`'s
- * program, onto `to.source`. Locations in slots `to` lacks, or in changed
- * text that cannot be aligned, are dropped.
+ * Moves the offsets and lines of `execution` from `from.source` onto
+ * `to.source`. Locations in slots `to` lacks, or in changed text that cannot
+ * be aligned, are dropped.
  */
 export function remapLocations(
     execution: DSLExecutionResult,
-    from: LocationFrame,
+    from: PatchDocumentTree,
     to: PatchDocumentTree,
 ): void {
     const { mapOffset, mapSpan } = buildOffsetMapper(from, to);
@@ -74,7 +51,7 @@ export function remapLocations(
     }
     execution.sourceLocationMap = nextSourceLocationMap;
 
-    const fromLines = new LineIndex(from.text);
+    const fromLines = new LineIndex(from.source);
     const nextCallEndLines: Record<number, number> = {};
     for (const [anchorStr, endLine] of Object.entries(execution.callEndLines)) {
         const anchor = Number(anchorStr);
@@ -85,7 +62,7 @@ export function remapLocations(
         // The call's last token on its end line maps through the slot like
         // any span, so lines edited inside the call move its end.
         let callEnd = fromLines.offsetAt(endLine - 1, Number.MAX_SAFE_INTEGER);
-        while (callEnd > anchor && /\s/.test(from.text[callEnd - 1])) {
+        while (callEnd > anchor && /\s/.test(from.source[callEnd - 1])) {
             callEnd -= 1;
         }
         const mappedCall =

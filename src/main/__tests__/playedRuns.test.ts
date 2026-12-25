@@ -1,13 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-    assembleSnapshots,
-    playedRunsWithEngine,
-    sliderText,
-    snapshotsOf,
-} from './playedRunsFixture';
+import { playedRunsWithEngine, sliderText } from './playedRunsFixture';
 
-const A = snapshotsOf({ 'const:cut': sliderText('cut', 1), bass: 'b1' });
-const B = snapshotsOf({ 'const:cut': sliderText('cut', 1), bass: 'b2' });
+const A = `${sliderText('cut', 1)}\nbass: $saw('c2')`;
+const B = `${sliderText('cut', 1)}\nbass: $saw('e2')`;
 
 function watched() {
     const fixture = playedRunsWithEngine();
@@ -24,34 +19,34 @@ afterEach(() => {
 
 describe('PlayedRuns', () => {
     it('hears a run once it lands, not when it is recorded', () => {
-        const { heard, land, playedRuns, submit } = watched();
-        submit(1, A);
+        const { heard, land, playedRuns, record } = watched();
+        record('song', A, 1);
         expect(heard).toEqual([]);
         land(1);
         playedRuns.check();
         playedRuns.check();
-        expect(heard).toEqual([[assembleSnapshots(A), false]]);
+        expect(heard).toEqual([[A, false]]);
     });
 
     it('hears nothing for a cancelled run', () => {
-        const { cancel, heard, land, playedRuns, submit } = watched();
-        submit(1, A);
+        const { cancel, heard, land, playedRuns, record } = watched();
+        record('song', A, 1);
         land(1);
-        submit(2, B);
+        record('song', B, 2);
         cancel(2);
         playedRuns.check();
-        expect(heard).toEqual([[assembleSnapshots(A), false]]);
+        expect(heard).toEqual([[A, false]]);
     });
 
     it.each([
         ['the same buffer', 'one'],
         ['another buffer', 'two'],
     ])('hears a run of %s playing the same source', (_case, sourceId) => {
-        const { heard, land, playedRuns, submit } = watched();
-        submit(1, A, 'one');
+        const { heard, land, playedRuns, record } = watched();
+        record('one', A, 1);
         land(1);
         playedRuns.check();
-        submit(2, A, sourceId);
+        record(sourceId, A, 2);
         land(2);
         playedRuns.check();
         playedRuns.check();
@@ -59,51 +54,51 @@ describe('PlayedRuns', () => {
     });
 
     it('hears a run that landed before a control edit apart from the edit', () => {
-        const { heard, land, moveSlider, submit } = watched();
-        submit(1, A);
+        const { heard, land, moveSlider, record } = watched();
+        record('song', A, 1);
         land(1);
         moveSlider('cut', 2);
         expect(heard).toEqual([
-            [assembleSnapshots(A), false],
-            [assembleSnapshots(A).replace("'cut', 1", "'cut', 2"), true],
+            [A, false],
+            [A.replace("'cut', 1", "'cut', 2"), true],
         ]);
     });
 
     it('hears a run that landed before a stop, then the stop', () => {
-        const { clear, heard, land, playedRuns, submit } = watched();
-        submit(1, A);
+        const { clear, heard, land, playedRuns, record } = watched();
+        record('song', A, 1);
         land(1);
         clear();
         playedRuns.check();
         expect(heard).toEqual([
-            [assembleSnapshots(A), false],
+            [A, false],
             [undefined, false],
         ]);
     });
 
     it('looks for a landing every 250 ms while a run waits, and stops once none does', async () => {
         vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-        const { heard, land, submit } = watched();
-        submit(1, A);
+        const { heard, land, record } = watched();
+        record('song', A, 1);
         await vi.advanceTimersByTimeAsync(250);
         expect(heard).toEqual([]);
         land(1);
         await vi.advanceTimersByTimeAsync(250);
-        expect(heard).toEqual([[assembleSnapshots(A), false]]);
+        expect(heard).toEqual([[A, false]]);
         expect(vi.getTimerCount()).toBe(0);
     });
 
     it('holds a run for its bar only when it will change what plays', () => {
-        const { land, playedRuns, submit } = watched();
-        submit(1, A, 'one');
+        const { land, playedRuns, record } = watched();
+        record('one', A, 1);
         expect(playedRuns.waiting()?.updateId).toBe(1);
         land(1);
         expect(playedRuns.waiting()).toBeNull();
-        submit(2, A, 'one');
+        record('one', A, 2);
         expect(playedRuns.waiting()).toBeNull();
-        submit(3, A, 'two');
+        record('two', A, 3);
         expect(playedRuns.waiting()?.updateId).toBe(3);
-        submit(4, B, 'one');
+        record('one', B, 4);
         expect(playedRuns.waiting()?.updateId).toBe(4);
     });
 });

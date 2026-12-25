@@ -1,3 +1,4 @@
+import type { SourceEdit } from '@shoreline/lang';
 import * as Y from 'yjs';
 import { normalizeLf } from '../../shared/sessionPaths';
 import {
@@ -25,7 +26,7 @@ import {
     type LocalContentChange,
 } from './yjsModelOps';
 import { applyLocalChangesToEntry } from './yjsPreview';
-import { composePreview, type TextEdit } from './yjsPreviewRegions';
+import { composePreview } from './yjsPreviewRegions';
 import { YjsDocPreviews, type PreviewOptions } from './yjsPreviewOps';
 import { YjsSessionAttach } from './yjsSessionAttach';
 import { UndoGestures } from './yjsUndoGestures';
@@ -77,7 +78,7 @@ export class YjsModelBinding {
     /** See `YjsDocPreviews.applyCodePreviewEdits`. */
     applyCodePreviewEdits(
         relPath: string,
-        edits: readonly TextEdit[],
+        edits: readonly SourceEdit[],
         options?: PreviewOptions,
     ): boolean {
         return this.previews.applyCodePreviewEdits(relPath, edits, options);

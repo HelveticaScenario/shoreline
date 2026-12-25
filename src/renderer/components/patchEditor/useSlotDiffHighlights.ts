@@ -140,15 +140,15 @@ export function useSlotDiffHighlights({
                 : null;
             const bufferClaims = relPath ? sess.claims?.[relPath] : undefined;
 
-            if (!isRunningBuffer || state.committedSources.size === 0) {
+            if (!isRunningBuffer || state.source === null) {
                 marks.clear();
                 return;
             }
             const { dirtyFacets } = computeLiveBufferVisuals(model.getValue(), {
                 caretLine: editor.getPosition()?.lineNumber,
                 claims: bufferClaims,
-                committedSources: state.committedSources,
                 peers: connected ? sess.peers : undefined,
+                playing: state.source,
                 schemas: schemasRef.current,
                 selfId: connected ? sess.selfId : null,
             });

@@ -1,35 +1,31 @@
+import type { CodeStyle, PatchSlotNode } from '@shoreline/lang';
+import { slotsOf, slotTextsOf } from '../../shared/patchSlots';
 import {
-    buildPatchDocumentTree,
-    parseShoreline,
-    type CodeStyle,
-    type PatchSlotNode,
-} from '@shoreline/lang';
-import type { PatchUpdateDiff } from '../../shared/dsl/slotTypes';
-import {
-    applyLiveControlIntentToSlotSources,
     controlApplyEventToIntent,
     type LiveControlAnchor,
-} from '../../shared/liveControlSlotSync';
+    withControlPlaying,
+} from '../../shared/playingControls';
 import type {
     SemanticControlIntent,
     SessionControlApplyEvent,
 } from '../../shared/sessionTypes';
 
+/** The patch that plays. */
 export interface SlotRunState {
     bufferId: string | null;
     /** Bumped by each recorded run and each clear, never by control syncs. */
     runSeq: number;
     /** The slots the last recorded run added or edited. */
     changedSlotIds: ReadonlySet<string>;
-    /** Last committed `sourceText` per slot ID for dirty-state detection. */
-    committedSources: ReadonlyMap<string, string>;
+    /** What plays, with each control moved since; null while nothing does. */
+    source: string | null;
 }
 
 const EMPTY_STATE: SlotRunState = {
     bufferId: null,
     changedSlotIds: new Set(),
-    committedSources: new Map(),
     runSeq: 0,
+    source: null,
 };
 
 let currentState: SlotRunState = EMPTY_STATE;
@@ -85,35 +81,31 @@ export function dropSlotRun(run: PendingSlotRun): void {
 }
 
 /**
- * Records that the patch of `run`, compiled from `source`, plays. `diff` is
- * how its slots differ from the patch it replaced, absent when the run had no
- * slots to compare.
+ * Records that the patch of `run`, compiled from `source`, plays. One that
+ * `wasPlaying` already when this window loaded changes nothing.
  */
 export function recordSlotRun(
     run: PendingSlotRun,
-    { diff, source }: { diff?: PatchUpdateDiff; source: string },
+    { source, wasPlaying = false }: { source: string; wasPlaying?: boolean },
 ): void {
     pendingRuns.delete(run);
-    if (!diff) {
-        clearSlotRunState();
-        return;
-    }
-    // Every slot of `source` plays, including slots deleted in the live
-    // editor that a scoped run keeps, so restoring one by Undo reads as clean
-    // at once.
-    let committedSources = new Map(
-        slotsOf(source).map((s) => [s.id, s.sourceText]),
-    );
-    for (const { intent, liveAnchor, style } of run.controls) {
-        committedSources =
-            withControlEdit(committedSources, intent, style, liveAnchor) ??
-            committedSources;
-    }
+    const before =
+        currentState.bufferId === run.bufferId ? currentState.source : null;
+    const played = slotTextsOf(wasPlaying ? source : (before ?? ''));
     currentState = {
         bufferId: run.bufferId,
-        changedSlotIds: new Set([...diff.addedSlots, ...diff.updatedSlots]),
-        committedSources,
+        changedSlotIds: new Set(
+            slotsOf(source)
+                .filter(({ id, sourceText }) => played.get(id) !== sourceText)
+                .map(({ id }) => id),
+        ),
         runSeq: currentState.runSeq + 1,
+        source: run.controls.reduce(
+            (playing, { intent, liveAnchor, style }) =>
+                withControlPlaying(playing, intent, { liveAnchor, style }) ??
+                playing,
+            source,
+        ),
     };
     notify();
 }
@@ -124,12 +116,6 @@ export function changedSlotsIn(source: string): PatchSlotNode[] {
     return changedSlotIds.size === 0
         ? []
         : slotsOf(source).filter((slot) => changedSlotIds.has(slot.id));
-}
-
-function slotsOf(source: string): readonly PatchSlotNode[] {
-    return buildPatchDocumentTree(
-        parseShoreline(source, { cache: false, recover: true }),
-    ).slots;
 }
 
 export function renameSlotRunBuffer(oldId: string, newId: string): void {
@@ -145,22 +131,6 @@ export function renameSlotRunBuffer(oldId: string, newId: string): void {
         currentState = { ...currentState, bufferId: newId };
         notify();
     }
-}
-
-/** `sources` with `intent` applied, or null when it lands in none of them. */
-function withControlEdit(
-    sources: ReadonlyMap<string, string>,
-    intent: SemanticControlIntent,
-    style: CodeStyle | undefined,
-    liveAnchor: LiveControlAnchor | undefined,
-): Map<string, string> | null {
-    const updated = applyLiveControlIntentToSlotSources(sources, intent, {
-        liveAnchor,
-        style,
-    });
-    return (
-        updated && new Map(sources).set(updated.slotId, updated.nextSourceText)
-    );
 }
 
 /** How long a control holds still before Main records it, so a drag
@@ -242,8 +212,8 @@ function controlIdentity(intent: SemanticControlIntent): unknown {
 }
 
 /**
- * Mirror a live-applied UI control edit into `committedSources` for the
- * running buffer, and into its pending runs, so already-live edits (mute, solo,
+ * Writes a live-applied UI control edit in what plays of the running buffer,
+ * and in its pending runs, so already-live edits (mute, solo,
  * `$slider`, `$toggleBtn`, mixer gain/pan/send, EQ, keyframes) never highlight
  * as unapplied dirty diffs.
  * An `eq`/`keyframes` intent edits the call at `liveAnchor`, its call in the
@@ -258,17 +228,15 @@ export function syncCommittedControlIntent(
     if (
         !bufferId ||
         currentState.bufferId !== bufferId ||
-        currentState.committedSources.size === 0
+        currentState.source === null
     ) {
         return;
     }
-    const committedSources = withControlEdit(
-        currentState.committedSources,
-        intent,
-        style,
+    const source = withControlPlaying(currentState.source, intent, {
         liveAnchor,
-    );
-    if (!committedSources) {
+        style,
+    });
+    if (source === null) {
         return;
     }
     recordInEngine(intent, liveAnchor);
@@ -277,13 +245,13 @@ export function syncCommittedControlIntent(
             run.controls.push({ intent, liveAnchor, style });
         }
     }
-    currentState = { ...currentState, committedSources };
+    currentState = { ...currentState, source };
     notify();
 }
 
 /**
- * Mirror a remote live-applied `SessionControlApplyEvent` into the running
- * buffer's `committedSources` so peers never highlight live controls as dirty.
+ * Writes a remote live-applied `SessionControlApplyEvent` in what plays of the
+ * running buffer, so peers never highlight live controls as dirty.
  */
 export function syncCommittedControlEvent(
     bufferId: string | null | undefined,

@@ -1,8 +1,9 @@
+import type { SourceEdit } from '@shoreline/lang';
 import { normalizeLf } from '../../shared/sessionPaths';
+import { rangeOfSpan } from '../components/monaco/positions';
 import type { RendererDocEntry } from './yjsDocEntry';
 import type { YjsModelBindingHost } from './yjsModelBindingHost';
 import {
-    rangeBetween,
     replaceModelText,
     setModelLfQuietly,
     type BindableTextModel,
@@ -15,8 +16,6 @@ import {
     modelStarts,
     regionsAfterDocEdits,
     regionsAfterPreviewEdit,
-    type DocEdit,
-    type TextEdit,
 } from './yjsPreviewRegions';
 
 export interface PreviewOptions {
@@ -52,7 +51,7 @@ export class YjsDocPreviews {
      */
     applyCodePreviewEdits(
         relPath: string,
-        edits: readonly TextEdit[],
+        edits: readonly SourceEdit[],
         { owner = LOCAL_PREVIEW_OWNER, write }: PreviewOptions = {},
     ): boolean {
         const entry = this.hydrated(relPath);
@@ -120,7 +119,7 @@ export class YjsDocPreviews {
     applyDocEditsAroundPreviews(
         entry: RendererDocEntry,
         model: BindableTextModel,
-        edits: readonly DocEdit[],
+        edits: readonly SourceEdit[],
         docText: string,
     ): string {
         setModelLfQuietly(model, this.host.eolLf, this.withApplyingRemote);
@@ -142,7 +141,7 @@ export class YjsDocPreviews {
             model.applyEdits(
                 modelEdits.map((e) => ({
                     forceMoveMarkers: false,
-                    range: rangeBetween(model, e.start, e.end),
+                    range: rangeOfSpan(model, e),
                     text: e.text,
                 })),
             );

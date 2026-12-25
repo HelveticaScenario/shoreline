@@ -6,7 +6,7 @@ everyone shares; the rest are **guests**. Every computer compiles the patch and
 makes the sound itself. Text, control moves and samples cross the network,
 never audio.
 
-**Covers:** `src/main/session/`, `src/renderer/session/`, `src/shared/sessionTypes.ts`, `src/shared/sessionClaimTypes.ts`, `src/shared/sessionAssetSyncTypes.ts`, `src/shared/sessionEditingIpc.ts`, `src/shared/sessionPaths.ts`, `src/shared/controlCommit.ts`, `src/shared/liveControlSlotSync.ts`
+**Covers:** `src/main/session/`, `src/renderer/session/`, `src/shared/sessionTypes.ts`, `src/shared/sessionClaimTypes.ts`, `src/shared/sessionAssetSyncTypes.ts`, `src/shared/sessionEditingIpc.ts`, `src/shared/sessionPaths.ts`, `src/shared/controlCommit.ts`, `src/shared/playingControls.ts`
 
 The code is split by role, and the file names say which: `host*.ts` runs on the
 host, `guest*.ts` on a guest, and the rest on both. `sessionManager.ts` is the
@@ -145,8 +145,8 @@ code.
   (`hostControlLocks.ts`). A lock runs out by itself if its holder goes quiet.
 - **On release**, the change is written into the shared text once. The host
   writes the changes that need its copy of the text one at a time
-  (`hostControlQueue.ts`), and adds each one to what it counts as playing
-  (`hostCommittedControl.ts`), so it is not mistaken for a pending edit.
+  (`hostControlQueue.ts`), and writes each one in what it counts as playing too
+  (`src/shared/playingControls.ts`), so it is not mistaken for a pending edit.
 - **Whoever holds the code still does.** Each edit is sent with what made it
   (`EditKind` in `src/shared/sessionTypes.ts`): typing, a control, or undoing
   what was typed. `src/renderer/session/yjsDocEntry.ts` tells them apart, and

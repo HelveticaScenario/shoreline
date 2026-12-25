@@ -263,23 +263,20 @@ export class HostPlaybackRunner {
             normalized,
             update?.source ?? source,
         );
-        const { accessedAssets } = await deps.playback.validatePrepared(
-            normalized,
+        const accessedAssets = await deps.playback.validatePrepared(
             prepared,
             source,
         );
         assertCurrent();
 
-        const { effectiveSource } = deps.playback.resolveMerge(prepared);
-
         // Phase 1 (Prepare barrier): the host and every guest fetch missing
         // assets, compile, build Rust DSP modules and run `prepare_resources`
-        // on the exact `effectiveSource` BEFORE the host stamps
-        // `originHostMs` / `atBar` and broadcasts the Phase 2 commit.
+        // on what the run plays BEFORE the host stamps `originHostMs` / `atBar`
+        // and broadcasts the Phase 2 commit.
         if (deps.peerRegistry.guests.size > 0) {
             const outcome = await this.prepareGuests(
                 normalized,
-                effectiveSource,
+                prepared.source,
                 accessedAssets,
                 isCurrent,
                 assertCurrent,
@@ -290,12 +287,7 @@ export class HostPlaybackRunner {
         }
         await this.awaitResetSwitch(normalized, trigger, assertCurrent);
 
-        const command = deps.playback.finalizeRun(
-            normalized,
-            trigger,
-            senderId,
-            prepared,
-        );
+        const command = deps.playback.finalizeRun(prepared, trigger, senderId);
         deps.controlQueue.clearBuffer(normalized);
         deps.slotClaims.settleCommittedRun(asked);
         return command;
@@ -335,7 +327,7 @@ export class HostPlaybackRunner {
      */
     private async prepareGuests(
         normalized: string,
-        effectiveSource: string,
+        source: string,
         accessedAssets: readonly string[],
         isCurrent: () => boolean,
         assertCurrent: () => void,
@@ -343,21 +335,13 @@ export class HostPlaybackRunner {
         const { deps } = this;
         let manifest = await deps.assetStore.waitReady();
         assertCurrent();
-        let matched = matchManifestEntries(
-            effectiveSource,
-            accessedAssets,
-            manifest,
-        );
+        let matched = matchManifestEntries(source, accessedAssets, manifest);
         if (matched.unindexed.some((p) => !this.unindexedAfterRefresh.has(p))) {
             await deps.files.refreshWorkspace();
             assertCurrent();
             manifest = await deps.assetStore.waitReady();
             assertCurrent();
-            matched = matchManifestEntries(
-                effectiveSource,
-                accessedAssets,
-                manifest,
-            );
+            matched = matchManifestEntries(source, accessedAssets, manifest);
             for (const p of matched.unindexed) {
                 this.unindexedAfterRefresh.add(p);
             }
@@ -369,11 +353,11 @@ export class HostPlaybackRunner {
             normalized,
             matched.entries,
             deps.peerRegistry.guests,
-            effectiveSource,
+            source,
         );
         const hostPreparePromise = deps.bridge.prepareSessionPatch(
             normalized,
-            effectiveSource,
+            source,
             matched.entries,
             hostPrepareAc.signal,
         );

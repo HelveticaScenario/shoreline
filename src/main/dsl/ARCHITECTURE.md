@@ -5,7 +5,7 @@ text compiled, runs the result as JavaScript, and collects a **patch graph**:
 plain data listing modules, their parameters and the cables between them. It then
 matches that graph to the one playing and hands it to the engine.
 
-**Covers:** `src/main/dsl/`, `src/main/appliedPatchState.ts`, `src/main/bufferSwitch.ts`, `src/main/committedSlots.ts`, `src/main/enginePlacement.ts`, `src/main/executeResult.ts`, `src/main/patchSimilarityRemap.ts`, `src/main/patchSubmission.ts`, `src/main/patchUpdateRetry.ts`, `src/main/playbackCandidateValidation.ts`, `src/main/playingPatch.ts`, `src/main/runActivity.ts`, `src/main/sessionPatchStaging.ts`, `src/main/slotRunCommit.ts`, `src/main/slotRunExecution.ts`, `src/main/slotRunHost.ts`, `src/main/slotRuns.ts`, `src/main/standingRuns.ts`
+**Covers:** `src/main/dsl/`, `src/main/appliedPatchState.ts`, `src/main/bufferSwitch.ts`, `src/main/enginePlacement.ts`, `src/main/executeResult.ts`, `src/main/patchSimilarityRemap.ts`, `src/main/patchSubmission.ts`, `src/main/patchUpdateRetry.ts`, `src/main/playbackCandidateValidation.ts`, `src/main/playingPatch.ts`, `src/main/runActivity.ts`, `src/main/sessionPatchStaging.ts`, `src/main/slotRunCommit.ts`, `src/main/slotRunExecution.ts`, `src/main/slotRunHost.ts`, `src/main/slotRuns.ts`, `src/main/standingRuns.ts`, `src/main/submittedRuns.ts`
 
 Four neighbours have their own page: [the language](../../lang/ARCHITECTURE.md)
 (parsing, lowering, slots), [patterns](../../../crates/modular_pattern/ARCHITECTURE.md)
@@ -21,7 +21,7 @@ The `DSL_EXECUTE` handler in `src/main/app.ts` starts a run, and
    applied over the new patch, so it must come before the compile.
 2. **Decode.** Samples, drawings and video sound the text names load on worker
    threads (`src/main/slotRunExecution.ts`).
-3. **Check and compile.** `slotExecutor.ts` has `@shoreline/lang` check and lower
+3. **Check and compile.** `patchExecution.ts` has `@shoreline/lang` check and lower
    the patch. The language server strips the types
    (`src/main/languageService/compileRequests.ts`).
 4. **Run.** `executor.ts` runs the JavaScript and builds the graph.
@@ -36,6 +36,9 @@ The `DSL_EXECUTE` handler in `src/main/app.ts` starts a run, and
 
 `patchRuns.ts` lets one run wait at a time. A newer run, a stop or a change of
 workspace ends the waiting one.
+
+An error or a refusal in any of these leaves what plays as it is: a patch is updated
+as a whole or not at all.
 
 In a session, the host first checks a run without playing it
 (`src/main/playbackCandidateValidation.ts`). Every computer then does steps 1 to 7,
@@ -131,13 +134,14 @@ whose group the text does not show.
 Main keeps the last few updates it sent. Some may be waiting or cancelled, so the
 IDs the engine reports decide which is playing.
 
-| Record                          | Holds                                                 | Used for                                                                                                                                              |
-| ------------------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/main/appliedPatchState.ts` | The graph and its buffer                              | Matching modules; noticing a change of buffer                                                                                                         |
-| `src/main/committedSlots.ts`    | The run's result, and its text statement by statement | Telling which statements a run changed; hosting what plays (`src/main/playingPatch.ts`); showing it in a reloaded window (`src/main/standingRuns.ts`) |
+| Record                          | Holds                          | Used for                                                                                                      |
+| ------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| `src/main/appliedPatchState.ts` | The graph and its buffer       | Matching modules; noticing a change of buffer                                                                 |
+| `src/main/submittedRuns.ts`     | The run's result, and its text | Hosting what plays (`src/main/playingPatch.ts`); showing it in a reloaded window (`src/main/standingRuns.ts`) |
 
-Control moves are written into the committed text too, so it says what is heard.
-Whoever records a run, commits a move into one or clears them does it through
+Control moves are written into that text too (`src/shared/playingControls.ts`), so it
+says what is heard. Whoever records a run, writes a move into one or clears them does
+it through
 `src/main/playedRuns.ts`, which tells [history](../history/ARCHITECTURE.md) when what plays changes.
 
 ## The editor's type library

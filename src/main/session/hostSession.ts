@@ -194,15 +194,11 @@ export class HostSession implements HostRpcTarget {
             isDisposed: () => this.disposed,
             loadFile: (norm) => this.files.loadFile(norm),
             onBeforeApplyLiveControl: (intent, style, fromTrackOverride) => {
-                this.playback.applyLiveControlToCommitted(
-                    intent.bufferPath,
-                    intent,
-                    {
-                        fromTrackOverride,
-                        liveAnchor: liveAnchorFor(this.docs, intent),
-                        style,
-                    },
-                );
+                this.playback.applyLiveControl(intent.bufferPath, intent, {
+                    fromTrackOverride,
+                    liveAnchor: liveAnchorFor(this.docs, intent),
+                    style,
+                });
             },
         });
         this.peerRegistry = new HostPeerRegistry(

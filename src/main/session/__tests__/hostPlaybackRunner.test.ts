@@ -71,12 +71,9 @@ function makeRunner({
             isPlayingBuffer: () => false,
             prepareRun,
             resetSwitchLandingMs,
-            resolveMerge: ({ source }: { source: string }) => ({
-                effectiveSource: source,
-            }),
             validatePrepared: async () => {
                 await validate();
-                return { accessedAssets: [] };
+                return [];
             },
         },
         slotClaims: {
@@ -297,9 +294,11 @@ describe('a session run', () => {
         expect(assetBarrier.prepare).toHaveBeenCalledOnce();
         expect(validate).toHaveBeenCalledOnce();
         expect(prepareRun).toHaveBeenCalledOnce();
-        expect(finalizeRun).toHaveBeenCalledWith('song.sl', 'NextBar', 'host', {
-            source: pressed,
-        });
+        expect(finalizeRun).toHaveBeenCalledWith(
+            { source: pressed },
+            'NextBar',
+            'host',
+        );
     });
 
     test('that cannot land with a pending reset switch commits once the switch lands', async () => {

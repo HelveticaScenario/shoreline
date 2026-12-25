@@ -39,8 +39,8 @@ it('names lines of the live buffer in the errors of a run made without broken te
         'validatePrepared',
     );
     await sim.run('host');
-    const [, prepared, editorSource] = validate.mock.calls[0];
-    expect(prepared.runSource).toBe("bass: $saw('c2')\nlead: $sine('e4')");
+    const [prepared, editorSource] = validate.mock.calls[0];
+    expect(prepared.source).toBe("bass: $saw('c2')\nlead: $sine('e4')");
     expect(editorSource).toBe(sim.docText());
     sim.dispose();
 });

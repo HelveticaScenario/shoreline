@@ -1,5 +1,4 @@
 import type { ModuleSchema } from '@modular/core';
-import { slotsOf } from '../../shared/historySlots';
 import {
     dirtyHighlights,
     type DirtyHighlight,
@@ -29,9 +28,7 @@ export function previewHighlights(
     schemas: readonly ModuleSchema[] = [],
 ): DirtyHighlight[] {
     const { dirtyFacets } = computeLiveBufferVisuals(updateText, {
-        committedSources: new Map(
-            slotsOf(liveText).map(({ id, sourceText }) => [id, sourceText]),
-        ),
+        playing: liveText,
         schemas,
     });
     // In the unclaimed tone: no one owns a difference from history.

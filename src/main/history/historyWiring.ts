@@ -1,5 +1,5 @@
 import type { ModuleSchema } from '@modular/core';
-import { controlApplyEventToIntent } from '../../shared/liveControlSlotSync';
+import { controlApplyEventToIntent } from '../../shared/playingControls';
 import { toUntitledSessionPath } from '../../shared/sessionPaths';
 import type {
     SemanticControlIntent,

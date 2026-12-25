@@ -1,11 +1,10 @@
 import {
-    buildPatchDocumentTree,
     diffSlotFacets,
-    parseShoreline,
     type DirtySlotFacet,
     type FacetParamResolver,
     type PatchSlotNode,
 } from '@shoreline/lang';
+import { slotsOf } from './patchSlots';
 
 /** A slot of the newer text that the older one lacks, or holds with other text. */
 export type SlotChange =
@@ -24,12 +23,6 @@ export interface SlotChanges {
     /** The newer text's added and changed slots, in order. */
     changes: SlotChange[];
 }
-
-/** The slots of `source` history compares: all but type declarations, which make no sound. */
-export const slotsOf = (source: string): PatchSlotNode[] =>
-    buildPatchDocumentTree(
-        parseShoreline(source, { cache: false, recover: true }),
-    ).slots.filter((slot) => slot.kind !== 'type');
 
 /** The name a history shows for `slot`. */
 export const slotNameOf = (slot: PatchSlotNode): string => slot.name ?? slot.id;

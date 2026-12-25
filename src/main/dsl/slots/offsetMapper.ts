@@ -1,6 +1,5 @@
 import { lcsPairs, type PatchDocumentTree } from '@shoreline/lang';
 import { tokenizer, tokTypes, type TokenType } from 'acorn';
-import type { LocationFrame } from './locationRemap';
 
 interface SourceToken {
     start: number;
@@ -179,104 +178,76 @@ interface OffsetMapper {
 }
 
 export function buildOffsetMapper(
-    from: LocationFrame,
-    tree: PatchDocumentTree,
+    from: PatchDocumentTree,
+    to: PatchDocumentTree,
 ): OffsetMapper {
-    const rangeById = new Map(from.ranges.map((r) => [r.id, r]));
-    const ranges: {
-        assembledStart: number;
-        assembledEnd: number;
-        delta: number;
-        synced: boolean;
-        liveStart: number;
-        committedText: string;
-        liveText: string | null;
-        localMapper?: LocalOffsetMapper;
-    }[] = [];
-    for (const snap of from.slots) {
-        const range = rangeById.get(snap.id);
-        if (!range) {
-            continue;
-        }
-        const live = tree.byId.get(snap.id);
-        const synced = Boolean(live && live.sourceText === snap.sourceText);
-        const alignable = Boolean(!synced && live && !live.broken);
-        ranges.push({
-            assembledEnd: range.end,
-            assembledStart: range.start,
-            committedText: snap.sourceText,
-            delta: synced && live ? live.span.start - range.start : 0,
-            liveStart: live ? live.span.start : 0,
-            liveText: alignable && live ? live.sourceText : null,
-            synced,
-        });
-    }
-    const ensureLocalMapper = (
-        r: (typeof ranges)[number],
-    ): LocalOffsetMapper | null => {
-        if (r.liveText === null) {
+    const slots = from.slots.map(({ id, sourceText, span }) => {
+        const now = to.byId.get(id);
+        const isSame = now?.sourceText === sourceText;
+        let aligned: LocalOffsetMapper | null = null;
+        return {
+            /** Maps offsets in the slot's text, or null when it cannot be aligned. */
+            align: (): LocalOffsetMapper | null => {
+                if (!isSame && now && !now.broken) {
+                    aligned ??= buildAlignedLocalOffsetMapper(
+                        sourceText,
+                        now.sourceText,
+                    );
+                }
+                return aligned;
+            },
+            isSame,
+            now: now?.sourceText ?? '',
+            sourceText,
+            span,
+            start: now?.span.start ?? 0,
+        };
+    });
+    const mapOffset = (offset: number): number | null => {
+        const slot = slots.find(
+            ({ span }) => offset >= span.start && offset <= span.end,
+        );
+        if (!slot) {
             return null;
         }
-        r.localMapper ??= buildAlignedLocalOffsetMapper(
-            r.committedText,
-            r.liveText,
-        );
-        return r.localMapper;
-    };
-    const mapOffset = (offset: number): number | null => {
-        for (const r of ranges) {
-            if (offset >= r.assembledStart && offset <= r.assembledEnd) {
-                if (r.synced) {
-                    return offset + r.delta;
-                }
-                const local = ensureLocalMapper(r);
-                if (!local) {
-                    return null;
-                }
-                const mappedLocal = local.mapPoint(offset - r.assembledStart);
-                return mappedLocal !== null ? r.liveStart + mappedLocal : null;
-            }
-        }
-        return null;
+        const at = offset - slot.span.start;
+        const mapped = slot.isSame ? at : (slot.align()?.mapPoint(at) ?? null);
+        return mapped === null ? null : slot.start + mapped;
     };
     const mapSpan = (
         start: number,
         end: number,
         sameText = true,
     ): { start: number; end: number } | null => {
-        for (const r of ranges) {
-            if (start >= r.assembledStart && end <= r.assembledEnd) {
-                if (r.synced) {
-                    return { end: end + r.delta, start: start + r.delta };
-                }
-                const local = ensureLocalMapper(r);
-                if (!local) {
-                    return null;
-                }
-                const mappedStart = local.mapPoint(start - r.assembledStart);
-                const mappedEnd =
-                    end === start
-                        ? mappedStart
-                        : local.mapSpanEnd(end - r.assembledStart);
-                if (
-                    mappedStart === null ||
-                    mappedEnd === null ||
-                    mappedEnd < mappedStart ||
-                    (sameText &&
-                        r.committedText.slice(
-                            start - r.assembledStart,
-                            end - r.assembledStart,
-                        ) !== r.liveText!.slice(mappedStart, mappedEnd))
-                ) {
-                    return null;
-                }
-                return {
-                    end: r.liveStart + mappedEnd,
-                    start: r.liveStart + mappedStart,
-                };
-            }
+        const slot = slots.find(
+            ({ span }) => start >= span.start && end <= span.end,
+        );
+        if (!slot) {
+            return null;
         }
-        return null;
+        const first = start - slot.span.start;
+        const last = end - slot.span.start;
+        if (slot.isSame) {
+            return { end: slot.start + last, start: slot.start + first };
+        }
+        const local = slot.align();
+        const mappedStart = local?.mapPoint(first) ?? null;
+        const mappedEnd =
+            end === start ? mappedStart : (local?.mapSpanEnd(last) ?? null);
+        if (
+            mappedStart === null ||
+            mappedEnd === null ||
+            mappedEnd < mappedStart ||
+            (sameText &&
+                slot.sourceText.slice(first, last) !==
+                    slot.now.slice(mappedStart, mappedEnd))
+        ) {
+            return null;
+        }
+        return {
+            end: slot.start + mappedEnd,
+            start: slot.start + mappedStart,
+        };
     };
     return { mapOffset, mapSpan };
 }

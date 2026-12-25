@@ -1,19 +1,13 @@
 import { pathToFileURL } from 'node:url';
 import * as path from 'path';
-import { validatePatchGraph } from '@modular/core';
-import schemas from '@modular/core/schemas.json';
 import type { DslExecuteRequest, DSLExecuteResult } from '../shared/ipcTypes';
 import {
-    fromSessionRelativePath,
     isSessionUntitledPath,
     toSessionRelativePath,
 } from '../shared/sessionPaths';
 import type { AssetManifestEntry } from '../shared/sessionTypes';
 import { isBufferSwitch } from './bufferSwitch';
-import {
-    executeSlotSubprograms,
-    type SlotSubprogramResult,
-} from './dsl/slotExecutor';
+import type { ExecutedPatch } from './dsl/patchExecution';
 import {
     enginePlacer,
     isSameSource,
@@ -23,13 +17,13 @@ import { executeResultOf } from './executeResult';
 import type { PatchSubmission } from './patchSubmission';
 import { stampToSend, waitsForBar } from './patchUpdateRetry';
 import { reportRunActivity } from './runActivity';
-import { slotsRunError, type SlotRunExecution } from './slotRunExecution';
+import { runError, type SlotRunExecution } from './slotRunExecution';
 import type { SlotRunHost } from './slotRunHost';
 
 interface StagedSessionPatch {
+    executed: ExecutedPatch;
     placement: EnginePlacement;
     source: string;
-    sub: Extract<SlotSubprogramResult, { status: 'ok' }>;
     updateId: number;
 }
 
@@ -54,14 +48,10 @@ export function sessionBufferUri(
  */
 export function createSessionPatchStaging(
     host: SlotRunHost,
-    {
-        executeSlotsWithAssetPreload,
-        executionOptions,
-        lspSubprogramTranspiler,
-    }: SlotRunExecution,
+    { execute }: SlotRunExecution,
     { noteRun, recordRun }: PatchSubmission,
 ) {
-    const { activeWorkspaceRoot, appliedPatch, committedSlots, synth } = host;
+    const { activeWorkspaceRoot, appliedPatch, synth } = host;
 
     let stagedSessionPatch: StagedSessionPatch | null = null;
     let stagedSessionPrepareGen = 0;
@@ -101,35 +91,17 @@ export function createSessionPatchStaging(
         }
 
         const stamp = synth.beginPatchUpdate();
-        const root = activeWorkspaceRoot();
-        const uri = sessionBufferUri(root, bufferPath);
-        const registry = committedSlots.registryFor(
-            fromSessionRelativePath(root, bufferPath) ?? undefined,
-            synth.getTransportState().lastCancelledUpdateId,
-        );
-        const sub = await executeSlotsWithAssetPreload(
-            source,
-            uri,
-            signal,
-            () =>
-                executeSlotSubprograms(
-                    source,
-                    schemas,
-                    registry,
-                    lspSubprogramTranspiler(uri, signal),
-                    {
-                        ...executionOptions(),
-                        autoCommit: false,
-                        validatePatch: validatePatchGraph,
-                    },
-                ),
+        const executed = await execute({
             assets,
-        );
+            signal,
+            source,
+            uri: sessionBufferUri(activeWorkspaceRoot(), bufferPath),
+        });
         if (signal.aborted || gen !== stagedSessionPrepareGen) {
             return;
         }
-        if (sub.status !== 'ok') {
-            throw slotsRunError(source, sub);
+        if (executed.status !== 'ok') {
+            throw runError(source, executed);
         }
 
         // The run that commits names the buffer by its editor id, which this
@@ -137,8 +109,8 @@ export function createSessionPatchStaging(
         // when its id resolves to the same session path.
         const placement = enginePlacer(
             host,
-            sub.execution.patch,
-            sub.execution.video,
+            executed.execution.patch,
+            executed.execution.video,
             (playing) =>
                 playing !== null &&
                 toSessionRelativePath(activeWorkspaceRoot(), playing) ===
@@ -146,7 +118,7 @@ export function createSessionPatchStaging(
         )();
         reportRunActivity({ kind: 'preparing' });
         const { errors, updateId } = await synth.preparePatchAsync(
-            sub.execution.patch,
+            executed.execution.patch,
             stampToSend(
                 synth,
                 placement.playingSourceId !== null && !placement.reconciled,
@@ -163,7 +135,7 @@ export function createSessionPatchStaging(
             synth.discardPreparedPatch(updateId);
             return;
         }
-        stagedSessionPatch = { placement, source, sub, updateId };
+        stagedSessionPatch = { executed, placement, source, updateId };
     }
 
     /**
@@ -203,7 +175,7 @@ export function createSessionPatchStaging(
             return null;
         }
 
-        const { execution } = staged.sub;
+        const { execution } = staged.executed;
         appliedPatch.record(
             execution.patch,
             request.sourceId ?? null,
@@ -212,30 +184,24 @@ export function createSessionPatchStaging(
         noteRun(request, execution, staged.updateId, placement.placedVideo);
         recordRun(
             request,
-            { moduleIdRemap: placement.moduleIdRemap, sub: staged.sub },
+            {
+                executed: staged.executed,
+                moduleIdRemap: placement.moduleIdRemap,
+            },
             staged.updateId,
         );
-        if (
-            request.editorSource !== undefined &&
-            request.editorSource !== request.source
-        ) {
-            staged.sub.remapForEditor(request.editorSource);
-        }
+        staged.executed.remapForEditor(request.editorSource ?? request.source);
         const queued = waitsForBar(
             request.trigger,
             resetClock,
             synth.getTransportState().linkEnabled,
         );
-        return executeResultOf(
-            execution,
-            {
-                errors: [],
-                moduleIdRemap: placement.moduleIdRemap,
-                queued,
-                updateId: staged.updateId,
-            },
-            staged.sub,
-        );
+        return executeResultOf(execution, {
+            errors: [],
+            moduleIdRemap: placement.moduleIdRemap,
+            queued,
+            updateId: staged.updateId,
+        });
     }
 
     return {

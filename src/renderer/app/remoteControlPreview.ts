@@ -3,7 +3,7 @@ import { controlLockIdForApplyEvent } from '../../shared/controlLockIds';
 import {
     controlApplyEventToIntent,
     isLiveControlApplyEvent,
-} from '../../shared/liveControlSlotSync';
+} from '../../shared/playingControls';
 import type { SliderUnit } from '../../shared/dsl/sliderUnits';
 import type { SessionControlApplyEvent } from '../../shared/sessionTypes';
 import {

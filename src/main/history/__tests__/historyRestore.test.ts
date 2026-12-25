@@ -32,7 +32,7 @@ function setup() {
         land: landRun,
         moveSlider,
         playedRuns,
-        recordSource,
+        record,
         clear,
     } = playedRunsWithEngine();
     const recorder = new HistoryRecorder({
@@ -47,7 +47,7 @@ function setup() {
     const submit = (source: string) => {
         nextId += 1;
         recorder.noteSubmitted(nextId, { filePath: file, sourceId: 'song' });
-        recordSource('song', source, nextId);
+        record('song', source, nextId);
         return nextId;
     };
     const land = async (id: number) => {

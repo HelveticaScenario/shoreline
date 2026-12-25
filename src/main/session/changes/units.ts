@@ -1,11 +1,11 @@
 import {
     diffSlotFacets,
     type FacetParamResolver,
+    type Hunk,
     lcsPairs,
     type SourceSpan,
 } from '@shoreline/lang';
 import { type Change, growth } from './changes';
-import type { Hunk } from './hunks';
 import type { Patch } from './patches';
 
 /** A part of a statement that is one edit: where it plays, and where it is. */

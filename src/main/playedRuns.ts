@@ -1,9 +1,9 @@
 import type { Synthesizer } from '@modular/core';
 import type {
-    CommittedSlots,
-    PlayedSubmission,
+    PlayedPatch,
     StandingSubmission,
-} from './committedSlots';
+    SubmittedRuns,
+} from './submittedRuns';
 
 /** How often runs still waiting on the engine are looked at. */
 const WAITING_POLL_MS = 250;
@@ -14,23 +14,23 @@ const WAITING_POLL_MS = 250;
  * landed or the engine stopped.
  */
 export type PlayedListener = (
-    played: PlayedSubmission | null,
+    played: PlayedPatch | null,
     revised: boolean,
 ) => void;
 
 /**
  * Tells listeners when a run lands and when a control edit changes what plays.
- * Whoever changes `committedSlots` says so through this class, which reads
+ * Whoever changes `submittedRuns` says so through this class, which reads
  * which run landed from the update ids the engine reports.
  */
 export class PlayedRuns {
     private readonly listeners: PlayedListener[] = [];
     /** What plays as listeners last heard it. */
-    private heard: Pick<PlayedSubmission, 'source' | 'updateId'> | null = null;
+    private heard: Pick<PlayedPatch, 'source' | 'updateId'> | null = null;
     private poll: ReturnType<typeof setInterval> | null = null;
 
     constructor(
-        private readonly committedSlots: CommittedSlots,
+        private readonly submittedRuns: SubmittedRuns,
         private readonly synth: Pick<Synthesizer, 'getTransportState'>,
     ) {}
 
@@ -44,7 +44,7 @@ export class PlayedRuns {
 
     /** The run the engine holds for its bar, or null when none will change what plays. */
     waiting(): StandingSubmission | null {
-        const standing = this.committedSlots.standing(...this.updateIds());
+        const standing = this.submittedRuns.standing(...this.updateIds());
         const held = standing.find(({ waiting }) => waiting);
         const played = this.playedNow();
         return held &&
@@ -68,7 +68,7 @@ export class PlayedRuns {
     }
 
     /**
-     * Runs `edit`, which commits a control edit into the recorded runs. A run
+     * Runs `edit`, which writes a control edit into the recorded runs. A run
      * that landed before it is heard first, as a change of its own.
      */
     revise(edit: () => void): void {
@@ -94,12 +94,12 @@ export class PlayedRuns {
         return [lastAppliedUpdateId, lastCancelledUpdateId];
     }
 
-    private playedNow(): PlayedSubmission | null {
-        return this.committedSlots.played(...this.updateIds());
+    private playedNow(): PlayedPatch | null {
+        return this.submittedRuns.played(...this.updateIds());
     }
 
     private isWaiting(): boolean {
-        return this.committedSlots
+        return this.submittedRuns
             .standing(...this.updateIds())
             .some(({ waiting }) => waiting);
     }

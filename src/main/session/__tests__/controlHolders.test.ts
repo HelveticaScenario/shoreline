@@ -72,15 +72,8 @@ class Session {
         () => resolver,
     );
 
-    get playing() {
-        const slots = this.lines.map(
-            (line) =>
-                [
-                    `track:${/\w+/.exec(line)![0].replace(/^_/, '')}`,
-                    line,
-                ] as const,
-        );
-        return { committed: new Map(slots), source: this.lines.join('\n') };
+    get playing(): string {
+        return this.lines.join('\n');
     }
 
     type(author: string, search: string, text: string): void {
@@ -258,7 +251,7 @@ describe('a control that plays its value', () => {
                         }
                         expect(session.shared.text).toBe(turned(text, control));
                         expect(session.updateOf('fred'), 'left to play').toBe(
-                            session.playing.source,
+                            session.playing,
                         );
                         ['ana', 'ben'].forEach((author, i) => {
                             expect(session.updateOf(author), author).toBe(

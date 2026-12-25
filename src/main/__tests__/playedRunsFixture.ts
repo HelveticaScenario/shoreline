@@ -1,46 +1,9 @@
-import { CommittedSlots } from '../committedSlots';
-import {
-    assembleCommittedSource,
-    type CommittedSlot,
-} from '../dsl/slotRegistry';
 import type { TransportSnapshot } from '@modular/core';
 import { PlayedRuns } from '../playedRuns';
+import { SubmittedRuns } from '../submittedRuns';
 import { submittedRun } from './submittedRun';
 
-/** A track slot `id` holding `text`, `order`th in its source. */
-export const slot = (
-    id: string,
-    text: string,
-    order: number,
-): CommittedSlot => ({
-    hardDeps: [],
-    id,
-    kind: 'track',
-    name: id,
-    order,
-    sourceText: text,
-});
-
-/** Slot snapshots of `texts`, by id, in the order given. */
-export const snapshotsOf = (
-    texts: Record<string, string>,
-): Map<string, CommittedSlot> =>
-    new Map(
-        Object.entries(texts).map(([id, text], order) => [
-            id,
-            slot(id, text, order),
-        ]),
-    );
-
-/** The source `snapshots` assemble to. */
-export const assembleSnapshots = (
-    snapshots: ReadonlyMap<string, CommittedSlot>,
-): string =>
-    assembleCommittedSource(
-        [...snapshots.values()].sort((a, b) => a.order - b.order),
-    );
-
-/** The text of `const` slot `const:<label>`, a slider standing at `value`. */
+/** The statement declaring slider `label`, standing at `value`. */
 export const sliderText = (label: string, value: number): string =>
     `const ${label} = $slider('${label}', ${value}, 0, 5)`;
 
@@ -51,57 +14,28 @@ export const sliderText = (label: string, value: number): string =>
  */
 export function playedRunsWithEngine() {
     const engine = { applied: 0, cancelled: 0 };
-    const committed = new CommittedSlots();
-    const playedRuns = new PlayedRuns(committed, {
+    const submittedRuns = new SubmittedRuns();
+    const playedRuns = new PlayedRuns(submittedRuns, {
         getTransportState: () =>
             ({
                 lastAppliedUpdateId: engine.applied,
                 lastCancelledUpdateId: engine.cancelled,
             }) as TransportSnapshot,
     });
-    /** Records a run of `snapshots`, its source assembled from them. */
-    const submit = (
-        updateId: number,
-        snapshots: ReadonlyMap<string, CommittedSlot>,
-        sourceId: string | undefined = 'song',
-    ) => {
-        const source = assembleSnapshots(snapshots);
-        const run = submittedRun('');
-        committed.record(
-            sourceId,
-            source,
-            {
-                ...run,
-                sub: {
-                    ...run.sub,
-                    plan: { ...run.sub.plan, nextCommitted: snapshots },
-                },
-            },
-            updateId,
-        );
-        playedRuns.submitted();
-    };
     return {
         cancel: (updateId: number) => {
             engine.cancelled = updateId;
         },
         /** Stops the engine, which then plays nothing. */
-        clear: () => playedRuns.clear(() => committed.clear()),
-        committed,
+        clear: () => playedRuns.clear(() => submittedRuns.clear()),
         /** The audio thread swaps in update `updateId`. */
         land: (updateId: number) => {
             engine.applied = Math.max(engine.applied, updateId);
         },
-        playedRuns,
-        /** Records `source`, from `sourceId`'s buffer, as update `updateId`. */
-        recordSource: (sourceId: string, source: string, updateId: number) => {
-            committed.record(sourceId, source, submittedRun(source), updateId);
-            playedRuns.submitted();
-        },
-        /** Commits a move of slider `label` to `value`, as a live control edit does. */
+        /** Moves slider `label` to `value`, as a live control edit does. */
         moveSlider: (label: string, value: number) =>
             playedRuns.revise(() =>
-                committed.applyLiveControl(
+                submittedRuns.applyLiveControl(
                     {
                         bufferPath: 'song.sl',
                         group: [label],
@@ -114,8 +48,14 @@ export function playedRunsWithEngine() {
                     engine.cancelled,
                 ),
             ),
-        submit,
-        /** The update ids the engine last landed and cancelled. */
-        updateIds: () => ({ ...engine }),
+        playedRuns,
+        /** Records `source`, from `sourceId`'s buffer, as update `updateId`. */
+        record: (sourceId: string, source: string, updateId: number) => {
+            submittedRuns.record(sourceId, source, submittedRun(), updateId);
+            playedRuns.submitted();
+        },
+        /** What plays, then what waits for its bar. */
+        standing: () =>
+            submittedRuns.standing(engine.applied, engine.cancelled),
     };
 }

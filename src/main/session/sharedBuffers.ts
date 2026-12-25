@@ -2,17 +2,11 @@ import { diffEdit, type FacetParamResolver } from '@shoreline/lang';
 import type { EditKind } from '../../shared/sessionTypes';
 import type { TextEdit } from './changes/changes';
 import { textOf } from './changes/changes';
-import { type Moment, playAs, Timeline } from './changes/moments';
+import { type Moment, Timeline } from './changes/moments';
 import { compose, type Update } from './changes/needs';
 import { ownersOf } from './changes/owners';
 import type { SlotOwners } from './hostClaims';
 import { matchesOrUnder, remapPath } from './sessionPathMaps';
-
-/** What of a buffer plays: its slots, and the source they ran from. */
-export interface PlayingBuffer {
-    readonly committed: ReadonlyMap<string, string>;
-    readonly source: string;
-}
 
 /** The playing buffer: whose each edit in it is, and what each update plays. */
 export class SharedBuffer {
@@ -20,16 +14,14 @@ export class SharedBuffer {
     /** Every performer who edited it, the latest last. */
     private lately: readonly string[] = [];
 
-    /** `author` made whatever in `text` does not play. */
+    /** `author` made whatever in `text` is not in `playing`. */
     constructor(
         public path: string,
-        { committed, source }: PlayingBuffer,
+        playing: string,
         text: string,
         author: string,
         private readonly paramResolver: () => FacetParamResolver | undefined,
     ) {
-        const ran = { changes: [], playing: source, taken: [] };
-        const { playing } = playAs(ran, committed);
         this.timeline = new Timeline(
             { changes: [], playing, taken: [] },
             paramResolver,
@@ -70,8 +62,8 @@ export class SharedBuffer {
     }
 
     /** Takes `playing` as what plays. */
-    playingIs({ committed }: PlayingBuffer): void {
-        this.timeline.playingIs(committed);
+    playingIs(playing: string): void {
+        this.timeline.playingIs(playing);
     }
 
     /** Remembers the buffer as it is for an update, until `forget`. */
@@ -93,7 +85,7 @@ export class SharedBuffer {
         author: string,
         withNeeds: boolean,
         moment: Moment,
-        playing: PlayingBuffer,
+        playing: string,
     ): void {
         this.timeline.land(moment, author, withNeeds);
         this.playingIs(playing);

@@ -1,5 +1,7 @@
 import type { editor } from 'monaco-editor';
+import { diffEdits } from '@shoreline/lang';
 import type { HistoryAPI } from '../../preload/historyApi';
+import { rangeOfSpan } from '../components/monaco/positions';
 import { stopBufferUndoCapturing } from '../session/sessionBufferHooks';
 
 /** Restores a buffer's edits made, oldest first, of which the first `standing` are not undone. */
@@ -44,7 +46,8 @@ function followRestores(
 
 /**
  * Makes update `id` of `filePath`'s history what the next run follows, and
- * replaces `model`'s text with the update's as one undo step. Undoing that
+ * `model`'s text the update's, as one undo step. Only what differs is written,
+ * so in a session everyone still holds what the two have in common. Undoing the
  * step takes the restore back, and redoing it restores again. False when the
  * history has no such update or the model went away meanwhile.
  */
@@ -77,7 +80,10 @@ export async function restoreNode({
         model.pushStackElement();
         model.pushEditOperations(
             null,
-            [{ range: model.getFullModelRange(), text }],
+            diffEdits(replaced, text).map((edit) => ({
+                range: rangeOfSpan(model, edit),
+                text: edit.text,
+            })),
             () => null,
         );
         model.pushStackElement();

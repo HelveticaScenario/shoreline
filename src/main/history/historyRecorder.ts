@@ -1,6 +1,6 @@
 import type { StarResult } from '../../shared/historyTypes';
 import { isSamePath } from '../../shared/sessionPaths';
-import type { PlayedSubmission } from '../committedSlots';
+import type { PlayedPatch } from '../submittedRuns';
 import { withFacetSummary } from './historyFacets';
 import { tagRecord, type HistoryFold } from './historyFold';
 import { newId, stampAfter, type UpdateRecord } from './historyRecords';
@@ -15,12 +15,10 @@ import {
     type StartingRun,
     type Restore,
     type SubmittedRunOrigin,
-    type WaitingRun,
 } from './historyRecorderTypes';
 import { movedFile } from './historyRenames';
 import { headOf, type HeadNode } from './historyHeads';
 import type { PatchHistory } from './historyStore';
-import { playedText } from './playedText';
 
 /**
  * Records each patch's history as the engine plays it: an update whenever
@@ -32,7 +30,8 @@ export class HistoryRecorder {
     private store: RecorderStore | null = null;
     /** The patch file of each buffer, by source id; an untitled buffer's id stands for its file. */
     private readonly files = new Map<string, string>();
-    private readonly runs = new Map<number, WaitingRun>();
+    /** The name of the player who sent each run still to land, by update id. */
+    private readonly senders = new Map<number, string | undefined>();
     private starting: StartingRun | null = null;
     private readonly submissionWaits = new Set<() => void>();
     /** The run held for its bar that gets a star once it plays. */
@@ -85,14 +84,11 @@ export class HistoryRecorder {
         for (const taken of this.submissionWaits) {
             taken();
         }
-        const { bufferText, senderId } = origin;
-        this.runs.set(updateId, {
-            bufferText,
-            by:
-                senderId === undefined
-                    ? undefined
-                    : this.deps.peerName?.(senderId),
-        });
+        const { senderId } = origin;
+        this.senders.set(
+            updateId,
+            senderId === undefined ? undefined : this.deps.peerName?.(senderId),
+        );
     }
 
     /**
@@ -163,11 +159,7 @@ export class HistoryRecorder {
         if (waiting && waitingFile && isSamePath(waitingFile, file)) {
             const { updateId } = waiting;
             this.starred = { by, updateId };
-            const run = this.runs.get(updateId);
-            return {
-                star: 'waiting',
-                unplayed: playedText(waiting, run?.bufferText) !== bufferText,
-            };
+            return { star: 'waiting', unplayed: waiting.source !== bufferText };
         }
         const ts = Date.now();
         const starred = await this.withStore(async (store) => {
@@ -389,7 +381,7 @@ export class HistoryRecorder {
     }
 
     private async notePlayed(
-        played: PlayedSubmission | null,
+        played: PlayedPatch | null,
         file: string | null,
         heard: Heard,
     ): Promise<void> {
@@ -402,10 +394,10 @@ export class HistoryRecorder {
         if (store !== this.store) {
             return;
         }
-        const run = played ? this.runs.get(played.updateId) : undefined;
-        for (const id of this.runs.keys()) {
+        const sender = played ? this.senders.get(played.updateId) : undefined;
+        for (const id of this.senders.keys()) {
             if (played && id < played.updateId) {
-                this.runs.delete(id);
+                this.senders.delete(id);
             }
         }
         if (!played || !store || !history) {
@@ -413,7 +405,7 @@ export class HistoryRecorder {
             this.sounding = null;
             return;
         }
-        const source = playedText(played, run?.bufferText);
+        const { source } = played;
         const pending = this.pending;
         if (
             pending?.history === history &&
@@ -434,7 +426,7 @@ export class HistoryRecorder {
             await this.starLanded(store, file!, played, head, ts);
             return;
         }
-        const by = control ? control.by : run?.by;
+        const by = control ? control.by : sender;
         const node: UpdateRecord = {
             bar: heard.bar,
             bpm: heard.bpm,
@@ -467,7 +459,7 @@ export class HistoryRecorder {
     private async starLanded(
         store: RecorderStore,
         file: string,
-        played: PlayedSubmission,
+        played: PlayedPatch,
         node: HeadNode,
         ts: number,
     ): Promise<void> {

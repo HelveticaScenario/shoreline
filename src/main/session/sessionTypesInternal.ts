@@ -3,11 +3,6 @@ import type { CodeStyle } from '@shoreline/lang';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type { HistoryMarker } from '../history/historyAccess';
 import type {
-    CommittedSlot,
-    SlotMergePlan,
-    SlotRegistry,
-} from '../dsl/slotRegistry';
-import type {
     AssetManifestEntry,
     SessionControlApplyEvent,
     SessionCursorEvent,
@@ -28,8 +23,6 @@ export interface PatchTransport {
 
 export interface PlaybackValidationResult {
     accessedAssets?: readonly string[];
-    /** The merge the validation ran; the Host commits it as validated. */
-    plan?: SlotMergePlan;
     /** What the patch set when it ran, which the session clock follows. */
     transport?: PatchTransport;
 }
@@ -40,7 +33,6 @@ export interface PlayingPatch {
     sourceId: string | null;
     /** The source that plays, which may differ from the buffer's text. */
     source: string;
-    snapshots: ReadonlyMap<string, CommittedSlot>;
     tempo: number;
     numerator: number;
     denominator: number;
@@ -63,16 +55,14 @@ export interface SessionHostBridge {
     getSchemas?: () => readonly ModuleSchema[];
     /**
      * Optional authoritative runtime + Rust graph validation of a candidate
-     * playback merge before Host commits and broadcasts it: the merge and
-     * the workspace assets it reads. Throws when the candidate fails anywhere,
-     * naming lines of `editorSource`, the buffer it came from.
+     * update before the Host broadcasts it: the workspace assets it reads and
+     * the transport it sets. Throws when the candidate fails anywhere, naming
+     * lines of `editorSource`, the buffer it came from.
      */
     validatePlaybackCandidate?: (
         bufferPath: string,
         source: string,
-        committedRegistry: SlotRegistry,
-        targetSlotIds?: ReadonlySet<string>,
-        editorSource?: string,
+        editorSource: string,
     ) => Promise<PlaybackValidationResult>;
     /**
      * Phase 1 of 2-phase session playback commit: compile, execute, decode

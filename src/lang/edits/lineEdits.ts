@@ -1,12 +1,5 @@
+import { lcsGaps } from '../lcs';
 import { diffEdit, type SourceEdit } from '../textEdit';
-
-/** A run of old lines and the new lines that replace it. */
-interface Hunk {
-    oldStart: number;
-    oldEnd: number;
-    newStart: number;
-    newEnd: number;
-}
 
 /** Above this many line pairs, the changed lines are one hunk. */
 const MAX_COMPARISONS = 4_000_000;
@@ -16,58 +9,11 @@ function splitLines(text: string): string[] {
     return text.match(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+/g) ?? [];
 }
 
-/** How many lines the two have in common from each pair of lines on. */
-function commonLineCounts(a: string[], b: string[]): Uint32Array {
-    const width = b.length + 1;
-    const counts = new Uint32Array((a.length + 1) * width);
-    for (let i = a.length - 1; i >= 0; i--) {
-        for (let j = b.length - 1; j >= 0; j--) {
-            counts[i * width + j] =
-                a[i] === b[j]
-                    ? counts[(i + 1) * width + j + 1] + 1
-                    : Math.max(
-                          counts[(i + 1) * width + j],
-                          counts[i * width + j + 1],
-                      );
-        }
-    }
-    return counts;
-}
-
-function diffLines(a: string[], b: string[]): Hunk[] {
-    if (a.length * b.length > MAX_COMPARISONS) {
-        return [
-            { newEnd: b.length, newStart: 0, oldEnd: a.length, oldStart: 0 },
-        ];
-    }
-    const counts = commonLineCounts(a, b);
-    const width = b.length + 1;
-    const hunks: Hunk[] = [];
-    let i = 0;
-    let j = 0;
-    while (i < a.length || j < b.length) {
-        const oldStart = i;
-        const newStart = j;
-        while ((i < a.length || j < b.length) && a[i] !== b[j]) {
-            if (
-                j === b.length ||
-                (i < a.length &&
-                    counts[(i + 1) * width + j] >= counts[i * width + j + 1])
-            ) {
-                i++;
-            } else {
-                j++;
-            }
-        }
-        if (i > oldStart || j > newStart) {
-            hunks.push({ newEnd: j, newStart, oldEnd: i, oldStart });
-        }
-        while (i < a.length && j < b.length && a[i] === b[j]) {
-            i++;
-            j++;
-        }
-    }
-    return hunks;
+/** Where the lines `a` and `b` differ. */
+function diffLines(a: string[], b: string[]) {
+    return a.length * b.length > MAX_COMPARISONS
+        ? [{ c: { end: a.length, start: 0 }, l: { end: b.length, start: 0 } }]
+        : lcsGaps(a.length, b.length, (i, j) => a[i] === b[j]);
 }
 
 /** Whether `offset` is inside a CRLF or a surrogate pair. */
@@ -131,10 +77,10 @@ export function lineEdits(before: string, after: string): SourceEdit[] {
     };
     let offset = a.slice(0, head).join('').length;
     let line = 0;
-    for (const hunk of diffLines(oldLines, newLines)) {
-        offset += oldLines.slice(line, hunk.oldStart).join('').length;
-        const removed = oldLines.slice(hunk.oldStart, hunk.oldEnd);
-        const added = newLines.slice(hunk.newStart, hunk.newEnd);
+    for (const { c, l } of diffLines(oldLines, newLines)) {
+        offset += oldLines.slice(line, c.start).join('').length;
+        const removed = oldLines.slice(c.start, c.end);
+        const added = newLines.slice(l.start, l.end);
         if (removed.length === added.length) {
             let at = offset;
             removed.forEach((oldLine, i) => {
@@ -145,7 +91,7 @@ export function lineEdits(before: string, after: string): SourceEdit[] {
             push(removed.join(''), added.join(''), offset);
         }
         offset += removed.join('').length;
-        line = hunk.oldEnd;
+        line = c.end;
     }
     return edits;
 }

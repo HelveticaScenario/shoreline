@@ -1,4 +1,4 @@
-import { diffEdit, type SourceEdit } from '@shoreline/lang';
+import { diffEdits, type SourceEdit } from '@shoreline/lang';
 import * as decoding from 'lib0/decoding';
 import * as encoding from 'lib0/encoding';
 import * as syncProtocol from 'y-protocols/sync';
@@ -320,8 +320,8 @@ export class WorkspaceDocStore {
     }
 
     /**
-     * Replace a file's content with what was written to disk on the Host, as
-     * an edit by `authorPeerId`.
+     * Makes a file's content what was written to disk on the Host, as edits by
+     * `authorPeerId` to only what differs.
      */
     syncFromDisk(
         filePath: string,
@@ -334,10 +334,12 @@ export class WorkspaceDocStore {
         }
         const normalized = normalizeLf(diskContent);
         entry.savedContent = normalized;
-        const edit = diffEdit(entry.text.toJSON(), normalized);
-        if (edit) {
-            this.applyHostAtomicEdits(filePath, [edit], authorPeerId, 'typing');
-        }
+        this.applyHostAtomicEdits(
+            filePath,
+            diffEdits(entry.text.toJSON(), normalized).toReversed(),
+            authorPeerId,
+            'typing',
+        );
     }
 
     /** Close and destroy a single tracked doc when no peer or tab needs it anymore. */

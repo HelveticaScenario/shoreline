@@ -21,7 +21,7 @@ describe('HistoryRecorder on disk', () => {
     it('writes the update a landing run plays and its star', async () => {
         const file = path.join(root, 'song.sl');
         fs.writeFileSync(file, 'bass: $saw("c2")');
-        const { land, playedRuns, recordSource } = playedRunsWithEngine();
+        const { land, playedRuns, record } = playedRunsWithEngine();
         const recorder = new HistoryRecorder({
             playedRuns,
             transport: () => ({ bar: 7, bpm: 96 }),
@@ -30,12 +30,12 @@ describe('HistoryRecorder on disk', () => {
         recorder.setStore(store);
 
         recorder.noteSubmitted(1, { filePath: file, sourceId: 'song' });
-        recordSource('song', 'bass: $saw("c2")', 1);
+        record('song', 'bass: $saw("c2")', 1);
         land(1);
         playedRuns.check();
         const source = 'bass: $saw("c2")\npad: $tri("e3")';
         recorder.noteSubmitted(2, { filePath: file, sourceId: 'song' });
-        recordSource('song', source, 2);
+        record('song', source, 2);
         land(2);
         playedRuns.check();
         await recorder.star(file, source, undefined);

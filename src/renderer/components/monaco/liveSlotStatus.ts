@@ -1,13 +1,13 @@
 import type { ModuleSchema } from '@modular/core';
 import {
-    buildPatchDocumentTree,
     createFacetParamResolver,
     diffSlotFacets,
     LineIndex,
-    parseShoreline,
+    readPatchTree,
     type DirtyFacetKind,
     type ItemJoint,
 } from '@shoreline/lang';
+import { slotTextsOf } from '../../../shared/patchSlots';
 import type {
     BufferSlotClaims,
     SessionPeer,
@@ -54,17 +54,17 @@ export interface LiveBufferVisuals {
 }
 
 /**
- * The exact in-code spans of unapplied edits in `source` against the running
- * committed sources (mute/solo, patterns, params, slider values, EQ and
- * keyframes, track options, or new slots), with owner peer metadata so the
- * editor outlines what is dirty and who claimed it. A slot that does not
+ * The exact in-code spans of unapplied edits in `source` against the patch
+ * that plays (mute/solo, patterns, params, slider values, EQ and keyframes,
+ * track options, or new slots), with owner peer metadata so the editor outlines what is dirty and who claimed it. A slot that does not
  * parse has no spans: its diagnostics say what is wrong. Last come the slots
  * that play and are not in `source`.
  */
 export function computeLiveBufferVisuals(
     source: string,
     options: {
-        committedSources: ReadonlyMap<string, string>;
+        /** The patch that plays. */
+        playing: string;
         claims?: BufferSlotClaims;
         peers?: readonly SessionPeer[];
         selfId?: string | null;
@@ -76,14 +76,13 @@ export function computeLiveBufferVisuals(
     const {
         caretLine = null,
         claims,
-        committedSources,
         peers,
+        playing,
         schemas,
         selfId,
     } = options;
-    const tree = buildPatchDocumentTree(
-        parseShoreline(source, { cache: false, recover: true }),
-    );
+    const tree = readPatchTree(source);
+    const played = slotTextsOf(playing);
     const lines = new LineIndex(source);
     const paramResolver =
         schemas && schemas.length > 0
@@ -105,7 +104,7 @@ export function computeLiveBufferVisuals(
         if (slot.kind === 'type' || slot.broken) {
             continue;
         }
-        const committedText = committedSources.get(slot.id);
+        const committedText = played.get(slot.id);
         if (committedText === undefined) {
             pushDirtyFacet(
                 {
@@ -135,7 +134,7 @@ export function computeLiveBufferVisuals(
         }
     }
 
-    const removed = removedSlots(committedSources, {
+    const removed = removedSlots(played, {
         caretLine,
         lineIndex: lines,
         slots: tree.slots,

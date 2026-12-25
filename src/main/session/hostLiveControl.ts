@@ -3,7 +3,7 @@ import {
     controlApplyEventToIntent,
     isLiveControlApplyEvent,
     type LiveControlAnchor,
-} from '../../shared/liveControlSlotSync';
+} from '../../shared/playingControls';
 import type {
     SemanticControlIntent,
     SessionControlApplyEvent,
@@ -47,8 +47,7 @@ export function liveAnchorFor(
 
 /**
  * Applies a control event from `senderId` on the host: drops it when another
- * peer's lock blocks it, folds a settled edit into the playing buffer's
- * committed sources, and relays it to the renderer and the other peers. Live
+ * peer's lock blocks it, writes a settled edit in what plays, and relays it to the renderer and the other peers. Live
  * (in-gesture) events go best-effort. Momentary buttons held down are noted,
  * so a peer that leaves lets go of them.
  */
@@ -79,16 +78,12 @@ export function applyHostControlEvent(
         const intent = controlApplyEventToIntent(event);
         if (
             intent &&
-            deps.playback.applyLiveControlToCommitted(
-                event.bufferPath,
-                intent,
-                {
-                    liveAnchor: liveAnchorFor(deps.docs, intent),
-                    style: deps.bridge.getCodeStyle(),
-                },
-            )
+            deps.playback.applyLiveControl(event.bufferPath, intent, {
+                liveAnchor: liveAnchorFor(deps.docs, intent),
+                style: deps.bridge.getCodeStyle(),
+            })
         ) {
-            if (deps.slotClaims.syncCommitted(event.bufferPath)) {
+            if (deps.slotClaims.syncPlaying(event.bufferPath)) {
                 deps.slotClaims.broadcastClaims();
             }
         }

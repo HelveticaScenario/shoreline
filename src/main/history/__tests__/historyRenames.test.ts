@@ -157,7 +157,7 @@ describe('renames inside the app', () => {
     });
 
     it('records a run that lands after its file moved in the moved file’s history', async () => {
-        const { land, playedRuns, recordSource } = playedRunsWithEngine();
+        const { land, playedRuns, record } = playedRunsWithEngine();
         const recorder = new HistoryRecorder({
             playedRuns,
             transport: () => ({ bar: 1, bpm: 120 }),
@@ -170,7 +170,7 @@ describe('renames inside the app', () => {
             filePath: patch('songs/a.sl'),
             sourceId: 'a',
         });
-        recordSource('a', 'a: $sine(220)', 1);
+        record('a', 'a: $sine(220)', 1);
         fs.renameSync(patch('songs/a.sl'), patch('songs/lead.sl'));
         recorder.notePathMoved(patch('songs/a.sl'), patch('songs/lead.sl'));
         land(1);

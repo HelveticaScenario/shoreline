@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TransportSnapshot } from '@modular/core';
-import { CommittedSlots } from '../committedSlots';
 import { createPlayingPatchReader } from '../playingPatch';
+import { SubmittedRuns } from '../submittedRuns';
 import { submittedRun } from './submittedRun';
 
 function engine(transport: Partial<TransportSnapshot>, stopped = false) {
@@ -24,11 +24,11 @@ function engine(transport: Partial<TransportSnapshot>, stopped = false) {
 
 describe('the patch the engine plays', () => {
     it('is the latest applied run, at the bar its transport has reached', () => {
-        const slots = new CommittedSlots();
+        const runs = new SubmittedRuns();
         const first = "bass: $saw('c2')\n";
         const second = "bass: $saw('e2')\n";
-        slots.record('a', first, submittedRun(first), 1);
-        slots.record('a', second, submittedRun(second), 2);
+        runs.record('a', first, submittedRun(), 1);
+        runs.record('a', second, submittedRun(), 2);
         const read = createPlayingPatchReader(
             engine({
                 bar: 3,
@@ -38,7 +38,7 @@ describe('the patch the engine plays', () => {
                 timeSigNumerator: 7,
                 timeSigDenominator: 8,
             }),
-            slots,
+            runs,
         );
         expect(read()).toMatchObject({
             bar: 3.5,
@@ -51,20 +51,20 @@ describe('the patch the engine plays', () => {
     });
 
     it('is nothing while the engine is stopped or has applied no run', () => {
-        const slots = new CommittedSlots();
+        const runs = new SubmittedRuns();
         const source = "bass: $saw('c2')\n";
-        slots.record('a', source, submittedRun(source), 4);
-        expect(createPlayingPatchReader(engine({}, true), slots)()).toBeNull();
+        runs.record('a', source, submittedRun(), 4);
+        expect(createPlayingPatchReader(engine({}, true), runs)()).toBeNull();
         expect(
             createPlayingPatchReader(
                 engine({ lastAppliedUpdateId: 3 }),
-                slots,
+                runs,
             )(),
         ).toBeNull();
         expect(
             createPlayingPatchReader(
                 engine({ lastAppliedUpdateId: 4, lastCancelledUpdateId: 4 }),
-                slots,
+                runs,
             )(),
         ).toBeNull();
     });

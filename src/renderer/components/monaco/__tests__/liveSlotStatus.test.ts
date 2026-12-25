@@ -7,11 +7,11 @@ import {
 
 describe('computeLiveBufferVisuals', () => {
     it('marks edited valid slots dirty while leaving unchanged committed slots clean', () => {
-        const committed = new Map<string, string>([
-            ['const:root', 'const root = "c2"'],
-            ['track:bass', 'bass: $saw(root)'],
-            ['track:lead', 'lead: $sine("e4")'],
-        ]);
+        const playing = [
+            'const root = "c2"',
+            'bass: $saw(root)',
+            'lead: $sine("e4")',
+        ].join('\n');
         const liveSource = [
             'const root = "c2"',
             'bass: $saw(root).lpf(600)',
@@ -20,7 +20,7 @@ describe('computeLiveBufferVisuals', () => {
         ].join('\n');
 
         const visuals = computeLiveBufferVisuals(liveSource, {
-            committedSources: committed,
+            playing,
         });
 
         expect([...new Set(visuals.dirtyFacets.map((f) => f.slotId))]).toEqual([
@@ -30,12 +30,8 @@ describe('computeLiveBufferVisuals', () => {
     });
 
     it('returns exact in-code dirty facet spans with distinct peer ownership', () => {
-        const committed = new Map<string, string>([
-            [
-                'track:kick',
-                'kick: $tr808.kick($`x ~ x ~`, { tone: 0.5 }).track({ gain: 4 })',
-            ],
-        ]);
+        const playing =
+            'kick: $tr808.kick($`x ~ x ~`, { tone: 0.5 }).track({ gain: 4 })';
         const live =
             '_kick: $tr808.kick($`x ~ x x`, { tone: 0.85 }).track({ gain: 4 })';
 
@@ -54,7 +50,7 @@ describe('computeLiveBufferVisuals', () => {
                     slotId: 'track:kick::tr808.kick.tone',
                 },
             },
-            committedSources: committed,
+            playing,
             peers: [
                 { color: '#38bdf8', id: 'peer-a', name: 'Alex', role: 'host' },
                 { color: '#fb923c', id: 'peer-b', name: 'Sam', role: 'guest' },
@@ -99,7 +95,7 @@ describe('computeLiveBufferVisuals', () => {
                     slotId: 'track:bass::saw.0',
                 },
             },
-            committedSources: new Map([['track:bass', "bass: $saw('c2')"]]),
+            playing: "bass: $saw('c2')",
             peers: [
                 { color: '#38bdf8', id: 'peer-a', name: 'Alex', role: 'host' },
             ],
@@ -118,9 +114,7 @@ describe('computeLiveBufferVisuals', () => {
     });
 
     it('leaves a slot with a syntax error out of the dirty facets', () => {
-        const committed = new Map<string, string>([
-            ['track:good', "good: $saw('c2')"],
-        ]);
+        const playing = "good: $saw('c2')";
         const live = [
             "good: $saw('c2')",
             'bad: $saw(',
@@ -134,7 +128,7 @@ describe('computeLiveBufferVisuals', () => {
                     slotId: 'track:peerNew',
                 },
             },
-            committedSources: committed,
+            playing,
             peers: [
                 { color: '#38bdf8', id: 'peer-a', name: 'Alex', role: 'host' },
                 { color: '#fb923c', id: 'peer-b', name: 'Sam', role: 'guest' },
@@ -238,9 +232,9 @@ describe('dirtyHighlights', () => {
 });
 
 describe('what plays until an edit is applied', () => {
-    const playingIn = (committed: string, live: string) =>
+    const playingIn = (before: string, live: string) =>
         computeLiveBufferVisuals(live, {
-            committedSources: new Map([['track:a', committed]]),
+            playing: before,
         }).dirtyFacets.map(({ playing }) => playing);
 
     it.each([
@@ -274,7 +268,7 @@ describe('what plays until an edit is applied', () => {
         const source = `a: ${live}`;
         const highlights = dirtyHighlights(
             computeLiveBufferVisuals(source, {
-                committedSources: new Map([['track:a', `a: ${committed}`]]),
+                playing: `a: ${committed}`,
             }).dirtyFacets,
             false,
         );
@@ -289,7 +283,7 @@ describe('what plays until an edit is applied', () => {
         const { dirtyFacets } = computeLiveBufferVisuals(
             'const n = 2\nlead: $saw(n)',
             {
-                committedSources: new Map([['const:n', 'const n = 1']]),
+                playing: 'const n = 1',
             },
         );
         expect(dirtyFacets.map(({ playing }) => playing)).toEqual(['1', null]);
