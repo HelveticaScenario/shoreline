@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   Control Panel - slider and button controls for DSL parameters
+   Control Panel — slider and button controls for DSL parameters
    ═══════════════════════════════════════════════════════════════════════════ */
 
 .control-panel {
@@ -7,8 +7,8 @@
     flex-direction: column;
     flex: 1;
     overflow-y: auto;
-    padding: var(--sp-1);
-    gap: var(--sp-1);
+    padding: var(--space-2-5);
+    gap: var(--space-2);
     min-height: 0;
 }
 
@@ -19,32 +19,32 @@
 
 .control-panel-placeholder {
     text-align: center;
-    color: var(--text-muted);
-    font-size: var(--font-size);
-    padding: var(--sp-2);
+    color: var(--text-secondary);
+    font-size: var(--text-base);
+    padding: var(--space-4);
 }
 
 .control-panel-placeholder p {
-    margin: var(--sp-half) 0;
+    margin: var(--space-1-5) 0;
 }
 
 .control-panel-hint code {
     font-family: var(--font-mono);
-    color: var(--text-secondary);
-    font-size: calc(var(--font-size) - 1px);
+    color: var(--accent-primary);
+    font-size: var(--text-md);
 }
 
 .control-panel-controls {
     display: flex;
     flex-direction: column;
-    gap: var(--sp-1);
+    gap: var(--space-2);
 }
 
 /* Label plus the unsynced marker; shrinks so long labels ellipsize */
 .control-title {
     display: flex;
     align-items: center;
-    gap: var(--sp-half);
+    gap: var(--space-1-5);
     min-width: 0;
 }
 
@@ -53,8 +53,8 @@
     width: 6px;
     height: 6px;
     flex-shrink: 0;
-    border-radius: 50%;
-    background: var(--color-warning);
+    border-radius: var(--radius-pill);
+    background: var(--status-warning);
 }
 
 /* Ctrl/Cmd held: the hovered control is a "go to code" target */
@@ -79,7 +79,7 @@
 .control-group {
     display: flex;
     flex-direction: column;
-    gap: var(--sp-1);
+    gap: var(--space-2);
 }
 
 .control-group-header-wrap {
@@ -91,11 +91,11 @@
     min-width: 0;
     display: flex;
     align-items: center;
-    gap: var(--sp-half);
-    padding: 2px 0;
+    gap: var(--space-1-5);
+    padding: var(--space-1) 0;
     font-family: var(--font-mono);
-    font-size: calc(var(--font-size) - 1px);
-    font-weight: 500;
+    font-size: var(--text-md);
+    font-weight: 600;
     color: var(--text-secondary);
     background: none;
     border: none;
@@ -115,7 +115,7 @@
 }
 
 .control-group-header:focus-visible {
-    outline: 1px solid var(--text-primary);
+    outline: 1.5px solid var(--focus-ring);
     outline-offset: 2px;
 }
 
@@ -127,7 +127,7 @@
     border-left: 4px solid transparent;
     border-right: 4px solid transparent;
     border-top: 5px solid currentColor;
-    transition: transform 0.1s ease;
+    transition: transform var(--transition-fast);
 }
 
 .control-group.collapsed .control-group-chevron {
@@ -143,8 +143,8 @@
 .control-group-body {
     display: flex;
     flex-direction: column;
-    gap: var(--sp-1);
-    padding-left: var(--sp-1);
+    gap: var(--space-2);
+    padding-left: var(--space-2-5);
     border-left: 1px solid var(--border-subtle);
 }
 
@@ -172,20 +172,24 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--sp-1);
+    gap: var(--space-2);
     font-family: var(--font-mono);
-    font-size: var(--font-size);
+    font-size: var(--text-base);
     font-weight: 500;
     color: var(--text-primary);
     border: 1px solid var(--border-default);
-    padding: var(--sp-half) var(--sp-1);
+    border-radius: var(--radius-md);
+    padding: var(--space-1-5) var(--space-2-5);
     cursor: pointer;
     user-select: none;
     -webkit-user-select: none;
+    transition:
+        background-color var(--transition-fast),
+        border-color var(--transition-fast);
 }
 
 .button-input:hover {
-    border-color: var(--text-secondary);
+    border-color: var(--border-strong);
 }
 
 .button-input[aria-disabled='true'] {
@@ -198,7 +202,7 @@
 }
 
 .button-input:focus-visible {
-    outline: 1px solid var(--text-primary);
+    outline: 1.5px solid var(--focus-ring);
     outline-offset: 2px;
 }
 
@@ -212,13 +216,14 @@
     width: 8px;
     height: 8px;
     flex-shrink: 0;
+    border-radius: var(--radius-xs);
     border: 1px solid var(--text-muted);
 }
 
 .button-input.active .button-led {
     background: var(--accent-primary);
     border-color: var(--accent-primary);
-    box-shadow: 0 0 4px var(--accent-primary);
+    box-shadow: var(--shadow-glow-accent);
 }
 
 /* Momentary gate: a solid pad that brightens while held */
@@ -228,6 +233,7 @@
 
 .button-gate.active {
     background: var(--bg-active);
+    border-color: var(--tint-accent-border);
 }
 
 /* Latched toggle: a dashed outline that goes solid while latched on */
@@ -237,19 +243,20 @@
 }
 
 .button-toggle.active {
-    background: var(--accent-muted);
+    background: var(--tint-accent-bg);
     border-style: solid;
-    border-color: var(--accent-primary);
+    border-color: var(--tint-accent-border);
 }
 
 /* Individual slider control */
 .slider-control {
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    padding: var(--sp-half);
+    gap: var(--space-1);
+    padding: var(--space-2) var(--space-2-5);
     background: var(--bg-tertiary);
     border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
 }
 
 /* Arguments mid-edit: shows the last valid state, not usable */
@@ -264,12 +271,6 @@
 /* Actively controlled by another peer in a multiplayer session */
 .slider-control.locked {
     border-color: var(--lock-color, var(--accent-primary));
-    box-shadow: inset 0 0 0 1px
-        color-mix(
-            in srgb,
-            var(--lock-color, var(--accent-primary)) 30%,
-            transparent
-        );
 }
 
 .slider-control.locked .slider-input {
@@ -284,14 +285,14 @@
 
 .slider-lock-badge {
     font-family: var(--font-mono);
-    font-size: calc(var(--font-size) - 2px);
-    line-height: 1.2;
-    padding: 0 4px;
-    border-radius: 3px;
-    color: var(--bg-primary);
+    font-size: var(--text-sm);
+    line-height: var(--leading-tight);
+    padding: 0 var(--space-1);
+    border-radius: var(--radius-sm);
+    color: var(--text-inverse);
     background: var(--lock-color, var(--accent-primary));
     flex-shrink: 0;
-    max-width: 90px;
+    max-width: 100px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -301,7 +302,7 @@
     display: flex;
     justify-content: space-between;
     align-items: baseline;
-    font-size: var(--font-size);
+    font-size: var(--text-base);
 }
 
 .slider-label {
@@ -316,29 +317,32 @@
 .slider-value {
     color: var(--text-secondary);
     font-family: var(--font-mono);
-    font-size: calc(var(--font-size) - 1px);
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
     flex-shrink: 0;
-    margin-left: var(--sp-half);
+    margin-left: var(--space-2);
 }
 
 .slider-input {
     width: 100%;
-    margin: 2px 0;
+    margin: var(--space-0-5) 0;
     cursor: pointer;
-    accent-color: var(--text-secondary);
+    accent-color: var(--accent-primary);
     height: 4px;
     -webkit-appearance: none;
     appearance: none;
     background: var(--border-default);
+    border-radius: var(--radius-pill);
     outline: none;
 }
 
 .slider-input::-webkit-slider-thumb {
     -webkit-appearance: none;
     appearance: none;
-    width: 12px;
-    height: 12px;
-    background: var(--text-secondary);
+    width: 14px;
+    height: 14px;
+    border-radius: var(--radius-sm);
+    background: var(--accent-primary);
     cursor: pointer;
     border: none;
 }
@@ -348,14 +352,14 @@
 }
 
 .slider-input:focus-visible::-webkit-slider-thumb {
-    outline: 1px solid var(--text-primary);
+    outline: 1.5px solid var(--focus-ring);
     outline-offset: 2px;
 }
 
 .slider-range {
     display: flex;
     justify-content: space-between;
-    font-size: calc(var(--font-size) - 2px);
-    color: var(--text-muted);
+    font-size: var(--text-sm);
+    color: var(--text-tertiary);
     font-family: var(--font-mono);
 }

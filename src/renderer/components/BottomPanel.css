@@ -6,7 +6,7 @@
     min-height: 84px;
     background: var(--bg-secondary);
     border-top: 1px solid var(--border-subtle);
-    font-size: var(--font-size);
+    font-size: var(--text-base);
 }
 
 .app-bottom-panel[hidden] {

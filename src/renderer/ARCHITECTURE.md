@@ -102,8 +102,10 @@ While the clock runs, `app/hooks/useEngineFrames.ts` asks main for scope samples
 and the transport, and for meters when the mixer is open. It asks again only once
 the last reply has arrived, so slow replies never pile up. Each frame goes to:
 
-- the scope, piano roll and meter canvases, drawn directly
-  (`app/scopeCanvases.ts`, `mixer/mixerMeters.ts`), and the EQ panels' spectra;
+- the scope, piano roll and meter canvases and the scopes' readouts, drawn
+  directly (`app/scopeCanvases.ts`, `mixer/mixerMeters.ts`), and the EQ panels'
+  spectra. A scope's buttons and menus are React (`app/ScopeControlsView.tsx`),
+  and render only when a value they show changes;
 - the transport store, which renders only the components that read it;
 - the patch runner, which watches for a waiting run to play.
 
@@ -148,8 +150,10 @@ Ctrl/Cmd in the mixer or an EQ panel changes the code alone, and leaves a
   edits included.
 - **Commands** are registered by name (`keybindings/commands.ts`), and the menu,
   command palette and keymap run them from there.
-- **Colors** come from `design/tokens.css` for the page and `design/tokens.ts` for
-  Monaco and canvases.
+- **Look.** Colors, type sizes, spacing and corners come from `design/tokens.css`
+  for the page and `design/tokens.ts` for Monaco and canvases. Dialogs, buttons,
+  banners, tabs and form fields come from `components/ui/`, which wraps Base UI
+  where focus and keyboard handling are needed.
 
 ## Rules
 
@@ -169,5 +173,5 @@ Ctrl/Cmd in the mixer or an EQ panel changes the code alone, and leaves a
   memoization. It silently skips code it cannot handle, so `pnpm lint` fails on a
   skip. A function using a library object that changes in place opts out with
   `'use no memo'`.
-- **No raw colors in stylesheets, and shared tokens match.**
-  `design/tokens.test.ts` checks both.
+- **No raw colors, type sizes, corners or shadows in component styles, and shared
+  tokens match.** `design/tokens.test.ts` checks both, and text contrast.

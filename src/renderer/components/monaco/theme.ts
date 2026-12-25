@@ -7,7 +7,7 @@ export const MONACO_THEME_ID = 'modular-dark';
 const { bg, border, text, accent, syntax, editor } = tokens.color;
 const stripHash = (hex: string) => hex.replace(/^#/, '');
 
-const TRANSPARENT = '#00000000';
+const TRANSPARENT = editor.transparent;
 const LINE_HIGHLIGHT = `${editor.lineHighlight}66`;
 
 /**
