@@ -5,27 +5,30 @@ import {
     diffEdit,
     growth,
     offsetAfter,
+    oncePer,
     parseShoreline,
-    type PatchDocumentTree,
+    type PatchSlotNode,
     type SourceEdit,
     type SourceSpan,
     tokenEdits,
+    tokensOf,
 } from '@shoreline/lang';
 
-type Statement = PatchDocumentTree['slots'][number];
+/** Where each step is in a text, or null for one that has no place there. */
+export type Places = readonly (SourceSpan | null)[];
 
 /** A patch as it reads at one moment, parsed when its statements are needed. */
 export class PatchText {
-    private parsed: readonly Statement[] | null = null;
+    private parsed: readonly PatchSlotNode[] | null = null;
 
     constructor(readonly text: string) {}
 
-    get statements(): readonly Statement[] {
+    get statements(): readonly PatchSlotNode[] {
         this.parsed ??= buildPatchDocumentTree(parseShoreline(this.text)).slots;
         return this.parsed;
     }
 
-    statementAt(offset: number): Statement | undefined {
+    statementAt(offset: number): PatchSlotNode | undefined {
         return this.statements.find(
             ({ span }) => span.start <= offset && offset < span.end,
         );
@@ -36,23 +39,24 @@ export class PatchText {
 export const anyQuotes = (text: string) => text.replace(/["`]/g, "'");
 
 /** What a statement says, however it is formatted. */
-const readingOf = ({ node, sourceText }: Statement): string =>
+const readingOf = ({ node, sourceText }: PatchSlotNode): string =>
     (node && canonicalFingerprint(node)) ??
     anyQuotes(sourceText).replace(/\s+/g, ' ');
 
-const isSameText = (a: Statement, b: Statement) =>
+const isSameText = (a: PatchSlotNode, b: PatchSlotNode) =>
     readingOf(a) === readingOf(b);
 
 /**
  * Whether one word in place of another is all that differs in the text of each
  * pair, as when a name is changed throughout.
  */
-function isOneWordChanged(pairs: readonly [Statement, Statement][]): boolean {
+function isOneWordChanged(
+    pairs: readonly [PatchSlotNode, PatchSlotNode][],
+): boolean {
     const changes = new Set<string>();
     for (const [from, to] of pairs) {
-        const [a, b] = [from, to].map(
-            ({ sourceText }) =>
-                anyQuotes(sourceText).match(/[\w$]+|[^\w$\s]/g) ?? [],
+        const [a, b] = [from, to].map(({ sourceText }) =>
+            tokensOf(anyQuotes(sourceText)).map(({ text }) => text),
         );
         if (a.length !== b.length) {
             return false;
@@ -66,20 +70,20 @@ function isOneWordChanged(pairs: readonly [Statement, Statement][]): boolean {
     return changes.size <= 1;
 }
 
-/**
- * What a statement declares or calls. Its id also counts the statements like
- * it above, which changes as they come and go.
- */
-const keyOf = ({ id }: Statement) =>
-    id.replace(/^broken:\d+$/, 'broken').replace(/#\d+$/, '');
-
-/** Places known to be the same in two texts. */
-export interface KnownPlace {
+/** Where one place is in two texts. */
+interface KnownPlace {
     before: number;
     after: number;
 }
 
-type Pairs = Map<Statement, Statement>;
+/** Where the steps that have a place in both texts are. */
+const knownPlaces = (before: Places, after: Places): KnownPlace[] =>
+    before.flatMap((place, i) => {
+        const to = after[i];
+        return place && to ? [{ after: to.start, before: place.start }] : [];
+    });
+
+type Pairs = Map<PatchSlotNode, PatchSlotNode>;
 
 /**
  * Which statement of `after` each statement of `before` is. One that holds a
@@ -88,38 +92,29 @@ type Pairs = Map<Statement, Statement>;
  * them. What is left over was edited when it is in the same places in both: a
  * single statement in any way, several by one change of name. Any other has no
  * pair, since it could be one of several or none.
- *
- * With `isLost`, a statement that holds no known place has lost every place it
- * had and may be gone: it must read the same or have a name.
  */
 function pairStatements(
     before: PatchText,
     after: PatchText,
     known: readonly KnownPlace[],
-    isLost: boolean,
 ): Pairs {
     const pairs: Pairs = new Map();
-    const taken = new Set<Statement>();
-    const unclear = new Set<Statement>();
+    const taken = new Set<PatchSlotNode>();
     for (const place of known) {
         const from = before.statementAt(place.before);
         const to = after.statementAt(place.after);
-        if (!from || !to || pairs.get(from) === to) {
-            continue;
+        if (from && to) {
+            pairs.set(from, to);
+            taken.add(to);
         }
-        if (pairs.has(from) || taken.has(to)) {
-            unclear.add(from);
-        }
-        pairs.set(from, to);
-        taken.add(to);
     }
     const free = Map.groupBy(
         after.statements.filter((statement) => !taken.has(statement)),
-        keyOf,
+        ({ key }) => key,
     );
     const groups = Map.groupBy(
         before.statements.filter((statement) => !pairs.has(statement)),
-        keyOf,
+        ({ key }) => key,
     );
     for (const [key, group] of groups) {
         const others = free.get(key) ?? [];
@@ -135,16 +130,14 @@ function pairStatements(
         }
         const rest = group.filter((statement) => !pairs.has(statement));
         const restOfOthers = others.filter((other) => !taken.has(other));
-        const edited = rest.map((from, i): [Statement, Statement] => [
+        const edited = rest.map((from, i): [PatchSlotNode, PatchSlotNode] => [
             from,
             restOfOthers[i],
         ]);
         if (
             rest.length === restOfOthers.length &&
             edited.every(
-                ([from, to]) =>
-                    group.indexOf(from) === others.indexOf(to) &&
-                    (!isLost || from.name !== null),
+                ([from, to]) => group.indexOf(from) === others.indexOf(to),
             ) &&
             (edited.length === 1 || isOneWordChanged(edited))
         ) {
@@ -152,9 +145,6 @@ function pairStatements(
                 pairs.set(from, to);
             }
         }
-    }
-    for (const statement of unclear) {
-        pairs.delete(statement);
     }
     return pairs;
 }
@@ -168,26 +158,11 @@ interface CarriedSpan extends SourceSpan {
 /** Finds a span of one text in another, or null when it is not there. */
 type Carry = (span: SourceSpan) => CarriedSpan | null;
 
-/** The edits between two statements, kept while the same two are compared. */
-const editsTo = new WeakMap<
-    Statement,
-    { to: Statement; edits: SourceEdit[] }
->();
-
-function editsBetween(from: Statement, to: Statement): SourceEdit[] {
-    let found = editsTo.get(from);
-    if (found?.to !== to) {
-        found = {
-            edits: tokenEdits(
-                anyQuotes(from.sourceText),
-                anyQuotes(to.sourceText),
-            ),
-            to,
-        };
-        editsTo.set(from, found);
-    }
-    return found.edits;
-}
+const editsBetween = oncePer((from: PatchSlotNode) =>
+    oncePer((to: PatchSlotNode) =>
+        tokenEdits(anyQuotes(from.sourceText), anyQuotes(to.sourceText)),
+    ),
+);
 
 /** The carry between the statements of `before` and those in `pairs`. */
 const carryOver =
@@ -199,7 +174,7 @@ const carryOver =
             return null;
         }
         const text = anyQuotes(from.sourceText);
-        const edits = editsBetween(from, to);
+        const edits = editsBetween(from)(to);
         const at = (offset: number) => {
             const carried = offset < 0 ? null : offsetAfter(edits, offset);
             return carried === null ? null : to.span.start + carried;
@@ -220,18 +195,10 @@ const carryOver =
               };
     };
 
-/** The pairs of the text each text was last compared with. */
-const textPairs = new WeakMap<PatchText, { after: PatchText; pairs: Pairs }>();
-
 /** The pairs two texts show by themselves. */
-function pairsByText(before: PatchText, after: PatchText): Pairs {
-    let found = textPairs.get(before);
-    if (found?.after !== after) {
-        found = { after, pairs: pairStatements(before, after, [], false) };
-        textPairs.set(before, found);
-    }
-    return found.pairs;
-}
+const pairsByText = oncePer((before: PatchText) =>
+    oncePer((after: PatchText) => pairStatements(before, after, [])),
+);
 
 /**
  * Carries spans of pattern text in `before` onto `after`. A span whose ends or
@@ -239,33 +206,81 @@ function pairsByText(before: PatchText, after: PatchText): Pairs {
  * without a sure pair (`pairStatements`).
  */
 export const carryByText = (before: PatchText, after: PatchText): Carry =>
-    carryOver(before, pairsByText(before, after));
+    carryOver(before, pairsByText(before)(after));
 
 /**
- * The same for steps that lost their places after `before`, where `known` are
- * the places of the steps that kept theirs.
+ * The same for steps that lost their places after `before`, given where every
+ * step was in it and where each is in `after`, or was lost there.
  */
 export const carryLost = (
     before: PatchText,
     after: PatchText,
-    known: readonly KnownPlace[],
-): Carry => carryOver(before, pairStatements(before, after, known, true));
+    places: Places,
+    spans: Places,
+): Carry =>
+    carryOver(
+        before,
+        pairStatements(before, after, knownPlaces(places, spans)),
+    );
 
 /**
- * The same through one edit, where `tracked` are places and where the editor
- * moved them. It moves by offset, so an edit that writes statements anew can
- * leave a place in another one. Where it is only settles which statement is
- * meant between copies, or tells a statement that took a new name from one
- * that is gone.
+ * Whether the statement at `place` in `after` was in `before` too, as another
+ * than the one at `own`.
  */
-export function carryTracked(
+export function isAnotherStatement(
+    before: PatchText,
+    after: PatchText,
+    own: SourceSpan,
+    place: SourceSpan,
+): boolean {
+    const from = before.statementAt(own.start);
+    const to = after.statementAt(place.start);
+    return [...pairsByText(before)(after)].some(
+        ([other, pair]) => pair === to && other !== from,
+    );
+}
+
+const editBetween = oncePer((before: PatchText) =>
+    oncePer((after: PatchText) => ({
+        edit: diffEdit(before.text, after.text),
+    })),
+);
+
+/**
+ * Whether the text on one side of a place is as it was before `edit`. It may
+ * not be, since places in text that is written anew keep their offsets.
+ */
+const isBeside = (edit: SourceEdit, { after, before }: KnownPlace): boolean =>
+    (before <= edit.start && after === before) ||
+    (before >= edit.end && after === before + growth(edit));
+
+/**
+ * Whether `edit` changes `text` only inside a line of one statement. One
+ * label written over another may start a different statement.
+ */
+function isWithinStatement(text: string, edit: SourceEdit): boolean {
+    const removed = text.slice(edit.start, edit.end);
+    return !(
+        /[\n;]/.test(removed + edit.text) ||
+        (removed.includes(':') && edit.text.includes(':'))
+    );
+}
+
+/**
+ * The pairs of two texts between which the editor moved the places `tracked`.
+ * Where it moved them tells which of several copies is meant, which of several
+ * was edited, and a statement that took a new name from one that is gone.
+ */
+function pairsByEdit(
     before: PatchText,
     after: PatchText,
     tracked: readonly KnownPlace[],
-): Carry {
-    const byText = pairsByText(before, after);
+): Pairs {
+    const byText = pairsByText(before)(after);
+    const taken = new Set(byText.values());
+    const isAsMany = before.statements.length === after.statements.length;
     const hasKey = ({ statements }: PatchText, key: string) =>
-        statements.some((statement) => keyOf(statement) === key);
+        statements.some((statement) => statement.key === key);
     const known = tracked.filter((place) => {
         const from = before.statementAt(place.before);
         const to = after.statementAt(place.after);
@@ -273,48 +288,64 @@ export function carryTracked(
             from &&
             to &&
             !byText.has(from) &&
+            !taken.has(to) &&
             (isSameText(from, to) ||
-                (!hasKey(after, keyOf(from)) &&
-                    !hasKey(before, keyOf(to)) &&
+                (isAsMany && from.id === to.id) ||
+                (!hasKey(after, from.key) &&
+                    !hasKey(before, to.key) &&
                     isOneWordChanged([[from, to]])))
         );
     });
-    return carryOver(
-        before,
-        known.length > 0 ? pairStatements(before, after, known, false) : byText,
-    );
+    return known.length > 0 ? pairStatements(before, after, known) : byText;
 }
 
 /**
- * Whether the texts differ only inside a line of one statement and `tracked`,
- * places and where the editor moved them, says so too, so that every place is
- * in the statement it was in. One label written over another may start a
- * different statement. An edit that writes more than the line anew can leave
- * the places on other lines where they were as the text moves.
+ * Where spans of `before` are in `after`, given where the editor `moved` them.
+ * In a statement that reads the same, a span is where it was. In one that
+ * reads differently, it is where the editor moved it, unless that is in
+ * another statement. Text that does not parse has no statements to go by, so
+ * there the editor is right only about a span beside the edit.
  */
-export function isEditWithinStatement(
+export function carryTracked(
     before: PatchText,
     after: PatchText,
-    tracked: readonly KnownPlace[],
-): boolean {
-    const edit = diffEdit(before.text, after.text);
+    spans: Places,
+    moved: Places,
+): Places {
+    const { edit } = editBetween(before)(after);
     if (!edit) {
-        return false;
+        return spans;
     }
-    const removed = before.text.slice(edit.start, edit.end);
+    const tracked = knownPlaces(spans, moved);
+    // An edit inside a statement leaves every span in the one it was in, so
+    // none needs to be read.
     if (
-        /[\n;]/.test(removed + edit.text) ||
-        (removed.includes(':') && edit.text.includes(':'))
+        isWithinStatement(before.text, edit) &&
+        tracked.every(
+            (place) =>
+                (edit.start < place.before && place.before < edit.end) ||
+                isBeside(edit, place),
+        )
     ) {
-        return false;
+        return moved;
     }
-    const lineStart = before.text.lastIndexOf('\n', edit.start - 1) + 1;
-    const lineEnd = before.text.indexOf('\n', edit.end);
-    return tracked.every((place) => {
-        const isBelow = lineEnd !== -1 && place.before > lineEnd;
-        return (
-            (place.before >= lineStart && !isBelow) ||
-            place.after === place.before + (isBelow ? growth(edit) : 0)
-        );
+    const pairs = pairsByEdit(before, after, tracked);
+    const paired = new Set<PatchSlotNode | undefined>(pairs.values());
+    const carry = carryOver(before, pairs);
+    return spans.map((span, i) => {
+        const range = moved[i];
+        if (!span || !range) {
+            return null;
+        }
+        const from = before.statementAt(span.start);
+        const to = after.statementAt(range.start);
+        const pair = from && pairs.get(from);
+        const carried = pair && isSameText(from, pair) ? carry(span) : null;
+        const isTracked =
+            (pair && pair === to) ||
+            (!(from?.node && to?.node) &&
+                !paired.has(to) &&
+                isBeside(edit, { after: range.start, before: span.start }));
+        return carried ?? (isTracked ? range : null);
     });
 }

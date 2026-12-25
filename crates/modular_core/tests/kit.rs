@@ -33,7 +33,6 @@ fn kit_payload(source: &str, symbols: &[&str]) -> Value {
         "__kind": "KitPattern",
         "pattern": pattern,
         "symbols": symbols,
-        "argument_spans": [],
     })
 }
 

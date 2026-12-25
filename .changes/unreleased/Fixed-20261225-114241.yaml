@@ -1,0 +1,3 @@
+kind: Fixed
+body: A pattern step that starts with a value, such as `${root}4`, lights up as it plays.
+time: 2026-12-25T11:42:41.494606-06:00

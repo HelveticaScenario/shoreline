@@ -5,7 +5,7 @@
 
 import { describe, expect, test } from 'vitest';
 import type { PatchGraph } from '@modular/core';
-import { runPatch } from './runPatch';
+import { literalTexts, runPatch } from './runPatch';
 import { $, $arrange } from '../miniNotation';
 import { patternPayload } from '../patterns';
 import { serializeForIPC } from '../../serializeForIPC';
@@ -18,24 +18,12 @@ function cycles(patch: PatchGraph) {
     return patch.modules.filter((m) => m.moduleType === '$cycle');
 }
 
-const SPAN_KEYS = new Set([
-    '__argument_spans',
-    'argument_span',
-    'argument_spans',
-]);
-
 /**
- * The modules of a patch by id, without the spans that follow the source
- * text. A pattern's `$cycle` is made where the pattern is first used, so the
- * order of the modules differs from the written-out form.
+ * The modules of a patch by id. A pattern's `$cycle` is made where the pattern
+ * is first used, so the order of the modules differs from the written-out form.
  */
-function graph(source: string): { id: string; moduleType: string }[] {
-    const modules: { id: string; moduleType: string }[] = JSON.parse(
-        JSON.stringify(runPatch(source).patch.modules, (key, value: unknown) =>
-            SPAN_KEYS.has(key) ? undefined : value,
-        ),
-    );
-    return modules.sort((a, b) => a.id.localeCompare(b.id));
+function graph(source: string): PatchGraph['modules'] {
+    return patchOf(source).modules.toSorted((a, b) => a.id.localeCompare(b.id));
 }
 
 describe('a pattern builds the graph of its $cycle', () => {
@@ -99,22 +87,7 @@ describe('a pattern builds the graph of its $cycle', () => {
             const source = `const seq = ${pattern}\n$saw(seq)\nout: seq`;
             const { patch, sourceLocationMap } = runPatch(source);
             const [cycle] = cycles(patch);
-            const spans = (
-                cycle.params as {
-                    __argument_spans: Record<
-                        string,
-                        { start: number; end: number }
-                    >;
-                }
-            ).__argument_spans;
-            expect(
-                Object.fromEntries(
-                    Object.entries(spans).map(([key, { start, end }]) => [
-                        key,
-                        source.slice(start, end),
-                    ]),
-                ),
-            ).toEqual(texts);
+            expect(literalTexts(source)).toEqual({ [cycle.id]: texts });
             expect(sourceLocationMap.get(cycle.id)?.line).toBe(1);
         },
     );
@@ -177,14 +150,6 @@ describe('a pattern where a signal or a pattern belongs', () => {
 });
 
 describe('the payload a pattern sends the engine', () => {
-    /** `value` without the spans that follow the source text. */
-    const spanless = (value: unknown): unknown =>
-        JSON.parse(
-            JSON.stringify(value, (key, v: unknown) =>
-                SPAN_KEYS.has(key) ? undefined : v,
-            ),
-        );
-
     test.each([
         [`$('c ~ [e, g]')`, () => $('c ~ [e, g]')],
         [
@@ -205,7 +170,7 @@ describe('the payload a pattern sends the engine', () => {
                     .glide('0 0.1'),
         ],
     ])('%s arrives as built, nulls and all', (source, build) => {
-        const built = spanless(patternPayload(build()));
+        const built = patternPayload(build());
         expect(JSON.stringify(built)).toContain('null');
         for (const use of [
             `out: ${source}.saw()`,
@@ -214,35 +179,22 @@ describe('the payload a pattern sends the engine', () => {
             `const d = $deferred(); out: $saw(d); d.set(${source})`,
         ]) {
             const [cycle] = cycles(runPatch(use).patch);
-            expect(spanless(cycle.params.pattern), use).toEqual(built);
+            expect(cycle.params.pattern, use).toEqual(built);
         }
     });
 });
 
 describe('the modules a pattern feeds', () => {
-    test('a chain call on a pattern keeps its own argument spans', () => {
-        const source = `out: $('c*4').tr808.kick({ decay: 2 })`;
-        const { patch } = runPatch(source);
-        const [kick] = patch.modules.filter(
-            (m) => m.moduleType === '$tr808.kick',
-        );
-        const { decay } = (
-            kick.params as {
-                __argument_spans: Record<
-                    string,
-                    { start: number; end: number }
-                >;
-            }
-        ).__argument_spans;
-        expect(source.slice(decay.start, decay.end)).toBe('2');
-    });
-
     test('are attributed to their own call after a pattern fails to play', () => {
-        const { patch, sourceLocationMap } = runPatch(
+        const { patch, sourceLocationMap, stepLocations } = runPatch(
             `try { $sine($('0').scale('c(bogus)')) } catch {}\n\nout: $sine('c4')`,
         );
         const [sine] = patch.modules.filter((m) => m.moduleType === '$sine');
         expect(sourceLocationMap.get(sine.id)?.line).toBe(3);
+        const ids = patch.modules.map(({ id }) => id);
+        expect(ids).toEqual(
+            expect.arrayContaining(Object.keys(stepLocations.literals)),
+        );
     });
 
     test('a pattern in the options position is refused', () => {
@@ -271,7 +223,7 @@ describe('a pattern that is not played', () => {
         [$('c e'), ['__kind', 'ast', 'source', 'all_spans']],
         [
             $('0 2').scale('c(maj)').trans('1'),
-            ['__kind', 'pattern', 'rhs', 'mode', 'argument_spans'],
+            ['__kind', 'pattern', 'rhs', 'mode'],
         ],
         [$arrange([1, $('c')]), ['__kind', 'sections']],
         [$('c e').fast(2), ['__kind', 'pattern', 'factor']],

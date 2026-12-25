@@ -49,9 +49,9 @@ export interface PatchEditorProps {
     ) => void;
     onUnregisterScopeCanvas?: (key: string) => void;
     /** The buffer whose patch is playing, or null. */
-    shownBufferId?: string | null;
+    highlightedBufferId: string | null;
     /** Where that patch's pattern steps are written. */
-    stepLocations?: StepLocations | null;
+    stepLocations: StepLocations | null;
     /** `$v.preview` panels, anchored by `videoPreviewDecorations`. */
     videoPreviewZones?: VideoPreviewZone[];
     videoPreviewDecorations?: ModelRanges | null;
@@ -73,8 +73,8 @@ export function MonacoPatchEditor({
     scopeDecorations = null,
     onRegisterScopeCanvas,
     onUnregisterScopeCanvas,
-    shownBufferId = null,
-    stepLocations = null,
+    highlightedBufferId,
+    stepLocations,
     videoPreviewZones = NO_VIDEO_PREVIEW_ZONES,
     videoPreviewDecorations = null,
     onRemoteBufferContent,
@@ -129,7 +129,7 @@ export function MonacoPatchEditor({
         openFiles,
     });
     useSlotDiffHighlights({ editor, monaco });
-    useCodeDecorations({ editor, monaco, shownBufferId, stepLocations });
+    useCodeDecorations({ editor, highlightedBufferId, monaco, stepLocations });
     useEditorContextKeys(editor);
     useEditorMouseGestures({
         codeStyle,

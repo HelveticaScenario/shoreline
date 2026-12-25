@@ -596,6 +596,9 @@ export function usePatchRunner({
     return {
         applySessionPlayback,
         getLastResult: () => lastResultRef.current,
+        /** The buffer whose steps light up as they play. An untitled one that
+         *  closes leaves its name to the next, which plays nothing. */
+        highlightedBufferId: running.bufferId === null ? null : shownBufferId,
         isClockRunning,
         patchUi,
         pickUp,

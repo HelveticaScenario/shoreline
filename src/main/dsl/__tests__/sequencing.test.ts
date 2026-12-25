@@ -201,17 +201,6 @@ describe('sequencing', () => {
         expect(pattern.factor).toBe(2);
     });
 
-    test('.fast with a number factor adds no factor highlight span', () => {
-        // A bare number is a constant, not a highlightable source: the factor is
-        // carried as a raw number and only the wrapped pattern contributes a span.
-        const patch = execPatch('out: $("c4 e4").fast(2)');
-        const pattern = findModules(patch, '$cycle')[0].params.pattern;
-        expect(isKind(pattern, 'FastPattern')).toBe(true);
-        if (!isKind(pattern, 'FastPattern')) return;
-        expect(pattern.factor).toBe(2);
-        expect(pattern.argument_spans.length).toBe(1);
-    });
-
     test('.fast / .slow accept a patterned factor and compose', () => {
         // Patterned factor string.
         expect(

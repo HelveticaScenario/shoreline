@@ -74,11 +74,14 @@ The engine gives each new module the state of the old one with the same ID, such
 its phase, unless told that the ID changed. `src/main/patchSimilarityRemap.ts`
 works out those changes:
 
-1. It compares modules of the same name and type by their parameters and by what
+1. A name that is gone was renamed to a new one whose modules are alike as a whole,
+   so a renamed track keeps its state. Two that are equally alike go in the order
+   they are written.
+2. It compares modules of the same name and type by their parameters and by what
    reads them, and picks the best set of pairs.
-2. Named modules left over are compared across names, so a renamed track keeps
-   its state. State never moves between two names that both patches have.
-3. A weak match, or one barely better than the next, is dropped.
+3. Named modules left over are compared across names, so a module moved into a new
+   const keeps its state. State never moves between two names that both patches have.
+4. A weak match, or in steps 2 and 3 one barely better than the next, is dropped.
 
 The graph keeps its new IDs and carries the old-to-new pairs beside them. Matching
 happens only within one buffer. Playing a different buffer skips it and restarts

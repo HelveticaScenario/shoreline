@@ -33,7 +33,7 @@ pub struct SeqHighlightState {
     /// Active span count per source (`<= MAX_SEQ_HIGHLIGHT_SPANS`). A source with
     /// no active spans this callback has count `0`.
     pub span_counts: [u32; MAX_SEQ_SOURCES],
-    /// `[start, end)` document offsets of active spans, per source.
+    /// `[start, end)` offsets of active spans in each source's text.
     pub spans: [[(u32, u32); MAX_SEQ_HIGHLIGHT_SPANS]; MAX_SEQ_SOURCES],
 }
 
@@ -164,7 +164,7 @@ pub fn seq_state_builder(
     };
 
     // A single non-chained source is keyed `"pattern"`; chained sources are
-    // keyed `"pattern.{i}"` to match the argument-span analyzer's per-link keys.
+    // keyed `"pattern.{i}"`, as the DSL keys where each is written in the patch.
     // The single-source case has exactly one element in `per_source`.
     let single = !pattern.is_multi_source() && num_sources == 1;
     let mut sources = Vec::with_capacity(num_sources);

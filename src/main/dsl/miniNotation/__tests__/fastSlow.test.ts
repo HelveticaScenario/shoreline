@@ -2,7 +2,7 @@ import { isKind } from './kinds';
 import { describe, expect, test } from 'vitest';
 
 import { $, $arrange, MiniParseError } from '../index';
-import { patternPayload } from '../../patterns';
+import { patternPayload, patternSpans } from '../../patterns';
 
 describe('playing a pattern outside a patch run', () => {
     test('a collection member says a pattern is played only while a patch runs', () => {
@@ -64,21 +64,17 @@ describe('.fast / .slow builders', () => {
     test('a number factor adds no argument span; a string factor adds one', () => {
         // Number factor: only the wrapped pattern's span(s). The bare number is
         // a constant and is not highlightable.
-        expect(patternPayload($('c4 e4').fast(2)).argument_spans).toHaveLength(
-            1,
-        );
+        expect(patternSpans($('c4 e4').fast(2))).toHaveLength(1);
         const chainedNum = patternPayload(
             $('0 2 4').scale('c(maj)').trans('0 5').fast(2),
         );
-        expect(chainedNum.argument_spans).toHaveLength(2);
+        expect(patternSpans(chainedNum)).toHaveLength(2);
         // String factor: wrapped pattern's span(s) + the factor span.
-        expect(
-            patternPayload($('c4 e4').fast('2 4')).argument_spans,
-        ).toHaveLength(2);
+        expect(patternSpans($('c4 e4').fast('2 4'))).toHaveLength(2);
         const chainedStr = patternPayload(
             $('0 2 4').scale('c(maj)').trans('0 5').fast('2 4'),
         );
-        expect(chainedStr.argument_spans).toHaveLength(3);
+        expect(patternSpans(chainedStr)).toHaveLength(3);
     });
 
     test('a FastPattern is a valid $arrange section, spans flatten', () => {
@@ -86,23 +82,18 @@ describe('.fast / .slow builders', () => {
         const r = patternPayload($arrange([2, $('c4').fast(2)], [2, $('e4')]));
         expect(r.sections[0].pattern.__kind).toBe('FastPattern');
         // 1 (fast's inner c4) + 1 (e4) = 2 flat spans.
-        expect(r.argument_spans).toHaveLength(2);
+        expect(patternSpans(r)).toHaveLength(2);
         // String factor → the FastPattern contributes inner + factor.
         const r2 = patternPayload(
             $arrange([2, $('c4').fast('2 4')], [2, $('e4')]),
         );
         // 2 (inner c4 + factor) + 1 (e4) = 3 flat spans.
-        expect(r2.argument_spans).toHaveLength(3);
+        expect(patternSpans(r2)).toHaveLength(3);
     });
 
     test('the wire payload is plain data', () => {
         const r = patternPayload($('c4').fast(2));
-        expect(Object.keys(r).sort()).toEqual([
-            '__kind',
-            'argument_spans',
-            'factor',
-            'pattern',
-        ]);
+        expect(Object.keys(r).sort()).toEqual(['__kind', 'factor', 'pattern']);
         expect(JSON.parse(JSON.stringify(r))).toEqual(patternPayload(r));
     });
 

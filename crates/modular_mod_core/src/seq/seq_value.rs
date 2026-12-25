@@ -2134,8 +2134,8 @@ mod tests {
 
     #[test]
     fn test_beat_per_source_appends_string_args_in_t_div_order() {
-        // String t and div each become a highlightable source, t first —
-        // matching the TS factory's argument_spans order.
+        // String t and div each become a highlightable source, t first, the
+        // order in which the DSL places them in the patch.
         let param = SeqPatternParam::from_source(SeqPatternSource::Beat(beat_payload(
             factor_str("0,7"),
             factor_str("<16 8>"),

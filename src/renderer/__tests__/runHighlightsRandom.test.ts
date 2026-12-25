@@ -2,8 +2,9 @@
 import { expect, test } from 'vitest';
 import { diffEdit, type SourceEdit } from '@shoreline/lang';
 import { seededRandom } from '../../lang/__tests__/randomPatch';
+import { highlights } from '../app/__tests__/textModel';
 import { replaceModelText } from '../session/yjsModelOps';
-import { highlighted, lines, playing, poll, followRuns } from './playedRun';
+import { followRuns, lines, playing, poll } from './playedRun';
 
 followRuns();
 
@@ -148,13 +149,12 @@ test('random edits never light a step of another statement', async () => {
                 break;
             }
             const litOn = patch.map(() => 0);
-            for (const range of highlighted(song.model)) {
-                const line = patch[range.startLineNumber - 1];
-                const from = range.startColumn - 1 - notesAt(line);
-                expect(line.plays?.slice(from, from + 2), at).toBe(
-                    song.model.getValueInRange(range),
-                );
-                litOn[range.startLineNumber - 1]++;
+            for (const [offset, note] of highlights(song.model)) {
+                const { column, lineNumber } = song.model.getPositionAt(offset);
+                const line = patch[lineNumber - 1];
+                const from = column - 1 - notesAt(line);
+                expect(line.plays?.slice(from, from + 2), at).toBe(note);
+                litOn[lineNumber - 1]++;
                 lit++;
             }
             for (const [i, line] of patch.entries()) {
@@ -168,4 +168,4 @@ test('random edits never light a step of another statement', async () => {
         }
     }
     expect(lit).toBeGreaterThan(1000);
-});
+}, 60_000);

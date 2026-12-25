@@ -29,31 +29,13 @@ function execPatch(source: string): PatchGraph {
     return runPatch(source).patch;
 }
 
-/** Recursively drop `__argument_spans` (which differ by source text, not graph). */
-function stripSpans(value: unknown): unknown {
-    if (Array.isArray(value)) {
-        return value.map(stripSpans);
-    }
-    if (value && typeof value === 'object') {
-        const out: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(value)) {
-            if (k === '__argument_spans') {
-                continue;
-            }
-            out[k] = stripSpans(v);
-        }
-        return out;
-    }
-    return value;
-}
-
-/** Normalize a patch to its modules (id, type, span-free params), sorted by id. */
+/** Normalize a patch to its modules (id, type, params), sorted by id. */
 function normalize(patch: PatchGraph) {
     return patch.modules
         .map((m) => ({
             id: m.id,
             moduleType: m.moduleType,
-            params: stripSpans(m.params),
+            params: m.params,
         }))
         .sort((a, b) => a.id.localeCompare(b.id));
 }

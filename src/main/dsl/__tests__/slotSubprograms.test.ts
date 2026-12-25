@@ -14,7 +14,7 @@ import {
     SlotRegistry,
     type CommittedSlot,
 } from '../slotRegistry';
-import { loadWav } from './runPatch';
+import { loadWav, runPatch } from './runPatch';
 
 function runSubprograms(
     source: string,
@@ -466,6 +466,45 @@ describe('slot sub-program execution & SlotRegistry', () => {
                 ),
             ).moduleIdRemap,
         ).toMatchObject({ 'pad/$saw-1': 's/$saw-1' });
+    });
+
+    it('keeps the state of two tracks renamed at once', () => {
+        const tracks = (...names: string[]) =>
+            runPatch(
+                ['c2 e2', 'c3 e3']
+                    .map((notes, i) => {
+                        const seq = `$('${notes}')`;
+                        return `${names[i]}: $saw(${seq}).amp($perc(${seq})).plate()`;
+                    })
+                    .join('\n'),
+            ).patch;
+        const renamed = tracks('bass', 'lead');
+        const { moduleIdRemap } = reconcilePatchBySimilarity(
+            renamed,
+            tracks('a', 'b'),
+        );
+        const ids = renamed.modules
+            .map(({ id }) => id)
+            .filter((id) => /^(bass|lead)\//.test(id));
+        expect(ids).toHaveLength(12);
+        expect(moduleIdRemap).toEqual(
+            Object.fromEntries(
+                ids.map((id) => [
+                    id.replace('bass/', 'a/').replace('lead/', 'b/'),
+                    id,
+                ]),
+            ),
+        );
+    });
+
+    it('keeps the module of an unnamed line when a like one is written above it', () => {
+        const playing = '$sine("c2").scope()\n$sine("c3").scope()';
+        expect(
+            reconcilePatchBySimilarity(
+                runPatch(`$sine("g4").scope()\n${playing}`).patch,
+                runPatch(playing).patch,
+            ).moduleIdRemap,
+        ).toEqual({ 'stmt:top#1/$sine-1': 'stmt:top#2/$sine-1' });
     });
 
     it('clears every track when the buffer becomes empty', async () => {
@@ -951,29 +990,38 @@ describe('slot sub-program execution & SlotRegistry', () => {
         expect(scopeOffset()).toBe(inSource! + header.length);
     });
 
-    it('moves a call end line with lines inserted inside the call on an aligned slot', async () => {
-        const committed = [
-            'kick: $tr808.kick($`x ~ x x`, {',
-            '  tone: 0.5,',
-            '}).scope()',
-        ].join('\n');
-        const editor = [
-            'kick: $tr808.kick($`x ~ x x`, {',
-            '  tone: 0.5,',
-            '  decay: 0.4,',
-            '}).scope()',
-        ].join('\n');
-        const res = await executeSlotSubprograms(
-            committed,
-            schemas,
-            new SlotRegistry(),
-            slotTranspiler,
-            { editorSource: editor, sampleRate: 48_000 },
-        );
-        expect(res.status).toBe('ok');
-        if (res.status !== 'ok') return;
-        expect(Math.max(...Object.values(res.execution.callEndLines))).toBe(4);
-    });
+    it.each([
+        ['', '\n'],
+        [' with another statement on its last line', '; '],
+    ])(
+        'moves a call end line with lines inserted inside the call%s',
+        async (_where, separator) => {
+            const committed = [
+                'kick: $tr808.kick($`x ~ x x`, {',
+                '  tone: 0.5,',
+                `}).scope()${separator}hat: 1`,
+            ].join('\n');
+            const editor = [
+                'kick: $tr808.kick($`x ~ x x`, {',
+                '  tone: 0.5,',
+                '  decay: 0.4,',
+                '}).scope()',
+                'hat: 1',
+            ].join('\n');
+            const res = await executeSlotSubprograms(
+                committed,
+                schemas,
+                new SlotRegistry(),
+                slotTranspiler,
+                { editorSource: editor, sampleRate: 48_000 },
+            );
+            expect(res.status).toBe('ok');
+            if (res.status !== 'ok') return;
+            expect(Math.max(...Object.values(res.execution.callEndLines))).toBe(
+                4,
+            );
+        },
+    );
 
     it('refuses an update whose emitted program has an error, unless it falls in an untargeted slot', async () => {
         const registry = new SlotRegistry();

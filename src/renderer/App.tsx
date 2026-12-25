@@ -479,7 +479,7 @@ function App() {
                             />
                             <PatchEditor
                                 value={patchCode}
-                                shownBufferId={patch.shownBufferId}
+                                highlightedBufferId={patch.highlightedBufferId}
                                 stepLocations={patchUi.stepLocations}
                                 currentFile={activeBufferId}
                                 viewStates={files.viewStates}

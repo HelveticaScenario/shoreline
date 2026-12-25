@@ -2,7 +2,6 @@ mod mixer;
 mod module_ids;
 mod signal_refs;
 
-use modular_core::params::ARGUMENT_SPANS_KEY;
 use modular_core::types::{ModuleSchema, ModuleSpec, PatchGraph};
 use napi_derive::napi;
 use serde::{Deserialize, Serialize};
@@ -157,11 +156,6 @@ pub(crate) fn validate_patch(
         // references point to existing modules and valid output ports.
         let first_cable_error = errors.len();
         for (param_name, param_value) in param_obj {
-            // Skip internal metadata fields used for editor features (argument spans tracking).
-            if param_name == ARGUMENT_SPANS_KEY {
-                continue;
-            }
-
             let field = format!("params.{}", param_name);
 
             // Skip unknown param names — deserr rejects those via deny_unknown_fields.

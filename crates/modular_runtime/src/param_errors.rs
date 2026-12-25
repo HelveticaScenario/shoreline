@@ -1,17 +1,14 @@
 use deserr::{DeserializeError, ErrorKind, IntoValue, MergeWithError, ValuePointerRef};
-use std::collections::HashMap;
 use std::fmt;
 use std::ops::ControlFlow;
 
-/// Accumulates all deserialization errors with source location context.
+/// Accumulates all deserialization errors.
 ///
 /// Uses `ControlFlow::Continue` to collect all errors rather than failing on first.
 #[derive(Debug, Clone, Default)]
 pub struct ModuleParamErrors {
     /// All accumulated errors, each with field path and message.
     errors: Vec<ParamError>,
-    /// Source spans extracted from `__argument_spans` field.
-    spans: HashMap<String, (u32, u32)>,
 }
 
 #[derive(Debug, Clone)]
@@ -64,13 +61,6 @@ fn location_to_field(location: ValuePointerRef<'_>) -> String {
 }
 
 impl ModuleParamErrors {
-    pub fn new(spans: HashMap<String, (u32, u32)>) -> Self {
-        Self {
-            errors: Vec::new(),
-            spans,
-        }
-    }
-
     pub fn add(&mut self, field: String, message: String) {
         self.errors.push(ParamError { field, message });
     }
@@ -81,11 +71,6 @@ impl ModuleParamErrors {
 
     pub fn is_empty(&self) -> bool {
         self.errors.is_empty()
-    }
-
-    /// Get the span for a field name, if source spans were provided.
-    pub fn get_span_for_field(&self, field: &str) -> Option<(u32, u32)> {
-        self.spans.get(field).copied()
     }
 }
 

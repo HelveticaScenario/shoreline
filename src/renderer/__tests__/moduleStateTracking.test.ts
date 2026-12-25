@@ -3,28 +3,17 @@
 import type { editor } from 'monaco-editor';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { StepLocations } from '../../shared/ipcTypes';
-import { realTextModel } from '../app/__tests__/textModel';
+import { highlights, realTextModel } from '../app/__tests__/textModel';
 import { startModuleStatePolling } from '../components/monaco/moduleStateTracking';
 
-const ACTIVE = 'active-seq-step';
 type Spans = [number, number][];
 type Song = ReturnType<typeof realTextModel>;
-
-/** The highlighted steps of `model`: where each starts, and its text. */
-const highlights = (model: editor.ITextModel) =>
-    model
-        .getAllDecorations()
-        .filter((d) => d.options.className === ACTIVE)
-        .map((d) => [
-            model.getOffsetAt(d.range.getStartPosition()),
-            model.getValueInRange(d.range),
-        ]);
 
 /** The ids of the anchors that steps are highlighted from. */
 const anchors = (model: editor.ITextModel) =>
     model
         .getAllDecorations()
-        .filter((d) => d.options.className !== ACTIVE)
+        .filter((d) => d.options.className !== 'active-seq-step')
         .map((d) => d.id);
 
 /** The state of one module whose pattern plays `source`. */
@@ -55,7 +44,6 @@ const track = (
     const stop = startModuleStatePolling({
         getModel: typeof song === 'function' ? song : () => song.model,
         getModuleStates,
-        pollInterval: 50,
         stepLocations,
     });
     return {
@@ -249,10 +237,13 @@ describe('the anchors of an arrangement', () => {
         let section: 0 | 1 = 0;
         const { poll, stop } = track(song, RAN, () => arranged(section));
         await poll();
-        song.type(0, '// x\n');
+        // Only an anchor tells which of two copies plays.
+        song.type(0, `${SONG}\n`);
         section = 1;
         await poll();
-        expect(highlights(song.model)).toEqual([[SECOND + 6, 'c']]);
+        expect(highlights(song.model)).toEqual([
+            [SONG.length + 1 + SECOND + 1, 'c'],
+        ]);
         stop();
     });
 

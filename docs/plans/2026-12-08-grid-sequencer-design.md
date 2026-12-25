@@ -105,7 +105,7 @@ hats: $tr808.hiHat(drums.k.ch).amp(drums.k.ch._velocity);
     - A word that isn't a symbol is an error: "`tom` isn't in the kit: bd sd ch". Any other value is one too: "a kit plays its symbols (bd sd ch), not `3`".
     - Only value sources are resolved: a `.struct` pattern and `.fast`/`.beat` factors keep their atoms.
 - **A word without a kit:** when the pattern is played, a word atom in a pattern with no kit is an error: "`bd` names a kit hit: play it in a kit, with .kit(['bd', …])". Patterns that parsed before never contain one, so nothing breaks. A number running into a letter (`2v`) stays a parse error rather than a number and a word.
-- **Wire payload:** `{ __kind: 'KitPattern', pattern, symbols, argument_spans }`, a wrapper like `.fast`'s, whose `pattern` already holds the resolved atoms. Rust lowers a `Kit` atom to a 0 V `SeqValue::Voltage` carrying `lane`, so velocity marks and every pattern method treat a hit as they treat a note.
+- **Wire payload:** `{ __kind: 'KitPattern', pattern, symbols }`, a wrapper like `.fast`'s, whose `pattern` already holds the resolved atoms. Rust lowers a `Kit` atom to a 0 V `SeqValue::Voltage` carrying `lane`, so velocity marks and every pattern method treat a hit as they treat a note.
 
 ## B.3 Engine (`$cycle`)
 
@@ -187,7 +187,7 @@ interface KitPattern<K extends string> extends PatternModule {
 A `` $`…` `` literal becomes a JavaScript pattern object, which `const`s, pattern methods, interpolation and functions can reshape before any `$cycle` sees it. Its link to the engine only exists when the patch is evaluated. `$grid` is a control, like `$slider`: the grid writes the string, and the engine plays exactly that string, without evaluating the patch, so other edits that haven't been applied stay unapplied.
 
 - **Identity:** call order, like `$cycle`. The n-th `$grid` the patch calls is `$grid-n`. Evaluating carries state across with the similarity remap. The ID is what a tab selects (§5.1) and what `setModuleParam` targets.
-- **Finding the string:** the factory records the steps argument's span (`__argument_spans`), as `$cycle` does, plus the span of the call's argument list for a `$grid()` with no string. The editor's highlighting already keeps these as tracked ranges (`moduleStateTracking.ts`), so they follow edits made around them since the last evaluation. Write-back uses them.
+- **Finding the string:** the factory records the steps argument's span (`setPatternLiterals`), as it does for `$cycle`, plus the span of the call's argument list for a `$grid()` with no string. The editor's highlighting already keeps these as tracked ranges (`moduleStateTracking.ts`), so they follow edits made around them since the last evaluation. Write-back uses them.
 
 ## 2. The DSL
 

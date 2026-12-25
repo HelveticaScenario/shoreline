@@ -4,7 +4,7 @@
  * payload behind it.
  */
 
-import type { PatchLocation } from '@shoreline/lang';
+import type { PatchLocation, SourceSpan } from '@shoreline/lang';
 import {
     captureSourceLocation,
     withSourceLocation,
@@ -24,6 +24,16 @@ const BUILT_AT = new WeakMap<object, PatchLocation | undefined>();
 
 /** Every pattern payload, with the top-level binding active when it was built. */
 const BUILT_IN_BINDING = new WeakMap<object, string | null>();
+
+/**
+ * Where a pattern's sources are written in the patch, in the order the engine
+ * numbers them: each `$arrange` section's, and those of the pattern a method
+ * wraps before the method's own. Undefined for a source whose text is not
+ * written out at the call.
+ */
+export type PatternSpans = readonly (SourceSpan | undefined)[];
+
+const SOURCE_SPANS = new WeakMap<object, PatternSpans>();
 
 /**
  * `$cycle` params a pattern carries from `.playhead`, `.ribbon`, `.groove`,
@@ -50,17 +60,25 @@ let activeBindings: PatternBindings | null = null;
 
 /**
  * Record `payload` as the wire payload of the pattern `handle`, built by the
- * running script call, with the `$cycle` settings it carries.
+ * running script call, with where its sources are written and the `$cycle`
+ * settings it carries.
  */
 export function registerPattern(
     handle: object,
     payload: object,
+    spans: PatternSpans,
     settings: CycleSettings,
 ): void {
     PAYLOADS.set(handle, payload);
     BUILT_AT.set(payload, captureSourceLocation());
     BUILT_IN_BINDING.set(payload, activeBindings?.currentBinding ?? null);
+    SOURCE_SPANS.set(payload, spans);
     CYCLE_SETTINGS.set(payload, settings);
+}
+
+/** Where a pattern's sources are written; none for anything else. */
+export function patternSpans(pattern: unknown): PatternSpans {
+    return SOURCE_SPANS.get(patternPayload(pattern) as object) ?? [];
 }
 
 /** The `$cycle` settings a pattern carries; none for anything else. */

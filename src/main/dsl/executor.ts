@@ -11,8 +11,6 @@ import {
     note,
     deriveLaneCountChecked,
     spreadNoteLiterals,
-    ARGUMENT_SPANS_KEY,
-    type ArgumentSpans,
 } from './factories';
 import {
     captureSourceLocation,
@@ -114,18 +112,6 @@ export interface DSLExecutionResult {
     outputResolutions: OutputResolutionRecord[];
     /** The channels of every module the script built from a file */
     moduleChannels: ModuleChannelsRecord[];
-}
-
-/** The spans of the literals given to each module of `patch`, by its id. */
-function literalsOf({ modules }: PatchGraph): StepLocations['literals'] {
-    return Object.fromEntries(
-        modules.flatMap(({ id, params }) => {
-            const spans = (params as { [ARGUMENT_SPANS_KEY]?: ArgumentSpans })[
-                ARGUMENT_SPANS_KEY
-            ];
-            return spans ? [[id, spans]] : [];
-        }),
-    );
 }
 
 /** What the engine reports about a decoded WAV or media audio track. */
@@ -1187,7 +1173,9 @@ ${jsCode}
                         parts,
                     ]),
                 ),
-                literals: literalsOf(patch),
+                literals: Object.fromEntries(
+                    resultBuilder.getPatternLiterals(),
+                ),
                 source: compiled.source,
             },
             video: videoGraph === null ? null : compileVideoGraph(videoGraph),

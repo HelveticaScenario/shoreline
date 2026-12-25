@@ -2,8 +2,8 @@ import { describe, expect, test } from 'vitest';
 import { PatchPositions } from '@shoreline/lang';
 import type { ScopeWithLocation } from '../GraphBuilder';
 import {
-    argumentTexts,
     compiledPatch,
+    literalTexts,
     runFailure,
     runPatch,
     wordAt,
@@ -53,13 +53,12 @@ describe('a patch', () => {
     });
 
     test.each([
-        ['a string', "a: $saw('c2')", ["'c2'"]],
-        ['a number', 'a: $saw(1.25)', ['1.25']],
-        ['a pattern', 'a: $sine($`c4 e4 g4`)', ['`c4 e4 g4`']],
-        ['a := pattern', 'a: $sine(seq := $`c4 e4`)', ['`c4 e4`']],
-        ['an array', "a: $saw(['c2', 'e2'])", ["'c2'", "'e2'"]],
-    ])('%s keeps its whole span', (_what, source, texts) => {
-        expect(argumentTexts(source)).toEqual(texts);
+        ['a pattern', 'a: $sine($`c4 e4 g4`)', '`c4 e4 g4`'],
+        ['a := pattern', 'a: $sine(seq := $`c4 e4`)', '`c4 e4`'],
+    ])('%s keeps its whole span', (_what, source, text) => {
+        expect(literalTexts(source)).toEqual({
+            'a/$cycle-1': { pattern: text },
+        });
     });
 
     test('a value in a pattern leads to the whole of what its name holds', () => {
@@ -79,19 +78,10 @@ describe('a patch', () => {
             'b: $saw(seq)',
             'c: $sine(seq)',
         );
-        const spans: { start: number; end: number }[] = [];
-        JSON.stringify(runPatch(source).patch, (key, value) => {
-            if (key === 'argument_span') {
-                spans.push(value);
-            } else if (key === 'argument_spans') {
-                spans.push(value[0]);
-            }
-            return value as unknown;
-        });
-        expect(spans.length).toBeGreaterThan(2);
-        for (const { end, start } of spans) {
-            expect(source.slice(start, end)).toBe('`c e g`');
-        }
+        expect(Object.values(literalTexts(source))).toEqual([
+            { 'pattern.0': '`c e g`' },
+            { pattern: '`c e g`' },
+        ]);
     });
 
     test('a call ends on a line', () => {

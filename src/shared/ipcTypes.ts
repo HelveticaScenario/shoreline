@@ -285,8 +285,8 @@ export interface StepLocations {
     /** The text that ran, which these are places in. */
     source: string;
     /**
-     * The literals given to each module, by its id and then by the param or
-     * pattern source (`pattern.0`) the engine reports steps under.
+     * The literals of each module's pattern, by the module's id and then by
+     * the param or source (`pattern.0`) the engine reports steps under.
      */
     literals: Record<string, Record<string, SourceSpan>>;
     /** The named values of each template, by the template's `start:end`. */

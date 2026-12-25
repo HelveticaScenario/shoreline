@@ -7,30 +7,20 @@ import { slotTranspiler } from '../../lsp/__tests__/tscCompiler';
 import { executeSlotSubprograms } from '../../main/dsl/slotExecutor';
 import { SlotRegistry } from '../../main/dsl/slotRegistry';
 import { executeResultOf } from '../../main/executeResult';
-import { realTextModel } from '../app/__tests__/textModel';
+import { highlights, realTextModel } from '../app/__tests__/textModel';
 import { startModuleStatePolling } from '../components/monaco/moduleStateTracking';
 
-/**
- * Runs `source` for an editor holding `live`: at the run, as a session's
- * guests do, or once `live` replaced it, as a reloaded window does.
- */
-async function ran(source: string, live: string, when: 'run' | 'reload') {
+/** Runs `source` for an editor holding `live`. */
+async function ran(source: string, live: string) {
     const sub = await executeSlotSubprograms(
         source,
         schemas,
         new SlotRegistry(),
         slotTranspiler,
-        {
-            sampleRate: 48_000,
-            ...(when === 'run' && { editorSource: live }),
-        },
+        { editorSource: live, sampleRate: 48_000 },
     );
     if (sub.status !== 'ok') {
         throw new Error(JSON.stringify(sub));
-    }
-    if (when === 'reload') {
-        sub.remapForEditor(source);
-        sub.remapForEditor(live);
     }
     return executeResultOf(
         sub.execution,
@@ -39,38 +29,23 @@ async function ran(source: string, live: string, when: 'run' | 'reload') {
     );
 }
 
-/** Where the highlights in `model` are, in order. */
-export const highlighted = (model: editor.ITextModel) =>
-    model
-        .getAllDecorations()
-        .filter((d) => d.options.className === 'active-seq-step')
-        .map((d) => d.range)
-        .sort(
-            (a, b) =>
-                model.getOffsetAt(a.getStartPosition()) -
-                model.getOffsetAt(b.getStartPosition()),
-        );
-
 /** The text of each highlight in `model`, in order. */
-const highlights = (model: editor.ITextModel) =>
-    highlighted(model).map((range) => model.getValueInRange(range));
+const highlightedTexts = (model: editor.ITextModel) =>
+    highlights(model).map(([, text]) => text);
 
 /** The text of each highlight in `model`, with the line it is on. */
 const highlightsByLine = (model: editor.ITextModel) =>
-    highlighted(model).map(
-        (range) => `${range.startLineNumber}: ${model.getValueInRange(range)}`,
+    highlights(model).map(
+        ([offset, text]) =>
+            `${model.getPositionAt(offset).lineNumber}: ${text}`,
     );
 
 export const poll = () => vi.advanceTimersByTimeAsync(50);
 let stop = () => {};
 
 /** An editor holding `live` while every step of a run of `source` plays. */
-export async function playing(
-    source: string,
-    live = source,
-    when: 'run' | 'reload' = 'run',
-) {
-    const { appliedPatch, stepLocations } = await ran(source, live, when);
+export async function playing(source: string, live = source) {
+    const { appliedPatch, stepLocations } = await ran(source, live);
     const states = Object.fromEntries(
         appliedPatch!.modules
             .filter(({ moduleType }) => moduleType === '$cycle')
@@ -95,25 +70,42 @@ export async function playing(
         stepLocations: stepLocations!,
     });
     await poll();
-    /** Puts `text` in place of the first `was`, as one undo step. */
-    const edit = async (was: string, text: string) => {
-        const at = song.text().indexOf(was);
+    /**
+     * Puts each text in place of the first of what is paired with it, as one
+     * undo step and between two polls.
+     */
+    const editAll = async (...changes: [was: string, text: string][]) => {
         song.model.pushStackElement();
-        song.type(at, text, at + was.length);
+        for (const [was, text] of changes) {
+            const at = song.text().indexOf(was);
+            song.type(at, text, at + was.length);
+        }
         song.model.pushStackElement();
         await poll();
-        return highlights(song.model);
+        return highlightedTexts(song.model);
+    };
+    const edit = (was: string, text: string) => editAll([was, text]);
+    /** Types `text` in front of the first `before`, polling at every key. */
+    const typeBefore = async (before: string, text: string) => {
+        const at = song.text().indexOf(before);
+        for (let i = 0; i < text.length; i++) {
+            song.type(at + i, text[i]);
+            await poll();
+        }
+        return highlightedTexts(song.model);
     };
     const undo = async () => {
         song.undo();
         await poll();
-        return highlights(song.model);
+        return highlightedTexts(song.model);
     };
     return {
         edit,
+        editAll,
         lines: () => highlightsByLine(song.model),
-        shown: highlights(song.model),
+        shown: highlightedTexts(song.model),
         song,
+        typeBefore,
         undo,
     };
 }

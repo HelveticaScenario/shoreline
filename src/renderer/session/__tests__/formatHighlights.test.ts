@@ -1,12 +1,12 @@
 // The playing step stays highlighted on every peer when one of them formats
-// the patch, whichever lines that joins or splits.
+// the patch, whichever lines that joins or splits, or edits another step.
 import type { editor } from 'monaco-editor';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
 import { LineIndex } from '@shoreline/lang';
 import { formatShorelineText, minimalTextEdits } from '../../../lsp/formatting';
 import { resolvePrettierOptions } from '../../../shared/dsl/prettierOptions';
-import { realTextModel } from '../../app/__tests__/textModel';
+import { highlights, realTextModel } from '../../app/__tests__/textModel';
 import { startModuleStatePolling } from '../../components/monaco/moduleStateTracking';
 import { toMonacoEdit } from '../../components/monaco/positions';
 import type { YjsModelBinding } from '../yjsModelBinding';
@@ -21,7 +21,7 @@ async function twoPeers(source: string) {
     const state = Y.encodeStateAsUpdate(doc);
     const bindings: YjsModelBinding[] = [];
     const peers = [0, 1].map((index) => {
-        const { model } = realTextModel(source);
+        const { model, type } = realTextModel(source);
         let applyingRemote = false;
         const binding = bindingOver(
             { [FILE]: model },
@@ -42,7 +42,7 @@ async function twoPeers(source: string) {
                 binding.applyLocalChanges(FILE, changes);
             }
         });
-        return { model, undo: () => binding.undo(FILE) };
+        return { model, type, undo: () => binding.undo(FILE) };
     });
     await flushMicrotasks();
     return peers;
@@ -69,30 +69,26 @@ async function format(model: editor.ITextModel): Promise<string> {
     return formatted;
 }
 
-const highlights = (model: editor.ITextModel) =>
-    model
-        .getAllDecorations()
-        .filter((d) => d.options.className === 'active-seq-step')
-        .map((d) => [
-            model.getOffsetAt(d.range.getStartPosition()),
-            model.getValueInRange(d.range),
-        ]);
-
 const PATTERN = '0 1 4';
 /** Where the last step of the one pattern in `text` is. */
 const step = (text: string) => [[text.indexOf(PATTERN) + 4, '4']];
 
-/** Polls a run of `source` that plays the pattern's last step. */
-function play(model: editor.ITextModel, source: string) {
-    const start = source.indexOf(PATTERN) - 1;
+/** Polls a run of `source` that plays the step at `played` of `pattern`. */
+function play(
+    model: editor.ITextModel,
+    source: string,
+    pattern = PATTERN,
+    played: [number, number] = [4, 5],
+) {
+    const start = source.indexOf(pattern) - 1;
     const state = {
         all_spans: [
             [0, 1],
             [2, 3],
             [4, 5],
         ],
-        source: PATTERN,
-        spans: [[4, 5]],
+        source: pattern,
+        spans: [played],
     };
     return startModuleStatePolling({
         getModel: () => model,
@@ -102,7 +98,7 @@ function play(model: editor.ITextModel, source: string) {
         stepLocations: {
             interpolations: {},
             literals: {
-                seq: { pattern: { end: start + PATTERN.length + 2, start } },
+                seq: { pattern: { end: start + pattern.length + 2, start } },
             },
             source,
         },
@@ -155,6 +151,27 @@ describe.each([
         expect(highlights(theirs.model)).toEqual(step(formatted));
         stops.forEach((stop) => stop());
     });
+});
+
+test.each<[what: string, played: [number, number], isLeft: boolean]>([
+    ['goes dark', [0, 1], false],
+    ['leaves the like one after it lit', [2, 3], true],
+])('a step a peer deletes %s on both', async (_, played, isLeft) => {
+    const source = "bass: $saw($cycle('0 0 4'))\n";
+    const start = source.indexOf('0 0 4');
+    const [mine, theirs] = await twoPeers(source);
+    const models = [mine.model, theirs.model];
+    const stops = models.map((model) => play(model, source, '0 0 4', played));
+    await poll();
+    mine.type(start, '', start + 2);
+    await poll();
+    const left = isLeft ? [[start, '0']] : [];
+    expect(models.map(highlights)).toEqual([left, left]);
+    mine.undo();
+    await poll();
+    const all = [[start + played[0], '0']];
+    expect(models.map(highlights)).toEqual([all, all]);
+    stops.forEach((stop) => stop());
 });
 
 test('a model brought back to its shared text keeps the step', async () => {

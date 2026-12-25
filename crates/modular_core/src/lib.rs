@@ -5,13 +5,13 @@
 
 pub use modular_pattern as pattern_system;
 pub use modular_runtime::{
-    ARGUMENT_SPANS_KEY, BlockPort, Buffer, BufferData, CachedParams, CloneableParams,
-    DeserializedParams, ExternalClockState, LaneSum, LaneSumExt, Module, ModuleSchema, ModuleSpec,
-    PORT_MAX_LANES, ParamsDeserializer, Patch, PatchGraph, PolyOutput, PolySignal, PolySignalExt,
-    ProcessingMode, ROOT_ID, ROOT_OUTPUT_PORT, SampleBuffer, Sampleable, SampleableConstructor,
-    SampleableMap, Settlement, Signal, SignalExt, SignalParamSchema, StereoLayout, Wav, WavData,
-    block_input, block_port, bounds, drawing, fm, module_docs, module_state, param_errors, params,
-    patch, poly, profiling, reference_category, strip_argument_spans, types,
+    BlockPort, Buffer, BufferData, CachedParams, CloneableParams, DeserializedParams,
+    ExternalClockState, LaneSum, LaneSumExt, Module, ModuleSchema, ModuleSpec, PORT_MAX_LANES,
+    ParamsDeserializer, Patch, PatchGraph, PolyOutput, PolySignal, PolySignalExt, ProcessingMode,
+    ROOT_ID, ROOT_OUTPUT_PORT, SampleBuffer, Sampleable, SampleableConstructor, SampleableMap,
+    Settlement, Signal, SignalExt, SignalParamSchema, StereoLayout, Wav, WavData, block_input,
+    block_port, bounds, drawing, fm, module_docs, module_state, param_errors, params, patch, poly,
+    profiling, reference_category, types,
 };
 
 pub mod dsp;

@@ -28,10 +28,7 @@ pub use patch::{Patch, Settlement, StereoLayout, stereo_layouts_from_schemas};
 
 pub use poly::{LaneSum, LaneSumExt, PORT_MAX_LANES, PolyOutput, PolySignal, PolySignalExt};
 
-pub use params::{
-    ARGUMENT_SPANS_KEY, CachedParams, CloneableParams, DeserializedParams, ParamsDeserializer,
-    strip_argument_spans,
-};
+pub use params::{CachedParams, CloneableParams, DeserializedParams, ParamsDeserializer};
 
 pub use types::{
     Buffer, BufferData, ExternalClockState, Module, ModuleSchema, ModuleSpec, PatchGraph,

@@ -9,9 +9,9 @@ import { startModuleStatePolling } from '../monaco/moduleStateTracking';
 
 interface CodeDecorationsParams {
     editor: editor.IStandaloneCodeEditor | null;
-    monaco: Monaco | null;
     /** The buffer whose patch is playing, or null. */
-    shownBufferId: string | null;
+    highlightedBufferId: string | null;
+    monaco: Monaco | null;
     /** Where that patch's pattern steps are written. */
     stepLocations: StepLocations | null;
 }
@@ -23,23 +23,23 @@ interface CodeDecorationsParams {
  */
 export function useCodeDecorations({
     editor,
+    highlightedBufferId,
     monaco,
-    shownBufferId,
     stepLocations,
 }: CodeDecorationsParams) {
     // The highlights go on the playing buffer's model whether or not the
     // editor shows it, so the performance window shows them too.
     useEffect(() => {
-        if (!monaco || !shownBufferId || !stepLocations) {
+        if (!monaco || !highlightedBufferId || !stepLocations) {
             return;
         }
-        const uri = monaco.Uri.parse(formatPath(shownBufferId));
+        const uri = monaco.Uri.parse(formatPath(highlightedBufferId));
         return startModuleStatePolling({
             getModel: () => monaco.editor.getModel(uri),
             getModuleStates: fetchModuleStates,
             stepLocations,
         });
-    }, [monaco, shownBufferId, stepLocations]);
+    }, [highlightedBufferId, monaco, stepLocations]);
 
     useEffect(() => {
         if (!editor) {

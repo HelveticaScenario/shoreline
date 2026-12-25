@@ -21,11 +21,9 @@ interface ModuleStatePollingParams {
     getModuleStates: () => Promise<Record<string, unknown>>;
     /** Where the playing patch's steps are written. */
     stepLocations: StepLocations;
-    /** CSS class for active spans (default: 'active-seq-step') */
-    activeClassName?: string;
-    /** Polling interval in ms (default: 50) */
-    pollInterval?: number;
 }
+
+const POLL_INTERVAL_MS = 50;
 
 /**
  * Highlights the playing patch's steps until the returned function is called,
@@ -35,8 +33,6 @@ export function startModuleStatePolling({
     getModel,
     getModuleStates,
     stepLocations,
-    activeClassName = 'active-seq-step',
-    pollInterval = 50,
 }: ModuleStatePollingParams): () => void {
     let shown: { anchors: PatchStepAnchors; ids: string[] } | null = null;
     // A poll in flight when the patch leaves must not draw afterwards.
@@ -80,7 +76,10 @@ export function startModuleStatePolling({
             shown.ids = model.deltaDecorations(
                 shown.ids,
                 playing.map((range) => ({
-                    options: { className: activeClassName, isWholeLine: false },
+                    options: {
+                        className: 'active-seq-step',
+                        isWholeLine: false,
+                    },
                     range,
                 })),
             );
@@ -89,7 +88,7 @@ export function startModuleStatePolling({
         }
     };
     void poll();
-    const interval = setInterval(poll, pollInterval);
+    const interval = setInterval(poll, POLL_INTERVAL_MS);
 
     return () => {
         stopped = true;

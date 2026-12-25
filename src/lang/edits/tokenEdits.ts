@@ -4,7 +4,7 @@ import { diffEdit, type SourceEdit } from '../textEdit';
 const MAX_DISTANCE = 4000;
 
 /** The words and the other visible characters of `text`. */
-function tokensOf(text: string): { start: number; text: string }[] {
+export function tokensOf(text: string): { start: number; text: string }[] {
     return Array.from(
         text.matchAll(/[\p{L}\p{N}_$]+|\S/gu),
         ({ 0: token, index }) => ({ start: index, text: token }),

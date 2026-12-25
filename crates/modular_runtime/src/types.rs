@@ -457,8 +457,7 @@ pub trait Module {
     /// Register this module's params deserializer in the provided map.
     ///
     /// The key is the module type string (e.g. "sine"). The value is a function
-    /// that deserializes a JSON params object (with `__argument_spans` already
-    /// stripped) into a `CachedParams`.
+    /// that deserializes a JSON params object into a `CachedParams`.
     fn install_params_deserializer(map: &mut HashMap<String, crate::params::ParamsDeserializer>);
 }
 

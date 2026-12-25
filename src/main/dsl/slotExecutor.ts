@@ -61,7 +61,6 @@ export async function executeSlotSubprograms(
     const frame: LocationFrame = targetSlotIds
         ? {
               ranges: assembledSlotRanges(plan.orderedCommitted),
-              slots: plan.orderedCommitted,
               text: candidate.tree.source,
           }
         : treeFrame(tree);

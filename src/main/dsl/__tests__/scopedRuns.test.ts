@@ -82,6 +82,28 @@ describe('the line an error of a scoped run names', () => {
         expect(error).not.toMatch(/line/);
     });
 
+    it('is that of the failing text, in a statement that does not parse', async () => {
+        const made = ['bass: $saw(', '  1 2', ')'];
+        expect(
+            await errorsOf(
+                update(new SlotRegistry(), made, undefined, [
+                    ...comments,
+                    ...made,
+                ]),
+            ),
+        ).toEqual([expect.stringMatching(/\(line 7\)$/)]);
+    });
+
+    it('is that of the failing text, below a comment someone else wrote above it', async () => {
+        const made = ["bass: $saw('c2')", '  .lpf(', '    $hzToV(-3))'];
+        const live = [...made.slice(0, 2), '    // bright', made[2]];
+        expect(
+            await errorsOf(update(new SlotRegistry(), made, undefined, live)),
+        ).toEqual([
+            expect.stringMatching(/Frequency must be positive.*\(line 4\)$/),
+        ]);
+    });
+
     it('is that of the live buffer when the run comes from a text made for it', async () => {
         const registry = await playing('lead: $sine(1)');
         const made = ['const k = -3', 'lead: $sine($hzToV(k))'];

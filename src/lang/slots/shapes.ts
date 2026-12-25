@@ -76,6 +76,7 @@ export const patchSlots = oncePer(
                 declaredNames: found?.declaredNames ?? [],
                 hoisted: node !== null && found !== null && found.hoisted,
                 id: found ? ids.take(found.key) : ids.takeBroken(),
+                key: found?.key ?? 'broken',
                 kind: found?.kind ?? ('broken' as const),
                 name: found?.name ?? null,
                 node,
