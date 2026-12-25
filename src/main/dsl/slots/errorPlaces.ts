@@ -1,13 +1,11 @@
 import {
     LineIndex,
+    pairSlots,
     type PatchDocumentTree,
     type SourceSpan,
 } from '@shoreline/lang';
 import { lineSuffix } from '../captureSourceLocation';
 import { buildOffsetMapper } from './offsetMapper';
-
-/** A line that a run's error names, and the text around its number. */
-const NAMED_LINE = / at line (\d+)| ?\(line (\d+)\)/g;
 
 /**
  * Names the lines of errors in the patch `ran` as lines of `editor`: that of
@@ -16,50 +14,36 @@ const NAMED_LINE = / at line (\d+)| ?\(line (\d+)\)/g;
  */
 export function errorPlaces(ran: PatchDocumentTree, editor: PatchDocumentTree) {
     const { mapOffset } = buildOffsetMapper(ran, editor);
+    const pairs = pairSlots(ran.slots, editor.slots);
     const ranLines = new LineIndex(ran.source);
     const editorLines = new LineIndex(editor.source);
+    const editorLineOf = (offset: number) =>
+        editorLines.positionAt(offset).line + 1;
 
     const lineOf = ({ end, start }: SourceSpan): number | null => {
         if (ran.source === editor.source) {
-            return editorLines.positionAt(start).line + 1;
+            return editorLineOf(start);
         }
         for (let offset = start; offset <= end; offset++) {
             const mapped = mapOffset(offset);
             if (mapped !== null) {
-                return editorLines.positionAt(mapped).line + 1;
+                return editorLineOf(mapped);
             }
         }
         const slot = ran.slots.find(
             ({ span }) => span.start <= end && start <= span.end,
         );
-        const inEditor = slot && editor.byId.get(slot.id);
-        return inEditor
-            ? editorLines.positionAt(inEditor.span.start).line + 1
-            : null;
+        const inEditor = slot && pairs.get(slot);
+        return inEditor ? editorLineOf(inEditor.span.start) : null;
     };
 
     return {
-        /** `message` with each line it names as the editor has it. */
-        inMessage: (message: string): string =>
-            ran.source === editor.source
-                ? message
-                : message.replace(
-                      NAMED_LINE,
-                      (
-                          named: string,
-                          atLine: string | undefined,
-                          inParens: string | undefined,
-                      ) => {
-                          const line = Number(atLine ?? inParens) - 1;
-                          const found = lineOf({
-                              end: ranLines.offsetAt(line, Infinity),
-                              start: ranLines.offsetAt(line, 0),
-                          });
-                          return found === null
-                              ? ''
-                              : named.replace(/\d+/, String(found));
-                      },
-                  ),
+        /** The line to name for `line` of the patch that ran, or null. */
+        namedLine: (line: number): number | null =>
+            lineOf({
+                end: ranLines.offsetAt(line - 1, Infinity),
+                start: ranLines.offsetAt(line - 1, 0),
+            }),
         /** The ` (line N)` of an error at `span` of what ran. */
         suffixAt: (span: SourceSpan): string => {
             const line = lineOf(span);

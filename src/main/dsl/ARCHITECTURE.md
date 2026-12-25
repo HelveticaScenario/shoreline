@@ -96,8 +96,10 @@ and panels beside their code. It also finds the call's literals in the run table
 Their spans travel in the module's parameters, so that notes can light up as they
 play.
 
-A session run plays merged text that may differ from the text in the editor, so
-`slots/locationRemap.ts` moves every location onto what the editor holds.
+A session run plays merged text that may differ from the text in the editor.
+`slots/locationRemap.ts` keeps every location as it ran and moves it onto the text
+the editor holds, each time that is asked for. An error names the editor's line
+from the start (`slots/errorPlaces.ts`), so nothing rewrites a finished message.
 
 ## Tracks, buses and groups
 
@@ -162,7 +164,8 @@ buses are written by hand in `libGen/`, so a new method on a class in
   another realm, so the test fails. Use `Array.isArray`, or `isPlainObject` from
   `plainObject.ts`.
 - **Give every new record with a location to `slots/locationRemap.ts`.** Otherwise it
-  points at the wrong code in a session.
+  points at the wrong code in a session. An error message gets its line from
+  `lineSuffix` or `atLine` (`captureSourceLocation.ts`) for the same reason.
 - **Add modules through `buildModule`.** It removes the module if the call throws,
   since a patch may catch the error and play on.
 - **A module's name and a collection's method cannot clash.** List a new method in

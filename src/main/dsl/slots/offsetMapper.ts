@@ -1,4 +1,4 @@
-import { lcsPairs, type PatchDocumentTree } from '@shoreline/lang';
+import { lcsPairs, pairSlots, type PatchDocumentTree } from '@shoreline/lang';
 import { tokenizer, tokTypes, type TokenType } from 'acorn';
 
 interface SourceToken {
@@ -40,6 +40,24 @@ function tokenizeSlotSource(source: string): SourceToken[] {
         // Alignment covers the tokens read so far.
     }
     return tokens;
+}
+
+/** The last of `items` that `isReached` holds for, as it does for all before. */
+function lastReached<T>(
+    items: readonly T[],
+    isReached: (item: T) => boolean,
+): T | undefined {
+    let count = 0;
+    let end = items.length;
+    while (count < end) {
+        const middle = (count + end) >> 1;
+        if (isReached(items[middle])) {
+            count = middle + 1;
+        } else {
+            end = middle;
+        }
+    }
+    return items[count - 1];
 }
 
 interface LocalOffsetMapper {
@@ -130,36 +148,22 @@ function buildAlignedLocalOffsetMapper(
 
     return {
         mapPoint(localOffset: number): number | null {
-            let lo = 0;
-            let hi = exactSpans.length - 1;
-            while (lo <= hi) {
-                const mid = (lo + hi) >> 1;
-                const seg = exactSpans[mid];
-                if (localOffset < seg.cStart) {
-                    hi = mid - 1;
-                } else if (localOffset >= seg.cEnd) {
-                    lo = mid + 1;
-                } else {
-                    return seg.lStart + (localOffset - seg.cStart);
-                }
-            }
-            return pointMaps.get(localOffset) ?? null;
+            const seg = lastReached(
+                exactSpans,
+                ({ cStart }) => cStart <= localOffset,
+            );
+            return seg && localOffset < seg.cEnd
+                ? seg.lStart + (localOffset - seg.cStart)
+                : (pointMaps.get(localOffset) ?? null);
         },
         mapSpanEnd(localOffset: number): number | null {
-            let lo = 0;
-            let hi = exactSpans.length - 1;
-            while (lo <= hi) {
-                const mid = (lo + hi) >> 1;
-                const seg = exactSpans[mid];
-                if (localOffset <= seg.cStart) {
-                    hi = mid - 1;
-                } else if (localOffset > seg.cEnd) {
-                    lo = mid + 1;
-                } else {
-                    return seg.lStart + (localOffset - seg.cStart);
-                }
-            }
-            return null;
+            const seg = lastReached(
+                exactSpans,
+                ({ cStart }) => cStart < localOffset,
+            );
+            return seg && localOffset <= seg.cEnd
+                ? seg.lStart + (localOffset - seg.cStart)
+                : null;
         },
     };
 }
@@ -182,8 +186,10 @@ export function buildOffsetMapper(
     from: PatchDocumentTree,
     to: PatchDocumentTree,
 ): OffsetMapper {
-    const slots = from.slots.map(({ id, sourceText, span }) => {
-        const now = to.byId.get(id);
+    const pairs = pairSlots(from.slots, to.slots);
+    const slots = from.slots.map((slot) => {
+        const { sourceText, span } = slot;
+        const now = pairs.get(slot);
         const isSame = now?.sourceText === sourceText;
         let aligned: LocalOffsetMapper | null = null;
         return {
@@ -204,10 +210,12 @@ export function buildOffsetMapper(
             start: now?.span.start ?? 0,
         };
     });
+    const slotWith = (start: number, end: number) => {
+        const slot = lastReached(slots, ({ span }) => span.start <= start);
+        return slot && end <= slot.span.end ? slot : undefined;
+    };
     const mapOffset = (offset: number): number | null => {
-        const slot = slots.find(
-            ({ span }) => offset >= span.start && offset <= span.end,
-        );
+        const slot = slotWith(offset, offset);
         if (!slot) {
             return null;
         }
@@ -220,9 +228,7 @@ export function buildOffsetMapper(
         end: number,
         sameText = true,
     ): { start: number; end: number } | null => {
-        const slot = slots.find(
-            ({ span }) => start >= span.start && end <= span.end,
-        );
+        const slot = slotWith(start, end);
         if (!slot) {
             return null;
         }

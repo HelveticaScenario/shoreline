@@ -6,6 +6,7 @@
 import { validatePatchGraph } from '@modular/core';
 import { describe, expect, it } from 'vitest';
 import type { ExecutedPatch } from '../patchExecution';
+import { patchRefusal } from '../patchRefusal';
 import { executed, refused } from './execution';
 
 const COMMENTS = ['// 1', '// 2', '// 3', '// 4', '// 5'];
@@ -44,6 +45,12 @@ describe('the line an error names', () => {
             ['const k = -3'],
             /positive$/,
         ],
+        [
+            'that of its own statement, below a like one the patch lacks',
+            ['let k = 1', 'k = $hzToV(-3)', 'lead: $sine(k)'],
+            ['let k = 1', 'k = 2', 'k = $hzToV(-3)', 'lead: $sine(k)'],
+            / \(line 3\)$/,
+        ],
     ])('is %s', async (_which, played, editor, line) => {
         const { errors } = await refused(played, {
             editorSource: text(...editor),
@@ -53,14 +60,33 @@ describe('the line an error names', () => {
         expect(errors[0]).toMatch(line);
     });
 
-    it("is the editor's for text that does not parse", async () => {
-        const played = ['bass: $saw("c2").', 'lead: $sine("e4")'];
-        const { diagnostics, errors } = await refused(played, {
-            editorSource: text(...COMMENTS, ...played),
-        });
-        expect(diagnostics).toEqual([]);
-        expect(errors).toEqual(['This statement is unfinished (line 6)']);
-    });
+    it.each([
+        ['unfinished', 'bass: $saw("c2").'],
+        ['with a token too many', 'bass: $saw(])'],
+        ['in a comment that never ends', 'bass: $saw(1)\n/* lead: $saw(2)'],
+        ['that throws', "throw new Error('no cue')"],
+        [
+            'that throws with lines of its own',
+            "throw new Error('(line 1) at line 1')",
+        ],
+        ['in the middle of the message', 'lead: $sine("60m")'],
+    ])(
+        'is all that differs from the patch run alone: %s',
+        async (_which, played) => {
+            const alone = await refused(played);
+            const [message] =
+                alone.diagnostics.length > 0
+                    ? [patchRefusal(played, alone.diagnostics).message]
+                    : alone.errors;
+            const { diagnostics, errors } = await refused(played, {
+                editorSource: text(...COMMENTS, played),
+            });
+            expect(diagnostics).toEqual([]);
+            expect(errors).toEqual([
+                message.replace(/(\(line |at line )1(?=\)$|:)/, '$16'),
+            ]);
+        },
+    );
 
     it("is the editor's for a module the engine cannot play", async () => {
         const played = ['bass: $saw("c2")', 'lead: $saw("e4")'];
@@ -138,6 +164,47 @@ describe('what a patch shows in the editor', () => {
         expect(sourceLocationMap.get('lead/$saw-1')?.line).toBe(3);
         expect(sourceLocationMap.get('bass/$saw-1')).toBeUndefined();
         expect(validatePatchGraph(graph)).toEqual([]);
+    });
+
+    it('stays on its own statement, below a like one the patch lacks', async () => {
+        const played = [
+            'let level = $sine(1)',
+            'level = level.add($saw(2))',
+            'lead: $sine(level)',
+        ];
+        const { execution } = await executed(played, {
+            editorSource: text(
+                played[0],
+                'level = level.add($tri(9))',
+                ...played.slice(1),
+            ),
+        });
+        const [saw] = [...execution.sourceLocationMap].filter(([id]) =>
+            id.includes('$saw'),
+        );
+        expect(saw[1].line).toBe(3);
+    });
+
+    it('is back once the text it was in is', async () => {
+        const source = text(
+            'bass: $tr808.kick($`x ~ x x`).lpf($slider("cut", 1200, 100, 5000)).scope()',
+            'lead: $sine("c4")',
+        );
+        const places = ({ execution }: ExecutedPatch) =>
+            structuredClone({
+                calls: [execution.callEndLines, execution.moduleChannels],
+                modules: execution.sourceLocationMap,
+                patch: execution.patch,
+                patterns: execution.interpolationResolutions,
+                shown: execution.sliders,
+                tracks: execution.outputResolutions,
+            });
+        const patch = await executed(source);
+        const ran = places(patch);
+        patch.remapForEditor(source.replace(').lpf', '.lpf'));
+        expect(places(patch)).not.toEqual(ran);
+        patch.remapForEditor(source);
+        expect(places(patch)).toEqual(ran);
     });
 
     it('is below a call that takes more lines in the editor', async () => {

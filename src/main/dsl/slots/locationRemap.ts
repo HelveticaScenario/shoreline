@@ -6,171 +6,137 @@ import {
     type PatchLocation,
 } from '@shoreline/lang';
 import type { DSLExecutionResult } from '../executor';
-import { ARGUMENT_SPANS_KEY } from '../factories';
+import { ARGUMENT_SPANS_KEY, type ArgumentSpans } from '../factories';
 import { buildOffsetMapper } from './offsetMapper';
 
 export function editorTreeOf(source: string): PatchDocumentTree {
     return buildPatchDocumentTree(parseShoreline(source));
 }
 
+interface Placed {
+    sourceLocation?: PatchLocation;
+}
+
+interface SpannedParams {
+    [ARGUMENT_SPANS_KEY]?: ArgumentSpans;
+}
+
 /**
- * Moves the offsets and lines of `execution` from `from.source` onto
- * `to.source`. Locations in slots `to` lacks, or in changed text that cannot
- * be aligned, are dropped.
+ * Moves the locations in `execution`, a run of `ran`, onto the text an editor
+ * holds. Locations in slots the text lacks, or in changed text that cannot be
+ * aligned, are left out until a text that has them comes.
  */
-export function remapLocations(
+export function locationRemap(
     execution: DSLExecutionResult,
-    from: PatchDocumentTree,
-    to: PatchDocumentTree,
-): void {
-    const { mapOffset, mapSpan } = buildOffsetMapper(from, to);
-    const toLines = new LineIndex(to.source);
+    ran: PatchDocumentTree,
+): (editorSource: string) => void {
+    const { patch } = execution;
+    const asRun = { ...execution };
+    const placed = [
+        execution.buttons,
+        execution.eqPanels,
+        execution.keyframesPanels,
+        execution.pianorolls,
+        execution.sliders,
+        execution.videoPreviews,
+        patch.scopes as Placed[],
+        patch.vuMeters as Placed[],
+    ]
+        .flat<Placed[][]>()
+        .map((item) => ({ item, location: item.sourceLocation }));
+    const spanned = patch.modules.flatMap((module) => {
+        const params = module.params as SpannedParams | undefined;
+        const spans = params?.[ARGUMENT_SPANS_KEY];
+        return params && spans ? [{ params, spans }] : [];
+    });
+    const ranLines = new LineIndex(ran.source);
+    let placedIn = ran.source;
 
-    const remapLoc = <T extends PatchLocation>(loc: T): T | undefined => {
-        const mapped = mapOffset(loc.offset);
-        if (mapped === null) {
-            return undefined;
+    return (editorSource) => {
+        if (editorSource === placedIn) {
+            return;
         }
-        const pos = toLines.positionAt(mapped);
-        return {
-            ...loc,
-            column: pos.character + 1,
-            line: pos.line + 1,
-            offset: mapped,
+        placedIn = editorSource;
+        const { mapOffset, mapSpan } = buildOffsetMapper(
+            ran,
+            editorTreeOf(editorSource),
+        );
+        const lines = new LineIndex(editorSource);
+        const lineOf = (offset: number) => lines.positionAt(offset).line + 1;
+
+        const moved = <T extends PatchLocation>(location: T): T | undefined => {
+            const offset = mapOffset(location.offset);
+            if (offset === null) {
+                return undefined;
+            }
+            const { character, line } = lines.positionAt(offset);
+            return {
+                ...location,
+                column: character + 1,
+                line: line + 1,
+                offset,
+            };
         };
-    };
-
-    const nextSourceLocationMap = new Map(execution.sourceLocationMap);
-    for (const [id, loc] of execution.sourceLocationMap) {
-        const remapped = remapLoc(loc);
-        if (remapped) {
-            nextSourceLocationMap.set(id, remapped);
-        } else {
-            nextSourceLocationMap.delete(id);
-        }
-    }
-    execution.sourceLocationMap = nextSourceLocationMap;
-
-    const fromLines = new LineIndex(from.source);
-    const nextCallEndLines: Record<number, number> = {};
-    for (const [anchorStr, endLine] of Object.entries(execution.callEndLines)) {
-        const anchor = Number(anchorStr);
-        const mapped = mapOffset(anchor);
-        if (mapped === null) {
-            continue;
-        }
-        // The call's last token on its end line maps through the slot like
-        // any span, so lines edited inside the call move its end.
-        let callEnd = fromLines.offsetAt(endLine - 1, Number.MAX_SAFE_INTEGER);
-        while (callEnd > anchor && /\s/.test(from.source[callEnd - 1])) {
-            callEnd -= 1;
-        }
-        const mappedCall =
-            callEnd > anchor ? mapSpan(anchor, callEnd, false) : null;
-        nextCallEndLines[mapped] = mappedCall
-            ? toLines.positionAt(mappedCall.end).line + 1
-            : endLine +
-              (toLines.positionAt(mapped).line -
-                  fromLines.positionAt(anchor).line);
-    }
-    execution.callEndLines = nextCallEndLines;
-
-    const nextInterpolations: typeof execution.interpolationResolutions = {};
-    for (const [spanKey, parts] of Object.entries(
-        execution.interpolationResolutions,
-    )) {
-        const [startStr, endStr] = spanKey.split(':');
-        const mapped = mapSpan(Number(startStr), Number(endStr));
-        if (mapped !== null) {
-            nextInterpolations[`${mapped.start}:${mapped.end}`] = parts;
-        }
-    }
-    execution.interpolationResolutions = nextInterpolations;
-
-    for (const meter of execution.patch.vuMeters) {
-        const withLoc = meter as { sourceLocation?: PatchLocation };
-        if (withLoc.sourceLocation) {
-            withLoc.sourceLocation = remapLoc(withLoc.sourceLocation);
-        }
-    }
-
-    for (const slider of execution.sliders) {
-        if (slider.sourceLocation) {
-            slider.sourceLocation = remapLoc(slider.sourceLocation);
-        }
-    }
-    for (const button of execution.buttons) {
-        if (button.sourceLocation) {
-            button.sourceLocation = remapLoc(button.sourceLocation);
-        }
-    }
-    for (const eq of execution.eqPanels) {
-        if (eq.sourceLocation) {
-            eq.sourceLocation = remapLoc(eq.sourceLocation);
-        }
-    }
-    for (const kf of execution.keyframesPanels) {
-        if (kf.sourceLocation) {
-            kf.sourceLocation = remapLoc(kf.sourceLocation);
-        }
-    }
-    for (const pr of execution.pianorolls) {
-        if (pr.sourceLocation) {
-            pr.sourceLocation = remapLoc(pr.sourceLocation);
-        }
-    }
-    for (const scope of execution.patch.scopes) {
-        const withLoc = scope as { sourceLocation?: PatchLocation };
-        if (withLoc.sourceLocation) {
-            withLoc.sourceLocation = remapLoc(withLoc.sourceLocation);
-        }
-    }
-    for (const preview of execution.videoPreviews) {
-        if (preview.sourceLocation) {
-            preview.sourceLocation = remapLoc(preview.sourceLocation);
-        }
-    }
-    execution.outputResolutions = execution.outputResolutions.flatMap((rec) => {
-        const mapped = mapOffset(rec.callAnchor);
-        return mapped !== null ? [{ ...rec, callAnchor: mapped }] : [];
-    });
-    execution.moduleChannels = execution.moduleChannels.flatMap((rec) => {
-        const mapped = mapOffset(rec.callAnchor);
-        return mapped !== null ? [{ ...rec, callAnchor: mapped }] : [];
-    });
-
-    for (const mod of execution.patch.modules) {
-        const params = mod.params as Record<string, unknown> | undefined;
-        if (!params || !(ARGUMENT_SPANS_KEY in params)) {
-            continue;
-        }
-        const rawSpans = params[ARGUMENT_SPANS_KEY];
-        if (!rawSpans || typeof rawSpans !== 'object') {
-            continue;
-        }
-        const nextSpans: Record<string, { start: number; end: number }> = {};
-        let count = 0;
-        for (const [key, value] of Object.entries(
-            rawSpans as Record<string, unknown>,
-        )) {
-            if (
-                value &&
-                typeof value === 'object' &&
-                typeof (value as { start?: unknown }).start === 'number' &&
-                typeof (value as { end?: unknown }).end === 'number'
-            ) {
-                const span = value as { start: number; end: number };
-                const mapped = mapSpan(span.start, span.end);
-                if (mapped !== null) {
-                    nextSpans[key] = mapped;
-                    count += 1;
-                }
+        for (const { item, location } of placed) {
+            if (location) {
+                item.sourceLocation = moved(location);
             }
         }
-        if (count > 0) {
-            params[ARGUMENT_SPANS_KEY] = nextSpans;
-        } else {
-            delete params[ARGUMENT_SPANS_KEY];
+        execution.sourceLocationMap = new Map(
+            [...asRun.sourceLocationMap].flatMap(([id, location]) => {
+                const now = moved(location);
+                return now ? [[id, now]] : [];
+            }),
+        );
+
+        const movedCalls = <T extends { callAnchor: number }>(calls: T[]) =>
+            calls.flatMap((call) => {
+                const callAnchor = mapOffset(call.callAnchor);
+                return callAnchor === null ? [] : [{ ...call, callAnchor }];
+            });
+        execution.outputResolutions = movedCalls(asRun.outputResolutions);
+        execution.moduleChannels = movedCalls(asRun.moduleChannels);
+
+        /** The line a call ends on: its last token there maps like any span. */
+        const endLineOf = (anchor: number, now: number, endLine: number) => {
+            const text = ran.source.slice(
+                anchor,
+                ranLines.offsetAt(endLine - 1, Infinity),
+            );
+            const call = mapSpan(anchor, anchor + text.trimEnd().length, false);
+            return call
+                ? lineOf(call.end)
+                : endLine + lineOf(now) - ranLines.positionAt(anchor).line - 1;
+        };
+        execution.callEndLines = Object.fromEntries(
+            Object.entries(asRun.callEndLines).flatMap(([key, endLine]) => {
+                const anchor = Number(key);
+                const now = mapOffset(anchor);
+                return now === null
+                    ? []
+                    : [[now, endLineOf(anchor, now, endLine)]];
+            }),
+        );
+        execution.interpolationResolutions = Object.fromEntries(
+            Object.entries(asRun.interpolationResolutions).flatMap(
+                ([key, parts]) => {
+                    const [start, end] = key.split(':').map(Number);
+                    const now = mapSpan(start, end);
+                    return now ? [[`${now.start}:${now.end}`, parts]] : [];
+                },
+            ),
+        );
+
+        for (const { params, spans } of spanned) {
+            const now = Object.entries(spans).flatMap(([name, span]) => {
+                const at = mapSpan(span.start, span.end);
+                return at ? [[name, at] as const] : [];
+            });
+            if (now.length > 0) {
+                params[ARGUMENT_SPANS_KEY] = Object.fromEntries(now);
+            } else {
+                delete params[ARGUMENT_SPANS_KEY];
+            }
         }
-    }
+    };
 }

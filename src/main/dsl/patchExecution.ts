@@ -11,8 +11,9 @@ import {
     type DSLExecutionOptions,
     type DSLExecutionResult,
 } from './executor';
+import { patchRefusal } from './patchRefusal';
 import { errorPlaces } from './slots/errorPlaces';
-import { editorTreeOf, remapLocations } from './slots/locationRemap';
+import { editorTreeOf, locationRemap } from './slots/locationRemap';
 
 export interface PatchTranspiler {
     transpile(loweredCode: string): Promise<TranspileResult>;
@@ -66,11 +67,12 @@ export async function executePatch(
 ): Promise<PatchExecution> {
     const { editorSource = source, validatePatch } = options;
     const { diagnostics, runTable, tree } = analysePatch(source, schemas);
+    let knownPlaces: ReturnType<typeof errorPlaces> | undefined;
     const places = () =>
-        errorPlaces(
+        (knownPlaces ??= errorPlaces(
             tree,
             editorSource === source ? tree : editorTreeOf(editorSource),
-        );
+        ));
     const refused = (
         why: Partial<Omit<RefusedPatch, 'status'>>,
     ): RefusedPatch => ({
@@ -84,9 +86,10 @@ export async function executePatch(
             editorSource === source
                 ? { diagnostics: found }
                 : {
-                      errors: found.map(
-                          (d) => d.message + places().suffixAt(d),
-                      ),
+                      errors: [
+                          patchRefusal(source, found, places().suffixAt)
+                              .message,
+                      ],
                   },
         );
 
@@ -108,10 +111,13 @@ export async function executePatch(
 
     let execution: DSLExecutionResult;
     try {
-        execution = executePatchScript(result.compiled, schemas, options);
+        execution = executePatchScript(result.compiled, schemas, {
+            ...options,
+            namedLine: (line) => places().namedLine(line),
+        });
     } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        return refused({ errors: [places().inMessage(message)] });
+        return refused({ errors: [message] });
     }
 
     const invalid = validatePatch?.(execution.patch) ?? [];
@@ -133,14 +139,7 @@ export async function executePatch(
         });
     }
 
-    let placedIn = tree;
-    const remapForEditor = (text: string) => {
-        if (text !== placedIn.source) {
-            const editorTree = editorTreeOf(text);
-            remapLocations(execution, placedIn, editorTree);
-            placedIn = editorTree;
-        }
-    };
+    const remapForEditor = locationRemap(execution, tree);
     remapForEditor(editorSource);
     return { execution, remapForEditor, status: 'ok' };
 }
