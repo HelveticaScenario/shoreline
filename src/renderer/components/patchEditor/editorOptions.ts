@@ -9,7 +9,7 @@ import { fontFamilyWithFallback } from '../../../shared/fonts';
 const renderLineNumber = (lineNumber: number): string =>
     `<span class="line-number-text">${lineNumber}</span>`;
 
-/** The theme settings the editor's construction options follow. */
+/** The appearance settings the editor's construction options follow. */
 interface EditorAppearance {
     font: string;
     fontLigatures: boolean;
@@ -35,7 +35,8 @@ export function patchEditorOptions({
         // sticky-scroll feature is disabled here.
         stickyScroll: { enabled: false },
         lineNumbers: renderLineNumber,
-        folding: false,
+        folding: true,
+        showFoldingControls: 'mouseover',
         matchBrackets: 'always',
         automaticLayout: true,
         // Monaco's built-in menu hosts a "Command Palette" entry that invokes

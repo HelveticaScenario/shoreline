@@ -1,5 +1,80 @@
 # Changelog
 
+## v0.11.2 — December 21, 2026
+
+### New
+
+- Shoreline Canary: a separate app with new features before they are released. It installs beside Shoreline, keeps its own settings, and updates itself. Download it from the newest canary on the GitHub Releases page.
+
+### Improved
+
+- Shoreline now uses Modular Dark across the editor, panels, scopes, and Performance Window; the editor and Performance Window theme pickers have been removed.
+
+### Fixed
+
+- Joining a session works when the host's workspace holds thousands of files, and a guest whose first connection attempt drops keeps trying until the host answers. Everyone in the session needs this version.
+
+## v0.11.1 — December 17, 2026
+
+### New
+
+- Multiplayer live sessions: click Live in the top bar to host your workspace with a shareable room code or join a friend's session. Everyone edits the same files together with shared cursors, streamed samples, and a synced transport and bar clock so patch updates land in time.
+- Experimental `.sl2` patch format: patches saved with `.sl2` add anonymous `{ ... }` block expressions, automatic control groups per top-level binding (with `// @collapsed` state), binding-scoped module and pattern IDs, and direct `.groove()`, `.velocity()`, and `.lanes()` pattern methods in place of `$cycle` and `.cycle()`. Existing `.sl` patches work unchanged.
+
+## v0.11.0 — December 11, 2026
+
+### Breaking
+
+- `.scale(...)` takes chords as `c:M7` and scales as `c(major)`, as `$saw('c3:M7')` does. `c[…]` chords and the bare `'chromatic'` are gone, and so are chords of your own intervals (`c[0 7 16]`) and Pythagorean chords:
+  
+  ```js
+  // before
+  $`0 1 2 3`.scale('c[maj7 inv1]')
+  $`0 1 2 3`.scale('c[just maj]')
+  $`0 1 2 3`.scale('chromatic')
+  // after
+  $`0 1 2 3`.scale('c:M7^1')
+  $`0 1 2 3`.scale('c:M%')
+  $`0 1 2 3`.scale('c(chromatic)')
+  ```
+
+### Fixed
+
+- A slider, knob, button, mute, solo, EQ band or keyframe you move while a patch update is still compiling or waiting for its bar keeps its new value once the update plays, and the mixer, EQ and keyframes panels show it. Moving one EQ band or keyframe no longer undoes the update's changes to the other bands or keyframes, or to the cables patched into the module.
+
+## v0.10.0 — December 10, 2026
+
+### Breaking
+
+- `$inversion` with its notes from `$midiCV` or a pattern, and `$quantizer` with its `scale` from one, now use only the held notes. Pass `gate: undefined` to use every note:
+  
+  ```js
+  // before
+  $quantizer(lfo, midi)
+  // after, same sound
+  $quantizer(lfo, midi, { gate: undefined })
+  ```
+
+### New
+
+- A keyboard button in the top bar turns your computer keyboard into a MIDI keyboard, heard by `$midiCV` as the `Computer Keyboard` device.
+- Note velocity in mini-notation, 0 to 5: `` $`c3'4 e3` ``, read from `_velocity`.
+- New experimental `$arp` arpeggiator: an `index` signal picks which note of a chord or held keys to play.
+- Drum kits: `` $`bd ~ sd ~`.kit() `` bundles a pattern per hit, accessed by name on its `k` property: `.k.bd`, `.k.sd`, etc. The default hits are `bd sd ch oh cp rs lt ht`. Name your own by passing an array to `.kit`: `` $`kick ~ snare ~`.kit(['kick', 'snare']).k.kick ``.
+- Write `x` for a step whose pitch doesn't matter, such as a drum hit: `` $tr808.kick($`x ~ x ~`) ``. It plays as `0`.
+
+### Improved
+
+- The guide's Patterns chapter has a new Build-ups section: a four-bar riser, a speeding-up snare roll and a pumping chord that all land on the drop. `$keyframes` and `$tr909.snare` gain examples of the riser and the roll.
+- The `$wavetable` docs have two new examples: bending each cycle with a `$phase` warp, and sweeping `sync` for sync tearing.
+- Rename (F2) is now a lot more lenient.
+
+### Fixed
+
+- `$midiCV` and `$midiCC` with no `device` now hear every connected MIDI controller, including ones plugged in while a patch plays. On Windows, where only one app can use a MIDI port at a time, it hears only the controllers other modules in the patch name.
+- Muting and unmuting a track no longer clicks or leaks sound into the mix and its sends.
+- Examples in the docs and guide that play chords, stacked voices or resonant filters no longer clip the output.
+
 ## v0.9.0 — December 7, 2026
 
 ### Breaking

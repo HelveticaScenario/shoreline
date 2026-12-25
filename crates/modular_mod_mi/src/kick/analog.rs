@@ -111,12 +111,12 @@ const KICK_DOCS: ModuleDocs = ModuleDocs {
     examples: &[
         DocExample {
             title: "Four on the floor",
-            code: "kick: $mi.kick('g1', { trigger: $`c*4`, decay: 3 })",
+            code: "kick: $mi.kick('g1', { trigger: $`x*4`, decay: 3 })",
         },
         DocExample {
             title: "Driven, bending kick",
             code: r#"
-                const hits = $`c ~ ~ c ~ ~ c ~`
+                const hits = $`x ~ ~ x ~ ~ x ~`
                 kick: $mi.kick('e1', { trigger: hits, decay: 4, drive: 4 })
             "#,
         },

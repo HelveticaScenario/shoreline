@@ -32,17 +32,21 @@ updates:
                   - minor
                   - patch
 
+    # Workflows, plus the composite actions they use.
     - package-ecosystem: github-actions
-      directory: /
+      directories:
+          - /
+          - /.github/actions/*
       schedule:
           interval: weekly
       labels:
           - dependencies
           - no-changelog
       groups:
-          actions:
-              patterns:
-                  - '*'
+          actions-minor-patch:
+              update-types:
+                  - minor
+                  - patch
 
     - package-ecosystem: gitsubmodule
       directory: /

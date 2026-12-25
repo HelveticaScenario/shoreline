@@ -41,6 +41,18 @@ async function signature(marked: string): Promise<string | null> {
 
 const code = (text: string) => `\`\`\`typescript\n${text}\n\`\`\``;
 
+describe('hover on $cycle', () => {
+    test('shows `lanes` for an ordinary pattern', async () => {
+        expect(await hover('$cyc|le($`c4 e4`)')).toContain('(1–64)');
+    });
+
+    test('shows the kit form, which has no `lanes`, for a kit', async () => {
+        const kitHover = await hover('$cyc|le($`bd sd`.kit())');
+        expect(kitHover).toContain('KitOutputs');
+        expect(kitHover).not.toContain('(1–64)');
+    });
+});
+
 describe('hover on a := name', () => {
     test.each([
         ['bass: $saw(s|eq := $`c2 e2`)', 'seq: Pattern'],
@@ -51,11 +63,11 @@ describe('hover on a := name', () => {
         ['const f = (a: number) => $saw(o|ut := a)', 'out: number'],
         ['bass: $saw(a := (b|b := 220))', 'bb: 220'],
         ['bass: $saw(n|um: number := 220)', 'num: number'],
-        ['bass: $saw(f|req := 220)\nlead: $saw(freq)', 'freq: 220'],
-        ['bass: $saw(freq := 220)\nlead: $saw(f|req)', 'freq: 220'],
-        ['bass: $saw(freq: number := 220)\nlead: $saw(fr|eq)', 'freq: number'],
+        ['bass: $saw(f|req := 220).amp(freq)', 'freq: 220'],
+        ['bass: $saw(freq := 220).amp(f|req)', 'freq: 220'],
+        ['bass: $saw(freq: number := 220).amp(fr|eq)', 'freq: number'],
         [
-            'const f = () => $saw(n|otes)\nbass: $saw(notes := $`c2`)',
+            'bass: {\n  const f = () => $saw(n|otes)\n  $saw(notes := $`c2`)\n}',
             'notes: Pattern',
         ],
         ['function f() {\n  return $saw(x := 2).amp(x|)\n}', 'x: 2'],

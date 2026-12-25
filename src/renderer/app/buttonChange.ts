@@ -6,7 +6,7 @@ import {
     type ControlName,
 } from '@shoreline/lang';
 import { GATE_HIGH_VOLTAGE } from '../../shared/dsl/buttonTypes';
-import { gateParams } from '../../shared/dsl/controlRanges';
+import { setValue } from '../../shared/paramOps';
 import type { SetModuleParam } from '../electronAPI';
 import type { ButtonView } from './controlBinding';
 import { writeControlLiteral } from './controlLiteral';
@@ -30,7 +30,7 @@ export function applyButtonChange(
         void setModuleParam(
             moduleId,
             '$signal',
-            gateParams(pressed ? GATE_HIGH_VOLTAGE : 0),
+            setValue(pressed ? GATE_HIGH_VOLTAGE : 0),
         );
     }
 
@@ -42,9 +42,10 @@ export function applyButtonChange(
 }
 
 /**
- * Persist a group's collapsed state into its `$cGroup` call. A `collapsed`
- * property added to the params object is laid out per `layout`. `shown` is
- * every group the panel shows.
+ * Persist a group's collapsed state into its `$cGroup` call, or into a
+ * `// @collapsed` directive above a top-level binding's automatic group. A
+ * `collapsed` property added to a `$cGroup` params object is laid out per
+ * `layout`. `shown` is every group the panel shows.
  */
 export function applyGroupCollapse(
     group: ControlName,
@@ -59,6 +60,6 @@ export function applyGroupCollapse(
         current &&
         groupCollapseEdit(source, current.callStart, collapsed, layout);
     if (edit) {
-        gesture.write(edit);
+        gesture.write(edit, undefined, { format: !current.auto });
     }
 }

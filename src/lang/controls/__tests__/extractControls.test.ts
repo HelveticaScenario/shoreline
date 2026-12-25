@@ -1,5 +1,16 @@
-import { extractControls, resolveControls } from '@shoreline/lang';
+import * as prettier from 'prettier';
+import {
+    applyEdit,
+    extractControls,
+    groupCollapseEdit,
+    resolveControls,
+} from '@shoreline/lang';
+import {
+    SHORELINE_PARSER,
+    SHORELINE_PRETTIER_PLUGINS,
+} from '@shoreline/prettier-plugin';
 import { describe, expect, test } from 'vitest';
+import { CODE_STYLE as STYLE } from '../../edits/__tests__/codeStyle';
 
 describe('extractControls', () => {
     test('reads sliders and buttons from literal calls, in source order', () => {
@@ -256,5 +267,313 @@ describe('extractControls groups', () => {
             `function voice(g) { $slider('x', 1, 0, 2, g); }`,
         );
         expect(sliders).toEqual([]);
+    });
+});
+
+describe('automatic binding cGroups', () => {
+    test('creates automatic cGroups only for const/track bindings that define a control, leaving top-level void calls at root', () => {
+        const source = [
+            `$setTempo(120)`,
+            `$setMainGain($slider('main', 5, 0, 5))`,
+            `const map = $drumMap({ chaos: $slider('chaos', 2, 0, 5) })`,
+            `bass: $saw('c2')`,
+            `kick: $tr808.kick(map._bd, { decay: $slider('decay', 3, 0, 5) }).amp($toggleBtn('on', true))`,
+            `snare: $tr808.snare($btn('hit'))`,
+        ].join('\n');
+        const { buttons, groups, sliders } = extractControls(source);
+        expect(
+            groups.map((g) => [g.group, g.label, g.collapsed, g.collapsible]),
+        ).toEqual([
+            [[], 'map', false, true],
+            [[], 'kick', false, true],
+            [[], 'snare', false, true],
+        ]);
+        expect(sliders.map((s) => [s.group, s.label])).toEqual([
+            [[], 'main'],
+            [['map'], 'chaos'],
+            [['kick'], 'decay'],
+        ]);
+        expect(buttons.map((b) => [b.group, b.label])).toEqual([
+            [['kick'], 'on'],
+            [['snare'], 'hit'],
+        ]);
+    });
+
+    test('nests track binding cGroups under their parent track group in any order', () => {
+        const source = [
+            `kick$drums: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
+            `conga$perc: $tr808.highConga($\`x\`, { decay: $slider('decay', 1, 0, 5) })`,
+            `empty$drums: $tr808.hiHat($\`x\`)`,
+            `perc$drums: $group()`,
+            `drums: $group()`,
+            `unusedGroup: $group()`,
+        ].join('\n');
+        const { groups, sliders } = extractControls(source);
+        expect(groups.map((g) => [g.group, g.label])).toEqual([
+            [['drums'], 'kick'],
+            [['drums', 'perc'], 'conga'],
+            [['drums'], 'perc'],
+            [[], 'drums'],
+        ]);
+        expect(sliders.map((s) => [s.group, s.label])).toEqual([
+            [['drums', 'kick'], 'decay'],
+            [['drums', 'perc', 'conga'], 'decay'],
+        ]);
+    });
+
+    test('handles track group cycles and undeclared parent groups safely', () => {
+        const source = [
+            `a$b: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
+            `b$a: $group()`,
+            `orphan$missing: $saw('c2').lpf($slider('cut', 2, 0, 5))`,
+        ].join('\n');
+        const { groups, sliders } = extractControls(source);
+        expect(sliders.map((s) => [s.group, s.label])).toEqual([
+            [['a'], 'decay'],
+            [['orphan'], 'cut'],
+        ]);
+        expect(groups.map((g) => [g.group, g.label])).toEqual([
+            [[], 'a'],
+            [[], 'orphan'],
+        ]);
+    });
+
+    test('explicit $cGroup overrides automatic binding cGroup and suppresses unused auto group', () => {
+        const source = [
+            `const fx = $cGroup('fx', { collapsed: true })`,
+            `drums: $group()`,
+            `kick$drums: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5, fx) })`,
+        ].join('\n');
+        const { groups, sliders } = extractControls(source);
+        expect(groups.map((g) => [g.group, g.label, g.collapsed])).toEqual([
+            [[], 'fx', true],
+        ]);
+        expect(sliders.map((s) => [s.group, s.label])).toEqual([
+            [['fx'], 'decay'],
+        ]);
+    });
+
+    test('reads // @collapsed above const and track bindings and ignores detached or trailing comments', () => {
+        const source = [
+            `// @collapsed`,
+            `const map = $drumMap({ chaos: $slider('chaos', 2, 0, 5) })`,
+            ``,
+            `// Main drums bus`,
+            `// @collapsed`,
+            `drums: $group()`,
+            ``,
+            `// @collapsed`,
+            `// Kick track`,
+            `_kick$drums: $tr808.kick(map._bd, { decay: $slider('decay', 3, 0, 5) })`,
+            ``,
+            `// @collapsed`,
+            ``,
+            `bass: $saw('c2').lpf($slider('cut', 2, 0, 5)) // @collapsed`,
+            `lead: $sine('c4').amp($slider('lvl', 1, 0, 5))`,
+        ].join('\n');
+        const { groups } = extractControls(source);
+        expect(groups.map((g) => [g.group, g.label, g.collapsed])).toEqual([
+            [[], 'map', true],
+            [[], 'drums', true],
+            [['drums'], 'kick', true],
+            [[], 'bass', false],
+            [[], 'lead', false],
+        ]);
+    });
+
+    test('groupCollapseEdit inserts and removes // @collapsed cleanly while preserving other comments', () => {
+        const source = [
+            `// Main kick`,
+            `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
+        ].join('\n');
+        const [kick] = extractControls(source).groups;
+        expect(kick.collapsed).toBe(false);
+
+        const collapseEdit = groupCollapseEdit(
+            source,
+            kick.callStart,
+            true,
+            STYLE,
+        );
+        const collapsed = applyEdit(source, collapseEdit!);
+        expect(collapsed).toBe(
+            [
+                `// Main kick`,
+                `// @collapsed`,
+                `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
+            ].join('\n'),
+        );
+
+        const [collapsedKick] = extractControls(collapsed).groups;
+        expect(collapsedKick.collapsed).toBe(true);
+        // No-op when already collapsed
+        expect(
+            groupCollapseEdit(collapsed, collapsedKick.callStart, true, STYLE),
+        ).toBeNull();
+
+        const expandEdit = groupCollapseEdit(
+            collapsed,
+            collapsedKick.callStart,
+            false,
+            STYLE,
+        );
+        expect(applyEdit(collapsed, expandEdit!)).toBe(source);
+    });
+
+    test('Prettier preserves // @collapsed above tracks and const bindings', async () => {
+        const source = [
+            `// @collapsed`,
+            `const map = $drumMap({ chaos: $slider('chaos', 2, 0, 5) })`,
+            ``,
+            `// @collapsed`,
+            `drums: $group()`,
+            ``,
+            `// @collapsed`,
+            `kick$drums: $tr808.kick(map._bd, { decay: $slider('decay', 3, 0, 5) })`,
+        ].join('\n');
+        const formatted = await prettier.format(source, {
+            parser: SHORELINE_PARSER,
+            plugins: SHORELINE_PRETTIER_PLUGINS,
+        });
+        const { groups } = extractControls(formatted);
+        expect(groups.map((g) => [g.group, g.label, g.collapsed])).toEqual([
+            [[], 'map', true],
+            [[], 'drums', true],
+            [['drums'], 'kick', true],
+        ]);
+    });
+
+    test('creates automatic binding cGroups by default in .sl', () => {
+        const { groups, sliders } = extractControls(
+            `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
+        );
+        expect(groups.map((g) => [g.group, g.label, g.auto])).toEqual([
+            [[], 'kick', true],
+        ]);
+        expect(sliders.map((s) => [s.group, s.label])).toEqual([
+            [['kick'], 'decay'],
+        ]);
+    });
+
+    test('does not emit empty ghost auto cGroup for brand-new incomplete control, while retaining group for previously valid edit', () => {
+        const brandNew = resolveControls(
+            extractControls(`kick: $tr808.kick($\`x\`, { decay: $slider(`),
+        );
+        expect(brandNew.sliders).toEqual([]);
+        expect(brandNew.groups).toEqual([]);
+
+        const validSource = `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`;
+        const prev = resolveControls(extractControls(validSource));
+        const editing = resolveControls(
+            extractControls(
+                `kick: $tr808.kick($\`x\`, { decay: $slider('decay', , 0, 5) })`,
+            ),
+            prev,
+        );
+        expect(editing.sliders.map((s) => [s.group, s.label])).toEqual([
+            [['kick'], 'decay'],
+        ]);
+        expect(editing.groups.map((g) => g.label)).toEqual(['kick']);
+    });
+
+    test('removes consecutive duplicate // @collapsed lines together on expand and handles indented same-line bindings', () => {
+        const dupSource = [
+            `// @collapsed`,
+            `// @collapsed`,
+            `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
+        ].join('\n');
+        const [dupKick] = extractControls(dupSource).groups;
+        expect(dupKick.collapsed).toBe(true);
+        const expandDup = groupCollapseEdit(
+            dupSource,
+            dupKick.callStart,
+            false,
+            STYLE,
+        );
+        expect(applyEdit(dupSource, expandDup!)).toBe(
+            `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
+        );
+
+        const sameLine = `  const a = 1; kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`;
+        const [slKick] = extractControls(sameLine).groups;
+        const collapseSame = groupCollapseEdit(
+            sameLine,
+            slKick.callStart,
+            true,
+            STYLE,
+        );
+        const afterCollapse = applyEdit(sameLine, collapseSame!);
+        expect(afterCollapse).toBe(
+            `  const a = 1;\n  // @collapsed\n  kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
+        );
+    });
+
+    test('preserves automatic binding cGroup under loose recovery mid-edit for const bindings and tracks', () => {
+        const brokenConst = [
+            `const map = $drumMap({ chaos: $slider('chaos', 2, 0, 5) })`,
+            `lead: $saw(`,
+        ].join('\n');
+        const resConst = extractControls(brokenConst);
+        expect(resConst.sliders.map((s) => [s.group, s.label])).toEqual([
+            [['map'], 'chaos'],
+        ]);
+
+        const brokenTrack = [
+            `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) }).`,
+        ].join('\n');
+        const resTrack = extractControls(brokenTrack);
+        expect(resTrack.sliders.map((s) => [s.group, s.label])).toEqual([
+            [['kick'], 'decay'],
+        ]);
+    });
+
+    test('resolves duplicate binding names to their own owning binding and parent group, and strips non-contiguous // @collapsed directives', () => {
+        // Duplicate track names routed to different $groups keep their own group path
+        const dupTracks = [
+            `drumsA: $group()`,
+            `drumsB: $group()`,
+            `kick$drumsA: $tr808.kick($\`x\`, { decay: $slider('decayA', 3, 0, 5) })`,
+            `kick$drumsB: $tr808.kick($\`x\`, { decay: $slider('decayB', 4, 0, 5) })`,
+        ].join('\n');
+        const dupRes = extractControls(dupTracks);
+        expect(dupRes.sliders.map((s) => [s.group, s.label])).toEqual([
+            [['drumsA', 'kick'], 'decayA'],
+            [['drumsB', 'kick'], 'decayB'],
+        ]);
+
+        // Duplicate `const kick` (no controls) + `kick:` (with control) attaches collapse state to `kick:`
+        const shadowed = [
+            `const kick = 1`,
+            `// @collapsed`,
+            `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
+        ].join('\n');
+        const [kickGroup] = extractControls(shadowed).groups;
+        expect(kickGroup.label).toBe('kick');
+        expect(kickGroup.callStart).toBe(shadowed.indexOf('kick:'));
+        expect(kickGroup.collapsed).toBe(true);
+
+        // Non-contiguous duplicate `// @collapsed` directives are all removed on expand while keeping intervening comments
+        const nonContig = [
+            `// @collapsed`,
+            `// note about kick`,
+            `// @collapsed`,
+            `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
+        ].join('\n');
+        const [ncKick] = extractControls(nonContig).groups;
+        expect(ncKick.collapsed).toBe(true);
+        const expandNc = groupCollapseEdit(
+            nonContig,
+            ncKick.callStart,
+            false,
+            STYLE,
+        );
+        const afterExpand = applyEdit(nonContig, expandNc!);
+        expect(afterExpand).toBe(
+            [
+                `// note about kick`,
+                `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
+            ].join('\n'),
+        );
+        expect(extractControls(afterExpand).groups[0].collapsed).toBe(false);
     });
 });

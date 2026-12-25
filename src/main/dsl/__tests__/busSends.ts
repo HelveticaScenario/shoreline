@@ -18,16 +18,12 @@ export function busSends(patch: PatchGraph, index: number): string[] {
         byId.get((cables as Cable[])[0].module)!;
     /** The track whose mute gate `module` is, if it is one. */
     const gateOf = (module: ModuleSpec) => {
-        if (module.moduleType !== '$amp') {
+        if (module.moduleType !== '_trackGate') {
             return null;
         }
-        const cables = module.params.factor;
-        if (!Array.isArray(cables) || cables[0]?.type !== 'cable') {
-            return null;
-        }
-        const factor = source(cables).id;
-        return factor.startsWith('__vuSlew_')
-            ? factor.slice('__vuSlew_'.length)
+        const mute = source(module.params.gate).id;
+        return mute.startsWith('__vuMute_')
+            ? mute.slice('__vuMute_'.length)
             : null;
     };
     const stages = (id: string) => {

@@ -77,6 +77,11 @@ export class LibIndex {
         this.addCallables(file, '', chainInterfaces);
     }
 
+    /** True when the indexed file contained no DSL declarations (e.g. startup placeholder `export {};`). */
+    get isEmpty(): boolean {
+        return this.byStart.size === 0;
+    }
+
     /** The callable a declaration starting at `start` is part of. */
     at(start: number): LibCallable | null {
         return this.callable(this.byStart.get(start));

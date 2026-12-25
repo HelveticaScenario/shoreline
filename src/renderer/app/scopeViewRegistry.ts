@@ -2,7 +2,7 @@ import type { ScopeActiveMode, ScopeBufferKey } from '@modular/core';
 import type { ScopeConfigPatch } from '@shoreline/lang';
 import type { ScopeTimebase } from '../../shared/dsl/scopeConstants';
 import type { OscilloscopeView, ScopeView } from '../types/editor';
-import { drawOscilloscope, readScopeColors } from './oscilloscope';
+import { drawOscilloscope } from './oscilloscope';
 import type { ScopeChrome } from './scopeChrome';
 import {
     GATE_DEFAULT_RANGE,
@@ -88,14 +88,13 @@ export class ScopeViewRegistry {
         return entry.state;
     }
 
-    /** Redraw a single pane synchronously from its last frame with current theme colors. */
+    /** Redraw a single pane synchronously from its last frame. */
     redrawPane(key: string): void {
         const rec = this.panes.get(key);
         if (!rec?.lastDraw) {
             return;
         }
         drawOscilloscope(rec.lastDraw.lanes, rec.canvas, {
-            colors: readScopeColors(),
             range: rec.lastDraw.range,
             triggerLevel: rec.lastDraw.triggerLevel,
         });
@@ -175,27 +174,16 @@ export class ScopeViewRegistry {
         return out;
     }
 
-    setViewRange(
-        viewKey: string,
-        range: [number, number],
-        fromDefault = false,
-    ): void {
+    setViewRange(viewKey: string, range: [number, number]): void {
         const state = this.getState(viewKey);
         if (!state) {
             return;
         }
         state.range = range;
         state.rangeSettled = true;
-        if (fromDefault) {
-            state.groupBar?.syncRangeFromDefault(range);
-            for (const rec of this.panesOf(viewKey)) {
-                rec.chrome.syncRangeFromDefault(range);
-            }
-        } else {
-            state.groupBar?.setRange(range);
-            for (const rec of this.panesOf(viewKey)) {
-                rec.chrome.setRange(range);
-            }
+        state.groupBar?.setRange(range);
+        for (const rec of this.panesOf(viewKey)) {
+            rec.chrome.setRange(range);
         }
     }
 
@@ -212,7 +200,7 @@ export class ScopeViewRegistry {
         const resettle = state.autoRange !== null;
         state.autoRange = autoRange;
         if (autoRange === 'gate') {
-            this.setViewRange(viewKey, GATE_DEFAULT_RANGE, !resettle);
+            this.setViewRange(viewKey, GATE_DEFAULT_RANGE);
         } else if (resettle) {
             const range = entry.config?.range ?? [-5, 5];
             this.setViewRange(viewKey, [range[0], range[1]]);
@@ -255,10 +243,9 @@ export class ScopeViewRegistry {
         view: ScopeView & OscilloscopeView,
         state: ScopeViewState,
     ): void {
-        const rangeExplicit = Boolean(view.rangeExplicit);
-        state.groupBar?.resetScale(view.timebase, view.range, rangeExplicit);
+        state.groupBar?.resetScale(view.timebase, view.range);
         for (const rec of this.panesOf(view.key)) {
-            rec.chrome.resetScale(view.timebase, view.range, rangeExplicit);
+            rec.chrome.resetScale(view.timebase, view.range);
         }
         this.syncViewChrome(view.key, state);
     }

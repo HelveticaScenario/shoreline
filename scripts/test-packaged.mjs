@@ -1,7 +1,7 @@
 /**
- * Tests a packaged app as a user gets it: its fuses, the type checker unpacked
- * beside the archive, one squiggle, one completion and one run in the real
- * window, and nothing left running after it quits.
+ * Tests a packaged app as a user gets it: its fuses, its UUID, the type checker
+ * unpacked beside the archive, one squiggle, one completion and one run in the
+ * real window, and nothing left running after it quits.
  *
  *     node scripts/test-packaged.mjs [folder] [--no-launch]
  *
@@ -23,8 +23,12 @@ import { FuseState, FuseV1Options, getCurrentFuseWire } from '@electron/fuses';
 import { chromium, expect } from '@playwright/test';
 import forgeConfig from '../forge.config.ts';
 import { resolveTscExecutable } from '../src/lsp/tscExecutable.ts';
+import { hasOwnMachoUuid } from './release/machoUuid.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const { productName: PRODUCT } = JSON.parse(
+    fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'),
+);
 const { arch, platform } = process;
 
 const LAUNCH_TIMEOUT_MS = 60_000;
@@ -119,9 +123,9 @@ function layout(folder) {
         bundle,
         executable:
             {
-                darwin: path.join(bundle, 'Contents', 'MacOS', 'Shoreline'),
-                win32: path.join(bundle, 'Shoreline.exe'),
-            }[platform] ?? path.join(bundle, 'Shoreline'),
+                darwin: path.join(bundle, 'Contents', 'MacOS', PRODUCT),
+                win32: path.join(bundle, `${PRODUCT}.exe`),
+            }[platform] ?? path.join(bundle, PRODUCT),
         resources:
             platform === 'darwin'
                 ? path.join(bundle, 'Contents', 'Resources')
@@ -141,6 +145,16 @@ async function checkFuses(app) {
         if (wire[fuse] !== want) {
             fail(`fuse ${FuseV1Options[fuse]} is not ${on ? 'on' : 'off'}`);
         }
+    }
+}
+
+/**
+ * macOS never offers the local network permission to an app that shares its
+ * UUID with another, so the package must not keep Electron's.
+ */
+function checkUuid(app) {
+    if (!hasOwnMachoUuid(app.executable)) {
+        fail(`${app.executable} still has Electron's UUID`);
     }
 }
 
@@ -317,6 +331,10 @@ async function testPackaged(source, { launches }) {
         console.log('ok  fuses');
         const tsc = checkTsc(app);
         console.log('ok  tsc is unpacked and runs');
+        if (platform === 'darwin') {
+            checkUuid(app);
+            console.log('ok  executable UUID');
+        }
         if (platform === 'darwin' && checkSignature(app)) {
             console.log('ok  signature');
         }
@@ -358,7 +376,7 @@ async function testPackaged(source, { launches }) {
 const args = process.argv.slice(2);
 const folder =
     args.find((arg) => !arg.startsWith('--')) ??
-    path.join(ROOT, 'out', `Shoreline-${platform}-${arch}`);
+    path.join(ROOT, 'out', `${PRODUCT}-${platform}-${arch}`);
 await testPackaged(path.resolve(folder), {
     launches: !args.includes('--no-launch'),
 });

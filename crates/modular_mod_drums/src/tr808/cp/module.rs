@@ -45,8 +45,8 @@ const CP808_DOCS: ModuleDocs = ModuleDocs {
     examples: &[DocExample {
         title: "Clap on two and four",
         code: r#"
-            kick: $tr808.kick($`c*4`)
-            clap: $tr808.clap($`~ c ~ c`)
+            kick: $tr808.kick($`x*4`)
+            clap: $tr808.clap($`~ x ~ x`)
         "#,
     }],
 };

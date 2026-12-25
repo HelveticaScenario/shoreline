@@ -18,8 +18,8 @@ helper that can't launch.
 2. The helper finds that window via `SCShareableContent`, captures it with an
    `SCStream` (`SCContentFilter(desktopIndependentWindow:)`), and converts each
    IOSurface-backed frame to an `MTLTexture` zero-copy via `CVMetalTextureCache`.
-3. It publishes the texture through `SyphonMetalServer` under the name
-   `Shoreline`.
+3. It publishes the texture through `SyphonMetalServer` under the
+   app's name (`Shoreline`, or `Shoreline Canary`).
 
 The helper is spawned as a plain child of Shoreline, so macOS attributes the
 **Screen Recording** permission to the responsible process (Shoreline) — the user
@@ -54,15 +54,15 @@ pnpm build-syphon-bridge          # from the repo root
 This builds Syphon.framework (cached per-arch after the first run), compiles the
 helper, and stages `dist/MacOS/shoreline-syphon` + `dist/Frameworks/Syphon.framework`
 mirroring the packaged bundle layout. It also runs automatically as part of
-`pnpm start` (soft, host-arch), `pnpm package`, `pnpm make`, and `pnpm forge-publish`.
+`pnpm start` (soft, host-arch), `pnpm package`, and `pnpm make`.
 
 Flags:
 
 - `--universal` (or `UNIVERSAL=1`) builds a universal (arm64 + x86_64) helper for
   distribution; the default is the host arch for fast dev iteration. `pnpm make`
-  and `pnpm forge-publish` pass it automatically.
+  passes it automatically.
 - `--require` turns a missing Metal Toolchain into a hard error instead of a soft
-  skip (passed by `pnpm package`/`make`/`forge-publish` so a release never
+  skip (passed by `pnpm package`/`make` so a release never
   silently ships without the helper).
 - `SYPHON_SKIP=1` opts out of building/staging the helper entirely for a build.
 
@@ -86,7 +86,7 @@ workflow installs the Metal Toolchain before building.
 ## Packaging & signing
 
 `forge.config.ts`'s `packageAfterCopy` hook stages the helper into
-`Contents/MacOS/shoreline-syphon` and Syphon.framework into `Contents/Frameworks/`,
+`Contents/Resources/shoreline-syphon` and Syphon.framework into `Contents/Frameworks/`,
 then asserts via `lipo` that the helper covers every arch the app ships (so a
 single-arch helper can't slip into a universal build). `@electron/osx-sign` then
 signs both inside-out with the app's Developer ID under the hardened runtime

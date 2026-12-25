@@ -10,7 +10,6 @@ import {
     type KeyframesGeometry,
     drawKeyframes,
     makeGeometry,
-    readKeyframesColors,
 } from './keyframesCanvas';
 import { curveHandles } from './keyframesHandles';
 import type { KeyframeView } from './keyframesModel';
@@ -75,23 +74,18 @@ export function KeyframesPanelView(
             return;
         }
         fitCanvas(canvas, geometry.width, geometry.height);
-        drawKeyframes(
-            canvas,
-            geometry,
-            {
-                activeHandle,
-                grid: props.grid,
-                handles,
-                hovered,
-                lane,
-                lanes,
-                output: props.output,
-                playhead: props.playhead,
-                selected,
-                wrap: props.wrap,
-            },
-            readKeyframesColors(),
-        );
+        drawKeyframes(canvas, geometry, {
+            activeHandle,
+            grid: props.grid,
+            handles,
+            hovered,
+            lane,
+            lanes,
+            output: props.output,
+            playhead: props.playhead,
+            selected,
+            wrap: props.wrap,
+        });
     }, [
         activeHandle,
         canvasRef,

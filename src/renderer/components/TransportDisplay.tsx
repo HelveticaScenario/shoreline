@@ -1,10 +1,16 @@
 import { useTransport } from '../app/transportStore';
+import { KeyboardMidiButton } from './KeyboardMidiButton';
+import { Badge } from './ui';
 
 interface TransportDisplayProps {
     onToggleLink?: (enabled: boolean) => void;
+    linkDisabled?: boolean;
 }
 
-export function TransportDisplay({ onToggleLink }: TransportDisplayProps) {
+export function TransportDisplay({
+    onToggleLink,
+    linkDisabled = false,
+}: TransportDisplayProps) {
     // Subscribes directly to the per-frame transport store, so only this
     // component re-renders on each frame — not the App tree.
     const transport = useTransport();
@@ -12,6 +18,7 @@ export function TransportDisplay({ onToggleLink }: TransportDisplayProps) {
         return (
             <div className="transport-display">
                 <span className="transport-position transport-dim">---.--</span>
+                <KeyboardMidiButton />
             </div>
         );
     }
@@ -69,15 +76,22 @@ export function TransportDisplay({ onToggleLink }: TransportDisplayProps) {
 
             {/* Link toggle with phase indicator */}
             <button
-                className={`transport-link${transport.linkEnabled ? ' active' : ''}`}
-                onClick={() => onToggleLink?.(!transport.linkEnabled)}
+                className={`transport-link${!linkDisabled && transport.linkEnabled ? ' active' : ''}`}
+                disabled={linkDisabled}
+                onClick={() => {
+                    if (!linkDisabled) {
+                        onToggleLink?.(!transport.linkEnabled);
+                    }
+                }}
                 title={
-                    transport.linkEnabled
-                        ? `Link active (${transport.linkPeers} peer${transport.linkPeers !== 1 ? 's' : ''})`
-                        : 'Enable Ableton Link'
+                    linkDisabled
+                        ? 'Ableton Link is disabled during multiplayer sessions'
+                        : transport.linkEnabled
+                          ? `Link active (${transport.linkPeers} peer${transport.linkPeers !== 1 ? 's' : ''})`
+                          : 'Enable Ableton Link'
                 }
             >
-                {transport.linkEnabled && (
+                {!linkDisabled && transport.linkEnabled && (
                     <span
                         className="transport-link-phase"
                         style={{
@@ -86,7 +100,7 @@ export function TransportDisplay({ onToggleLink }: TransportDisplayProps) {
                     />
                 )}
                 {/* Two layered labels with clip-path masks for split text color */}
-                {transport.linkEnabled ? (
+                {!linkDisabled && transport.linkEnabled ? (
                     <>
                         {/* Invisible copy in normal flow to maintain button size */}
                         <span
@@ -135,21 +149,24 @@ export function TransportDisplay({ onToggleLink }: TransportDisplayProps) {
                 )}
             </button>
 
+            <KeyboardMidiButton />
+
             {/* Armed-start indicator: start requested, waiting for next Link bar */}
-            {linkPendingStart && (
-                <span
+            {!linkDisabled && linkPendingStart && (
+                <Badge
+                    tone="info"
                     className="transport-armed"
                     title="Waiting for Link bar boundary to start"
                 >
                     ⧗
-                </span>
+                </Badge>
             )}
 
             {/* Queued update indicator */}
             {hasQueuedUpdate && (
-                <span className="transport-queued" title="Update queued">
+                <Badge tone="warning" title="Update queued">
                     Q
-                </span>
+                </Badge>
             )}
         </div>
     );

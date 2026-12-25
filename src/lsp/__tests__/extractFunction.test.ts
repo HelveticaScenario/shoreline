@@ -210,14 +210,34 @@ extracts('Parameters are the names it cannot see', [
         },
     ],
     [
-        'not a name bound on its line',
+        'a name bound on its track line',
         ['kick: $saw(a := 2).lpf(«$saw(a)»)'],
         {
             function: [
-                'function extractedFn() {',
+                'function extractedFn(a: 2) {',
                 '  return $saw(a)',
                 '}',
-                'kick: $saw(a := 2).lpf(extractedFn())',
+                'kick: $saw(a := 2).lpf(extractedFn(a))',
+            ],
+        },
+    ],
+    [
+        'from the default of a function that code above it calls',
+        [
+            'kick: voice()',
+            'function voice(n = «1 + 1») {',
+            '  return $saw(n)',
+            '}',
+        ],
+        {
+            function: [
+                'kick: voice()',
+                'function extractedFn() {',
+                '  return 1 + 1',
+                '}',
+                'function voice(n = extractedFn()) {',
+                '  return $saw(n)',
+                '}',
             ],
         },
     ],

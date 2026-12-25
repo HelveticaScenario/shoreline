@@ -26,25 +26,27 @@ import {
     renderTree,
 } from './libGen/moduleDeclarations';
 import { getFactoryReturnType } from './libGen/moduleSignatures';
-import { PATTERN_TYPE_DECLARATIONS } from './libGen/patternTypes';
+import { patternTypeDeclarations } from './libGen/patternTypes';
 import { TRACK_TYPES } from './libGen/trackTypes';
-import { VALUE_TYPES } from './libGen/valueTypes';
+import { valueTypeDeclarations } from './libGen/valueTypes';
 import { VIDEO_TYPES } from './libGen/videoTypes';
 import { moduleTree } from './moduleTree';
 import { generateVideoGlobals } from './videoLibGen';
 
 /** What the lib declares whatever the modules are. */
-const BASE_LIB: readonly LibText[] = [
-    ...JAVASCRIPT_TYPES,
-    ...VALUE_TYPES,
-    ...PATTERN_TYPE_DECLARATIONS,
-    ...TRACK_TYPES,
-    ...COLLECTION_TYPES,
-    libLines(renderFunctions(GLOBALS, 'global')),
-    ...generateVideoGlobals(),
-    ...BUS_TYPES,
-    ...VIDEO_TYPES,
-];
+function baseLib(): readonly LibText[] {
+    return [
+        ...JAVASCRIPT_TYPES,
+        ...valueTypeDeclarations(),
+        ...patternTypeDeclarations(),
+        ...TRACK_TYPES,
+        ...COLLECTION_TYPES,
+        libLines(renderFunctions(GLOBALS, 'global')),
+        ...generateVideoGlobals(),
+        ...BUS_TYPES,
+        ...VIDEO_TYPES,
+    ];
+}
 
 /** The DSL's declarations, and where the Docs panel describes each. */
 export function buildDeclarations(schemas: Schemas): {
@@ -54,7 +56,7 @@ export function buildDeclarations(schemas: Schemas): {
     const { entries, source } = printLib(
         libLines([
             '/* oxlint-disable */\ndeclare global {',
-            libBlocks(BASE_LIB),
+            libBlocks(baseLib()),
             '',
             ...generateDSL(schemas),
             '}\n\nexport {};\n',
@@ -68,18 +70,22 @@ export function buildDeclarations(schemas: Schemas): {
     for (const name of DSL_TYPE_NAMES) {
         bySymbol[name] ??= { name, symbolType: 'type' };
     }
-    return { docsIndex: { bySymbol, entries }, libSource: source };
+    return {
+        docsIndex: { bySymbol, entries },
+        libSource: source,
+    };
 }
 
 /** The declarations of the modules and their chain methods, as lines. */
 function generateDSL(schemas: Schemas): LibText[] {
-    // Modules named with a leading `_` are internal, and $buffer has a custom
+    // Modules named with a leading `_` are internal, and `$buffer` has a custom
     // declaration below.
     const userFacingSchemas = schemas.filter(
         (s) => !s.name.startsWith('_') && s.name !== '$buffer',
     );
     const lines: LibText[] = renderTree(
         moduleTree(userFacingSchemas.map((s) => [s.name, s])),
+        [],
     );
 
     // `$clock` is a ready-made `_clock`, whose outputs `userFacingSchemas`
@@ -129,7 +135,7 @@ function generateDSL(schemas: Schemas): LibText[] {
             '$buffer',
             page('module', '$buffer'),
             '/** Create a buffer module that captures an input signal into a circular audio buffer. */',
-            'export function $buffer(input: Signal, lengthSeconds: number, config?: { id?: string }): BufferOutputRef;',
+            'export function $buffer(input: Signal, lengthSeconds: number): BufferOutputRef;',
         ),
         '',
         ...renderFunctions(builtModules, 'module'),

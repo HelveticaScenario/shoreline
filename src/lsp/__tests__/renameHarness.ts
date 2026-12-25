@@ -88,13 +88,6 @@ export function refusesRename(title: string, rows: readonly Row[]): void {
 export const refusal = (message: string) =>
     expect.objectContaining({ code: LSPErrorCodes.RequestFailed, message });
 
-export const taken = (name: string) =>
-    `${name} already names something else here`;
-
 export const NOT_OURS = 'Only a name the patch declares can be renamed';
 export const NO_NAME = 'There is no name to rename here';
 export const CHANNEL = "Rename a track from its name, not its label's channel";
-
-/** Why a track cannot have a name, or another name cannot be a track's. */
-export const declared = (name: string) =>
-    `${name} cannot be used here: \`${name}\`: ${name} is already declared, and a track label declares its name too`;

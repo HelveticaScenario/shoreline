@@ -8,7 +8,7 @@ import {
     type DidOpenTextDocumentParams,
     type InitializeResult,
 } from 'vscode-languageserver-protocol';
-import type { CompileResult } from '@shoreline/lang';
+import type { TranspileResult } from '@shoreline/lang';
 import type { DocsIndex } from '../shared/dsl/docsIndex';
 import {
     FORMAT_STATEMENT_REQUEST,
@@ -247,7 +247,7 @@ export class ShorelineLspServer {
         this.settings = settings;
     }
 
-    compileForRuntime(req: CompileForRuntimeRequest): Promise<CompileResult> {
+    compileForRuntime(req: CompileForRuntimeRequest): Promise<TranspileResult> {
         const opening = req.uri && this.docs.get(req.uri)?.opening;
         if (req.uri && opening) {
             this.runOpenings.set(req.uri, opening);

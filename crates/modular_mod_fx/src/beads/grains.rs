@@ -161,7 +161,7 @@ const GRANULAR_DOCS: ModuleDocs = ModuleDocs {
               rootFreq: 'a3',
               spread: 2,
               mix: 4,
-            })
+            }).track({ gain: 4.5 })
         "#,
     }],
 };

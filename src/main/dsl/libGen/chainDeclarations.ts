@@ -156,7 +156,7 @@ function renderChainInterface(namespace: ChainNamespace): LibText[] {
             documented(
                 `${name}.${chainMethodName(s.name)}`,
                 page('module', s.name),
-                ...renderChainMethod(s, '  '),
+                ...renderChainMethod(s, '  ', true),
             ),
         ),
         ...namespaces(namespace).map((child) => {
@@ -173,7 +173,9 @@ function renderChainInterface(namespace: ChainNamespace): LibText[] {
 /** A sub-interface for every namespace, so `.mi.chorus` yields `ModuleChainMi { chorus(...) }`. */
 function renderNamespaceInterfaces(namespace: ChainNamespace): LibText[] {
     return [
-        ...namespaces(namespace).flatMap(renderNamespaceInterfaces),
+        ...namespaces(namespace).flatMap((child) =>
+            renderNamespaceInterfaces(child),
+        ),
         '',
         documented(
             chainInterfaceName(namespace),
@@ -226,7 +228,7 @@ export function chainDeclarations(
     );
     const root = { name: '', tree };
     return [
-        ...namespaces(root).flatMap(renderNamespaceInterfaces),
+        ...namespaces(root).flatMap((ns) => renderNamespaceInterfaces(ns)),
         '',
         declared(
             'ModuleChain',

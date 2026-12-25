@@ -116,7 +116,13 @@ offersNoExtract('Statements a function would change', [
     ['a name that can be set again', ['«let a = 1', 'a = 2»', 'kick: $saw(a)']],
     [
         'a name bound for the rest',
-        ['«$saw(s := 1)', '$saw(s)»', 'kick: $saw(s)'],
+        [
+            'const f = () => {',
+            '  «$saw(s := 1)',
+            '  $saw(s)»',
+            '  return $saw(s)',
+            '}',
+        ],
     ],
     [
         'this',

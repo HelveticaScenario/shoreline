@@ -1,38 +1,37 @@
 import { ALIGNMENT_MODES } from '../alignmentModes';
 import { GLIDE_CURVES, GLIDE_MODES, literalUnion } from '../glideCurves';
-import { declared, extending, documented, page, type LibText } from './libText';
+import { DEFAULT_KIT } from '../miniNotation/kit';
+import { declared, documented, extending, page, type LibText } from './libText';
 
 /** Patterns and what their methods take. */
-export const PATTERN_TYPE_DECLARATIONS: readonly LibText[] = [
-    declared(
-        'DropFirst',
-        `type DropFirst<T extends unknown[]> = T extends [unknown, ...infer R] ? R : never;`,
-    ),
-    extending(
-        'CycleOutputs',
-        declared(
-            'PatternModule',
-            `/**
+export function patternTypeDeclarations(): readonly LibText[] {
+    return [
+        extending(
+            'CycleOutputs',
+            declared(
+                'PatternModule',
+                `/**
  * The \`$cycle\` sequencer a pattern plays through, as the pattern has it.
  * What a member gives back (a lane, a slice, what \`.scope()\` returns)
  * is that sequencer's signal, not a pattern.
  */
 type PatternModule = { [K in keyof CycleOutputs]: CycleOutputs[K] };`,
+            ),
         ),
-    ),
-    extending(
-        'PatternModule',
-        declared(
-            'Pattern',
-            `/**
+        extending(
+            'PatternModule',
+            declared(
+                'Pattern',
+                `/**
  * A mini-notation pattern, as \`$\`, \`$arrange\` and the pattern
- * methods return it. A pattern is the \`$cycle\` sequencer that
+ * methods return it. A pattern is the sequencer that
  * plays it: use it wherever a module goes, read its outputs (\`_gate\`,
- * \`_trig\`) and chain any collection method. Every such use of one pattern
- * shares one sequencer. \`.fast\`, \`.slow\`, \`.struct\`, \`.beat\`,
- * \`.glide\`, \`.scale\`, \`.trans\`, \`.playhead\` and \`.ribbon\` each give
- * a new pattern; \`$cycle(pattern, …)\` and \`.cycle(…)\` play it through a
- * sequencer of its own with other settings.
+ * \`_trig\`, \`_velocity\`) and chain any collection method. Every such use
+ * of one pattern shares one sequencer, whichever tracks read it.
+ * \`.fast\`, \`.slow\`, \`.struct\`, \`.beat\`, \`.glide\`, \`.scale\`, \`.trans\`,
+ * \`.playhead\`, \`.ribbon\`, \`.groove\`, \`.velocity\`, \`.lanes\` and \`.kit\` each
+ * give a new pattern; \`$cycle(pattern, …)\` and \`.cycle(…)\` play it through
+ * an explicit sequencer of its own with other settings.
  */
 interface Pattern extends PatternModule {
   /**
@@ -85,7 +84,7 @@ interface Pattern extends PatternModule {
    */
   beat(t: number | string, div: number | string): Pattern;
   /**
-   * Give each note a glide (portamento) of \`g\` cycles. \`$cycle\` ramps
+   * Give each note a glide (portamento) of \`g\` cycles. The sequencer ramps
    * its CV from the previous pitch, starting \`g\` cycles before the
    * note's onset and arriving on it. \`g\` is sampled at each onset;
    * \`0\` jumps. It is a constant or a mini-notation number pattern. With
@@ -132,20 +131,15 @@ interface Pattern extends PatternModule {
    *
    * | Form | Example | Meaning |
    * |------|---------|---------|
-   * | \`tonic(name)\` | \`"c(major)"\`, \`"d#(min)"\`, \`"f(dorian)"\` | Named scale type rooted at the tonic |
-   * | \`tonic<octave>(name)\` | \`"c3(major)"\`, \`"D#4(min)"\` | Same with an explicit octave (default 4 → root = C4 = 0 V) |
-   * | \`tonic(custom intervals)\` | \`"c(0 2 4 5 7 9 11)"\` | Custom semitone offsets from the tonic |
-   * | \`tonic(just)\` / \`tonic(pythagorean)\` | \`"c(just)"\`, \`"a(pythag)"\` | Non-equal 12-tone tunings |
-   * | \`tonic[chord]\` | \`"c[maj7]"\`, \`"a3[m9]"\` | Chord tones; degrees step through the chord |
-   * | \`tonic[chord invN]\` | \`"c[maj inv1]"\` | Inverted chord; degree 0 is the lowest note |
-   * | \`chromatic\` | \`"chromatic"\` | All 12 semitones, 12-TET |
+   * | \`tonic(scale)\` | \`"c(major)"\`, \`"d3(dorian)"\`, \`"c(just)"\` | A scale; degrees step through it |
+   * | \`tonic:chord\` | \`"c:M7"\`, \`"c:M^1"\` | A chord; degrees step through its notes |
    *
    * A semitone mark steps to the neighbouring note of the scale's 12-tone
    * tuning, so in \`"c(just)"\` it lands on a just-tuned note.
    *
    * Degrees wrap by an octave for scales. A chord wraps by its span rounded up
-   * to whole octaves, so \`"c[9]"\` repeats every two octaves. See
-   * {@link ScaleSpec} for the full list of scale and chord names.
+   * to whole octaves, so \`"c:9"\` repeats every two octaves. See
+   * {@link ScaleSpec} for every form it takes.
    *
    * @param scale scale string, e.g. "c(major)", "D#3(min)", "a(just)"
    */
@@ -206,23 +200,54 @@ interface Pattern extends PatternModule {
    * melody: $\`<c4 e4 g4 b4>\`.ribbon(1, 2).saw() // loops e4 g4
    * \`\`\`
    */
-  ribbon(offset: number, length: number): Pattern;`,
-            documented(
-                'Pattern.cycle',
-                page('module', '$cycle'),
-                `  /**
-   * Shorthand for \`$cycle(pattern, ...rest)\`: plays this pattern through
-   * a \`$cycle\` of its own, with the arguments \`$cycle\` takes after its
-   * \`pattern\`.
+  ribbon(offset: number, length: number): Pattern;
+  /**
+   * Groove shift of note starts, in cycles, e.g. from \`$groove\`; \`0\` plays
+   * straight. Kept through later pattern methods; a later \`.groove\` replaces it.
+   */
+  groove(groove: LaneSum<Signal>): Pattern;
+  /**
+   * Velocity held from each note start onto the \`_velocity\` output. Kept
+   * through later pattern methods; a later \`.velocity\` replaces it.
+   */
+  velocity(velocity: LaneSum<Signal>): Pattern;
+  /**
+   * Number of polyphonic voices for this pattern (1–64); worked out from the
+   * pattern when unset. Kept through later pattern methods; a later \`.lanes\`
+   * replaces it.
+   */
+  lanes(lanes: number): Pattern;
+  /**
+   * Play this pattern's words as hits of a kit: each symbol has a lane of
+   * its own, in order, read by name through \`.k\` (\`drums.k.sd\`) or
+   * by position (\`drums[1]\`). With no symbols, it plays the default kit,
+   * \`bd sd ch oh cp rs lt ht\`. A kit has no pitch, so its CV
+   * is 0 and it has no \`.glide\`, \`.scale\` or \`.trans\`.
+   *
+   * \`\`\`js
+   * const drums = $\`[bd ch oh ch] [sd ch [ch bd'3] oh]\`.kit()
+   * kick: $tr909.kick(drums.k.bd).amp(drums.k.bd._velocity)
+   * snare: $tr909.snare(drums.k.sd)
+   * hats: $tr808.hiHat(drums.k.ch, { open: drums.k.oh._gate })
+   * \`\`\`
+   */
+  kit(): KitPattern<DefaultKit>;
+  kit<const S extends readonly string[]>(symbols: S): KitPattern<S[number]>;`,
+                documented(
+                    'Pattern.cycle',
+                    page('module', '$cycle'),
+                    `  /**
+   * Shorthand for \`$cycle(pattern, config)\`: plays this pattern through
+   * a \`$cycle\` of its own, with \`$cycle\` settings.
    *
    * \`\`\`js
    * melody: $\`c4 e4 g4\`.cycle({ ribbon: [0, 2] }).saw()
    * \`\`\`
    */
-  cycle(...rest: DropFirst<Parameters<typeof $cycle>>): ReturnType<typeof $cycle>;`,
-            ),
-            `  /**
-   * This pattern's \`$cycle\` sequencer followed by \`other\`'s, as one
+  cycle(config?: CycleConfig): CycleOutputs;`,
+                ),
+                `  /**
+   * This pattern's sequencer followed by \`other\`'s, as one
    * sequencer signal with each of their outputs joined lane by lane.
    *
    * \`\`\`js
@@ -232,33 +257,88 @@ interface Pattern extends PatternModule {
    */
   concat(other: Pattern | CycleOutputs): CycleOutputs;
 }`,
+            ),
         ),
-    ),
-    declared(
-        'AlignmentMode',
-        `/**
+        declared(
+            'DefaultKit',
+            `/** The symbols of the kit \`.kit()\` plays when given none, in lane order. */
+type DefaultKit = ${DEFAULT_KIT.map((symbol) => `'${symbol}'`).join(' | ')};`,
+        ),
+        declared(
+            'KitLanes',
+            `/** A kit's lanes by symbol: each the sequencer lane that symbol plays, with every output. */
+type KitLanes<K extends string> = { readonly [P in K]: CycleOutputs };`,
+        ),
+        declared(
+            'KitOutputs',
+            `/** The \`$cycle\` playing a kit, with its lanes by symbol as \`.k\`. */
+type KitOutputs<K extends string> = CycleOutputs & { readonly k: KitLanes<K> };`,
+        ),
+        extending(
+            'PatternModule',
+            declared(
+                'KitPattern',
+                `/**
+ * A pattern \`.kit\` plays as the hits of a kit with the symbols \`K\`. It
+ * keeps the timing methods, and has no pitch for \`.glide\`, \`.scale\` or
+ * \`.trans\`.
+ */
+interface KitPattern<K extends string> extends PatternModule {
+  /** Each symbol's lane, by name: \`drums.k.sd._trig\`. */
+  readonly k: KitLanes<K>;
+  /** {@link Pattern.fast}, keeping the kit. */
+  fast(factor: number | string): KitPattern<K>;
+  /** {@link Pattern.slow}, keeping the kit. */
+  slow(factor: number | string): KitPattern<K>;
+  /** {@link Pattern.struct}, keeping the kit. */
+  struct(boolPattern: string): KitPattern<K>;
+  /** {@link Pattern.beat}, keeping the kit. */
+  beat(t: number | string, div: number | string): KitPattern<K>;
+  /** {@link Pattern.playhead}, keeping the kit. */
+  playhead(playhead: LaneSum<Signal>): KitPattern<K>;
+  /** {@link Pattern.ribbon}, keeping the kit. */
+  ribbon(offset: number, length: number): KitPattern<K>;
+  /** {@link Pattern.groove}, keeping the kit. */
+  groove(groove: LaneSum<Signal>): KitPattern<K>;
+  /** {@link Pattern.velocity}, keeping the kit. */
+  velocity(velocity: LaneSum<Signal>): KitPattern<K>;`,
+                documented(
+                    'KitPattern.cycle',
+                    page('module', '$cycle'),
+                    `  /** {@link Pattern.cycle}: this kit through a \`$cycle\` of its own. */
+  cycle(config?: KitCycleConfig): KitOutputs<K>;`,
+                ),
+                `  /** {@link Pattern.concat}. */
+  concat(other: Pattern | CycleOutputs): CycleOutputs;
+}`,
+            ),
+        ),
+        declared(
+            'AlignmentMode',
+            `/**
  * One Strudel-style alignment for \`.trans\`.
  */
 type AlignmentMode = ${literalUnion(ALIGNMENT_MODES)};`,
-    ),
-    declared(
-        'Transpose',
-        `/**
+        ),
+        declared(
+            'Transpose',
+            `/**
  * \`.trans\` on a {@link Pattern}: callable, with a method for each
  * alignment. Called bare, it is \`.in\`.
  */
 type Transpose = ((rhs: string) => Pattern) & {
   readonly [M in AlignmentMode]: (rhs: string) => Pattern;
 };`,
-    ),
-    declared(
-        'GlideCurve',
-        `/** Shape of a glide ramp. See \`$(...).glide\`. */
+        ),
+        declared(
+            'GlideCurve',
+            `/** Shape of a glide ramp. See \`$(...).glide\`. */
 type GlideCurve = ${literalUnion(GLIDE_CURVES)};`,
-    ),
-    declared(
-        'GlideMode',
-        `/** Which end of a glide ramp its curve eases. See \`$(...).glide\`. */
+        ),
+        declared(
+            'GlideMode',
+            `/** Which end of a glide ramp its curve eases. See \`$(...).glide\`. */
 type GlideMode = ${literalUnion(GLIDE_MODES)};`,
-    ),
-];
+        ),
+    ];
+}

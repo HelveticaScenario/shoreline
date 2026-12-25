@@ -58,7 +58,6 @@ vi.mock('../video/PerformanceOutput', () => ({
 }));
 vi.mock('./PerformanceCode', () => ({ PerformanceCode: fakes.FakeCode }));
 
-import type { AppTheme } from '../themes/types';
 import type { PerformanceViewSettings } from './settings';
 import { usePerformanceCode } from './usePerformanceCode';
 
@@ -67,19 +66,12 @@ const SETTINGS = {
     codeOpacity: 1,
     codeVisible: true,
 } as PerformanceViewSettings;
-const THEME = {} as AppTheme;
 
 const CONTROLS: never[] = [];
 const hook = { reveal: (_offset: number): void => {} };
 
 function Probe({ bufferPath }: { bufferPath: string | null }) {
-    const reveal = usePerformanceCode(
-        EDITOR,
-        bufferPath,
-        SETTINGS,
-        THEME,
-        CONTROLS,
-    );
+    const reveal = usePerformanceCode(EDITOR, bufferPath, SETTINGS, CONTROLS);
     useEffect(() => {
         hook.reveal = reveal;
     });

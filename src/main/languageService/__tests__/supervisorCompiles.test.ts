@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import type { CompileResult } from '@shoreline/lang';
+import type { TranspileResult } from '@shoreline/lang';
 import { COMPILE_TIMEOUT_MS } from '../compileRequests';
 import { forked } from './fakeElectron';
 import {
@@ -19,7 +19,7 @@ setUpSupervisor();
 const requests = () => latest().of('compileForRuntime');
 
 /** Answers the request a server was sent `index`th. */
-function answer(index = 0, result: CompileResult = OK_RESULT): void {
+function answer(index = 0, result: TranspileResult = OK_RESULT): void {
     latest().send({
         requestId: requests()[index].requestId,
         result,

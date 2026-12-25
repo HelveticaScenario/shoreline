@@ -9,20 +9,13 @@ import {
     type WorkspaceEdit,
 } from 'vscode-languageserver-protocol';
 import { SpanMapFeature } from 'typescript-7/ast';
-import {
-    applyEdits,
-    memberProblem,
-    renamedPatch,
-    renameProblem,
-    type PatchRename,
-} from '@shoreline/lang';
+import { applyEdits, renameProblem, type PatchRename } from '@shoreline/lang';
 import {
     toPatchRange,
     toVirtualPosition,
     type OpenDocumentState,
 } from './documentStore';
 import { offsetRangeFromLspRange, versionedWorkspaceEdit } from './lspHelpers';
-import { renameTypeProblem } from './renameTypes';
 import { hasCode } from './responseError';
 import type { RequestContext } from './serverServices';
 import { askTsc, inPatch, openDocumentAt } from './tscQuery';
@@ -167,11 +160,7 @@ export async function handleRename(
     if (rename.edited.text === doc.text) {
         return versionedWorkspaceEdit(doc, []);
     }
-    const renamed = renamedPatch(rename);
-    const problem =
-        renameProblem(doc, rename, renamed) ??
-        memberProblem(renamed.program, rename) ??
-        (await renameTypeProblem(ctx, doc, rename, renamed));
+    const problem = renameProblem(doc, rename);
     if (problem) {
         throw refused(problem);
     }

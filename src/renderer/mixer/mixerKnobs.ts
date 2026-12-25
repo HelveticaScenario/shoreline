@@ -3,11 +3,7 @@ import {
     computeTrackSendEdit,
     formatControlValue,
 } from '@shoreline/lang';
-import {
-    type ControlParams,
-    outPanParams,
-    sendLevelParams,
-} from '../../shared/dsl/controlRanges';
+import { setValue } from '../../shared/paramOps';
 import type { VuMeterDef } from '../../shared/dsl/vuMeterTypes';
 import { type KnobId, busOfKnob, knobControl } from './mixerKnobId';
 import type { MixerParts } from './mixerParts';
@@ -24,9 +20,6 @@ function withValue(output: VuMeterDef, id: KnobId, value: number): VuMeterDef {
         sends: output.sends?.map((s) => (s.bus === bus ? { ...s, value } : s)),
     };
 }
-
-const liveParams = (id: KnobId, value: number): ControlParams =>
-    id === 'pan' ? outPanParams(value) : sendLevelParams(value);
 
 /** Writes `value` into the source; a release (`final`) at 0 removes a send, or
  *  a pan's option. */
@@ -52,22 +45,28 @@ function knobEdit(
                     fromTrack,
                     style,
                 ),
+            semanticAction: { fromTrack, type: 'pan', value: option },
             text,
         };
     }
     const buses = new Set(outputs.filter((o) => o.isBus).map((o) => o.key));
+    const bus = busOfKnob(id);
     return {
         makeEdit: (source, anchor, name, style) =>
             computeTrackSendEdit(
                 source,
                 anchor,
                 name,
-                busOfKnob(id),
+                bus,
                 option,
                 fromTrack,
                 buses,
                 style,
             ),
+        semanticAction:
+            option === null
+                ? { fromTrack, target: bus, type: 'removeSend' }
+                : { fromTrack, target: bus, type: 'send', value },
         text,
     };
 }
@@ -104,7 +103,7 @@ function applyGesture(
         void engine.setModuleParam(
             control.moduleId,
             '_smoothControl',
-            liveParams(id, value),
+            setValue(value),
         );
         store.updateOutput(key, (o) => withValue(o, id, value));
     }
@@ -125,7 +124,7 @@ export class MixerKnobs {
     change(key: string, id: KnobId, value: number, codeOnly: boolean): void {
         const edit = this.set(key, id, value, codeOnly, false);
         if (edit) {
-            this.parts.edits.drag(key, id, edit);
+            this.parts.edits.drag(key, id, edit, !codeOnly);
         }
     }
 
@@ -134,7 +133,7 @@ export class MixerKnobs {
     commit(key: string, id: KnobId, value: number, codeOnly: boolean): void {
         const edit = this.set(key, id, value, codeOnly, true);
         if (edit) {
-            this.parts.edits.release(key, id, edit);
+            this.parts.edits.release(key, id, edit, !codeOnly);
         }
     }
 

@@ -167,20 +167,6 @@ impl Settlement {
             module.set_connected_outputs(connected_mask(id, module, connected));
         }
     }
-
-    /// The first cable of `module` that reads an output this settlement left
-    /// disconnected: a module rebuilt on its own cannot connect an output of
-    /// a module it does not rebuild.
-    pub fn disconnected_read(&self, module: &dyn Sampleable) -> Option<CableSource> {
-        let connected = self.connected.as_ref()?;
-        let mut cables = Vec::new();
-        module.collect_cables(&mut cables);
-        cables.into_iter().find(|cable| {
-            self.modules.contains_key(&cable.module)
-                && !engine_read(&cable.module)
-                && !connected.contains(&(cable.module.clone(), cable.port.clone()))
-        })
-    }
 }
 
 impl Default for Patch {

@@ -11,6 +11,12 @@ import {
 } from '@shoreline/lang';
 import type * as Monaco from 'monaco-editor';
 import { resolvePrettierOptions } from '../../../shared/dsl/prettierOptions';
+import {
+    commitSessionControl,
+    isInMultiplayerSession,
+    modelUriToSessionBufferPath,
+} from '../../session/sessionBridge';
+import { encodeSessionRelPos } from '../../session/sessionEditorBinding';
 import { rangeOfSpan } from './positions';
 
 const DEFAULT_CODE_STYLE = codeStyleFromPrettier(resolvePrettierOptions());
@@ -38,6 +44,19 @@ export function createScopeConfigWriter(
             return;
         }
         const anchor = model.getOffsetAt(range.getStartPosition());
+        const bufferPath = isInMultiplayerSession()
+            ? modelUriToSessionBufferPath(model.uri)
+            : null;
+        if (bufferPath) {
+            void commitSessionControl({
+                anchorOffset: anchor,
+                anchorRelPos: encodeSessionRelPos(bufferPath, anchor),
+                bufferPath,
+                kind: 'scope',
+                patch,
+            });
+            return;
+        }
         const layout = getCodeStyle?.() ?? DEFAULT_CODE_STYLE;
         const edit = editScopeConfig(model.getValue(), anchor, patch, layout);
         if (!edit) {

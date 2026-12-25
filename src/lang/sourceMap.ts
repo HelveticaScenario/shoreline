@@ -4,7 +4,12 @@ import {
     GREATEST_LOWER_BOUND,
     LEAST_UPPER_BOUND,
 } from '@jridgewell/trace-mapping';
-import { SpanMap, type SpanMapFeature } from 'typescript-7/ast';
+import {
+    SpanMap,
+    SpanMapKind,
+    type SpanMapFeature,
+    type SpanMapSegment,
+} from 'typescript-7/ast';
 import type { CompiledPatch } from './compiledPatch';
 import { LineIndex, V8LineIndex } from './lineIndex';
 import type { TrackCallSpan } from './lower';
@@ -25,12 +30,24 @@ export function toPatchSpan(
         feature === undefined
             ? spanMap.virtualToOriginalSpan(lowered)
             : spanMap.virtualToOriginalSpanForFeature(lowered, feature);
-    return SpanMap.isNone(fidelity)
-        ? null
-        : {
-              exact: SpanMap.isExact(fidelity),
-              span: { end: range.end, start: range.pos },
-          };
+    if (SpanMap.isNone(fidelity)) {
+        return null;
+    }
+    const isFullAtom =
+        !SpanMap.isExact(fidelity) &&
+        spanMap.segments.some(
+            (seg) =>
+                seg.kind === SpanMapKind.Atom &&
+                seg.virtualStart === start &&
+                seg.virtualEnd === end &&
+                (feature === undefined ||
+                    ((seg.features as number) & (feature as number)) ===
+                        (feature as number)),
+        );
+    return {
+        exact: SpanMap.isExact(fidelity) || isFullAtom,
+        span: { end: range.end, start: range.pos },
+    };
 }
 
 /** The call written for a track that `offset` of the lowered code is in. */
@@ -58,6 +75,32 @@ export function loweredToPatch(
         return mapped.position;
     }
     return trackCallAt(trackCallSpans, offset)?.labelStart ?? null;
+}
+
+/** What maps a lowering's code back to its patch. */
+export interface LoweredPositions {
+    readonly spanMap: SpanMap;
+    readonly segments: readonly SpanMapSegment[];
+    readonly trackCallSpans: readonly TrackCallSpan[];
+}
+
+/**
+ * Where a patch of `patchLength` characters has `span` of its lowered code,
+ * for a diagnostic: generated text outside a track stands for the patch text
+ * it comes before.
+ */
+export function loweredSpanToPatch(
+    { segments, spanMap, trackCallSpans }: LoweredPositions,
+    { end, start }: SourceSpan,
+    patchLength: number,
+): SourceSpan {
+    const offset = (at: number) =>
+        loweredToPatch(spanMap, trackCallSpans, at) ??
+        segments.find((s) => s.virtualStart >= at)?.originalStart ??
+        patchLength;
+    const from = offset(start);
+    const last = offset(Math.max(start, end - 1));
+    return { end: Math.max(from, last + 1), start: from };
 }
 
 /** A place in a patch, with its 1-based line and column in the editor. */

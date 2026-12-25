@@ -103,20 +103,6 @@ fn a_rebuilt_module_is_connected_as_its_predecessor() {
     );
     settlement.settle_rebuilt("filter", filter.as_ref());
     assert_eq!(connected(filter.as_ref()), ["bp", "hp"]);
-
-    let reader = rebuild(
-        "reader",
-        "$remap",
-        json!({ "input": port("filter", "bp"), "outMin": 0.0, "outMax": 1.0 }),
-    );
-    assert!(settlement.disconnected_read(reader.as_ref()).is_none());
-    let reader = rebuild(
-        "reader",
-        "$remap",
-        json!({ "input": port("filter", "lp"), "outMin": 0.0, "outMax": 1.0 }),
-    );
-    let read = settlement.disconnected_read(reader.as_ref()).unwrap();
-    assert_eq!((read.module.as_str(), read.port.as_str()), ("filter", "lp"));
 }
 
 #[test]

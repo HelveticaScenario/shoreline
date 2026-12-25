@@ -7,9 +7,9 @@
 // Run from the repo root after a strudel upgrade:
 //   pnpm gen:sp-fixtures
 //
-// @strudel/core and @strudel/mini are pinned at 1.2.5: 1.2.6 depends on an
-// @kabelsalat/web whose `dist/index.mjs` lacks the `SalatRepl` export that
-// strudel's repl.mjs imports.
+// @strudel/mini is pinned at 1.2.5, which pins @strudel/core to match: 1.2.6
+// depends on an @kabelsalat/web whose `dist/index.mjs` lacks the `SalatRepl`
+// export that strudel's repl.mjs imports.
 
 import * as mini from '@strudel/mini';
 import { writeFile } from 'node:fs/promises';

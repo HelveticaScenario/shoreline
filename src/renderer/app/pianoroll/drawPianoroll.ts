@@ -1,6 +1,6 @@
 import type { PianorollColor } from '../../../shared/dsl/pianorollTypes';
 import { isBlackKey, pitchClass } from '../../../shared/dsl/sliderUnits';
-import { readCssColor } from '../../inlinePanel/canvas';
+import { tokens } from '../../design';
 import type { RollFrame, RollTime } from './pianorollFrame';
 
 /** Bar width (CSS px) from which beats get lines of their own. */
@@ -37,38 +37,7 @@ function smallestDivisorAtLeast(n: number, min: number): number {
     return upper;
 }
 
-/**
- * One hue per voice for `color: 'rainbow'`: alike in lightness and chroma, so
- * no voice stands out, and light enough to read on every theme's ground.
- */
-const RAINBOW = [
-    'oklch(0.80 0.12 175)',
-    'oklch(0.76 0.13 245)',
-    'oklch(0.74 0.15 305)',
-    'oklch(0.72 0.16 20)',
-    'oklch(0.85 0.13 88)',
-    'oklch(0.78 0.14 140)',
-];
-
-export interface RollColors {
-    blackKey: string;
-    line: string;
-    barLine: string;
-    accent: string;
-    trace: string;
-}
-
-/** The theme's colours for rolls, read once per frame. */
-export function readRollColors(): RollColors {
-    const styles = getComputedStyle(document.documentElement);
-    return {
-        accent: readCssColor(styles, '--accent-primary', '#4ec9b0'),
-        barLine: readCssColor(styles, '--border-default', '#2a2a2a'),
-        blackKey: readCssColor(styles, '--bg-secondary', '#111111'),
-        line: readCssColor(styles, '--border-subtle', '#222222'),
-        trace: readCssColor(styles, '--text-bright', '#ffffff'),
-    };
-}
+const RAINBOW = tokens.color.viz.pianorollRainbow;
 
 function noteOpacity(time: RollTime): number {
     return time === 'now' ? 1 : time === 'past' ? 0.55 : 0.6;
@@ -78,7 +47,7 @@ function noteOpacity(time: RollTime): number {
 export function drawPianoroll(
     canvas: HTMLCanvasElement,
     frame: RollFrame,
-    options: { color: PianorollColor; colors: RollColors; beatsPerBar: number },
+    options: { color: PianorollColor; beatsPerBar: number },
 ): void {
     const ctx = canvas.getContext('2d');
     if (!ctx) {
@@ -91,7 +60,7 @@ export function drawPianoroll(
     if (w <= 0 || h <= 0 || !(length > 0)) {
         return;
     }
-    const { colors } = options;
+    const { bg, border, accent, text } = tokens.color;
     const px = (n: number) => n * dpr;
     ctx.clearRect(0, 0, w, h);
 
@@ -102,11 +71,11 @@ export function drawPianoroll(
     // Black-key lanes, and a line under each C.
     for (let s = low; s <= high; s++) {
         if (isBlackKey(s)) {
-            ctx.fillStyle = colors.blackKey;
+            ctx.fillStyle = bg.secondary;
             ctx.fillRect(0, yOf(s), w, rowHeight);
         }
         if (pitchClass(s) === 0) {
-            ctx.fillStyle = colors.barLine;
+            ctx.fillStyle = border.default;
             ctx.fillRect(0, yOf(s) + rowHeight - px(1), w, px(1));
         }
     }
@@ -133,7 +102,7 @@ export function drawPianoroll(
                 : rulerEvery
             : rulerEvery;
         const barStep = smallestDivisorAtLeast(rulerStep, rawStep);
-        ctx.fillStyle = colors.barLine;
+        ctx.fillStyle = border.default;
         if (uniform) {
             const firstBar = Math.ceil(frame.from / barStep) * barStep;
             for (let bar = firstBar; bar - frame.from <= length;) {
@@ -175,7 +144,7 @@ export function drawPianoroll(
             if (at < 0) {
                 continue;
             }
-            ctx.fillStyle = k % beats === 0 ? colors.barLine : colors.line;
+            ctx.fillStyle = k % beats === 0 ? border.default : border.subtle;
             ctx.fillRect(Math.round(xOf(at)), 0, px(1), h);
         }
     }
@@ -189,7 +158,7 @@ export function drawPianoroll(
         const color =
             options.color === 'rainbow'
                 ? RAINBOW[note.lane % RAINBOW.length]
-                : colors.accent;
+                : accent.primary;
         let y = yOf(note.semitone) + (rowHeight - noteHeight) / 2;
         let height = noteHeight;
         if (note.semitone > high) {
@@ -224,7 +193,7 @@ export function drawPianoroll(
     const pitchY = (semitone: number) =>
         Math.min(h, Math.max(0, (high - semitone + 0.5) * rowHeight));
     const thickness = px(1.5);
-    ctx.fillStyle = colors.trace;
+    ctx.fillStyle = text.primary;
     ctx.globalAlpha = 0.85;
     for (const trace of frame.trace) {
         const binWidth = Math.max(px(1), xOf(trace.width));
@@ -253,7 +222,7 @@ export function drawPianoroll(
     ctx.globalAlpha = 1;
 
     if (frame.playhead !== null) {
-        ctx.fillStyle = colors.accent;
+        ctx.fillStyle = accent.primary;
         ctx.fillRect(Math.round(xOf(frame.playhead)), 0, px(1), h);
     }
 }

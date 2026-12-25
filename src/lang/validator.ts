@@ -61,7 +61,7 @@ export interface ValidationResult {
 type Report = (code: DiagnosticCode, at: SourceSpan, message: string) => void;
 
 /** Whether `node` declares types alone, whose names a value can have too. */
-function declaresTypesOnly(node: unknown): boolean {
+export function declaresTypesOnly(node: unknown): boolean {
     if (!isNode(node)) {
         return false;
     }
@@ -93,12 +93,8 @@ function leavesNameFree(binding: Binding, scopes: ScopeIndex): boolean {
 }
 
 /** Names the patch declares where its tracks are, beside the tracks' own. */
-function declaredNames(
-    program: Program,
-    bindings: readonly AnalyzedBinding[],
-): Set<string> {
+function declaredNames(scopes: ScopeIndex): Set<string> {
     const names = new Set<string>();
-    const scopes = buildScopes(program);
     for (const binding of scopes.root.bindings.values()) {
         const { kind, name } = binding;
         if (
@@ -106,12 +102,6 @@ function declaredNames(
             kind !== 'inline' &&
             !leavesNameFree(binding, scopes)
         ) {
-            names.add(name);
-        }
-    }
-    const statements = new Set<ShorelineNode>(program.body);
-    for (const { hoist, name } of bindings) {
-        if (hoist.kind === 'statement' && statements.has(hoist.node)) {
             names.add(name);
         }
     }
@@ -132,8 +122,8 @@ function misplacedLabelMessage({ body, label }: LabeledStatement): string {
         : `\`${name}\`: invalid track statement`;
 }
 
-/** The patch's tracks by name, each name's first label alone. */
-function readTracks(
+/** The patch's top-level tracks by name, in source order. */
+function readTopLevelTracks(
     program: Program,
     declared: ReadonlySet<string>,
     report: Report,
@@ -340,11 +330,11 @@ function trackValueCalls(program: Program): Set<ShorelineNode> {
 function checkNodes(
     program: Program,
     source: string,
+    scopes: ScopeIndex,
     report: Report,
 ): AnalyzedBinding[] {
     const bindings: AnalyzedBinding[] = [];
     const hoists = hoistsIn(program);
-    const scopes = buildScopes(program);
     const trackValues = trackValueCalls(program);
     walkAst(program, (node, parent, _key, path) => {
         if (
@@ -356,11 +346,12 @@ function checkNodes(
             report('TRACK_CALL', node.callee.property, TRACK_CALL_MESSAGE);
         }
         const misplaced = functionOnlyError(node, source);
-        const inFunction = () => path.some((step) => isFunction(step.node));
         const error =
             importError(node, parent) ||
             (parent === program && exportError(node, source)) ||
-            (misplaced && !inFunction() ? misplaced : null) ||
+            (misplaced && !path.some((step) => isFunction(step.node))
+                ? misplaced
+                : null) ||
             namedValueError(node, source);
         if (error) {
             report('PATCH_SYNTAX', error, error.message);
@@ -414,13 +405,14 @@ export function validateShorelineAst({
         }
     };
 
-    const bindings = checkNodes(program, source, report);
+    const scopes = buildScopes(program);
+    const bindings = checkNodes(program, source, scopes, report);
     for (const error of bindingUseErrors(program, bindings)) {
         report('INLINE_BINDING', error, error.message);
     }
-    const validTrackByName = readTracks(
+    const validTrackByName = readTopLevelTracks(
         program,
-        declaredNames(program, bindings),
+        declaredNames(scopes),
         report,
     );
     checkGroups(validTrackByName, report);

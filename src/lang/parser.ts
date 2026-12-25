@@ -90,7 +90,7 @@ function promoteTrackStatements(program: Program, source: string): void {
     );
 }
 
-interface ParseShorelineOptions {
+export interface ParseShorelineOptions {
     /** Read past statements that do not parse, rather than throw (default: true). */
     recover?: boolean;
     /** Reuse and remember results by source text (default: true). */
@@ -100,8 +100,8 @@ interface ParseShorelineOptions {
 const PARSE_CACHE_LIMIT = 8;
 const parseCache = new Map<string, ParseResult>();
 
-function cacheResult(source: string, result: ParseResult): void {
-    parseCache.set(source, result);
+function cacheResult(key: string, result: ParseResult): void {
+    parseCache.set(key, result);
     if (parseCache.size > PARSE_CACHE_LIMIT) {
         const oldest = parseCache.keys().next().value;
         if (oldest !== undefined) {

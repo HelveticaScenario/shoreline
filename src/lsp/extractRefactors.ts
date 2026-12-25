@@ -123,12 +123,12 @@ class Extractor {
             typed: paramsTypedAround(node),
             value: node,
             write: (types) => {
-                const type = types.expected ? `: ${types.expected}` : '';
                 const text = valueText(
                     parsed,
                     node,
                     paramTypeEdits(parsed.source, node, types.of),
                 );
+                const type = types.expected ? `: ${types.expected}` : '';
                 return constantEdits(
                     parsed,
                     value,
@@ -147,8 +147,8 @@ class Extractor {
         if (!captures) {
             return null;
         }
-        const name = unusedName('extractedFn', this.taken, '', 1);
         const { statement } = listedStatement(value);
+        const name = unusedName('extractedFn', this.taken, '', 1);
         const uses = captures.params.map(({ use }) => use);
         return {
             kind: 'refactor.extract.function',

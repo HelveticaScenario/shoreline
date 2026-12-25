@@ -12,13 +12,13 @@
 
 .keyframes-lanes {
     display: flex;
-    gap: 3px;
+    gap: var(--space-1);
 }
 
 .keyframes-lane {
-    min-width: 20px;
-    height: 20px;
-    padding: 0 4px;
+    min-width: var(--control-sm);
+    height: var(--control-sm);
+    padding: 0 var(--space-1);
 }
 
 .keyframes-lane-active {
@@ -30,17 +30,17 @@
 .keyframes-field {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--space-1);
 }
 
 .keyframes-field select {
-    height: 20px;
-    padding: 0 2px;
+    height: var(--control-sm);
+    padding: 0 var(--space-0-5);
 }
 
 .keyframes-readout {
     display: flex;
-    gap: 10px;
+    gap: var(--space-2-5);
     color: var(--text-primary);
 }
 
@@ -50,19 +50,19 @@
 
 .keyframes-actions {
     display: flex;
-    gap: 6px;
+    gap: var(--space-1-5);
     margin-left: auto;
 }
 
 .keyframes-button {
     display: inline-flex;
     align-items: center;
-    height: 20px;
-    padding: 0 6px;
+    height: var(--control-sm);
+    padding: 0 var(--space-1-5);
 }
 
 .keyframes-button-active {
-    color: var(--bg-primary) !important;
+    color: var(--text-inverse) !important;
     background: var(--accent-primary) !important;
     border-color: var(--accent-primary) !important;
 }
@@ -72,16 +72,16 @@
     inset: 0;
     z-index: 1;
     overflow: auto;
-    padding: 8px 12px;
+    padding: var(--space-2) var(--space-3);
     background: var(--bg-primary);
-    font-size: 11px;
+    font-size: var(--text-sm);
     cursor: default;
 }
 
 .keyframes-help dl {
     display: grid;
     grid-template-columns: max-content 1fr max-content 1fr;
-    gap: 3px 12px;
+    gap: var(--space-1) var(--space-3);
     margin: 0;
 }
 
@@ -91,5 +91,5 @@
 
 .keyframes-help dd {
     margin: 0;
-    color: var(--text-muted);
+    color: var(--text-secondary);
 }

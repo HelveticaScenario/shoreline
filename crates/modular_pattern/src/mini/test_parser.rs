@@ -231,6 +231,9 @@ impl<'a> Parser<'a> {
                     }
                     ast = MiniAST::Replicate(Box::new(ast), total as u32);
                 }
+                Some(b'\'') => {
+                    return Err(ParseError("unexpected '".into()));
+                }
                 Some(b'?') => {
                     self.pos += 1;
                     let prob = self.maybe_number()?;
@@ -274,11 +277,19 @@ impl<'a> Parser<'a> {
 
     fn element_base(&mut self) -> ParseResult<MiniAST> {
         self.skip_ws();
-        match self.peek() {
-            Some(b'[') => self.fast_sub(),
-            Some(b'<') => self.slow_sub(),
-            _ => self.atom(),
+        let base = match self.peek() {
+            Some(b'[') => self.fast_sub()?,
+            Some(b'<') => self.slow_sub()?,
+            _ => self.atom()?,
+        };
+        if matches!(base, MiniAST::Rest(_)) || !self.consume(b'\'') {
+            return Ok(base);
         }
+        let velocity = self.number()?;
+        if !(0.0..=5.0).contains(&velocity) {
+            return Err(ParseError("velocity must be between 0 and 5".into()));
+        }
+        Ok(MiniAST::Velocity(Box::new(base), velocity))
     }
 
     fn fast_sub(&mut self) -> ParseResult<MiniAST> {
@@ -332,98 +343,114 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn at_ident_cont(&self) -> bool {
+        self.peek()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == b'_')
+    }
+
     fn value(&mut self) -> ParseResult<MiniAST> {
-        // Try note first, then hz, then number. Note letter a-g only; but a
-        // and b can also start flat accidental words — disambiguate by
-        // looking at following character.
+        // A letter starts the structure marker or a note, which must not run
+        // into further letters or digits, and otherwise a word (mirroring the
+        // peggy rules' !IdentCont guards and WordValue fallback).
         let start = self.pos;
         let c = self
             .peek()
             .ok_or_else(|| ParseError("unexpected end".into()))?;
         if c.is_ascii_alphabetic() {
-            let letter = c.to_ascii_lowercase();
-            if letter == b'x' {
-                // Truthy structure marker. The ident-continuation guard
-                // mirrors the peggy TruthyValue rule's !IdentCont, so `x4`
-                // and `xx` are errors rather than atoms.
-                self.pos += 1;
-                if let Some(next) = self.peek()
-                    && (next.is_ascii_alphanumeric() || next == b'_')
-                {
-                    return Err(ParseError(format!(
-                        "unexpected character after x at {}",
-                        self.pos
-                    )));
-                }
-                return Ok(MiniAST::Pure(Located::new(
-                    AtomValue::Truthy,
-                    start,
-                    self.pos,
-                )));
+            if let Some(ast) = self.letter_value()? {
+                return Ok(ast);
             }
-            if (b'a'..=b'g').contains(&letter) {
+            self.pos = start;
+            while self.peek().is_some_and(|c| c.is_ascii_alphanumeric()) {
                 self.pos += 1;
-                // Optional accidental: '#', 's' → sharp; 'b'/'f' only if followed by digit
-                let accidental = match self.peek() {
-                    Some(b'#') | Some(b's') => {
-                        self.pos += 1;
-                        Some('#')
-                    }
-                    Some(b'b') | Some(b'f') => {
-                        // Match the old Pest grammar's atomic note rule:
-                        // treat 'b'/'f' as flat whenever it directly follows
-                        // a note letter. (The previous disambiguation was
-                        // to avoid confusing it with sample-name identifiers
-                        // like `bd`, but bare identifiers are no longer
-                        // valid atoms in the reduced grammar.)
-                        self.pos += 1;
-                        Some('b')
-                    }
-                    _ => None,
-                };
-                // Optional octave
-                let octave = self.maybe_integer_i32()?;
-                if let Some(chord) = self.chord_body() {
-                    return Ok(MiniAST::Pure(Located::new(
-                        AtomValue::Chord {
-                            letter: letter as char,
-                            accidental,
-                            octave,
-                            chord,
-                        },
-                        start,
-                        self.pos,
-                    )));
+            }
+            if self.peek() == Some(b'_') {
+                return Err(ParseError(format!("unexpected _ at {}", self.pos)));
+            }
+            let word = std::str::from_utf8(&self.input[start..self.pos])
+                .expect("ascii word")
+                .to_string();
+            return Ok(MiniAST::Pure(Located::new(
+                AtomValue::Word(word),
+                start,
+                self.pos,
+            )));
+        }
+        self.number_value(start)
+    }
+
+    /// The structure marker, a note, a chord or a scale at the cursor, or
+    /// `None` when the letters there are a word.
+    fn letter_value(&mut self) -> ParseResult<Option<MiniAST>> {
+        let start = self.pos;
+        let letter = self.peek().expect("a letter").to_ascii_lowercase();
+        if letter == b'x' {
+            self.pos += 1;
+            if self.at_ident_cont() {
+                return Ok(None);
+            }
+            return Ok(Some(MiniAST::Pure(Located::new(
+                AtomValue::Truthy,
+                start,
+                self.pos,
+            ))));
+        }
+        if (b'a'..=b'g').contains(&letter) {
+            self.pos += 1;
+            let accidental = match self.peek() {
+                Some(b'#') | Some(b's') => {
+                    self.pos += 1;
+                    Some('#')
                 }
-                if let Some(scale) = self.scale_body() {
-                    return Ok(MiniAST::Pure(Located::new(
-                        AtomValue::Scale {
-                            letter: letter as char,
-                            accidental,
-                            octave,
-                            scale,
-                        },
-                        start,
-                        self.pos,
-                    )));
+                Some(b'b') | Some(b'f') => {
+                    self.pos += 1;
+                    Some('b')
                 }
-                let end = self.pos;
-                return Ok(MiniAST::Pure(Located::new(
-                    AtomValue::Note {
+                _ => None,
+            };
+            let octave = self.maybe_integer_i32()?;
+            if let Some(chord) = self.chord_body() {
+                return Ok(Some(MiniAST::Pure(Located::new(
+                    AtomValue::Chord {
                         letter: letter as char,
                         accidental,
                         octave,
+                        chord,
                     },
                     start,
-                    end,
-                )));
+                    self.pos,
+                ))));
             }
-            return Err(ParseError(format!(
-                "unexpected letter {:?} at {}",
-                c as char, start
-            )));
+            if let Some(scale) = self.scale_body() {
+                return Ok(Some(MiniAST::Pure(Located::new(
+                    AtomValue::Scale {
+                        letter: letter as char,
+                        accidental,
+                        octave,
+                        scale,
+                    },
+                    start,
+                    self.pos,
+                ))));
+            }
+            if self.at_ident_cont() {
+                return Ok(None);
+            }
+            return Ok(Some(MiniAST::Pure(Located::new(
+                AtomValue::Note {
+                    letter: letter as char,
+                    accidental,
+                    octave,
+                },
+                start,
+                self.pos,
+            ))));
         }
-        // Number with optional hz suffix
+        Ok(None)
+    }
+
+    /// A number at `start`, with an optional hz suffix or semitone marks.
+    fn number_value(&mut self, start: usize) -> ParseResult<MiniAST> {
         let n = self.number()?;
         // hz suffix?
         if self.matches_keyword_ci("hz") {
@@ -439,6 +466,9 @@ impl<'a> Parser<'a> {
                 start,
                 self.pos,
             )));
+        }
+        if self.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
+            return Err(ParseError(format!("unexpected letter at {}", self.pos)));
         }
         let end = self.pos;
         Ok(MiniAST::Pure(Located::new(

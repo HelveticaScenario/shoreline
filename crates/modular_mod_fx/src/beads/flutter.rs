@@ -104,7 +104,12 @@ const WOW_FLUTTER_DOCS: ModuleDocs = ModuleDocs {
     examples: &[
         DocExample {
             title: "Warbly tape chords",
-            code: "chord: $saw('f3:M9').lpf('f5', 1).wowFlutter()",
+            code: r#"
+                chord: $saw('f3:M9')
+                  .lpf('f5', 1)
+                  .wowFlutter()
+                  .track({ gain: 4 })
+            "#,
         },
         DocExample {
             title: "The full Beads chain",

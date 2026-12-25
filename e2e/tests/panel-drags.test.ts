@@ -88,7 +88,7 @@ test.describe('panel drags', () => {
     });
 
     test('a slider bound with `:=`', async ({ window }) => {
-        const patch = `lead: $saw('c3').amp(level := $slider('level', 1, 0, 5))\nout: level`;
+        const patch = `lead: $saw('c3').amp(level := $slider('level', 1, 0, 5)).lpf(level)`;
         await play(window, patch);
         await window.getByRole('button', { name: 'Control' }).click();
         const at = await middleOf(window, '.slider-input');
@@ -99,7 +99,7 @@ test.describe('panel drags', () => {
         );
         const dragged = await settled(window, patch);
         expect(dragged).toMatch(
-            /^lead: \$saw\('c3'\)\.amp\(level := \$slider\('level', [\d.]+, 0, 5\)\)\nout: level$/,
+            /^lead: \$saw\('c3'\)\.amp\(level := \$slider\('level', [\d.]+, 0, 5\)\)\.lpf\(level\)$/,
         );
         await undo(window);
         await expect.poll(() => patchText(window)).toBe(patch);

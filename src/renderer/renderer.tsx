@@ -31,6 +31,8 @@ import './index.css';
 import { Component, StrictMode } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import App from './App';
+import { applyMonacoTheme } from './components/monaco/theme';
+import { tokens } from './design';
 
 /** What the renderer shows when it cannot go on: the error and a way out. */
 function CrashReport({
@@ -45,8 +47,8 @@ function CrashReport({
     return (
         <div
             style={{
-                color: '#ff6b6b',
-                fontFamily: 'monospace',
+                color: tokens.color.status.error,
+                fontFamily: tokens.font.mono,
                 padding: 24,
                 whiteSpace: 'pre-wrap',
             }}
@@ -97,7 +99,7 @@ class ErrorBoundary extends Component<
         return this.props.children;
     }
 }
-import { ThemeProvider } from './themes/ThemeContext';
+import { SettingsProvider } from './settings/SettingsContext';
 
 import { startMonaco } from './monacoSetup';
 import { installHoverDelegateAnchor } from './components/monaco/hoverDelegateAnchor';
@@ -155,6 +157,7 @@ const monaco = await startMonaco().catch((error: unknown) => {
 // dispose, which otherwise throws "InstantiationService has been disposed" on
 // the next suggest/hover. monaco-editor#4612.
 installHoverDelegateAnchor(monaco);
+applyMonacoTheme(monaco);
 
 // Set up main process log forwarding to renderer console
 // This allows viewing main process logs in the renderer's DevTools
@@ -200,9 +203,9 @@ window.electronAPI.onMainLog((entry) => {
 createRoot(root).render(
     <StrictMode>
         <ErrorBoundary>
-            <ThemeProvider>
+            <SettingsProvider>
                 <App />
-            </ThemeProvider>
+            </SettingsProvider>
         </ErrorBoundary>
     </StrictMode>,
 );

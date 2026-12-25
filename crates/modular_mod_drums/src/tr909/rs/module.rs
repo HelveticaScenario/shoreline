@@ -67,8 +67,8 @@ const RS909_DOCS: ModuleDocs = ModuleDocs {
     examples: &[DocExample {
         title: "Ticking rim shots",
         code: r#"
-            kick: $tr909.kick($`c*4`)
-            rimShot: $tr909.rimShot($`~ c ~ c c ~ ~ c`)
+            kick: $tr909.kick($`x*4`)
+            rimShot: $tr909.rimShot($`~ x ~ x x ~ ~ x`)
         "#,
     }],
 };

@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useSyncExternalStore } from 'react';
+import { mixerControlLockId } from '../../shared/controlLockIds';
 import { SEND_LEVEL_RANGE } from '../../shared/dsl/controlRanges';
 import {
     sendGhostKey,
@@ -7,6 +8,11 @@ import {
 } from '../../shared/dsl/vuMeterTypes';
 import type { MixerController } from '../mixer/MixerController';
 import type { KnobRange } from '../mixer/knobPaint';
+import {
+    getSessionBridgeState,
+    subscribeSessionBridge,
+} from '../session/sessionBridge';
+import { getRemoteControlLock } from '../session/sessionControlDrag';
 import { Knob } from './VuKnob';
 
 /** Height of one row of send dials, letter included. */
@@ -49,6 +55,11 @@ export function VuSendDials({
     ghost: VuMeterGhost | undefined;
     mixer: MixerController;
 }) {
+    const { snapshot: sessionSnapshot } = useSyncExternalStore(
+        subscribeSessionBridge,
+        getSessionBridgeState,
+    );
+    const sessionBufferPath = mixer.edits.getSessionBufferPath();
     const rows = Math.ceil(buses.length / SENDS_PER_ROW);
     return (
         <div
@@ -63,6 +74,11 @@ export function VuSendDials({
                         return <div key={bus.key} />;
                     }
                     const id = sendGhostKey(bus.key);
+                    const remoteLock = getRemoteControlLock(
+                        sessionSnapshot,
+                        sessionBufferPath,
+                        mixerControlLockId(trackKey, id),
+                    );
                     return (
                         // Remounted when its lock changes, which drops what
                         // the meter loop painted onto it.
@@ -82,7 +98,12 @@ export function VuSendDials({
                                 step={0.01}
                                 resetValue={0}
                                 locked={send.locked}
-                                title={sendTitle(bus.label, send)}
+                                remoteLock={remoteLock}
+                                title={
+                                    remoteLock
+                                        ? `Send to ${bus.label} — being controlled by ${remoteLock.name}`
+                                        : sendTitle(bus.label, send)
+                                }
                             />
                         </div>
                     );

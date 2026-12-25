@@ -33,9 +33,8 @@ describe('.struct builder', () => {
     });
 
     test('rejects an unparseable bool pattern', () => {
-        // `x4` / `xx` are not atoms: `x` must stand alone.
-        expect(() => $('c4').struct('x4')).toThrow(MiniParseError);
-        expect(() => $('c4').struct('xx')).toThrow(MiniParseError);
+        expect(() => $('c4').struct('x_')).toThrow(MiniParseError);
+        expect(() => $('c4').struct('x [')).toThrow(MiniParseError);
     });
 
     test('the bool pattern always appends an argument span', () => {

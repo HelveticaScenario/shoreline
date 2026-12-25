@@ -12,8 +12,7 @@ const MAX_NAMES_TO_TRACK = 4;
 
 /**
  * Whether a mono track's label plays `node`: through the chain calls,
- * `? :` branches and `:=` names around it, and through a name a label
- * plays.
+ * `? :` branches, and `:=` names around it, and through a name a label plays.
  */
 export function isPlayedMono(
     node: ShorelineNode,
@@ -52,14 +51,14 @@ function namePlaysMono(
     scopes: ScopeIndex,
     names: number,
 ): boolean {
+    if (names >= MAX_NAMES_TO_TRACK) {
+        return false;
+    }
     const named = isInlineBindingExpression(parent)
         ? parent.right === value
         : parent.type === 'VariableDeclarator' && parent.init === value;
     const id = named && 'id' in parent ? parent.id : null;
-    const binding =
-        names < MAX_NAMES_TO_TRACK && isIdentifier(id)
-            ? scopes.resolve(id)
-            : null;
+    const binding = isIdentifier(id) ? scopes.resolve(id) : null;
     return (
         binding !== null &&
         scopes

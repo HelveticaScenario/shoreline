@@ -94,9 +94,13 @@ export class VideoGraphBuilder implements VideoCore {
     /**
      * What each tap carries, published once `build` knows which taps are
      * live: an audio signal, or one side of a lane, whose `$left` or
-     * `$right` module is made only then.
+     * `$right` module is made only then, under the top-level binding captured when
+     * the tap was added.
      */
-    private tapSignals: (AudioSignal | LaneSide)[] = [];
+    private tapSignals: {
+        source: AudioSignal | LaneSide;
+        runInBinding: <T>(fn: () => T) => T;
+    }[] = [];
 
     constructor(private readonly host: VideoGraphHost) {
         Object.assign(
@@ -200,7 +204,11 @@ export class VideoGraphBuilder implements VideoCore {
                 `${fn}: ${name} would be signal ${MAX_VIDEO_TAPS + 1}; a patch can read at most ${MAX_VIDEO_TAPS} audio signals into video`,
             );
         }
-        const tap = this.tapSignals.push(source) - 1;
+        const tap =
+            this.tapSignals.push({
+                runInBinding: this.captureBinding(),
+                source,
+            }) - 1;
         this.tapIndexes.set(key, tap);
         return tap;
     }
@@ -427,6 +435,10 @@ export class VideoGraphBuilder implements VideoCore {
         return this.host.mediaAudio(path, playback);
     }
 
+    captureBinding(): <T>(fn: () => T) => T {
+        return this.host.captureBinding?.() ?? ((fn) => fn());
+    }
+
     videoPlayhead(source: number, initialValue: number): Collection {
         const known = this.playheadSignals.get(source);
         if (known !== undefined) return known;
@@ -606,13 +618,18 @@ export class VideoGraphBuilder implements VideoCore {
             scopes.length,
         );
         taps.forEach((tap, k) => {
-            const source = this.tapSignals[tap];
-            this.host.publishTap(
-                source instanceof BaseCollection
-                    ? source
-                    : this.host.side(new Collection(source.lane), source.side),
-                k,
-            );
+            const { runInBinding, source } = this.tapSignals[tap];
+            runInBinding(() => {
+                this.host.publishTap(
+                    source instanceof BaseCollection
+                        ? source
+                        : this.host.side(
+                              new Collection(source.lane),
+                              source.side,
+                          ),
+                    k,
+                );
+            });
         });
 
         const remap = (v: VideoValue): VideoValue =>

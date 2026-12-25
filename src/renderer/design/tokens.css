@@ -1,0 +1,272 @@
+/*
+ * Shoreline Phosphor Chalk CSS design tokens.
+ *
+ * Dark, soft, and inviting: restrained chroma (OKLCH C ≈ 0.05–0.145,
+ * L ≈ 0.67–0.83) on pure achromatic dark grounds, 14px UI chrome scale,
+ * soft 4px corners, and muted crimson for critical alerts.
+ *
+ * Mirrored from `tokens.ts` and verified in lockstep by `tokens.test.ts`.
+ */
+:root {
+    /* Typography */
+    --font-mono: 'Fira Code', 'SF Mono', 'Monaco', 'Inconsolata', monospace;
+    --text-xs: 11px;
+    --text-sm: 12px;
+    --text-md: 13px;
+    --text-base: 14px;
+    --text-lg: 16px;
+    --text-xl: 20px;
+    --leading-none: 1;
+    --leading-tight: 1.25;
+    --leading-normal: 1.5;
+    --leading-relaxed: 1.6;
+
+    /* Spacing (4px grid with dense studio half-steps) */
+    --space-0-5: 2px;
+    --space-1: 4px;
+    --space-1-5: 6px;
+    --space-2: 8px;
+    --space-2-5: 10px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 20px;
+    --space-6: 24px;
+
+    /* Control heights: dense, standard and roomy */
+    --control-sm: 22px;
+    --control-md: 28px;
+    --control-lg: 32px;
+
+    /* Surfaces */
+    --bg-canvas: #000000;
+    --bg-primary: #0a0a0a;
+    --bg-secondary: #111111;
+    --bg-tertiary: #161616;
+    --bg-hover: #1c1c1c;
+    --bg-active: #1b3230;
+    --bg-surface: #262626;
+
+    /* Borders */
+    --border-subtle: #222222;
+    --border-default: #2c2c2c;
+    --border-strong: #3d3d3d;
+
+    /* Text */
+    --text-primary: #cccccc;
+    --text-secondary: #8f8f8f;
+    --text-tertiary: #808080;
+    --text-muted: #555555;
+    --text-meter: #b5b5b5;
+    --text-inverse: #0a0a0a;
+    --color-white: #ffffff;
+
+    /* Shared Phosphor Chalk accent palette */
+    --palette-teal: #4ec9b0;
+    --palette-apricot: #f0a45d;
+    --palette-mauve: #b48ead;
+    --palette-sky: #6cb6ff;
+    --palette-coral: #e06c75;
+    --palette-frost: #8fbcbb;
+    --palette-gold: #e5c07b;
+    --palette-amber: #e5b567;
+
+    /* Accents & Focus */
+    --accent-primary: #4ec9b0;
+    --accent-secondary: #6cb6ff;
+    --accent-muted: rgba(78, 201, 176, 0.4);
+    --focus-ring: var(--accent-primary);
+
+    /* Semantic status */
+    --status-success: #52be8c;
+    --status-warning: #e5b567;
+    --status-error: #e06c75;
+    --status-info: #6cb6ff;
+    --status-danger-fill: #b8434e;
+    --status-danger-ink: #f2ecec;
+
+    /* Multiplayer session: whose unapplied edits a highlight marks */
+    --session-accent: #6cb6ff;
+    --session-warning: #f0a45d;
+    --session-orphaned: #b48ead;
+
+    /* Semantic tints (OKLCH perceptual mixes for soft surfaces & borders) */
+    --tint-accent-bg: color-mix(
+        in oklch,
+        var(--accent-primary) 13%,
+        var(--bg-primary)
+    );
+    --tint-accent-border: color-mix(
+        in oklch,
+        var(--accent-primary) 45%,
+        var(--border-subtle)
+    );
+    --tint-accent-hover: color-mix(
+        in oklch,
+        var(--accent-primary) 22%,
+        var(--bg-primary)
+    );
+
+    --tint-success-bg: color-mix(
+        in oklch,
+        var(--status-success) 12%,
+        var(--bg-primary)
+    );
+    --tint-success-border: color-mix(
+        in oklch,
+        var(--status-success) 42%,
+        var(--border-subtle)
+    );
+
+    --tint-warning-bg: color-mix(
+        in oklch,
+        var(--status-warning) 12%,
+        var(--bg-primary)
+    );
+    --tint-warning-border: color-mix(
+        in oklch,
+        var(--status-warning) 44%,
+        var(--border-subtle)
+    );
+    --tint-warning-hover: color-mix(
+        in oklch,
+        var(--status-warning) 20%,
+        var(--bg-primary)
+    );
+
+    --tint-error-bg: color-mix(
+        in oklch,
+        var(--status-error) 12%,
+        var(--bg-primary)
+    );
+    --tint-error-border: color-mix(
+        in oklch,
+        var(--status-error) 44%,
+        var(--border-subtle)
+    );
+    --tint-error-hover: color-mix(
+        in oklch,
+        var(--status-error) 20%,
+        var(--bg-primary)
+    );
+
+    --tint-info-bg: color-mix(
+        in oklch,
+        var(--status-info) 12%,
+        var(--bg-primary)
+    );
+    --tint-info-border: color-mix(
+        in oklch,
+        var(--status-info) 44%,
+        var(--border-subtle)
+    );
+
+    --tint-danger-hover: color-mix(
+        in oklch,
+        var(--status-danger-fill) 88%,
+        var(--color-white)
+    );
+    --tint-accent-fill-hover: color-mix(
+        in oklch,
+        var(--accent-primary) 88%,
+        var(--color-white)
+    );
+    --tint-surface-subtle: color-mix(
+        in oklch,
+        var(--color-white) 7%,
+        transparent
+    );
+
+    /* Unapplied-edit highlights, translucent so the code shows through */
+    --tint-dirty-self-bg: color-mix(
+        in oklch,
+        var(--session-accent) 14%,
+        transparent
+    );
+    --tint-dirty-self-border: color-mix(
+        in oklch,
+        var(--session-accent) 68%,
+        transparent
+    );
+    --tint-dirty-other-bg: color-mix(
+        in oklch,
+        var(--session-warning) 14%,
+        transparent
+    );
+    --tint-dirty-other-border: color-mix(
+        in oklch,
+        var(--session-warning) 68%,
+        transparent
+    );
+    --tint-dirty-orphaned-bg: color-mix(
+        in oklch,
+        var(--session-orphaned) 14%,
+        transparent
+    );
+    --tint-dirty-orphaned-border: color-mix(
+        in oklch,
+        var(--session-orphaned) 68%,
+        transparent
+    );
+    --tint-dirty-unclaimed-bg: color-mix(
+        in oklch,
+        var(--text-secondary) 14%,
+        transparent
+    );
+    --tint-dirty-unclaimed-border: color-mix(
+        in oklch,
+        var(--text-secondary) 68%,
+        transparent
+    );
+    --tint-slot-flash: color-mix(
+        in oklch,
+        var(--palette-teal) 10%,
+        transparent
+    );
+
+    /* Editor & Visualization */
+    --editor-active-seq-step: rgba(78, 201, 176, 0.25);
+    --bg-overlay: color-mix(in srgb, var(--bg-primary) 68%, transparent);
+    --bg-overlay-strong: color-mix(in srgb, var(--bg-primary) 86%, transparent);
+    --bg-overlay-bar: color-mix(
+        in srgb,
+        var(--bg-secondary) 76%,
+        var(--bg-primary)
+    );
+    --border-overlay: color-mix(in srgb, var(--border-subtle) 75%, transparent);
+    --viz-scope-trigger: #e5b567;
+    --viz-scope-lane-r: #f0a45d;
+    --viz-meter-mute-border: color-mix(
+        in oklch,
+        var(--status-warning) 62%,
+        var(--bg-primary)
+    );
+    --viz-meter-solo-border: color-mix(
+        in oklch,
+        var(--accent-secondary) 62%,
+        var(--bg-primary)
+    );
+
+    /* Radii (Soft 4px geometry) */
+    --radius-xs: 2px;
+    --radius-sm: 3px;
+    --radius-md: 4px;
+    --radius-lg: 8px;
+    --radius-pill: 999px;
+
+    /* Elevation & Scrim */
+    --scrim: rgba(0, 0, 0, 0.55);
+    --shadow-popover: 0 6px 24px rgba(0, 0, 0, 0.45);
+    --shadow-dialog: 0 12px 40px rgba(0, 0, 0, 0.55);
+    --shadow-glow-accent: 0 0 4px var(--accent-primary);
+
+    /* Z-index layers */
+    --z-sash: 20;
+    --z-popover: 1000;
+    --z-toast: 1500;
+    --z-modal: 2000;
+    --z-dropdown: 3500;
+    --z-alert: 4000;
+
+    /* Transitions */
+    --transition-fast: 100ms ease;
+}

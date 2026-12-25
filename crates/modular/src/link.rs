@@ -205,6 +205,21 @@ impl LinkState {
         }
     }
 
+    /// External clock state for `ROOT_CLOCK` at callback frame `cb_frame`.
+    #[inline]
+    pub(crate) fn external_clock_at_frame(
+        &self,
+        cb_frame: usize,
+    ) -> Option<modular_core::types::ExternalClockState> {
+        let (bar_phase, bpm) = self.phase_at_frame(cb_frame)?;
+        Some(modular_core::types::ExternalClockState {
+            bar_phase,
+            bpm,
+            bar_index: None,
+            time_signature: None,
+        })
+    }
+
     /// Propagate a stop to the Link session.
     pub(crate) fn signal_stop(&mut self) {
         if let Some((link, ss)) = self.link_and_session() {
@@ -240,6 +255,7 @@ impl LinkState {
             }
             meter.write_link_pending_start(self.pending_start);
         } else {
+            meter.write_link_state(false, 0);
             meter.write_link_pending_start(false);
         }
     }

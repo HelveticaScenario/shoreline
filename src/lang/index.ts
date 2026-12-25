@@ -22,6 +22,10 @@ export {
     trackOfValueName,
     trackValueName,
 } from './spanEmitter';
+export * from './topLevelStatements';
+export * from './slotTree';
+export * from './semanticFacets';
+export { lcsPairs } from './lcs';
 export * from './sourceMap';
 export * from './astLiterals';
 export * from './moduleNames';
@@ -35,6 +39,7 @@ export { isGlobal, rootOf } from './effects/values';
 export { callAnchor } from './runTable/callAnchor';
 export { namesIn, unusedName } from './scopeNames';
 export * from './compiledPatch';
+export * from './patchRun';
 export * from './textEdit';
 export * from './edits';
 export * from './controls';
@@ -46,6 +51,6 @@ export * from './slotPath';
 export * from './takenNames';
 export * from './tsDeclaration';
 export { isPlayedMono } from './trackPlays';
-export { unwrittenMixerMessage } from './trackTypes';
+export { trackMixerOf, unwrittenMixerMessage } from './trackTypes';
 export * from './wrongSends';
 export * from './statementFormat';

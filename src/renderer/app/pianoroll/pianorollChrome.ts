@@ -5,8 +5,8 @@ import { noteName, type RollFrame } from './pianorollFrame';
 /** A roll zone's height in CSS px. */
 export const PIANOROLL_HEIGHT = 200;
 
-const RULER_HEIGHT = 16;
-const CHORD_STRIP_HEIGHT = 20;
+const RULER_HEIGHT = 18;
+const CHORD_STRIP_HEIGHT = 22;
 /** The zone's top and bottom border. */
 const BORDERS = 2;
 
@@ -17,7 +17,7 @@ const BAR_LABEL_WIDTH = 28;
 const NOW_LABEL_WIDTH = 36;
 
 /** A key name's height, in CSS px. */
-const KEY_LABEL_HEIGHT = 11;
+const KEY_LABEL_HEIGHT = 13;
 
 /** A strip cell's left padding, in CSS px. */
 const CELL_PADDING = 4;

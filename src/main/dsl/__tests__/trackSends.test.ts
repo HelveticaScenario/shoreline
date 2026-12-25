@@ -58,8 +58,9 @@ describe('track sends', () => {
     test('a muted track sends nothing, its send passing through its mute', () => {
         const built = patchOf(`${BUSES}_lead: $saw('c3').track({ sends: a })`);
         expect(busSends(built, 0)).toEqual(['lead@5']);
-        const gate = built.modules.find((m) => m.id === '__vuMute_lead')!;
-        expect(gate.params.value).toBe(0);
+        expect(built.mixer?.strips.find((s) => s.key === 'lead')).toMatchObject(
+            { mute: true, muteModuleId: '__vuMute_lead' },
+        );
     });
 
     test.each([
@@ -107,8 +108,9 @@ describe('sends from groups', () => {
             `${BUSES}_drums: $group()\nkick$drums: $sine('c1').track({ sends: a })`,
         );
         expect(busSends(built, 0)).toEqual(['drums@0', 'kick>drums@5']);
-        const gate = built.modules.find((m) => m.id === '__vuMute_drums')!;
-        expect(gate.params.value).toBe(0);
+        expect(
+            built.mixer?.strips.find((s) => s.key === 'drums'),
+        ).toMatchObject({ mute: true, muteModuleId: '__vuMute_drums' });
     });
 });
 

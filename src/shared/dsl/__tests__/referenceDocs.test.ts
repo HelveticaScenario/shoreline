@@ -28,7 +28,7 @@ const DOCS: DocContent = {
             examples: [],
             table: {
                 columns: ['Form', 'Example', 'Gives'],
-                rows: [['`root[chord]`', "`'C[maj7]'`", 'the chord']],
+                rows: [['`root:chord`', "`'c3:M7'`", 'the chord']],
             },
             title: 'Syntax',
         },
@@ -39,7 +39,7 @@ const DOCS: DocContent = {
 describe('tableToCompactMarkdown', () => {
     test('one bullet per row, later columns labelled', () => {
         expect(tableToCompactMarkdown(DOCS.sections[0].table!)).toEqual([
-            "- `root[chord]` — `'C[maj7]'` · *Gives:* the chord",
+            "- `root:chord` — `'c3:M7'` · *Gives:* the chord",
         ]);
     });
 });
@@ -55,7 +55,7 @@ describe('renderDocContentJsDoc', () => {
             '',
             'A root, then a chord.',
             '',
-            "- `root[chord]` — `'C[maj7]'` · *Gives:* the chord",
+            "- `root:chord` — `'c3:M7'` · *Gives:* the chord",
             '',
             '```js',
             '// Pad',

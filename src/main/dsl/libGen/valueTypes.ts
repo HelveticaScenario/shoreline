@@ -5,37 +5,44 @@ import {
 import { declared, type LibText } from './libText';
 
 /** The values a module input takes: notes, signals, warps, curves and buffers. */
-export const VALUE_TYPES: readonly LibText[] = [
-    declared(
-        'NoteNames',
-        `type NoteNames = "a" | "A" | "b" | "B" | "c" | "C" | "d" | "D" | "e" | "E" | "f" | "F" | "g" | "G"`,
-    ),
-    declared('Accidental', `type Accidental = "" | "#" | "b"`),
-    declared(
-        'Note',
-        `type Note = \`\${NoteNames}\${Accidental}\${number | ''}\``,
-    ),
-    declared('HZ', `type HZ = \`\${number}hz\` | \`\${number}Hz\``),
-    declared(
-        'Chord',
-        `/**
+export function valueTypeDeclarations(): readonly LibText[] {
+    const patternLink = '{@link $cycle}';
+    return [
+        declared(
+            'NoteNames',
+            `type NoteNames = "a" | "A" | "b" | "B" | "c" | "C" | "d" | "D" | "e" | "E" | "f" | "F" | "g" | "G"`,
+        ),
+        declared('Accidental', `type Accidental = "" | "#" | "b"`),
+        declared(
+            'Note',
+            `type Note = \`\${NoteNames}\${Accidental}\${number | ''}\``,
+        ),
+        declared('HZ', `type HZ = \`\${number}hz\` | \`\${number}Hz\``),
+        declared(
+            'Chord',
+            `/**
  * A chord: a {@link Note}, a colon and a chord symbol, one lane per note,
- * lowest first. The symbol is the one patterns use (see {@link $cycle}).
+ * lowest first. The symbol is the one patterns use (see ${patternLink}).
  * @example $saw("c3:M7")        // four lanes: C3, E3, G3, B3
  * @example $saw("eb:m7^1%")     // first inversion, just intonation
  */
 type Chord = \`\${Note}:\${string}\``,
-    ),
-    declared(
-        'Scale',
-        `/**
+        ),
+        declared(
+            'Scale',
+            `/**
  * A scale: a {@link Note} with a scale in parentheses, one lane per note,
- * lowest first, written as in a pattern (see {@link $cycle}).
+ * lowest first, written as in a pattern (see ${patternLink}).
  * @example $saw("d3(dorian)")       // seven lanes
  * @example $saw("c(0 2 4 7 9)")     // your own scale, in semitones
  */
 type Scale = \`\${Note}(\${string})\``,
-    ),
+        ),
+        ...VALUE_TYPES_REST,
+    ];
+}
+
+const VALUE_TYPES_REST: readonly LibText[] = [
     declared(
         'CaseVariants',
         `type CaseVariants<T extends string> = 
@@ -62,32 +69,28 @@ type Scale = \`\${Note}(\${string})\``,
     declared(
         'ScaleSpec',
         `/**
- * A scale or chord spec for a pattern's \`.scale(...)\`: a root note
- * (optional octave, default 4) followed by a scale in \`()\` or a chord in
- * \`[]\`.
+ * A scale or chord spec for a pattern's \`.scale(...)\`, written as a signal
+ * literal is: a root note (optional octave, default 4), then a scale in
+ * \`()\` or a colon and a chord symbol.
  *
  * | Form | Example | Meaning |
  * |------|---------|---------|
  * | \`root(scale)\` | \`"C(major)"\`, \`"D3(dorian)"\` | Named scale |
  * | \`root(intervals)\` | \`"C(0 3 7 10)"\` | Semitones from the root, reduced to one octave |
- * | \`root(tuning)\` | \`"C(just)"\`, \`"A(pythag)"\` | All 12 steps in a non-equal tuning |
+ * | \`root(tuning)\` | \`"C(just)"\`, \`"A(pythag)"\`, \`"c(chromatic)"\` | All 12 steps in a tuning |
  * | \`root(tuning intervals)\` | \`"C(just 0 4 7)"\` | Custom intervals in a non-equal tuning |
- * | \`root[chord]\` | \`"C[maj7]"\`, \`"F#2[m9]"\` | Chord shorthand; extensions keep their register |
- * | \`root[intervals]\` | \`"C[0 7 16]"\` | Custom voicing; intervals keep their register |
- * | \`root[tuning chord]\` | \`"C[just maj]"\` | Chord in a non-equal tuning |
- * | \`root[chord invN]\` | \`"C[maj7 inv1]"\` | Raises the lowest N notes an octave |
- * | \`chromatic\` | \`"chromatic"\` | All 12 semitones from C4 |
+ * | \`root:chord\` | \`"c:M7"\`, \`"f#2:m9"\` | Chord; extensions keep their register |
+ * | \`root:chord^N\` | \`"c:M7^1"\` | Raises the lowest N notes an octave |
+ * | \`root:chord%\` | \`"c:M%"\` | Chord in just intonation |
  *
  * Scale names: major/maj/ionian/M, minor/min/aeolian/m, dorian, phrygian,
  * lydian, mixolydian, locrian, harmonic minor, melodic minor, pentatonic
  * major/minor, blues, whole tone, chromatic.
  *
- * Chord names (case-sensitive): maj/M/major, min/m/minor, dim/°, aug/+, sus2,
- * sus4/sus, 5, 6, m6, 69, 7/dom7, maj7/M7/Δ/Δ7, m7/min7, mMaj7/mM7, dim7/°7,
- * m7b5/ø/ø7, aug7/7#5/+7, maj7#5, 7sus4, 7sus2, 7b5, 9, maj9, m9, 11, maj11,
- * m11, 13, maj13, m13, 7b9, 7#9, 7#11, add9/add2, madd9, add11/add4.
+ * Chords are the chord symbols a pattern takes after a colon (\`M\`, \`m\`,
+ * \`dim\`, \`aug\`, \`h7\`, \`7\`, \`M7\`, \`m9\`, \`7b9\`, \`sus4\`, \`add9\`, …).
  */
-type ScaleSpec = \`\${string}(\${string})\` | \`\${string}[\${string}]\` | "chromatic";`,
+type ScaleSpec = \`\${string}(\${string})\` | \`\${string}:\${string}\`;`,
     ),
     declared('OrArray', `type OrArray<T> = T | T[];`),
     declared(

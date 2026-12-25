@@ -1,8 +1,7 @@
 /**
  * The editor-facing half of an inline panel controller: the panels of the
- * committed patch run, their view zones, live-state polling while a shown
- * panel needs it, and the edit sequence that orders panel changes against
- * queued patch runs.
+ * committed patch run, their view zones, and live-state polling while a
+ * shown panel needs it.
  */
 import type { editor } from 'monaco-editor';
 
@@ -13,6 +12,7 @@ import {
     type PanelWriter,
     type WritablePanel,
 } from './codeWriter';
+import { isInMultiplayerSession } from '../session/sessionBridge';
 import type { SetModuleParam } from '../electronAPI';
 import { LivePoller } from './livePoller';
 import {
@@ -20,6 +20,7 @@ import {
     createPanelSetup,
     disposeAnchors,
     previousModuleId,
+    withList,
 } from './panelSetup';
 import type { DSLExecuteResult } from '../../shared/ipcTypes';
 import { type ZoneStyle, removeZone, sizeZones, syncZones } from './zoneHost';
@@ -27,12 +28,18 @@ import { type ZoneStyle, removeZone, sizeZones, syncZones } from './zoneHost';
 export interface InlinePanelHostDeps {
     setModuleParam: SetModuleParam;
     getModuleStates: () => Promise<Record<string, unknown>>;
+    /** The params the engine holds for the given modules, with every
+     *  single-module edit applied. */
+    getModuleParams: (moduleIds: string[]) => Promise<Record<string, object>>;
 }
 
 /** What sets one kind of panel apart. */
 interface HostedKind<P extends WritablePanel> {
     zone: ZoneStyle;
-    writer: Pick<PanelWriter<P, never>, 'flush'>;
+    writer: Pick<
+        PanelWriter<P, never>,
+        'discardPending' | 'flush' | 'sendEngineNow' | 'sendPendingEngine'
+    >;
     /** The param that holds the panel's list. */
     listKey: keyof P['params'];
     defsOf(result: DSLExecuteResult): P['def'][] | undefined;
@@ -42,7 +49,15 @@ export abstract class InlinePanelHost<
     P extends WritablePanel,
 > implements PanelContext<P> {
     protected readonly panels = new Map<string, P>();
-    private editSeq = 0;
+    /** The setup a commit is fetching the engine's params for. */
+    private committing: PanelSetup<P> | null = null;
+    /** Setups whose commits a newer commit superseded since `panels` was
+     *  committed, oldest first. Each one's module id renames are relative to
+     *  the one before, so a panel follows its module through all of them. */
+    private superseded: PanelSetup<P>[] = [];
+    /** The number of edits sent so far, so a commit can tell that an edit
+     *  was sent while it waited for the engine's params. */
+    private editsSent = 0;
     private editorSubs: { dispose(): void }[] = [];
     private readonly livePoller: LivePoller;
     editor: editor.IStandaloneCodeEditor | null = null;
@@ -70,11 +85,10 @@ export abstract class InlinePanelHost<
     protected abstract newPanel(def: P['def']): P;
 
     get setModuleParam(): SetModuleParam {
-        return this.hostDeps.setModuleParam;
-    }
-
-    nextEditSeq(): number {
-        return ++this.editSeq;
+        return (...args) => {
+            this.editsSent++;
+            return this.hostDeps.setModuleParam(...args);
+        };
     }
 
     /** Formatting for inserted code (the user's Prettier options). */
@@ -109,6 +123,8 @@ export abstract class InlinePanelHost<
 
     /** Flush every panel, stop polling, and drop every zone and anchor. */
     dispose(): void {
+        this.committing = null;
+        this.superseded = [];
         this.settlePanels();
         this.livePoller.setActive(false);
         this.attachEditor(null);
@@ -117,9 +133,60 @@ export abstract class InlinePanelHost<
         this.setup = null;
     }
 
-    private settlePanels(): void {
+    /** Flush pending panel code writes into the editor before reading source. */
+    flushCode(): void {
         for (const panel of this.panels.values()) {
             this.kind.writer.flush(this, panel, true);
+        }
+    }
+
+    /** Discard interrupted local drag state without broadcasting on incoming synced runs. */
+    discardPending(): void {
+        for (const panel of this.panels.values()) {
+            this.kind.writer.discardPending(panel);
+            cancelFrames(panel);
+        }
+    }
+
+    /** Apply live module params received from a remote multiplayer peer. */
+    applyRemoteParams(
+        panelIndex: number,
+        nextParams: Record<string, unknown>,
+    ): void {
+        const sanitized = this.sanitizeRemoteParams(nextParams);
+        if (!sanitized) {
+            return;
+        }
+        for (const panel of this.panels.values()) {
+            if (panel.index !== panelIndex) {
+                continue;
+            }
+            Object.assign(panel.params, structuredClone(sanitized));
+            this.onRemoteParamsApplied(panel);
+            this.kind.writer.sendEngineNow(this, panel);
+            this.render(panel);
+            return;
+        }
+    }
+
+    /** Extract only valid, known remote param fields; return null to drop malformed payloads. */
+    protected sanitizeRemoteParams(
+        _nextParams: Record<string, unknown>,
+    ): Record<string, unknown> | null {
+        return null;
+    }
+
+    protected onRemoteParamsApplied(_panel: P): void {}
+
+    private settlePanels(): void {
+        const inSession = isInMultiplayerSession();
+        for (const panel of this.panels.values()) {
+            if (inSession) {
+                this.kind.writer.discardPending(panel);
+            } else {
+                this.kind.writer.flush(this, panel, true);
+            }
+            this.kind.writer.sendPendingEngine(this, panel);
             cancelFrames(panel);
         }
     }
@@ -133,17 +200,19 @@ export abstract class InlinePanelHost<
             result,
             this.kind.defsOf(result) ?? [],
             editorInstance,
-            this.editSeq,
             this.kind.listKey,
         );
     }
 
     /**
      * Make `setup` the live panel set (its patch run has applied). Each def's
-     * panel carries over from the previous run's panel for the same engine
-     * instance, or is new, and `reconcile` fits it to the def's params.
+     * panel carries over from the committed panel of the same engine
+     * instance, or is new, and `reconcile` fits it to its module's params as
+     * the engine holds them: the run's params with every edit made since the
+     * run was submitted applied on top. A commit started before this one
+     * finishes reading those params supersedes it.
      */
-    protected commitPanels(
+    protected async commitPanels(
         setup: PanelSetup<P>,
         reconcile: (
             panel: P,
@@ -151,8 +220,35 @@ export abstract class InlinePanelHost<
             index: number,
             params: P['params'],
         ) => void,
-    ): void {
+    ): Promise<void> {
+        if (this.committing) {
+            this.superseded.push(this.committing);
+        }
+        this.committing = setup;
         this.settlePanels();
+        let engineParams: Record<string, object> = {};
+        if (setup.defs.length > 0) {
+            // Pending panel edits are sent first, so the read includes them.
+            // The engine answers after every edit sent before the read, so a
+            // panel edit sent while waiting means reading again.
+            for (;;) {
+                const sent = this.editsSent;
+                engineParams = await this.hostDeps
+                    .getModuleParams(setup.defs.map((def) => def.moduleId))
+                    .catch(() => ({}) as Record<string, object>);
+                if (this.committing !== setup) {
+                    disposeAnchors(setup);
+                    return;
+                }
+                this.settlePanels();
+                if (this.editsSent === sent) {
+                    break;
+                }
+            }
+        }
+        this.committing = null;
+        const renames = [setup, ...this.superseded.reverse()];
+        this.superseded = [];
         if (this.setup && this.setup !== setup) {
             disposeAnchors(this.setup);
         }
@@ -162,17 +258,26 @@ export abstract class InlinePanelHost<
         );
         const next = new Map<string, P>();
         setup.defs.forEach((def, index) => {
-            const params = setup.params.get(def.moduleId);
+            const engine = engineParams[def.moduleId] as
+                P['params'] | undefined;
+            const params = engine
+                ? withList(engine, this.kind.listKey)
+                : setup.params.get(def.moduleId);
             if (!params) {
                 return;
             }
-            const prevId = previousModuleId(setup, def.moduleId);
+            const prevId = renames.reduce<string | null>(
+                (id, renamed) =>
+                    id === null ? null : previousModuleId(renamed, id),
+                def.moduleId,
+            );
             const prev = prevId === null ? undefined : previous.get(prevId);
             if (prevId !== null) {
                 previous.delete(prevId);
             }
             const panel = prev ?? this.newPanel(def);
             reconcile(panel, def, index, params);
+            panel.engineParams = structuredClone(engine ?? panel.params);
             next.set(def.key, panel);
         });
         this.replacePanels(next, previous.values());

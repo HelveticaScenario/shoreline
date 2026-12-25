@@ -193,3 +193,13 @@ export async function dragBy(
     await window.mouse.move(x + by.x, y + by.y, { steps: 8 });
     await window.mouse.up();
 }
+
+/** Opens a Base UI Select trigger and picks the option with exact label `label`. */
+export async function chooseSelectOption(
+    window: Page,
+    trigger: Locator,
+    label: string,
+): Promise<void> {
+    await trigger.click();
+    await window.getByRole('option', { exact: true, name: label }).click();
+}

@@ -139,10 +139,12 @@ const OVERDRIVE_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Gritty tube chords",
             code: r#"
-                chord: $saw('c3:m7').overdrive(2, {
-                  mode: 'asym',
-                  tone: -2,
-                })
+                chord: $saw('c3:m7')
+                  .overdrive(2, {
+                    mode: 'asym',
+                    tone: -2,
+                  })
+                  .track({ gain: 4.5 })
             "#,
         },
     ],

@@ -75,7 +75,7 @@ const LIMITER_DOCS: ModuleDocs = ModuleDocs {
         },
         DocExample {
             title: "Squashed drums",
-            code: "drums: $tr909.kick($`c*4`).limiter(1, 0.05)",
+            code: "drums: $tr909.kick($`x*4`).limiter(1, 0.05)",
         },
     ],
 };

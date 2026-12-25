@@ -72,6 +72,36 @@ export class KeyframesPanelController extends InlinePanelHost<KeyframesPanel> {
         return this.playing;
     }
 
+    protected override sanitizeRemoteParams(
+        nextParams: Record<string, unknown>,
+    ): Record<string, unknown> | null {
+        if (!Array.isArray(nextParams.keyframes)) {
+            return null;
+        }
+        const out: Record<string, unknown> = {
+            keyframes: nextParams.keyframes,
+        };
+        if (typeof nextParams.wrap === 'boolean') {
+            out.wrap = nextParams.wrap;
+        }
+        return out;
+    }
+
+    protected override onRemoteParamsApplied(panel: KeyframesPanel): void {
+        const lanes = laneCount(decodeKeyframes(panel.params), panel.live);
+        if (panel.lane >= lanes) {
+            panel.lane = 0;
+        }
+        if (
+            panel.selected !== null &&
+            panel.selected >= panel.params.keyframes.length
+        ) {
+            panel.selected = null;
+        }
+        panel.pendingCode.clear();
+        panel.stroke = null;
+    }
+
     /** Poll while playing; a stopped patch shows no playhead. */
     setPlaying(playing: boolean): void {
         if (playing === this.playing) {
@@ -89,14 +119,13 @@ export class KeyframesPanelController extends InlinePanelHost<KeyframesPanel> {
 
     /** Make `setup` the live panel set (its patch run has applied). */
     commit(setup: PanelSetup<KeyframesPanel>): void {
-        this.commitPanels(setup, (panel, def, index, params) => {
-            const editedSince = panel.lastEditSeq > setup.stagedSeq;
+        void this.commitPanels(setup, (panel, def, index, params) => {
             const lanes = laneCount(decodeKeyframes(params), null);
             Object.assign(panel, {
                 def,
                 index,
                 lane: panel.lane < lanes ? panel.lane : 0,
-                notice: editedSince ? keyframesWriter.notices.queued : null,
+                notice: null,
                 params,
                 selected:
                     panel.selected !== null &&

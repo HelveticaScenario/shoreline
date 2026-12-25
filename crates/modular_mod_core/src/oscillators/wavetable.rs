@@ -332,7 +332,7 @@ const WAVETABLE_DOCS: ModuleDocs = ModuleDocs {
                   'c3:m9',
                   'builtin/tables/mi/formants.wav',
                   $sine('0.1hz').range(0, 5),
-                )
+                ).track({ gain: 4.5 })
             "#,
         },
         DocExample {
@@ -345,6 +345,22 @@ const WAVETABLE_DOCS: ModuleDocs = ModuleDocs {
                   'builtin/tables/mi/fm-bell.wav',
                   env.range(0, 4),
                 ).amp(env)
+            "#,
+        },
+        DocExample {
+            title: "Bent cycle",
+            code: r#"
+                lead: $wavetable('c3', 'builtin/tables/mi/braids.wav', 2, {
+                  phase: $phase.bend($sine('0.2hz').range(-3, 3)),
+                })
+            "#,
+        },
+        DocExample {
+            title: "Sync sweep",
+            code: r#"
+                lead: $wavetable('c2', 'builtin/tables/mi/digital.wav', 1, {
+                  sync: $sine('0.1hz').range(0, 3),
+                })
             "#,
         },
     ],

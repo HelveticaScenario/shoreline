@@ -253,10 +253,10 @@ const LT909_DOCS: ModuleDocs = ModuleDocs {
     examples: &[DocExample {
         title: "Tom fill",
         code: r#"
-            kick: $tr909.kick($`c*4`)
-            highTom: $tr909.highTom($`~ ~ ~ ~ ~ ~ c c`)
-            midTom: $tr909.midTom($`~ ~ ~ ~ ~ ~ ~ [c ~]`)
-            lowTom: $tr909.lowTom($`~ ~ ~ ~ ~ ~ ~ [~ c]`)
+            kick: $tr909.kick($`x*4`)
+            highTom: $tr909.highTom($`~ ~ ~ ~ ~ ~ x x`)
+            midTom: $tr909.midTom($`~ ~ ~ ~ ~ ~ ~ [x ~]`)
+            lowTom: $tr909.lowTom($`~ ~ ~ ~ ~ ~ ~ [~ x]`)
         "#,
     }],
 };
@@ -279,8 +279,8 @@ const MT909_DOCS: ModuleDocs = ModuleDocs {
     examples: &[DocExample {
         title: "Rolling tom groove",
         code: r#"
-            kick: $tr909.kick($`c*4`)
-            midTom: $tr909.midTom($`~ c ~ c c ~ ~ c`)
+            kick: $tr909.kick($`x*4`)
+            midTom: $tr909.midTom($`~ x ~ x x ~ ~ x`)
         "#,
     }],
 };

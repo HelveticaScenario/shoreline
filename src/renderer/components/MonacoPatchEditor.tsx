@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import type { editor } from 'monaco-editor';
 import { codeStyleFromPrettier } from '@shoreline/lang';
-import { useTheme } from '../themes/ThemeContext';
+import { useSettings } from '../settings/SettingsContext';
 import { useCustomMonaco } from '../hooks/useCustomMonaco';
 import { formatPath } from './monaco/monacoHelpers';
+import { MONACO_THEME_ID } from './monaco/theme';
 import type { ScopeCanvasRegistration } from '../app/scopeCanvases';
 import type { ScopeView, VideoPreviewZone } from '../types/editor';
 import electronAPI from '../electronAPI';
@@ -14,6 +15,7 @@ import type { EditorViewStates } from '../app/editorViewStates';
 import type { ModelRanges } from '../app/modelAnchors';
 import { patchEditorOptions } from './patchEditor/editorOptions';
 import { useBufferModels } from './patchEditor/useBufferModels';
+import { useSlotDiffHighlights } from './patchEditor/useSlotDiffHighlights';
 import { useCodeDecorations } from './patchEditor/useCodeDecorations';
 import { useEditorContextKeys } from './patchEditor/useEditorContextKeys';
 import { useEditorInstance } from './patchEditor/useEditorInstance';
@@ -21,6 +23,7 @@ import { useEditorMouseGestures } from './patchEditor/useEditorMouseGestures';
 import { useEditorViewZones } from './patchEditor/useEditorViewZones';
 import { useMonacoRegistrations } from './patchEditor/useMonacoRegistrations';
 import { PATCH_LANGUAGE } from './monaco/patchLanguage';
+import { useSessionEditorSync } from '../session/useSessionEditorSync';
 
 export interface PatchEditorProps {
     value: string;
@@ -48,6 +51,8 @@ export interface PatchEditorProps {
     /** `$v.preview` panels, anchored by `videoPreviewDecorations`. */
     videoPreviewZones?: VideoPreviewZone[];
     videoPreviewDecorations?: ModelRanges | null;
+    /** Called when a multiplayer Yjs delta updates any workspace buffer. */
+    onRemoteBufferContent?: (absPath: string, content: string) => void;
 }
 
 const NO_SCOPE_VIEWS: ScopeView[] = [];
@@ -67,6 +72,7 @@ export function MonacoPatchEditor({
     runningBufferId,
     videoPreviewZones = NO_VIDEO_PREVIEW_ZONES,
     videoPreviewDecorations = null,
+    onRemoteBufferContent,
 }: PatchEditorProps) {
     const [schemas, setSchemas] = useState<Schemas>([]);
     useEffect(() => {
@@ -76,24 +82,15 @@ export function MonacoPatchEditor({
     const monaco = useCustomMonaco();
     const { editor, handleMount } = useEditorInstance(onEditorChange);
 
-    const {
-        theme: appTheme,
-        cursorStyle,
-        font,
-        fontLigatures,
-        fontSize,
-        prettierConfig,
-    } = useTheme();
+    const { cursorStyle, font, fontLigatures, fontSize, prettierConfig } =
+        useSettings();
     const codeStyle = codeStyleFromPrettier(
         resolvePrettierOptions(prettierConfig),
     );
-    const monacoThemeId = `theme-${appTheme.id}`;
 
     useMonacoRegistrations({
         monaco,
         schemas,
-        theme: appTheme,
-        themeId: monacoThemeId,
     });
     // Before useBufferModels: a buffer's view zones are in place when its
     // view state is restored, so the restored scroll position counts them.
@@ -109,7 +106,7 @@ export function MonacoPatchEditor({
         videoPreviewDecorations,
         videoPreviewZones,
     });
-    const handleEditorChange = useBufferModels({
+    const { handleEditorChange, noteModelSynced } = useBufferModels({
         currentFile,
         editor,
         monaco,
@@ -119,6 +116,14 @@ export function MonacoPatchEditor({
         value,
         viewStates,
     });
+    useSessionEditorSync({
+        editor,
+        monaco,
+        onModelSynced: noteModelSynced,
+        onRemoteBufferContent,
+        openFiles,
+    });
+    useSlotDiffHighlights({ editor, monaco });
     useCodeDecorations({ editor, monaco, runningBufferId });
     useEditorContextKeys(editor);
     useEditorMouseGestures({
@@ -145,7 +150,7 @@ export function MonacoPatchEditor({
                     language={
                         currentFile.endsWith('.json') ? 'json' : PATCH_LANGUAGE
                     }
-                    theme={monacoThemeId}
+                    theme={MONACO_THEME_ID}
                     defaultValue={value}
                     onChange={handleEditorChange}
                     onMount={handleMount}

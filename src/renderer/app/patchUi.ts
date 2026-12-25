@@ -49,10 +49,14 @@ export interface RunningPatchUi {
 /** Everything one patch run puts on screen, built when the patch is
  *  submitted and shown once the audio thread applies it. */
 export interface PatchUi extends RunningPatchUi {
+    /** Path identity (`getBufferId`) of the buffer this patch ran from. */
+    bufferId: string;
     vuOutputs: VuMeterDef[];
     /** One anchor per meter on its label's first character, index-aligned
      *  with `vuOutputs`; the main meter has none. */
     vuAnchors: ModelAnchors | null;
+    /** Whether each track is heard, by key, as the engine gates the patch. */
+    mixerGates: Readonly<Record<string, boolean>>;
     eqPanels: PanelSetup<PanelRuntime>;
     keyframesPanels: PanelSetup<KeyframesPanel>;
     interpolationResolutions: DSLExecuteResult['interpolationResolutions'];
@@ -226,6 +230,7 @@ export function buildPatchUi(
     const buttonDefs = result.buttons ?? [];
     return {
         ...buildScopes(result, editorInstance, file),
+        bufferId: file,
         buttonDefs,
         controlAnchors: model
             ? createControlAnchors(model, [
@@ -244,6 +249,7 @@ export function buildPatchUi(
         eqPanels: eqController.stage(result, editorInstance),
         interpolationResolutions: result.interpolationResolutions,
         keyframesPanels: keyframesController.stage(result, editorInstance),
+        mixerGates: result.mixerGates ?? {},
         sliderDefs,
         sourceId,
         videoPreviews: editorInstance

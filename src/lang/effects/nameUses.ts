@@ -37,7 +37,10 @@ export class NameUses {
         }
         const writes = this.scopes
             .references(binding)
-            .filter((use) => isWritten(use, this.scopes));
+            .filter(
+                (use): use is Identifier =>
+                    isIdentifier(use) && isWritten(use, this.scopes),
+            );
         this.writes.set(binding, writes);
         return writes;
     }

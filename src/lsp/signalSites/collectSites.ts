@@ -21,6 +21,7 @@ import {
     type SourceSpan,
     type TrackStatement,
 } from '@shoreline/lang';
+import { PATTERN_TYPES } from '../../shared/dsl/libTypeNames';
 import {
     argumentSlot,
     chooseOutput,
@@ -41,6 +42,16 @@ import type { SignalSite, TypeFacts, TypeOf } from './types';
 
 /** The options of a stereo track that fold: its pan and spread go to `$pan`'s. */
 const STEREO_TRACK_FOLDING = ['pan', 'spread'];
+
+/** Pattern builder methods whose first argument is a mono-folded `$cycle` signal. */
+const PATTERN_SIGNAL_METHODS = new Set(['groove', 'playhead', 'velocity']);
+
+function isPatternType(type: TypeFacts): boolean {
+    return (
+        type.unknown ||
+        (type.name !== undefined && PATTERN_TYPES.includes(type.name))
+    );
+}
 
 /**
  * `undefined`: not a root. `null`: may be one, unknown until run. Otherwise
@@ -224,6 +235,36 @@ class SiteCollector {
             this.calls.receivesSignals(method.object)
         ) {
             this.visitMethod(call, method, optionClasses);
+            return;
+        }
+        if (method.name === 'cycle') {
+            const cycle = own(this.tables.modules, '$cycle');
+            if (cycle && isPatternType(this.typeOf(method.object))) {
+                this.emitModuleArgs(
+                    call,
+                    {
+                        first: 1,
+                        info: cycle,
+                        name: '$cycle',
+                        receiver: method.object,
+                    },
+                    anchorOf(call),
+                );
+            }
+            return;
+        }
+        if (PATTERN_SIGNAL_METHODS.has(method.name)) {
+            if (isPatternType(this.typeOf(method.object))) {
+                const arg = callArguments(call)[0];
+                if (arg && !isSpread(arg)) {
+                    this.emitValue(arg, {
+                        anchor: anchorOf(call),
+                        folding: true,
+                        inputClass: 'cv',
+                        slot: argumentSlot(0),
+                    });
+                }
+            }
         }
     }
 

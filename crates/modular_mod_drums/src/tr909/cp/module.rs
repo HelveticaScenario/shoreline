@@ -45,8 +45,8 @@ const CP909_DOCS: ModuleDocs = ModuleDocs {
     examples: &[DocExample {
         title: "House clap",
         code: r#"
-            kick: $tr909.kick($`c*4`)
-            clap: $tr909.clap($`~ c ~ c`)
+            kick: $tr909.kick($`x*4`)
+            clap: $tr909.clap($`~ x ~ x`)
         "#,
     }],
 };

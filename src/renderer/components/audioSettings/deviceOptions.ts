@@ -21,6 +21,8 @@ export interface DeviceOptions {
     selectedInputDevice: AudioDeviceInfo | null;
     /** The selected output when the host does not list it. */
     unlistedOutputDeviceId: string | null;
+    /** The selected input when the host does not list it. */
+    unlistedInputDeviceId: string | null;
     /** The output whose own sample rate is the fallback choice. */
     capabilityOutputDevice: AudioDeviceInfo | null;
     sampleRates: number[];
@@ -98,10 +100,9 @@ export function deviceOptions(
     const selectedInputDevice =
         inputDevices.find((d) => d.id === inputDeviceId) ?? null;
     const unlistedOutputDeviceId =
-        outputDeviceId !== null &&
-        !outputDevices.some((d) => d.id === outputDeviceId)
-            ? outputDeviceId
-            : null;
+        selectedOutputDevice === null ? outputDeviceId : null;
+    const unlistedInputDeviceId =
+        selectedInputDevice === null ? inputDeviceId : null;
 
     // A chosen output that is not connected offers what the device playing in
     // its place allows, along with the settings already chosen for it.
@@ -129,6 +130,7 @@ export function deviceOptions(
         ),
         selectedInputDevice,
         selectedOutputDevice,
+        unlistedInputDeviceId,
         unlistedOutputDeviceId,
     };
 }

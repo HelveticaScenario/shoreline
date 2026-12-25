@@ -54,6 +54,15 @@ function structural(
             apply();
             panel.live = null;
         },
+        (anchor) => ({
+            anchorOffset: anchor.anchorOffset,
+            anchorRelPos: anchor.anchorRelPos,
+            bufferPath: anchor.bufferPath,
+            kind: 'eq',
+            laneOp: { listCount, op },
+            ops: [],
+            target: { count: 0, list: null, listCount },
+        }),
     );
 }
 

@@ -8,10 +8,12 @@ import {
 
 const DEF = { key: 'keyframes:k', moduleId: 'k' };
 
-/** A keyframes panel showing `params`, with no code behind it. */
+/** A keyframes panel showing `params` as the engine has them, with no code
+ *  behind it. */
 export function keyframesPanel(params: RawKeyframesParams): KeyframesPanel {
     return {
         ...emptyKeyframesPanel(DEF, {} as KeyframesPanelCallbacks),
+        engineParams: structuredClone(params),
         params,
     };
 }
@@ -27,6 +29,7 @@ export function keyframesOn(
         {} as KeyframesPanelCallbacks,
     );
     panel.params.keyframes = keyframes;
+    panel.engineParams = structuredClone(panel.params);
     return {
         ...panelOn<KeyframesPanel>(source, '$keyframes'),
         /** The code, with `to` in place of `list`. */

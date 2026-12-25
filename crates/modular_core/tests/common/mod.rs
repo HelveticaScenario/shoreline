@@ -111,6 +111,7 @@ pub(crate) fn make_graph(modules: Vec<(&str, &str, Value)>) -> PatchGraph {
         module_id_remaps: None,
         scopes: vec![],
         vu_meters: vec![],
+        ..Default::default()
     }
 }
 

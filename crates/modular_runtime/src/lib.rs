@@ -12,6 +12,7 @@ pub mod block_port;
 pub mod bounds;
 pub mod drawing;
 pub mod fm;
+mod mixer_spec;
 pub mod module_docs;
 pub mod module_state;
 pub mod param_errors;

@@ -81,19 +81,22 @@ function withVideoFile(
     timing: Pick<VideoSourceDef, 'speed' | 'loopStart' | 'loopEnd'>,
     sourceIndex: number,
 ): VideoOutput {
+    const runInBinding = core.captureBinding();
     let audio: Collection | undefined;
     let playhead: Collection | undefined;
     Object.defineProperties(output, {
         audio: {
             enumerable: true,
             get: () =>
-                (audio ??= core.mediaAudio(path, {
-                    speed: timing.speed ?? 1,
-                    loopStart: timing.loopStart ?? 0,
-                    ...(timing.loopEnd !== undefined && {
-                        loopEnd: timing.loopEnd,
+                (audio ??= runInBinding(() =>
+                    core.mediaAudio(path, {
+                        speed: timing.speed ?? 1,
+                        loopStart: timing.loopStart ?? 0,
+                        ...(timing.loopEnd !== undefined && {
+                            loopEnd: timing.loopEnd,
+                        }),
                     }),
-                })),
+                )),
         },
         _playhead: {
             enumerable: true,

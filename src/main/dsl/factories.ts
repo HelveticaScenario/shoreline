@@ -14,11 +14,14 @@ import {
     type OutputClass,
 } from '../../shared/dsl/outputResolutionRule';
 import './chainMethods';
+import { sourceGates } from './gateFrom';
 import { ModuleTree, moduleTree } from './moduleTree';
 import { outputName } from './outputNames';
 import { markRoot, resolvableOutputs } from './outputResolution';
 import { processModuleSchema } from './paramsSchema';
 import { cycleSettings, isPatternPayload, patternPayload } from './patterns';
+import type { PatternPayload } from './miniNotation';
+import { attachKitLanes, kitSymbols } from './miniNotation/kit';
 import { isSignalGroupLike } from './signalGroups';
 import { signalParamsOf } from './signalParams';
 import { isDx7VoiceRef } from '../../shared/dx7Voice';
@@ -358,6 +361,9 @@ export class DSLContext {
         const signalParamNames = new Set(
             [...signalParams.flat, ...signalParams.nested].map((p) => p.name),
         );
+        const gateParams = (schema.signalParams ?? []).flatMap(
+            ({ name, gateFrom }) => (gateFrom ? [{ name, gateFrom }] : []),
+        );
 
         return (...args: any[]): ModuleReturn => {
             const sourceLocation = captureSourceLocation();
@@ -397,12 +403,25 @@ export class DSLContext {
             }
             if (config) {
                 const { id: configId, ...restConfig } = config;
+                if (configId !== undefined && !this.builder.allowsInternalId) {
+                    throw new Error(
+                        `${schema.name}: explicit \`id\` is not allowed; module IDs are derived from their binding`,
+                    );
+                }
                 id = configId;
                 // Merge other config params
                 for (const key of Object.keys(restConfig)) {
                     params[key] = restConfig[key];
                 }
             }
+
+            // A gate the patch leaves out follows its source's `_gate`; one
+            // it sets to `undefined` stays unpatched.
+            const unsetGates = new Set(
+                gateParams
+                    .filter(({ name }) => !Object.hasOwn(params, name))
+                    .map(({ name }) => name),
+            );
 
             for (const { inputClass, name } of signalParams.flat) {
                 params[name] = this.signalParam(
@@ -411,6 +430,14 @@ export class DSLContext {
                     name,
                     sourceLocation,
                 );
+            }
+            for (const { gateFrom, name } of gateParams) {
+                if (unsetGates.has(name)) {
+                    const gates = sourceGates(this.builder, params[gateFrom]);
+                    if (gates) {
+                        params[name] = gates;
+                    }
+                }
             }
             for (const { mapper, name } of signalParams.nested) {
                 if (params[name] !== undefined) {
@@ -564,6 +591,14 @@ export class DSLContext {
                         outputs: rootOutputs,
                         values: named,
                     });
+                    const kit =
+                        schema.name === '$cycle' &&
+                        isPatternPayload(params.pattern)
+                            ? kitSymbols(params.pattern as PatternPayload)
+                            : undefined;
+                    if (kit) {
+                        attachKitLanes(root!, kit);
+                    }
                     return root! as MultiOutput;
                 },
             );

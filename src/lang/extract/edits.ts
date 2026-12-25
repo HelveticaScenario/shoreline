@@ -90,7 +90,12 @@ export function constantEdits(
     const rest = isWhole
         ? source.slice(outerRange(value).end, statement.end)
         : '';
-    const whole = rest === '' ? declaration : declaration.slice(0, -1) + rest;
+    const whole =
+        rest === ''
+            ? declaration
+            : (declaration.endsWith(';')
+                  ? declaration.slice(0, -1)
+                  : declaration) + rest;
     if (isWhole && place.kind === 'statement') {
         const { end, start } = statement;
         return [{ end, start, text: whole }];
