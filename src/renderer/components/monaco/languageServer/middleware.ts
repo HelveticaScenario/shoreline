@@ -1,8 +1,9 @@
+import type { editor } from 'monaco-editor';
 import * as vscode from 'vscode';
 import type { Middleware } from 'vscode-languageclient';
 import { OPEN_DOCS_COMMAND } from '../../../../shared/languageTooling';
 import type { Monaco } from '../../../hooks/useCustomMonaco';
-import { msSinceLiteralWrite } from '../../../session/literalRooms';
+import { msSinceLiteralWrite } from '../../../session/literalWidths';
 import { toMonacoPosition } from '../positions';
 import { guardCodeActions } from './codeActionGuard';
 import { completionsWhileTyping } from './completionsWhileTyping';
@@ -12,21 +13,15 @@ import { showEditorMessage } from './languageCommands';
 /** How long after the last change the editor asks for diagnostics. */
 const DIAGNOSTICS_DELAY_MS = 120;
 
-/**
- * The editor asks for hints again once an edit is 800 ms old. Until then it
- * cuts short the hints before the cursor on its line, to keep the cursor
- * still while the user types. A request this long after a control's write
- * is taken for that one.
- */
-const HINTS_RESTED_MS = 750;
+/** How long after a control's write hints are asked for. Until then the editor
+ *  cuts short those before the cursor on its line. */
+const HINTS_REST_MS = 800;
 
-/**
- * When an earlier request goes ahead after all. The one at 800 ms cancels it
- * first, except in an editor that began to show the code after the write. The
- * editor waits longer after each edit the longer its answers take, so no
- * request may be answered late as a matter of course.
- */
-const HINTS_HELD_MS = 2000;
+/** A model with an event its typings leave out: it fires when a first editor
+ *  shows the model, and when the last one stops. */
+type ShownModel = editor.ITextModel & {
+    onDidChangeAttached: vscode.Event<void>;
+};
 
 const TRUSTED_DOCS_LINKS = { enabledCommands: [OPEN_DOCS_COMMAND] };
 
@@ -54,12 +49,9 @@ function delay(ms: number, token: vscode.CancellationToken): Promise<void> {
 /** Throws once `token` is cancelled. */
 function cancelled(token: vscode.CancellationToken): Promise<never> {
     return new Promise((_, reject) => {
-        const cancel = () => reject(new vscode.CancellationError());
-        if (token.isCancellationRequested) {
-            cancel();
-        } else {
-            token.onCancellationRequested(cancel);
-        }
+        token.onCancellationRequested(() =>
+            reject(new vscode.CancellationError()),
+        );
     });
 }
 
@@ -70,9 +62,23 @@ function cancelled(token: vscode.CancellationToken): Promise<never> {
  */
 export function createMiddleware(monaco: Monaco): Middleware {
     const modelOf = (uri: vscode.Uri) =>
-        monaco.editor.getModel(monaco.Uri.parse(uri.toString()));
+        monaco.editor.getModel(
+            monaco.Uri.parse(uri.toString()),
+        ) as ShownModel | null;
     const movedPast = (uri: vscode.Uri, version: number): boolean =>
         modelOf(uri)?.getVersionId() !== version;
+    /** The version of the text each model's hints were last given for. An
+     *  editor that stops showing a model drops its hints. */
+    const hinted = new WeakMap<ShownModel, number>();
+    const noteHinted = (model: ShownModel, version: number) => {
+        if (!hinted.has(model)) {
+            const attached = model.onDidChangeAttached(() => {
+                hinted.delete(model);
+                attached.dispose();
+            });
+        }
+        hinted.set(model, version);
+    };
 
     /** Shows why a rename was refused: the editor shows nothing for an edit
      *  refused once the new name is typed. */
@@ -109,18 +115,25 @@ export function createMiddleware(monaco: Monaco): Middleware {
          * them, an empty one too. So an answer the text has moved past is
          * never given: the edit has the editor ask again, which cancels this
          * request. A control writing a literal changes no hint, so its drag
-         * keeps those shown.
+         * keeps those shown if they are for the text it began with.
          */
         async provideInlayHints(document, range, token, next) {
             const model = modelOf(document.uri);
-            const sinceWrite = model && msSinceLiteralWrite(model);
-            if (sinceWrite !== null && sinceWrite < HINTS_RESTED_MS) {
-                await delay(HINTS_HELD_MS - sinceWrite, token);
+            const restLeft = () =>
+                model
+                    ? HINTS_REST_MS -
+                      msSinceLiteralWrite(model, hinted.get(model) ?? 0)
+                    : 0;
+            while (restLeft() > 0) {
+                await delay(restLeft(), token);
             }
             const { version } = document;
             const hints = await next(document, range, token);
             if (movedPast(document.uri, version)) {
                 await cancelled(token);
+            }
+            if (model && hints && !token.isCancellationRequested) {
+                noteHinted(model, version);
             }
             return hints;
         },

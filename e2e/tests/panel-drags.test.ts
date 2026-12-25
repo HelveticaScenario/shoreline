@@ -1,11 +1,12 @@
 /**
  * E2E tests for drags in the panels: a drag rewrites one value in the code,
- * keeps the rest as it was written, and one undo takes the whole drag back.
+ * keeps the rest as it was written and as it was drawn, and one undo takes the
+ * whole drag back.
  */
 
 import type { Page } from '@playwright/test';
 import { test, expect, openUntitledBuffer } from '../fixtures';
-import { patchText, runPatch, setPatch } from '../patchEditor';
+import { patchText, renderedText, runPatch, setPatch } from '../patchEditor';
 import { MAX_FREQ_HZ, MIN_FREQ_HZ } from '../../src/renderer/eq/eqMath';
 
 /** Drags from one point to another in many small steps. */
@@ -64,6 +65,42 @@ async function play(window: Page, patch: string): Promise<void> {
     }).toPass({ timeout: 20_000 });
 }
 
+/** Watches the hint `label` in the editor. The function it returns ends the
+ *  watch, and gives the places it was drawn at in turn, to the pixel, with
+ *  null for frames without it. */
+async function watchHint(
+    window: Page,
+    label: string,
+): Promise<() => Promise<(number | null)[]>> {
+    const watch = await window.evaluateHandle((text) => {
+        const places: (number | null)[] = [];
+        let frame = 0;
+        const look = () => {
+            const hint = [
+                ...document.querySelectorAll('.monaco-editor .view-line span'),
+            ].findLast((span) => span.textContent === text);
+            const place = hint?.getBoundingClientRect().left ?? null;
+            const last = places.at(-1);
+            const moved =
+                place === null || last == null
+                    ? place !== last
+                    : Math.abs(place - last) >= 1;
+            if (moved) {
+                places.push(place);
+            }
+            frame = requestAnimationFrame(look);
+        };
+        look();
+        return {
+            end: () => {
+                cancelAnimationFrame(frame);
+                return places;
+            },
+        };
+    }, label);
+    return () => watch.evaluate(({ end }) => end());
+}
+
 test.describe('panel drags', () => {
     test('a slider', async ({ window }) => {
         const patch = `// my levels\nlead: $saw("c3")   .amp( $slider('level', 1, 0, 5) )\nconst after = 'kept'`;
@@ -103,6 +140,37 @@ test.describe('panel drags', () => {
         );
         await undo(window);
         await expect.poll(() => patchText(window)).toBe(patch);
+    });
+
+    test('a slider, with the hints after it held still', async ({ window }) => {
+        const patch = `lead: $saw($slider('x', 0.5, -2, 12)).amp($perc($('c e')))`;
+        const hinted = (text: string) => text.replace(`')))`, `')._trig))`);
+        await play(window, patch);
+        await expect
+            .poll(() => renderedText(window), { timeout: 20_000 })
+            .toBe(hinted(patch));
+        await window.getByRole('button', { name: 'Control' }).click();
+        const at = await middleOf(window, '.slider-input');
+        await window.mouse.move(at.x, at.y);
+        const watched = await watchHint(window, '._trig');
+        await window.mouse.down();
+        // The editor asks for hints and is answered while the slider moves,
+        // and again once it is held still.
+        const until = Date.now() + 2000;
+        for (let step = 0; Date.now() < until; step++) {
+            await window.mouse.move(
+                at.x + Math.sin(step / 10) * at.width * 0.45,
+                at.y,
+            );
+        }
+        await window.waitForTimeout(1500);
+        const [before, during, ...later] = await watched();
+        await window.mouse.up();
+        // The code makes room for the widest value at the first move.
+        expect(during).toBeGreaterThan(before!);
+        expect(later).toEqual([]);
+        const dragged = await settled(window, patch);
+        await expect.poll(() => renderedText(window)).toBe(hinted(dragged));
     });
 
     test('an EQ section', async ({ window }) => {

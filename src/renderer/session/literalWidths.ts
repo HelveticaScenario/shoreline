@@ -1,15 +1,14 @@
 /**
  * Keeps the code around a literal still while a control writes it. The
- * literal has a room at least as wide as any text written so far, filled out
- * with blanks the model does not hold, so what follows it on the line stays
- * put until the drag ends.
+ * literal holds a width no less than that of any text written so far, filled
+ * out with blanks the model does not hold, so what follows it on the line
+ * stays put until the drag ends.
  */
 import {
     expressionOf,
     extractControls,
     isIncomplete,
-    signedNumericLiteral,
-    stringLiteral,
+    isRewritableLiteral,
 } from '@shoreline/lang';
 import { sliderLiteral } from '../../shared/dsl/sliderLiteral';
 import type { SliderUnit } from '../../shared/dsl/sliderUnits';
@@ -18,8 +17,8 @@ import { positionToVolts, sliderPositionCount } from '../app/sliderPositions';
 import { rangeBetween, type BindableTextModel } from './yjsModelOps';
 import type { TextEdit } from './yjsPreviewRegions';
 
-/** The room of one literal, whose decoration covers the literal. */
-export interface LiteralRoom {
+/** The width held for one literal, which its decoration covers. */
+export interface LiteralWidth {
     decorationId: string;
     /** The control writing the literal, as its previews name it. */
     owner: string;
@@ -31,36 +30,44 @@ const BLANK = '\u00a0';
 /** Monaco's InjectedTextCursorStops.Left: the cursor rests at the literal. */
 const CURSOR_BEFORE = 2;
 
-/** The model version each model's last literal write made, and when. */
-const lastWrites = new WeakMap<object, { at: number; version: number }>();
+/** Literal writes that followed one another with no other change between. */
+interface LiteralWrites {
+    /** The model's version before the first. */
+    from: number;
+    /** The model's version after the last. */
+    version: number;
+    /** When the last was made. */
+    at: number;
+}
 
-/** Milliseconds since a control wrote a literal of `model`, or null when
- *  something else has changed the text since. */
+const lastWrites = new WeakMap<object, LiteralWrites>();
+
+/** Milliseconds since a control last wrote a literal of `model`, or Infinity
+ *  unless such writes are all that changed the text since its `version`. */
 export function msSinceLiteralWrite(
     model: Pick<BindableTextModel, 'getVersionId'>,
-): number | null {
-    const write = lastWrites.get(model);
-    return write?.version === model.getVersionId()
-        ? performance.now() - write.at
-        : null;
+    version: number,
+): number {
+    const writes = lastWrites.get(model);
+    return writes?.version === model.getVersionId() && writes.from <= version
+        ? performance.now() - writes.at
+        : Infinity;
 }
 
 function isValueLiteral(text: string): boolean {
     const literal = expressionOf(text);
     return (
-        !text.includes('\n') &&
-        (signedNumericLiteral(literal) !== null ||
-            stringLiteral(literal) !== null)
+        literal !== null && !text.includes('\n') && isRewritableLiteral(literal)
     );
 }
 
 /** Positions holding the longest text of a slider with `count` steps. A note's
- *  name is longest within an octave of either end of the range. */
+ *  name is longest within an octave of either end of the range, and a position
+ *  past an end stands for that end. */
 function positionsToMeasure(unit: SliderUnit, count: number): number[] {
-    const every = unit !== 'note' || count < 24;
-    return every
-        ? Array.from({ length: count + 1 }, (_, i) => i)
-        : Array.from({ length: 12 }, (_, i) => [i, count - i]).flat();
+    return unit === 'note'
+        ? Array.from({ length: 12 }, (_, i) => [i, count - i]).flat()
+        : Array.from({ length: count + 1 }, (_, i) => i);
 }
 
 /** The longest text a `$slider` whose value starts at `offset` of `source`
@@ -96,16 +103,16 @@ function shiftBy(edits: readonly TextEdit[], start: number): number {
 
 /**
  * Run `write`, which makes sequential `edits` to `model` for `owner`'s
- * control, and make room for each literal they replace with another. Returns
- * the model's rooms, given those it has.
+ * control, and hold a width for each literal they replace with another.
+ * Returns the widths the model holds, given those it does already.
  */
-export function writeWithRooms(
+export function writeHoldingWidths(
     model: BindableTextModel,
-    rooms: readonly LiteralRoom[],
+    held: readonly LiteralWidth[],
     owner: string,
     edits: readonly TextEdit[],
     write: () => void,
-): LiteralRoom[] {
+): LiteralWidth[] {
     let source: string | null = null;
     const literals = edits.flatMap(({ end, start, text }, i) => {
         if (!isValueLiteral(text)) {
@@ -113,14 +120,14 @@ export function writeWithRooms(
         }
         const from = start - shiftBy(edits.slice(0, i), start);
         const at = model.getPositionAt(from);
-        const room = rooms.find(({ decorationId }) => {
+        const before = held.find(({ decorationId }) => {
             const range = model.getDecorationRange(decorationId);
             return (
                 range?.startLineNumber === at.lineNumber &&
                 range.startColumn === at.column
             );
         });
-        let width = room?.width;
+        let width = before?.width;
         if (width === undefined) {
             source ??= model.getValue();
             const replaced = source.slice(from, from + end - start);
@@ -131,37 +138,40 @@ export function writeWithRooms(
         }
         return [
             {
+                before,
                 length: text.length,
-                room,
                 start: start + shiftBy(edits.slice(i + 1), start),
                 width: Math.max(width, text.length),
             },
         ];
     });
+    const version = model.getVersionId();
+    const writes = lastWrites.get(model);
     write();
     if (literals.length === edits.length) {
         lastWrites.set(model, {
             at: performance.now(),
+            from: writes?.version === version ? writes.from : version,
             version: model.getVersionId(),
         });
     }
-    const replaced = literals.flatMap(({ room }) => room ?? []);
+    const replaced = literals.flatMap(({ before }) => before ?? []);
     const ids = model.deltaDecorations(
-        replaced.map((room) => room.decorationId),
+        replaced.map(({ decorationId }) => decorationId),
         literals.map(({ length, start, width }) => ({
             options: {
                 after: {
                     content: BLANK.repeat(width - length),
                     cursorStops: CURSOR_BEFORE,
                 },
-                description: 'literal-room',
+                description: 'literal-width',
                 stickiness: Stickiness.NeverGrows,
             },
             range: rangeBetween(model, start, start + length),
         })),
     );
     return [
-        ...rooms.filter((room) => !replaced.includes(room)),
+        ...held.filter((width) => !replaced.includes(width)),
         ...literals.map(({ width }, i) => ({
             decorationId: ids[i],
             owner,
@@ -170,19 +180,20 @@ export function writeWithRooms(
     ];
 }
 
-/** Close the rooms of the owners `isOver` names. Returns the others. */
-export function closeRooms(
+/** Let go of the widths held for the owners `isOver` names. Returns the
+ *  others. */
+export function releaseWidths(
     model: BindableTextModel | null,
-    rooms: readonly LiteralRoom[],
+    held: readonly LiteralWidth[],
     isOver: (owner: string) => boolean,
-): readonly LiteralRoom[] {
-    const over = rooms.filter(({ owner }) => isOver(owner));
+): readonly LiteralWidth[] {
+    const over = held.filter(({ owner }) => isOver(owner));
     if (over.length === 0) {
-        return rooms;
+        return held;
     }
     model?.deltaDecorations(
-        over.map((room) => room.decorationId),
+        over.map(({ decorationId }) => decorationId),
         [],
     );
-    return rooms.filter((room) => !over.includes(room));
+    return held.filter((width) => !over.includes(width));
 }

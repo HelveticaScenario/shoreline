@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import {
     bindingOver,
@@ -6,6 +6,7 @@ import {
     flushMicrotasks,
     inSession,
 } from './bindingHarness';
+import { panelPreviewOwner } from '../yjsPreviewRegions';
 
 describe('YjsModelBinding', () => {
     it("undoes and redoes only the local user's edits, never a peer's", async () => {
@@ -119,6 +120,10 @@ describe('YjsModelBinding', () => {
 const SLIDER = "bass: $saw('c2').lpf($slider('cut', 100, 0, 1000))";
 
 describe('live previews', () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
     it('stay out of the doc until released, then land as one undo step apart from typing', async () => {
         const onRemoteContent = vi.fn();
         const { binding, hostText, model, preview, sent, type } =
@@ -163,17 +168,20 @@ describe('live previews', () => {
     });
 
     it('take typing beside them at the place it was typed', async () => {
+        vi.useFakeTimers();
         const { binding, hostText, model, preview, type } =
             await inSession(SLIDER);
         preview('100', '1234', 'slider:cut');
         type(model.getValue().length, '.reverb(2)');
         type(0, '// top\n');
         expect(hostText()).toBe(`// top\n${SLIDER}.reverb(2)`);
-        binding.revertPreview('main.sl', 'slider:cut');
+        binding.settlePreview('main.sl', 'slider:cut');
+        vi.runAllTimers();
         expect(model.getValue()).toBe(hostText());
     });
 
     it('of two peers stay uncommitted when the user types between them', async () => {
+        vi.useFakeTimers();
         const { binding, hostText, model, preview, type } =
             await inSession('a: 1\nmid\nb: 2');
         preview('1', '9', 'slider:a');
@@ -181,10 +189,40 @@ describe('live previews', () => {
         type(5, 'X');
         expect(model.getValue()).toBe('a: 9\nXmid\nb: 8');
         expect(hostText()).toBe('a: 1\nXmid\nb: 2');
-        binding.revertPreview('main.sl', 'slider:b');
+        binding.settlePreview('main.sl', 'slider:b');
+        vi.runAllTimers();
         expect(model.getValue()).toBe('a: 9\nXmid\nb: 2');
-        binding.revertPreview('main.sl', 'slider:a');
+        binding.settlePreview('main.sl', 'slider:a');
+        vi.runAllTimers();
         expect(model.getValue()).toBe(hostText());
+    });
+
+    it('stay when their control previews again within the grace', async () => {
+        vi.useFakeTimers();
+        const { binding, model, preview } = await inSession('gain(0.5)');
+        const owner = 'slider:gain';
+        preview('0.5', '0.8', owner);
+        binding.settlePreview('main.sl', owner);
+        binding.settlePreview('main.sl', owner);
+        preview('0.8', '0.9', owner);
+        vi.runAllTimers();
+        expect(model.getValue()).toBe('gain(0.9)');
+        binding.settlePreview('main.sl', owner);
+        // A value the model shows takes no edits.
+        binding.applyCodePreviewEdits('main.sl', [], { owner });
+        vi.runAllTimers();
+        expect(model.getValue()).toBe('gain(0.9)');
+    });
+
+    it("of peers' panels go together, beside a control's that stays", async () => {
+        vi.useFakeTimers();
+        const { binding, model, preview } = await inSession('q: 1, x: 2');
+        preview('q: 1', 'q: 3', panelPreviewOwner('eq', 0));
+        preview(', x', ', w: 9, x', panelPreviewOwner('eq', 1));
+        preview('2', '5', 'slider:x');
+        binding.settlePanelPreviews();
+        vi.runAllTimers();
+        expect(model.getValue()).toBe('q: 1, x: 5');
     });
 
     it('land with a keystroke typed inside them', async () => {

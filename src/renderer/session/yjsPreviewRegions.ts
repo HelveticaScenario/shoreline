@@ -19,8 +19,15 @@ export function textDiff(from: string, to: string): TextEdit | null {
 /** The owner of the previews this peer's own controls show. */
 export const LOCAL_PREVIEW_OWNER = 'local';
 
-/** The owner of the previews of peers' controls that hold no lock. */
-export const UNLOCKED_PREVIEW_OWNER = 'remote';
+const PANEL_OWNER = 'panel:';
+
+/** The owner of the previews of a peer's EQ or keyframe panel, which holds no
+ *  lock. */
+export const panelPreviewOwner = (kind: string, index: number) =>
+    `${PANEL_OWNER}${kind}:${index}`;
+
+export const isPanelPreviewOwner = (owner: string) =>
+    owner.startsWith(PANEL_OWNER);
 
 /**
  * An uncommitted preview: the model shows `text` in place of the doc's
@@ -34,6 +41,12 @@ export interface PreviewRegion {
     docEnd: number;
     text: string;
 }
+
+/** Whether `regions` show a preview of `owner`'s control. */
+export const showPreviewOf = (
+    regions: readonly PreviewRegion[],
+    owner: string,
+) => regions.some((r) => r.owners.includes(owner));
 
 /** A doc edit in old-doc offsets, as a `Y.Text` delta lists them. */
 export interface DocEdit {

@@ -28,6 +28,7 @@ import {
     sendSessionLiveControl,
 } from '../session/sessionBridge';
 import { finishSessionControlDrag } from '../session/sessionControlDrag';
+import { syncLocalPreviewToYjs } from '../session/sessionEditorBinding';
 
 import type { ChangePhase } from './gestures';
 import { callAnchor, sessionAnchor } from './panelAnchor';
@@ -216,13 +217,25 @@ export class PanelWriter<
         this.sendEngine(ctx, panel);
     }
 
-    /** Discard any buffered session drag state without committing or broadcasting. */
-    discardPending(panel: P): void {
+    /**
+     * Land the panel's drag, which a run interrupts. In a session's buffer
+     * only what the code shows lands, and edits still to be written or sent
+     * are discarded. A number a peer drags too waits for one of them to let
+     * go: the run interrupts both at once, and each would write its own.
+     */
+    interrupt(ctx: PanelContext<P>, panel: P): void {
+        const sessionBuf = this.sessionBufferPath(ctx);
+        if (sessionBuf === null) {
+            this.flush(ctx, panel, true);
+            return;
+        }
         cancelFrame(panel, 'codeFrame');
         this.liveBroadcasts.clear(panel);
         panel.pendingCode.clear();
         this.heardPanels.delete(panel);
-        this.previews.discard(panel);
+        if (this.previews.discard(panel)) {
+            syncLocalPreviewToYjs(sessionBuf, { keepShared: true });
+        }
     }
 
     /** Write pending code now; `end` closes the undo step. */
@@ -294,6 +307,7 @@ export class PanelWriter<
             );
         }
         if (!intent) {
+            syncLocalPreviewToYjs(sessionBuf);
             return;
         }
         if (heard) {

@@ -34,7 +34,7 @@ export interface BindableTextModel {
     deltaDecorations(
         oldIds: string[],
         added: Array<{
-            range: ReturnType<BindableTextModel['getFullModelRange']>;
+            range: ReturnType<typeof rangeBetween>;
             options: {
                 after: { content: string; cursorStops: number };
                 description: string;

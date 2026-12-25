@@ -14,7 +14,8 @@
  * - Run lands a slider drag still in flight before the host compiles.
  * - A peer's live preview is dropped once its lock is released without a
  *   commit, and only that control's: other locks' previews and the peer's
- *   own drag stay.
+ *   own drag stay. A panel's, which holds no lock, is dropped once a peer
+ *   leaves.
  * - Tabs peers open at once stay open through the snapshots racing them.
  * - Undo takes back only the peer's own edits.
  * - A mixer drag commits once on release as one undo step of the dragging
@@ -293,57 +294,68 @@ describe('two renderers in one session', () => {
         );
     });
 
-    it('leaves no room for a keyframe back where it began when the peer dragging it leaves', async () => {
-        const code = 'env: $keyframes([[3, 0], [1, 1]], 1)\n';
-        const { dispose, guest, host } = await startSession(
-            { 'main.sl': code },
-            'main.sl',
-        );
-        cleanup = dispose;
-        const { model } = host.model('main.sl');
-        const rooms = () =>
-            model.getAllDecorations().filter(({ options }) => options.after);
-        for (const value of [-10.5, 3]) {
-            const params = {
-                keyframes: [
-                    [value, 0],
-                    [1, 1],
-                ],
-            };
-            guest.run(() =>
-                guest.modules.bridge.sendSessionLiveControl({
-                    bufferPath: 'main.sl',
-                    kind: 'inlinePanel',
-                    live: true,
-                    panelIndex: 0,
-                    panelKind: 'keyframes',
-                    params,
-                    previewIntent: {
-                        anchorOffset: code.indexOf('$keyframes'),
+    it.each([
+        ['guest dragging it', [-10.5, 3]],
+        ['guest dragging it', [-10.5]],
+        ['host', [-10.5]],
+    ])(
+        'forgets a keyframe drag when the %s leaves at %j',
+        async (leaver, values) => {
+            const code = 'env: $keyframes([[3, 0], [1, 1]], 1)\n';
+            const { dispose, guest, host } = await startSession(
+                { 'main.sl': code },
+                'main.sl',
+            );
+            cleanup = dispose;
+            const { model } = host.model('main.sl');
+            const widths = () =>
+                model
+                    .getAllDecorations()
+                    .filter(({ options }) => options.after);
+            for (const value of values) {
+                const params = {
+                    keyframes: [
+                        [value, 0],
+                        [1, 1],
+                    ],
+                };
+                guest.run(() =>
+                    guest.modules.bridge.sendSessionLiveControl({
                         bufferPath: 'main.sl',
-                        expectedCount: 2,
-                        kind: 'keyframes',
-                        ops: [
-                            {
-                                field: 'value',
-                                index: 0,
-                                kind: 'setLiteral',
-                                lane: 0,
-                                text: `${value}`,
-                            },
-                        ],
-                    },
-                }),
-            );
-            await waitFor(
-                () => model.getValue() === code.replace('3', `${value}`),
-                `${value} on the host`,
-            );
-        }
-        expect(rooms()).toHaveLength(1);
-        await guest.run(() => guest.ui.session.leave());
-        await waitFor(() => rooms().length === 0, 'the room closes');
-    });
+                        kind: 'inlinePanel',
+                        live: true,
+                        panelIndex: 0,
+                        panelKind: 'keyframes',
+                        params,
+                        previewIntent: {
+                            anchorOffset: code.indexOf('$keyframes'),
+                            bufferPath: 'main.sl',
+                            expectedCount: 2,
+                            kind: 'keyframes',
+                            ops: [
+                                {
+                                    field: 'value',
+                                    index: 0,
+                                    kind: 'setLiteral',
+                                    lane: 0,
+                                    text: `${value}`,
+                                },
+                            ],
+                        },
+                    }),
+                );
+                await waitFor(
+                    () => model.getValue() === code.replace('3', `${value}`),
+                    `${value} on the host`,
+                );
+            }
+            expect(widths()).toHaveLength(1);
+            const peer = leaver === 'host' ? host : guest;
+            await peer.run(() => peer.ui.session.leave());
+            await waitFor(() => widths().length === 0, 'the gap closes');
+            expect(model.getValue()).toBe(code);
+        },
+    );
 
     it("drops only the released lock's preview while another lock on the file stays", async () => {
         const { host, guest } = await inSession();

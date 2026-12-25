@@ -1,0 +1,3 @@
+kind: Fixed
+body: In a session, an update that lands while you drag an EQ band or a keyframe no longer keeps the new value out of the code.
+time: 2026-12-25T02:57:14.114805-06:00

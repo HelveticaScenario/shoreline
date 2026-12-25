@@ -444,7 +444,8 @@ test('streams throttled live slider moves, acquires/releases lock, and commits o
         getModelText: () => null,
         resolveRelPos: () => null,
         resyncModel: () => {},
-        settleUnlockedPreviews: () => {},
+        settlePanelPreviews: () => {},
+        settlePreview: () => {},
         syncLocalPreviewToYjs: (bufferId) => {
             syncedPaths.push(bufferId);
             return true;

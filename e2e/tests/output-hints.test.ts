@@ -5,23 +5,7 @@
 
 import type { Page } from '@playwright/test';
 import { test, expect, openUntitledBuffer } from '../fixtures';
-
-/**
- * The editor's rendered lines, inlay hints included, with Monaco's
- * non-breaking spaces normalised.
- */
-async function renderedText(window: Page): Promise<string> {
-    return window.evaluate(() =>
-        [...document.querySelectorAll('.monaco-editor .view-line')]
-            .map((line) => ({
-                text: (line.textContent ?? '').replace(/ /g, ' '),
-                top: (line as HTMLElement).offsetTop,
-            }))
-            .sort((a, b) => a.top - b.top)
-            .map((line) => line.text)
-            .join('\n'),
-    );
-}
+import { renderedText } from '../patchEditor';
 
 async function setSource(window: Page, source: string): Promise<void> {
     await window.evaluate(

@@ -1,5 +1,6 @@
 import { vi } from 'vitest';
 import * as Y from 'yjs';
+import { realTextModel } from '../../app/__tests__/textModel';
 import { YjsModelBinding, type YjsModelBindingHost } from '../yjsModelBinding';
 import type { BindableTextModel, LocalContentChange } from '../yjsModelOps';
 
@@ -165,7 +166,7 @@ export async function inSession(
     const hostDoc = new Y.Doc();
     hostDoc.getText('content').insert(0, initial);
     const state = Y.encodeStateAsUpdate(hostDoc);
-    const model = new FakeTextModel(initial);
+    const { model, type } = realTextModel(initial);
     const sent: Uint8Array[] = [];
     const binding = bindingOver(
         { 'main.sl': model },
@@ -180,6 +181,9 @@ export async function inSession(
         },
     );
     binding.attachModel('main.sl', model);
+    model.onDidChangeContent(({ changes }) =>
+        binding.applyLocalChanges('main.sl', changes),
+    );
     await flushMicrotasks();
     return {
         binding,
@@ -206,8 +210,6 @@ export async function inSession(
         sent,
         /** The user types `text` over `length` characters at `at`. */
         type: (at: number, text: string, length = 0) =>
-            binding.applyLocalChanges('main.sl', [
-                model.userEdit(at, length, text),
-            ]),
+            type(at, text, at + length),
     };
 }

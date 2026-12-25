@@ -23,12 +23,8 @@ import {
     type BindableTextModel,
     type LocalContentChange,
 } from './yjsModelOps';
-import { applyLocalChangesToEntry } from './yjsPreview';
-import {
-    composePreview,
-    UNLOCKED_PREVIEW_OWNER,
-    type TextEdit,
-} from './yjsPreviewRegions';
+import { applyLocalChangesToEntry, type LandingOptions } from './yjsPreview';
+import { composePreview, type TextEdit } from './yjsPreviewRegions';
 import { YjsDocPreviews, type PreviewOptions } from './yjsPreviewOps';
 import { YjsSessionAttach } from './yjsSessionAttach';
 import { UndoGestures } from './yjsUndoGestures';
@@ -86,19 +82,14 @@ export class YjsModelBinding {
         return this.previews.applyCodePreviewEdits(relPath, edits, options);
     }
 
-    /** See `YjsDocPreviews.revertPreview`. */
-    revertPreview(relPath: string, owner: string): void {
-        this.previews.revertPreview(relPath, owner);
+    /** See `YjsDocPreviews.settlePreview`. */
+    settlePreview(relPath: string, owner: string): void {
+        this.previews.settlePreview(relPath, owner);
     }
 
-    /** An unlocked control of a peer has settled in `relPath`, or in any doc:
-     *  close the rooms of those whose preview is gone. */
-    settleUnlockedPreviews(relPath?: string): void {
-        for (const [path, entry] of this.docs) {
-            if (relPath === undefined || path === relPath) {
-                this.previews.closeIdleRooms(entry, UNLOCKED_PREVIEW_OWNER);
-            }
-        }
+    /** See `YjsDocPreviews.settlePanelPreviews`. */
+    settlePanelPreviews(): void {
+        this.previews.settlePanelPreviews();
     }
 
     /** Ensure a renderer Y.Doc exists for `relPath` and seed/hydrate it. */
@@ -207,8 +198,8 @@ export class YjsModelBinding {
     }
 
     /** See `YjsDocPreviews.syncLocalPreviewToYjs`. */
-    syncLocalPreviewToYjs(relPath: string): boolean {
-        return this.previews.syncLocalPreviewToYjs(relPath);
+    syncLocalPreviewToYjs(relPath: string, options?: LandingOptions): boolean {
+        return this.previews.syncLocalPreviewToYjs(relPath, options);
     }
 
     /** Reconcile a model back to its authoritative `Y.Doc` text (e.g. after a rejected local drag preview). */
@@ -343,8 +334,7 @@ export class YjsModelBinding {
     }
 
     private disposeEntry(entry: RendererDocEntry): void {
-        entry.previewRegions = [];
-        this.previews.closeIdleRooms(entry);
+        this.previews.forgetPreviews(entry);
         entry.disposed = true;
         entry.hydrateGen += 1;
         entry.undoManager.destroy();
@@ -405,8 +395,7 @@ export class YjsModelBinding {
             }
 
             if (state && state.byteLength > 0) {
-                entry.previewRegions = [];
-                this.previews.closeIdleRooms(entry);
+                this.previews.forgetPreviews(entry);
                 const currentDocText = entry.text.toJSON();
                 const model = this.host.getModel(entry.path);
                 if (model && !model.isDisposed()) {
@@ -481,9 +470,8 @@ export class YjsModelBinding {
                 this.host.onModelSynced(shown);
             }
         } else {
-            entry.previewRegions = [];
+            this.previews.forgetPreviews(entry);
         }
-        this.previews.closeIdleRooms(entry);
         this.host.onRemoteContent(relPath, shown);
         this.host.onDocChanged(relPath);
     }

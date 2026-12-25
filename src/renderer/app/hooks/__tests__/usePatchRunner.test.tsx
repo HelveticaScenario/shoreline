@@ -24,6 +24,10 @@ vi.mock('../../../session/sessionBridge', async (importActual) => ({
     isInMultiplayerSession: () => inSession.current,
     toSessionBufferPath: (bufferId: string) => bufferId,
 }));
+vi.mock('../../../session/sessionEditorBinding', async (importActual) => ({
+    ...(await importActual<object>()),
+    settlePanelPreviews: vi.fn(),
+}));
 // The mixer writes no code here, so the editor stays out.
 vi.mock('../../editGesture', () => ({ gestureOn: () => null }));
 vi.mock('../../../keybindings/dispatch', () => ({
@@ -35,6 +39,7 @@ import type { VuMeterDef } from '../../../../shared/dsl/vuMeterTypes';
 import type { EqPanelController } from '../../../eq/eqPanelController';
 import type { KeyframesPanelController } from '../../../keyframes/keyframesPanelController';
 import { MixerController } from '../../../mixer/MixerController';
+import { settlePanelPreviews } from '../../../session/sessionEditorBinding';
 import {
     clearSlotRunState,
     getSlotRunState,
@@ -69,8 +74,8 @@ const errors = {
 };
 const panel = {
     commit: vi.fn(),
-    discardPending: vi.fn(),
     flushCode: vi.fn(),
+    interrupt: vi.fn(),
     stage: () => [],
 };
 
@@ -227,6 +232,23 @@ describe('a run in a session', () => {
             'NextBar',
         );
         expect(electronAPI.executeDSL).not.toHaveBeenCalled();
+    });
+
+    test("interrupts the panel drags of every kind, and peers' too", async () => {
+        inSession.current = true;
+        const runner = mountRunner();
+        electronAPI.executeDSL.mockResolvedValue(PLAYED);
+        await act(async () =>
+            runner.applySessionPlayback({
+                bufferPath: 'song.sl',
+                kind: 'run',
+                seq: 1,
+                source: 'kick: $saw(1)',
+                trigger: 'Immediate',
+            } as never),
+        );
+        expect(panel.interrupt).toHaveBeenCalledTimes(2);
+        expect(settlePanelPreviews).toHaveBeenCalledOnce();
     });
 
     test('that is cancelled shows no error', async () => {
