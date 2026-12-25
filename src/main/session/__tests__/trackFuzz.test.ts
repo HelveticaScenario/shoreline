@@ -18,6 +18,8 @@ interface Deletion {
     steps: number;
     /** Whether nothing was left of its line. */
     tookLine: boolean;
+    /** Whether undoing what they did last still undoes it. */
+    isUndoable: boolean;
 }
 
 /** One track, whose note is its only value; null where it does not exist. */
@@ -26,8 +28,10 @@ interface Track {
     live: string | null;
     /** The last editor of the difference between the two. */
     owner: string | null;
-    /** How it was before it was deleted, while whoever did can undo that. */
+    /** How it was before it was last deleted. */
     deletion: (Pick<Track, 'committed' | 'live' | 'owner'> & Deletion) | null;
+    /** Whether the line that it is on plays, though it may play empty. */
+    linePlays: boolean;
     /** Who left it with a syntax error, which only they fix. */
     breaker: string | null;
     /**
@@ -82,6 +86,7 @@ class Session {
                 breaker: null,
                 committed: live,
                 deletion: null,
+                linePlays: live !== null,
                 live,
                 mover: null,
                 owner: null,
@@ -128,7 +133,9 @@ class Session {
             if (track.live !== null) {
                 break;
             }
-            track.deletion = null;
+            if (track.deletion) {
+                track.deletion.isUndoable = false;
+            }
         }
     }
 
@@ -136,7 +143,7 @@ class Session {
     private forgetDeletionsBy(peer: string): void {
         for (const track of this.tracks.values()) {
             if (track.deletion?.by === peer) {
-                track.deletion = null;
+                track.deletion.isUndoable = false;
             }
         }
     }
@@ -164,7 +171,11 @@ class Session {
         } else if (track.live === null) {
             const isGone = track.committed !== null;
             const { deletion } = track;
-            if (kind === 'undo' && deletion?.by === peer) {
+            if (
+                kind === 'undo' &&
+                deletion?.by === peer &&
+                deletion.isUndoable
+            ) {
                 for (let i = 0; i < deletion.steps; i++) {
                     sim.peer(peer).undo.undo();
                 }
@@ -177,6 +188,7 @@ class Session {
             } else if (kind === 'add' && (!isGone || track.owner === peer)) {
                 this.forgetDeletionsBy(peer);
                 track.deletion = null;
+                track.linePlays = false;
                 this.forgetDeletionsAfter(
                     this.order.findLast((n) => this.tracks.get(n)!.live),
                 );
@@ -205,6 +217,7 @@ class Session {
             track.deletion = {
                 by: peer,
                 committed: track.committed,
+                isUndoable: true,
                 live: track.live,
                 owner: track.owner,
                 steps: (end - from) / size,
@@ -239,9 +252,13 @@ class Session {
         }
         for (const track of this.tracks.values()) {
             const { deletion } = track;
-            if (deletion?.by === peer && !deletion.tookLine) {
-                // The line it left plays, so putting it back is another edit.
-                deletion.owner = null;
+            if (track.live === null && deletion?.by === peer) {
+                if (track.linePlays === deletion.tookLine) {
+                    // Its line plays or stops playing, so putting it back is
+                    // another edit.
+                    deletion.owner = null;
+                }
+                track.linePlays = !deletion.tookLine;
             }
             const isHeld = track.mover && track.mover !== peer;
             if (
@@ -250,6 +267,7 @@ class Session {
                 (!track.owner || track.owner === peer)
             ) {
                 track.committed = track.live;
+                track.linePlays ||= track.live !== null;
                 track.mover = null;
                 track.owner = null;
             }

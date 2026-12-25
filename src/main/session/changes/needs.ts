@@ -1,6 +1,7 @@
 import { buildScopes, type SourceSpan, walkAst } from '@shoreline/lang';
 import { type Change, growth, type State, textOf, updateOf } from './changes';
 import { type Patch, readPatch } from './patches';
+import { type Place, placesOf } from './places';
 
 /** Someone else's edit that an update makes no sense without. */
 export interface Need {
@@ -10,7 +11,7 @@ export interface Need {
 }
 
 export interface Update {
-    /** What the update plays, or null if it cannot as asked. */
+    /** What the update plays with what it needs, or null if it cannot. */
     readonly source: string | null;
     /** What stops it, in code it plays, in the order of the text. */
     readonly problems: readonly {
@@ -21,7 +22,7 @@ export interface Update {
         readonly name: string | null;
     }[];
     readonly needs: readonly Need[];
-    /** The changes it plays. */
+    /** The changes it plays, those it needs too. */
     readonly plays: ReadonlySet<Change>;
 }
 
@@ -32,15 +33,11 @@ interface Fault {
 
 /**
  * What plays when `author` updates: what is playing with all of their changes
- * made to it, and nobody else's. It is refused whole if that does not parse. If
- * it makes no sense without someone else's change, it needs that one, and plays
- * only if told to bring it in. Changes it does not need never matter to it.
+ * made to it, and nobody else's but those it makes no sense without. It is
+ * refused whole if that does not parse. Changes it does not need never matter to
+ * it.
  */
-export function compose(
-    state: State,
-    author: string,
-    withNeeds: boolean,
-): Update {
+export function compose(state: State, author: string): Update {
     const plays = new Set(
         state.changes.filter(({ owner }) => owner === author),
     );
@@ -59,7 +56,6 @@ export function compose(
         }
         faults = faultsOf(state, plays);
     }
-    const isRefused = faults.length > 0 || (needs.size > 0 && !withNeeds);
     const problems = faults.map(({ name, span }) => ({
         author: ownerAt(state, plays, span) ?? author,
         line: lineOf(state, plays, span.start),
@@ -69,7 +65,7 @@ export function compose(
         needs: [...needs.values()],
         plays,
         problems: problems.sort((a, b) => a.line - b.line),
-        source: isRefused ? null : read(state, plays).source,
+        source: faults.length > 0 ? null : read(state, plays).source,
     };
 }
 
@@ -146,17 +142,19 @@ function neededFor(
         }
         const both = new Set([...plays, ...theirs]);
         const patch = read(state, both);
-        const places = placesOf(state, both);
+        const places = placesIn(state, both).filter(
+            ({ change }) => !plays.has(change),
+        );
         const needed = new Map<Change, Need>();
         for (const span of helpIn(state, plays, faults, patch, both)) {
             const slot = patch.tree.slots.find(
                 (each) =>
                     each.span.start <= span.start && span.end <= each.span.end,
             );
-            const inside = theirs.filter((change) =>
-                touches(places.get(change)!, slot?.span ?? span),
+            const inside = places.filter((place) =>
+                touches(place, slot?.span ?? span),
             );
-            for (const change of inside) {
+            for (const { change } of inside) {
                 needed.set(change, {
                     author: owner,
                     what:
@@ -206,22 +204,9 @@ function helpIn(
 const touches = (a: SourceSpan, b: SourceSpan) =>
     a.start <= b.end && b.start <= a.end;
 
-/** Where each change is in the text with `plays` made. */
-function placesOf(
-    { changes }: State,
-    plays: ReadonlySet<Change>,
-): Map<Change, SourceSpan> {
-    const places = new Map<Change, SourceSpan>();
-    let shift = 0;
-    for (const change of changes) {
-        if (plays.has(change)) {
-            const start = change.from + shift;
-            places.set(change, { end: start + change.text.length, start });
-            shift += growth([change]);
-        }
-    }
-    return places;
-}
+/** Where each of `plays` is in the text with them made. */
+const placesIn = ({ changes }: State, plays: ReadonlySet<Change>): Place[] =>
+    placesOf(changes.filter((change) => plays.has(change)));
 
 /** Where a place in the text with `from` made is with `to` made. */
 function placeIn(
@@ -276,7 +261,6 @@ function ownerAt(
     plays: ReadonlySet<Change>,
     span: SourceSpan,
 ): string | null {
-    const places = placesOf(state, plays);
-    const at = [...places].findLast(([, place]) => touches(place, span));
-    return at?.[0].owner ?? null;
+    const at = placesIn(state, plays).findLast((place) => touches(place, span));
+    return at?.change.owner ?? null;
 }

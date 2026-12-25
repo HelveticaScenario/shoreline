@@ -44,6 +44,7 @@ import type {
     SessionCursorEvent,
     SessionPathDeletedEvent,
     SessionPathRenamedEvent,
+    SessionNeededEdit,
     SessionPlaybackCommand,
     SessionPlaybackRunResult,
     SessionSnapshot,
@@ -386,7 +387,7 @@ export interface ElectronAPI {
         playbackRun: (
             bufferPath: string,
             trigger: QueuedTrigger,
-            withNeeds: boolean,
+            accepted: readonly SessionNeededEdit[],
         ) => Promise<SessionPlaybackRunResult>;
         playbackStop: () => Promise<SessionPlaybackCommand>;
         onState: (callback: (snapshot: SessionSnapshot) => void) => () => void;
@@ -723,8 +724,8 @@ const electronAPI: ElectronAPI = {
         commitControl: (intent) => invokeIPC('SESSION_COMMIT_CONTROL', intent),
         sendLiveControl: (event) =>
             invokeIPC('SESSION_SEND_LIVE_CONTROL', event),
-        playbackRun: (bufferPath, trigger, withNeeds) =>
-            invokeIPC('SESSION_PLAYBACK_RUN', bufferPath, trigger, withNeeds),
+        playbackRun: (bufferPath, trigger, accepted) =>
+            invokeIPC('SESSION_PLAYBACK_RUN', bufferPath, trigger, accepted),
         playbackStop: () => invokeIPC('SESSION_PLAYBACK_STOP'),
         onState: menuEventHandler<[SessionSnapshot]>(
             IPC_CHANNELS.SESSION_ON_STATE,

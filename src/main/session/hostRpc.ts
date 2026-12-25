@@ -5,6 +5,7 @@ import type {
     RemoteCursorState,
     SemanticControlIntent,
     SessionControlApplyEvent,
+    SessionNeededEdit,
     SessionPlaybackCommand,
     SessionPlaybackRunResult,
 } from '../../shared/sessionTypes';
@@ -94,7 +95,7 @@ export interface HostRpcTarget {
     requestPlaybackRun: (
         bufferPath: string,
         trigger: QueuedTrigger,
-        withNeeds: boolean,
+        accepted: readonly SessionNeededEdit[],
         senderId: string,
     ) => Promise<SessionPlaybackRunResult>;
     requestPlaybackStop: (senderId: string) => SessionPlaybackCommand;
@@ -267,12 +268,12 @@ export function registerHostRpcResponders(
     });
 
     rpc.respond('playbackRun', (params) => {
-        const { bufferPath, trigger, withNeeds } =
+        const { accepted, bufferPath, trigger } =
             RpcPlaybackRunParamSchema.parse(params);
         return target.requestPlaybackRun(
             bufferPath,
             trigger as QueuedTrigger,
-            withNeeds,
+            accepted,
             peerId,
         );
     });

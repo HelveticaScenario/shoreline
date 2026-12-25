@@ -3,30 +3,28 @@ import type { EditKind } from '../../shared/sessionTypes';
 import type { TextEdit } from './changes/changes';
 import { textOf } from './changes/changes';
 import { type Moment, Timeline } from './changes/moments';
-import { compose, type Update } from './changes/needs';
 import { ownersOf } from './changes/owners';
 import type { SlotOwners } from './hostClaims';
 import { matchesOrUnder, remapPath } from './sessionPathMaps';
 
-/** The playing buffer: whose each edit in it is, and what each update plays. */
+/**
+ * A buffer that plays or that an update waits for: whose each edit in it is,
+ * and what each update plays.
+ */
 export class SharedBuffer {
     private readonly timeline: Timeline;
     /** Every performer who edited it, the latest last. */
     private lately: readonly string[] = [];
 
-    /** `author` made whatever in `text` is not in `playing`. */
     constructor(
         public path: string,
         playing: string,
-        text: string,
-        author: string,
         private readonly paramResolver: () => FacetParamResolver | undefined,
     ) {
         this.timeline = new Timeline(
             { changes: [], playing, taken: [] },
             paramResolver,
         );
-        this.become(text, author);
     }
 
     get text(): string {
@@ -61,9 +59,18 @@ export class SharedBuffer {
         }
     }
 
-    /** Takes `playing` as what plays. */
-    playingIs(playing: string): void {
-        this.timeline.playingIs(playing);
+    /** Takes `playing` as what plays, or null if none of the buffer does. */
+    playingIs(playing: string | null): void {
+        if (playing === null) {
+            this.timeline.stop();
+        } else {
+            this.timeline.playingIs(playing);
+        }
+    }
+
+    /** Whether an update of it waits. */
+    get isAwaited(): boolean {
+        return this.timeline.hasOpen;
     }
 
     /** Remembers the buffer as it is for an update, until `forget`. */
@@ -75,12 +82,7 @@ export class SharedBuffer {
         this.timeline.close(moment);
     }
 
-    /** What `author`'s update plays, asked for at `moment`. */
-    compose(author: string, withNeeds: boolean, moment: Moment): Update {
-        return compose(moment.state, author, withNeeds);
-    }
-
-    /** The update plays. */
+    /** The update that `author` asked for at `moment` plays as `playing`. */
     commit(
         author: string,
         withNeeds: boolean,

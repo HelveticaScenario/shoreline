@@ -1,11 +1,11 @@
 import {
-    diffSlotFacets,
     type FacetParamResolver,
     makeFacetId,
     type SourceSpan,
 } from '@shoreline/lang';
-import { growth, type State, textOf, updateOf } from './changes';
-import { readPatch } from './patches';
+import { type State, textOf, updateOf } from './changes';
+import { differencesIn, readPatch } from './patches';
+import { placesOf } from './places';
 
 /**
  * Who holds each slot and facet of the text that does not play, by its id.
@@ -37,24 +37,8 @@ export function ownersOf(
             }
             continue;
         }
-        for (const { committedSpan, facetId, kind, span } of diffSlotFacets(
-            was.sourceText,
-            slot.sourceText,
-            slot.id,
-            slot.span.start,
-            paramResolver,
-        )) {
-            const { start } = was.span;
-            own(
-                facetId,
-                holder(
-                    kind === 'removed' ? null : span,
-                    committedSpan && {
-                        end: committedSpan.end + start,
-                        start: committedSpan.start + start,
-                    },
-                ),
-            );
+        for (const each of differencesIn(was, slot, paramResolver)) {
+            own(each.facetId, holder(each.now, each.played));
         }
     }
     const isBroken = new Set(
@@ -77,11 +61,9 @@ export function ownersOf(
                 if (slot.broken || !was) {
                     own(slot.id, owner);
                 } else {
-                    for (const { facetId } of diffSlotFacets(
-                        was.sourceText,
-                        slot.sourceText,
-                        slot.id,
-                        slot.span.start,
+                    for (const { facetId } of differencesIn(
+                        was,
+                        slot,
                         paramResolver,
                     )) {
                         own(facetId, owner);
@@ -95,25 +77,18 @@ export function ownersOf(
 
 /** Tells who holds the change at a place, or the latest of those who do. */
 function holderIn({ changes }: State, lately: readonly string[]) {
-    let shift = 0;
-    const places = changes.map((change) => {
-        const start = change.from + shift;
-        shift += growth([change]);
-        return {
-            live: { end: start + change.text.length, start },
-            owner: change.owner,
-            played: { end: change.to, start: change.from },
-        };
-    });
+    const places = placesOf(changes);
     return (now: SourceSpan | null, was: SourceSpan | null): string | null => {
-        const isIn = places.filter(({ live }) => meets(now, live));
+        const isIn = places.filter((place) => meets(now, place));
         const found =
             isIn.length > 0
                 ? isIn
-                : places.filter(({ played }) => meets(was, played));
+                : places.filter(({ change: { from, to } }) =>
+                      meets(was, { end: to, start: from }),
+                  );
         return (
             lately.findLast((each) =>
-                found.some(({ owner }) => owner === each),
+                found.some(({ change }) => change.owner === each),
             ) ?? null
         );
     };

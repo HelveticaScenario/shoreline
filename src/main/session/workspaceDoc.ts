@@ -11,8 +11,8 @@ import {
     EditOrigin,
     observeTextMutations,
 } from './docTextMutation';
+import { bringsOnlyText, CONTENT_KEY } from './textUpdate';
 
-const CONTENT_KEY = 'content';
 const INIT_ORIGIN = 'init-disk';
 
 export interface WorkspaceDocCallbacks {
@@ -180,7 +180,8 @@ export class WorkspaceDocStore {
      * Handle an incoming `y-protocols/sync` wire message for an already-tracked doc.
      * Returns an optional reply payload (e.g. `SyncStep2` when receiving `SyncStep1`).
      * Only a single update can be of a `kind`: a sync holds everything a peer
-     * did while away, typing included.
+     * did while away, typing included. A message that brings anything but text
+     * is dropped.
      */
     handleSyncMessage(
         filePath: string,
@@ -189,7 +190,7 @@ export class WorkspaceDocStore {
         kind: EditKind = 'typing',
     ): { reply: Uint8Array | null; messageType: number } | null {
         const entry = this.docs.get(filePath);
-        if (!entry) {
+        if (!entry || !bringsOnlyText(payload)) {
             return null;
         }
         const decoder = decoding.createDecoder(payload);
@@ -294,29 +295,6 @@ export class WorkspaceDocStore {
                 }
             }
         }, origin);
-    }
-
-    /** Apply a raw remote Yjs update directly (used by tests and helper callers). */
-    applyRemoteUpdate(
-        filePath: string,
-        update: Uint8Array,
-        initialSync = false,
-        senderPeerId?: string,
-        kind: EditKind = 'typing',
-    ): void {
-        const existed = this.docs.has(filePath);
-        const entry = this.ensureDoc(filePath);
-        if (!existed && initialSync) {
-            Y.applyUpdate(entry.doc, update, INIT_ORIGIN);
-            entry.savedContent = entry.text.toJSON();
-            this.callbacks.onRendererUpdate(
-                entry.path,
-                Y.encodeStateAsUpdate(entry.doc),
-            );
-            return;
-        }
-        const origin = new EditOrigin('peer', kind, senderPeerId);
-        Y.applyUpdate(entry.doc, update, origin);
     }
 
     /**

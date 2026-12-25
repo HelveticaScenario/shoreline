@@ -1,6 +1,7 @@
 import type { QueuedTrigger } from '@modular/core';
 import type {
     AssetManifestEntry,
+    SessionNeededEdit,
     SessionPlaybackRunResult,
 } from '../../shared/sessionTypes';
 import {
@@ -10,7 +11,6 @@ import {
     lookupManifestEntry,
 } from './assetHelpers';
 import { reportRunActivity } from '../runActivity';
-import type { Moment } from './changes/moments';
 import type { HostAssetBarrier } from './hostAssetBarrier';
 import type { HostAssetStore } from './hostAssetStore';
 import type { HostControlCommitQueue } from './hostControlQueue';
@@ -75,8 +75,8 @@ function matchManifestEntries(
 /** An update a performer asked for that has not settled. */
 class RunRequest {
     path: string | null = null;
-    /** The text it is of, if its buffer played when it was asked for. */
-    moment: Moment | null = null;
+    /** The text it is of and the run that comes of it, once that is read. */
+    asked: Pick<AskedRun, 'moment' | 'run'> | null = null;
     isCancelled = false;
     private settle!: () => void;
     /** Resolves once the request no longer holds up those after it. */
@@ -124,7 +124,6 @@ export class HostPlaybackRunner {
     /** Supersedes every run and discards the staged patch. */
     cancelPending(): void {
         this.cancel(() => true);
-        this.deps.playback.forgetPrepared();
         this.abortHostPrepare();
     }
 
@@ -149,20 +148,26 @@ export class HostPlaybackRunner {
     }
 
     cancelAssetSync(): boolean {
-        if (!this.deps.assetBarrier.isActive() && !this.activeHostPrepareAc) {
+        if (!this.isPreparing) {
             return false;
         }
         const active = this.requests.at(0);
         this.cancel((request) => request === active);
-        this.deps.playback.forgetPrepared();
         this.abortHostPrepare();
         return this.deps.assetBarrier.cancel();
     }
 
+    /** Whether the host or a guest is preparing a run. */
+    private get isPreparing(): boolean {
+        return (
+            this.deps.assetBarrier.isActive() ||
+            this.activeHostPrepareAc !== null
+        );
+    }
+
     private dropActive(): void {
-        this.deps.playback.forgetPrepared();
-        this.abortHostPrepare();
-        if (this.deps.assetBarrier.isActive()) {
+        if (this.isPreparing) {
+            this.abortHostPrepare();
             this.deps.assetBarrier.cancel();
         }
     }
@@ -177,13 +182,14 @@ export class HostPlaybackRunner {
      * Settles to the committed command, to the edits of others it needs, or to
      * `cancelled` once the run is superseded or its asset sync is cancelled; a
      * superseded run reports no error whatever it threw. Rejects only for a
-     * real failure. `withNeeds` brings in the edits of others that it needs.
+     * real failure. It plays the edits of others that it needs once they are
+     * all `accepted`.
      */
     async run(
         bufferPath: string,
         trigger: QueuedTrigger,
         senderId: string,
-        withNeeds = false,
+        accepted: readonly SessionNeededEdit[] = [],
     ): Promise<SessionPlaybackRunResult> {
         const request = new RunRequest(senderId);
         this.cancel((each) => each.senderId === senderId);
@@ -201,13 +207,21 @@ export class HostPlaybackRunner {
             // The run plays the text as it is here; what is typed while it
             // waits, validates and the guests prepare is for the next run.
             const source = await this.readBuffer(normalized, assertCurrent);
-            request.moment = this.deps.slotClaims.momentOf(normalized);
+            const moment = this.deps.slotClaims.momentOf(normalized, source);
+            const run = this.deps.playback.expectRun(normalized);
+            request.asked = { moment, run };
             await Promise.all(earlier.map(({ settled }) => settled));
             assertCurrent();
-            request.moment ??= this.deps.slotClaims.momentOf(normalized);
-            const { moment } = request;
             const running = this.runCurrent(
-                { moment, normalized, senderId, source, trigger, withNeeds },
+                {
+                    accepted,
+                    moment,
+                    normalized,
+                    run,
+                    senderId,
+                    source,
+                    trigger,
+                },
                 isCurrent,
                 assertCurrent,
             );
@@ -219,10 +233,16 @@ export class HostPlaybackRunner {
             }
             throw err;
         } finally {
-            this.deps.slotClaims.forgetMoment(request.moment);
+            if (request.asked) {
+                this.deps.slotClaims.forgetMoment(request.asked.moment);
+                this.deps.playback.forgetRun(request.asked.run);
+            }
             if (!request.isCancelled) {
+                // A run it superseded leaves it what was being prepared.
+                if (this.requests.at(0) === request) {
+                    this.dropActive();
+                }
                 this.requests = this.requests.filter((r) => r !== request);
-                this.deps.playback.forgetPrepared();
                 request.finish();
             }
         }
@@ -250,23 +270,13 @@ export class HostPlaybackRunner {
         assertCurrent: () => void,
     ): Promise<SessionPlaybackRunResult> {
         const { deps } = this;
-        const { normalized, senderId, source, trigger } = asked;
-        const update = composeAsked(deps.slotClaims, asked);
-        if (update && update.kind !== 'plays') {
+        const { normalized, run, senderId, source, trigger } = asked;
+        const update = composeAsked(asked);
+        if (update.kind !== 'plays') {
             return update;
         }
-        if (!update) {
-            deps.slotClaims.startBuffer(normalized, source, senderId);
-        }
-
-        const prepared = deps.playback.prepareRun(
-            normalized,
-            update?.source ?? source,
-        );
-        const accessedAssets = await deps.playback.validatePrepared(
-            prepared,
-            source,
-        );
+        run.plays(update.source);
+        const accessedAssets = await deps.playback.validateRun(run, source);
         assertCurrent();
 
         // Phase 1 (Prepare barrier): the host and every guest fetch missing
@@ -276,7 +286,7 @@ export class HostPlaybackRunner {
         if (deps.peerRegistry.guests.size > 0) {
             const outcome = await this.prepareGuests(
                 normalized,
-                prepared.source,
+                run.source,
                 accessedAssets,
                 isCurrent,
                 assertCurrent,
@@ -287,7 +297,7 @@ export class HostPlaybackRunner {
         }
         await this.awaitResetSwitch(normalized, trigger, assertCurrent);
 
-        const command = deps.playback.finalizeRun(prepared, trigger, senderId);
+        const command = deps.playback.finalizeRun(run, trigger, senderId);
         deps.controlQueue.clearBuffer(normalized);
         deps.slotClaims.settleCommittedRun(asked);
         return command;

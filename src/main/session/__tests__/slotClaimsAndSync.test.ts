@@ -93,10 +93,11 @@ describe('HostPlaybackController', () => {
             ['song.sl', 'other.sl'].map((path) => playback.playingSource(path));
         runPlayback(playback, 'song.sl', song, 'Immediate', 'host');
 
-        const prepared = playback.prepareRun('other.sl', other);
+        const run = playback.expectRun('other.sl');
+        run.plays(other);
         expect(playing()).toEqual([song, null]);
 
-        playback.finalizeRun(prepared, 'Immediate', 'host');
+        playback.finalizeRun(run, 'Immediate', 'host');
         expect(playing()).toEqual([null, other]);
     });
 });

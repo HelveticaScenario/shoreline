@@ -5,9 +5,9 @@
  * by one performer. Nothing here reads the language, so all of it holds for any
  * text, whether or not it parses.
  *
- * `type`, `turn`, `play` and `move` are the only ways to a new state. What they
- * guarantee is proved in `proof/session.dfy`, about functions that do the same:
- * change the two together, and run `pnpm prove`.
+ * `type`, `turn`, `play`, `move` and `retell` are the only ways to a new state.
+ * What they guarantee is proved in `proof/session.dfy`, about functions that do
+ * the same: change the two together, and run `pnpm prove`.
  */
 
 /** Holds what plays differently from the text because a control moved. */
@@ -198,7 +198,8 @@ const isAlike = (one: Change, other: Change): boolean =>
 const isSame = (one: Change, other: Change): boolean =>
     isAlike(one, other) && one.owner === other.owner;
 
-const has = (cs: readonly Change[], change: Change): boolean =>
+/** Whether `cs` have a change, by the same one. */
+export const has = (cs: readonly Change[], change: Change): boolean =>
     cs.some((each) => isSame(each, change));
 
 /** The changes that an edit is neither in nor right beside. */
@@ -300,6 +301,33 @@ export function turn(
               const told = arrange(plain);
               return keepsOthers(plain, told, author) ? told : plain;
           });
+}
+
+/**
+ * Changes `i` up to `j`, all by one performer, told as `cs`, from `from` up to
+ * `to`. Left as they are unless `cs` say the same and are by the same one, so
+ * nobody sees or plays anything else for it.
+ */
+export function retell(
+    state: State,
+    [i, j]: readonly [number, number],
+    [from, to]: readonly [number, number],
+    cs: readonly Change[],
+): State {
+    const { changes, playing } = state;
+    const left = changes.slice(0, i);
+    const mid = changes.slice(i, j);
+    const right = changes.slice(j);
+    const isRetold =
+        i < j &&
+        j <= changes.length &&
+        fits(left, 0, from) &&
+        fits(mid, from, to) &&
+        fits(right, to, playing.length) &&
+        fits(cs, from, to) &&
+        read(playing, cs, from, to) === read(playing, mid, from, to) &&
+        [...mid, ...cs].every(({ owner }) => owner === mid[0].owner);
+    return isRetold ? { ...state, changes: [...left, ...cs, ...right] } : state;
 }
 
 /** The changes `pick` picks play. */

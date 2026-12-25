@@ -324,7 +324,16 @@ export const RpcRenamePathParamSchema = z.object({
 });
 
 export const RpcPlaybackRunParamSchema = z.object({
+    accepted: z
+        .array(
+            z.object({
+                peerId: z.string().max(1024),
+                statement: z.string().max(1024),
+            }),
+        )
+        .max(1024)
+        .optional()
+        .default([]),
     bufferPath: z.string().min(1).max(1024),
     trigger: QueuedTriggerSchema.optional().default('Immediate'),
-    withNeeds: z.boolean().optional().default(false),
 });

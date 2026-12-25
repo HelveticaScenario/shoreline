@@ -1,25 +1,20 @@
 import type { FacetParamResolver } from '@shoreline/lang';
-import type { EditKind } from '../../../shared/sessionTypes';
 import {
     type Change,
     growth,
     type Habits,
     NOBODY,
     type State,
-    type TextEdit,
     textOf,
     type,
     updateOf,
 } from './changes';
+import type { Written } from './backlog';
 import { readPatch } from './patches';
+import { placesOf } from './places';
 import { isWord, placeBeside, withWords } from './placing';
+import { givenBack } from './returning';
 import { settle } from './settle';
-
-/** An edit, with who made it and how. */
-export interface Written extends TextEdit {
-    readonly author: string;
-    readonly kind: EditKind;
-}
 
 /** The state after someone typed an edit. */
 export function typeIn(
@@ -28,7 +23,7 @@ export function typeIn(
     paramResolver: FacetParamResolver | undefined,
 ): State {
     return type(state, made, made.author, habitsOf(state, made), (plain) =>
-        tidy(plain, made, paramResolver),
+        givenBack(state, tidy(plain, made, paramResolver), made),
     );
 }
 
@@ -87,16 +82,12 @@ export function habitsOf(
     // each in the order they are from it.
     const lefts: [Change, boolean][] = [];
     const rights: [Change, boolean][] = [];
-    let shift = 0;
-    for (const change of changes) {
-        const first = change.from + shift;
-        const last = first + change.text.length;
-        shift += growth([change]);
-        const isDeletion = first === last;
+    for (const { change, ...place } of placesOf(changes)) {
+        const isDeletion = place.start === place.end;
         const isAtPoint = isDeletion && start === end;
-        if (last === start && !(isAtPoint && isBefore)) {
+        if (place.end === start && !(isAtPoint && isBefore)) {
             lefts.unshift([change, canJoin(change, isDeletion, true)]);
-        } else if (first === end) {
+        } else if (place.start === end) {
             rights.push([change, canJoin(change, isDeletion, false)]);
         }
     }

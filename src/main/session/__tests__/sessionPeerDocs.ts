@@ -116,7 +116,8 @@ export function createPeerDocs(options: {
             if (peerId === hostPeerId) {
                 docs.applyLocalRendererUpdate(filePath, update, kind);
             } else {
-                docs.applyRemoteUpdate(filePath, update, false, peerId, kind);
+                const message = docs.encodeUpdateWire(update);
+                docs.handleSyncMessage(filePath, message, peerId, kind);
             }
         });
         const peer = { doc, id: peerId, text, undo };

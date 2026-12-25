@@ -12,7 +12,6 @@ import type { DocTextMutation } from './docTextMutation';
 import { cachedFacetParamResolver } from './facetParamResolver';
 import type { TextEdit } from './changes/changes';
 import type { Moment } from './changes/moments';
-import type { Update } from './changes/needs';
 import { SharedBuffer } from './sharedBuffers';
 import type { WorkspaceDocStore } from './workspaceDoc';
 
@@ -50,7 +49,7 @@ function editsOf(delta: DocTextMutation['delta']): TextEdit[] {
 }
 
 /**
- * The host's slot claims, control locks and the shared buffer that tells whose
+ * The host's slot claims, control locks and the shared buffers that tell whose
  * each edit is, plus the broadcasts that keep peers in step.
  */
 export class HostSlotClaims {
@@ -58,10 +57,8 @@ export class HostSlotClaims {
     private readonly controlLocks = new HostControlLockStore();
     private controlLockPruneTimer: ReturnType<typeof setInterval> | null = null;
     private readonly paramResolver: () => FacetParamResolver | undefined;
-    /** The playing buffer. */
-    private shared: SharedBuffer | null = null;
-    /** The buffer of a run that would replace the playing one. */
-    private starting: SharedBuffer | null = null;
+    /** The buffer that plays, and those that an update waits for. */
+    private buffers: SharedBuffer[] = [];
 
     constructor(private readonly deps: HostSlotClaimsDeps) {
         this.paramResolver = cachedFacetParamResolver(deps.getSchemas);
@@ -111,20 +108,16 @@ export class HostSlotClaims {
         }
     }
 
-    /** Attributes a text edit in the playing buffer to its author. */
+    /** Attributes a text edit in a buffer that plays or is about to. */
     handleTextMutation(mutation: DocTextMutation): void {
         const { beforeText, filePath, kind } = mutation;
         const author = mutation.author ?? this.deps.hostId();
-        const edits = editsOf(mutation.delta);
-        if (this.starting?.path === filePath) {
-            this.starting.edit(edits, author, kind);
-        }
-        const shared = this.sharedAt(filePath, beforeText);
-        if (!shared) {
+        const buffer = this.bufferAt(filePath, beforeText);
+        if (!buffer) {
             return;
         }
-        shared.edit(edits, author, kind);
-        if (this.updateClaims(shared)) {
+        buffer.edit(editsOf(mutation.delta), author, kind);
+        if (this.updateClaims(buffer)) {
             this.broadcastClaims();
         }
     }
@@ -132,87 +125,57 @@ export class HostSlotClaims {
     /** Re-syncs claims after what plays of a buffer changes. */
     syncPlaying(normalized: string): boolean {
         const text = this.deps.docs.getContent(normalized);
-        const shared = text === null ? null : this.sharedAt(normalized, text);
-        return shared
-            ? this.updateClaims(shared)
+        const buffer = text === null ? null : this.bufferAt(normalized, text);
+        return buffer
+            ? this.updateClaims(buffer)
             : this.claims.deletePath(normalized);
     }
 
     /**
-     * Remembers a buffer that plays, or is about to, for an update of it asked
-     * for now, until `forgetMoment`.
+     * Remembers a buffer that reads `text`, for an update of it asked for now,
+     * until `forgetMoment`.
      */
-    momentOf(normalized: string): Moment | null {
-        const text = this.deps.docs.getContent(normalized);
-        const shared = text === null ? null : this.sharedAt(normalized, text);
-        if (!shared && this.starting?.path === normalized) {
-            return this.starting.mark();
-        }
-        return shared?.mark() ?? null;
+    momentOf(normalized: string, text: string): Moment {
+        const buffer =
+            this.bufferAt(normalized, text) ?? this.track(normalized, text);
+        return buffer.mark();
     }
 
-    forgetMoment(moment: Moment | null): void {
-        if (moment) {
-            this.shared?.forget(moment);
-            this.starting?.forget(moment);
-        }
+    forgetMoment(moment: Moment): void {
+        this.buffers.forEach((buffer) => buffer.forget(moment));
+        this.dropIdle();
     }
 
-    /**
-     * What an update of the playing buffer that `senderId` asked for at
-     * `moment` plays.
-     */
-    composeUpdate(
-        normalized: string,
-        moment: Moment,
-        senderId: string,
-        withNeeds: boolean,
-    ): Update | null {
-        this.starting = null;
-        const text = this.deps.docs.getContent(normalized);
-        const shared = text === null ? null : this.sharedAt(normalized, text);
-        return shared?.compose(senderId, withNeeds, moment) ?? null;
-    }
-
-    /** Notes edits to a buffer while a run that would make it play prepares. */
-    startBuffer(normalized: string, text: string, senderId: string): void {
-        this.starting = new SharedBuffer(
-            normalized,
-            text,
-            text,
-            senderId,
-            this.paramResolver,
-        );
-        const now = this.deps.docs.getContent(normalized);
-        if (now !== null && now !== text) {
-            this.starting.become(now, senderId);
-        }
-    }
-
-    /** The playing buffer, brought to `text` and to what plays of it. */
-    private sharedAt(path: string, text: string): SharedBuffer | null {
+    /** The buffer at `path` brought to `text`, if it plays or is awaited. */
+    private bufferAt(path: string, text: string): SharedBuffer | null {
         const playing = this.deps.playback.playingSource(path);
-        if (playing === null) {
-            return null;
-        }
-        if (this.shared?.path !== path) {
-            const hostId = this.deps.hostId();
-            this.shared = new SharedBuffer(
-                path,
-                playing,
-                text,
-                hostId,
-                this.paramResolver,
-            );
-        } else {
-            this.shared.playingIs(playing);
-            this.shared.become(text, this.deps.hostId());
-        }
-        return this.shared;
+        const buffer =
+            this.buffers.find((each) => each.path === path) ??
+            (playing === null ? null : this.track(path, playing));
+        buffer?.playingIs(playing);
+        buffer?.become(text, this.deps.hostId());
+        return buffer;
     }
 
-    private updateClaims(shared: SharedBuffer): boolean {
-        return this.claims.set(shared.path, shared.owners);
+    private track(path: string, playing: string): SharedBuffer {
+        const buffer = new SharedBuffer(path, playing, this.paramResolver);
+        this.buffers.push(buffer);
+        return buffer;
+    }
+
+    /** Forgets the buffers that neither play nor are awaited. */
+    private dropIdle(): void {
+        this.buffers = this.buffers.filter(
+            ({ isAwaited, path }) =>
+                isAwaited || this.deps.playback.isPlayingBuffer(path),
+        );
+    }
+
+    private updateClaims({ owners, path }: SharedBuffer): boolean {
+        return (
+            this.deps.playback.isPlayingBuffer(path) &&
+            this.claims.set(path, owners)
+        );
     }
 
     setControlLock(
@@ -258,23 +221,21 @@ export class HostSlotClaims {
      * edits it plays, as they were when it was asked for, stop being pending.
      */
     settleCommittedRun({
+        accepted,
         moment,
         normalized,
         senderId,
-        withNeeds,
-    }: Pick<
-        AskedRun,
-        'moment' | 'normalized' | 'senderId' | 'withNeeds'
-    >): void {
+    }: Omit<AskedRun, 'run' | 'source' | 'trigger'>): void {
         const cleared = this.claims.clearExcept(normalized);
-        const playing = this.deps.playback.playingSource(normalized);
-        if (moment && playing !== null && this.shared?.path === normalized) {
-            this.shared.commit(senderId, withNeeds, moment, playing);
-        } else {
-            this.shared =
-                this.starting?.path === normalized ? this.starting : null;
+        for (const buffer of this.buffers) {
+            const playing = this.deps.playback.playingSource(buffer.path);
+            if (playing === null) {
+                buffer.playingIs(null);
+            } else {
+                buffer.commit(senderId, accepted.length > 0, moment, playing);
+            }
         }
-        this.starting = null;
+        this.dropIdle();
         const settled = this.syncPlaying(normalized);
         if (cleared || settled) {
             this.broadcastClaims();
@@ -283,21 +244,16 @@ export class HostSlotClaims {
 
     /** Forgets every edit and claim when playback stops. */
     clearForStop(): void {
-        this.forgetBuffers();
+        this.buffers = [];
         if (this.claims.clearExcept(null)) {
             this.broadcastClaims();
         }
     }
 
-    private forgetBuffers(): void {
-        this.shared = null;
-        this.starting = null;
-    }
-
     deleteFacets(normalized: string): void {
-        if (this.shared?.isUnder(normalized)) {
-            this.shared = null;
-        }
+        this.buffers = this.buffers.filter(
+            (buffer) => !buffer.isUnder(normalized),
+        );
     }
 
     deleteClaimsAndLocks(normalized: string): void {
@@ -310,7 +266,7 @@ export class HostSlotClaims {
     }
 
     remapFacets(oldNorm: string, newNorm: string): void {
-        this.shared?.remap(oldNorm, newNorm);
+        this.buffers.forEach((buffer) => buffer.remap(oldNorm, newNorm));
     }
 
     remapClaimsAndLocks(oldNorm: string, newNorm: string): void {
@@ -334,6 +290,6 @@ export class HostSlotClaims {
             this.controlLockPruneTimer = null;
         }
         this.controlLocks.clear();
-        this.forgetBuffers();
+        this.buffers = [];
     }
 }

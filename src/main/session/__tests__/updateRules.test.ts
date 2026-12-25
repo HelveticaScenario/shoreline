@@ -44,6 +44,7 @@ afterEach(() => {
 });
 
 describe("an update that uses someone else's edit", () => {
+    const CUTOFF = { peerId: 'fred', statement: 'cutoff' };
     const share = () => {
         edit('fred', 'bass:', 'const cutoff = 400\nbass:');
         edit('ana', '800', 'cutoff');
@@ -53,7 +54,7 @@ describe("an update that uses someone else's edit", () => {
         await start();
         share();
         expect(await sim.ask('ana')).toEqual({
-            edits: [{ peerId: 'fred', statement: 'cutoff' }],
+            edits: [CUTOFF],
             isUnfinished: false,
             kind: 'needs',
         });
@@ -65,7 +66,7 @@ describe("an update that uses someone else's edit", () => {
         await start();
         share();
         edit('fred', "'e4'", "'g4'");
-        await sim.ask('ana', 'Immediate', true);
+        await sim.ask('ana', 'Immediate', [CUTOFF]);
         expect(playing()).toEqual([
             "bass: $saw('c2').lpf(cutoff)",
             'const cutoff = 400',
@@ -78,7 +79,7 @@ describe("an update that uses someone else's edit", () => {
         await start();
         share();
         meanwhile = () => edit('fred', '400', '500');
-        await sim.ask('ana', 'Immediate', true);
+        await sim.ask('ana', 'Immediate', [CUTOFF]);
         expect(playing()).toContain('const cutoff = 400');
         expect(Object.values(sim.claimOwners())).toEqual(['fred']);
         await sim.run('fred');
@@ -86,12 +87,25 @@ describe("an update that uses someone else's edit", () => {
         expect(sim.claimOwners()).toEqual({});
     });
 
+    it('is held back again by an edit it came to need since', async () => {
+        await start();
+        share();
+        edit('host', 'const cutoff', 'const base = 2\nconst cutoff');
+        edit('fred', '= 400', '= base * 200');
+        expect(await sim.ask('ana', 'Immediate', [CUTOFF])).toEqual({
+            edits: [CUTOFF, { peerId: 'host', statement: 'base' }],
+            isUnfinished: false,
+            kind: 'needs',
+        });
+        expect(playing()).toEqual(PATCH);
+    });
+
     it('stays held back while that edit is unfinished', async () => {
         await start();
         share();
         edit('fred', '= 400', '=');
-        for (const withNeeds of [false, true]) {
-            expect(await sim.ask('ana', 'Immediate', withNeeds)).toMatchObject({
+        for (const accepted of [[], [CUTOFF]]) {
+            expect(await sim.ask('ana', 'Immediate', accepted)).toMatchObject({
                 isUnfinished: true,
                 kind: 'needs',
             });
@@ -107,7 +121,7 @@ describe("an update that uses someone else's edit", () => {
         edit('fred', '= 400', '= 400 5');
         expect(await sim.ask('ana')).toMatchObject({ isUnfinished: true });
         edit('fred', '= 400 5', '= 400');
-        await sim.ask('ana', 'Immediate', true);
+        await sim.ask('ana', 'Immediate', [CUTOFF]);
         expect(playing()).toEqual([
             "bass: $saw('c2').lpf(cutoff)",
             'const cutoff = 400',

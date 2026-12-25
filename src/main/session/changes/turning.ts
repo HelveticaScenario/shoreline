@@ -1,9 +1,10 @@
 import { type FacetParamResolver, hunksOf } from '@shoreline/lang';
 import { NOBODY, type State, type TextEdit, textOf, turn } from './changes';
+import type { Written } from './backlog';
 import { readPatch } from './patches';
-import { habitsIn, isWord, type Place, placesBeside } from './placing';
+import type { Place } from './places';
+import { habitsIn, isWord, placesBeside } from './placing';
 import { settle } from './settle';
-import type { Written } from './typing';
 
 /** The state after a control that `author` moved wrote its value. */
 export function turnIn(

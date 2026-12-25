@@ -1,14 +1,10 @@
 import { diffEdit, type FacetParamResolver } from '@shoreline/lang';
-import {
-    type Change,
-    growth,
-    type State,
-    type TextEdit,
-    type,
-} from './changes';
+import { type Change, type State, type TextEdit, type } from './changes';
+import type { Written } from './backlog';
 import { habitsIn, placesBeside } from './placing';
-import { give, retell } from './telling';
-import { habitsOf, tidy, type Written } from './typing';
+import { givenBack } from './returning';
+import { swap } from './telling';
+import { habitsOf, tidy } from './typing';
 
 /**
  * The state after someone undid or redid an edit. Every change that they took
@@ -22,56 +18,25 @@ export function undoIn(
     const { author } = made;
     const run = ownBeside(state, made, author);
     const habits = run ? habitsIn(state, made, run) : habitsOf(state, made);
-    const giveBack = (now: State) => givenBack(state, now, author);
+    const giveBack = (now: State) => {
+        const { start, text } = made;
+        // Either side of code that someone deleted is where it was.
+        const ways = placesBeside(now, {
+            end: start + text.length,
+            start,
+            text,
+        }).map(({ k }) => swap(now, k));
+        for (const way of [now, ...ways]) {
+            const back = givenBack(state, way, made);
+            if (back !== way) {
+                return back;
+            }
+        }
+        return now;
+    };
     return type(state, made, author, habits, (plain) =>
         giveBack(tidy(giveBack(plain), made, paramResolver)),
     );
-}
-
-/** `now` with every change that `author` took, and that what they wrote makes again, given back. */
-function givenBack(before: State, now: State, author: string): State {
-    const isNew = (change: Change) => !before.changes.includes(change);
-    return before.taken
-        .toReversed()
-        .reduce((next, was) => madeAgain(next, was, author, isNew), now);
-}
-
-/**
- * `state` with changes of `author`'s in a row that together do what `was` did
- * told as it, and given to who held it. At least one of them is new.
- */
-function madeAgain(
-    state: State,
-    was: Change,
-    author: string,
-    isNew: (change: Change) => boolean,
-): State {
-    const { changes } = state;
-    const size = growth([was]);
-    for (let i = 0; i < changes.length; i++) {
-        let grown = 0;
-        let hasNew = false;
-        for (let j = i; changes[j]?.owner === author; j++) {
-            grown += growth([changes[j]]);
-            hasNew ||= isNew(changes[j]);
-            if (!hasNew || grown !== size) {
-                continue;
-            }
-            const told = retell(
-                state,
-                [i, j + 1],
-                [
-                    Math.min(changes[i].from, was.from),
-                    Math.max(changes[j].to, was.to),
-                ],
-                [{ ...was, owner: author }],
-            );
-            if (told !== state) {
-                return give(told, i, was.owner);
-            }
-        }
-    }
-    return state;
 }
 
 /**

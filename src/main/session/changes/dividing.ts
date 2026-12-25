@@ -54,10 +54,8 @@ function cut(
     const { a, b, from, to } = hunk;
     const text = source.slice(a, b);
     const was = playing.slice(from, to);
-    const isLines =
-        from === to &&
-        /^$|\n$/.test(playing.slice(0, from)) &&
-        /\n$/.test(text);
+    const isAtLine = from === to && /^$|\n$/.test(playing.slice(0, from));
+    const isLines = isAtLine && /\n$/.test(text);
     const isSpaceFirst = !isLines && /^\s/.test(text);
     // A line added where code was deleted is not what replaced that code.
     const isLineFirst = from < to && /^[ \t]*\n/.test(text);
@@ -71,9 +69,14 @@ function cut(
         : [/^\s*\n(?=[ \t]*\n)/, /\n\s*$/];
     const lead = isBlank ? '' : (above.exec(text)?.[0] ?? '');
     const tail = isBlank ? '' : (below.exec(text)?.[0] ?? '');
+    // What comes before a line and what is added to the line are two things.
+    const lines = isAtLine
+        ? (/^[^]*\S[^]*\n(?=.*\S.*$)/.exec(text)?.[0] ?? '')
+        : '';
     const cuts = [
         ...new Set([
             ...places,
+            ...(lines ? [a + lines.length] : []),
             // Those that play already were not added.
             ...(was.startsWith(lead) ? [] : [a + lead.length]),
             ...(was.endsWith(tail) ? [] : [b - tail.length]),
@@ -85,6 +88,21 @@ function cut(
         from: i === 0 ? from : to,
         to,
     }));
+}
+
+/** Code before or after punctuation that plays already, as only that code. */
+export function plainly(hunk: Hunk, playing: string, source: string): Hunk {
+    const { a, b, from, to } = hunk;
+    const was = playing.slice(from, to);
+    const text = source.slice(a, b);
+    if (from === to || /[\w$]/.test(was) || text.length < was.length) {
+        return hunk;
+    }
+    return text.startsWith(was)
+        ? { a: a + was.length, b, from: to, to }
+        : text.endsWith(was)
+          ? { a, b: b - was.length, from, to: from }
+          : hunk;
 }
 
 /**
@@ -142,6 +160,7 @@ export function dividerOf(
             }
         }
         return [...pieces, { ...whole, a, from }]
+            .map((each) => plainly(each, playing, source))
             .filter((each) => each.a < each.b || each.from < each.to)
             .map((each, i, all) => raised(each, i > 0 ? all[i - 1].to : least))
             .flatMap((each) => cut(playing, each, news, source))

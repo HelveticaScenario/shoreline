@@ -29,6 +29,7 @@ import type {
     SessionCursorEvent,
     SessionPathDeletedEvent,
     SessionPathRenamedEvent,
+    SessionNeededEdit,
     SessionPlaybackCommand,
     SessionPlaybackRunResult,
     SessionSnapshot,
@@ -887,7 +888,7 @@ export interface IPCHandlers
     [IPC_CHANNELS.SESSION_PLAYBACK_RUN]: (
         bufferPath: string,
         trigger: QueuedTrigger,
-        withNeeds: boolean,
+        accepted: readonly SessionNeededEdit[],
     ) => Promise<SessionPlaybackRunResult>;
     [IPC_CHANNELS.SESSION_PLAYBACK_STOP]: () => Promise<SessionPlaybackCommand>;
     // Multiplayer session (push from main to renderer)

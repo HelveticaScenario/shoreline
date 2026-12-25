@@ -49,7 +49,7 @@ class Shared {
 
     /** What an update by `author` plays, or null if it is refused. */
     playedBy(author: string): string | null {
-        return compose(this.timeline.state, author, false).source;
+        return compose(this.timeline.state, author).source;
     }
 }
 

@@ -64,13 +64,7 @@ const EDITS = [
 
 class Session {
     readonly lines = [...PATCH];
-    readonly shared = new SharedBuffer(
-        'song.sl',
-        this.playing,
-        PATCH.join('\n'),
-        'ana',
-        () => resolver,
-    );
+    readonly shared = new SharedBuffer('song.sl', this.playing, () => resolver);
 
     get playing(): string {
         return this.lines.join('\n');

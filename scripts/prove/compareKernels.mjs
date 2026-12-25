@@ -108,6 +108,17 @@ function loadModel(source) {
                 state,
                 Session.Step.create_Landing((c) => picks(changeOf(c))),
             ),
+        retell: (state, [i, j], [from, to], cs) =>
+            next(
+                state,
+                Session.Step.create_Retelling(
+                    big(i),
+                    big(j),
+                    big(from),
+                    big(to),
+                    seqOf(cs),
+                ),
+            ),
         textOf: (state) => String(Texts.__default.Text(stateFor(state))),
         turn: writing('create_Turning'),
         type: writing('create_Typing'),
@@ -145,6 +156,47 @@ function retold(plain, taken, { below, pick }) {
     return { ...plain, changes };
 }
 
+/**
+ * Another way to tell some changes in a row, which does not always say the
+ * same: one change for all, an addition further on, or anything.
+ */
+function retelling({ changes, playing }, read, { below, pick, text }) {
+    const i = below(changes.length + 1);
+    const j = i + below(3);
+    const mid = changes.slice(i, j);
+    const owner = below(8) > 0 ? mid[0]?.owner : pick(OWNERS);
+    const at = mid[0]?.from ?? below(playing.length + 1);
+    const from = Math.max(0, at - below(3));
+    const to = Math.min(
+        playing.length,
+        Math.max(at, mid.at(-1)?.to ?? at) + below(3),
+    );
+    const said = read(playing, mid, from, to);
+    const cut = below(said.length + 1);
+    const start = from + below(to - from + 1);
+    const cs = pick([
+        [{ from, owner, text: said, to }],
+        [
+            { from, owner, text: said.slice(0, cut), to: from },
+            { from, owner, text: said.slice(cut), to },
+        ],
+        [{ from: start, owner, text: text(3), to: start }],
+        ...[from, to].map((place) => {
+            const added = said.length - (to - from);
+            const first = place === from ? 0 : to - from;
+            return [
+                {
+                    from: place,
+                    owner,
+                    text: said.slice(first, first + Math.max(0, added)),
+                    to: place,
+                },
+            ];
+        }),
+    ]).map((change) => ({ ...change, owner: change.owner ?? OWNERS[0] }));
+    return [[i, j], [from, to], cs];
+}
+
 function randomState({ below, pick, text }) {
     const playing = text(8);
     const changesOf = (count) => {
@@ -171,10 +223,12 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
         kept: 0,
         land: 0,
         move: 0,
+        retell: 0,
         turn: 0,
         type: 0,
         unfair: 0,
         unkept: 0,
+        untold: 0,
     };
     const differences = [];
     const same = (what, app, expected, input) => {
@@ -226,6 +280,13 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
             const args = [state, [from, to], text(3), pick(OWNERS), flags()];
             const app = kernel.move(...args);
             same('move', app, proved.move(...args), args);
+            return app;
+        },
+        retell(state) {
+            const args = [state, ...retelling(state, kernel.read, random)];
+            const app = kernel.retell(...args);
+            same('retell', app, proved.retell(...args), args);
+            counts.untold += app === state ? 1 : 0;
             return app;
         },
         turn(state) {
@@ -288,7 +349,7 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
                 state,
             );
         }
-        const kind = pick(['land', 'move', 'turn', 'type', 'type']);
+        const kind = pick(['land', 'move', 'retell', 'turn', 'type', 'type']);
         counts[kind]++;
         state = steps[kind](state);
         if (
@@ -299,11 +360,17 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
             state = randomState(random);
         }
     }
-    const did = `${counts.type} edits (${counts.unfair} told unfairly), ${counts.turn} values that controls wrote, ${counts.land} updates and ${counts.move} control moves, seed ${seed}`;
+    const did = `${counts.type} edits (${counts.unfair} told unfairly), ${counts.turn} values that controls wrote, ${counts.land} updates, ${counts.move} control moves and ${counts.retell} other ways to tell an edit (${counts.untold} refused), seed ${seed}`;
     return {
         isDone:
             differences.length === 0 &&
-            [counts.unfair, counts.kept, counts.unkept].every((n) => n > 0),
+            [
+                counts.unfair,
+                counts.kept,
+                counts.unkept,
+                counts.untold,
+                counts.retell - counts.untold,
+            ].every((n) => n > 0),
         output: [`Compared over ${did}`, ...differences].join('\n'),
     };
 }

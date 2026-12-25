@@ -16,7 +16,7 @@ every change made. An update is the playing text with its sender's changes made.
 Nobody's edits are ever undone to work out an update, so nothing has to parse
 for one to be worked out.
 
-`changes.ts` holds this and nothing else. It has four ways to a new state:
+`changes.ts` holds this and nothing else. It has five ways to a new state:
 
 - **`type`**: someone edits the text, or undoes an edit. It becomes their change.
   If it is in or right beside a change of someone else's, it can take that one
@@ -26,6 +26,8 @@ for one to be worked out.
   one, it is a change of whoever moved the control.
 - **`play`**: an update lands. Its changes are playing, and the rest stay.
 - **`move`**: a control changes what plays.
+- **`retell`**: one performer's changes are told another way that reads the same,
+  so that what someone else writes next is beside them and not in them.
 
 A control does both `turn` and `move`, in either order: its value plays at once,
 and is written in the text when the control is let go.
@@ -52,10 +54,12 @@ steps:
    edit to it, and changes nothing else there.
 9. **A control never changes who holds the code.** What it writes in stays with
    someone who held it, and everyone else holds what they held.
+10. **Telling an edit another way changes nothing** that anyone sees or plays.
 
-An edit that someone else takes from you, by deleting it or typing over it, is
-remembered (`taken`), and is yours again once they undo that. Only the last few
-hundred are, and one is forgotten once an update plays other code in its place.
+An edit that someone else takes from you, by deleting it or typing in it, is
+remembered (`taken`), and is yours again once they undo that, or once what they
+typed against it is code of its own. Only the last few hundred are, and one is
+forgotten once an update plays other code in its place.
 Typing the same code again by hand is an edit like any other: it is theirs.
 
 The proof is in [Dafny](https://dafny.org), about its own copy of the functions in
@@ -64,20 +68,21 @@ and runs both copies side by side on random steps to check that they do the same
 Run it after any change to `changes.ts` or `proof/`. The unit tests do not.
 
 `proof/texts.dfy` is about texts with changes to them, `proof/edits.dfy` about
-`type`, `proof/turns.dfy` about `turn`, `proof/landings.dfy` about `play` and
-`proof/controls.dfy` about `move`.
+`type`, `proof/turns.dfy` about `turn`, `proof/landings.dfy` about `play`,
+`proof/controls.dfy` about `move` and `proof/tellings.dfy` about `retell`.
 
 ## What is not proved
 
 Everything that reads the language is outside the proof, so a mistake in it can
 divide edits badly but cannot break the rules above:
 
-- **How an edit is told.** `typing.ts` picks which changes an edit joins, and
+- **How an edit is told.** `placing.ts` first tells what others added as beside
+  the edit where it can. `typing.ts` picks which changes an edit joins, and
   `undoing.ts` which one that puts code back does. Each then
   offers a tidier way to tell the result: `placing.ts` says which side of a
   deletion new code goes, `settle.ts` divides an author's changes into one for
   each thing they edited (`units.ts`, `dividing.ts`, `src/lang/textDiff.ts`), and
-  `telling.ts` holds the ways to retell them. `type` takes it only if the text
+  `returning.ts` gives back what they took and left whole. `type` takes it only if the text
   is the same and nobody gained or lost a change by it (`isFair`), and keeps the
   plain change otherwise.
 - **What a control wrote.** Text is typed unless the editor it came from says that
@@ -89,13 +94,15 @@ divide edits badly but cannot break the rules above:
   value is its own.
 - **Whether an update can play.** `needs.ts` refuses one whose own code does not
   parse, and finds the changes of others that it makes no sense without.
-  Nothing of anyone else's plays unless the sender asks to bring it in.
+  Nothing of anyone else's plays but what the sender was shown and agreed to.
 - **What is outlined.** `owners.ts` says who holds each part of a statement.
 - **What a control changed.** `moments.ts` works out the moves from the
   statements that play. It also holds the buffer as it was when each update was
-  asked for, and types what came after on top once it lands.
+  asked for, and types what came after on top once it lands. `backlog.ts` keeps
+  that, with what one performer goes on typing in one place as one edit.
 
 `src/main/session/__tests__/brokenCode.test.ts` checks rule 3 through all of
-this, and `src/main/session/__tests__/facetFuzz.test.ts` and
+this, `src/main/session/__tests__/besideEdits.test.ts` checks code written right
+beside someone else's, and `src/main/session/__tests__/facetFuzz.test.ts` and
 `src/main/session/__tests__/trackFuzz.test.ts` check who ends up holding what.
 `src/main/session/__tests__/controlHolders.test.ts` checks rules 8 and 9.

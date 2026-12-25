@@ -1,8 +1,7 @@
 import type { FacetParamResolver, Hunk, SourceSpan } from '@shoreline/lang';
-import { growth, type State, updateOf } from './changes';
-import { dividerOf, type Limits } from './dividing';
+import { growth, retell, type State, updateOf } from './changes';
+import { dividerOf, type Limits, plainly } from './dividing';
 import { type Patch, readPatch } from './patches';
-import { retell } from './telling';
 import { type Unit, type Units, unitsOf } from './units';
 
 /**
@@ -79,6 +78,7 @@ function settleRun(
         limits,
     );
     const cs = groups
+        .map((group) => plainly(group, playing, now.source))
         .map(({ a, b, from, to }) => ({
             from,
             owner,

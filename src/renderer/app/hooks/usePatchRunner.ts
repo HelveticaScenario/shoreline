@@ -6,7 +6,10 @@ import type {
     TransportSnapshot,
 } from '../../../shared/ipcTypes';
 import { isSessionUntitledPath } from '../../../shared/sessionPaths';
-import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
+import type {
+    SessionNeededEdit,
+    SessionPlaybackCommand,
+} from '../../../shared/sessionTypes';
 import {
     fromSessionBufferPath,
     getSessionBridgeState,
@@ -440,11 +443,11 @@ export function usePatchRunner({
         }
     };
 
-    /** `withNeeds` plays what the update needs of others' edits too. */
+    /** An update plays the `accepted` edits of others too if it needs them. */
     const run = async (
         trigger?: QueuedTrigger,
         targetBufferId?: string,
-        withNeeds = false,
+        accepted: readonly SessionNeededEdit[] = [],
     ) => {
         const effectiveBufferId = targetBufferId ?? activeBufferId;
         if (!effectiveBufferId) {
@@ -462,7 +465,7 @@ export function usePatchRunner({
                 const result = await electronAPI.session.playbackRun(
                     relPath,
                     trigger ?? 'Immediate',
-                    withNeeds,
+                    accepted,
                 );
                 if (result.kind === 'needs') {
                     const { edits, isUnfinished } = result;
@@ -477,7 +480,7 @@ export function usePatchRunner({
                                       void submit(
                                           trigger,
                                           effectiveBufferId,
-                                          true,
+                                          edits,
                                       ),
                               },
                     );
@@ -506,10 +509,10 @@ export function usePatchRunner({
     const submit = (
         trigger?: QueuedTrigger,
         targetBufferId?: string,
-        withNeeds?: boolean,
+        accepted?: readonly SessionNeededEdit[],
     ) => {
         const token = runActivity.begin();
-        return run(trigger, targetBufferId, withNeeds)
+        return run(trigger, targetBufferId, accepted)
             .catch((err) => {
                 errors.fail(getErrorMessage(err, 'Unknown error'));
             })

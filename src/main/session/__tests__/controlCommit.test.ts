@@ -184,7 +184,7 @@ describe('computeSemanticControlCommit', () => {
         for (let i = 0; i < 20; i++) {
             intents.push({
                 bufferPath: 'main.sl',
-                group: [],
+                group: ['cut'],
                 kind: 'slider',
                 label: 'Cut',
                 value: Number(((i * 0.23) % 5).toFixed(2)),
@@ -203,10 +203,12 @@ describe('computeSemanticControlCommit', () => {
             });
         }
 
-        const after = applySequence(initial, intents);
-        expect(after).toContain("$slider('Cut',");
-        expect(after).toContain('gain:');
-        expect(after).toContain('pan:');
+        expect(applySequence(initial, intents)).toBe(
+            [
+                "const cut = $slider('Cut', 4.37, 0, 5)",
+                "bass: $saw('c2').track({ gain: 3, pan: 0.5 })",
+            ].join('\n'),
+        );
     });
 
     it('updates inline EQ, EQ lane ops, keyframes (including curve + stale guard), and scope controls cleanly', () => {
@@ -523,7 +525,7 @@ describe('computeSemanticControlCommit', () => {
         store.applyHostAtomicEdits('main.sl', commit.edits!);
 
         // Now merge the concurrent peer update into host and host update into peer.
-        store.applyRemoteUpdate('main.sl', peerUpdate);
+        store.handleSyncMessage('main.sl', store.encodeUpdateWire(peerUpdate));
         Y.applyUpdate(peerDoc, Y.encodeStateAsUpdate(hostTracked.doc));
 
         const merged = store.getContent('main.sl')!;

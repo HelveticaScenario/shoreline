@@ -1006,16 +1006,24 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     guest.window.locator('.monaco-editor').first(),
                 ).toBeVisible();
                 await play(guest, "jam: $saw('a2')\n");
-                const jam = () =>
-                    guest.window.evaluate(
-                        async () =>
-                            (await window.electronAPI.history.get('untitled-1'))
-                                ?.rows.length,
+                const updatesOf = ({ window }: Instance, patch: string) =>
+                    window.evaluate(
+                        async (at) =>
+                            (await window.electronAPI.history.get(at))?.rows
+                                .length,
+                        patch,
                     );
+                const jam = () => updatesOf(guest, 'untitled-1');
                 await expect.poll(jam).toBe(1);
 
                 await connect(host, guest);
                 await play(host, "bass: $saw('c2')\n");
+                // The history has only what was heard, which an update that
+                // the next one replaces as the audio starts never is.
+                const song = path.join(workspaces[0], 'song.sl');
+                await expect
+                    .poll(() => updatesOf(host, song), { timeout: 20_000 })
+                    .toBe(1);
                 await play(host, "bass: $saw('c3')\n");
                 for (const { window } of [host, guest]) {
                     await window

@@ -13,9 +13,10 @@ export async function runPlaybackValidated(
     trigger: QueuedTrigger,
     senderId: string,
 ): Promise<SessionPlaybackCommand> {
-    const prepared = playback.prepareRun(normalizedPath, source);
-    await playback.validatePrepared(prepared, source);
-    return playback.finalizeRun(prepared, trigger, senderId);
+    const run = playback.expectRun(normalizedPath);
+    run.plays(source);
+    await playback.validateRun(run, source);
+    return playback.finalizeRun(run, trigger, senderId);
 }
 
 /** `runPlaybackValidated` for a controller whose bridge has no validator. */
@@ -26,6 +27,7 @@ export function runPlayback(
     trigger: QueuedTrigger,
     senderId: string,
 ): SessionPlaybackCommand {
-    const prepared = playback.prepareRun(normalizedPath, source);
-    return playback.finalizeRun(prepared, trigger, senderId);
+    const run = playback.expectRun(normalizedPath);
+    run.plays(source);
+    return playback.finalizeRun(run, trigger, senderId);
 }

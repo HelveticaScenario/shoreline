@@ -3096,8 +3096,8 @@ registerIPCHandler('SESSION_COMMIT_CONTROL', (intent) =>
 registerIPCHandler('SESSION_SEND_LIVE_CONTROL', (event) => {
     sessionManager.sendLiveControl(event);
 });
-registerIPCHandler('SESSION_PLAYBACK_RUN', (bufferPath, trigger, withNeeds) =>
-    sessionManager.requestPlaybackRun(bufferPath, trigger, withNeeds),
+registerIPCHandler('SESSION_PLAYBACK_RUN', (bufferPath, trigger, accepted) =>
+    sessionManager.requestPlaybackRun(bufferPath, trigger, accepted),
 );
 registerIPCHandler('SESSION_PLAYBACK_STOP', () =>
     sessionManager.requestPlaybackStop(),

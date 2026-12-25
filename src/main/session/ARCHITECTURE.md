@@ -59,6 +59,9 @@ editor → renderer's document → main → host → every other guest with the 
 `workspaceDoc.ts` keeps main's copies on both sides. The host's copy is the one
 that counts, and only the host writes files to disk (`hostFileStore.ts`). A file
 that changes on the host's disk during a session counts as the host's edit.
+A document holds text and nothing else: Yjs lets a guest put other things in it,
+which would throw off every edit made by offset, so a message with any of them
+in it is dropped whole (`textUpdate.ts`).
 
 The editor uses a Yjs document outside a session too, so undo works the same
 alone and together: it takes back only your own edits.
@@ -66,11 +69,12 @@ alone and together: it takes back only your own edits.
 ## Whose edit is whose
 
 An update plays only its sender's edits, so the host has to know who made each
-one. It keeps track in the buffer that is playing; elsewhere, and before anyone
-else joins, edits belong to no one.
+one. It keeps track in the buffer that is playing, and in any other that an
+update waits to play; elsewhere, and before anyone else joins, edits belong to
+no one.
 
-- `sharedBuffers.ts` holds that buffer as what plays and a list of changes to it,
-  each held by one performer, and hands it every edit with its author.
+- `sharedBuffers.ts` holds each of those as what plays and a list of changes to
+  it, each held by one performer, and is handed every edit with its author.
   [Whose edit is whose](changes/ARCHITECTURE.md) says how the changes are kept
   apart, and what is proved about them. A track or module that has never played
   is one claim, and so is each value in code that plays.
@@ -99,7 +103,8 @@ Whoever presses Update, the host does the work (`hostPlaybackRunner.ts`):
    refused if the sender's own edits are unfinished. If they need code someone
    else has not played, such as a new `const`, the sender is asked first. If
    they agree, that code plays as it was at the press, and its owner keeps
-   whatever they have changed in it since.
+   whatever they have changed in it since. They are asked again if the update
+   needs anything they were not shown.
 2. **Check.** Run the result without playing it. Any error refuses the update,
    and only the sender sees it.
 3. **Prepare.** Every computer fetches the samples it lacks, compiles the text
@@ -147,11 +152,18 @@ code.
   writes the changes that need its copy of the text one at a time
   (`hostControlQueue.ts`), and writes each one in what it counts as playing too
   (`src/shared/playingControls.ts`), so it is not mistaken for a pending edit.
+- **While an update is on its way**, from when it is asked for until it lands,
+  every control that moves is written in it too (`comingRun.ts`), whether or not
+  the file plays yet, so it lands with each control as it was last left. A slider
+  that does not play yet changes only the text, so the host reads that move from
+  there (`hostLiveControl.ts`).
 - **Whoever holds the code still does.** Each edit is sent with what made it
   (`EditKind` in `src/shared/sessionTypes.ts`): typing, a control, or undoing
   what was typed. `src/renderer/session/yjsDocEntry.ts` tells them apart, and
-  undoing what a control wrote is a control's too. Text that peers merge, as when
-  one rejoins, counts as typed. See [whose edit is whose](changes/ARCHITECTURE.md).
+  undoing what a control wrote is a control's too. The host takes a guest's word
+  for it, as anyone in a session can run any code in it. Text that peers merge, as
+  when one rejoins, counts as typed. See
+  [whose edit is whose](changes/ARCHITECTURE.md).
 - **A held `$btn`** is let go for everyone if its holder leaves
   (`hostHeldGates.ts`).
 

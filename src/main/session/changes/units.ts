@@ -1,12 +1,11 @@
 import {
-    diffSlotFacets,
     type FacetParamResolver,
     type Hunk,
     lcsPairs,
     type SourceSpan,
 } from '@shoreline/lang';
 import { type Change, growth } from './changes';
-import type { Patch } from './patches';
+import { differencesIn, type Patch } from './patches';
 
 /** A part of a statement that is one edit: where it plays, and where it is. */
 export interface Unit {
@@ -113,24 +112,13 @@ export function unitsOf(
         if (!was) {
             units.push({ now: slot.span, played: null, whole: 'alone' });
         } else if (was.sourceText !== slot.sourceText) {
-            const at = was.span.start;
-            for (const facet of diffSlotFacets(
-                was.sourceText,
-                slot.sourceText,
-                slot.id,
-                slot.span.start,
-                paramResolver,
-            )) {
-                const { committedSpan, kind, span } = facet;
-                units.push({
-                    now: kind === 'removed' ? null : span,
-                    played: committedSpan && {
-                        end: committedSpan.end + at,
-                        start: committedSpan.start + at,
-                    },
-                    whole: wholeOf[kind],
-                });
-            }
+            units.push(
+                ...differencesIn(was, slot, paramResolver).map((each) => ({
+                    now: each.now,
+                    played: each.played,
+                    whole: wholeOf[each.kind],
+                })),
+            );
         }
     }
     for (const slot of played.tree.slots) {

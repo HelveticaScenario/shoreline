@@ -15,22 +15,12 @@ import {
     settleClockAtHostMs,
     toLocalClockConfig,
 } from './clockSync';
+import { ComingRun } from './comingRun';
 import type { AdoptedRun } from './hostAdoptPlaying';
 import { resetSwitchToAwait, scheduleRunClock } from './hostRunClock';
 import { buildRunCommand } from './hostRunCommand';
 import { matchesOrUnder, remapPath } from './sessionPathMaps';
-import type { PatchTransport, SessionHostBridge } from './sessionTypesInternal';
-
-/** What a patch that sets no tempo or time signature plays at. */
-const DEFAULT_TRANSPORT = { denominator: 4, numerator: 4, tempo: 120 };
-
-/** A run on its way to playing. */
-export interface PreparedRun {
-    readonly bufferPath: string;
-    /** What it plays, with each control moved since it was asked for. */
-    source: string;
-    transport: PatchTransport;
-}
+import type { SessionHostBridge } from './sessionTypesInternal';
 
 /**
  * Authoritative Host clock timeline and playback sequencer.
@@ -41,10 +31,11 @@ export class HostPlaybackController {
     private lastPlayback: SessionPlaybackCommand | null = null;
     private activeBufferPath: string | null = null;
     /**
-     * The latest run on its way. A control that moves meanwhile is written in
-     * it too, so a run that waited never plays the value from before.
+     * The runs on their way. Every control that moves meanwhile is written in
+     * those of its buffer, so each lands with the controls as they were last
+     * left.
      */
-    private preparing: PreparedRun | null = null;
+    private readonly coming = new Set<ComingRun>();
 
     constructor(
         private readonly bridge: SessionHostBridge,
@@ -187,14 +178,15 @@ export class HostPlaybackController {
     }
 
     /**
-     * Writes a control that moved in what plays of `normalizedPath`, and in a
-     * run of it on its way. Returns whether what plays changed.
+     * Writes a control that moved in what plays of `normalizedPath`, and in the
+     * runs of it on their way. Returns whether what plays changed.
      */
     applyLiveControl(
         normalizedPath: string,
         intent: SemanticControlIntent,
         options: PlayingControlOptions = {},
     ): boolean {
+        this.applyToComing(normalizedPath, intent, options);
         const playing = this.playingSource(normalizedPath);
         if (playing === null || this.lastPlayback?.kind !== 'run') {
             return false;
@@ -204,32 +196,50 @@ export class HostPlaybackController {
             return false;
         }
         this.lastPlayback = { ...this.lastPlayback, source };
-        const { preparing } = this;
-        if (preparing?.bufferPath === normalizedPath) {
-            preparing.source =
-                withControlPlaying(preparing.source, intent, options) ??
-                preparing.source;
-        }
         return true;
     }
 
-    prepareRun(bufferPath: string, source: string): PreparedRun {
-        this.preparing = { bufferPath, source, transport: DEFAULT_TRANSPORT };
-        return this.preparing;
+    /** The runs of `normalizedPath` on their way. */
+    private comingOf(normalizedPath: string): ComingRun[] {
+        return [...this.coming].filter(
+            ({ bufferPath }) => bufferPath === normalizedPath,
+        );
     }
 
-    /** Stops writing controls in a run that will not play. */
-    forgetPrepared(): void {
-        this.preparing = null;
+    /** Whether a run of `normalizedPath` is on its way. */
+    isComing(normalizedPath: string): boolean {
+        return this.comingOf(normalizedPath).length > 0;
+    }
+
+    /** Writes a control that moved in the runs of `normalizedPath` on their way. */
+    applyToComing(
+        normalizedPath: string,
+        intent: SemanticControlIntent,
+        options: PlayingControlOptions = {},
+    ): void {
+        this.comingOf(normalizedPath).forEach((run) =>
+            run.move(intent, options),
+        );
+    }
+
+    /** Follows the controls for a run of `bufferPath` asked for now, until `forgetRun`. */
+    expectRun(bufferPath: string): ComingRun {
+        const run = new ComingRun(bufferPath);
+        this.coming.add(run);
+        return run;
+    }
+
+    forgetRun(run: ComingRun): void {
+        this.coming.delete(run);
     }
 
     finalizeRun(
-        prepared: PreparedRun,
+        run: ComingRun,
         trigger: QueuedTrigger,
         senderId: string,
     ): SessionPlaybackCommand {
-        const { bufferPath, source, transport } = prepared;
-        this.preparing = null;
+        const { bufferPath, source, transport } = run;
+        this.forgetRun(run);
         const now = Date.now();
         const settled = settleClockAtHostMs(this.clock, now);
         const scheduled = scheduleRunClock(
@@ -259,20 +269,20 @@ export class HostPlaybackController {
     }
 
     /**
-     * Checks that `prepared` plays, and returns the workspace assets it reads.
-     * Its errors name lines of `editorSource`, the buffer the run came from.
+     * Checks that `run` plays, and returns the workspace assets it reads. Its
+     * errors name lines of `editorSource`, the buffer the run came from.
      */
-    async validatePrepared(
-        prepared: PreparedRun,
+    async validateRun(
+        run: ComingRun,
         editorSource: string,
     ): Promise<readonly string[]> {
-        const { accessedAssets = [], transport } =
+        const { accessedAssets = [], transport = run.transport } =
             (await this.bridge.validatePlaybackCandidate?.(
-                prepared.bufferPath,
-                prepared.source,
+                run.bufferPath,
+                run.source,
                 editorSource,
             )) ?? {};
-        prepared.transport = transport ?? DEFAULT_TRANSPORT;
+        run.transport = transport;
         return accessedAssets;
     }
 

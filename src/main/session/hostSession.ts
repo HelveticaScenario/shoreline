@@ -9,6 +9,7 @@ import type {
     RemoteCursorState,
     SemanticControlIntent,
     SessionControlApplyEvent,
+    SessionNeededEdit,
     SessionPlaybackCommand,
     SessionPlaybackRunResult,
     SessionSnapshot,
@@ -22,7 +23,12 @@ import { HostAssetStore } from './hostAssetStore';
 import { HostControlCommitQueue } from './hostControlQueue';
 import { HostFileStore } from './hostFileStore';
 import { HostHeldGates } from './hostHeldGates';
-import { applyHostControlEvent, liveAnchorFor } from './hostLiveControl';
+import {
+    applyHostControlEvent,
+    type HostControlDeps,
+    moveSlidersInRuns,
+    playControl,
+} from './hostLiveControl';
 import { HostOpenEditors } from './hostOpenEditors';
 import { HostPeerRegistry } from './hostPeers';
 import { HostPlaybackController } from './hostPlayback';
@@ -109,6 +115,7 @@ export class HostSession implements HostRpcTarget {
             onTextMutated: (mutation) => {
                 if (!this.disposed) {
                     this.slotClaims.handleTextMutation(mutation);
+                    moveSlidersInRuns(this.playback, mutation);
                 }
             },
         });
@@ -193,13 +200,8 @@ export class HostSession implements HostRpcTarget {
             getCodeStyle: () => this.bridge.getCodeStyle(),
             isDisposed: () => this.disposed,
             loadFile: (norm) => this.files.loadFile(norm),
-            onBeforeApplyLiveControl: (intent, style, fromTrackOverride) => {
-                this.playback.applyLiveControl(intent.bufferPath, intent, {
-                    fromTrackOverride,
-                    liveAnchor: liveAnchorFor(this.docs, intent),
-                    style,
-                });
-            },
+            playControl: (intent, fromTrackOverride) =>
+                playControl(this.controlDeps, intent, fromTrackOverride),
         });
         this.peerRegistry = new HostPeerRegistry(
             options.displayName,
@@ -582,10 +584,10 @@ export class HostSession implements HostRpcTarget {
     requestPlaybackRun(
         bufferPath: string,
         trigger: QueuedTrigger,
-        withNeeds = false,
+        accepted: readonly SessionNeededEdit[] = [],
         senderId = this.peerRegistry.selfId,
     ): Promise<SessionPlaybackRunResult> {
-        return this.runner.run(bufferPath, trigger, senderId, withNeeds);
+        return this.runner.run(bufferPath, trigger, senderId, accepted);
     }
 
     cancelAssetSync(): boolean {
@@ -616,18 +618,18 @@ export class HostSession implements HostRpcTarget {
     }
 
     onControlApply(event: SessionControlApplyEvent, senderId: string): void {
-        applyHostControlEvent(
-            {
-                bridge: this.bridge,
-                docs: this.docs,
-                heldGates: this.heldGates,
-                peerRegistry: this.peerRegistry,
-                playback: this.playback,
-                slotClaims: this.slotClaims,
-            },
-            event,
-            senderId,
-        );
+        applyHostControlEvent(this.controlDeps, event, senderId);
+    }
+
+    private get controlDeps(): HostControlDeps {
+        return {
+            bridge: this.bridge,
+            docs: this.docs,
+            heldGates: this.heldGates,
+            peerRegistry: this.peerRegistry,
+            playback: this.playback,
+            slotClaims: this.slotClaims,
+        };
     }
 
     onCursor(peerId: string, cursor: RemoteCursorState | null): void {

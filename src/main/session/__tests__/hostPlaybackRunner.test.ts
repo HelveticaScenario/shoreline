@@ -1,5 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
 import type { AssetManifestEntry } from '../../../shared/sessionTypes';
+import { Moment } from '../changes/moments';
+import { ComingRun } from '../comingRun';
 import type { AssetBarrierResult } from '../hostAssetBarrier';
 import {
     HostPlaybackRunner,
@@ -42,19 +44,19 @@ function makeRunner({
     withGuest?: boolean;
 } = {}) {
     let disposed = false;
+    const discardPrepared = vi.fn();
     const finalizeRun = vi.fn(() => COMMAND);
     const onRunStarting = vi.fn();
-    const prepareRun = vi.fn((_path: string, source: string) => ({ source }));
     const assetBarrier = {
         cancel: vi.fn(() => true),
-        isActive: () => false,
+        isActive: vi.fn(() => false),
         prepare: vi.fn(barrier),
     };
     const deps = {
         assetBarrier,
         assetStore: { waitReady: () => Promise.resolve(manifest) },
         bridge: {
-            discardPreparedSessionPatch: vi.fn(),
+            discardPreparedSessionPatch: discardPrepared,
             onRunStarting,
             prepareSessionPatch: hostPrepare,
         },
@@ -67,20 +69,20 @@ function makeRunner({
         },
         playback: {
             finalizeRun,
-            forgetPrepared: vi.fn(),
+            expectRun: (path: string) => new ComingRun(path),
+            forgetRun: () => {},
             isPlayingBuffer: () => false,
-            prepareRun,
             resetSwitchLandingMs,
-            validatePrepared: async () => {
+            validateRun: async () => {
                 await validate();
                 return [];
             },
         },
         slotClaims: {
             forgetMoment: () => {},
-            momentOf: () => null,
+            momentOf: (_path: string, playing: string) =>
+                new Moment({ changes: [], playing, taken: [] }, 0),
             settleCommittedRun: vi.fn(),
-            startBuffer: vi.fn(),
         },
     } as unknown as HostPlaybackRunnerDeps;
     const runner = new HostPlaybackRunner(deps);
@@ -88,12 +90,12 @@ function makeRunner({
         runner.run('song.sl', 'NextBar', senderId);
     return {
         assetBarrier,
+        discardPrepared,
         dispose: () => {
             disposed = true;
         },
         finalizeRun,
         onRunStarting,
-        prepareRun,
         run,
         runner,
     };
@@ -243,6 +245,26 @@ describe('a session run', () => {
         await expect(second).resolves.toBe(COMMAND);
     });
 
+    test('that fails lets go of what guests prepare for one it superseded', async () => {
+        let validations = 0;
+        const { assetBarrier, discardPrepared, run } = makeRunner({
+            barrier: () => new Promise(() => {}),
+            validate: () =>
+                ++validations === 1
+                    ? Promise.resolve()
+                    : Promise.reject(new Error('It does not run')),
+            withGuest: true,
+        });
+        void run();
+        await vi.waitFor(() =>
+            expect(assetBarrier.prepare).toHaveBeenCalledOnce(),
+        );
+        assetBarrier.isActive.mockReturnValue(true);
+        await expect(run()).rejects.toThrow('It does not run');
+        expect(assetBarrier.cancel).toHaveBeenCalledOnce();
+        expect(discardPrepared).toHaveBeenCalledOnce();
+    });
+
     test('whose buffer is renamed or deleted while guests prepare settles as cancelled', async () => {
         const barrier = gate<AssetBarrierResult>();
         const held = vi.fn(() => barrier.promise);
@@ -250,7 +272,7 @@ describe('a session run', () => {
             barrier: held,
             withGuest: true,
         });
-        assetBarrier.isActive = () => true;
+        assetBarrier.isActive.mockReturnValue(true);
         assetBarrier.cancel.mockImplementation(() => {
             barrier.release({ ready: false });
             return true;
@@ -271,7 +293,7 @@ describe('a session run', () => {
         let text = pressed;
         const barrier = gate<AssetBarrierResult>();
         const validate = vi.fn(() => Promise.resolve());
-        const { assetBarrier, finalizeRun, prepareRun, run } = makeRunner({
+        const { assetBarrier, finalizeRun, run } = makeRunner({
             barrier: () => barrier.promise,
             getContent: () => text,
             manifest: [
@@ -293,9 +315,8 @@ describe('a session run', () => {
         await expect(pending).resolves.toBe(COMMAND);
         expect(assetBarrier.prepare).toHaveBeenCalledOnce();
         expect(validate).toHaveBeenCalledOnce();
-        expect(prepareRun).toHaveBeenCalledOnce();
         expect(finalizeRun).toHaveBeenCalledWith(
-            { source: pressed },
+            expect.objectContaining({ source: pressed }),
             'NextBar',
             'host',
         );

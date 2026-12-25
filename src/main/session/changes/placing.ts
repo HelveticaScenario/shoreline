@@ -3,36 +3,85 @@ import {
     type Change,
     growth,
     type Habits,
+    retell,
     type State,
     type TextEdit,
     textOf,
     updateOf,
 } from './changes';
 import { type Patch, readPatch } from './patches';
-import { give, swap } from './telling';
+import { type Place, placesOf } from './places';
+import { give, isSeparator, swap } from './telling';
 
 export const isWord = (char: string | undefined) =>
     char !== undefined && /[\w$]/.test(char);
 
-/** A change, with where it is in the text everyone sees. */
-export interface Place {
-    readonly change: Change;
-    readonly k: number;
-    readonly start: number;
-    readonly end: number;
+/** The changes that an edit is in or right beside. */
+export const placesBeside = ({ changes }: State, made: TextEdit): Place[] =>
+    placesOf(changes).filter(
+        ({ end, start }) => made.start <= end && start <= made.end,
+    );
+
+/**
+ * `state` with what others added told as beside an edit, not in it, wherever
+ * only separators are in the way: `.lpf(1)` before a `.` is `lpf(1).` after it.
+ */
+export function clearOf(state: State, made: TextEdit, author: string): State {
+    const { changes, playing } = state;
+    const places = placesOf(changes);
+    let next = state;
+    for (let i = 0, j = 0; i < changes.length; i = j) {
+        const { from, owner, to } = changes[i];
+        const isNext = (change: Change | undefined) =>
+            from === to && change?.to === from && change.owner === owner;
+        j = i + 1;
+        while (isNext(changes[j])) {
+            j++;
+        }
+        const run = changes.slice(i, j);
+        const { start } = places[i];
+        const { end } = places[j - 1];
+        const isIn = start < made.end && made.start < end;
+        if (from < to || owner === author || !isIn) {
+            continue;
+        }
+        for (const by of [made.end - start, made.start - end]) {
+            const [first, last] = [
+                Math.min(from, from + by),
+                Math.max(from, from + by),
+            ];
+            const passed = playing.slice(first, last);
+            if (isSeparator(passed)) {
+                next = retell(
+                    next,
+                    [i, j],
+                    [first, last],
+                    slid(run, by, passed),
+                );
+            }
+        }
+    }
+    return next;
 }
 
-/** The changes that an edit is in or right beside. */
-export function placesBeside({ changes }: State, made: TextEdit): Place[] {
-    let shift = 0;
-    return changes
-        .map((change, k) => {
-            const start = change.from + shift;
-            shift += growth([change]);
-            return { change, end: start + change.text.length, k, start };
+/** Code added in one place, piece by piece, told as `by` further on. */
+const slid = (run: readonly Change[], by: number, passed: string): Change[] =>
+    run
+        .map(({ from, owner, text }, i) => {
+            const isFirst = i === 0;
+            const isLast = i === run.length - 1;
+            return {
+                from: from + by,
+                owner,
+                text:
+                    by > 0
+                        ? text.slice(isFirst ? by : 0) + (isLast ? passed : '')
+                        : (isFirst ? passed : '') +
+                          text.slice(0, isLast ? by : undefined),
+                to: from + by,
+            };
         })
-        .filter(({ end, start }) => made.start <= end && start <= made.end);
-}
+        .filter(({ text }) => text !== '');
 
 /** Makes an edit in `run`, changes in a row, if it has any, and what it is within. */
 export function habitsIn(
@@ -136,19 +185,14 @@ export function placeBeside(state: State, author: string, at: number): State {
 }
 
 /** The change by `author` with code at `at` in the text everyone sees. */
-function changeAt({ changes }: State, author: string, at: number): number {
-    let shift = 0;
-    return changes.findIndex((change) => {
-        const start = change.from + shift;
-        shift += growth([change]);
-        return (
+const changeAt = ({ changes }: State, author: string, at: number): number =>
+    placesOf(changes).findIndex(
+        ({ change, end, start }) =>
             change.owner === author &&
             change.text !== '' &&
             start <= at &&
-            at <= start + change.text.length
-        );
-    });
-}
+            at <= end,
+    );
 
 /** Whether the author's update reads as the text does, at `k` and beside it. */
 function isClear(state: State, k: number, author: string): boolean {

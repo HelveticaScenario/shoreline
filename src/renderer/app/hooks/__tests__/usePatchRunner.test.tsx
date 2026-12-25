@@ -253,7 +253,7 @@ describe('a run in a session', () => {
         expect(electronAPI.session.playbackRun).toHaveBeenCalledWith(
             'song.sl',
             'NextBar',
-            false,
+            [],
         );
         expect(electronAPI.executeDSL).not.toHaveBeenCalled();
     });
@@ -282,8 +282,9 @@ describe('a run in a session', () => {
 });
 
 describe("a run that needs others' edits", () => {
+    const edits = [{ peerId: 'gone', statement: 'cutoff' }];
     const needs = (isUnfinished: boolean) => ({
-        edits: [{ peerId: 'gone', statement: 'cutoff' }],
+        edits,
         isUnfinished,
         kind: 'needs',
     });
@@ -301,7 +302,7 @@ describe("a run that needs others' edits", () => {
         expect(playbackRun).toHaveBeenLastCalledWith(
             'song.sl',
             'NextBar',
-            true,
+            edits,
         );
     });
 

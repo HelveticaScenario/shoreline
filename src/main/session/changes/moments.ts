@@ -5,84 +5,120 @@ import {
     NOBODY,
     play,
     type State,
+    textOf,
     updateOf,
 } from './changes';
+import { withWritten, type Written } from './backlog';
+import { clearOf } from './placing';
 import { turnIn } from './turning';
-import { typeIn, type Written } from './typing';
+import { typeIn } from './typing';
 import { undoIn } from './undoing';
 import { compose } from './needs';
 
 /** The buffer as it was when someone asked for an update, until it lands. */
 export class Moment {
-    /** What has been written since. */
-    readonly since: Written[] = [];
-
-    constructor(public state: State) {}
+    constructor(
+        public state: State,
+        /** How many edits of the backlog were made before it. */
+        public at: number,
+    ) {}
 }
 
 const WAYS = { control: turnIn, typing: typeIn, undo: undoIn };
 
-/** The playing buffer over time: what plays of it, and whose the rest is. */
+/** `state` with all of the text playing. */
+const whole = (state: State): State => ({
+    changes: [],
+    playing: textOf(state),
+    taken: [],
+});
+
+/** A buffer over time: what plays of it, and whose the rest is. */
 export class Timeline {
     private readonly open = new Set<Moment>();
+    /** What was written since the first moment that is open. */
+    private backlog: Written[] = [];
 
     constructor(
         public state: State,
         private readonly paramResolver: () => FacetParamResolver | undefined,
     ) {}
 
+    get hasOpen(): boolean {
+        return this.open.size > 0;
+    }
+
     write(written: Written): void {
         this.state = this.replay(this.state, [written]);
-        for (const moment of this.open) {
-            moment.since.push(written);
+        if (this.hasOpen) {
+            this.backlog = withWritten(
+                this.backlog,
+                written,
+                Math.max(...[...this.open].map(({ at }) => at)),
+            );
         }
     }
 
     /** Remembers the buffer as it is, until `close`. */
     mark(): Moment {
-        const moment = new Moment(this.state);
+        const moment = new Moment(this.state, this.backlog.length);
         this.open.add(moment);
         return moment;
     }
 
     close(moment: Moment): void {
         this.open.delete(moment);
+        if (!this.hasOpen) {
+            this.backlog = [];
+        }
     }
 
     /** Takes `playing` as what plays, after a control moved. */
     playingIs(playing: string): void {
-        this.state = playAs(this.state, playing);
+        this.setAll((state) => playAs(state, playing));
+    }
+
+    /**
+     * None of the buffer plays any more, so an update of it is all that was in
+     * it when it was asked for.
+     */
+    stop(): void {
+        this.setAll(whole);
+    }
+
+    private setAll(change: (state: State) => State): void {
+        this.state = change(this.state);
         for (const moment of this.open) {
-            moment.state = playAs(moment.state, playing);
+            moment.state = change(moment.state);
         }
     }
 
     /** The update that `author` asked for at `moment` plays. */
     land(moment: Moment, author: string, withNeeds: boolean): void {
-        const brought = withNeeds
-            ? compose(moment.state, author, withNeeds).plays
-            : null;
-        // Nothing of anyone else's plays unless they asked to bring it in.
+        const brought = withNeeds ? compose(moment.state, author).plays : null;
         const base = play(
             moment.state,
             (change) =>
                 change.owner === author || (brought?.has(change) ?? false),
         );
-        const { length } = moment.since;
+        const { at } = moment;
+        const { backlog } = this;
+        this.close(moment);
         for (const other of this.open) {
-            if (other !== moment) {
-                const later = length - other.since.length;
-                other.state = this.replay(base, moment.since.slice(0, later));
-            }
+            other.state = this.replay(base, backlog.slice(at, other.at));
+            other.at = Math.max(at, other.at);
         }
-        this.state = this.replay(base, moment.since);
-        this.open.delete(moment);
+        this.state = this.replay(base, backlog.slice(at));
     }
 
     private replay(base: State, edits: readonly Written[]): State {
         return edits.reduce(
             (state, written) =>
-                WAYS[written.kind](state, written, this.paramResolver()),
+                WAYS[written.kind](
+                    clearOf(state, written, written.author),
+                    written,
+                    this.paramResolver(),
+                ),
             base,
         );
     }
