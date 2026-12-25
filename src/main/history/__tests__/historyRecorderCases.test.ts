@@ -143,15 +143,12 @@ describe('HistoryRecorder', () => {
     ])(
         'keeps what a buffer since %s played out of the history of a new one with its id',
         async (_case, saved) => {
-            const untitled = new Map<string, unknown>([['untitled-1', {}]]);
-            const { land, recorder, run, written } = setup({ untitled });
+            const { land, recorder, run, written } = setup();
             land(run(BASE, { file: undefined, sourceId: 'untitled-1' }));
             if (saved) {
                 recorder.noteUntitledSaved('untitled-1', '/ws/b.sl');
             }
             recorder.noteUntitledClosed('untitled-1');
-            await recorder.flush();
-            expect(untitled.size).toBe(0);
             land(
                 run(
                     { ...BASE, bass: 'b=1' },

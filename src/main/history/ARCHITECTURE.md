@@ -34,8 +34,12 @@ text, so two computers that start on the same patch start the same history. A
 copied patch holds its original's ID: it gets a history of its own, and its own ID
 with its next save.
 
-An untitled buffer's history is kept in memory under the buffer's ID, and written
-once the buffer is saved. It is lost with the buffer when that closes unsaved.
+An untitled buffer has no file, so its history is kept the same way in the app's own
+data folder, under a path made from the buffer's ID. It is there again when the
+buffer comes back after a quit or a crash. Saving the buffer moves the history to the
+workspace, and closing it unsaved deletes the history. When the window opens, it
+names the unsaved buffers that came back, and the histories of all other untitled
+buffers are deleted, as a new buffer may take their IDs (`patchHistories.ts`).
 
 ## Recording
 
@@ -46,15 +50,39 @@ engine lands an update ─> played runs ─> recorder ─> store ─> writer
 - `src/main/playedRuns.ts` notices that what plays has changed: a run landed, a
   control moved, or the engine stopped. A cancelled run is never heard of.
 - `historyRecorder.ts` turns that into an update that follows the history's
-  **head**, the update last played or restored. Moves of one control become a
-  single update once the control rests.
-- `historyStore.ts` finds the history of a file or untitled buffer. When Git brings
-  records along with the file's new text, the head (`historyHeads.ts`) moves to the
-  newest of them. When Git takes records away, as switching branches can, the next
-  one recorded writes them back first, so the file never holds records without the
-  path they belong to.
+  **head**, the update last played or restored (`restores.ts`). Moves of one control
+  become a single update once the control rests, or once anything is previewed,
+  starred or restored (`movingControl.ts`). `runOrigins.ts` knows which patch each run is of, as buffers
+  are saved and files move while it waits.
+- `historyStore.ts` finds the history of a patch. A patch whose file is gone still
+  has its history, as saving the buffer brings the file back. The store hears of a
+  move or a save the moment it happens and changes the histories in turn, so a play
+  from just before still finds its file.
+- `historyWriter.ts` appends what is new every 300 ms and tries again when that
+  fails. It never creates a workspace folder that is gone.
+
+A history read from disk has no last played update, so its head is the newest update
+that played the text its buffer started from: the unsaved code that came back with
+the window, or else the file's text. When no update played that text, it is the newest
+update of all. The same rule (`historyHeads.ts`) moves the head when Git brings
+records along with the file's new text. So a restored update that was edited and
+not played before quitting is forgotten, and a run then follows the newest one.
+
+When Git takes records away, as switching branches can, the next one recorded writes
+them back first, so the file never holds records without the path they belong to. The
+writer first looks which of them the file has again.
 
 `historyWiring.ts` joins these to the app.
+
+## What it costs
+
+Every update holds the patch's whole text, and so does every control that was moved
+and came to rest. Nothing is ever cleaned up, so the file of a large patch grows by its
+size with each. A history that was opened stays in memory until another workspace
+opens. The list of what an update changed is made on the main thread as it is
+recorded, which takes tens of milliseconds for a patch of a thousand lines. Finding
+which history a patch has reads every history file through once as the workspace
+opens, a piece at a time, and keeps only the paths.
 
 ## Starring
 
@@ -98,3 +126,5 @@ and is asked first, as a restore replaces the whole shared buffer.
 - **An update's text is text the engine played.** Other code never reaches history.
 - **Skip what you cannot read.** A half-written line or a record from a newer
   version must not hide the rest.
+- **Stay in the folder.** A workspace may come from anyone, so a link in place of a
+  history file is not followed, and a path that leaves the workspace is skipped.

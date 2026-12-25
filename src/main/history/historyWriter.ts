@@ -1,24 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+    appendLines,
+    readHistoryFile,
+    statOf,
+    type FileAppend,
+} from './historyFiles';
 import { serialize, type HistoryRecord } from './historyRecords';
+import { TaskQueue } from './taskQueue';
 
 /** Lets git merge two machines' copies of a history file line by line. */
 export const UNION_MERGE_LINE = 'history/**/*.jsonl merge=union';
 
 const FLUSH_INTERVAL_MS = 300;
 const RETRY_MS = 5_000;
-
-/** What a flush appended to one history file. */
-export interface AppendResult {
-    historyId: string;
-    records: HistoryRecord[];
-    /** The file's size before the append, 0 when it did not exist. */
-    sizeBefore: number;
-    /** The file's size and mtime just after the append. */
-    after: fs.Stats;
-    /** Bytes the append wrote. */
-    written: number;
-}
 
 /** The history file of root `historyId` in the `.shoreline` folder `shorelineDir`. */
 export function historyFilePath(
@@ -28,50 +23,26 @@ export function historyFilePath(
     return path.join(shorelineDir, 'history', `${historyId}.jsonl`);
 }
 
-/** The size of `file` and whether its last byte is a newline; size 0 when missing. */
-async function tailOf(
-    file: string,
-): Promise<{ size: number; endsWithNewline: boolean }> {
-    let handle: fs.promises.FileHandle;
+/** Creates `dir`, in a folder that must exist, unless it is there. */
+async function makeDir(dir: string): Promise<void> {
     try {
-        handle = await fs.promises.open(file, 'r');
+        await fs.promises.mkdir(dir);
     } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-            return { endsWithNewline: true, size: 0 };
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+            throw error;
         }
-        throw error;
-    }
-    try {
-        const { size } = await handle.stat();
-        if (size === 0) {
-            return { endsWithNewline: true, size };
-        }
-        const last = Buffer.alloc(1);
-        await handle.read(last, 0, 1, size - 1);
-        return { endsWithNewline: last[0] === 0x0a, size };
-    } finally {
-        await handle.close();
     }
 }
 
-/** Creates `.gitattributes` with the union merge line, or adds the line when it lacks it. */
+/** Adds the union merge line to `.gitattributes` unless it has it. */
 async function ensureGitAttributes(shorelineDir: string): Promise<void> {
     const file = path.join(shorelineDir, '.gitattributes');
-    let text: string;
-    try {
-        text = await fs.promises.readFile(file, 'utf8');
-    } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-            throw error;
-        }
-        await fs.promises.writeFile(file, `${UNION_MERGE_LINE}\n`);
-        return;
+    const text = (await statOf(file))
+        ? await fs.promises.readFile(file, 'utf8')
+        : '';
+    if (!text.split(/\r?\n/).some((line) => line.trim() === UNION_MERGE_LINE)) {
+        await appendLines(file, `${UNION_MERGE_LINE}\n`);
     }
-    if (text.split(/\r?\n/).some((line) => line.trim() === UNION_MERGE_LINE)) {
-        return;
-    }
-    const separator = text === '' || text.endsWith('\n') ? '' : '\n';
-    await fs.promises.appendFile(file, `${separator}${UNION_MERGE_LINE}\n`);
 }
 
 /**
@@ -80,20 +51,26 @@ async function ensureGitAttributes(shorelineDir: string): Promise<void> {
  * is one append, so a crash tears at most its last line, and a file that
  * does not end with a newline gets one first, so a torn line stays one line.
  * Appends never reject: a failed one is logged and tried again every 5 s,
- * ahead of the records queued after it.
+ * ahead of the records queued after it. A workspace folder that is gone is
+ * not created again.
  */
 export class HistoryWriter {
     private readonly queues = new Map<string, HistoryRecord[]>();
     /** Records taken from the queues to write and not yet appended, by history id. */
     private readonly unwritten = new Map<string, HistoryRecord[]>();
+    /** The histories whose file may hold some of the records to write already. */
+    private readonly unsure = new Set<string>();
     private timer: ReturnType<typeof setTimeout> | null = null;
-    private writes: Promise<void> = Promise.resolve();
-    private attributesWritten = false;
+    private readonly writes = new TaskQueue();
+    private hasAttributes = false;
     private failing = false;
 
     constructor(
         private readonly shorelineDir: string,
-        private readonly onAppended: (result: AppendResult) => void = () => {},
+        private readonly onAppended: (
+            historyId: string,
+            append: FileAppend,
+        ) => void = () => {},
     ) {}
 
     /** The history file of `historyId`. */
@@ -110,6 +87,14 @@ export class HistoryWriter {
             this.queues.set(historyId, [record]);
         }
         this.schedule(FLUSH_INTERVAL_MS);
+    }
+
+    /** Queues those of `records`, which `historyId`'s file lost, that it still lacks once they are written. */
+    writeBack(historyId: string, records: readonly HistoryRecord[]): void {
+        for (const record of records) {
+            this.unsure.add(historyId);
+            this.append(historyId, record);
+        }
     }
 
     /** The records for `historyId`'s file not yet on disk, oldest first. */
@@ -133,8 +118,16 @@ export class HistoryWriter {
             ]);
         }
         this.queues.clear();
-        this.writes = this.writes.then(() => this.writeUnwritten());
-        return this.writes;
+        return this.writes.run(() => this.writeUnwritten());
+    }
+
+    /** Deletes `historyId`'s file and drops what is queued for it. */
+    remove(historyId: string): Promise<void> {
+        this.queues.delete(historyId);
+        return this.writes.run(async () => {
+            this.unwritten.delete(historyId);
+            await fs.promises.rm(this.fileOf(historyId), { force: true });
+        });
     }
 
     private schedule(ms: number): void {
@@ -146,10 +139,7 @@ export class HistoryWriter {
 
     private async writeUnwritten(): Promise<void> {
         for (const [historyId, records] of [...this.unwritten]) {
-            if (
-                records.length === 0 ||
-                !(await this.write(historyId, records))
-            ) {
+            if (!(await this.write(historyId, records))) {
                 continue;
             }
             const rest = this.unwritten.get(historyId)!.slice(records.length);
@@ -167,42 +157,60 @@ export class HistoryWriter {
     /** Appends `records` to `historyId`'s file; false when that failed. */
     private async write(
         historyId: string,
-        records: HistoryRecord[],
+        records: readonly HistoryRecord[],
     ): Promise<boolean> {
         const file = this.fileOf(historyId);
-        let sizeBefore: number;
-        let text: string;
+        const isUnsure = this.unsure.delete(historyId);
         try {
-            await fs.promises.mkdir(path.dirname(file), { recursive: true });
-            const tail = await tailOf(file);
-            if (!this.attributesWritten || tail.size === 0) {
-                await ensureGitAttributes(this.shorelineDir);
-                this.attributesWritten = true;
+            await makeDir(this.shorelineDir);
+            await makeDir(path.dirname(file));
+            const lacking = isUnsure
+                ? await this.lackedBy(file, records)
+                : records;
+            const append = await appendLines(
+                file,
+                lacking.map(serialize).join(''),
+            );
+            this.failing = false;
+            if (!this.hasAttributes || !append.before) {
+                await this.addAttributes();
             }
-            sizeBefore = tail.size;
-            text =
-                (tail.endsWithNewline ? '' : '\n') +
-                records.map(serialize).join('');
-            await fs.promises.appendFile(file, text, 'utf8');
+            this.onAppended(historyId, append);
+            return true;
         } catch (error) {
+            // The append may have written some of them before it failed.
+            this.unsure.add(historyId);
             if (!this.failing) {
                 console.warn(`History write to ${file} failed:`, error);
             }
             this.failing = true;
             return false;
         }
-        this.failing = false;
-        try {
-            this.onAppended({
-                after: await fs.promises.stat(file),
-                records,
-                historyId,
-                sizeBefore,
-                written: Buffer.byteLength(text, 'utf8'),
-            });
-        } catch (error) {
-            console.warn(`History file ${file} could not be read back:`, error);
+    }
+
+    /** Those of `records` not in `file`. */
+    private async lackedBy(
+        file: string,
+        records: readonly HistoryRecord[],
+    ): Promise<readonly HistoryRecord[]> {
+        const read = await readHistoryFile(file);
+        if (!read) {
+            throw new Error(`${file} cannot be read`);
         }
-        return true;
+        const ids = new Set(read.records.map(({ id }) => id));
+        return records.filter(({ id }) => !ids.has(id));
+    }
+
+    /** Asks git for union merges; histories are written all the same when that fails. */
+    private async addAttributes(): Promise<void> {
+        this.hasAttributes = true;
+        try {
+            await ensureGitAttributes(this.shorelineDir);
+        } catch (error) {
+            console.warn(
+                `${this.shorelineDir} has no usable .gitattributes:`,
+                error,
+            );
+        }
     }
 }

@@ -8,6 +8,7 @@ import type {
     SessionSnapshot,
 } from '../../../shared/sessionTypes';
 import { playedRunsWithEngine } from '../../__tests__/playedRunsFixture';
+import { historiesOf } from '../../history/__tests__/historiesFixture';
 import { localHistory } from '../../history/historyAccess';
 import { HistoryRecorder } from '../../history/historyRecorder';
 import { parseLines } from '../../history/historyRecords';
@@ -52,7 +53,7 @@ function setup() {
         playedRuns,
         transport: () => ({ bar: 4, bpm: 128 }),
     });
-    recorder.setStore(new HistoryStore(root));
+    recorder.setStore(historiesOf(new HistoryStore(root)));
     const local = localHistory(recorder);
     const hooks = hostHistoryHooks(recorder, local, () => snapshot());
     const host = new HostSession(

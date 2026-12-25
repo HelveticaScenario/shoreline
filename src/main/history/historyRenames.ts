@@ -3,24 +3,31 @@ import path from 'node:path';
 import { compareStamps } from '../../shared/historyOrder';
 import {
     readHistoryFile,
-    sameStamp,
-    statOf,
+    stampAfterAppend,
+    type FileAppend,
     type FileStamp,
 } from './historyFiles';
 import {
     newId,
+    PATH_RECORD_MARK,
     stampAfter,
     type HistoryRecord,
     type PathRecord,
 } from './historyRecords';
 import { historyFilePath } from './historyWriter';
 
-/** Absolute `file` once the file or folder `from` moved to `to`, or null when the move leaves it. */
+/**
+ * `file` once the file or folder at absolute path `from` moved to `to`, or
+ * null when the move leaves it, as every move does an untitled buffer's id.
+ */
 export function movedFile(
     file: string,
     from: string,
     to: string,
 ): string | null {
+    if (!path.isAbsolute(file)) {
+        return null;
+    }
     const rel = path.relative(from, file);
     if (rel === '') {
         return to;
@@ -37,8 +44,8 @@ export function movedFile(
 export class HistoryContents {
     /** Each history's newest path record, by history id; null while it has none. */
     private readonly named = new Map<string, PathRecord | null>();
-    /** Each history file's stamp when `scan` last read it, by history id. */
-    private readonly scanned = new Map<string, FileStamp>();
+    /** The stamp up to which each history file has been read for its paths, by history id. */
+    private readonly scanned = new Map<string, FileStamp | null>();
 
     constructor(private readonly shorelineDir: string) {}
 
@@ -55,16 +62,36 @@ export class HistoryContents {
         for (const name of names.filter((n) => n.endsWith('.jsonl'))) {
             const historyId = name.slice(0, -'.jsonl'.length);
             const file = historyFilePath(this.shorelineDir, historyId);
-            if (sameStamp(await statOf(file), this.scanned.get(historyId))) {
-                continue;
+            const read = await readHistoryFile(file, {
+                holding: PATH_RECORD_MARK,
+                since: this.scanned.get(historyId) ?? null,
+            });
+            if (read) {
+                this.scanned.set(historyId, read.stamp);
+                this.noteAll(historyId, read.records);
             }
-            const { known, records } = await readHistoryFile(file);
-            for (const record of records) {
-                this.note(historyId, record);
-            }
-            if (known) {
-                this.scanned.set(historyId, known);
-            }
+        }
+    }
+
+    /** Notes an append to `historyId`'s file whose records are noted already. */
+    appended(historyId: string, append: FileAppend): void {
+        this.scanned.set(
+            historyId,
+            stampAfterAppend(this.scanned.get(historyId) ?? null, append),
+        );
+    }
+
+    /** Drops history `historyId`, whose file is gone. */
+    forget(historyId: string): void {
+        this.named.delete(historyId);
+        this.scanned.delete(historyId);
+    }
+
+    /** Notes that history `historyId` holds `records`, if any. */
+    noteAll(historyId: string, records: readonly HistoryRecord[]): void {
+        this.named.set(historyId, this.named.get(historyId) ?? null);
+        for (const record of records) {
+            this.note(historyId, record);
         }
     }
 
@@ -115,7 +142,15 @@ export class HistoryContents {
         return this.byPath().get(rel) ?? null;
     }
 
-    /** Whether history `historyId` has any record. */
+    /** The path each history names last, by history id; null while it names none. */
+    paths(): [historyId: string, rel: string | null][] {
+        return [...this.named].map(([id, record]) => [
+            id,
+            record?.path ?? null,
+        ]);
+    }
+
+    /** Whether history `historyId` has a file, or a record to write to one. */
     has(historyId: string): boolean {
         return this.named.has(historyId);
     }

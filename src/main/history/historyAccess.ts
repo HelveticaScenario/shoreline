@@ -12,7 +12,10 @@ import { historyViewOf, tagRecordsOf } from './historyView';
  */
 export interface HistoryMarker {
     view(file: string): Promise<HistoryView | null>;
-    /** The text of update `id`, or null when there is none. */
+    /**
+     * The text of update `id`, or null when there is none. Edits of a control
+     * no longer change it from then on.
+     */
     source(file: string, id: string): Promise<string | null>;
     tag(file: string, edit: TagEdit, by?: string): Promise<void>;
     /** Stars what the patch plays; its buffer holds `bufferText`. */
@@ -59,8 +62,11 @@ export function localHistory(
                 recorder.restore(recorded.history, update);
                 return update.src;
             }, true),
-        source: async (file, id) =>
-            (await recorder.read(file))?.fold.updates.get(id)?.src ?? null,
+        source: (file, id) =>
+            recorder.withStore(async (store) => {
+                const recorded = await recorder.recorded(store, file);
+                return recorded?.fold.updates.get(id)?.src ?? null;
+            }, true),
         star: (file, bufferText, by) => recorder.star(file, bufferText, by),
         tag: async (file, edit, by) => {
             const now = Date.now();

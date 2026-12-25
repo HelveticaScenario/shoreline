@@ -8,6 +8,7 @@ import { HistoryRecorder } from '../historyRecorder';
 import { parseLines } from '../historyRecords';
 import { HistoryStore } from '../historyStore';
 import { historyFilePath } from '../historyWriter';
+import { historiesOf } from './historiesFixture';
 
 let root: string;
 beforeEach(() => {
@@ -27,7 +28,7 @@ describe('HistoryRecorder on disk', () => {
             transport: () => ({ bar: 7, bpm: 96 }),
         });
         const store = new HistoryStore(root);
-        recorder.setStore(store);
+        recorder.setStore(historiesOf(store));
 
         recorder.noteSubmitted(1, { filePath: file, sourceId: 'song' });
         record('song', 'bass: $saw("c2")', 1);

@@ -3,8 +3,13 @@ import {
     parseLines,
     historyIdOf,
     serialize,
+    stampAfter,
     type HistoryRecord,
 } from '../historyRecords';
+import {
+    HISTORY_TIME_MAX,
+    historyRowSchema,
+} from '../../../shared/historySchemas';
 
 const RECORDS: HistoryRecord[] = [
     { facets: [], id: 'root', prev: null, src: 'a: $sine(440)', t: 'u', ts: 1 },
@@ -59,6 +64,46 @@ describe('history records', () => {
             serialize(RECORDS[2]).slice(0, 20),
         ].join('');
         expect(parseLines(text)).toEqual(RECORDS.slice(0, 2));
+    });
+
+    it('skips a record whose time no date holds, and stamps none past the last one', () => {
+        const at = (ts: number) => serialize({ ...RECORDS[0], ts });
+        const text = [-1, 1e300, HISTORY_TIME_MAX, 5].map(at).join('');
+        const times = parseLines(text).map(({ ts }) => ts);
+        expect(times).toEqual([HISTORY_TIME_MAX, 5]);
+        const after = stampAfter(6, { ts: HISTORY_TIME_MAX });
+        expect(parseLines(at(after))).toHaveLength(1);
+
+        const row = { facets: [], id: 'a', labels: [], prev: null };
+        for (const [ts, isRow] of [
+            [HISTORY_TIME_MAX, true],
+            [1e300, false],
+        ]) {
+            const parsed = historyRowSchema.safeParse({
+                ...row,
+                starred: false,
+                ts,
+            });
+            expect(parsed.success).toBe(isRow);
+        }
+    });
+
+    it('skips a path that leaves the workspace', () => {
+        const paths = [
+            '../out.sl',
+            'a/../../out.sl',
+            'a\\..\\..\\out.sl',
+            'a..b.sl',
+        ];
+        const lines = paths.map((path, i) =>
+            serialize({ id: `p${i}`, path, t: 'path', ts: i }),
+        );
+        expect(parseLines(lines.join(''))).toMatchObject([{ path: 'a..b.sl' }]);
+    });
+
+    it('keeps the fields a newer version added', () => {
+        const newer = RECORDS.map((record) => ({ ...record, mood: 'calm' }));
+        expect(parseLines(newer.map(serialize).join(''))).toEqual(newer);
     });
 
     it('reads CRLF lines', () => {

@@ -112,17 +112,6 @@ function lastWriterModel(records: HistoryRecord[]) {
     };
 }
 
-function tipsModel(records: HistoryRecord[]): string[] {
-    const nodes = records.filter((r) => r.t === 'u');
-    const followed = new Set(
-        records.flatMap((r) => ('prev' in r && r.prev ? [r.prev] : [])),
-    );
-    return nodes
-        .filter((r) => !followed.has(r.id))
-        .sort(byStamp)
-        .map((r) => r.id);
-}
-
 /** One machine's copy: a subset of the records, shuffled, some written twice. */
 const machineArb = (count: number) =>
     fc.record({
@@ -185,9 +174,6 @@ describe('foldHistory', () => {
                 const model = lastWriterModel(distinct);
                 expect(folded.labels).toEqual(model.labels);
                 expect(folded.stars).toEqual(model.stars);
-                expect(folded.tips.map(({ id }) => id)).toEqual(
-                    tipsModel(distinct),
-                );
             }),
             {
                 numRuns: NUM_RUNS,

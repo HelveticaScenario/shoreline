@@ -27,6 +27,7 @@ export interface HistoryAPI {
     restore: Handler<'HISTORY_RESTORE'>;
     undoRestore: Handler<'HISTORY_UNDO_RESTORE'>;
     untitledClosed: Promisify<Handler<'HISTORY_UNTITLED_CLOSED'>>;
+    buffersReopened: Promisify<Handler<'HISTORY_BUFFERS_REOPENED'>>;
     /** Calls back with a patch file's path when its history gains records. */
     onChange: (callback: (filePath: string) => void) => () => void;
 }
@@ -36,6 +37,8 @@ export function historyApi(
     onChange: HistoryAPI['onChange'],
 ): HistoryAPI {
     return {
+        buffersReopened: (buffers) =>
+            invokeIPC('HISTORY_BUFFERS_REOPENED', buffers),
         get: (filePath) => invokeIPC('HISTORY_GET', filePath),
         holds: (filePath, text) => invokeIPC('HISTORY_HOLDS', filePath, text),
         onChange,

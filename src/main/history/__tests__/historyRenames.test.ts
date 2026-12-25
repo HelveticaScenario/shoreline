@@ -13,6 +13,7 @@ import {
 } from '../../../shared/patchVersionStamp';
 import { HistoryStore } from '../historyStore';
 import { historyFilePath } from '../historyWriter';
+import { historiesOf } from './historiesFixture';
 
 let root: string;
 beforeEach(() => {
@@ -50,6 +51,7 @@ describe('moved files', () => {
             null,
         );
         expect(movedFile('/ws/a.sl', '/ws/a.sl', '/ws/b.sl')).toBe('/ws/b.sl');
+        expect(movedFile('untitled-1', process.cwd(), '/ws')).toBeNull();
     });
 });
 
@@ -77,7 +79,7 @@ describe('renames inside the app', () => {
         const store = new HistoryStore(root);
         const history = (await store.open(patch('songs/a.sl')))!;
         fs.renameSync(patch('songs/a.sl'), patch('songs/lead.sl'));
-        await store.moved(patch('songs/a.sl'), patch('songs/lead.sl'));
+        await store.moved(patch('songs/a.sl'), patch('songs/lead.sl'))();
         await store.flush();
 
         expect(pathOf(history.historyId)).toBe('songs/lead.sl');
@@ -95,7 +97,7 @@ describe('renames inside the app', () => {
             const store = new HistoryStore(root);
             const renamed = (await store.open(patch('songs/a.sl')))!;
             fs.renameSync(patch('songs/a.sl'), patch('songs/b.sl'));
-            await store.moved(patch('songs/a.sl'), patch('songs/b.sl'));
+            await store.moved(patch('songs/a.sl'), patch('songs/b.sl'))();
             fs.writeFileSync(patch('songs/a.sl'), text);
             const fresh = (await store.open(patch('songs/a.sl')))!;
             expect(fresh.historyId).not.toBe(renamed.historyId);
@@ -118,7 +120,7 @@ describe('renames inside the app', () => {
         const deleted = await store.open(patch('songs/b.sl'));
         fs.rmSync(patch('songs/b.sl'));
         fs.renameSync(patch('songs/a.sl'), patch('songs/b.sl'));
-        await store.moved(patch('songs/a.sl'), patch('songs/b.sl'));
+        await store.moved(patch('songs/a.sl'), patch('songs/b.sl'))();
 
         const moved = await store.open(patch('songs/b.sl'));
         expect(moved!.historyId).not.toBe(deleted!.historyId);
@@ -145,7 +147,7 @@ describe('renames inside the app', () => {
         const store = new HistoryStore(root);
         const loadedA = (await store.open(patch('songs/a.sl')))!;
         fs.renameSync(patch('songs'), patch('set'));
-        await store.moved(patch('songs'), patch('set'));
+        await store.moved(patch('songs'), patch('set'))();
         await store.flush();
 
         expect(pathOf(a.historyId)).toBe('set/a.sl');
@@ -156,33 +158,40 @@ describe('renames inside the app', () => {
         );
     });
 
-    it('records a run that lands after its file moved in the moved file’s history', async () => {
-        const { land, playedRuns, record } = playedRunsWithEngine();
-        const recorder = new HistoryRecorder({
-            playedRuns,
-            transport: () => ({ bar: 1, bpm: 120 }),
-        });
-        const store = new HistoryStore(root);
-        recorder.setStore(store);
-        const history = (await store.open(patch('songs/a.sl')))!;
+    it.each([
+        ['a', () => 'a'],
+        ['the file’s path', () => patch('songs/a.sl')],
+    ])(
+        'records a run of buffer %s that lands after its file moved in the moved file’s history',
+        async (_id, idOf) => {
+            const sourceId = idOf();
+            const { land, playedRuns, record } = playedRunsWithEngine();
+            const recorder = new HistoryRecorder({
+                playedRuns,
+                transport: () => ({ bar: 1, bpm: 120 }),
+            });
+            const store = new HistoryStore(root);
+            recorder.setStore(historiesOf(store));
+            const history = (await store.open(patch('songs/a.sl')))!;
 
-        recorder.noteSubmitted(1, {
-            filePath: patch('songs/a.sl'),
-            sourceId: 'a',
-        });
-        record('a', 'a: $sine(220)', 1);
-        fs.renameSync(patch('songs/a.sl'), patch('songs/lead.sl'));
-        recorder.notePathMoved(patch('songs/a.sl'), patch('songs/lead.sl'));
-        land(1);
-        playedRuns.check();
-        await recorder.flush();
+            recorder.noteSubmitted(1, {
+                filePath: patch('songs/a.sl'),
+                sourceId,
+            });
+            record(sourceId, 'a: $sine(220)', 1);
+            fs.renameSync(patch('songs/a.sl'), patch('songs/lead.sl'));
+            recorder.notePathMoved(patch('songs/a.sl'), patch('songs/lead.sl'));
+            land(1);
+            playedRuns.check();
+            await recorder.flush();
 
-        const records = recordsOf(history.historyId);
-        expect(records.find((r) => r.t === 'u')).toMatchObject({
-            src: 'a: $sine(220)',
-        });
-        expect(pathOf(history.historyId)).toBe('songs/lead.sl');
-    });
+            const records = recordsOf(history.historyId);
+            expect(records.find((r) => r.t === 'u')).toMatchObject({
+                src: 'a: $sine(220)',
+            });
+            expect(pathOf(history.historyId)).toBe('songs/lead.sl');
+        },
+    );
 });
 
 describe('the id in a patch’s header', () => {

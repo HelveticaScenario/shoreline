@@ -4,19 +4,20 @@ import type { PlayedPatch } from '../submittedRuns';
 import { withFacetSummary } from './historyFacets';
 import { tagRecord, type HistoryFold } from './historyFold';
 import { newId, stampAfter, type UpdateRecord } from './historyRecords';
-import {
-    CONTROL_WINDOW_MS,
-    type ControlEdit,
-    type Heard,
-    type HistoryRecorderDeps,
-    type PendingControl,
-    type RecordedHistory,
-    type RecorderStore,
+import type {
+    ControlEdit,
+    Heard,
+    HistoryRecorderDeps,
+    RecordedHistory,
+    RecorderStore,
+    StoredNode,
 } from './historyRecorderTypes';
 import { headOf, type HeadNode } from './historyHeads';
+import { MovingControl } from './movingControl';
 import type { PatchHistory } from './openHistory';
 import { Restores } from './restores';
 import { RunOrigins, type SubmittedRunOrigin } from './runOrigins';
+import { TaskQueue } from './taskQueue';
 
 /**
  * Records each patch's history as the engine plays it: an update whenever
@@ -30,31 +31,38 @@ export class HistoryRecorder {
     private readonly restores = new Restores();
     /** The run held for its bar that gets a star once it plays. */
     private starred: { updateId: number; by: string | undefined } | null = null;
-    private heardNode: { history: PatchHistory; node: HeadNode } | null = null;
-    private pending: PendingControl | null = null;
+    /** The update the engine plays now, or null when it plays none. */
+    private sounding: StoredNode | null = null;
+    private readonly moving: MovingControl;
     /** The control edit being applied. */
     private control: ControlEdit | undefined;
-    private work: Promise<void> = Promise.resolve();
+    private readonly tasks = new TaskQueue();
 
     constructor(private readonly deps: HistoryRecorderDeps) {
+        this.moving = new MovingControl(
+            (task) => this.enqueue(task),
+            deps.resolveParamName,
+        );
         deps.playedRuns.watchPlayed((played, revised) => {
             const heard: Heard = {
                 ts: Date.now(),
                 ...deps.transport(),
                 ...(revised ? { control: this.control } : {}),
             };
+            const { store } = this;
             const file = this.origins.fileOf(played?.sourceId);
-            this.enqueue(() => this.notePlayed(played, file, heard));
+            this.enqueue(() => this.notePlayed(store, played, file, heard));
         });
     }
 
     /** Records into `store`'s histories from now on, or nowhere. */
     setStore(store: RecorderStore | null): void {
+        const last = this.store;
+        this.store = store;
         this.enqueue(() => {
-            this.commitPending();
-            void this.store?.flush();
-            this.store = store;
-            this.heardNode = null;
+            this.moving.settle();
+            void last?.flush();
+            this.sounding = null;
         });
     }
 
@@ -145,19 +153,21 @@ export class HistoryRecorder {
      */
     noteUntitledSaved(sourceId: string, absPath: string): void {
         this.origins.untitledSaved(sourceId, absPath);
+        const adopt = this.store?.savedAs(sourceId, absPath);
         this.enqueue(async () => {
             // A held control edit is written into the file with the rest.
-            this.commitPending();
-            await this.store?.savedAs(sourceId, absPath);
+            this.moving.settle();
+            await adopt?.();
         });
     }
 
     /** Notes that buffer `sourceId` closed: a new untitled buffer may take its id. */
     noteUntitledClosed(sourceId: string): void {
         this.origins.untitledClosed(sourceId);
-        this.enqueue(() => {
-            this.commitPending();
-            this.deps.untitled?.delete(sourceId);
+        const { store } = this;
+        this.enqueue(async () => {
+            this.moving.settle();
+            await store?.untitledClosed(sourceId);
         });
     }
 
@@ -168,9 +178,10 @@ export class HistoryRecorder {
      */
     notePathMoved(fromAbs: string, toAbs: string): void {
         this.origins.moved(fromAbs, toAbs);
-        this.enqueue(async () => {
-            await this.store?.moved(fromAbs, toAbs);
-        });
+        const follow = this.store?.moved(fromAbs, toAbs);
+        if (follow) {
+            this.enqueue(follow);
+        }
     }
 
     /**
@@ -190,38 +201,22 @@ export class HistoryRecorder {
         this.restores.undo(history, id, this.origins.lastSubmitted);
     }
 
-    /** The update the engine plays now and its history, or null when it plays none. */
-    private get sounding() {
-        return this.heardNode;
-    }
-
-    /** Tells the store's listeners of a history whose playing update changed, as no record says so. */
-    private set sounding(
-        next: { history: PatchHistory; node: HeadNode } | null,
-    ) {
-        const last = this.heardNode;
-        this.heardNode = next;
+    /** Notes what the engine plays now, which no record says, and tells who views it. */
+    private setSounding(next: StoredNode | null): void {
+        const last = this.sounding;
+        this.sounding = next;
         if (last?.node.id === next?.node.id) {
             return;
         }
-        for (const history of new Set([last?.history, next?.history])) {
-            if (history) {
-                this.store?.changed(history);
-            }
+        if (last?.history !== next?.history) {
+            last?.store.changed(last.history);
         }
-    }
-
-    /** The update of `history` the engine plays now, or null when it plays none of it. */
-    soundingIn(history: PatchHistory): HeadNode | null {
-        return this.sounding?.history === history ? this.sounding.node : null;
+        next?.store.changed(next.history);
     }
 
     /** The history of the patch file at `filePath` as recorded so far, in order with recording. */
-    async read(filePath: string): Promise<RecordedHistory | null> {
-        const read = await this.withStore((store) =>
-            this.recorded(store, filePath),
-        );
-        return read ?? null;
+    read(filePath: string): Promise<RecordedHistory | null> {
+        return this.withStore((store) => this.recorded(store, filePath));
     }
 
     /** The history of the patch file at `filePath` in `store` as recorded so far, for a `withStore` task. */
@@ -230,9 +225,7 @@ export class HistoryRecorder {
         filePath: string,
     ): Promise<RecordedHistory | null> {
         const opened = await store.read(filePath, (history) =>
-            this.pending?.history === history
-                ? [this.withFacets(this.pending.node, this.pending.parent)]
-                : [],
+            this.moving.heldIn(history),
         );
         if (!opened) {
             return null;
@@ -241,24 +234,26 @@ export class HistoryRecorder {
         return {
             ...opened,
             head: this.restores.standing(history) ?? history.updateHead,
-            sounding: this.soundingIn(history),
+            sounding:
+                this.sounding?.history === history ? this.sounding.node : null,
         };
     }
 
     /**
      * Runs `task` on the histories recorded into, in order with recording;
-     * null while there are none. A `settle` task first writes the pending
-     * control update, so the heads it sets stay set.
+     * null while there are none. A `settle` task first writes the update of a
+     * control being moved, so it finds the history as it stays.
      */
     withStore<T>(
         task: (store: RecorderStore) => Promise<T>,
         settle = false,
     ): Promise<T | null> {
+        const { store } = this;
         return this.run(async () => {
             if (settle) {
-                this.commitPending();
+                this.moving.settle();
             }
-            return this.store ? task(this.store) : null;
+            return store && task(store);
         });
     }
 
@@ -266,20 +261,17 @@ export class HistoryRecorder {
     async flush(): Promise<void> {
         // Hears of a run that landed since what plays was last read.
         this.deps.playedRuns.check();
-        this.enqueue(() => this.commitPending());
-        await this.work;
-        await this.store?.flush();
+        const { store } = this;
+        await this.run(() => this.moving.settle());
+        await store?.flush();
     }
 
     /** Runs `task` after every earlier one; a failure is logged and rejects only its caller. */
     private run<T>(task: () => T | Promise<T>): Promise<T> {
-        const result = this.work.then(task);
-        this.work = result.then(
-            () => {},
-            (error: unknown) => {
-                console.warn('History recording failed:', error);
-            },
-        );
+        const result = this.tasks.run(task);
+        result.catch((error: unknown) => {
+            console.warn('History recording failed:', error);
+        });
         return result;
     }
 
@@ -288,6 +280,7 @@ export class HistoryRecorder {
     }
 
     private async notePlayed(
+        store: RecorderStore | null,
         played: PlayedPatch | null,
         file: string | null,
         heard: Heard,
@@ -296,38 +289,28 @@ export class HistoryRecorder {
         if (control?.key === null) {
             return;
         }
-        const store = this.store;
         const history = file ? await store?.open(file) : null;
-        if (store !== this.store) {
-            return;
-        }
         const sender = played
             ? this.origins.landedSender(played.updateId)
             : undefined;
         if (!played || !store || !history) {
-            this.commitPending();
-            this.sounding = null;
+            this.moving.settle();
+            this.setSounding(null);
             return;
         }
         const { source } = played;
-        const pending = this.pending;
-        if (
-            pending?.history === history &&
-            pending.edit.key === control?.key &&
-            pending.edit.by === control?.by &&
-            ts - pending.lastTs <= CONTROL_WINDOW_MS
-        ) {
-            this.coalesce(pending, source, heard);
+        if (this.moving.isMovedBy(control, history, ts)) {
+            this.advance(store, history, this.moving.move(source, heard));
             return;
         }
-        this.commitPending();
+        this.moving.settle();
         if (control === undefined) {
             const restored = this.restores.take(history, played.updateId);
             history.updateHead = restored ?? history.updateHead;
         }
         const head = history.updateHead;
         if (head?.src === source) {
-            this.sounding = { history, node: head };
+            this.setSounding({ history, node: head, store });
             await this.starLanded(store, file!, played, head, ts);
             return;
         }
@@ -344,20 +327,27 @@ export class HistoryRecorder {
             ...(control === undefined ? {} : { control: true }),
             ...(by === undefined ? {} : { by }),
         };
-        this.advance(history, node);
+        this.advance(store, history, node);
         if (control === undefined) {
-            this.append(store, history, node, head);
+            store.append(
+                history,
+                withFacetSummary(
+                    node,
+                    head?.src ?? null,
+                    this.deps.resolveParamName,
+                ),
+            );
             await this.starLanded(store, file!, played, node, ts);
             return;
         }
-        this.pending = {
+        this.moving.start({
             edit: control,
             history,
             lastTs: ts,
             node,
             parent: head,
-        };
-        this.armCommit(this.pending);
+            store,
+        });
     }
 
     /** Stars `node`, which the run `played` of `file` landed as at `ts`, when that run was to get a star. */
@@ -403,80 +393,12 @@ export class HistoryRecorder {
     }
 
     /** Makes `node` the head of `history` and what sounds. */
-    private advance(history: PatchHistory, node: HeadNode): void {
-        const head = headOf(node);
-        history.updateHead = head;
-        this.sounding = { history, node: head };
-    }
-
-    /** Folds a further edit of the pending control into its update. */
-    private coalesce(pending: PendingControl, source: string, heard: Heard) {
-        clearTimeout(pending.timer);
-        if (source === pending.parent?.src) {
-            this.pending = null;
-            pending.history.updateHead = pending.parent;
-            this.sounding = { history: pending.history, node: pending.parent };
-            return;
-        }
-        const { bar, bpm, ts } = heard;
-        pending.node = {
-            ...pending.node,
-            bar,
-            bpm,
-            src: source,
-            ts: stampAfter(ts, pending.parent),
-        };
-        pending.lastTs = ts;
-        this.armCommit(pending);
-        this.advance(pending.history, pending.node);
-    }
-
-    /** Queues `pending` once its control rests for the window. */
-    private armCommit(pending: PendingControl): void {
-        const timer = setTimeout(
-            () =>
-                this.enqueue(() => {
-                    if (this.pending === pending && pending.timer === timer) {
-                        this.commitPending();
-                    }
-                }),
-            CONTROL_WINDOW_MS,
-        );
-        pending.timer = timer;
-    }
-
-    private commitPending(): void {
-        const pending = this.pending;
-        if (!pending) {
-            return;
-        }
-        this.pending = null;
-        clearTimeout(pending.timer);
-        if (this.store) {
-            this.append(
-                this.store,
-                pending.history,
-                pending.node,
-                pending.parent,
-            );
-        }
-    }
-
-    /** Writes `node` with its facet summary. */
-    private append(
+    private advance(
         store: RecorderStore,
         history: PatchHistory,
-        node: UpdateRecord,
-        parent: HeadNode | null,
+        node: HeadNode,
     ): void {
-        store.append(history, this.withFacets(node, parent));
-    }
-
-    private withFacets(node: UpdateRecord, parent: HeadNode | null) {
-        return withFacetSummary(
-            node,
-            parent?.src ?? null,
-            this.deps.resolveParamName,
-        );
+        history.updateHead = headOf(node);
+        this.setSounding({ history, node: history.updateHead, store });
     }
 }

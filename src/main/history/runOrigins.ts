@@ -129,11 +129,7 @@ export class RunOrigins {
     /** Notes that the file or folder at `fromAbs` moved to `toAbs`. */
     moved(fromAbs: string, toAbs: string): void {
         for (const [sourceId, file] of this.files) {
-            const moved =
-                file === sourceId ? null : movedFile(file, fromAbs, toAbs);
-            if (moved !== null) {
-                this.files.set(sourceId, moved);
-            }
+            this.files.set(sourceId, movedFile(file, fromAbs, toAbs) ?? file);
         }
         if (this.starting) {
             this.starting.file =

@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { HISTORY_NAME_MAX, HISTORY_NODE_ID_MAX } from './historyTypes';
 
+/** The latest time a `Date` can hold. */
+export const HISTORY_TIME_MAX = 8.64e15;
+
+/** When a node or record was made; dates show no other number. */
+export const historyTimeSchema = z.number().min(0).max(HISTORY_TIME_MAX);
+
 /** A history node's id as the panel and session peers send it. */
 export const historyNodeIdSchema = z.string().min(1).max(HISTORY_NODE_ID_MAX);
 
@@ -10,7 +16,7 @@ export const historyRowSchema = z.object({
     id: z.string(),
     /** The update this one follows; null for the first. */
     prev: z.string().nullable(),
-    ts: z.number(),
+    ts: historyTimeSchema,
     bpm: z.number().optional(),
     bar: z.number().optional(),
     /** What changed from `prev`. */

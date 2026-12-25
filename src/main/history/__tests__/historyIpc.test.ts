@@ -10,6 +10,7 @@ import { HistoryRecorder } from '../historyRecorder';
 import { parseLines } from '../historyRecords';
 import { HistoryStore } from '../historyStore';
 import { historyFilePath } from '../historyWriter';
+import { historiesOf } from './historiesFixture';
 
 let root: string;
 let file: string;
@@ -35,7 +36,7 @@ async function setup(options: { guest?: HistoryMarker } = {}) {
     const store = new HistoryStore(root, {
         onChanged: (filePath) => changed.push(filePath),
     });
-    recorder.setStore(store);
+    recorder.setStore(historiesOf(store));
     const handlers = new Map<string, Handler>();
     registerHistoryIpc(
         (channel, handler) => handlers.set(channel, handler as Handler),

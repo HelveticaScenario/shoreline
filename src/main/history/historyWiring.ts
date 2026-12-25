@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import type { ModuleSchema } from '@modular/core';
 import { controlApplyEventToIntent } from '../../shared/playingControls';
 import { toUntitledSessionPath } from '../../shared/sessionPaths';
@@ -15,7 +16,8 @@ import { controlKeyOf } from './historyControls';
 import { registerHistoryIpc, type RegisterIPCHandler } from './historyIpc';
 import { HistoryRecorder } from './historyRecorder';
 import type { HistoryRecorderDeps } from './historyRecorderTypes';
-import { HistoryStore, type UntitledHistories } from './historyStore';
+import { HistoryStore } from './historyStore';
+import { PatchHistories, untitledIdAt } from './patchHistories';
 import type { SubmittedRunOrigin } from './runOrigins';
 import { hostHistoryHooks, peerNameIn } from './sessionHistory';
 
@@ -23,6 +25,8 @@ export interface HistoryWiringDeps {
     playedRuns: HistoryRecorderDeps['playedRuns'];
     transport: HistoryRecorderDeps['transport'];
     schemas: () => readonly ModuleSchema[] | undefined;
+    /** The app's own folder for the histories of untitled buffers. */
+    untitledDir: string;
     session: () => Pick<
         SessionManager,
         'getSnapshot' | 'notifyHistoryChanged' | 'sendHostRpc'
@@ -41,6 +45,10 @@ export interface HistoryWiringDeps {
  */
 const REMOTE_CONTROL_MS = 2_000;
 
+const reopenedBuffersSchema = z.array(
+    z.object({ patch: z.string(), text: z.string() }),
+);
+
 const isGuest = (snapshot: SessionSnapshot): boolean =>
     snapshot.role === 'guest' && snapshot.status === 'connected';
 
@@ -54,7 +62,6 @@ const isGuest = (snapshot: SessionSnapshot): boolean =>
 export function createHistoryWiring(deps: HistoryWiringDeps) {
     const snapshot = () => deps.session().getSnapshot();
     const selfName = () => peerNameIn(snapshot(), snapshot().selfId);
-    const untitled: UntitledHistories = new Map();
     /** The path guests know the patch at `filePath` by. */
     const relPathOf = (filePath: string) =>
         toUntitledSessionPath(filePath) ?? deps.sessionRelPath(filePath);
@@ -63,14 +70,12 @@ export function createHistoryWiring(deps: HistoryWiringDeps) {
         playedRuns: deps.playedRuns,
         resolveParamName: cachedFacetParamResolver(deps.schemas),
         transport: deps.transport,
-        untitled,
     });
     const local = localHistory(recorder);
     const guestMarker = guestHistoryClient(
         (...request) => deps.session().sendHostRpc(...request),
         relPathOf,
     );
-    let store: HistoryStore | null = null;
     let paused = false;
     /** The peer whose edit of each control, by control key, the host relayed last. */
     const remoteControls = new Map<string, { senderId: string; at: number }>();
@@ -83,6 +88,24 @@ export function createHistoryWiring(deps: HistoryWiringDeps) {
             }
         }
     };
+
+    try {
+        fs.mkdirSync(deps.untitledDir, { recursive: true });
+    } catch (error) {
+        console.warn('Untitled histories cannot be kept:', error);
+    }
+    const untitled = new HistoryStore(deps.untitledDir, {
+        onChanged: (filePath) => changed(untitledIdAt(filePath)),
+    });
+    const historiesIn = (root: string | null) =>
+        new PatchHistories(
+            untitled,
+            root === null
+                ? null
+                : new HistoryStore(root, { onChanged: changed }),
+        );
+    let histories = historiesIn(null);
+    recorder.setStore(histories);
 
     const hooks = hostHistoryHooks(recorder, local, snapshot);
 
@@ -112,12 +135,10 @@ export function createHistoryWiring(deps: HistoryWiringDeps) {
             },
         },
 
-        /** Records into the histories of the workspace folder `root`, or none. */
+        /** Records files into the histories of the workspace folder `root`, or none. */
         setWorkspaceRoot(root: string | null): void {
-            store = root
-                ? new HistoryStore(root, { onChanged: changed, untitled })
-                : null;
-            recorder.setStore(paused ? null : store);
+            histories = historiesIn(root);
+            recorder.setStore(paused ? null : histories);
         },
 
         /**
@@ -125,13 +146,13 @@ export function createHistoryWiring(deps: HistoryWiringDeps) {
          * with; a `fresh` file is first saved from an untitled buffer.
          */
         headerId: (absPath: string, fresh: boolean): string | null =>
-            store?.headerId(absPath, fresh) ?? null,
+            histories.headerId(absPath, fresh),
 
         /** Follows the session: a guest records nothing. */
         sessionChanged(next: SessionSnapshot): void {
             if (isGuest(next) !== paused) {
                 paused = !paused;
-                recorder.setStore(paused ? null : store);
+                recorder.setStore(paused ? null : histories);
             }
         },
 
@@ -167,6 +188,12 @@ export function createHistoryWiring(deps: HistoryWiringDeps) {
                 if (!paused) {
                     recorder.noteUntitledClosed(z.string().parse(id));
                 }
+            });
+            register('HISTORY_BUFFERS_REOPENED', (reopened) => {
+                const buffers = reopenedBuffersSchema.parse(reopened);
+                recorder
+                    .withStore(() => histories.reopened(buffers))
+                    .catch(() => {});
             });
         },
 

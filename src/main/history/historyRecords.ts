@@ -1,5 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import {
+    HISTORY_TIME_MAX,
+    historyTimeSchema,
+} from '../../shared/historySchemas';
 
 /**
  * The records of a patch history file, one JSON object per line. Records are
@@ -7,12 +11,15 @@ import { z } from 'zod';
  * machines' copies of one file union into one history.
  */
 
+/** Whether `rel` stays inside the folder it is relative to. */
+const isInside = (rel: string): boolean => !rel.split(/[\\/]/).includes('..');
+
 const updateSchema = z.object({
     t: z.literal('u'),
     id: z.string().min(1),
     /** The update this one follows; null for the first. */
     prev: z.string().nullable(),
-    ts: z.number(),
+    ts: historyTimeSchema,
     /** The source the engine played. */
     src: z.string(),
     /** What changed from `prev`, for display. */
@@ -29,7 +36,7 @@ const updateSchema = z.object({
 const tagSchema = z.object({
     t: z.literal('tag'),
     id: z.string().min(1),
-    ts: z.number(),
+    ts: historyTimeSchema,
     op: z.enum(['set', 'del']),
     kind: z.enum(['label', 'star']),
     name: z.string(),
@@ -42,34 +49,38 @@ const tagSchema = z.object({
 const pathSchema = z.object({
     t: z.literal('path'),
     id: z.string().min(1),
-    ts: z.number(),
+    ts: historyTimeSchema,
     /** Workspace-relative, `/`-separated. */
-    path: z.string().min(1),
+    path: z.string().min(1).refine(isInside),
     /** The id in the file's header when it is a copy of that history's patch. */
     copyOf: z.string().optional(),
 });
 
+/** Keeps the fields it does not know, which a newer version added. */
 const recordSchema = z.discriminatedUnion('t', [
-    updateSchema,
-    tagSchema,
-    pathSchema,
+    updateSchema.loose(),
+    tagSchema.loose(),
+    pathSchema.loose(),
 ]);
 
 export type UpdateRecord = z.infer<typeof updateSchema>;
 export type TagRecord = z.infer<typeof tagSchema>;
 export type PathRecord = z.infer<typeof pathSchema>;
-export type HistoryRecord = z.infer<typeof recordSchema>;
+export type HistoryRecord = UpdateRecord | TagRecord | PathRecord;
+
+/** What the line of a path record holds, and that of no other record. */
+export const PATH_RECORD_MARK = '"t":"path"';
 
 /**
- * The records of a history file's text. A line that does not parse or
- * validate, a torn last line or a record type this version does not know, is
- * skipped.
+ * The records of a history file's text, those whose line holds `holding`. A
+ * line that does not parse or validate, a torn last line or a record type
+ * this version does not know, is skipped.
  */
-export function parseLines(text: string): HistoryRecord[] {
+export function parseLines(text: string, holding = ''): HistoryRecord[] {
     const records: HistoryRecord[] = [];
     for (const line of text.split('\n')) {
         const trimmed = line.trim();
-        if (trimmed === '') {
+        if (trimmed === '' || !trimmed.includes(holding)) {
             continue;
         }
         let value: unknown;
@@ -97,13 +108,16 @@ export const newId = (): string => randomUUID();
 /**
  * `now`, or just past the newest of `earlier` when a clock ran backwards:
  * a record is always stamped after those it follows or links, so `(ts, id)`
- * lists every history in order.
+ * lists every history in order. No stamp is past the last one readable.
  */
 export const stampAfter = (
     now: number,
     ...earlier: ({ ts: number } | null)[]
 ): number =>
-    Math.max(now, ...earlier.map((node) => (node ? node.ts + 1 : now)));
+    Math.min(
+        HISTORY_TIME_MAX,
+        Math.max(now, ...earlier.map((node) => (node ? node.ts + 1 : now))),
+    );
 
 /**
  * The id of a new history for the file at workspace-relative `relPath` holding

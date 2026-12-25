@@ -11,6 +11,7 @@ import { HistoryRecorder } from '../historyRecorder';
 import { parseLines, type UpdateRecord } from '../historyRecords';
 import { HistoryStore } from '../historyStore';
 import { historyFilePath } from '../historyWriter';
+import { historiesOf } from './historiesFixture';
 
 const FIRST = 'bass: $saw("c2")';
 const PLAYED = `${sliderText('cut', 1)}\nbass: $saw("c3")`;
@@ -41,7 +42,7 @@ function setup() {
     });
     const changed = vi.fn();
     const store = new HistoryStore(root, { onChanged: changed });
-    recorder.setStore(store);
+    recorder.setStore(historiesOf(store));
     const access = localHistory(recorder);
     let nextId = 0;
     const submit = (source: string) => {
@@ -55,9 +56,9 @@ function setup() {
         playedRuns.check();
         await recorder.flush();
     };
-    /** Moves the slider of `PLAYED` to 2, which then plays `TWEAKED`. */
-    const tweak = () =>
-        recorder.controlEdit({ key: 'cut' }, () => moveSlider('cut', 2));
+    /** Moves the slider of `PLAYED`, which at 2 plays `TWEAKED`. */
+    const tweak = (value = 2) =>
+        recorder.controlEdit({ key: 'cut' }, () => moveSlider('cut', value));
     const updates = async (): Promise<UpdateRecord[]> => {
         await recorder.flush();
         const { historyId } = (await store.open(file))!;
@@ -140,6 +141,25 @@ describe('a control update still taking edits', () => {
 
         await access.restore(file, await idOf(FIRST));
         expect((await updates()).map((u) => u.id)).toContain(view.sounding);
+    });
+});
+
+describe('the text of an update a preview showed', () => {
+    it('is what a restore brings back, however its control moves since', async () => {
+        const { access, land, submit, tweak, updates } = setup();
+        await start(land, submit);
+        tweak();
+        const { sounding } = (await access.view(file))!;
+        const shown = await access.source(file, sounding!);
+        tweak(3);
+        tweak(1);
+        expect(await access.restore(file, sounding!)).toBe(shown);
+        expect((await updates()).map((u) => u.src)).toEqual([
+            FIRST,
+            PLAYED,
+            TWEAKED,
+            PLAYED,
+        ]);
     });
 });
 

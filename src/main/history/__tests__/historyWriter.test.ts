@@ -7,7 +7,6 @@ import {
     HistoryWriter,
     historyFilePath,
     UNION_MERGE_LINE,
-    type AppendResult,
 } from '../historyWriter';
 
 const path1 = (id: string): HistoryRecord => ({
@@ -32,8 +31,8 @@ const read = (historyId: string) =>
 describe('HistoryWriter', () => {
     it('appends a batch every 300 ms as one write', async () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-        const appended: AppendResult[] = [];
-        const writer = new HistoryWriter(dir, (r) => appended.push(r));
+        const appended = vi.fn();
+        const writer = new HistoryWriter(dir, appended);
         writer.append('root', path1('a'));
         writer.append('root', path1('b'));
         expect(fs.existsSync(historyFilePath(dir, 'root'))).toBe(false);
@@ -41,9 +40,17 @@ describe('HistoryWriter', () => {
         await vi.advanceTimersByTimeAsync(300);
         await writer.flush();
         expect(parseLines(read('root')).map((r) => r.id)).toEqual(['a', 'b']);
-        expect(appended).toHaveLength(1);
-        expect(appended[0]).toMatchObject({ historyId: 'root', sizeBefore: 0 });
-        expect(appended[0].after.size).toBe(appended[0].written);
+        const size = Buffer.byteLength(read('root'));
+        expect(appended.mock.calls).toEqual([
+            [
+                'root',
+                {
+                    after: expect.objectContaining({ size }),
+                    before: null,
+                    written: size,
+                },
+            ],
+        ]);
     });
 
     it('writes at once on flush, in order, one file per root', async () => {
@@ -101,6 +108,61 @@ describe('HistoryWriter', () => {
         expect(fs.readFileSync(path.join(dir, '.gitattributes'), 'utf8')).toBe(
             `*.wav binary\n${UNION_MERGE_LINE}\n`,
         );
+    });
+
+    it.each(['a folder', 'a link'])(
+        'writes histories beside a .gitattributes that is %s',
+        async (kind) => {
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+            const attributes = path.join(dir, '.gitattributes');
+            const outside = path.join(dir, 'outside');
+            fs.writeFileSync(outside, 'mine');
+            if (kind === 'a folder') {
+                fs.mkdirSync(attributes);
+            } else {
+                fs.symlinkSync(outside, attributes);
+            }
+            const writer = new HistoryWriter(dir);
+            for (const id of ['a', 'b']) {
+                writer.append('root', path1(id));
+                await writer.flush();
+            }
+            expect(parseLines(read('root')).map((r) => r.id)).toEqual([
+                'a',
+                'b',
+            ]);
+            expect(fs.readFileSync(outside, 'utf8')).toBe('mine');
+            expect(warn).toHaveBeenCalledOnce();
+            warn.mockRestore();
+        },
+    );
+
+    it('writes nothing through a link in place of a history', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const outside = path.join(dir, 'outside');
+        fs.writeFileSync(outside, 'mine');
+        fs.mkdirSync(path.join(dir, 'history'));
+        fs.symlinkSync(outside, historyFilePath(dir, 'root'));
+        const writer = new HistoryWriter(dir);
+        writer.append('root', path1('a'));
+        await writer.flush();
+        expect(fs.readFileSync(outside, 'utf8')).toBe('mine');
+        await writer.remove('root');
+        warn.mockRestore();
+    });
+
+    it('writes back only the records the file still lacks', async () => {
+        const writer = new HistoryWriter(dir);
+        writer.append('root', path1('a'));
+        await writer.flush();
+        writer.writeBack('root', [path1('a'), path1('b')]);
+        writer.append('root', path1('c'));
+        await writer.flush();
+        expect(parseLines(read('root')).map((r) => r.id)).toEqual([
+            'a',
+            'b',
+            'c',
+        ]);
     });
 
     it('logs a failed write once and writes it, ahead of later records, once it can', async () => {

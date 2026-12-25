@@ -6,7 +6,7 @@ import {
 } from '../../__tests__/playedRunsFixture';
 import { localHistory } from '../historyAccess';
 import { HistoryRecorder } from '../historyRecorder';
-import { CONTROL_WINDOW_MS } from '../historyRecorderTypes';
+import { CONTROL_WINDOW_MS } from '../movingControl';
 import {
     MemoryStore,
     recorderModel,

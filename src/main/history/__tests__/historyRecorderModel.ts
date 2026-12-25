@@ -51,15 +51,23 @@ export class MemoryStore {
     }
 
     /** The scenarios move no file. */
-    async moved(): Promise<void> {}
+    moved() {
+        return async () => {};
+    }
 
-    async savedAs(id: string, file: string): Promise<void> {
-        const history = this.histories.get(id);
+    savedAs(id: string, file: string) {
+        return async () => {
+            const history = this.histories.get(id);
+            this.histories.delete(id);
+            if (history) {
+                history.historyId = file;
+                this.histories.set(file, history);
+            }
+        };
+    }
+
+    async untitledClosed(id: string): Promise<void> {
         this.histories.delete(id);
-        if (history) {
-            history.historyId = file;
-            this.histories.set(file, history);
-        }
     }
 
     async read(file: string) {

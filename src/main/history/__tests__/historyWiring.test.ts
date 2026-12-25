@@ -15,11 +15,14 @@ import { parseLines } from '../historyRecords';
 import { createHistoryWiring } from '../historyWiring';
 
 let root: string;
+let untitledDir: string;
 beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'history-wiring-'));
+    untitledDir = fs.mkdtempSync(path.join(os.tmpdir(), 'history-untitled-'));
 });
 afterEach(() => {
     fs.rmSync(root, { force: true, recursive: true });
+    fs.rmSync(untitledDir, { force: true, recursive: true });
 });
 
 const SOLO = {
@@ -72,6 +75,7 @@ function setup(snapshot: SessionSnapshot) {
         sessionFilePath: (rel) => path.join(root, rel),
         sessionRelPath: (file) => path.relative(root, file),
         transport: () => ({ bar: 1, bpm: 120 }),
+        untitledDir,
     });
     wiring.setWorkspaceRoot(root);
     wiring.sessionChanged(snapshot);
@@ -188,6 +192,40 @@ describe('history wiring', () => {
         expect((await history())?.rows).toHaveLength(1);
         handlers.HISTORY_UNTITLED_CLOSED('untitled-1');
         expect(await history()).toBeNull();
+        expect(recordsIn(untitledDir)).toEqual([]);
+    });
+
+    it('goes on, once the app starts again, from the unsaved code that came back', async () => {
+        const file = path.join(root, 'song.sl');
+        fs.writeFileSync(file, 'A');
+        const before = setup(SOLO);
+        await before.play(file, 'A');
+        await before.play(file, 'B');
+        fs.writeFileSync(file, 'B');
+        const idOf = async (app: ReturnType<typeof setup>, row: number) =>
+            (await app.handlers.HISTORY_GET(file))!.rows[row].id;
+        await before.handlers.HISTORY_RESTORE(file, await idOf(before, 0));
+        await before.play(file, 'C');
+        await before.play('untitled-1', 'U');
+        await before.play('untitled-2', 'V');
+
+        const after = setup(SOLO);
+        after.handlers.HISTORY_BUFFERS_REOPENED([
+            { patch: file, text: 'C' },
+            { patch: 'untitled-2', text: 'V' },
+        ]);
+        expect(await after.handlers.HISTORY_STAR(file, 'C')).toEqual({
+            star: 'set',
+            unplayed: false,
+        });
+        await after.play(file, 'D');
+        const { rows } = (await after.handlers.HISTORY_GET(file))!;
+        expect(rows[2]).toMatchObject({ prev: rows[0].id, starred: true });
+        expect(rows[3].prev).toBe(rows[2].id);
+        expect(await after.handlers.HISTORY_GET('untitled-1')).toBeNull();
+        expect(
+            (await after.handlers.HISTORY_GET('untitled-2'))!.rows,
+        ).toHaveLength(1);
     });
 
     it('tells the window and, on a host, every guest when a history changes', async () => {

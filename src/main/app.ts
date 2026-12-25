@@ -770,7 +770,7 @@ const appliedPatch = new AppliedPatchState();
 const submittedRuns = new SubmittedRuns();
 const playedRuns = new PlayedRuns(submittedRuns, synth);
 
-/** Each patch's history of what it played, in the workspace folder. */
+/** Each patch's history of what it played. */
 const histories = createHistoryWiring({
     notifyWindow: (filePath) =>
         sendToMainWindow(IPC_CHANNELS.HISTORY_ON_CHANGE, filePath),
@@ -781,6 +781,7 @@ const histories = createHistoryWiring({
         fromSessionRelativePath(activeWorkspaceRoot(), relPath),
     sessionRelPath: (filePath) => sessionRelPath(filePath),
     transport: () => synth.getTransportState(),
+    untitledDir: path.join(app.getPath('userData'), 'untitled'),
 });
 
 function setWorkspaceRoot(root: string | null): void {

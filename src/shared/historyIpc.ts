@@ -10,8 +10,16 @@ export const HISTORY_CHANNELS = {
     HISTORY_RESTORE: 'modular:history:restore',
     HISTORY_UNDO_RESTORE: 'modular:history:undo-restore',
     HISTORY_UNTITLED_CLOSED: 'modular:history:untitled-closed',
+    HISTORY_BUFFERS_REOPENED: 'modular:history:buffers-reopened',
     HISTORY_ON_CHANGE: 'modular:history:on-change',
 } as const;
+
+/** An unsaved buffer that came back when the window opened. */
+export interface ReopenedBuffer {
+    /** The patch file's absolute path, or the untitled buffer's id. */
+    patch: string;
+    text: string;
+}
 
 /** Every `filePath` is the patch file's absolute path, or an untitled buffer's id. */
 export interface HistoryIPCHandlers {
@@ -59,6 +67,14 @@ export interface HistoryIPCHandlers {
      * session guest's own buffers are only set aside, and keep theirs.
      */
     [HISTORY_CHANNELS.HISTORY_UNTITLED_CLOSED]: (id: string) => void;
+    /**
+     * The window opened with `buffers` unsaved from the last time. Their next
+     * runs go on from what their text came from, and the histories of other
+     * untitled buffers go, as those did not come back.
+     */
+    [HISTORY_CHANNELS.HISTORY_BUFFERS_REOPENED]: (
+        buffers: ReopenedBuffer[],
+    ) => void;
     /** Sent when the patch's history gains records or what plays of it changes, on a session guest the host's. */
     [HISTORY_CHANNELS.HISTORY_ON_CHANGE]: (filePath: string) => void;
 }

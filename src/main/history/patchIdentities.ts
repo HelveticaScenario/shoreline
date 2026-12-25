@@ -1,9 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isPatchPath } from '../../shared/patchFiles';
+import { remapPath } from '../session/sessionPathMaps';
 import { readPatchFile, type PatchFile } from './historyFiles';
 import { historyIdOf, newId } from './historyRecords';
 import type { HistoryContents } from './historyRenames';
+
+/** A file or folder moved on disk, its paths relative to the workspace. */
+interface Move {
+    from: string;
+    to: string;
+}
 
 /** Which history each patch file of a workspace folder has. */
 export class PatchIdentities {
@@ -12,6 +19,12 @@ export class PatchIdentities {
      * file that is gone, not of the one there.
      */
     readonly replaced = new Set<string>();
+
+    /**
+     * Moves the histories do not follow yet, oldest first. A path they name
+     * is where its file was before these.
+     */
+    private readonly moves: Move[] = [];
 
     /** The workspace folder with links resolved, as session saves name it. */
     private readonly realRoot: string;
@@ -25,6 +38,36 @@ export class PatchIdentities {
         } catch {
             this.realRoot = workspaceRoot;
         }
+    }
+
+    /**
+     * Notes a move on disk at once. The function it returns says that the
+     * histories follow it.
+     */
+    startMove(move: Move): () => void {
+        this.moves.push(move);
+        return () => {
+            this.moves.splice(this.moves.indexOf(move), 1);
+        };
+    }
+
+    /** Whether the histories follow every move on disk. */
+    get isSettled(): boolean {
+        return this.moves.length === 0;
+    }
+
+    /** The patch file the histories know at `rel`, or null when unreadable. */
+    fileAt(rel: string): PatchFile | null {
+        return readPatchFile(this.placeOf(rel));
+    }
+
+    /** Where on disk the patch the histories know at `rel` is. */
+    private placeOf(rel: string): string {
+        const at = this.moves.reduce(
+            (place, { from, to }) => remapPath(place, from, to),
+            rel,
+        );
+        return this.absOf(at);
     }
 
     /**
@@ -59,12 +102,11 @@ export class PatchIdentities {
         if (at === null || at === rel) {
             return false;
         }
-        const original = this.absOf(at);
-        if (readPatchFile(original)?.id !== id) {
+        if (this.fileAt(at)?.id !== id) {
             return false;
         }
         // One file has two spellings where case is ignored.
-        const [a, b] = [original, this.absOf(rel)].map((p) => fs.statSync(p));
+        const [a, b] = [at, rel].map((p) => fs.statSync(this.placeOf(p)));
         return a.ino !== b.ino || a.dev !== b.dev;
     }
 

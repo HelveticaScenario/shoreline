@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,7 +11,7 @@ import {
     type UpdateRecord,
 } from '../historyRecords';
 import { stampPatchVersionSource } from '../../../shared/patchVersionStamp';
-import { HistoryStore, type UntitledHistories } from '../historyStore';
+import { HistoryStore } from '../historyStore';
 import { historyFilePath } from '../historyWriter';
 
 let root: string;
@@ -80,7 +81,6 @@ describe('HistoryStore', () => {
         expect(await store.open(patch('notes.txt'))).toBeNull();
         expect(await store.open(patch('.shoreline/x.sl'))).toBeNull();
         expect(await store.open('songs/a.sl')).toBeNull();
-        expect(await store.open(patch('songs/missing.sl'))).toBeNull();
     });
 
     it('finds a history by the path it names after the file changed', async () => {
@@ -97,7 +97,7 @@ describe('HistoryStore', () => {
         });
     });
 
-    it('heads the tip playing the file’s text, else the newest', async () => {
+    it('heads the newest update that played the file’s text, else the newest', async () => {
         const store = new HistoryStore(root);
         const history = (await store.open(patch('songs/a.sl')))!;
         store.append(history, update('first', 'a: $sine(440)', null, 1));
@@ -113,6 +113,7 @@ describe('HistoryStore', () => {
             return opened!.updateHead!.id;
         };
         expect(await headWith('a: $sine(1)')).toBe('old');
+        expect(await headWith('a: $sine(440)')).toBe('first');
         expect(await headWith('a: $sine(3)')).toBe('new');
     });
 
@@ -181,11 +182,11 @@ describe('HistoryStore', () => {
             return { file, history, store };
         }
 
-        it('follows its newest update when the file’s text came with it', async () => {
+        it('follows the update whose text the file came with', async () => {
             const { file, history, store } = await pull();
             fs.writeFileSync(file, NEXT);
             expect(await store.open(file)).toBe(history);
-            expect(history.updateHead?.id).toBe('their newest');
+            expect(history.updateHead?.id).toBe('theirs');
         });
 
         it('stays where it is while the file does', async () => {
@@ -243,18 +244,99 @@ describe('HistoryStore', () => {
         ]);
     });
 
+    it('leaves a workspace that is gone alone, and writes each record once when it is back', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const store = new HistoryStore(root);
+        const file = patch('songs/a.sl');
+        const away = `${root}-away`;
+        const counts: number[] = [];
+        for (const id of ['one', 'two', 'three', 'four']) {
+            const history = (await store.open(file))!;
+            store.append(history, update(id, id));
+            await store.flush();
+            fs.renameSync(root, away);
+            const during = (await store.open(file))!;
+            store.append(during, update(`${id} away`, id));
+            await store.flush();
+            expect(fs.existsSync(root)).toBe(false);
+            fs.renameSync(away, root);
+            await store.open(file);
+            await store.flush();
+            counts.push(recordsOf(history.historyId).length);
+        }
+        expect(counts).toEqual([3, 5, 7, 9]);
+        vi.mocked(console.warn).mockRestore();
+    });
+
     it('names the path again in a history whose file went before it was opened', async () => {
         const file = patch('songs/a.sl');
         const first = new HistoryStore(root);
         await first.open(file);
         await first.flush();
         const store = new HistoryStore(root);
-        await store.open(patch('songs/missing.sl'));
+        await store.read(patch('songs/missing.sl'));
         fs.rmSync(shoreline(), { recursive: true });
         const { historyId } = (await store.open(file))!;
         await store.flush();
         expect(recordsOf(historyId).map((r) => r.t)).toEqual(['path']);
     });
+
+    it('writes back a record of a newer version as it was', async () => {
+        const store = new HistoryStore(root);
+        const file = patch('songs/a.sl');
+        const { historyId } = (await store.open(file))!;
+        await store.flush();
+        const newer = { ...update('newer', 'x'), mood: 'calm' };
+        const historyFile = historyFilePath(shoreline(), historyId);
+        const before = fs.readFileSync(historyFile, 'utf8');
+        fs.appendFileSync(historyFile, serialize(newer));
+        await store.open(file);
+        fs.writeFileSync(historyFile, before);
+        store.append((await store.open(file))!, update('mine', 'y'));
+        await store.flush();
+        expect(recordsOf(historyId)).toContainEqual(newer);
+    });
+
+    it('reads again neither what it scanned nor what it wrote', async () => {
+        const first = new HistoryStore(root);
+        const history = (await first.open(patch('songs/a.sl')))!;
+        first.append(history, update('one', 'x'));
+        await first.flush();
+
+        const store = new HistoryStore(root);
+        fs.writeFileSync(patch('songs/b.sl'), 'b');
+        fs.writeFileSync(patch('songs/c.sl'), 'c');
+        const other = (await store.open(patch('songs/b.sl')))!;
+        store.append(other, update('two', 'y'));
+        await store.flush();
+        const opened = vi.spyOn(fs.promises, 'open');
+        expect(await store.read(patch('songs/c.sl'))).toBeNull();
+        await store.open(patch('songs/b.sl'));
+        expect(opened).not.toHaveBeenCalled();
+        opened.mockRestore();
+    });
+
+    it.skipIf(process.platform === 'win32')(
+        'reads the other histories beside a pipe and a link',
+        async () => {
+            const first = new HistoryStore(root);
+            const { historyId } = (await first.open(patch('songs/a.sl')))!;
+            await first.flush();
+            execFileSync('mkfifo', [historyFilePath(shoreline(), 'pipe')]);
+            const outside = path.join(root, 'outside');
+            fs.writeFileSync(
+                outside,
+                serialize({ id: 'at', path: 'songs/b.sl', t: 'path', ts: 1 }),
+            );
+            fs.symlinkSync(outside, historyFilePath(shoreline(), 'link'));
+            const store = new HistoryStore(root);
+            expect(await store.read(patch('songs/b.sl'))).toBeNull();
+            fs.writeFileSync(patch('songs/a.sl'), 'edited');
+            expect((await store.open(patch('songs/a.sl')))!.historyId).toBe(
+                historyId,
+            );
+        },
+    );
 
     it('starts a history to record into while a read finds none', async () => {
         const store = new HistoryStore(root);
@@ -281,77 +363,33 @@ describe('HistoryStore', () => {
         );
     });
 
-    it('opens a file that was missing the first time once it is there', async () => {
-        const store = new HistoryStore(root);
-        expect(await store.open(patch('songs/late.sl'))).toBeNull();
-        fs.writeFileSync(patch('songs/late.sl'), 'b: $sine(1)');
-        expect((await store.open(patch('songs/late.sl')))?.historyId).toBe(
-            historyIdOf('songs/late.sl', 'b: $sine(1)'),
-        );
-    });
-});
-
-describe('the histories of untitled buffers', () => {
-    it('stay in memory until the buffer is saved, then go on in its file', async () => {
-        const changed = vi.fn();
-        const store = new HistoryStore(root, { onChanged: changed });
-        const history = (await store.open('untitled-1'))!;
-        store.append(history, update('one', 'a: $sine(1)'));
-        await store.flush();
-        expect(fs.existsSync(shoreline())).toBe(false);
-        expect(changed).toHaveBeenCalledWith('untitled-1');
-        expect((await store.read('untitled-1'))!.fold.updates.size).toBe(1);
-
-        const file = patch('songs/new.sl');
-        const id = store.headerId(file, true)!;
-        fs.writeFileSync(file, stampPatchVersionSource('x', '1.0.0', id));
-        await store.savedAs('untitled-1', file);
-        await store.flush();
-        expect(await store.read('untitled-1')).toBeNull();
-        expect(await store.open(file)).toBe(history);
-        expect(history.historyId).toBe(id);
-        expect(recordsOf(id).map((r) => r.t)).toEqual(['path', 'u']);
-        const reopened = await new HistoryStore(root).open(file);
-        expect(reopened).toMatchObject({
-            historyId: id,
-            updateHead: { id: 'one' },
-        });
-    });
-
-    it('replace the history of a file they are saved over', async () => {
+    it('goes on in one history while the patch’s file is gone and once it is back', async () => {
         const file = patch('songs/a.sl');
+        const first = new HistoryStore(root);
+        const { historyId } = (await first.open(file))!;
+        await first.flush();
+        fs.rmSync(file);
+
         const store = new HistoryStore(root);
-        const old = (await store.open(file))!;
-        const history = (await store.open('untitled-1'))!;
-        store.append(history, update('one', 'a: $sine(1)'));
-        const id = store.headerId(file, true)!;
-        expect(id).not.toBe(old.historyId);
-        fs.writeFileSync(file, stampPatchVersionSource('x', '1.0.0', id));
-        await store.savedAs('untitled-1', file);
-        await store.flush();
-        for (const s of [store, new HistoryStore(root)]) {
-            expect((await s.open(file))!.historyId).toBe(id);
-        }
+        const history = (await store.open(file))!;
+        expect(history.historyId).toBe(historyId);
+        store.append(history, update('played', 'a: $sine(1)'));
+        expect(store.headerId(file, false)).toBe(historyId);
+        fs.writeFileSync(file, 'a: $sine(1)');
+        expect((await store.read(file))!.fold.updates.size).toBe(1);
     });
 
-    it('are not taken by a file saved from a buffer that never played', async () => {
-        const file = patch('songs/a.sl');
+    it('starts a history for a patch whose file is gone, which a read does not', async () => {
+        const file = patch('songs/late.sl');
         const store = new HistoryStore(root);
-        const old = (await store.open(file))!;
-        const id = store.headerId(file, true)!;
-        fs.writeFileSync(file, stampPatchVersionSource('x', '1.0.0', id));
-        await store.savedAs('untitled-1', file);
         expect(await store.read(file)).toBeNull();
-        expect((await store.open(file))!.historyId).not.toBe(old.historyId);
-    });
-
-    it('outlive a change of workspace', async () => {
-        const untitled: UntitledHistories = new Map();
-        const history = await new HistoryStore(root, { untitled }).open(
-            'untitled-1',
-        );
-        expect(
-            await new HistoryStore(root, { untitled }).open('untitled-1'),
-        ).toBe(history);
+        const history = (await store.open(file))!;
+        store.append(history, update('played', 'b: $sine(1)'));
+        await store.flush();
+        const id = store.headerId(file, false);
+        fs.writeFileSync(file, stampPatchVersionSource('x', '1.0.0', id));
+        for (const s of [store, new HistoryStore(root)]) {
+            expect((await s.read(file))!.fold.updates.size).toBe(1);
+        }
     });
 });

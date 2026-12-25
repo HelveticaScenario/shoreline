@@ -37,7 +37,7 @@ const api = vi.hoisted(() => ({
         watchOpenFiles: vi.fn(),
         writeFile: vi.fn(),
     },
-    history: { untitledClosed: vi.fn() },
+    history: { buffersReopened: vi.fn(), untitledClosed: vi.fn() },
     showUnsavedChangesDialog: vi.fn(),
 }));
 
@@ -595,6 +595,34 @@ describe('external changes to open files', () => {
         emitFileChange(`${WORKSPACE}/a.mjs`, 'same');
 
         expect(hookRef.current.buffers[0].dirty).toBe(false);
+    });
+});
+
+describe('the buffers that come back unsaved', () => {
+    test('are named once, with their text, so their histories go on from it', () => {
+        window.localStorage.setItem(
+            'modular_unsaved_buffers',
+            JSON.stringify([
+                {
+                    content: 'mine',
+                    filePath: `${WORKSPACE}/a.sl`,
+                    id: `${WORKSPACE}/a.sl`,
+                    kind: 'file',
+                    savedContent: 'disk',
+                },
+                { content: 'new', id: 'untitled-2', kind: 'untitled' },
+            ]),
+        );
+        const hookRef = renderBuffersHook();
+        act(() => hookRef.current.createUntitledFile());
+        expect(api.history.buffersReopened.mock.calls).toEqual([
+            [
+                [
+                    { patch: `${WORKSPACE}/a.sl`, text: 'mine' },
+                    { patch: 'untitled-2', text: 'new' },
+                ],
+            ],
+        ]);
     });
 });
 
