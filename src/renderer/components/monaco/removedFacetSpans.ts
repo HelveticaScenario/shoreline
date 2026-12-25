@@ -20,12 +20,9 @@ function mentionOf(
     return -1;
 }
 
-/** `span` without the whitespace at its ends; empty at its start if all blank. */
+/** `span` without the whitespace at its ends. */
 function trimmed(source: string, { end, start }: SourceSpan): SourceSpan {
     const text = source.slice(start, end);
-    if (text.trim() === '') {
-        return { end: start, start };
-    }
     return {
         end: start + text.trimEnd().length,
         start: end - text.trimStart().length,
@@ -35,7 +32,8 @@ function trimmed(source: string, { end, start }: SourceSpan): SourceSpan {
 /**
  * The part of the text to mark for each removed facet. Neighbouring removed
  * chain steps all span the same gap, so each commented-out one takes the
- * lines from its own name to the next one's.
+ * lines from its own name to the next one's. The place of any other is empty,
+ * at the start of its span.
  */
 export function visibleRemovedSpans(
     source: string,
@@ -56,7 +54,11 @@ export function visibleRemovedSpans(
     }
     return new Map(
         removed.map((facet) => {
-            const start = starts.get(facet) ?? facet.span.start;
+            const start = starts.get(facet);
+            if (start === undefined) {
+                const at = facet.span.start;
+                return [facet, { end: at, start: at }];
+            }
             const next = [...starts.values()].filter(
                 (s) => s > start && s < facet.span.end,
             );

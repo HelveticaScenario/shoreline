@@ -63,7 +63,10 @@ describe('computeLiveBufferVisuals', () => {
                 facetId: f.facetId,
                 isSelf: f.isSelf,
                 ownerName: f.ownerName,
-                text: live.slice(f.startColumn - 1, f.endColumn - 1),
+                text: live.slice(
+                    f.range.startColumn - 1,
+                    f.range.endColumn - 1,
+                ),
             })),
         ).toEqual([
             {
@@ -113,7 +116,7 @@ describe('computeLiveBufferVisuals', () => {
         ]);
     });
 
-    it('leaves a slot with a syntax error out of the dirty facets', () => {
+    it('tells a slot with a syntax error apart from the dirty facets', () => {
         const playing = "good: $saw('c2')";
         const live = [
             "good: $saw('c2')",
@@ -121,7 +124,7 @@ describe('computeLiveBufferVisuals', () => {
             "peerNew: $sine('e4')",
         ].join('\n');
 
-        const { dirtyFacets } = computeLiveBufferVisuals(live, {
+        const { broken, dirtyFacets } = computeLiveBufferVisuals(live, {
             claims: {
                 'track:peerNew': {
                     peerId: 'peer-b',
@@ -139,15 +142,26 @@ describe('computeLiveBufferVisuals', () => {
         expect(dirtyFacets.map((f) => [f.slotId, f.kind, f.message])).toEqual([
             ['track:peerNew', 'added', 'New slot · Sam'],
         ]);
+        expect(
+            broken.map(({ end, start }) => live.slice(start, end).trim()),
+        ).toEqual(['bad: $saw(']);
     });
 });
 
 describe('dirtyHighlights', () => {
+    const rangeTo = (
+        endColumn: number,
+        endLineNumber = 1,
+        startColumn = 1,
+    ) => ({
+        endColumn,
+        endLineNumber,
+        startColumn,
+        startLineNumber: 1,
+    });
     const facet = (
         overrides: Partial<LiveDirtyFacetVisual>,
     ): LiveDirtyFacetVisual => ({
-        endColumn: 10,
-        endLine: 1,
         facetId: 'track:a::x',
         isOrphaned: false,
         isSelf: true,
@@ -157,16 +171,16 @@ describe('dirtyHighlights', () => {
         ownerName: 'you',
         ownerPeerId: 'peer-a',
         playing: '800',
+        range: rangeTo(10),
         slotId: 'track:a',
-        startColumn: 1,
-        startLine: 1,
+        statement: rangeTo(12),
         ...overrides,
     });
 
     const groupOf = (
         overrides: Partial<LiveDirtyFacetVisual>,
-        connected: boolean,
-    ) => dirtyHighlights([facet(overrides)], connected)[0].group;
+        isShared: boolean,
+    ) => dirtyHighlights([facet(overrides)], isShared)[0].group;
 
     it('tells whose edit each facet is', () => {
         const theirs = { isSelf: false, ownerPeerId: 'peer-b' };
@@ -181,26 +195,20 @@ describe('dirtyHighlights', () => {
     it('covers the whole facet, and says where nothing is left of it', () => {
         const [edited, removed, commentedOut] = dirtyHighlights(
             [
-                facet({ endColumn: 13, endLine: 3 }),
+                facet({ range: rangeTo(13, 3) }),
                 facet({
-                    endColumn: 6,
                     kind: 'removed',
                     playing: '.reverb(2)',
-                    startColumn: 6,
+                    range: rangeTo(6, 1, 6),
                 }),
-                facet({ endColumn: 9, kind: 'removed', startColumn: 6 }),
+                facet({ kind: 'removed', range: rangeTo(9, 1, 6) }),
             ],
             true,
         );
         expect(edited).toMatchObject({
             ghost: '800',
             isRemoved: false,
-            range: {
-                endColumn: 13,
-                endLineNumber: 3,
-                startColumn: 1,
-                startLineNumber: 1,
-            },
+            range: rangeTo(13, 3),
         });
         expect(removed).toMatchObject({ ghost: '.reverb(2)', isRemoved: true });
         expect(commentedOut).toMatchObject({ ghost: null, isRemoved: false });
@@ -224,6 +232,10 @@ describe('dirtyHighlights', () => {
         ['squash: { threshold: 1, ratio: 4, mix: 2 }', 'squash: {...}'],
         ['[$saw(1), $sine(2), $tri(3), $pulse(4)]', '[...]'],
         ['$`c2 eb2 <g2 bb2> f2 ab2 c3 d3 f3`', '$`c2 eb2 <g2 bb2> f2 ab2 c3…'],
+        [
+            `'${'a'.repeat(25)}\u{1f469}\u200d\u{1f3a4}bcd'`,
+            `'${'a'.repeat(25)}\u{1f469}\u200d\u{1f3a4}…`,
+        ],
     ])('shortens %s to %s', (playing, expected) => {
         expect(dirtyHighlights([facet({ playing })], true)[0].ghost).toBe(
             expected,

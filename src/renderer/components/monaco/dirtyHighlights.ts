@@ -1,12 +1,20 @@
 import type { IRange } from 'monaco-editor';
 import type { LiveDirtyFacetVisual } from './liveSlotStatus';
 
-/** Whose edit a highlight marks, which sets its color. */
+/**
+ * Whose edit a highlight marks, which sets its color. `unclaimed` is one in
+ * shared code that the host has yet to say whose it is: for a moment after it
+ * is typed, and longer for what was unplayed when the session began. What
+ * differs from an update in the history is no one's either.
+ */
 export type DirtyHighlightGroup = 'self' | 'other' | 'orphaned' | 'unclaimed';
 
 export interface DirtyHighlight {
+    slotId: string;
     group: DirtyHighlightGroup;
     range: IRange;
+    /** The statement it is in, or null for a statement that is not in the text. */
+    statement: IRange | null;
     /** Markdown: what the edit is, whose, and all of the code that plays. */
     hover: string;
     /** The code that plays, in short, to show after `range`. */
@@ -22,6 +30,9 @@ export interface DirtyHighlight {
 const GHOST_LENGTH = 28;
 /** For code that has a line to itself. */
 const LINE_LENGTH = 80;
+
+/** Splits text where a reader would, so that no emoji is cut in two. */
+const CHARACTERS = new Intl.Segmenter();
 
 /** Text in quotes, or one character. */
 const TEXT_OR_CHAR = /(['"`])(?:\\[^]|(?!\1)[^\\])*\1|[^]/g;
@@ -58,10 +69,16 @@ function shorten(code: string, length: number): string {
     if (line.length <= length) {
         return line;
     }
-    const outline = collapse(line);
+    const outline = Array.from(
+        CHARACTERS.segment(collapse(line)),
+        ({ segment }) => segment,
+    );
     return outline.length > length
-        ? `${outline.slice(0, length - 1).trimEnd()}…`
-        : outline;
+        ? `${outline
+              .slice(0, length - 1)
+              .join('')
+              .trimEnd()}…`
+        : outline.join('');
 }
 
 /** A code block of `code`, fenced by more backticks than it holds in a row. */
@@ -73,7 +90,7 @@ function codeBlock(code: string): string {
 
 function groupOf(
     facet: LiveDirtyFacetVisual,
-    connected: boolean,
+    isShared: boolean,
 ): DirtyHighlightGroup {
     if (facet.isOrphaned) {
         return 'orphaned';
@@ -81,22 +98,24 @@ function groupOf(
     if (facet.ownerPeerId && !facet.isSelf) {
         return 'other';
     }
-    return connected && !facet.ownerPeerId ? 'unclaimed' : 'self';
+    return isShared && !facet.ownerPeerId ? 'unclaimed' : 'self';
 }
 
 /**
  * One highlight per dirty facet; Monaco joins those of one group that touch.
+ * Edits that no one claimed are the user's own unless the code `isShared`.
  * `heading` says on hover where the code of a ghost is.
  */
 export function dirtyHighlights(
     facets: readonly LiveDirtyFacetVisual[],
-    connected: boolean,
+    isShared: boolean,
     heading = 'Playing',
 ): DirtyHighlight[] {
     return facets.map((facet) => {
+        const { range, slotId, statement } = facet;
         const isEmpty =
-            facet.startLine === facet.endLine &&
-            facet.startColumn === facet.endColumn;
+            range.startLineNumber === range.endLineNumber &&
+            range.startColumn === range.endColumn;
         // A step taken out by commenting it still shows what it was.
         const isCommentedOut = facet.kind === 'removed' && !isEmpty;
         const afterLine = facet.afterLine ?? null;
@@ -107,19 +126,16 @@ export function dirtyHighlights(
                 : `${facet.message}\n\n${heading}:\n\n${code(facet.playing)}`;
         return {
             afterLine,
-            group: groupOf(facet, connected),
+            group: groupOf(facet, isShared),
             ghost:
                 facet.playing === null || isCommentedOut
                     ? null
                     : `${facet.joint?.before ?? ''}${shorten(facet.playing, length)}${facet.joint?.after ?? ''}`,
             hover: messageWith(codeBlock),
             isRemoved: facet.kind === 'removed' && isEmpty,
-            range: {
-                endColumn: facet.endColumn,
-                endLineNumber: facet.endLine,
-                startColumn: facet.startColumn,
-                startLineNumber: facet.startLine,
-            },
+            range,
+            slotId,
+            statement,
             title: messageWith((playing) => playing),
         };
     });

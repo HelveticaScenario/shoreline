@@ -1,4 +1,4 @@
-import type { editor } from 'monaco-editor';
+import type { editor, IRange } from 'monaco-editor';
 import { tokens } from '../../design/tokens';
 import { classNames } from '../ui/classNames';
 import type { Monaco } from '../../hooks/useCustomMonaco';
@@ -80,6 +80,17 @@ function decorationOf(
     };
 }
 
+/** What `show` takes into account beside the highlights. */
+interface ShowOptions {
+    /** The line of the text to keep where it is on the screen, if it is in view. */
+    heldLine?: number | null;
+    /**
+     * Whether an earlier highlight stays as it is, moved with its code. One
+     * whose statement went from the text never does.
+     */
+    stays?: (statement: IRange, slotId: string) => boolean;
+}
+
 /**
  * Draws highlights in `ed`: an outline around the code of each, then a ghost
  * of the code it stands for, struck through where nothing replaces that. A
@@ -90,21 +101,65 @@ export function createDirtyMarks(
     monaco: Monaco,
 ) {
     const decorations = ed.createDecorationsCollection([]);
+    /** The statement of each highlight, as edits move it. */
+    const statements = ed.createDecorationsCollection([]);
     const zones = createRemovedSlotZones(ed);
+    let shown: readonly DirtyHighlight[] = [];
+
+    const show = (
+        highlights: readonly DirtyHighlight[],
+        { heldLine = null, stays = () => false }: ShowOptions = {},
+    ) => {
+        const staying = shown.flatMap((highlight, i) => {
+            const range = decorations.getRange(i);
+            const statement = statements.getRange(i);
+            return highlight.statement &&
+                range &&
+                statement &&
+                !statement.isEmpty() &&
+                stays(statement, highlight.slotId)
+                ? [{ ...highlight, range, statement }]
+                : [];
+        });
+        shown = [...highlights, ...staying];
+        zones.show(
+            shown
+                .filter(({ afterLine }) => afterLine !== null)
+                .map((highlight) => ({
+                    afterLine: highlight.afterLine,
+                    className: ghostClass(highlight),
+                    ghost: highlight.ghost,
+                    title: highlight.title,
+                })),
+            heldLine,
+        );
+        decorations.set(shown.map((each) => decorationOf(monaco, each)));
+        statements.set(
+            shown.map(({ range, statement }) => ({
+                options: {},
+                range: statement ?? range,
+            })),
+        );
+    };
+
     return {
-        clear: () => {
-            decorations.clear();
-            zones.show([]);
+        clear: () => show([]),
+        /** How many lines are above each statement on a line of its own, by id. */
+        removedLines: () => {
+            const lines = new Map<string, number>();
+            shown.forEach(({ afterLine, slotId }, i) => {
+                const range = decorations.getRange(i);
+                if (afterLine !== null && range) {
+                    lines.set(
+                        slotId,
+                        afterLine === 0 ? 0 : range.startLineNumber,
+                    );
+                }
+            });
+            return lines;
         },
         /** Forgets the marks of a model that is gone, as the editor does. */
         reset: zones.reset,
-        show: (highlights: readonly DirtyHighlight[]) => {
-            zones.show(
-                highlights.filter(({ afterLine }) => afterLine !== null),
-            );
-            decorations.set(
-                highlights.map((highlight) => decorationOf(monaco, highlight)),
-            );
-        },
+        show,
     };
 }

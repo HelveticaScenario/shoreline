@@ -38,8 +38,11 @@ describe('visibleRemovedSpans', () => {
         });
     });
 
-    it('is empty where a step was deleted', () => {
-        const live = COMMITTED.replace('\n  .hpf(300)', '');
-        expect(shown(COMMITTED, live)).toEqual({ hpf: '' });
-    });
+    it.each(['', ' // root', '\n  // the low end\n'])(
+        'is empty where a step was deleted, beside the comment "%s"',
+        (comment) => {
+            const live = COMMITTED.replace('\n  .hpf(300)', comment);
+            expect(shown(COMMITTED, live)).toEqual({ hpf: '' });
+        },
+    );
 });

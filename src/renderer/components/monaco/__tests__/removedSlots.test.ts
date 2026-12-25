@@ -9,21 +9,21 @@ lead: $sine('c4')
 kick: $sine(1)
 `;
 
-const highlightsOf = (source: string, caretLine?: number) =>
+type Shown = Parameters<typeof computeLiveBufferVisuals>[1];
+
+const highlightsOf = (source: string, options: Partial<Shown> = {}) =>
     dirtyHighlights(
-        computeLiveBufferVisuals(source, {
-            caretLine,
-            playing: PLAYING,
-        }).dirtyFacets,
+        computeLiveBufferVisuals(source, { playing: PLAYING, ...options })
+            .dirtyFacets,
         false,
     );
 
 /** `source` as shown, with what is gone from it in `~` where it is shown. */
-function shown(source: string, caretLine?: number): string {
+function shown(source: string, options?: Partial<Shown>): string {
     const lines = source.split('\n');
     for (const { afterLine, ghost } of highlightsOf(
         source,
-        caretLine,
+        options,
     ).toReversed()) {
         if (afterLine !== null) {
             lines.splice(afterLine, 0, `~${ghost}~`);
@@ -59,15 +59,43 @@ describe('statements that play and are gone from the text', () => {
 
     it('show below the caret, which stays where it is', () => {
         const live = [N, BASS, '', '', KICK].join('\n');
-        expect(shown(live, 3)).toBe([N, BASS, '', LEAD, '', KICK].join('\n'));
-        expect(shown(live, 5)).toBe([N, BASS, LEAD, '', '', KICK].join('\n'));
-        expect(shown(`${N}\n${BASS}\n`, 3)).toBe(
+        expect(shown(live, { caretLine: 3 })).toBe(
+            [N, BASS, '', LEAD, '', KICK].join('\n'),
+        );
+        expect(shown(live, { caretLine: 5 })).toBe(
+            [N, BASS, LEAD, '', '', KICK].join('\n'),
+        );
+        expect(shown(`${N}\n${BASS}\n`, { caretLine: 3 })).toBe(
             [N, BASS, '', LEAD, `~${KICK}~`].join('\n'),
         );
     });
 
     it('do not show while the code there may still be them', () => {
         expect(shown([N, BASS, 'lead: ', KICK].join('\n'))).not.toContain('~');
+    });
+
+    it('stay where they are shown between the statements around them', () => {
+        const at = (afterLine: number, ...live: string[]) =>
+            shown(live.join('\n'), {
+                caretLine: 3,
+                shownAt: new Map([['track:lead', afterLine]]),
+            });
+        const PAD = 'pad: $saw(2)';
+        expect(at(2, N, BASS, '', KICK)).toBe(
+            [N, BASS, LEAD, '', KICK].join('\n'),
+        );
+        expect(at(2, N, BASS, PAD, KICK)).toBe(
+            [N, BASS, LEAD, PAD, KICK].join('\n'),
+        );
+        expect(at(2, N, BASS, 'pad: $saw(', KICK)).toBe(
+            [N, BASS, LEAD, 'pad: $saw(', KICK].join('\n'),
+        );
+        const split = 'pad: $saw(2)\n  .lpf(800)';
+        expect(at(3, N, BASS, split, KICK)).toBe(
+            [N, BASS, split, LEAD, KICK].join('\n'),
+        );
+        expect(at(1, N, BASS, KICK)).toBe([N, BASS, LEAD, KICK].join('\n'));
+        expect(at(3, N, BASS, KICK)).toBe([N, BASS, LEAD, KICK].join('\n'));
     });
 
     it('mark the comment that holds them', () => {

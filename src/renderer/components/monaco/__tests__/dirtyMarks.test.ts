@@ -1,69 +1,43 @@
 // @vitest-environment jsdom
 
-import type { editor } from 'monaco-editor';
 import { describe, expect, it, vi } from 'vitest';
-import type { Monaco } from '../../../hooks/useCustomMonaco';
 import type { DirtyHighlight } from '../dirtyHighlights';
+import { layoutEditor, monaco } from './layoutEditor';
 
 vi.mock('../slotDiffHighlights.css', () => ({}));
 
 import { createDirtyMarks } from '../dirtyMarks';
 
-const monaco = {
-    editor: {
-        InjectedTextCursorStops: { Left: 'left' },
-        OverviewRulerLane: { Left: 'left' },
-        TrackedRangeStickiness: {
-            GrowsOnlyWhenTypingAfter: 'grows after',
-            NeverGrowsWhenTypingAtEdges: 'never grows',
-        },
-    },
-} as unknown as Monaco;
+const { TrackedRangeStickiness } = monaco.editor;
 
-function drawn(...highlights: Partial<DirtyHighlight>[]) {
-    const set = vi.fn<(d: editor.IModelDeltaDecoration[]) => void>();
-    const lines: editor.IViewZone[] = [];
-    const ed = {
-        applyFontInfo: () => {},
-        changeViewZones: (
-            change: (accessor: editor.IViewZoneChangeAccessor) => void,
-        ) =>
-            change({
-                addZone: (zone) => String(lines.push(zone)),
-                layoutZone: () => {},
-                removeZone: () => {},
-            }),
-        createDecorationsCollection: () => ({ clear: () => {}, set }),
-        getScrollTop: () => 0,
-        getTopForLineNumber: () => 0,
-        getVisibleRanges: () => [],
-    } as unknown as editor.IStandaloneCodeEditor;
-    createDirtyMarks(ed, monaco).show(
-        highlights.map((highlight) => ({
+function drawn(highlight: Partial<DirtyHighlight>) {
+    const text = layoutEditor("a: $saw(1)\nb: $saw(2)\nc: $saw('c')");
+    const statement = {
+        endColumn: 11,
+        endLineNumber: 1,
+        startColumn: 1,
+        startLineNumber: 1,
+    };
+    createDirtyMarks(text.editor, monaco).show([
+        {
             afterLine: null,
             ghost: '800',
             group: 'self',
             hover: 'Unapplied cutoff edit',
             isRemoved: false,
-            range: {
-                endColumn: 9,
-                endLineNumber: 1,
-                startColumn: 5,
-                startLineNumber: 1,
-            },
+            range: { ...statement, endColumn: 9, startColumn: 5 },
+            slotId: 'track:a',
+            statement,
             title: 'Unapplied cutoff edit',
             ...highlight,
-        })),
-    );
-    return {
-        decorations: set.mock.lastCall![0].map(({ options }) => options),
-        lines,
-    };
+        },
+    ]);
+    return { options: text.options()[0], shown: text.shown() };
 }
 
 describe('createDirtyMarks', () => {
     it('outlines an edit and its ghost together on one line', () => {
-        const [{ after, className, stickiness }] = drawn({}).decorations;
+        const { after, className, stickiness } = drawn({}).options;
         expect(className).toBe(
             'shoreline-dirty-span shoreline-dirty-span--self shoreline-dirty-span--joined',
         );
@@ -72,7 +46,9 @@ describe('createDirtyMarks', () => {
             inlineClassName:
                 'shoreline-playing-ghost shoreline-playing-ghost--self shoreline-playing-ghost--replaced shoreline-dirty-span shoreline-dirty-span--self shoreline-playing-ghost--joined',
         });
-        expect(stickiness).toBe('grows after');
+        expect(stickiness).toBe(
+            TrackedRangeStickiness.GrowsOnlyWhenTypingAfter,
+        );
     });
 
     it('closes the outline of an edit over several lines before its ghost', () => {
@@ -82,29 +58,28 @@ describe('createDirtyMarks', () => {
             startColumn: 5,
             startLineNumber: 1,
         };
-        const [{ after, className }] = drawn({ range }).decorations;
+        const { after, className } = drawn({ range }).options;
         expect(className).not.toContain('--joined');
         expect(after?.inlineClassName).not.toContain('--joined');
     });
 
     it('only outlines code that nothing plays in place of', () => {
-        const [{ after, className, stickiness }] = drawn({
+        const { after, className, stickiness } = drawn({
             ghost: null,
             group: 'other',
-        }).decorations;
+        }).options;
         expect(className).toBe(
             'shoreline-dirty-span shoreline-dirty-span--other',
         );
-        expect(after).toBeUndefined();
-        expect(stickiness).toBe('never grows');
+        expect(after).toBeNull();
+        expect(stickiness).toBe(
+            TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+        );
     });
 
     it('strikes through code that nothing replaces, with no outline or arrow', () => {
-        const [options] = drawn({
-            ghost: '.lpf(800)',
-            isRemoved: true,
-        }).decorations;
-        expect(options.className).toBeUndefined();
+        const { options } = drawn({ ghost: '.lpf(800)', isRemoved: true });
+        expect(options.className).toBeNull();
         expect(options.showIfCollapsed).toBe(true);
         expect(options.after).toMatchObject({
             content: '.lpf(800)',
@@ -114,17 +89,14 @@ describe('createDirtyMarks', () => {
     });
 
     it('gives a statement gone from the text a line of its own', () => {
-        const { decorations, lines } = drawn({
+        const { options, shown } = drawn({
             afterLine: 2,
             ghost: "lead: $sine('c4')",
             isRemoved: true,
         });
-        expect(decorations[0].after).toBeUndefined();
-        expect(lines).toHaveLength(1);
-        expect(lines[0]).toMatchObject({
-            afterLineNumber: 2,
-            heightInLines: 1,
-        });
-        expect(lines[0].domNode.textContent).toBe("lead: $sine('c4')");
+        expect(options.after).toBeNull();
+        expect(shown).toBe(
+            "a: $saw(1)\nb: $saw(2)\n~ lead: $sine('c4')\nc: $saw('c')",
+        );
     });
 });

@@ -4,20 +4,22 @@ import type { DirtyHighlight } from './dirtyHighlights';
 /** Puts them below the panels and scopes of the line they come after. */
 const LAST = 100_000;
 
-type RemovedLine = Pick<
+interface RemovedLine extends Pick<
     DirtyHighlight,
-    'afterLine' | 'ghost' | 'group' | 'title'
->;
+    'afterLine' | 'ghost' | 'title'
+> {
+    className: string;
+}
 
 function zoneDom(
     ed: editor.IStandaloneCodeEditor,
-    { ghost, group, title }: RemovedLine,
+    { className, ghost, title }: RemovedLine,
 ): HTMLElement {
     const line = document.createElement('div');
     line.className = 'shoreline-removed-line';
     ed.applyFontInfo(line);
     const code = document.createElement('span');
-    code.className = `shoreline-playing-ghost shoreline-playing-ghost--${group} shoreline-playing-ghost--removed`;
+    code.className = className;
     code.textContent = ghost;
     code.title = title;
     line.append(code);
@@ -32,23 +34,33 @@ export function createRemovedSlotZones(ed: editor.IStandaloneCodeEditor) {
     let ids: string[] = [];
     let shown = '[]';
 
-    const show = (removed: readonly RemovedLine[]) => {
-        const lines = removed.map(({ afterLine, ghost, group, title }) => ({
-            afterLine,
-            ghost,
-            group,
-            title,
-        }));
-        const key = JSON.stringify(lines);
-        if (key === shown) {
+    /**
+     * Shows `lines` in place of those before. Line `heldLine` stays where it is
+     * on the screen while it is in view, as far as the editor can scroll: at
+     * its very top, a line that goes from above still moves it up.
+     */
+    const show = (lines: readonly RemovedLine[], heldLine: number | null) => {
+        if (lines.length === 0 && ids.length === 0) {
             return;
         }
-        shown = key;
-        // What is on screen stays where it is when lines above it come or go.
+        const inView = ed.getVisibleRanges();
+        const isHeld =
+            heldLine !== null &&
+            inView.some(
+                ({ endLineNumber, startLineNumber }) =>
+                    startLineNumber <= heldLine && heldLine <= endLineNumber,
+            );
+        // Without it the first line in view stays, unless nothing is above that.
+        const fixed = isHeld ? heldLine : (inView[0]?.startLineNumber ?? 1);
         const top = ed.getScrollTop();
-        const first = ed.getVisibleRanges()[0]?.startLineNumber ?? 1;
-        const before = ed.getTopForLineNumber(first);
+        const before = ed.getTopForLineNumber(fixed);
+        const key = JSON.stringify(lines);
         ed.changeViewZones((accessor) => {
+            if (key === shown) {
+                // Edits to the lines around them can have moved them.
+                ids.forEach((id) => accessor.layoutZone(id));
+                return;
+            }
             ids.forEach((id) => accessor.removeZone(id));
             ids = lines.map((line, i) =>
                 accessor.addZone({
@@ -59,8 +71,9 @@ export function createRemovedSlotZones(ed: editor.IStandaloneCodeEditor) {
                 }),
             );
         });
-        const moved = ed.getTopForLineNumber(first) - before;
-        if (top > 0 && moved !== 0) {
+        shown = key;
+        const moved = ed.getTopForLineNumber(fixed) - before;
+        if (moved !== 0 && (isHeld || top > 0)) {
             ed.setScrollTop(top + moved);
         }
     };

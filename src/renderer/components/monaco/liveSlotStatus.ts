@@ -6,13 +6,15 @@ import {
     readPatchTree,
     type DirtyFacetKind,
     type ItemJoint,
+    type SourceSpan,
 } from '@shoreline/lang';
+import type { IRange } from 'monaco-editor';
 import { slotTextsOf } from '../../../shared/patchSlots';
 import type {
     BufferSlotClaims,
     SessionPeer,
 } from '../../../shared/sessionTypes';
-import { createDirtyFacetPusher } from './liveDirtyFacets';
+import { dirtyFacetVisuals } from './liveDirtyFacets';
 import { visibleRemovedSpans } from './removedFacetSpans';
 import { removedSlots } from './removedSlots';
 
@@ -21,15 +23,11 @@ export interface LiveDirtyFacetVisual {
     facetId: string;
     kind: DirtyFacetKind;
     label: string;
-    /** 1-based start line of the dirty code span. */
-    startLine: number;
-    /** 1-based start column of the dirty code span. */
-    startColumn: number;
-    /** 1-based end line of the dirty code span. */
-    endLine: number;
-    /** 1-based end column of the dirty code span. */
-    endColumn: number;
-    /** The peer who last edited it in a multiplayer session; null if solo / unclaimed. */
+    /** The dirty code. */
+    range: IRange;
+    /** The statement it is in, or null for a statement that is not in the text. */
+    statement: IRange | null;
+    /** The peer who last edited it; null outside a session, or while no one is known to have. */
     ownerPeerId: string | null;
     /** Null when the owner is not in the session. */
     ownerName: string | null;
@@ -48,21 +46,32 @@ export interface LiveDirtyFacetVisual {
     joint?: ItemJoint;
 }
 
-export interface LiveBufferVisuals {
-    /** Exact in-code dirty expression/facet highlights + owner metadata. */
+interface LiveBufferVisuals {
     dirtyFacets: LiveDirtyFacetVisual[];
+    /** The text that does not parse, which hides what is edited in it. */
+    broken: SourceSpan[];
 }
+
+const NOWHERE: ReadonlyMap<string, number> = new Map();
 
 /**
  * The exact in-code spans of unapplied edits in `source` against the patch
  * that plays (mute/solo, patterns, params, slider values, EQ and keyframes,
- * track options, or new slots), with owner peer metadata so the editor outlines what is dirty and who claimed it. A slot that does not
- * parse has no spans: its diagnostics say what is wrong. Last come the slots
- * that play and are not in `source`.
+ * track options, or new slots), with owner peer metadata so the editor
+ * outlines what is dirty and who claimed it. Last come the slots that play and
+ * are not in `source`.
  */
 export function computeLiveBufferVisuals(
     source: string,
-    options: {
+    {
+        caretLine = null,
+        claims,
+        peers = [],
+        playing,
+        schemas = [],
+        selfId,
+        shownAt = NOWHERE,
+    }: {
         /** The patch that plays. */
         playing: string;
         claims?: BufferSlotClaims;
@@ -71,78 +80,63 @@ export function computeLiveBufferVisuals(
         schemas?: readonly ModuleSchema[];
         /** The 1-based line of the caret, if it is in `source`. */
         caretLine?: number | null;
+        /**
+         * Where slots that are not in `source` are shown, by id, as how many
+         * lines are above each.
+         */
+        shownAt?: ReadonlyMap<string, number>;
     },
 ): LiveBufferVisuals {
-    const {
-        caretLine = null,
-        claims,
-        peers,
-        playing,
-        schemas,
-        selfId,
-    } = options;
-    const tree = readPatchTree(source);
+    const { slots } = readPatchTree(source);
     const played = slotTextsOf(playing);
     const lines = new LineIndex(source);
     const paramResolver =
-        schemas && schemas.length > 0
-            ? createFacetParamResolver(schemas)
-            : undefined;
-    const peerById = new Map((peers ?? []).map((p) => [p.id, p]));
+        schemas.length > 0 ? createFacetParamResolver(schemas) : undefined;
+    const visualOf = dirtyFacetVisuals({ claims, lines, peers, selfId });
 
-    const dirtyFacets: LiveDirtyFacetVisual[] = [];
-
-    const pushDirtyFacet = createDirtyFacetPusher(dirtyFacets, {
-        claims,
-        lines,
-        peerById,
-        selfId,
-        source,
-    });
-
-    for (const slot of tree.slots) {
+    const edited = slots.flatMap((slot) => {
         if (slot.kind === 'type' || slot.broken) {
-            continue;
+            return [];
         }
-        const committedText = played.get(slot.id);
+        const { id: slotId, sourceText, span: statement } = slot;
+        const committedText = played.get(slotId);
         if (committedText === undefined) {
-            pushDirtyFacet(
-                {
-                    committedSpan: null,
-                    committedText: null,
-                    facetId: slot.id,
-                    kind: 'added',
-                    label: 'new',
-                    slotId: slot.id,
-                    span: slot.span,
-                },
-                { isNewSlot: true },
-            );
-        } else if (committedText !== slot.sourceText) {
-            const facets = diffSlotFacets(
-                committedText,
-                slot.sourceText,
-                slot.id,
-                slot.span.start,
-                paramResolver,
-            );
-            const removedSpans = visibleRemovedSpans(source, facets);
-            for (const facet of facets) {
-                const span = removedSpans.get(facet) ?? facet.span;
-                pushDirtyFacet({ ...facet, span });
-            }
+            const added = {
+                committedSpan: null,
+                committedText: null,
+                facetId: slotId,
+                kind: 'added' as const,
+                label: 'new',
+                slotId,
+                span: statement,
+            };
+            return [visualOf(added, { statement })];
         }
-    }
-
+        const facets = diffSlotFacets(
+            committedText,
+            sourceText,
+            slotId,
+            statement.start,
+            paramResolver,
+        );
+        const removedSpans = visibleRemovedSpans(source, facets);
+        return facets.map((facet) => {
+            const span = removedSpans.get(facet) ?? facet.span;
+            return visualOf({ ...facet, span }, { statement });
+        });
+    });
     const removed = removedSlots(played, {
         caretLine,
         lineIndex: lines,
-        slots: tree.slots,
+        shownAt,
+        slots,
         source,
-    });
-    for (const { afterLine, facet } of removed) {
-        pushDirtyFacet(facet, { afterLine });
-    }
+    }).map(({ afterLine, facet }) =>
+        visualOf(facet, { afterLine, statement: null }),
+    );
 
-    return { dirtyFacets };
+    return {
+        broken: slots.flatMap(({ broken, span }) => (broken ? [span] : [])),
+        dirtyFacets: [...edited, ...removed],
+    };
 }

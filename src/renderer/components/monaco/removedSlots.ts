@@ -23,6 +23,14 @@ interface LiveText {
     lineIndex: LineIndex;
     /** The 1-based line of the caret, if it is in this text. */
     caretLine: number | null;
+    /** The `afterLine` that each statement is shown at, by id. */
+    shownAt: ReadonlyMap<string, number>;
+}
+
+/** The 1-based lines that the code of a statement in the text is on. */
+interface CodeLines {
+    first: number;
+    last: number;
 }
 
 function labelOf(slotId: string): string {
@@ -52,16 +60,18 @@ function commentOf(code: string, source: string): SourceSpan | null {
 }
 
 /**
- * How many lines are above the place of `id`, which is right after whatever
- * now comes before the next statement that still plays. While the caret is on
- * a blank line there, the place is below it, so that what is shown never moves
- * the line being typed on. Null while code there does not parse, as that may
- * yet turn out to be the statement.
+ * How many lines are above the place of `id`, given the lines of each slot. One
+ * that is shown stays where it is while that is between the statements it was
+ * between, as moving it could move the line being typed on. Any other goes
+ * right after whatever comes before the next statement that still plays, but
+ * below a caret between the two. While code there does not parse it gets no
+ * place, as that code may yet turn out to be the statement.
  */
 function placeOf(
     id: string,
     committedIds: readonly string[],
-    { caretLine, lineIndex, slots, source }: LiveText,
+    code: readonly CodeLines[],
+    { caretLine, lineIndex, shownAt, slots, source }: LiveText,
 ): number | null {
     const at = committedIds.indexOf(id);
     const indexOf = (ids: readonly string[]) =>
@@ -69,21 +79,30 @@ function placeOf(
             .map((other) => slots.findIndex((slot) => slot.id === other))
             .find((index) => index !== -1);
     const next = indexOf(committedIds.slice(at + 1)) ?? slots.length;
-    const previous = indexOf(committedIds.slice(0, at).toReversed()) ?? 0;
-    if (slots.slice(Math.min(previous, next), next).some((s) => s.broken)) {
-        return null;
+    const previous = indexOf(committedIds.slice(0, at).toReversed()) ?? -1;
+    const shown = shownAt.get(id);
+    const around = slots.slice(Math.max(0, Math.min(previous, next)), next);
+    if (around.some(({ broken }) => broken)) {
+        return shown ?? null;
     }
-    const linesAbove = (offset: number) => lineIndex.positionAt(offset).line;
-    const above = slots[next - 1];
-    const below = slots[next];
-    const limit = below
-        ? linesAbove(below.span.start)
-        : linesAbove(source.length) + 1;
-    const place = above
-        ? linesAbove(above.span.start + above.sourceText.trimEnd().length) + 1
-        : limit;
-    return caretLine !== null && caretLine <= limit
-        ? Math.max(place, caretLine)
+
+    const lineAfterText = lineIndex.positionAt(source.length).line + 2;
+    if (
+        shown !== undefined &&
+        (code[previous]?.last ?? 0) <= shown &&
+        shown < (code[next]?.first ?? lineAfterText) &&
+        !code.some(({ first, last }) => first <= shown && shown < last)
+    ) {
+        return shown;
+    }
+    const codeBelow = (line: number) =>
+        code.find(({ first }) => first > line)?.first ?? lineAfterText;
+    const place = code[next - 1]?.last ?? codeBelow(0) - 1;
+    return shown === undefined &&
+        caretLine !== null &&
+        place < caretLine &&
+        caretLine < codeBelow(place)
+        ? caretLine
         : place;
 }
 
@@ -93,19 +112,26 @@ export function removedSlots(
     text: LiveText,
 ): RemovedSlot[] {
     const live = new Set(text.slots.map(({ id }) => id));
+    const lineOf = (offset: number) =>
+        text.lineIndex.positionAt(offset).line + 1;
+    const code = text.slots.map(({ sourceText, span: { start } }) => ({
+        first: lineOf(start),
+        last: lineOf(start + sourceText.trimEnd().length),
+    }));
     const ids = [...committed.keys()];
     return [...committed].flatMap(([slotId, committedText]) => {
         if (live.has(slotId)) {
             return [];
         }
         const comment = commentOf(committedText, text.source);
-        const afterLine = comment ? null : placeOf(slotId, ids, text);
+        const afterLine = comment ? null : placeOf(slotId, ids, code, text);
         if (!comment && afterLine === null) {
             return [];
         }
-        const offset = comment
-            ? 0
-            : text.lineIndex.offsetAt(Math.max(0, (afterLine ?? 0) - 1), 0);
+        // At the end of the line above it, to go down with what is typed there.
+        const offset = afterLine
+            ? text.lineIndex.offsetAt(afterLine - 1, Infinity)
+            : 0;
         return {
             afterLine,
             facet: {
