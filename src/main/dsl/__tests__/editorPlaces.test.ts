@@ -51,6 +51,12 @@ describe('the line an error names', () => {
             ['let k = 1', 'k = 2', 'k = $hzToV(-3)', 'lead: $sine(k)'],
             / \(line 3\)$/,
         ],
+        [
+            'that of its own statement, which does not parse in the editor',
+            ['let k = 1', 'k = $hzToV(-3)'],
+            ['let k = 1', 'k = 2', 'k = $hzToV(-3'],
+            / \(line 3\)$/,
+        ],
     ])('is %s', async (_which, played, editor, line) => {
         const { errors } = await refused(played, {
             editorSource: text(...editor),

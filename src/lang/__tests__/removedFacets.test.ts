@@ -54,6 +54,35 @@ it.each([
     expect(live.slice(span.start, span.end)).toBe(typed);
 });
 
+it.each([
+    [
+        'one is typed where two were',
+        'a: $saw(1).h.gain(2)',
+        { '.h': '.lpf(800)', '': '.dly(2)' },
+    ],
+    [
+        'the second of two is typed',
+        'a: $saw(1).hpf(700).dly(2).d.gain(2)',
+        { '.d': undefined, '.hpf(700)': '.lpf(800)' },
+    ],
+])('the first step replaces the first while %s', (_, live, expected) => {
+    const facets = diffSlotFacets(
+        'a: $saw(1).lpf(800).dly(2).gain(2)',
+        live,
+        'a',
+    );
+    const byText = facets.map(({ committedText, kind, span }) => [
+        kind === 'removed' ? '' : live.slice(span.start, span.end),
+        committedText ?? undefined,
+    ]);
+    expect(Object.fromEntries(byText)).toEqual(expected);
+    for (const { kind, span } of facets) {
+        if (kind === 'removed') {
+            expect(live.slice(0, span.start)).toBe('a: $saw(1).h');
+        }
+    }
+});
+
 it('reads each of a few hundred changed statements once', async () => {
     const diffAll = () => {
         for (let i = 0; i < 400; i++) {

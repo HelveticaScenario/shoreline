@@ -233,14 +233,13 @@ describe('semanticFacets', () => {
             ],
         ],
         [
-            'modules taken out and put in beside it',
+            'a module replaced and a tap put in beside it',
             '.a(1).b(2).c(3)',
             '.b(2).a(1).d(4)._out',
             [
                 ['x::order', '.a(1).b(2)', '.b(2).a(1)'],
-                ['x::d', null, '.d(4)'],
+                ['x::d', '.c(3)', '.d(4)'],
                 ['x::_out', null, '._out'],
-                ['x::c', '.c(3)', ''],
             ],
         ],
     ])('tells a new order of modules by %s', (_, from, to, changes) => {

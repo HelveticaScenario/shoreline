@@ -148,10 +148,11 @@ function startsOwnStatement(source: string, at: number): boolean {
 }
 
 /**
- * The start of a line that may be new code half typed, as the `/` of a `//` is,
- * though the statement above goes on with it.
+ * The start of a line that may be new code half typed, though the statement
+ * above goes on with it. The `/` of a `//` may be indented, as the lines of a
+ * chain are.
  */
-const MAYBE_NEW = /^(?:\/(?![/*])|[([+*-]|in\b)/;
+const MAYBE_NEW = /[ \t]*\/(?![/*])|[([+*-]|in\b/y;
 
 /**
  * Where the statement from `start`, which does not parse, may end sooner: at
@@ -176,9 +177,10 @@ function earlierEnds(
         start < tokenStart &&
         tokenStart < source.length &&
         (line === undefined || !startsOwnStatement(source, line));
-    const last = lines.findLast((at) =>
-        MAYBE_NEW.test(source.slice(at, at + 3)),
-    );
+    const last = lines.findLast((at) => {
+        MAYBE_NEW.lastIndex = at;
+        return MAYBE_NEW.test(source);
+    });
     return [
         ...(isToken ? [tokenStart] : []),
         ...(last === undefined ? [] : [last]),
@@ -362,7 +364,8 @@ export function parseRecovering(source: string): ParsedProgram {
                       ...parserOptions(looseComments),
                       sourceType: 'script',
                   });
-        body.push(...(loose ?? []));
+        // acorn-loose may end with an empty statement past the text.
+        body.push(...(loose ?? []).filter((read) => read.start < span.end));
         keep(looseComments);
         broken.push({
             ...span,

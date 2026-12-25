@@ -92,6 +92,17 @@ export function pairSlots(
     to: readonly PatchSlotNode[],
 ): ReadonlyMap<PatchSlotNode, PatchSlotNode> {
     const pairs = new Map<PatchSlotNode, PatchSlotNode>();
+    // Where nothing repeats, an ID says which statement it is.
+    if (![...from, ...to].some(({ id }) => slotKeyOf(id) !== id)) {
+        const now = new Map(to.map((slot) => [slot.id, slot]));
+        for (const a of from) {
+            const b = now.get(a.id);
+            if (b) {
+                pairs.set(a, b).set(b, a);
+            }
+        }
+        return pairs;
+    }
     const byKey = (slots: readonly PatchSlotNode[]) =>
         Map.groupBy(slots, ({ id }) => slotKeyOf(id));
     // Those still in their place come first, then those that have moved, none
@@ -115,8 +126,9 @@ export function pairSlots(
 
 /**
  * The item of `from` that `item` of `to` is, or undefined where it could be
- * another: pairing from either end must give the same one, none that is gone
- * may have been in its place, and neither may be more like another.
+ * another. An edited one is looked for between the items around it that are
+ * the same: pairing from either end must give the same one, none there may be
+ * gone, and neither may be more like another.
  */
 export function surePairOf<T extends Item>(
     from: readonly T[],

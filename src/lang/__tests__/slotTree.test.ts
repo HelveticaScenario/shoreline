@@ -17,6 +17,13 @@ const parsing = (...lines: string[]) =>
     treeOf(...lines).slots.map(({ broken, id }) => [id, broken === null]);
 
 describe('buildPatchDocumentTree', () => {
+    it('reads no statement past the end of the text', () => {
+        expect(parsing('kick: $saw(1)', '/')).toEqual([
+            ['track:kick', true],
+            ['broken:0', false],
+        ]);
+    });
+
     it('classifies slots', () => {
         const tree = treeOf(
             'type Pitch = string',

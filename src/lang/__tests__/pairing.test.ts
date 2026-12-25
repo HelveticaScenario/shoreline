@@ -77,6 +77,14 @@ describe('statements of two texts', () => {
         },
     );
 
+    it('are the same one below code half typed, whose ID they may share', () => {
+        const [kick, chain] = ['kick: $saw(1)', '$saw(2).scope()'];
+        const found = expect.arrayContaining([[chain, chain]]);
+        for (const typed of ['[', '- level (', '$saw(']) {
+            expect(pairsOf([kick, chain], [kick, typed, chain])).toEqual(found);
+        }
+    });
+
     it('that repeat are told apart by those around them', () => {
         expect(pairsOf([A, BASS, B], [A, C, BASS, 'console.log(4)'])).toEqual([
             [A, A],

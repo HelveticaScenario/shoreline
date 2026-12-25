@@ -85,7 +85,10 @@ function inlineCallsIn(
     });
 }
 
-/** The live buffer an `eq`/`keyframes` intent was made in, and its call anchor there. */
+/**
+ * The live buffer an `eq`/`keyframes` intent was made in, before the intent is
+ * written there, and its call anchor in it.
+ */
 export interface LiveControlAnchor {
     source: string;
     offset: number;

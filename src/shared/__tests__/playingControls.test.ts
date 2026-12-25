@@ -239,6 +239,26 @@ describe('an EQ that moves, of several', () => {
         }
     });
 
+    it('never changes another after two edits, by the text before it moved', () => {
+        const [A, B, C] = [
+            `$saw('c')${eq(500)}`,
+            `$sine('e')${eq(700)}`,
+            `$pulse('g')${eq(900)}`,
+        ];
+        const mix = (...items: string[]) => `m: $mix([${items.join(', ')}])`;
+        const played = mix(A, B, C);
+        const twice = `m: $saw('c')${eq(500)}${eq(800)}`;
+        const swapped = `m: $saw('c')${eq(800)}${eq(500).replace('gain: 0', 'gain: 3')}`;
+        for (const [playing, live, freq] of [
+            [played, mix(C, B), 900],
+            [played, mix(B, B, C), 700],
+            [twice, swapped, 800],
+        ] as const) {
+            const { before } = moved(playing, live, 0);
+            expect([null, to1200(playing, freq)], live).toContain(before);
+        }
+    });
+
     it('changes nothing where copies of it could be the one', () => {
         const one = `$out($saw('c')${eq(500)})`;
         expect(moved(one, `${one}\n${one}`, 1)).toEqual(both(null));
@@ -278,8 +298,9 @@ describe('an envelope that moves, in one of several like statements', () => {
         expect(setFirst(live, '7')).toBeNull();
     });
 
-    it('changes its own statement, below one that is gone', () => {
-        const live = PLAYED.split('\n')[1];
-        expect(setFirst(live, '2')).toBe(PLAYED.replace('[2', '[9'));
+    it('changes its own statement beside one that is gone', () => {
+        const [first, second] = PLAYED.split('\n');
+        expect(setFirst(first, '0')).toBe(PLAYED.replace('[0', '[9'));
+        expect(setFirst(second, '2')).toBe(PLAYED.replace('[2', '[9'));
     });
 });

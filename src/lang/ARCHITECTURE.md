@@ -59,7 +59,7 @@ Beside that line:
   refuse a patch, and its compiled form.
 - A **slot** (`slotTree.ts`, `slots/`) is one top-level statement, with an ID
   that survives edits. `readPatchTree` gives the slots of any text. Repeats of a
-  statement (`$out(…)` twice) are numbered in order, so an ID alone does not say
+  statement (`console.log(…)` twice) are numbered in order, so an ID alone does not say
   which is which in another text. `pairing.ts` does: `pairSlots` tells the
   editor, a session, history and a run's locations which statement of one text
   is which of another, and `surePairOf` tells a control which statement or call
@@ -144,8 +144,8 @@ When a statement fails:
 3. A span too deep to read is kept as text with `tooDeep: true`.
 
 A statement stays whole when it parses up to the token that cannot be read, or
-up to a line that may be new code half typed (`/`, `(`, `[`, `+`, `-`, `*` or
-`in`): the broken span starts there. Each failure tries only these two ends, so
+up to the last line before the error that may be new code half typed (it starts
+with `/`, `(`, `[`, `+`, `-`, `*` or `in`): the broken span starts there. Each failure tries only these two ends, so
 the work stays in step with the text.
 
 So a patch with one broken line still has a full program: completions, hover

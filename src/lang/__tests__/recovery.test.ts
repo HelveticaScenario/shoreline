@@ -263,6 +263,16 @@ describe('where a broken statement ends', () => {
             ],
         ),
         [
+            'an indented `/` leaves the chain above whole',
+            'kick: $saw(1)\n    .lpf(3)\n    /\nbass: $sine(1)',
+            ['    /\n'],
+        ],
+        [
+            'a `/` that ends the text leaves the statement above whole',
+            'kick: $saw(1)\n/',
+            ['/'],
+        ],
+        [
             'lines that go on with a statement are part of it',
             'kick: $saw(1)\n+ $saw(2)\n- $saw(\nbass: $sine(1)',
             ['- $saw(\n'],
