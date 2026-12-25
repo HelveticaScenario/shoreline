@@ -28,6 +28,23 @@ export function patchText(window: Page): Promise<string> {
     );
 }
 
+/**
+ * The editor's rendered lines, inlay hints included, with Monaco's
+ * non-breaking spaces normalised.
+ */
+export async function renderedText(window: Page): Promise<string> {
+    return window.evaluate(() =>
+        [...document.querySelectorAll('.monaco-editor .view-line')]
+            .map((line) => ({
+                text: (line.textContent ?? '').replace(/ /g, ' '),
+                top: (line as HTMLElement).offsetTop,
+            }))
+            .sort((a, b) => a.top - b.top)
+            .map((line) => line.text)
+            .join('\n'),
+    );
+}
+
 /** Runs the editor's action `id`. */
 export async function trigger(window: Page, id: string): Promise<void> {
     await window.evaluate((action) => {

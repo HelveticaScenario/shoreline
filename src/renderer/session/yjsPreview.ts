@@ -60,14 +60,24 @@ function landRegions(
     entry.previewRegions = regionsAfterLanding(entry.previewRegions, landing);
 }
 
+export interface LandingOptions {
+    /** Leave a preview that a peer's control shares as it is. */
+    keepShared?: boolean;
+}
+
 /**
  * Land this peer's own previews in `entry`'s doc as one undo step, which a
  * gesture's formatting can still join. Other peers' previews stay
  * uncommitted. Returns whether the doc changed.
  */
-export function commitLocalPreview(entry: RendererDocEntry): boolean {
-    const landing = entry.previewRegions.filter((r) =>
-        r.owners.includes(LOCAL_PREVIEW_OWNER),
+export function commitLocalPreview(
+    entry: RendererDocEntry,
+    { keepShared = false }: LandingOptions = {},
+): boolean {
+    const landing = entry.previewRegions.filter(
+        ({ owners }) =>
+            owners.includes(LOCAL_PREVIEW_OWNER) &&
+            !(keepShared && owners.length > 1),
     );
     if (landing.length === 0) {
         return false;

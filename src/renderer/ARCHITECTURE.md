@@ -117,6 +117,9 @@ The mixer (`mixer/MixerController.ts`), the control panel
 1. **Engine.** Send the value to the module that plays it.
 2. **Code.** Replace the value in the model, found through its anchor or its name.
    `app/editGesture.ts` makes the whole drag one undo step.
+   While it lasts, the literal keeps the width of the widest value
+   (`session/literalWidths.ts`), so the code after it holds still. A peer's drag
+   does the same.
 3. **Record.** Tell `app/slotRunState.ts` the engine already plays this edit, so
    the code is not marked as waiting for an update.
 

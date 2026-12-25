@@ -3,6 +3,7 @@ import { computeSemanticControlCommit } from '../../shared/controlCommit';
 import type { SemanticControlIntent } from '../../shared/sessionTypes';
 import { unformatPath } from '../components/monaco/monacoHelpers';
 import { fromSessionBufferPath } from './sessionBridge';
+import type { LandingOptions } from './yjsPreview';
 import type { PreviewOptions } from './yjsPreviewOps';
 import type { TextEdit } from './yjsPreviewRegions';
 
@@ -26,12 +27,14 @@ export function modelUriToBufferId(
  */
 export interface SessionEditorBinding {
     resyncModel(bufferId: string): void;
-    syncLocalPreviewToYjs(bufferId: string): boolean;
+    syncLocalPreviewToYjs(bufferId: string, options?: LandingOptions): boolean;
     applyCodePreviewEdits(
         bufferId: string,
         edits: readonly TextEdit[],
         options?: PreviewOptions,
     ): boolean;
+    settlePreview(bufferId: string, owner: string): void;
+    settlePanelPreviews(): void;
     getModelText(bufferId: string): string | null;
     encodeRelPos(bufferId: string, offset: number): number[] | undefined;
     resolveRelPos(
@@ -58,9 +61,13 @@ export function resyncSessionModel(bufferPath: string): void {
 }
 
 /** Land this peer's control previews in the buffer's `Y.Doc` as one undo step. */
-export function syncLocalPreviewToYjs(bufferPath: string): boolean {
+export function syncLocalPreviewToYjs(
+    bufferPath: string,
+    options?: LandingOptions,
+): boolean {
     return (
-        editorBinding?.syncLocalPreviewToYjs(bufferIdOf(bufferPath)) ?? false
+        editorBinding?.syncLocalPreviewToYjs(bufferIdOf(bufferPath), options) ??
+        false
     );
 }
 
@@ -83,6 +90,17 @@ export function applySessionCodePreview(
     );
 }
 
+/** A peer has let go of `owner`'s control in the buffer: its preview goes once
+ *  its commit has had time to land. */
+export function settlePreview(pathOrBufferId: string, owner: string): void {
+    editorBinding?.settlePreview(bufferIdOf(pathOrBufferId), owner);
+}
+
+/** Peers' panels are let go of in every buffer. */
+export function settlePanelPreviews(): void {
+    editorBinding?.settlePanelPreviews();
+}
+
 /** Read a buffer's current Monaco model text (including any active live preview). */
 export function getSessionModelText(pathOrBufferId: string): string | null {
     return editorBinding?.getModelText(bufferIdOf(pathOrBufferId)) ?? null;
@@ -91,7 +109,7 @@ export function getSessionModelText(pathOrBufferId: string): string | null {
 /**
  * Preview `intent` on `bufferPath`'s model without touching its `Y.Doc`.
  * `resolvedAnchor` is the call offset in the model text for intents anchored
- * to a call (EQ, keyframes), and `owner` names a peer's control lock for a
+ * to a call (EQ, keyframes), and `owner` names a peer's control for a
  * remote preview. Returns true when the model shows the intent.
  */
 export function previewSemanticIntent(

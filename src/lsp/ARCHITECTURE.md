@@ -138,6 +138,11 @@ does the same with a tsc that stops or gets stuck.
   (`src/renderer/components/monaco/languageServer/codeActionGuard.ts`).
 - If typing overtakes a completion, the client asks again
   (`src/renderer/components/monaco/languageServer/completionsWhileTyping.ts`).
+- The editor moves the hints it shows, such as `._cv`, with the text, and
+  replaces them with each answer. So the client never gives it an answer the text
+  has moved past. A control writing a literal changes no hint, so while one does,
+  the client asks only for hints the editor has yet to show
+  (`src/renderer/components/monaco/languageServer/middleware.ts`).
 - What a run chose is followed through later edits, and dropped where its text
   has changed.
 

@@ -12,7 +12,6 @@ import {
     type PanelWriter,
     type WritablePanel,
 } from './codeWriter';
-import { isInMultiplayerSession } from '../session/sessionBridge';
 import type { SetModuleParam } from '../electronAPI';
 import { LivePoller } from './livePoller';
 import {
@@ -38,7 +37,7 @@ interface HostedKind<P extends WritablePanel> {
     zone: ZoneStyle;
     writer: Pick<
         PanelWriter<P, never>,
-        'discardPending' | 'flush' | 'sendEngineNow' | 'sendPendingEngine'
+        'flush' | 'interrupt' | 'sendEngineNow' | 'sendPendingEngine'
     >;
     /** The param that holds the panel's list. */
     listKey: keyof P['params'];
@@ -140,10 +139,11 @@ export abstract class InlinePanelHost<
         }
     }
 
-    /** Discard interrupted local drag state without broadcasting on incoming synced runs. */
-    discardPending(): void {
+    /** An incoming synced run interrupts the panels' drags. Peers hear nothing
+     *  of what the panels hold. */
+    interrupt(): void {
         for (const panel of this.panels.values()) {
-            this.kind.writer.discardPending(panel);
+            this.kind.writer.interrupt(this, panel);
             cancelFrames(panel);
         }
     }
@@ -179,13 +179,8 @@ export abstract class InlinePanelHost<
     protected onRemoteParamsApplied(_panel: P): void {}
 
     private settlePanels(): void {
-        const inSession = isInMultiplayerSession();
         for (const panel of this.panels.values()) {
-            if (inSession) {
-                this.kind.writer.discardPending(panel);
-            } else {
-                this.kind.writer.flush(this, panel, true);
-            }
+            this.kind.writer.interrupt(this, panel);
             this.kind.writer.sendPendingEngine(this, panel);
             cancelFrames(panel);
         }

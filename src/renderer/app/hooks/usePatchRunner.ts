@@ -14,6 +14,7 @@ import {
 } from '../../session/sessionBridge';
 import { modelShowsBuffer } from '../../components/monaco/monacoHelpers';
 import { flushActiveSliderDrag } from '../../session/sessionControlDrag';
+import { settlePanelPreviews } from '../../session/sessionEditorBinding';
 import { setInterpolationResolutions } from '../../components/monaco/moduleStateTracking';
 import electronAPI from '../../electronAPI';
 import { getActiveEditor } from '../../keybindings/dispatch';
@@ -214,6 +215,9 @@ export function usePatchRunner({
         const gen = ++syncGenRef.current;
         eqController.commit(ui.eqPanels);
         keyframesController.commit(ui.keyframesPanels);
+        // The run interrupts peers' panel drags too, and those may say
+        // nothing more.
+        settlePanelPreviews();
         mixer.commit(
             ui.vuOutputs,
             ui.vuAnchors,
@@ -342,11 +346,12 @@ export function usePatchRunner({
             sourceId,
             trigger,
         } = params;
-        // Incoming synced session runs discard interrupted local panel drags
-        // instead of broadcasting stale old-patch drag state onto the new run.
+        // An incoming synced run interrupts local drags. What the code shows
+        // of them lands; a panel's params belong to the patch the run
+        // replaces, so peers hear nothing of those.
         if (fromSession) {
-            eqController.discardPending();
-            keyframesController.discardPending();
+            eqController.interrupt();
+            keyframesController.interrupt();
             mixer.edits.flush();
         }
         // A mute or solo click from here on is missing from the source this

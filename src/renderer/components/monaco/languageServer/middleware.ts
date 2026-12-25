@@ -1,7 +1,9 @@
+import type { editor } from 'monaco-editor';
 import * as vscode from 'vscode';
 import type { Middleware } from 'vscode-languageclient';
 import { OPEN_DOCS_COMMAND } from '../../../../shared/languageTooling';
 import type { Monaco } from '../../../hooks/useCustomMonaco';
+import { msSinceLiteralWrite } from '../../../session/literalWidths';
 import { toMonacoPosition } from '../positions';
 import { guardCodeActions } from './codeActionGuard';
 import { completionsWhileTyping } from './completionsWhileTyping';
@@ -10,6 +12,16 @@ import { showEditorMessage } from './languageCommands';
 
 /** How long after the last change the editor asks for diagnostics. */
 const DIAGNOSTICS_DELAY_MS = 120;
+
+/** How long after a control's write hints are asked for. Until then the editor
+ *  cuts short those before the cursor on its line. */
+const HINTS_REST_MS = 800;
+
+/** A model with an event its typings leave out: it fires when a first editor
+ *  shows the model, and when the last one stops. */
+type ShownModel = editor.ITextModel & {
+    onDidChangeAttached: vscode.Event<void>;
+};
 
 const TRUSTED_DOCS_LINKS = { enabledCommands: [OPEN_DOCS_COMMAND] };
 
@@ -34,16 +46,39 @@ function delay(ms: number, token: vscode.CancellationToken): Promise<void> {
     });
 }
 
+/** Throws once `token` is cancelled. */
+function cancelled(token: vscode.CancellationToken): Promise<never> {
+    return new Promise((_, reject) => {
+        token.onCancellationRequested(() =>
+            reject(new vscode.CancellationError()),
+        );
+    });
+}
+
 /**
  * What the editor adds to the client's own requests. Edits carry no version
  * through the extension API, so a rename or code action answered for text the
  * editor has moved past is dropped here. One per connection.
  */
 export function createMiddleware(monaco: Monaco): Middleware {
+    const modelOf = (uri: vscode.Uri) =>
+        monaco.editor.getModel(
+            monaco.Uri.parse(uri.toString()),
+        ) as ShownModel | null;
     const movedPast = (uri: vscode.Uri, version: number): boolean =>
-        monaco.editor
-            .getModel(monaco.Uri.parse(uri.toString()))
-            ?.getVersionId() !== version;
+        modelOf(uri)?.getVersionId() !== version;
+    /** The version of the text each model's hints were last given for. An
+     *  editor that stops showing a model drops its hints. */
+    const hinted = new WeakMap<ShownModel, number>();
+    const noteHinted = (model: ShownModel, version: number) => {
+        if (!hinted.has(model)) {
+            const attached = model.onDidChangeAttached(() => {
+                hinted.delete(model);
+                attached.dispose();
+            });
+        }
+        hinted.set(model, version);
+    };
 
     /** Shows why a rename was refused: the editor shows nothing for an edit
      *  refused once the new name is typed. */
@@ -74,6 +109,33 @@ export function createMiddleware(monaco: Monaco): Middleware {
                 return [];
             }
             return guardCodeActions(actions, document, version);
+        },
+        /**
+         * Hints the editor shows move with the text, and any answer replaces
+         * them, an empty one too. So an answer the text has moved past is
+         * never given: the edit has the editor ask again, which cancels this
+         * request. A control writing a literal changes no hint, so its drag
+         * keeps those shown if they are for the text it began with.
+         */
+        async provideInlayHints(document, range, token, next) {
+            const model = modelOf(document.uri);
+            const restLeft = () =>
+                model
+                    ? HINTS_REST_MS -
+                      msSinceLiteralWrite(model, hinted.get(model) ?? 0)
+                    : 0;
+            while (restLeft() > 0) {
+                await delay(restLeft(), token);
+            }
+            const { version } = document;
+            const hints = await next(document, range, token);
+            if (movedPast(document.uri, version)) {
+                await cancelled(token);
+            }
+            if (model && hints && !token.isCancellationRequested) {
+                noteHinted(model, version);
+            }
+            return hints;
         },
         async provideRenameEdits(document, position, newName, token, next) {
             const { version } = document;

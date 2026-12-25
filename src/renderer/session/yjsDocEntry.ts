@@ -1,5 +1,6 @@
 import * as Y from 'yjs';
 import { normalizeLf } from '../../shared/sessionPaths';
+import type { LiteralWidth } from './literalWidths';
 import type { LocalContentChange } from './yjsModelOps';
 import type { PreviewRegion } from './yjsPreviewRegions';
 
@@ -23,6 +24,10 @@ export interface RendererDocEntry {
     preHydrateText: string | null;
     /** The uncommitted previews the model shows over the doc. */
     previewRegions: readonly PreviewRegion[];
+    /** The width the model holds for each literal a control is writing. */
+    literalWidths: readonly LiteralWidth[];
+    /** By owner, the timers that drop the previews of controls let go of. */
+    settling: Map<string, ReturnType<typeof setTimeout>>;
     pendingLocal: Array<readonly LocalContentChange[]>;
     pendingRemote: Uint8Array[];
     disposed: boolean;
@@ -53,12 +58,14 @@ export function createDocEntry(
         hydrateGen: 0,
         hydrating: false,
         lastEditKind: null,
+        literalWidths: [],
         path: relPath,
         pendingLocal: [],
         pendingRemote: [],
         preHydrateText,
         previewRegions: [],
         sessionBound: false,
+        settling: new Map(),
     };
 }
 

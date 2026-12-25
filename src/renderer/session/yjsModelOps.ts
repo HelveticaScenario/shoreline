@@ -7,6 +7,7 @@ export interface BindableTextModel {
     getEOL(): string;
     setEOL(eol: number): void;
     getValue(): string;
+    getVersionId(): number;
     getFullModelRange(): {
         startLineNumber: number;
         startColumn: number;
@@ -26,6 +27,21 @@ export interface BindableTextModel {
             forceMoveMarkers?: boolean;
         }>,
     ): unknown;
+    getDecorationRange(id: string): {
+        startLineNumber: number;
+        startColumn: number;
+    } | null;
+    deltaDecorations(
+        oldIds: string[],
+        added: Array<{
+            range: ReturnType<typeof rangeBetween>;
+            options: {
+                after: { content: string; cursorStops: number };
+                description: string;
+                stickiness: number;
+            };
+        }>,
+    ): string[];
 }
 
 /** The model range between two offsets. */

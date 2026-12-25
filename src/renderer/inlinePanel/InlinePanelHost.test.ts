@@ -13,6 +13,8 @@ type Panel = WritablePanel & { params: { value: number; list?: unknown[] } };
  *  the next time the panels settle. */
 class TestHost extends InlinePanelHost<Panel> {
     pending: number | null = null;
+    /** The panels whose drags were interrupted, in turn. */
+    interrupted: Panel[] = [];
 
     constructor(
         getModuleParams: (ids: string[]) => Promise<Record<string, object>>,
@@ -27,8 +29,10 @@ class TestHost extends InlinePanelHost<Panel> {
                 defsOf: () => [],
                 listKey: 'list',
                 writer: {
-                    discardPending: () => {},
                     flush: () => {},
+                    interrupt: (_ctx, panel) => {
+                        this.interrupted.push(panel);
+                    },
                     sendEngineNow: () => {},
                     sendPendingEngine: (ctx) => {
                         if (this.pending !== null) {
@@ -166,6 +170,18 @@ describe('InlinePanelHost commit', () => {
         await newer;
         expect(host.firstPanel()).toBe(panel);
         expect(host.panelValue()).toBe(3);
+    });
+
+    it('interrupts the drag of a committed panel, as an incoming run does', async () => {
+        const host = new TestHost(async () => ({}));
+        await host.commit(setupOf());
+        const panel = host.firstPanel();
+        expect(host.interrupted).toEqual([]);
+        host.interrupt();
+        expect(host.interrupted).toEqual([panel]);
+        host.interrupted = [];
+        await host.commit(setupOf());
+        expect(host.interrupted).toContain(panel);
     });
 
     it('cancels an in-flight commit when disposed', async () => {

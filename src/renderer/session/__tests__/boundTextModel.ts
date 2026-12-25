@@ -6,6 +6,7 @@ import {
     isSessionApplyingRemote,
     setSessionApplyingRemote,
 } from '../sessionBridge';
+import { modelUriToBufferId } from '../sessionEditorBinding';
 import type { YjsModelBinding } from '../yjsModelBinding';
 import { bindingOver } from './bindingHarness';
 
@@ -40,14 +41,14 @@ afterEach(() => {
 /**
  * A real text model bound to its buffer's doc as an open tab's is outside a
  * session, whose undo and redo are the doc's. `docText` reads what the doc
- * holds.
+ * holds, and `id` is its buffer in `binding`.
  */
 export function boundTextModel(source: string, uri?: string) {
     const document = realTextModel(source, uri);
     const { model } = document;
-    const id = model.uri.toString();
+    const id = modelUriToBufferId(model.uri)!;
     models[id] = model;
-    idByUri.set(id, id);
+    idByUri.set(model.uri.toString(), id);
     const binding = sharedBinding();
     binding.attachModel(id, model);
     model.onDidChangeContent((event) => {
@@ -57,7 +58,9 @@ export function boundTextModel(source: string, uri?: string) {
     });
     return {
         ...document,
+        binding,
         docText: () => binding.getText(id),
+        id,
         redo: () => binding.redo(id),
         undo: () => binding.undo(id),
     };

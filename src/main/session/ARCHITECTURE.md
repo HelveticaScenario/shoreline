@@ -127,13 +127,21 @@ code.
 - **During a drag**, each move goes through the host to every engine
   (`hostLiveControl.ts`) and shows in every editor as a preview that is not yet
   in the shared text (`src/renderer/session/yjsPreview.ts`). These messages may
-  be dropped, as the next one replaces them.
+  be dropped, as the next one replaces them. The previewed number keeps its
+  width until the drag is over (`src/renderer/session/literalWidths.ts`).
 - **While someone holds a control**, it is locked for everyone else
   (`hostControlLocks.ts`). A lock runs out by itself if its holder goes quiet.
+  An EQ or keyframe panel holds no lock.
 - **On release**, the change is written into the shared text once. The host
   writes the changes that need its copy of the text one at a time
   (`hostControlQueue.ts`), and adds each one to what it counts as playing
-  (`hostCommittedControl.ts`), so it is not mistaken for a pending edit.
+  (`hostCommittedControl.ts`), so it is not mistaken for a pending edit. An
+  update that lands during an EQ or keyframe drag writes what the drag has shown
+  so far, but leaves a number two people drag at once to whoever lets go of it.
+- **A peer's drag is over** once its lock is released, or for a panel once it
+  sends its last value, an update lands or a peer leaves. The other editors then
+  drop its preview, unless the change reaches the shared text or the control
+  moves again within a moment (`src/renderer/session/yjsPreviewOps.ts`).
 - **A held `$btn`** is let go for everyone if its holder leaves
   (`hostHeldGates.ts`).
 

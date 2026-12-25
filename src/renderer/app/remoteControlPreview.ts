@@ -10,16 +10,15 @@ import {
     getSessionModelText,
     previewSemanticIntent,
     resolveSessionRelPos,
+    settlePreview,
 } from '../session/sessionEditorBinding';
+import { panelPreviewOwner } from '../session/yjsPreviewRegions';
 import { syncCommittedControlEvent } from './slotRunState';
-
-/** The preview owner of a peer's live control that holds no lock. */
-const REMOTE_PREVIEW_OWNER = 'remote';
 
 /**
  * Show a peer's live control value in the buffer's model as a preview owned
- * by the control's lock, and record the event as the committed control
- * intent of `shownBufferId`.
+ * by the control's lock or its panel, and record the event as the committed
+ * control intent of `shownBufferId`.
  */
 export function applyRemoteCodePreview(
     event: SessionControlApplyEvent,
@@ -34,12 +33,22 @@ export function applyRemoteCodePreview(
             ? (resolveSessionRelPos(event.bufferPath, intent.anchorRelPos) ??
               intent.anchorOffset)
             : undefined;
-    if (intent && isLiveControlApplyEvent(event)) {
-        previewSemanticIntent(event.bufferPath, intent, {
-            owner: controlLockIdForApplyEvent(event) ?? REMOTE_PREVIEW_OWNER,
-            resolvedAnchor,
-            style: codeStyle,
-        });
+    const panel =
+        event.kind === 'inlinePanel'
+            ? panelPreviewOwner(event.panelKind, event.panelIndex)
+            : null;
+    const owner = panel ?? controlLockIdForApplyEvent(event);
+    if (isLiveControlApplyEvent(event)) {
+        if (intent && owner) {
+            previewSemanticIntent(event.bufferPath, intent, {
+                owner,
+                resolvedAnchor,
+                style: codeStyle,
+            });
+        }
+    } else if (panel) {
+        // A panel's drag ends with a settled value, others' with their lock.
+        settlePreview(event.bufferPath, panel);
     }
     const source =
         resolvedAnchor === undefined
