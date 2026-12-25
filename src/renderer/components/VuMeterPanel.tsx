@@ -8,13 +8,13 @@ import { SEND_ROW_HEIGHT, SENDS_PER_ROW } from './VuSendDials';
 import './VuMeterPanel.css';
 
 /** Strip height at which the pan knob appears. */
-const PAN_MIN_HEIGHT = 150;
+const PAN_MIN_HEIGHT = 160;
 /** Strip height at which the peak-readout pill appears. */
-const READOUT_MIN_HEIGHT = 180;
+const READOUT_MIN_HEIGHT = 190;
 /** Panel height left for a strip's pan, mute and solo once its send dials
  *  are shown; each row of dials needs this plus a row's height, so the
  *  sends give way before the pan knob does. */
-const SENDS_MIN_HEIGHT = 140;
+const SENDS_MIN_HEIGHT = 150;
 
 /** The letter a bus shows on its activator: A, B, … Z, AA, AB, … */
 function busLetter(index: number): string {

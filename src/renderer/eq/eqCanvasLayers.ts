@@ -127,7 +127,7 @@ export function drawNode(
         ctx.stroke();
     }
     ctx.fillStyle = tokens.color.bg.secondary;
-    ctx.font = `bold 9px ${tokens.font.mono}`;
+    ctx.font = `bold ${tokens.text.xs} ${tokens.font.mono}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(String(index + 1), x, y + 0.5);

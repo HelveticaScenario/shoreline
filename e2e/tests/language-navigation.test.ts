@@ -173,7 +173,7 @@ test.describe('from a name to what it means', () => {
 
         await window.getByRole('button', { name: 'Docs' }).click();
         const docs = window.locator('.docs-panel');
-        await docs.getByRole('button', { name: 'Guide' }).click();
+        await docs.getByRole('tab', { name: 'Guide' }).click();
         const sine = docs
             .locator('.code-example.live .view-line span span')
             .filter({ hasText: /\$sine/ })

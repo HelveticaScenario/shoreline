@@ -1,62 +1,5 @@
-.engine-health-overlay {
-    position: fixed;
-    inset: 0;
-    background: var(--overlay-scrim);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: var(--z-popover);
-}
-
-.engine-health-panel {
-    background: var(--bg-primary);
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-xl);
-    width: 360px;
-    max-width: 90vw;
-    max-height: 80vh;
-    display: flex;
-    flex-direction: column;
-    outline: none;
-}
-
-.engine-health-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: var(--space-4) var(--space-5);
-    border-bottom: 1px solid var(--border-default);
-}
-
-.engine-health-header h2 {
-    margin: 0;
-    font-size: var(--text-xl);
-    font-weight: 600;
-    color: var(--text-primary);
-}
-
-.engine-health-close-btn {
-    background: none;
-    border: none;
-    color: var(--text-muted);
-    cursor: pointer;
-    font-size: var(--text-3xl);
-    line-height: 1;
-    padding: 0 var(--space-1);
-}
-
-.engine-health-close-btn:hover {
-    color: var(--text-primary);
-}
-
-.engine-health-body {
-    padding: var(--space-5);
-    overflow-y: auto;
-    flex: 1;
-}
-
 .engine-health-section {
-    margin-bottom: var(--space-2);
+    margin-bottom: var(--space-1);
 }
 
 .engine-health-section-title {
@@ -64,7 +7,7 @@
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.08em;
-    color: var(--text-muted);
+    color: var(--text-secondary);
     margin: 0 0 var(--space-3) 0;
 }
 
@@ -77,8 +20,8 @@
 
 .engine-health-label {
     font-size: var(--text-base);
-    color: var(--text-muted);
-    min-width: 70px;
+    color: var(--text-secondary);
+    min-width: 76px;
 }
 
 .engine-health-values {
@@ -91,30 +34,30 @@
     font-size: var(--text-lg);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
-    min-width: 52px;
+    min-width: 58px;
     text-align: right;
     color: var(--text-primary);
 }
 
 .engine-health-usage.warning {
-    color: var(--color-warning-strong);
+    color: var(--status-warning);
 }
 
 .engine-health-usage.danger {
-    color: var(--color-danger);
+    color: var(--status-error);
 }
 
 .engine-health-ns {
     font-size: var(--text-md);
-    color: var(--text-muted);
+    color: var(--text-tertiary);
     font-variant-numeric: tabular-nums;
-    min-width: 90px;
+    min-width: 100px;
     text-align: right;
 }
 
 .engine-health-loading {
     font-size: var(--text-base);
-    color: var(--text-muted);
+    color: var(--text-secondary);
     text-align: center;
     padding: var(--space-5) 0;
 }

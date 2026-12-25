@@ -131,7 +131,7 @@ export const drawOscilloscope = (
     // Handle empty data
     if (lanes.length === 0 || lanes.every((lane) => lane.data.length === 0)) {
         ctx.fillStyle = tokens.color.text.muted;
-        ctx.font = `${13 * dpr}px ${tokens.font.mono}`;
+        ctx.font = `${14 * dpr}px ${tokens.font.mono}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('~', w / 2, zeroY);

@@ -12,8 +12,8 @@ import {
 import { tokens } from '../design';
 import type { EqSectionView } from './eqPanelModel';
 
-export const NODE_RADIUS = 7;
-const HIT_RADIUS = 11;
+export const NODE_RADIUS = 8;
+const HIT_RADIUS = 12;
 
 /** Per-section node colors, by section index. */
 export const SECTION_COLORS = tokens.color.viz.eqBands;

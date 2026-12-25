@@ -1,6 +1,7 @@
 import { Check, Copy, Dices, LogOut, Radio, UserCheck, X } from 'lucide-react';
 import type { SessionSnapshot } from '../../shared/sessionTypes';
 import { SessionPeerRow } from './SessionPeerRow';
+import { Button, IconButton, TextInput } from './ui';
 import './SessionActiveView.css';
 
 interface SessionActiveViewProps {
@@ -81,9 +82,9 @@ export function SessionActiveView({
                                     {req.name}
                                 </span>
                                 <div className="session-request-actions">
-                                    <button
-                                        type="button"
-                                        className="session-admit-btn"
+                                    <Button
+                                        size="xs"
+                                        variant="primary"
                                         onClick={() =>
                                             void onApproveJoin(req.id).catch(
                                                 () => {},
@@ -92,10 +93,9 @@ export function SessionActiveView({
                                     >
                                         <UserCheck size={12} />
                                         <span>Admit</span>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        className="session-decline-btn"
+                                    </Button>
+                                    <IconButton
+                                        tone="danger"
                                         title="Decline join request"
                                         aria-label={`Decline ${req.name}`}
                                         onClick={() =>
@@ -105,7 +105,7 @@ export function SessionActiveView({
                                         }
                                     >
                                         <X size={12} />
-                                    </button>
+                                    </IconButton>
                                 </div>
                             </li>
                         ))}
@@ -116,7 +116,7 @@ export function SessionActiveView({
             <label className="session-field">
                 <span>Your name</span>
                 <div className="session-name-row">
-                    <input
+                    <TextInput
                         type="text"
                         maxLength={48}
                         value={displayName}
@@ -129,15 +129,14 @@ export function SessionActiveView({
                         }}
                         placeholder="Your name"
                     />
-                    <button
-                        type="button"
-                        className="session-reroll-btn"
+                    <IconButton
+                        tone="bordered"
                         title="Generate random name"
                         aria-label="Generate random name"
                         onClick={onRerollName}
                     >
                         <Dices size={14} />
-                    </button>
+                    </IconButton>
                 </div>
             </label>
 
@@ -160,15 +159,16 @@ export function SessionActiveView({
             </div>
 
             <div className="session-footer">
-                <button
-                    type="button"
-                    className="session-leave-btn"
+                <Button
+                    variant="danger"
+                    size="sm"
+                    fullWidth
                     disabled={leaving}
                     onClick={onLeave}
                 >
                     <LogOut size={13} />
                     <span>{leaving ? 'Leaving…' : 'Leave Session'}</span>
-                </button>
+                </Button>
             </div>
         </div>
     );

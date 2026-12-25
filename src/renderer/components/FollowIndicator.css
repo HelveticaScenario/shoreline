@@ -11,7 +11,8 @@
     padding: var(--space-1) var(--space-2);
     border: none;
     border-radius: var(--radius-pill);
-    color: var(--session-ink);
+    color: var(--text-inverse);
+    font-family: var(--font-mono);
     font-size: var(--text-sm);
     font-weight: 600;
     cursor: pointer;
@@ -22,8 +23,8 @@
 }
 
 .follow-indicator:focus-visible {
-    outline: 1px solid var(--color-focus-ring);
-    outline-offset: 2px;
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
 }
 
 .follow-indicator-name {

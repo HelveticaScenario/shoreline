@@ -6,6 +6,7 @@ import type {
     SessionSnapshot,
 } from '../../shared/sessionTypes';
 import electronAPI from '../electronAPI';
+import { Button, Callout, IconButton, SegmentedControl, TextInput } from './ui';
 import { SessionActiveView } from './SessionActiveView';
 import {
     ExperimentalBanner,
@@ -219,45 +220,28 @@ export function SessionControls({
         <div className="session-panel">
             <ExperimentalBanner />
             <div className="session-panel-body">
-                <div className="session-tabs" role="tablist">
-                    <button
-                        type="button"
-                        role="tab"
-                        aria-selected={mode === 'host'}
-                        className={mode === 'host' ? 'active' : ''}
-                        disabled={isBusy}
-                        onClick={() => {
-                            setMode('host');
-                            setError(null);
-                            if (snapshot.error) {
-                                setDismissedSnapshotError(snapshot.error);
-                            }
-                        }}
-                    >
-                        Host
-                    </button>
-                    <button
-                        type="button"
-                        role="tab"
-                        aria-selected={mode === 'join'}
-                        className={mode === 'join' ? 'active' : ''}
-                        disabled={isBusy}
-                        onClick={() => {
-                            setMode('join');
-                            setError(null);
-                            if (snapshot.error) {
-                                setDismissedSnapshotError(snapshot.error);
-                            }
-                        }}
-                    >
-                        Join
-                    </button>
-                </div>
+                <SegmentedControl
+                    fullWidth
+                    ariaLabel="Session mode"
+                    disabled={isBusy}
+                    value={mode}
+                    options={[
+                        { label: 'Host', value: 'host' },
+                        { label: 'Join', value: 'join' },
+                    ]}
+                    onChange={(next) => {
+                        setMode(next);
+                        setError(null);
+                        if (snapshot.error) {
+                            setDismissedSnapshotError(snapshot.error);
+                        }
+                    }}
+                />
 
                 <label className="session-field">
                     <span>Name</span>
                     <div className="session-name-row">
-                        <input
+                        <TextInput
                             type="text"
                             maxLength={48}
                             value={displayName}
@@ -265,16 +249,15 @@ export function SessionControls({
                             placeholder="Your name"
                             disabled={isBusy}
                         />
-                        <button
-                            type="button"
-                            className="session-reroll-btn"
+                        <IconButton
+                            tone="bordered"
                             title="Generate random name"
                             aria-label="Generate random name"
                             disabled={isBusy}
                             onClick={() => saveName(generateDisplayName())}
                         >
                             <Dices size={14} />
-                        </button>
+                        </IconButton>
                     </div>
                 </label>
 
@@ -282,7 +265,7 @@ export function SessionControls({
                     <span>
                         {mode === 'host' ? 'Room code (optional)' : 'Room code'}
                     </span>
-                    <input
+                    <TextInput
                         type="text"
                         value={roomCode}
                         onChange={(e) => setRoomCode(e.target.value)}
@@ -314,10 +297,14 @@ export function SessionControls({
 
                 {snapshot.status === 'connecting' &&
                     snapshot.awaitingApproval && (
-                        <p className="session-approval-status" role="status">
+                        <Callout
+                            tone="info"
+                            className="session-approval-status"
+                            role="status"
+                        >
                             Waiting for {snapshot.hostName ?? 'the host'} to let
                             you in…
-                        </p>
+                        </Callout>
                     )}
 
                 {displayError && (
@@ -328,17 +315,14 @@ export function SessionControls({
 
                 <div className="session-actions">
                     {isBusy && (
-                        <button
-                            type="button"
-                            className="session-secondary"
-                            onClick={handleCancelConnect}
-                        >
+                        <Button size="sm" onClick={handleCancelConnect}>
                             Cancel
-                        </button>
+                        </Button>
                     )}
-                    <button
-                        type="button"
-                        className="session-primary"
+                    <Button
+                        variant="primary"
+                        size="sm"
+                        className="session-primary-action"
                         disabled={isBusy || (mode === 'host' && !hasWorkspace)}
                         onClick={() =>
                             void (mode === 'host' ? handleHost() : handleJoin())
@@ -353,7 +337,7 @@ export function SessionControls({
                             : mode === 'host'
                               ? 'Start Hosting'
                               : 'Join Session'}
-                    </button>
+                    </Button>
                 </div>
             </div>
         </div>

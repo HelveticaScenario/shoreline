@@ -1,45 +1,21 @@
-.audio-panic-overlay {
-    position: fixed;
-    inset: 0;
-    background: var(--overlay-scrim-strong);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: var(--z-modal);
-}
-
-.audio-panic-panel {
-    background: var(--bg-primary);
-    border: 2px solid var(--color-danger);
-    border-radius: var(--radius-xl);
-    width: 480px;
-    max-width: 90vw;
-    padding: var(--space-6) 28px;
+.audio-panic-copy {
+    margin: 0 0 var(--space-2);
+    font-size: var(--text-base);
+    line-height: var(--leading-normal);
     color: var(--text-primary);
-    box-shadow: var(--shadow-xl);
-    outline: none;
 }
 
-.audio-panic-panel h2 {
-    margin: 0 0 var(--space-4);
-    font-size: var(--text-2xl);
-    font-weight: 600;
-    color: var(--color-danger);
-}
-
-.audio-panic-panel p {
-    margin: var(--space-2) 0;
-    font-size: var(--text-lg);
-    line-height: 1.5;
-    color: var(--text-primary);
+.audio-panic-copy:last-child {
+    margin-bottom: 0;
 }
 
 .audio-panic-panel code {
-    background: var(--bg-secondary);
-    padding: 2px 6px;
+    background: var(--bg-tertiary);
+    padding: var(--space-0-5) var(--space-1-5);
     border-radius: var(--radius-sm);
     font-family: var(--font-mono);
-    font-size: 0.9em;
+    font-size: var(--text-md);
+    color: var(--accent-primary);
 }
 
 .audio-panic-log-link {
@@ -56,66 +32,23 @@
 
 .audio-panic-log-link code {
     text-decoration: underline;
-    text-decoration-color: color-mix(
-        in srgb,
-        var(--color-white) 35%,
-        transparent
-    );
+    text-decoration-color: var(--tint-accent-border);
     text-underline-offset: 2px;
 }
 
 .audio-panic-log-link:hover code {
-    background: var(--bg-tertiary);
+    background: var(--bg-hover);
     text-decoration-color: currentColor;
 }
 
 .audio-panic-log-link:focus-visible {
-    outline: 2px solid var(--color-focus-ring);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
     border-radius: var(--radius-sm);
 }
 
 .audio-panic-error {
     margin-top: var(--space-3);
-    padding: var(--space-2) var(--space-3);
-    background: color-mix(in srgb, var(--color-danger) 12%, transparent);
-    border-left: 3px solid var(--color-danger);
-    border-radius: var(--radius-sm);
-    font-family: var(--font-mono);
-    font-size: var(--text-md);
-    color: var(--text-primary);
     white-space: pre-wrap;
     word-break: break-word;
-}
-
-.audio-panic-actions {
-    margin-top: var(--space-5);
-    display: flex;
-    justify-content: flex-end;
-}
-
-.audio-panic-restart-btn {
-    background: var(--color-danger);
-    color: var(--color-white);
-    border: none;
-    padding: 10px var(--space-5);
-    border-radius: var(--radius-md);
-    font-size: var(--text-lg);
-    font-weight: 600;
-    cursor: pointer;
-    transition: background var(--transition-normal);
-}
-
-.audio-panic-restart-btn:hover:not(:disabled) {
-    background: var(--color-danger-hover);
-}
-
-.audio-panic-restart-btn:focus-visible {
-    outline: 2px solid var(--color-white);
-    outline-offset: 2px;
-}
-
-.audio-panic-restart-btn:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
 }

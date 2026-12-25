@@ -193,7 +193,7 @@ export function drawPianoroll(
     const pitchY = (semitone: number) =>
         Math.min(h, Math.max(0, (high - semitone + 0.5) * rowHeight));
     const thickness = px(1.5);
-    ctx.fillStyle = text.bright;
+    ctx.fillStyle = text.primary;
     ctx.globalAlpha = 0.85;
     for (const trace of frame.trace) {
         const binWidth = Math.max(px(1), xOf(trace.width));

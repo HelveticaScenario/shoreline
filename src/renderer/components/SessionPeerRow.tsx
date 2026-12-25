@@ -11,6 +11,7 @@ import {
     getSessionCursors,
     subscribeSessionCursors,
 } from '../session/sessionBridge';
+import { IconButton } from './ui';
 import './SessionPeerRow.css';
 
 /** One participant: clicking another person's row jumps to their cursor. */
@@ -67,8 +68,7 @@ export function SessionPeerRow({
             >
                 {details}
             </button>
-            <button
-                type="button"
+            <IconButton
                 className="session-peer-follow"
                 style={isFollowed ? { color: peer.color } : undefined}
                 aria-label={`Follow ${peer.name}`}
@@ -83,7 +83,7 @@ export function SessionPeerRow({
                 }
             >
                 <Eye size={14} />
-            </button>
+            </IconButton>
         </li>
     );
 }

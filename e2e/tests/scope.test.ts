@@ -7,7 +7,12 @@
  * - Headless `$eq` spectrum coexisting with visible `.scope({ timebase: 40 })`
  */
 
-import { test, expect, openUntitledBuffer } from '../fixtures';
+import {
+    chooseSelectOption,
+    test,
+    expect,
+    openUntitledBuffer,
+} from '../fixtures';
 
 const getCode = (window: import('@playwright/test').Page) =>
     window.evaluate(() => window.__TEST_API__!.getEditorValue());
@@ -95,6 +100,14 @@ test.describe('scope controls', () => {
         await expect
             .poll(() => getCode(window), { timeout: 5_000 })
             .toMatch(/range:\s*\[0,\s*5\]/);
+        await chooseSelectOption(
+            window,
+            wrap.locator('.scope-overlay-range'),
+            '2V',
+        );
+        await expect
+            .poll(() => getCode(window), { timeout: 5_000 })
+            .toMatch(/range:\s*\[0,\s*2\]/);
         await window.evaluate(() => window.__TEST_API__!.executePatch());
 
         // Switching back to ROLL after range edit + re-execute must still work.
@@ -122,7 +135,7 @@ test.describe('scope controls', () => {
 
         // Pick L as trigger source -> switches to TRIG with L=SRC, R=SYNC and writes triggerSource: 'L'.
         const trigSelect = groupBar.locator('.scope-overlay-trigger');
-        await trigSelect.selectOption({ label: 'L' });
+        await chooseSelectOption(window, trigSelect, 'L');
 
         await expect(panes.nth(0).locator('.scope-mode-label')).toHaveText(
             'SRC',
@@ -147,7 +160,7 @@ test.describe('scope controls', () => {
         );
 
         // Switch back to Per lane -> both show TRIG, triggerSource removed from code.
-        await trigSelect.selectOption('');
+        await chooseSelectOption(window, trigSelect, 'Per lane');
         await expect(panes.nth(0).locator('.scope-mode-label')).toHaveText(
             'TRIG',
             { timeout: 5_000 },
@@ -159,6 +172,17 @@ test.describe('scope controls', () => {
         await expect
             .poll(() => getCode(window), { timeout: 5_000 })
             .not.toContain('triggerSource');
+
+        // A pane too narrow for its readouts keeps its mode button.
+        const pane = panes.nth(0);
+        await pane.evaluate((el) => {
+            el.style.flex = '0 0 200px';
+        });
+        await expect(pane.locator('.scope-signal-line')).toBeHidden();
+        await pane.locator('.scope-mode-badge').click();
+        await expect(pane.locator('.scope-mode-label')).toHaveText('ROLL', {
+            timeout: 5_000,
+        });
     });
 
     test('paused scope controls keep working after Stop (timebase zoom, ROLL/TRIG toggle, Auto)', async ({
@@ -173,8 +197,43 @@ test.describe('scope controls', () => {
             timeout: 10_000,
         });
 
+        // Picking the option already shown leaves the patch as it is, and a
+        // menu opened with the mouse gives the focus back to the code.
+        const codeFocused = () =>
+            window.evaluate(
+                () => !!document.activeElement?.closest('.monaco-editor'),
+            );
+        await window.evaluate(() => {
+            (window as any).monaco.editor
+                .getEditors()
+                .find((e: any) => e.getModel()?.getValue().includes('.scope('))
+                .focus();
+        });
+        const shownCode = await getCode(window);
+        await chooseSelectOption(
+            window,
+            wrap.locator('.scope-overlay-timebase'),
+            '500 ms',
+        );
+        await expect.poll(codeFocused).toBe(true);
+        expect(await getCode(window)).toBe(shownCode);
+
         // Stop playback; controls must continue updating the frozen full-rate ring.
         await window.getByRole('button', { name: /Stop/ }).click();
+
+        // Zoom the timebase from its menu, which Escape closes unchanged.
+        const timebase = wrap.locator('.scope-overlay-timebase');
+        const firstOption = window.getByRole('option').first();
+        await timebase.click();
+        await expect(firstOption).toBeVisible();
+        await window.keyboard.press('Escape');
+        await expect(firstOption).toBeHidden();
+        await expect(timebase).toHaveText('500 ms');
+        await chooseSelectOption(window, timebase, '20 ms');
+        await expect(timebase).toHaveText('20 ms');
+        await expect
+            .poll(() => getCode(window), { timeout: 5_000 })
+            .toMatch(/timebase:\s*20/);
 
         // Click Auto while paused -> fits timebase (5 or 10 ms), range ([-5, 5]), and TRIG.
         await wrap.locator('.scope-overlay-auto').click();
