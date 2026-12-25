@@ -91,17 +91,13 @@ export function buildScopeZone(
         ? new ScopeGroupBar({
               initialRange: view.range,
               initialTimebase: view.timebase,
-              initialTriggerSourceKey: view.triggerSourceKey ?? null,
-              rangeExplicit: Boolean(view.rangeExplicit),
               triggerOptions: scopeTriggerOptions(rows),
           })
         : null;
-    if (groupBar) {
-        layout.appendChild(groupBar.root);
-    }
 
     let panesParent = layout;
-    if (hasGroupBar) {
+    if (groupBar) {
+        layout.appendChild(groupBar.root);
         panesParent = document.createElement('div');
         panesParent.style.display = 'flex';
         panesParent.style.flexDirection = 'column';
@@ -114,6 +110,9 @@ export function buildScopeZone(
     const rowGroups: RowGroup[] = [];
     const canvasKeys: string[] = [];
     const cleanups: (() => void)[] = [];
+    if (groupBar) {
+        cleanups.push(() => groupBar.dispose());
+    }
     // Registered once the zone can resize, so a registration may apply the
     // height its view keeps.
     const registrations: [string, ScopeCanvasRegistration][] = [];
@@ -163,7 +162,6 @@ export function buildScopeZone(
                 initialRange: view.range,
                 initialTimebase: view.timebase,
                 onWriteConfig,
-                rangeExplicit: Boolean(view.rangeExplicit),
                 sideLabel: spec.sideLabel,
             });
             cleanups.push(() => scopeChrome.dispose());

@@ -35,13 +35,14 @@ export function PerformanceSettings({
                         >,
                     })
                 }
-            >
-                <option value="free">Free</option>
-                <option value="16:9">16:9</option>
-                <option value="4:3">4:3</option>
-                <option value="1:1">1:1</option>
-                <option value="9:16">9:16</option>
-            </SelectSetting>
+                options={[
+                    { label: 'Free', value: 'free' },
+                    { label: '16:9', value: '16:9' },
+                    { label: '4:3', value: '4:3' },
+                    { label: '1:1', value: '1:1' },
+                    { label: '9:16', value: '9:16' },
+                ]}
+            />
 
             <SelectSetting
                 label="Window Resolution"
@@ -51,12 +52,13 @@ export function PerformanceSettings({
                         performanceScale: Number(value),
                     })
                 }
-            >
-                <option value="1">100%</option>
-                <option value="0.75">75%</option>
-                <option value="0.5">50%</option>
-                <option value="0.25">25%</option>
-            </SelectSetting>
+                options={[
+                    { label: '100%', value: '1' },
+                    { label: '75%', value: '0.75' },
+                    { label: '50%', value: '0.5' },
+                    { label: '25%', value: '0.25' },
+                ]}
+            />
 
             <ToggleSetting
                 label="Show Code"
@@ -96,19 +98,13 @@ export function PerformanceSettings({
                         performanceFont: value as MonospaceFont,
                     })
                 }
-            >
-                {fontGroups
+                options={fontGroups
                     .filter(({ fonts }) => fonts.length > 0)
-                    .map(({ label, fonts }) => (
-                        <optgroup key={label} label={label}>
-                            {fonts.map((f) => (
-                                <option key={f} value={f}>
-                                    {f}
-                                </option>
-                            ))}
-                        </optgroup>
-                    ))}
-            </SelectSetting>
+                    .map(({ label, fonts }) => ({
+                        label,
+                        options: fonts.map((f) => ({ label: f, value: f })),
+                    }))}
+            />
 
             <RangeSetting
                 label="Code Font Size"

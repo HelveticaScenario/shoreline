@@ -5,6 +5,7 @@ import { GuideDocs } from './GuideDocs';
 import { CodeExample } from './CodeExample';
 import { LinkifyTypes, TypeLink } from './DocsTypeLinks';
 import { ReferenceBrowser } from './ReferenceBrowser';
+import { Tabs } from './ui';
 import { useQuoteExample } from '../hooks/useQuoteExample';
 import type { DocsTarget } from '../../shared/languageTooling';
 import electronAPI from '../electronAPI';
@@ -322,18 +323,12 @@ export const DocsPanel: React.FC<DocsPanelProps> = ({ target, hidden }) => {
 
     return (
         <div className="docs-panel" hidden={hidden}>
-            <nav className="docs-pages" aria-label="Docs pages">
-                {PAGES.map(({ id, label }) => (
-                    <button
-                        key={id}
-                        aria-pressed={activePage === id}
-                        className={activePage === id ? 'active' : ''}
-                        onClick={() => setActivePage(id)}
-                    >
-                        {label}
-                    </button>
-                ))}
-            </nav>
+            <Tabs
+                tabs={PAGES}
+                value={activePage}
+                onChange={setActivePage}
+                ariaLabel="Docs pages"
+            />
             <div
                 ref={contentRef}
                 className={

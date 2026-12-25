@@ -36,7 +36,7 @@ test.describe('DSL editor interaction', () => {
             timeout: 15_000,
         });
 
-        await docs.getByRole('button', { name: 'Types' }).click();
+        await docs.getByRole('tab', { name: 'Types' }).click();
         await expect(docs.locator('.type-card').first()).toBeVisible();
     });
 });

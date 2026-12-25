@@ -1,17 +1,12 @@
 .session-requests-card {
-    padding: var(--space-2) 10px;
-    border-radius: 5px;
-    border: 1px solid
-        color-mix(in srgb, var(--session-warning) 45%, var(--border-subtle));
-    background: color-mix(
-        in srgb,
-        var(--session-warning) 10%,
-        var(--bg-primary)
-    );
+    padding: var(--space-2) var(--space-2-5);
+    border-radius: var(--radius-md);
+    border: 1px solid var(--tint-warning-border);
+    background: var(--tint-warning-bg);
 }
 
 .session-requests-title {
-    color: var(--session-warning);
+    color: var(--status-warning);
     font-weight: 600;
 }
 
@@ -19,7 +14,7 @@
     font-family: var(--font-mono);
     font-size: var(--text-sm);
     font-weight: 700;
-    color: var(--session-warning);
+    color: var(--status-warning);
 }
 
 .session-request-row {
@@ -27,7 +22,7 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
-    padding: 5px 7px;
+    padding: var(--space-1-5) var(--space-2);
     border-radius: var(--radius-md);
     background: var(--bg-primary);
     border: 1px solid var(--border-subtle);
@@ -40,52 +35,14 @@
     flex-shrink: 0;
 }
 
-.session-admit-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    height: 24px;
-    padding: 0 var(--space-2);
-    border: none;
-    border-radius: var(--radius-sm);
-    background: var(--session-accent);
-    color: var(--session-ink);
-    font-size: var(--text-sm);
-    font-weight: 600;
-    cursor: pointer;
-}
-
-.session-admit-btn:hover {
-    filter: brightness(1.08);
-}
-
-.session-decline-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    border-radius: var(--radius-sm);
-    border: 1px solid
-        color-mix(in srgb, var(--session-error) 40%, var(--border-subtle));
-    background: transparent;
-    color: var(--session-error);
-    cursor: pointer;
-}
-
-.session-decline-btn:hover {
-    background: color-mix(in srgb, var(--session-error) 16%, transparent);
-}
-
 .session-status-card {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-    padding: 10px;
-    border-radius: 5px;
-    border: 1px solid
-        color-mix(in srgb, var(--session-accent) 35%, var(--border-subtle));
-    background: color-mix(in srgb, var(--session-accent) 8%, var(--bg-primary));
+    padding: var(--space-2-5);
+    border-radius: var(--radius-md);
+    border: 1px solid var(--tint-info-border);
+    background: var(--tint-info-bg);
 }
 
 .session-status-row {
@@ -97,22 +54,22 @@
 .session-status-badge {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-1-5);
     font-size: var(--text-md);
     font-weight: 600;
     color: var(--text-primary);
 }
 
 .session-live-icon {
-    color: var(--session-accent);
+    color: var(--status-info);
 }
 
 .session-role {
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    font-size: var(--text-xs);
+    font-size: var(--text-sm);
     font-weight: 600;
-    color: var(--text-muted);
+    color: var(--text-secondary);
 }
 
 .session-room-row {
@@ -124,22 +81,23 @@
 
 .session-room-label {
     font-size: var(--text-sm);
-    color: var(--text-muted);
+    color: var(--text-secondary);
 }
 
 .session-code-btn {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    border: 1px solid var(--border-subtle);
+    gap: var(--space-1-5);
+    border: 1px solid var(--border-default);
     background: var(--bg-secondary);
     color: var(--text-primary);
     font-family: var(--font-mono);
     font-size: var(--text-sm);
-    padding: 3px 7px;
+    padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-md);
     cursor: pointer;
     min-width: 0;
+    transition: border-color var(--transition-fast);
 }
 
 .session-code-btn span {
@@ -149,13 +107,13 @@
 }
 
 .session-code-btn:hover {
-    border-color: var(--border-subtle);
+    border-color: var(--border-strong);
 }
 
 .session-section {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: var(--space-1-5);
     flex-shrink: 0;
 }
 
@@ -166,7 +124,7 @@
     font-size: var(--text-sm);
     text-transform: uppercase;
     letter-spacing: 0.04em;
-    color: var(--text-muted);
+    color: var(--text-secondary);
 }
 
 .session-peer-count {
@@ -188,7 +146,7 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    padding: 6px var(--space-2);
+    padding: var(--space-1-5) var(--space-2);
     border-radius: var(--radius-md);
     background: var(--bg-primary);
     border: 1px solid var(--border-subtle);
@@ -197,7 +155,7 @@
 .session-peer-dot {
     width: 8px;
     height: 8px;
-    border-radius: var(--radius-full);
+    border-radius: var(--radius-pill);
     flex-shrink: 0;
 }
 
@@ -206,7 +164,7 @@
     flex-direction: column;
     flex: 1;
     min-width: 0;
-    gap: 1px;
+    gap: var(--space-0-5);
 }
 
 .session-peer-name {
@@ -218,53 +176,33 @@
 }
 
 .session-peer-self {
-    color: var(--text-muted);
+    color: var(--text-tertiary);
     font-size: var(--text-sm);
 }
 
 .session-peer-file {
     font-family: var(--font-mono);
-    font-size: var(--text-xs);
-    color: var(--text-muted);
+    font-size: var(--text-sm);
+    color: var(--text-tertiary);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
 .session-peer-role {
-    font-size: var(--text-xs);
+    font-size: var(--text-sm);
     text-transform: uppercase;
     letter-spacing: 0.04em;
-    color: var(--text-muted);
+    color: var(--text-tertiary);
     flex-shrink: 0;
 }
 
 .session-footer {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: var(--space-1-5);
     margin-top: auto;
     padding-top: var(--space-2);
     border-top: 1px solid var(--border-subtle);
     flex-shrink: 0;
-}
-
-.session-leave-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    width: 100%;
-    height: 28px;
-    border-radius: var(--radius-md);
-    border: 1px solid
-        color-mix(in srgb, var(--session-error) 40%, var(--border-subtle));
-    background: transparent;
-    color: var(--session-error);
-    font-size: var(--text-md);
-    cursor: pointer;
-}
-
-.session-leave-btn:hover {
-    background: color-mix(in srgb, var(--session-error) 14%, transparent);
 }

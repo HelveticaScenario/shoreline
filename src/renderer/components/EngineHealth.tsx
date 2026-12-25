@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { AudioBudgetSnapshot } from '@modular/core';
 import electronAPI from '../electronAPI';
-import { useOverlayPanel } from '../hooks/useOverlayPanel';
+import { Dialog } from './ui';
 import './EngineHealth.css';
 
 interface EngineHealthProps {
@@ -25,7 +25,6 @@ function formatNs(ns: number): string {
 
 export function EngineHealth({ isOpen, onClose }: EngineHealthProps) {
     const [snapshot, setSnapshot] = useState<AudioBudgetSnapshot | null>(null);
-    const panelRef = useOverlayPanel(isOpen, onClose);
 
     useEffect(() => {
         if (!isOpen) return;
@@ -52,69 +51,47 @@ export function EngineHealth({ isOpen, onClose }: EngineHealthProps) {
         };
     }, [isOpen]);
 
-    if (!isOpen) return null;
-
     return (
-        <div className="engine-health-overlay" onClick={onClose}>
-            <div
-                className="engine-health-panel"
-                ref={panelRef}
-                tabIndex={-1}
-                onClick={(e) => e.stopPropagation()}
-            >
-                <div className="engine-health-header">
-                    <h2>Engine Health</h2>
-                    <button
-                        className="engine-health-close-btn"
-                        onClick={onClose}
-                        aria-label="Close"
-                    >
-                        ×
-                    </button>
-                </div>
-
-                <div className="engine-health-body">
-                    {snapshot === null ? (
-                        <div className="engine-health-loading">Loading…</div>
-                    ) : (
-                        <div className="engine-health-section">
-                            <p className="engine-health-section-title">
-                                Audio CPU
-                            </p>
-                            <div className="engine-health-row">
-                                <span className="engine-health-label">
-                                    Average
-                                </span>
-                                <div className="engine-health-values">
-                                    <span
-                                        className={`engine-health-usage ${usageClass(snapshot.avgUsage)}`}
-                                    >
-                                        {formatUsage(snapshot.avgUsage)}
-                                    </span>
-                                    <span className="engine-health-ns">
-                                        {formatNs(snapshot.avgNsPerSample)}
-                                    </span>
-                                </div>
-                            </div>
-                            <div className="engine-health-row">
-                                <span className="engine-health-label">
-                                    Peak
-                                </span>
-                                <div className="engine-health-values">
-                                    <span
-                                        className={`engine-health-usage ${usageClass(snapshot.peakUsage)}`}
-                                    >
-                                        {formatUsage(snapshot.peakUsage)}
-                                    </span>
-                                    <span className="engine-health-ns">
-                                        {formatNs(snapshot.peakNsPerSample)}
-                                    </span>
-                                </div>
-                            </div>
+        <Dialog
+            open={isOpen}
+            onClose={onClose}
+            title="Engine Health"
+            size="sm"
+            panelClassName="engine-health-panel"
+        >
+            {snapshot === null ? (
+                <div className="engine-health-loading">Loading…</div>
+            ) : (
+                <div className="engine-health-section">
+                    <p className="engine-health-section-title">Audio CPU</p>
+                    <div className="engine-health-row">
+                        <span className="engine-health-label">Average</span>
+                        <div className="engine-health-values">
+                            <span
+                                className={`engine-health-usage ${usageClass(snapshot.avgUsage)}`}
+                            >
+                                {formatUsage(snapshot.avgUsage)}
+                            </span>
+                            <span className="engine-health-ns">
+                                {formatNs(snapshot.avgNsPerSample)}
+                            </span>
                         </div>
-                    )}
+                    </div>
+                    <div className="engine-health-row">
+                        <span className="engine-health-label">Peak</span>
+                        <div className="engine-health-values">
+                            <span
+                                className={`engine-health-usage ${usageClass(snapshot.peakUsage)}`}
+                            >
+                                {formatUsage(snapshot.peakUsage)}
+                            </span>
+                            <span className="engine-health-ns">
+                                {formatNs(snapshot.peakNsPerSample)}
+                            </span>
+                        </div>
+                    </div>
                 </div>
-            </div>
-        </div>
+            )}
+        </Dialog>
     );
 }
