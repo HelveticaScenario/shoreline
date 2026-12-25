@@ -13,8 +13,7 @@ type Shown = Parameters<typeof computeLiveBufferVisuals>[1];
 
 const highlightsOf = (source: string, options: Partial<Shown> = {}) =>
     dirtyHighlights(
-        computeLiveBufferVisuals(source, { playing: PLAYING, ...options })
-            .dirtyFacets,
+        computeLiveBufferVisuals(source, { playing: PLAYING, ...options }),
         false,
     );
 
@@ -121,11 +120,7 @@ describe('statements that play and are gone from the text', () => {
         const facets = (playing: string[], live: string[]) =>
             computeLiveBufferVisuals(live.join('\n'), {
                 playing: playing.join('\n'),
-            }).dirtyFacets.map(({ facetId, kind, playing: was }) => [
-                facetId,
-                kind,
-                was,
-            ]);
+            }).map(({ facetId, kind, playing: was }) => [facetId, kind, was]);
         expect(facets([one, two], [two])).toEqual([
             ['call:console.log::delete', 'removed', one],
         ]);
@@ -135,7 +130,7 @@ describe('statements that play and are gone from the text', () => {
     });
 
     it('belong to whoever took them out', () => {
-        const { dirtyFacets } = computeLiveBufferVisuals(
+        const dirtyFacets = computeLiveBufferVisuals(
             [N, BASS, KICK].join('\n'),
             {
                 claims: {

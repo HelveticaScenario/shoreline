@@ -205,10 +205,7 @@ describe('statements of the same kind', () => {
             claims,
             playing: s.committedSource()!,
             schemas,
-        }).dirtyFacets.map(({ facetId, ownerPeerId }) => [
-            facetId,
-            ownerPeerId,
-        ]);
+        }).map(({ facetId, ownerPeerId }) => [facetId, ownerPeerId]);
     };
 
     it('are held by whoever deleted, added or edited them', async () => {

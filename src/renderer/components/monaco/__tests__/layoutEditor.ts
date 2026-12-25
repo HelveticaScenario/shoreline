@@ -1,5 +1,4 @@
 import { URI } from '@codingame/monaco-vscode-api/vscode/vs/base/common/uri';
-import { Range } from '@codingame/monaco-vscode-api/vscode/vs/editor/common/core/range';
 import { LinesLayout } from '@codingame/monaco-vscode-api/vscode/vs/editor/common/viewLayout/linesLayout';
 import type { editor, IDisposable, IRange } from 'monaco-editor';
 import type { Monaco } from '../../../hooks/useCustomMonaco';
@@ -19,7 +18,6 @@ export const monaco = {
             NeverGrowsWhenTypingAtEdges: 1,
         },
     },
-    Range,
     Uri: URI,
 } as unknown as Monaco;
 

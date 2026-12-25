@@ -1,8 +1,9 @@
-import type { editor, IRange } from 'monaco-editor';
+import type { editor, Range } from 'monaco-editor';
 import { tokens } from '../../design/tokens';
 import { classNames } from '../ui/classNames';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import type { DirtyHighlight, DirtyHighlightGroup } from './dirtyHighlights';
+import type { PlacedMark } from './keptMarks';
 import { createRemovedSlotZones } from './removedSlotZones';
 import './slotDiffHighlights.css';
 
@@ -80,16 +81,10 @@ function decorationOf(
     };
 }
 
-/** What `show` takes into account beside the highlights. */
-interface ShowOptions {
-    /** The line of the text to keep where it is on the screen, if it is in view. */
-    heldLine?: number | null;
-    /**
-     * Whether an earlier highlight stays as it is, moved with its code. One
-     * whose statement went from the text never does.
-     */
-    stays?: (statement: IRange, slotId: string) => boolean;
-}
+/** Monaco has `collapseOnReplaceEdit`, and leaves it out of its public types. */
+type TrackedOptions = editor.IModelDecorationOptions & {
+    collapseOnReplaceEdit: boolean;
+};
 
 /**
  * Draws highlights in `ed`: an outline around the code of each, then a ghost
@@ -101,27 +96,25 @@ export function createDirtyMarks(
     monaco: Monaco,
 ) {
     const decorations = ed.createDecorationsCollection([]);
-    /** The statement of each highlight, as edits move it. */
+    /** The statement of each highlight, empty once an edit replaces it whole. */
     const statements = ed.createDecorationsCollection([]);
+    const statementOptions: TrackedOptions = {
+        collapseOnReplaceEdit: true,
+        stickiness:
+            monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+    };
     const zones = createRemovedSlotZones(ed);
     let shown: readonly DirtyHighlight[] = [];
 
+    /**
+     * Shows `highlights` in place of those before. Line `heldLine` of the text
+     * stays where it is on the screen, if it is in view.
+     */
     const show = (
         highlights: readonly DirtyHighlight[],
-        { heldLine = null, stays = () => false }: ShowOptions = {},
+        heldLine: number | null = null,
     ) => {
-        const staying = shown.flatMap((highlight, i) => {
-            const range = decorations.getRange(i);
-            const statement = statements.getRange(i);
-            return highlight.statement &&
-                range &&
-                statement &&
-                !statement.isEmpty() &&
-                stays(statement, highlight.slotId)
-                ? [{ ...highlight, range, statement }]
-                : [];
-        });
-        shown = [...highlights, ...staying];
+        shown = highlights;
         zones.show(
             shown
                 .filter(({ afterLine }) => afterLine !== null)
@@ -136,14 +129,42 @@ export function createDirtyMarks(
         decorations.set(shown.map((each) => decorationOf(monaco, each)));
         statements.set(
             shown.map(({ range, statement }) => ({
-                options: {},
-                range: statement ?? range,
+                options: statementOptions,
+                range: statement?.range ?? range,
             })),
         );
     };
 
     return {
         clear: () => show([]),
+        /** The marks in the statements of the text, as edits have moved them. */
+        placed: () => {
+            const model = ed.getModel();
+            const spanOf = (range: Range | null) =>
+                model &&
+                range && {
+                    end: model.getOffsetAt(range.getEndPosition()),
+                    start: model.getOffsetAt(range.getStartPosition()),
+                };
+            return shown.flatMap(
+                ({ facetId, slotId, statement }, i): PlacedMark[] => {
+                    const span = spanOf(decorations.getRange(i));
+                    const its = spanOf(statements.getRange(i));
+                    if (!statement || !span || !its || its.start === its.end) {
+                        return [];
+                    }
+                    const { code } = statement;
+                    return [
+                        {
+                            facetId,
+                            slotId,
+                            span,
+                            statement: { code, span: its },
+                        },
+                    ];
+                },
+            );
+        },
         /** How many lines are above each statement on a line of its own, by id. */
         removedLines: () => {
             const lines = new Map<string, number>();

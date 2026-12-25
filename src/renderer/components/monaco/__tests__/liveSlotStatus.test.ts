@@ -19,11 +19,11 @@ describe('computeLiveBufferVisuals', () => {
             'hat: $noise()',
         ].join('\n');
 
-        const visuals = computeLiveBufferVisuals(liveSource, {
+        const dirtyFacets = computeLiveBufferVisuals(liveSource, {
             playing,
         });
 
-        expect([...new Set(visuals.dirtyFacets.map((f) => f.slotId))]).toEqual([
+        expect([...new Set(dirtyFacets.map((f) => f.slotId))]).toEqual([
             'track:bass',
             'track:hat',
         ]);
@@ -35,7 +35,7 @@ describe('computeLiveBufferVisuals', () => {
         const live =
             '_kick: $tr808.kick($`x ~ x x`, { tone: 0.85 }).track({ gain: 4 })';
 
-        const { dirtyFacets } = computeLiveBufferVisuals(live, {
+        const dirtyFacets = computeLiveBufferVisuals(live, {
             claims: {
                 'track:kick::state': {
                     peerId: 'peer-b',
@@ -91,7 +91,7 @@ describe('computeLiveBufferVisuals', () => {
     });
 
     it('marks an edit whose owner is not in the session as orphaned', () => {
-        const { dirtyFacets } = computeLiveBufferVisuals("bass: $saw('d2')", {
+        const dirtyFacets = computeLiveBufferVisuals("bass: $saw('d2')", {
             claims: {
                 'track:bass::saw.0': {
                     peerId: 'peer-gone',
@@ -116,7 +116,7 @@ describe('computeLiveBufferVisuals', () => {
         ]);
     });
 
-    it('tells a slot with a syntax error apart from the dirty facets', () => {
+    it('leaves out a slot with a syntax error that has no marks', () => {
         const playing = "good: $saw('c2')";
         const live = [
             "good: $saw('c2')",
@@ -124,7 +124,7 @@ describe('computeLiveBufferVisuals', () => {
             "peerNew: $sine('e4')",
         ].join('\n');
 
-        const { broken, dirtyFacets } = computeLiveBufferVisuals(live, {
+        const dirtyFacets = computeLiveBufferVisuals(live, {
             claims: {
                 'track:peerNew': {
                     peerId: 'peer-b',
@@ -142,9 +142,6 @@ describe('computeLiveBufferVisuals', () => {
         expect(dirtyFacets.map((f) => [f.slotId, f.kind, f.message])).toEqual([
             ['track:peerNew', 'added', 'New slot · Sam'],
         ]);
-        expect(
-            broken.map(({ end, start }) => live.slice(start, end).trim()),
-        ).toEqual(['bad: $saw(']);
     });
 });
 
@@ -173,7 +170,7 @@ describe('dirtyHighlights', () => {
         playing: '800',
         range: rangeTo(10),
         slotId: 'track:a',
-        statement: rangeTo(12),
+        statement: { code: 'a: $saw(800)', range: rangeTo(12) },
         ...overrides,
     });
 
@@ -247,7 +244,7 @@ describe('what plays until an edit is applied', () => {
     const playingIn = (before: string, live: string) =>
         computeLiveBufferVisuals(live, {
             playing: before,
-        }).dirtyFacets.map(({ playing }) => playing);
+        }).map(({ playing }) => playing);
 
     it.each([
         ["a: $saw('c2')", "a: $saw('d2')", ["'c2'"]],
@@ -281,7 +278,7 @@ describe('what plays until an edit is applied', () => {
         const highlights = dirtyHighlights(
             computeLiveBufferVisuals(source, {
                 playing: `a: ${committed}`,
-            }).dirtyFacets,
+            }),
             false,
         );
         const shown = highlights.toReversed().reduce((text, h) => {
@@ -292,7 +289,7 @@ describe('what plays until an edit is applied', () => {
     });
 
     it('is the old value of a name', () => {
-        const { dirtyFacets } = computeLiveBufferVisuals(
+        const dirtyFacets = computeLiveBufferVisuals(
             'const n = 2\nlead: $saw(n)',
             {
                 playing: 'const n = 1',

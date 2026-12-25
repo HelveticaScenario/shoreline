@@ -38,7 +38,23 @@ describe('visibleRemovedSpans', () => {
         });
     });
 
-    it.each(['', ' // root', '\n  // the low end\n'])(
+    it('finds steps that one comment holds, however it is laid out', () => {
+        expect(
+            shown(
+                "hat: $saw('c2').hpf(300).lpf(80 + 9).amp(3)",
+                "hat: $saw('c2') //.hpf( 300 ).lpf(80\n  // + 9)\n.amp(3)",
+            ),
+        ).toEqual({ hpf: '//.hpf( 300 )', lpf: '.lpf(80\n  // + 9)' });
+    });
+
+    it.each([
+        '',
+        ' // root',
+        '\n  // the low end\n',
+        '\n  // .hpf is too dark here',
+        '\n  // no .hpf',
+        '\n  // .hpf(400)?',
+    ])(
         'is empty where a step was deleted, beside the comment "%s"',
         (comment) => {
             const live = COMMITTED.replace('\n  .hpf(300)', comment);

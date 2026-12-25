@@ -1,103 +1,25 @@
 // @vitest-environment jsdom
 
 import { act } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-vi.mock('../monaco/slotDiffHighlights.css', () => ({}));
-vi.mock('../../app/moduleSchemasStore', () => ({ useModuleSchemas: () => [] }));
-
-import { mount, unmount } from '../../__tests__/mount';
-import {
-    beginSlotRun,
-    type PendingSlotRun,
-    clearSlotRunState,
-    recordSlotRun,
-    renameSlotRunBuffer,
-    syncCommittedControlIntent,
-} from '../../app/slotRunState';
+import { describe, expect, it, vi } from 'vitest';
+import { unmount } from '../../__tests__/mount';
+import { clearSlotRunState, renameSlotRunBuffer } from '../../app/slotRunState';
 import {
     getSessionBridgeState,
     setSessionSnapshot,
 } from '../../session/sessionBridge';
-import type { SessionPeer } from '../../../shared/sessionTypes';
-import { layoutEditor, monaco } from '../monaco/__tests__/layoutEditor';
-import { useSlotDiffHighlights } from './useSlotDiffHighlights';
-
-const SONG = '/song.sl';
-const PASS_MS = 100;
-const solo = getSessionBridgeState().snapshot;
-
-beforeEach(() => void vi.useFakeTimers());
-afterEach(() => {
-    unmount();
-    clearSlotRunState();
-    setSessionSnapshot(solo);
-    vi.useRealTimers();
-});
-
-const wait = (ms = PASS_MS) => act(() => void vi.advanceTimersByTime(ms));
-const begin = (source: string) =>
-    beginSlotRun({ bufferId: SONG, source, sourceId: SONG });
-const land = (run: string | PendingSlotRun) =>
-    act(() => recordSlotRun(typeof run === 'string' ? begin(run) : run));
-
-/** An editor that shows `live` of a song of which `playing` plays. */
-function songEditor(playing: string, live: string, caretLine = 1) {
-    const song = layoutEditor(live, SONG);
-    song.moveCaret(caretLine);
-    function Highlights() {
-        useSlotDiffHighlights({ editor: song.editor, monaco });
-        return null;
-    }
-    mount(<Highlights />);
-    land(playing);
-    wait();
-    return song;
-}
-
-/** The offset of the end of `code` in the text of `song`. */
-const endOf = (song: ReturnType<typeof layoutEditor>, code: string) =>
-    song.text().indexOf(code) + code.length;
-
-/** Moves the slider of track `s`, which writes its value in what plays. */
-const moveSlider = (value: number) =>
-    act(() =>
-        syncCommittedControlIntent(SONG, {
-            bufferPath: SONG,
-            group: ['s'],
-            kind: 'slider',
-            label: 'x',
-            value,
-        }),
-    );
-
-const ANA: SessionPeer = {
-    color: '#fff',
-    id: 'ana',
-    name: 'Ana',
-    role: 'guest',
-};
-
-/** Tells the window that it shares `/song.sl` with `peers`, who claim edits. */
-const share = (peers: SessionPeer[], owners: Record<string, string> = {}) =>
-    act(() =>
-        setSessionSnapshot({
-            ...solo,
-            claims: {
-                'song.sl': Object.fromEntries(
-                    Object.entries(owners).map(([slotId, peerId]) => [
-                        slotId,
-                        { peerId, slotId },
-                    ]),
-                ),
-            },
-            peers,
-            role: 'host',
-            selfId: 'me',
-            status: 'connected',
-            workspaceRoot: '/',
-        }),
-    );
+import {
+    ANA,
+    begin,
+    endOf,
+    land,
+    moveSlider,
+    PASS_MS,
+    share,
+    SONG,
+    songEditor,
+    wait,
+} from './__tests__/songEditor';
 
 describe('what plays', () => {
     it('clears the marks once nothing does', () => {
@@ -232,15 +154,32 @@ describe('a line for a deleted statement', () => {
     const PLAYING = 'a: $saw(1)\nb: $saw(2)\nkick: $saw(3)\n';
     const LIVE = 'a: $saw(1)\nkick: $saw(3)\n';
 
-    it('goes below a line that is typed above it, before it is drawn', () => {
-        const song = songEditor(PLAYING, LIVE);
-        expect(song.shown()).toBe('a: $saw(1)\n~ b: $saw(2)\nkick: $saw(3)\n');
-        song.type(endOf(song, 'a: $saw(1)'), '\n');
+    const HEAD = 'const x = 1\nconst y = 2\n';
+
+    it.each([0, 1])(
+        'goes below a line that is typed above it, before it is drawn, from row %i',
+        (row) => {
+            const song = songEditor(HEAD + PLAYING, HEAD + LIVE, 3);
+            expect(song.shown()).toBe(
+                `${HEAD}a: $saw(1)\n~ b: $saw(2)\nkick: $saw(3)\n`,
+            );
+            song.scrollTo(row);
+            song.type(endOf(song, 'a: $saw(1)'), '\n');
+            expect(song.rowOf()).toBe(3 - row);
+            expect(song.shown()).toBe(
+                `${HEAD}a: $saw(1)\n\n~ b: $saw(2)\nkick: $saw(3)\n`,
+            );
+            wait();
+            expect(song.rowOf()).toBe(3 - row);
+        },
+    );
+
+    it('leaves the line of the caret in place when an update brings it', () => {
+        const song = songEditor(LIVE, LIVE, 2);
         expect(song.rowOf()).toBe(1);
-        expect(song.shown()).toBe(
-            'a: $saw(1)\n\n~ b: $saw(2)\nkick: $saw(3)\n',
-        );
+        land(PLAYING);
         wait();
+        expect(song.shown()).toBe('a: $saw(1)\n~ b: $saw(2)\nkick: $saw(3)\n');
         expect(song.rowOf()).toBe(1);
     });
 
@@ -261,14 +200,25 @@ describe('a line for a deleted statement', () => {
     });
 
     it('leaves the line typed on in place when it goes from above', () => {
-        const head = 'const x = 1\nconst y = 2\n';
-        const song = songEditor(head + PLAYING, `${head}${LIVE}\n`, 6);
+        const song = songEditor(HEAD + PLAYING, `${HEAD}${LIVE}\n`, 6);
         song.scrollTo(1);
         const typedOn = song.rowOf();
         song.type(song.text().length, 'b: $saw(2)');
         wait();
         expect(song.shown()).toBe(song.text());
         expect(song.rowOf()).toBe(typedOn);
+    });
+
+    it('comes after all lines of a statement that does not parse', () => {
+        const song = songEditor(
+            'a: 1\nb: 2\nc: 3\nx: $saw(4)',
+            'x: $saw(5)\nc: 3\na: 1',
+        );
+        song.type(endOf(song, '(5)'), '\n  .lpf(');
+        wait();
+        expect(song.shown()).toBe(
+            'x: $saw([5 ← 4])\n  .lpf(\n~ b: 2\nc: 3\na: 1',
+        );
     });
 
     it('is between the same statements after an edit moves them', () => {
@@ -282,71 +232,5 @@ describe('a line for a deleted statement', () => {
         expect(song.shown()).toBe(
             'a: $saw(1)\n  [.x(1)]\n~ b: $saw(2)\nkick: $saw(3)\n',
         );
-    });
-});
-
-describe('a statement that does not parse', () => {
-    const PLAYING = 'a: $saw(1)\nb: $sine(2)\n';
-
-    it('keeps its marks, which move with the text', () => {
-        const song = songEditor(PLAYING, 'a: $saw(5)\nb: $sine(2)\n');
-        song.type(endOf(song, 'a: $saw(5)'), '.');
-        wait();
-        expect(song.shown()).toBe('a: $saw([5 ← 1]).\nb: $sine(2)\n');
-        song.edit([{ at: 0, text: '// one\n' }]);
-        song.type(endOf(song, '(5).'), 'l');
-        wait();
-        expect(song.shown()).toBe(
-            '// one\na: $saw([5 ← 1])[.l]\nb: $sine(2)\n',
-        );
-    });
-
-    it('keeps its own marks alone beside another', () => {
-        const song = songEditor(PLAYING, 'a: $saw(5)\nb: $sine(6)\n');
-        song.type(endOf(song, 'a: $saw(5)'), '.');
-        song.type(endOf(song, 'b: $sine(6)'), '.');
-        wait();
-        expect(song.shown()).toBe('a: $saw([5 ← 1]).\nb: $sine([6 ← 2]).\n');
-        song.edit([{ at: 0, end: endOf(song, '(5).\n'), text: '' }]);
-        wait();
-        expect(song.shown()).toBe('~ a: $saw(1)\nb: $sine([6 ← 2]).\n');
-    });
-
-    it('keeps them over a move of its control and an update of others', () => {
-        const slider = "s: $sine($slider('x', 1, 0, 5))";
-        const song = songEditor(
-            `${slider}.lpf(1)\n${PLAYING}`,
-            `${slider}.lpf(5)\n${PLAYING}`,
-        );
-        song.type(endOf(song, '.lpf(5)'), '.');
-        wait();
-        const marked = `${slider}.lpf([5 ← 1]).\n${PLAYING}`;
-        expect(song.shown()).toBe(marked);
-        moveSlider(2);
-        wait();
-        expect(song.shown()).toBe(marked);
-        land(
-            `${slider.replace('1,', '2,')}.lpf(1)\n${PLAYING.replace('2', '3')}`,
-        );
-        wait();
-        expect(song.shown()).toBe(marked.replace('$sine(2)', '$sine([2 ← 3])'));
-    });
-
-    it('loses them when an update of it plays', () => {
-        const song = songEditor(PLAYING, 'a: $saw(5)\nb: $sine(2)\n');
-        song.type(endOf(song, 'a: $saw(5)'), '.');
-        wait();
-        land('a: $saw(5)\nb: $sine(2)\n');
-        wait();
-        expect(song.shown()).toBe(song.text());
-    });
-
-    it('loses them with another text', () => {
-        const song = songEditor(PLAYING, 'a: $saw(5)\n');
-        song.type(endOf(song, 'a: $saw(5)'), '.');
-        wait();
-        song.open('a: $saw(5).\n', SONG);
-        wait();
-        expect(song.shown()).toBe('a: $saw(5).\n');
     });
 });

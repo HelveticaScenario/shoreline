@@ -27,13 +27,13 @@ export function previewHighlights(
     updateText: string,
     schemas: readonly ModuleSchema[] = [],
 ): DirtyHighlight[] {
-    const { dirtyFacets } = computeLiveBufferVisuals(updateText, {
+    const facets = computeLiveBufferVisuals(updateText, {
         playing: liveText,
         schemas,
     });
     // In the unclaimed tone: no one owns a difference from history.
     return dirtyHighlights(
-        dirtyFacets.map((facet) => ({ ...facet, message: messageOf(facet) })),
+        facets.map((facet) => ({ ...facet, message: messageOf(facet) })),
         true,
         'In the buffer',
     );

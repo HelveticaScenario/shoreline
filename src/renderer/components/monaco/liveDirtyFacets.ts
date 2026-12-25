@@ -9,6 +9,7 @@ import type {
     SessionPeer,
     SlotClaimRecord,
 } from '../../../shared/sessionTypes';
+import type { PlacedStatement } from './keptMarks';
 import type { LiveDirtyFacetVisual } from './liveSlotStatus';
 import { toMonacoRange } from './positions';
 
@@ -37,8 +38,8 @@ function findOwnerClaim(
 
 /** Where a facet is, beside its own span. */
 interface FacetPlace {
-    /** Its statement's span, or null for a statement that is not in the text. */
-    statement: SourceSpan | null;
+    /** Its statement, or null for a statement that is not in the text. */
+    statement: PlacedStatement | null;
     afterLine?: number | null;
 }
 
@@ -102,7 +103,10 @@ export function dirtyFacetVisuals({
             playing: committedText,
             range: rangeOf(span),
             slotId,
-            statement: statement && rangeOf(statement),
+            statement: statement && {
+                code: statement.code,
+                range: rangeOf(statement.span),
+            },
         };
     };
 }

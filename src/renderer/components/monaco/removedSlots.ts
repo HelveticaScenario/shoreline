@@ -116,9 +116,9 @@ export function removedSlots(
 ): RemovedSlot[] {
     const lineOf = (offset: number) =>
         text.lineIndex.positionAt(offset).line + 1;
-    const code = text.slots.map(({ sourceText, span: { start } }) => ({
+    const code = text.slots.map(({ span: { end, start } }) => ({
         first: lineOf(start),
-        last: lineOf(start + sourceText.trimEnd().length),
+        last: lineOf(start + text.source.slice(start, end).trimEnd().length),
     }));
     return played.flatMap((slot, at) => {
         if (text.pairs.has(slot)) {

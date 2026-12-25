@@ -1,4 +1,3 @@
-import type { IRange } from 'monaco-editor';
 import type { LiveDirtyFacetVisual } from './liveSlotStatus';
 
 /**
@@ -9,12 +8,11 @@ import type { LiveDirtyFacetVisual } from './liveSlotStatus';
  */
 export type DirtyHighlightGroup = 'self' | 'other' | 'orphaned' | 'unclaimed';
 
-export interface DirtyHighlight {
-    slotId: string;
+export interface DirtyHighlight extends Pick<
+    LiveDirtyFacetVisual,
+    'facetId' | 'range' | 'slotId' | 'statement'
+> {
     group: DirtyHighlightGroup;
-    range: IRange;
-    /** The statement it is in, or null for a statement that is not in the text. */
-    statement: IRange | null;
     /** Markdown: what the edit is, whose, and all of the code that plays. */
     hover: string;
     /** The code that plays, in short, to show after `range`. */
@@ -112,7 +110,7 @@ export function dirtyHighlights(
     heading = 'Playing',
 ): DirtyHighlight[] {
     return facets.map((facet) => {
-        const { range, slotId, statement } = facet;
+        const { facetId, range, slotId, statement } = facet;
         const isEmpty =
             range.startLineNumber === range.endLineNumber &&
             range.startColumn === range.endColumn;
@@ -126,6 +124,7 @@ export function dirtyHighlights(
                 : `${facet.message}\n\n${heading}:\n\n${code(facet.playing)}`;
         return {
             afterLine,
+            facetId,
             group: groupOf(facet, isShared),
             ghost:
                 facet.playing === null || isCommentedOut

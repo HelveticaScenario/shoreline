@@ -6,6 +6,7 @@ import {
     pairSlots,
     readPatchTree,
     type DirtyFacetKind,
+    type DirtySlotFacet,
     type ItemJoint,
     type SourceSpan,
 } from '@shoreline/lang';
@@ -14,6 +15,12 @@ import type {
     BufferSlotClaims,
     SessionPeer,
 } from '../../../shared/sessionTypes';
+import {
+    facetsAt,
+    lastParsed,
+    type PlacedMark,
+    type PlacedStatement,
+} from './keptMarks';
 import { dirtyFacetVisuals } from './liveDirtyFacets';
 import { visibleRemovedSpans } from './removedFacetSpans';
 import { removedSlots } from './removedSlots';
@@ -26,7 +33,7 @@ export interface LiveDirtyFacetVisual {
     /** The dirty code. */
     range: IRange;
     /** The statement it is in, or null for a statement that is not in the text. */
-    statement: IRange | null;
+    statement: (Pick<PlacedStatement, 'code'> & { range: IRange }) | null;
     /** The peer who last edited it; null outside a session, or while no one is known to have. */
     ownerPeerId: string | null;
     /** Null when the owner is not in the session. */
@@ -46,13 +53,19 @@ export interface LiveDirtyFacetVisual {
     joint?: ItemJoint;
 }
 
-interface LiveBufferVisuals {
-    dirtyFacets: LiveDirtyFacetVisual[];
-    /** The text that does not parse, which hides what is edited in it. */
-    broken: SourceSpan[];
-}
-
 const NOWHERE: ReadonlyMap<string, number> = new Map();
+
+/** What a statement that nothing plays yet is, as a facet. */
+const addedSlot = (slotId: string, span: SourceSpan): DirtySlotFacet => ({
+    committedSpan: null,
+    committedText: null,
+    facetId: slotId,
+    facetKey: null,
+    kind: 'added',
+    label: 'new',
+    slotId,
+    span,
+});
 
 /**
  * The exact in-code spans of unapplied edits in `source` against the patch
@@ -60,12 +73,16 @@ const NOWHERE: ReadonlyMap<string, number> = new Map();
  * track options, or new slots), with owner peer metadata so the editor
  * outlines what is dirty and who claimed it. Last come the slots that play and
  * are not in `source`.
+ *
+ * A statement that does not parse is compared as it last did, which its marks
+ * tell. Of what differs, it shows what is marked and is not back to what plays.
  */
 export function computeLiveBufferVisuals(
     source: string,
     {
         caretLine = null,
         claims,
+        marks = [],
         peers = [],
         playing,
         schemas = [],
@@ -80,52 +97,54 @@ export function computeLiveBufferVisuals(
         schemas?: readonly ModuleSchema[];
         /** The 1-based line of the caret, if it is in `source`. */
         caretLine?: number | null;
+        /** The marks on the screen, where edits have moved them in `source`. */
+        marks?: readonly PlacedMark[];
         /**
          * Where slots that are not in `source` are shown, by id, as how many
          * lines are above each.
          */
         shownAt?: ReadonlyMap<string, number>;
     },
-): LiveBufferVisuals {
-    const { slots } = readPatchTree(source);
+): LiveDirtyFacetVisual[] {
+    const lines = new LineIndex(source);
+    const { kept, slots } = lastParsed(readPatchTree(source).slots, marks);
     const played = readPatchTree(playing).slots;
     // The host names what it claims by the same pairs (`ownersOf`).
     const pairs = pairSlots(played, slots);
-    const lines = new LineIndex(source);
     const paramResolver =
         schemas.length > 0 ? createFacetParamResolver(schemas) : undefined;
     const visualOf = dirtyFacetVisuals({ claims, lines, peers, selfId });
 
     const edited = slots.flatMap((slot) => {
-        if (slot.kind === 'type' || slot.broken) {
+        const itsMarks = kept.get(slot);
+        if (slot.kind === 'type' || (slot.broken && !itsMarks)) {
             return [];
         }
-        const { id: slotId, sourceText, span: statement } = slot;
+        const { id: slotId, sourceText: code, span } = slot;
         const committedText = pairs.get(slot)?.sourceText;
-        if (committedText === undefined) {
-            const added = {
-                committedSpan: null,
-                committedText: null,
-                facetId: slotId,
-                kind: 'added' as const,
-                label: 'new',
-                slotId,
-                span: statement,
-            };
-            return [visualOf(added, { statement })];
+        const facets =
+            committedText === undefined
+                ? [addedSlot(slotId, span)]
+                : diffSlotFacets(
+                      committedText,
+                      code,
+                      slotId,
+                      span.start,
+                      paramResolver,
+                  );
+        if (itsMarks) {
+            return facetsAt(source, facets, itsMarks).map(
+                ({ facet, statement }) => visualOf(facet, { statement }),
+            );
         }
-        const facets = diffSlotFacets(
-            committedText,
-            sourceText,
-            slotId,
-            statement.start,
-            paramResolver,
-        );
+        const statement = { code, span };
         const removedSpans = visibleRemovedSpans(source, facets);
-        return facets.map((facet) => {
-            const span = removedSpans.get(facet) ?? facet.span;
-            return visualOf({ ...facet, span }, { statement });
-        });
+        return facets.map((facet) =>
+            visualOf(
+                { ...facet, span: removedSpans.get(facet) ?? facet.span },
+                { statement },
+            ),
+        );
     });
     const running = played.filter(({ kind }) => kind !== 'type');
     const removed = removedSlots(running, {
@@ -139,8 +158,5 @@ export function computeLiveBufferVisuals(
         visualOf(facet, { afterLine, statement: null }),
     );
 
-    return {
-        broken: slots.flatMap(({ broken, span }) => (broken ? [span] : [])),
-        dirtyFacets: [...edited, ...removed],
-    };
+    return [...edited, ...removed];
 }

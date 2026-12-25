@@ -1,7 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { editor } from 'monaco-editor';
 import type { Monaco } from '../../hooks/useCustomMonaco';
-import { slotTextsOf } from '../../../shared/patchSlots';
 import { useModuleSchemas } from '../../app/moduleSchemasStore';
 import {
     changedSlotsIn,
@@ -47,7 +46,8 @@ const movesLines = ({ changes }: editor.IModelContentChangedEvent): boolean =>
  *   that is gone from the text has one on a line of its own.
  * - Transient 1.8s flash on slots just applied by a patch update, fading out.
  *
- * While a statement does not parse, what is marked in it stays marked.
+ * While a statement does not parse, what is marked in it stays marked until it
+ * is what plays.
  */
 export function useSlotDiffHighlights({
     editor,
@@ -131,8 +131,6 @@ export function useSlotDiffHighlights({
             return;
         }
         const marks = createDirtyMarks(editor, monaco);
-        /** What played when the marks were last drawn. */
-        let drawnRun = runStateRef.current;
         let timer: ReturnType<typeof setTimeout> | null = null;
 
         /** Marks the text, which `isUndrawn` while it is yet to be on screen. */
@@ -142,8 +140,7 @@ export function useSlotDiffHighlights({
                 timer = null;
             }
             const model = editor.getModel();
-            const run = runStateRef.current;
-            const { bufferId, source } = run;
+            const { bufferId, source } = runStateRef.current;
             if (
                 !model ||
                 model.isDisposed() ||
@@ -161,36 +158,26 @@ export function useSlotDiffHighlights({
                     ? modelUriToSessionBufferPath(model.uri)
                     : null;
             const caretLine = editor.getPosition()?.lineNumber;
-            const { broken, dirtyFacets } = computeLiveBufferVisuals(
-                model.getValue(),
-                {
-                    caretLine,
-                    claims: sharedPath ? sess.claims?.[sharedPath] : undefined,
-                    peers: sess.peers,
-                    playing: source,
-                    schemas: schemasRef.current,
-                    selfId: sess.selfId,
-                    shownAt: marks.removedLines(),
-                },
-            );
-            const unread = broken.map((span) => rangeOfSpan(model, span));
-            // Between runs, only the controls that moved play anything else.
-            const playsOn = (slotId: string) =>
-                drawnRun.runSeq === run.runSeq ||
-                slotTextsOf(drawnRun.source ?? '').get(slotId) ===
-                    slotTextsOf(source).get(slotId);
-            marks.show(dirtyHighlights(dirtyFacets, sharedPath !== null), {
-                heldLine: isUndrawn ? null : caretLine,
-                stays: (statement, slotId) =>
-                    unread.some((range) =>
-                        monaco.Range.containsRange(range, statement),
-                    ) && playsOn(slotId),
+            const dirtyFacets = computeLiveBufferVisuals(model.getValue(), {
+                caretLine,
+                claims: sharedPath ? sess.claims?.[sharedPath] : undefined,
+                marks: marks.placed(),
+                peers: sess.peers,
+                playing: source,
+                schemas: schemasRef.current,
+                selfId: sess.selfId,
+                shownAt: marks.removedLines(),
             });
-            drawnRun = run;
+            marks.show(
+                dirtyHighlights(dirtyFacets, sharedPath !== null),
+                isUndrawn ? null : caretLine,
+            );
         };
 
         const scheduleLive = () => {
-            timer ??= setTimeout(() => applyLive(false), LIVE_REPARSE_MS);
+            if (timer === null) {
+                timer = setTimeout(() => applyLive(false), LIVE_REPARSE_MS);
+            }
         };
         scheduleLiveRef.current = scheduleLive;
 

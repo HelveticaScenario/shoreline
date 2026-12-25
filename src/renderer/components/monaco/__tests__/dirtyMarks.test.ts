@@ -21,13 +21,14 @@ function drawn(highlight: Partial<DirtyHighlight>) {
     createDirtyMarks(text.editor, monaco).show([
         {
             afterLine: null,
+            facetId: 'track:a::saw',
             ghost: '800',
             group: 'self',
             hover: 'Unapplied cutoff edit',
             isRemoved: false,
             range: { ...statement, endColumn: 9, startColumn: 5 },
             slotId: 'track:a',
-            statement,
+            statement: { code: 'a: $saw(1)', range: statement },
             title: 'Unapplied cutoff edit',
             ...highlight,
         },
