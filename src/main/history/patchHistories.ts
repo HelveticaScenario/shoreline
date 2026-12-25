@@ -1,12 +1,19 @@
 import path from 'node:path';
-import type { ReopenedBuffer } from '../../shared/historyIpc';
 import { PATCH_EXTENSION } from '../../shared/patchFiles';
 import { toUntitledSessionPath } from '../../shared/sessionPaths';
 import { readPatchFile } from './historyFiles';
 import type { HistoryFold } from './historyFold';
-import type { HistoryRecord } from './historyRecords';
+import { newId, type HistoryRecord } from './historyRecords';
 import type { HistoryStore } from './historyStore';
 import type { PatchHistory } from './openHistory';
+
+/** A buffer the window opened with. */
+export interface OpenedBuffer {
+    /** The patch file's absolute path, or the untitled buffer's id. */
+    patch: string;
+    /** Its text, when it came back unsaved. */
+    text?: string;
+}
 
 /** The id of the untitled buffer whose history names `filePath`. */
 export const untitledIdAt = (filePath: string): string =>
@@ -65,14 +72,31 @@ export class PatchHistories {
      */
     savedAs(id: string, absPath: string): () => Promise<void> {
         // The file may move before the task runs.
-        const headerId = readPatchFile(absPath)?.id ?? null;
+        const headerId = readPatchFile(absPath)?.id ?? newId();
         return async () => {
-            const opened = await this.untitled.read(this.untitledPath(id));
-            await this.untitled.flush();
-            await this.files?.adopt(absPath, headerId, opened?.history);
-            await this.files?.flush();
-            await this.untitledClosed(id);
+            const history = await this.untitled.release(
+                this.untitledPath(id),
+                absPath,
+                headerId,
+            );
+            await this.files?.adopt(absPath, headerId, history);
+            await this.finishSaves();
         };
+    }
+
+    /**
+     * Writes the histories of untitled buffers saved into the workspace folder
+     * there, and only then drops the app's own copies. A copy that cannot be
+     * read or written stays until the workspace opens again.
+     */
+    async finishSaves(): Promise<void> {
+        for (const saved of await this.untitled.released()) {
+            const { copyOf: headerId, historyId, path: absPath } = saved;
+            const copy = this.untitled.writer.fileOf(historyId);
+            if (headerId && (await this.files?.take(headerId, absPath, copy))) {
+                await this.untitled.remove(historyId);
+            }
+        }
     }
 
     /** Drops the history of untitled buffer `id`, whose id the next one may take. */
@@ -82,18 +106,25 @@ export class PatchHistories {
     }
 
     /**
-     * Notes that `buffers` came back unsaved as the window opened: the next
-     * run of each goes on from its text. The histories of other untitled
-     * buffers go, as new ones may take their ids.
+     * Notes at once that the window opened with `buffers`: the next run of
+     * each goes on from its text. The task it returns drops the histories of
+     * other untitled buffers, as new ones may take their ids.
      */
-    reopened(buffers: readonly ReopenedBuffer[]): Promise<void> {
+    reopened(buffers: readonly OpenedBuffer[]): () => Promise<void> {
         const reopened = new Set<string>();
         for (const { patch, text } of buffers) {
             const { filePath, store } = this.placeOf(patch);
-            store?.startFrom(filePath, text);
+            if (text !== undefined) {
+                store?.startFrom(filePath, text);
+            }
             reopened.add(filePath);
         }
-        return this.untitled.forget((filePath) => !reopened.has(filePath));
+        return () =>
+            this.untitled.forget(
+                (filePath) =>
+                    path.dirname(filePath) === this.untitled.root &&
+                    !reopened.has(filePath),
+            );
     }
 
     private untitledPath(id: string): string {
@@ -107,6 +138,7 @@ export class PatchHistories {
             : { filePath: this.untitledPath(patch), store: this.untitled };
     }
 
+    /** The store `history` is in; none once another workspace is open. */
     private storeOf(history: PatchHistory) {
         return [this.untitled, this.files].find((s) => s?.holds(history));
     }

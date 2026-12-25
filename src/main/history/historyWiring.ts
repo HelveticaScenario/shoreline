@@ -1,7 +1,10 @@
 import fs from 'node:fs';
 import type { ModuleSchema } from '@modular/core';
 import { controlApplyEventToIntent } from '../../shared/playingControls';
-import { toUntitledSessionPath } from '../../shared/sessionPaths';
+import {
+    fromUntitledSessionPath,
+    toUntitledSessionPath,
+} from '../../shared/sessionPaths';
 import type {
     SemanticControlIntent,
     SessionControlApplyEvent,
@@ -17,7 +20,11 @@ import { registerHistoryIpc, type RegisterIPCHandler } from './historyIpc';
 import { HistoryRecorder } from './historyRecorder';
 import type { HistoryRecorderDeps } from './historyRecorderTypes';
 import { HistoryStore } from './historyStore';
-import { PatchHistories, untitledIdAt } from './patchHistories';
+import {
+    PatchHistories,
+    untitledIdAt,
+    type OpenedBuffer,
+} from './patchHistories';
 import type { SubmittedRunOrigin } from './runOrigins';
 import { hostHistoryHooks, peerNameIn } from './sessionHistory';
 
@@ -33,6 +40,8 @@ export interface HistoryWiringDeps {
     >;
     /** Tells the window the history of the patch at `filePath` changed. */
     notifyWindow: (filePath: string) => void;
+    /** Writes what the window stores, its unsaved buffers too, to disk now. */
+    flushWindowStorage: () => void;
     /** `filePath` in the session workspace, or null outside it. */
     sessionRelPath: (filePath: string) => string | null;
     /** The file at `relPath` in the session workspace, or null when there is none. */
@@ -48,6 +57,16 @@ const REMOTE_CONTROL_MS = 2_000;
 const reopenedBuffersSchema = z.array(
     z.object({ patch: z.string(), text: z.string() }),
 );
+
+/** The untitled buffers a session gives its host's window back once that opens. */
+const sharedUntitled = ({
+    openEditors = [],
+    role,
+}: SessionSnapshot): OpenedBuffer[] =>
+    openEditors.flatMap((rel) => {
+        const patch = role === 'host' ? fromUntitledSessionPath(rel) : null;
+        return patch === null ? [] : [{ patch }];
+    });
 
 const isGuest = (snapshot: SessionSnapshot): boolean =>
     snapshot.role === 'guest' && snapshot.status === 'connected';
@@ -95,7 +114,11 @@ export function createHistoryWiring(deps: HistoryWiringDeps) {
         console.warn('Untitled histories cannot be kept:', error);
     }
     const untitled = new HistoryStore(deps.untitledDir, {
-        onChanged: (filePath) => changed(untitledIdAt(filePath)),
+        onChanged: (filePath) => {
+            // After a crash the buffer must be back for its history to be.
+            deps.flushWindowStorage();
+            changed(untitledIdAt(filePath));
+        },
     });
     const historiesIn = (root: string | null) =>
         new PatchHistories(
@@ -190,10 +213,10 @@ export function createHistoryWiring(deps: HistoryWiringDeps) {
                 }
             });
             register('HISTORY_BUFFERS_REOPENED', (reopened) => {
-                const buffers = reopenedBuffersSchema.parse(reopened);
-                recorder
-                    .withStore(() => histories.reopened(buffers))
-                    .catch(() => {});
+                recorder.noteReopened(histories, [
+                    ...reopenedBuffersSchema.parse(reopened),
+                    ...sharedUntitled(snapshot()),
+                ]);
             });
         },
 

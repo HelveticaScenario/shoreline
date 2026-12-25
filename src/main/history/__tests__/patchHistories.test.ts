@@ -3,10 +3,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stampPatchVersionSource } from '../../../shared/patchVersionStamp';
+import { sliderText } from '../../__tests__/playedRunsFixture';
 import { parseLines, type UpdateRecord } from '../historyRecords';
 import { HistoryStore } from '../historyStore';
 import { historyFilePath } from '../historyWriter';
 import { PatchHistories } from '../patchHistories';
+import {
+    failOpens,
+    historyFilesIn,
+    startApp,
+    untitledStoreIn,
+} from './historiesFixture';
 
 let root: string;
 let untitledDir: string;
@@ -71,7 +78,7 @@ describe('the history of an untitled buffer', () => {
         expect(fs.existsSync(path.join(root, '.shoreline'))).toBe(false);
 
         const next = start();
-        await next.reopened([{ patch: 'untitled-1', text: 'a: $sine(1)' }]);
+        await next.reopened([{ patch: 'untitled-1', text: 'a: $sine(1)' }])();
         expect(await updatesOf(next, 'untitled-1')).toEqual(['one']);
         expect(await updatesOf(next, 'untitled-2')).toEqual([]);
         expect(untitledFiles()).toHaveLength(1);
@@ -96,8 +103,8 @@ describe('the history of an untitled buffer', () => {
             ),
         );
         expect(written.map((r) => (r.t === 'path' ? r.path : r.id))).toEqual([
-            'new.sl',
             'one',
+            'new.sl',
         ]);
         expect((await start().open(file))!.updateHead?.id).toBe('one');
     });
@@ -150,6 +157,132 @@ describe('the history of an untitled buffer', () => {
     });
 });
 
+describe('an untitled buffer saved into a folder that cannot be written to', () => {
+    const file = () => path.join(root, 'new.sl');
+    /** Plays in an untitled buffer and saves it as `file` while the workspace's histories cannot be written. */
+    async function saveUnwritten() {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const app = startApp(root);
+        app.play('untitled-1', 'one');
+        app.play('untitled-1', 'two');
+        await app.recorder.flush();
+        const writable = failOpens(path.join(root, '.shoreline'), 'EBUSY');
+        app.save(file(), 'two', 'untitled-1');
+        await app.recorder.flush();
+        writable();
+        return app;
+    }
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it('keeps its history in the app until the workspace next opens', async () => {
+        await saveUnwritten();
+        expect(historyFilesIn(root)).toMatchObject({
+            files: [],
+            untitled: [expect.any(String)],
+        });
+
+        const next = startApp(root);
+        next.recorder.noteReopened(next.histories, []);
+        next.play('untitled-1', 'other');
+        expect(await next.tree(file())).toEqual(['one < -', 'two < one']);
+        expect(await next.tree('untitled-1')).toEqual(['other < -']);
+        next.play(file(), 'three');
+        const played = ['one < -', 'two < one', 'three < two'];
+        expect(await next.tree(file())).toEqual(played);
+        await next.recorder.flush();
+        expect(historyFilesIn(root)).toMatchObject({
+            files: [expect.any(String)],
+            untitled: [expect.any(String)],
+        });
+        expect(await startApp(root).tree(file())).toEqual(played);
+    });
+
+    it('keeps it there while another workspace is open', async () => {
+        await saveUnwritten();
+        const elsewhere = path.join(root, 'elsewhere');
+        fs.mkdirSync(elsewhere);
+        const other = startApp(
+            elsewhere,
+            new PatchHistories(
+                untitledStoreIn(root),
+                new HistoryStore(elsewhere),
+            ),
+        );
+        other.recorder.noteReopened(other.histories, []);
+        await other.recorder.flush();
+        expect(historyFilesIn(root).untitled).toHaveLength(1);
+        expect(await startApp(root).tree(file())).toHaveLength(2);
+    });
+
+    it('keeps it there while the app’s copy cannot be read', async () => {
+        const { histories, recorder } = await saveUnwritten();
+        const readable = failOpens(path.join(root, '.untitled'), 'EIO');
+        recorder.setStore(histories);
+        await recorder.flush();
+        readable();
+        expect(historyFilesIn(root).untitled).toHaveLength(1);
+        expect(await startApp(root).tree(file())).toHaveLength(2);
+    });
+
+    it('goes on in the file at once, writing every update once it can', async () => {
+        const app = await saveUnwritten();
+        app.play(file(), 'three');
+        await app.recorder.flush();
+        const played = ['one < -', 'two < one', 'three < two'];
+        expect(await app.tree(file())).toEqual(played);
+        expect(await startApp(root).tree(file())).toEqual(played);
+    });
+});
+
+describe('the untitled buffers a window opens without', () => {
+    it('leave nothing to a new one, not even what they still had to play', async () => {
+        const app = startApp(root);
+        app.play('untitled-1', 'one');
+        const landLater = app.submit('untitled-1', 'two');
+        app.recorder.noteReopened(app.histories, []);
+        landLater();
+        expect(await app.tree('untitled-1')).toBeNull();
+
+        app.play('untitled-1', 'new');
+        expect(await app.tree('untitled-1')).toEqual(['new < -']);
+    });
+
+    it('record no run that was still on its way to the engine', async () => {
+        const app = startApp(root);
+        app.recorder.noteStarting(
+            'untitled-1',
+            new Promise(() => {}),
+            'untitled-1',
+        );
+        app.recorder.noteReopened(app.histories, []);
+        app.play('untitled-1', 'one');
+        expect(await app.tree('untitled-1')).toBeNull();
+    });
+
+    it('leave out a control still being moved', async () => {
+        const app = startApp(root);
+        app.play('untitled-1', sliderText('cut', 0));
+        app.moveSlider('cut', 1);
+        app.recorder.noteReopened(app.histories, []);
+        await app.recorder.flush();
+        expect(await app.tree('untitled-1')).toBeNull();
+        expect(historyFilesIn(root).untitled).toEqual([]);
+    });
+
+    it('leave the ones it opens with as they are', async () => {
+        const app = startApp(root);
+        app.play('untitled-1', 'one');
+        const landLater = app.submit('untitled-1', 'two');
+        app.recorder.noteReopened(app.histories, [
+            { patch: 'untitled-1', text: 'two' },
+        ]);
+        landLater();
+        expect(await app.tree('untitled-1')).toEqual(['one < -', 'two < one']);
+    });
+});
+
 describe('the update a reopened buffer goes on from', () => {
     /** `first` led to `saved`, which the file holds, and after a restore to `newest`. */
     const branched = [
@@ -164,7 +297,7 @@ describe('the update a reopened buffer goes on from', () => {
         const histories = start();
         await histories.reopened(
             text === undefined ? [] : [{ patch: file(), text }],
-        );
+        )();
         return (await histories.open(file()))!.updateHead?.id;
     };
 
@@ -181,11 +314,31 @@ describe('the update a reopened buffer goes on from', () => {
         fs.writeFileSync(file(), 'B');
         await play(start(), file(), ...branched);
         const histories = start();
-        await histories.reopened([{ patch: file(), text: 'C' }]);
+        await histories.reopened([{ patch: file(), text: 'C' }])();
         const renamed = path.join(root, 'b.sl');
         fs.renameSync(file(), renamed);
         await histories.moved(file(), renamed)();
         expect((await histories.open(renamed))!.updateHead?.id).toBe('newest');
+    });
+
+    it('is that of its unsaved code when a save comes before any run', async () => {
+        fs.writeFileSync(file(), 'B');
+        await play(start(), file(), ...branched);
+        const histories = start();
+        await histories.reopened([{ patch: file(), text: 'C' }])();
+        const id = histories.headerId(file(), false);
+        fs.writeFileSync(file(), stampPatchVersionSource('C', '1.0.0', id));
+        expect((await histories.open(file()))!.updateHead?.id).toBe('newest');
+    });
+
+    it('is that of the code the window opened with first', async () => {
+        fs.writeFileSync(file(), 'B');
+        await play(start(), file(), ...branched);
+        const histories = start();
+        for (const text of ['C', 'played, still to be recorded']) {
+            void histories.reopened([{ patch: file(), text }])();
+        }
+        expect((await histories.open(file()))!.updateHead?.id).toBe('newest');
     });
 
     it('is the one its file held before the first save', async () => {

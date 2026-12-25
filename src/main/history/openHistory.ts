@@ -3,9 +3,10 @@ import {
     stampAfterAppend,
     type FileAppend,
     type FileStamp,
+    type PatchFile,
 } from './historyFiles';
 import { foldHistory, type HistoryFold } from './historyFold';
-import type { HeadNode } from './historyHeads';
+import { headHolding, type HeadNode } from './historyHeads';
 import type { HistoryRecord } from './historyRecords';
 import type { HistoryWriter } from './historyWriter';
 
@@ -15,6 +16,8 @@ export interface PatchHistory {
     historyId: string;
     /** The update the next one follows, or null before the first. */
     updateHead: HeadNode | null;
+    /** Its records folded, those not yet written included. */
+    readonly fold: HistoryFold;
 }
 
 /** One patch's history in memory, and how much of its file is in it. */
@@ -28,12 +31,12 @@ export class OpenHistory implements PatchHistory {
     private known: FileStamp | null = null;
     /** Records the file lost since they were in it, written back ahead of the next one. */
     private lost: HistoryRecord[] = [];
+    /** The id the patch file's header held last; null while none was seen in it. */
+    header: string | null = null;
+    /** The patch file's text when this history was last found; null while it was never there. */
+    fileText: string | null = null;
 
-    /** `header` is the id the patch file's header held when this history was found. */
-    constructor(
-        public historyId: string,
-        public header: string | null,
-    ) {}
+    constructor(public historyId: string) {}
 
     get fold(): HistoryFold {
         this.folded ??= foldHistory(this.records.values());
@@ -67,7 +70,7 @@ export class OpenHistory implements PatchHistory {
     /**
      * Reads the file again when another writer changed it, and returns the
      * records that writer added. Those it took out, as switching Git branches
-     * does, stay in the history.
+     * does, stay in the history. Rejects when the file cannot be read.
      */
     async refresh(writer: HistoryWriter): Promise<HistoryRecord[]> {
         const pending = () =>
@@ -97,18 +100,38 @@ export class OpenHistory implements PatchHistory {
     }
 
     /**
-     * Becomes history `historyId`, whose patch's header holds that id, and
-     * whose file has none of its records. Returns them, but for the paths.
+     * Notes that `arrived`, from another writer, was read while the patch
+     * file was `file`. The head moves when they came with the file's text, as
+     * with a Git pull. While that text stays, or was never there to compare,
+     * the head does too.
      */
-    moveTo(historyId: string): HistoryRecord[] {
-        const records = [...this.records.values()];
+    follow(file: PatchFile | null, arrived: readonly HistoryRecord[]): void {
+        const text = file?.text ?? null;
+        const isPulled =
+            this.fileText !== null &&
+            this.fileText !== text &&
+            arrived.some((r) => r.t === 'u' && r.src === text);
+        if (isPulled || (!this.updateHead && arrived.length > 0)) {
+            this.updateHead = headHolding(this.fold, text);
+        }
+        this.fileText = text ?? this.fileText;
+        this.header = file?.id ?? this.header;
+    }
+
+    /**
+     * Becomes history `historyId`, whose patch's header holds that id. The
+     * next record brings the others to its file, but for the paths.
+     */
+    moveTo(historyId: string): void {
         this.historyId = historyId;
         this.header = historyId;
         this.known = null;
-        this.lost = [];
-        this.records.clear();
-        this.folded = null;
-        return records.filter(({ t }) => t !== 'path');
+        for (const [id, { t }] of this.records) {
+            if (t === 'path') {
+                this.records.delete(id);
+            }
+        }
+        this.lost = [...this.records.values()];
     }
 
     private hold(record: HistoryRecord): void {

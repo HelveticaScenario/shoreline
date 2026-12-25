@@ -189,10 +189,30 @@ describe('HistoryStore', () => {
             expect(history.updateHead?.id).toBe('theirs');
         });
 
+        it('follows it into a file renamed at the same time', async () => {
+            const { file, history, store } = await pull();
+            fs.rmSync(file);
+            const renamed = patch('songs/b.sl');
+            fs.writeFileSync(
+                renamed,
+                stampPatchVersionSource(NEXT, '1.0.0', history.historyId),
+            );
+            expect(await store.open(renamed)).toBe(history);
+            expect(history.updateHead?.id).toBe('theirs');
+        });
+
         it('stays where it is while the file does', async () => {
             const { file, history, store } = await pull();
             await store.open(file);
             expect(history.updateHead?.id).toBe('mine');
+        });
+
+        it('stays on unsaved code when the file changes to code nobody played', async () => {
+            const { file, history, store } = await pull();
+            history.updateHead = { id: 'unsaved', src: 'x', ts: 1 };
+            fs.writeFileSync(file, 'typed elsewhere');
+            await store.open(file);
+            expect(history.updateHead).toMatchObject({ id: 'unsaved' });
         });
 
         it('stays where it is after its own appends', async () => {
@@ -281,20 +301,32 @@ describe('HistoryStore', () => {
         expect(recordsOf(historyId).map((r) => r.t)).toEqual(['path']);
     });
 
-    it('writes back a record of a newer version as it was', async () => {
+    it('writes back a record, one of a newer version too, as the line it was', async () => {
         const store = new HistoryStore(root);
         const file = patch('songs/a.sl');
         const { historyId } = (await store.open(file))!;
         await store.flush();
-        const newer = { ...update('newer', 'x'), mood: 'calm' };
+        const newer = serialize({
+            mood: 'calm',
+            ...update('newer', 'x'),
+        } as UpdateRecord);
         const historyFile = historyFilePath(shoreline(), historyId);
         const before = fs.readFileSync(historyFile, 'utf8');
-        fs.appendFileSync(historyFile, serialize(newer));
+        fs.appendFileSync(historyFile, newer);
         await store.open(file);
         fs.writeFileSync(historyFile, before);
         store.append((await store.open(file))!, update('mine', 'y'));
         await store.flush();
-        expect(recordsOf(historyId)).toContainEqual(newer);
+        expect(fs.readFileSync(historyFile, 'utf8')).toContain(`\n${newer}`);
+    });
+
+    it('reads the patch’s file once for each change recorded', async () => {
+        const store = new HistoryStore(root);
+        await store.open(patch('songs/a.sl'));
+        const read = vi.spyOn(fs, 'readFileSync');
+        await store.open(patch('songs/a.sl'));
+        expect(read).toHaveBeenCalledTimes(1);
+        read.mockRestore();
     });
 
     it('reads again neither what it scanned nor what it wrote', async () => {

@@ -9,6 +9,7 @@ import {
     globalShortcut,
     ipcMain,
     screen,
+    session,
     shell,
 } from 'electron';
 import type { AudioConfigOptions, CurrentAudioState } from '@modular/core';
@@ -778,6 +779,7 @@ function forgetPlaying(): void {
 
 /** Each patch's history of what it played. */
 const histories = createHistoryWiring({
+    flushWindowStorage: () => session.defaultSession.flushStorageData(),
     notifyWindow: (filePath) =>
         sendToMainWindow(IPC_CHANNELS.HISTORY_ON_CHANGE, filePath),
     playedRuns,

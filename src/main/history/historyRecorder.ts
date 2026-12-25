@@ -2,7 +2,7 @@ import type { StarResult } from '../../shared/historyTypes';
 import { isSamePath } from '../../shared/sessionPaths';
 import type { PlayedPatch } from '../submittedRuns';
 import { withFacetSummary } from './historyFacets';
-import { tagRecord, type HistoryFold } from './historyFold';
+import { tagRecord } from './historyFold';
 import { newId, stampAfter, type UpdateRecord } from './historyRecords';
 import type {
     ControlEdit,
@@ -15,6 +15,7 @@ import type {
 import { headOf, type HeadNode } from './historyHeads';
 import { MovingControl } from './movingControl';
 import type { PatchHistory } from './openHistory';
+import type { OpenedBuffer, PatchHistories } from './patchHistories';
 import { Restores } from './restores';
 import { RunOrigins, type SubmittedRunOrigin } from './runOrigins';
 import { TaskQueue } from './taskQueue';
@@ -59,10 +60,10 @@ export class HistoryRecorder {
     setStore(store: RecorderStore | null): void {
         const last = this.store;
         this.store = store;
-        this.enqueue(() => {
+        this.enqueue(async () => {
             this.moving.settle();
-            void last?.flush();
-            this.sounding = null;
+            await last?.flush();
+            await store?.finishSaves();
         });
     }
 
@@ -136,8 +137,8 @@ export class HistoryRecorder {
             if (!recorded?.head) {
                 return null;
             }
-            const { fold, head, history } = recorded;
-            this.starUpdate(store, history, fold, head, ts, by);
+            const { head, history } = recorded;
+            this.starUpdate(store, history, head, ts, by);
             await store.flush();
             return head;
         }, true);
@@ -169,6 +170,19 @@ export class HistoryRecorder {
             this.moving.settle();
             await store?.untitledClosed(sourceId);
         });
+    }
+
+    /**
+     * Notes that the window opened with only `buffers`, or with files as
+     * saved. In `store`, the histories of other untitled buffers go, and
+     * their runs still to land are no patch's.
+     */
+    noteReopened(
+        store: Pick<PatchHistories, 'reopened'>,
+        buffers: readonly OpenedBuffer[],
+    ): void {
+        this.origins.untitledReopened(buffers.map(({ patch }) => patch));
+        this.enqueue(store.reopened(buffers));
     }
 
     /**
@@ -311,7 +325,7 @@ export class HistoryRecorder {
         const head = history.updateHead;
         if (head?.src === source) {
             this.setSounding({ history, node: head, store });
-            await this.starLanded(store, file!, played, head, ts);
+            this.starLanded(store, history, played, head, ts);
             return;
         }
         const by = control ? control.by : sender;
@@ -337,7 +351,7 @@ export class HistoryRecorder {
                     this.deps.resolveParamName,
                 ),
             );
-            await this.starLanded(store, file!, played, node, ts);
+            this.starLanded(store, history, played, node, ts);
             return;
         }
         this.moving.start({
@@ -350,40 +364,37 @@ export class HistoryRecorder {
         });
     }
 
-    /** Stars `node`, which the run `played` of `file` landed as at `ts`, when that run was to get a star. */
-    private async starLanded(
+    /** Stars `node`, which the run `played` landed as in `history` at `ts`, when that run was to get a star. */
+    private starLanded(
         store: RecorderStore,
-        file: string,
+        history: PatchHistory,
         played: PlayedPatch,
         node: HeadNode,
         ts: number,
-    ): Promise<void> {
+    ): void {
         if (!this.starred || this.starred.updateId > played.updateId) {
             return;
         }
         const { by, updateId } = this.starred;
         this.starred = null;
-        const opened =
-            updateId === played.updateId ? await store.read(file) : null;
-        if (opened) {
-            this.starUpdate(store, opened.history, opened.fold, node, ts, by);
+        if (updateId === played.updateId) {
+            this.starUpdate(store, history, node, ts, by);
         }
     }
 
-    /** Stars update `node` of `history`, folded as `fold`, unless it is starred. */
+    /** Stars update `node` of `history` unless it is starred. */
     private starUpdate(
         store: RecorderStore,
         history: PatchHistory,
-        fold: HistoryFold,
         { id: node }: HeadNode,
         ts: number,
         by: string | undefined,
     ): void {
-        if (!fold.stars.has(node)) {
+        if (!history.fold.stars.has(node)) {
             store.append(
                 history,
                 tagRecord(
-                    fold,
+                    history.fold,
                     { kind: 'star', name: '', node, op: 'set' },
                     ts,
                     by,

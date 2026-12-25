@@ -56,11 +56,10 @@ const pathSchema = z.object({
     copyOf: z.string().optional(),
 });
 
-/** Keeps the fields it does not know, which a newer version added. */
 const recordSchema = z.discriminatedUnion('t', [
-    updateSchema.loose(),
-    tagSchema.loose(),
-    pathSchema.loose(),
+    updateSchema,
+    tagSchema,
+    pathSchema,
 ]);
 
 export type UpdateRecord = z.infer<typeof updateSchema>;
@@ -74,7 +73,9 @@ export const PATH_RECORD_MARK = '"t":"path"';
 /**
  * The records of a history file's text, those whose line holds `holding`. A
  * line that does not parse or validate, a torn last line or a record type
- * this version does not know, is skipped.
+ * this version does not know, is skipped. A record is kept as its line has
+ * it, the fields a newer version added included, so one written back is the
+ * same line, which Git's union merge keeps once.
  */
 export function parseLines(text: string, holding = ''): HistoryRecord[] {
     const records: HistoryRecord[] = [];
@@ -89,9 +90,8 @@ export function parseLines(text: string, holding = ''): HistoryRecord[] {
         } catch {
             continue;
         }
-        const parsed = recordSchema.safeParse(value);
-        if (parsed.success) {
-            records.push(parsed.data);
+        if (recordSchema.safeParse(value).success) {
+            records.push(value as HistoryRecord);
         }
     }
     return records;

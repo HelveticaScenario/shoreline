@@ -32,14 +32,22 @@ patch without an ID is known by the path its history names
 (`patchIdentities.ts`). A new history's ID is then a hash of the patch's path and
 text, so two computers that start on the same patch start the same history. A
 copied patch holds its original's ID: it gets a history of its own, and its own ID
-with its next save.
+with its next save. So does a patch that played while its file was away, when the file
+comes back with an ID no history has.
 
 An untitled buffer has no file, so its history is kept the same way in the app's own
 data folder, under a path made from the buffer's ID. It is there again when the
-buffer comes back after a quit or a crash. Saving the buffer moves the history to the
-workspace, and closing it unsaved deletes the history. When the window opens, it
-names the unsaved buffers that came back, and the histories of all other untitled
-buffers are deleted, as a new buffer may take their IDs (`patchHistories.ts`).
+buffer comes back after a quit or a crash: the window's list of unsaved buffers is
+written to disk whenever such a history changes. Closing the buffer unsaved deletes
+the history. Saving it moves the history to the workspace. The app's own copy first
+notes the file it was saved as, and goes only once the workspace holds every update.
+A move that a crash or a failed write cut short is finished when that workspace next
+opens.
+
+When the window opens, it names the unsaved buffers that came back, and a host's
+session adds the untitled buffers it shares. The histories of all other untitled
+buffers are deleted, as a new buffer may take their IDs (`patchHistories.ts`). A
+guest's window that opens again does the same for the buffers the guest set aside.
 
 ## Recording
 
@@ -64,13 +72,18 @@ engine lands an update ─> played runs ─> recorder ─> store ─> writer
 A history read from disk has no last played update, so its head is the newest update
 that played the text its buffer started from: the unsaved code that came back with
 the window, or else the file's text. When no update played that text, it is the newest
-update of all. The same rule (`historyHeads.ts`) moves the head when Git brings
-records along with the file's new text. So a restored update that was edited and
-not played before quitting is forgotten, and a run then follows the newest one.
+update of all (`historyHeads.ts`). So a restored update that was edited and not
+played before quitting is forgotten, and a run then follows the newest one.
+
+Another computer's records move the head only when the file's text changed and one of
+them played the new text, as with a Git pull. While the file stays as it was, the head
+does too, so unsaved code played here keeps its place. It also stays on what played
+while the patch's file was away.
 
 When Git takes records away, as switching branches can, the next one recorded writes
 them back first, so the file never holds records without the path they belong to. The
-writer first looks which of them the file has again.
+writer first looks which of them the file has again. Each is written back as the line
+it was, as Git keeps a line both branches hold only once when it joins them.
 
 `historyWiring.ts` joins these to the app.
 
@@ -125,6 +138,8 @@ and is asked first, as a restore replaces the whole shared buffer.
   write is tried again, and never fails what it recorded.
 - **An update's text is text the engine played.** Other code never reaches history.
 - **Skip what you cannot read.** A half-written line or a record from a newer
-  version must not hide the rest.
+  version must not hide the rest. A history file that cannot be read at all fails the
+  panel's read, while recording goes on without what it holds.
 - **Stay in the folder.** A workspace may come from anyone, so a link in place of a
-  history file is not followed, and a path that leaves the workspace is skipped.
+  history file is not followed, and a path that leaves the workspace is skipped. A
+  linked folder inside the workspace counts as part of it, as in the file explorer.

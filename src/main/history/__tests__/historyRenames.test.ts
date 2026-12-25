@@ -13,7 +13,7 @@ import {
 } from '../../../shared/patchVersionStamp';
 import { HistoryStore } from '../historyStore';
 import { historyFilePath } from '../historyWriter';
-import { historiesOf } from './historiesFixture';
+import { historiesOf, startApp } from './historiesFixture';
 
 let root: string;
 beforeEach(() => {
@@ -56,6 +56,21 @@ describe('moved files', () => {
 });
 
 describe('HistoryContents', () => {
+    it('parses nothing but the paths as it looks through every history', async () => {
+        const { play, recorder } = startApp(root);
+        play(patch('songs/a.sl'), 'one');
+        play(patch('songs/a.sl'), 'two');
+        await recorder.flush();
+        const contents = new HistoryContents(path.join(root, '.shoreline'));
+        const parse = vi.spyOn(JSON, 'parse');
+        await contents.scan();
+        expect(contents.paths().map((named) => named.path)).toEqual([
+            'songs/a.sl',
+        ]);
+        expect(parse).toHaveBeenCalledTimes(1);
+        parse.mockRestore();
+    });
+
     it('names the newest path, whatever order records come in', () => {
         const records: HistoryRecord[] = [
             { id: 'p1', path: 'a.sl', t: 'path', ts: 1 },

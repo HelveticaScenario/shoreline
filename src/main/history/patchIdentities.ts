@@ -21,6 +21,13 @@ export class PatchIdentities {
     readonly replaced = new Set<string>();
 
     /**
+     * The ids of files just saved from untitled buffers, whose histories are
+     * not theirs yet. Until then the histories know the file such a save
+     * replaced, which is gone.
+     */
+    private readonly unclaimed = new Set<string>();
+
+    /**
      * Moves the histories do not follow yet, oldest first. A path they name
      * is where its file was before these.
      */
@@ -51,23 +58,35 @@ export class PatchIdentities {
         };
     }
 
+    /** An id for the header of a file about to be saved from an untitled buffer. */
+    freshId(): string {
+        const id = newId();
+        this.unclaimed.add(id);
+        return id;
+    }
+
+    /** Notes that the file whose header holds `freshId` has its buffer's history, if any. */
+    claimed(freshId: string): void {
+        this.unclaimed.delete(freshId);
+    }
+
     /** Whether the histories follow every move on disk. */
     get isSettled(): boolean {
         return this.moves.length === 0;
     }
 
-    /** The patch file the histories know at `rel`, or null when unreadable. */
+    /** The patch file the histories know at `rel`, or null when it is gone or unreadable. */
     fileAt(rel: string): PatchFile | null {
-        return readPatchFile(this.placeOf(rel));
+        const file = readPatchFile(this.absOf(this.placeOf(rel)));
+        return file?.id && this.unclaimed.has(file.id) ? null : file;
     }
 
-    /** Where on disk the patch the histories know at `rel` is. */
-    private placeOf(rel: string): string {
-        const at = this.moves.reduce(
+    /** Where in the workspace the patch the histories know at `rel` is on disk. */
+    placeOf(rel: string): string {
+        return this.moves.reduce(
             (place, { from, to }) => remapPath(place, from, to),
             rel,
         );
-        return this.absOf(at);
     }
 
     /**
@@ -106,7 +125,9 @@ export class PatchIdentities {
             return false;
         }
         // One file has two spellings where case is ignored.
-        const [a, b] = [at, rel].map((p) => fs.statSync(this.placeOf(p)));
+        const [a, b] = [at, rel].map((p) =>
+            fs.statSync(this.absOf(this.placeOf(p))),
+        );
         return a.ino !== b.ino || a.dev !== b.dev;
     }
 

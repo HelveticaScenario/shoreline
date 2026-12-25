@@ -2,11 +2,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { stampPatchVersionSource } from '../../../shared/patchVersionStamp';
-import { playedRunsWithEngine } from '../../__tests__/playedRunsFixture';
-import { HistoryRecorder } from '../historyRecorder';
+import type { HistoryRecorder } from '../historyRecorder';
 import { HistoryStore } from '../historyStore';
-import { historiesOf } from './historiesFixture';
+import { historiesOf, startApp } from './historiesFixture';
 
 let root: string;
 beforeEach(() => {
@@ -44,41 +42,6 @@ describe('files moved and saved while the histories are still being read', () =>
         };
     }
 
-    function setup() {
-        const { land, playedRuns, record } = playedRunsWithEngine();
-        const recorder = new HistoryRecorder({
-            playedRuns,
-            transport: () => ({ bar: 1, bpm: 120 }),
-        });
-        const histories = historiesOf(new HistoryStore(root));
-        recorder.setStore(histories);
-        let updateId = 0;
-        /** Lands a run of `source` from the buffer of `file`, or an untitled one. */
-        const play = (file: string, source: string) => {
-            updateId += 1;
-            recorder.noteSubmitted(updateId, {
-                filePath: path.isAbsolute(file) ? file : undefined,
-                sourceId: file,
-            });
-            record(file, source, updateId);
-            land(updateId);
-            playedRuns.check();
-        };
-        /** Saves `text` to `file` as the app does, `from` an untitled buffer or its own. */
-        const save = (file: string, text: string, from?: string) => {
-            const id = histories.headerId(file, from !== undefined);
-            fs.writeFileSync(file, stampPatchVersionSource(text, '1.0.0', id));
-            if (from !== undefined) {
-                recorder.noteUntitledSaved(from, file);
-            }
-        };
-        const move = (from: string, to: string) => {
-            fs.renameSync(from, to);
-            recorder.notePathMoved(from, to);
-        };
-        return { move, play, recorder, save };
-    }
-
     /** What the patch at `file` has played, as the app reads it now and once it starts again. */
     async function sourcesOf(recorder: HistoryRecorder, file: string) {
         await recorder.flush();
@@ -92,7 +55,7 @@ describe('files moved and saved while the histories are still being read', () =>
 
     it('keeps a first play whose file is renamed', async () => {
         const release = holdScans();
-        const { move, play, recorder } = setup();
+        const { move, play, recorder } = startApp(root);
         play(A(), 'one');
         move(A(), LEAD());
         play(LEAD(), 'two');
@@ -101,14 +64,14 @@ describe('files moved and saved while the histories are still being read', () =>
     });
 
     it('finds the history of a file renamed outside the app, played and renamed again', async () => {
-        const before = setup();
+        const before = startApp(root);
         before.play(A(), 'one');
         await before.recorder.flush();
         before.save(A(), 'one');
         fs.renameSync(A(), LEAD());
 
         const release = holdScans();
-        const { move, play, recorder } = setup();
+        const { move, play, recorder } = startApp(root);
         play(LEAD(), 'two');
         move(LEAD(), patch('songs/new.sl'));
         release();
@@ -120,7 +83,7 @@ describe('files moved and saved while the histories are still being read', () =>
 
     it('keeps the first play of a file that is gone until it is saved', async () => {
         fs.rmSync(A());
-        const { play, recorder, save } = setup();
+        const { play, recorder, save } = startApp(root);
         await recorder.read(A());
         const release = holdScans();
         play(A(), 'one');
@@ -134,7 +97,7 @@ describe('files moved and saved while the histories are still being read', () =>
 
     it('keeps what an untitled buffer played when its file is saved and renamed', async () => {
         const release = holdScans();
-        const { move, play, recorder, save } = setup();
+        const { move, play, recorder, save } = startApp(root);
         play('untitled-1', 'one');
         save(LEAD(), 'one', 'untitled-1');
         move(LEAD(), patch('songs/new.sl'));
@@ -148,7 +111,7 @@ describe('files moved and saved while the histories are still being read', () =>
 
     it('gives each of two buffers saved to one path its own history', async () => {
         const release = holdScans();
-        const { play, recorder, save } = setup();
+        const { play, recorder, save } = startApp(root);
         play('untitled-1', 'one');
         play('untitled-2', 'two');
         save(LEAD(), 'one', 'untitled-1');
@@ -158,7 +121,7 @@ describe('files moved and saved while the histories are still being read', () =>
     });
 
     it('keeps the history of a file without an id that is renamed and saved', async () => {
-        const { move, play, recorder, save } = setup();
+        const { move, play, recorder, save } = startApp(root);
         play(A(), 'one');
         await recorder.flush();
         const release = holdScans();
@@ -173,7 +136,7 @@ describe('files moved and saved while the histories are still being read', () =>
 
     it('keeps the moves made just after another workspace opens', async () => {
         const release = holdScans();
-        const { move, play, recorder } = setup();
+        const { move, play, recorder } = startApp(root);
         const elsewhere = path.join(root, 'elsewhere');
         fs.mkdirSync(elsewhere);
         fs.writeFileSync(path.join(elsewhere, 'a.sl'), 'x');
@@ -185,5 +148,90 @@ describe('files moved and saved while the histories are still being read', () =>
         await recorder.flush();
         const read = await store.read(path.join(elsewhere, 'b.sl'));
         expect(read!.fold.updates.size).toBe(1);
+    });
+
+    it('records a play just before another workspace opens in the one it was of', async () => {
+        const { play, recorder } = startApp(root);
+        play(A(), 'one');
+        const elsewhere = path.join(root, 'elsewhere');
+        fs.mkdirSync(elsewhere);
+        recorder.setStore(historiesOf(new HistoryStore(elsewhere)));
+        await recorder.flush();
+        expect(await startApp(root).tree(A())).toEqual(['one < -']);
+    });
+
+    it.each(['while they are read', 'once they are read'])(
+        'goes on from the unsaved code of a file renamed and saved %s',
+        async (when) => {
+            const before = startApp(root);
+            before.play(A(), 'one');
+            before.save(A(), 'one');
+            before.play(A(), 'two');
+            await before.recorder.flush();
+
+            const release = holdScans();
+            const { access, histories, move, play, recorder, save, tree } =
+                startApp(root);
+            recorder.noteReopened(histories, [{ patch: A(), text: 'two' }]);
+            if (when === 'once they are read') {
+                release();
+                await recorder.flush();
+            }
+            move(A(), LEAD());
+            save(LEAD(), 'two');
+            release();
+            expect(await access.star(LEAD(), 'two')).toEqual({
+                star: 'set',
+                unplayed: false,
+            });
+            play(LEAD(), 'three');
+            expect(await tree(LEAD())).toEqual([
+                'one < -',
+                'two* < one',
+                'three < two',
+            ]);
+        },
+    );
+
+    it('goes on from the unsaved code of a file played and renamed at once', async () => {
+        const before = startApp(root);
+        before.play(A(), 'one');
+        before.play(A(), 'two');
+        before.save(A(), 'one');
+        await before.recorder.flush();
+
+        const { histories, move, play, recorder, tree } = startApp(root);
+        recorder.noteReopened(histories, [{ patch: A(), text: 'one' }]);
+        fs.writeFileSync(A(), 'edited elsewhere');
+        play(A(), 'three');
+        move(A(), LEAD());
+        expect(await tree(LEAD())).toEqual([
+            'one < -',
+            'two < one',
+            'three < one',
+        ]);
+    });
+
+    it('keeps a queued play of a file out of the history of a buffer saved over it', async () => {
+        const release = holdScans();
+        const { play, save, tree } = startApp(root);
+        play(A(), 'one');
+        save(A(), 'new', 'untitled-1');
+        release();
+        expect(await tree(A())).toBeNull();
+        play(A(), 'new');
+        expect(await tree(A())).toEqual(['new < -']);
+    });
+
+    it('keeps a play and a rename out of the history of a buffer saved over the file at once', async () => {
+        const { access, move, play, recorder, save, tree } = startApp(root);
+        play(A(), 'one');
+        save(A(), 'one');
+        await recorder.flush();
+        play(A(), 'two');
+        move(A(), LEAD());
+        save(LEAD(), 'new', 'untitled-1');
+        expect((await access.star(LEAD(), 'new')).star).toBe('none');
+        expect(await tree(LEAD())).toBeNull();
     });
 });

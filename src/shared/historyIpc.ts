@@ -69,8 +69,8 @@ export interface HistoryIPCHandlers {
     [HISTORY_CHANNELS.HISTORY_UNTITLED_CLOSED]: (id: string) => void;
     /**
      * The window opened with `buffers` unsaved from the last time. Their next
-     * runs go on from what their text came from, and the histories of other
-     * untitled buffers go, as those did not come back.
+     * runs go on from what their text came from. The histories of untitled
+     * buffers that neither the window nor a session brings back go.
      */
     [HISTORY_CHANNELS.HISTORY_BUFFERS_REOPENED]: (
         buffers: ReopenedBuffer[],

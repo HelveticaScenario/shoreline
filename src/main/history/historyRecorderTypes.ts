@@ -26,6 +26,7 @@ export type RecorderStore = Pick<
     PatchHistories,
     | 'append'
     | 'changed'
+    | 'finishSaves'
     | 'flush'
     | 'moved'
     | 'open'

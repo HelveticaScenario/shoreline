@@ -1,4 +1,4 @@
-import { isSamePath } from '../../shared/sessionPaths';
+import { isSamePath, toUntitledSessionPath } from '../../shared/sessionPaths';
 import { movedFile } from './historyRenames';
 
 /** Where a run submitted to the engine came from. */
@@ -14,8 +14,8 @@ export interface SubmittedRunOrigin {
 interface StartingRun {
     /** The buffer it is of, when known. */
     sourceId: string | null;
-    /** The patch it is of: its file, or an untitled buffer's id. */
-    file: string;
+    /** The patch it is of: its file, or an untitled buffer's id; null once that closed. */
+    file: string | null;
     /** Settles once the engine took it, or it failed. */
     settled: Promise<unknown>;
 }
@@ -39,13 +39,17 @@ export class RunOrigins {
     ): void {
         this.lastSubmitted = Math.max(this.lastSubmitted, updateId);
         if (sourceId !== null) {
-            // The buffer may have been saved or moved since the run started.
-            this.files.set(
-                sourceId,
+            // The buffer may have been saved, moved or closed since the run
+            // started.
+            const file =
                 this.starting?.sourceId === sourceId
                     ? this.starting.file
-                    : (filePath ?? sourceId),
-            );
+                    : (filePath ?? sourceId);
+            if (file === null) {
+                this.files.delete(sourceId);
+            } else {
+                this.files.set(sourceId, file);
+            }
         }
         for (const taken of this.submissionWaits) {
             taken();
@@ -74,7 +78,7 @@ export class RunOrigins {
 
     /** The run of the patch at `file` on its way to the engine, which settles once it got there or failed. */
     startingOf(file: string): Promise<unknown> | null {
-        return this.starting && isSamePath(this.starting.file, file)
+        return this.starting?.file && isSamePath(this.starting.file, file)
             ? this.starting.settled
             : null;
     }
@@ -119,10 +123,22 @@ export class RunOrigins {
         }
     }
 
-    /** Notes that untitled buffer `sourceId` closed. */
+    /** Notes that untitled buffer `sourceId` closed: its runs still to land are no patch's. */
     untitledClosed(sourceId: string): void {
         if (this.files.get(sourceId) === sourceId) {
             this.files.delete(sourceId);
+        }
+        if (this.starting?.file === sourceId) {
+            this.starting.file = null;
+        }
+    }
+
+    /** Notes that of the untitled buffers, only those in `kept` are still open. */
+    untitledReopened(kept: readonly string[]): void {
+        for (const file of [...this.files.values(), this.starting?.file]) {
+            if (file && toUntitledSessionPath(file) && !kept.includes(file)) {
+                this.untitledClosed(file);
+            }
         }
     }
 
@@ -131,7 +147,7 @@ export class RunOrigins {
         for (const [sourceId, file] of this.files) {
             this.files.set(sourceId, movedFile(file, fromAbs, toAbs) ?? file);
         }
-        if (this.starting) {
+        if (this.starting?.file) {
             this.starting.file =
                 movedFile(this.starting.file, fromAbs, toAbs) ??
                 this.starting.file;

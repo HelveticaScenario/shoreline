@@ -4,6 +4,7 @@ import {
     appendLines,
     readHistoryFile,
     statOf,
+    unlessFailed,
     type FileAppend,
 } from './historyFiles';
 import { serialize, type HistoryRecord } from './historyRecords';
@@ -89,12 +90,30 @@ export class HistoryWriter {
         this.schedule(FLUSH_INTERVAL_MS);
     }
 
-    /** Queues those of `records`, which `historyId`'s file lost, that it still lacks once they are written. */
+    /** Queues those of `records` that `historyId`'s file still lacks once they are written. */
     writeBack(historyId: string, records: readonly HistoryRecord[]): void {
-        for (const record of records) {
+        const queued = new Set(this.pending(historyId).map(({ id }) => id));
+        for (const record of records.filter(({ id }) => !queued.has(id))) {
             this.unsure.add(historyId);
             this.append(historyId, record);
         }
+    }
+
+    /**
+     * Writes the records in history file `file` that `historyId`'s lacks, but
+     * for the paths. False while `file` cannot be read or its own written.
+     */
+    async take(historyId: string, file: string): Promise<boolean> {
+        const read = await unlessFailed(readHistoryFile(file), true);
+        if (!read) {
+            return false;
+        }
+        this.writeBack(
+            historyId,
+            read.records.filter(({ t }) => t !== 'path'),
+        );
+        await this.flush();
+        return this.pending(historyId).length === 0;
     }
 
     /** The records for `historyId`'s file not yet on disk, oldest first. */
@@ -193,10 +212,7 @@ export class HistoryWriter {
         file: string,
         records: readonly HistoryRecord[],
     ): Promise<readonly HistoryRecord[]> {
-        const read = await readHistoryFile(file);
-        if (!read) {
-            throw new Error(`${file} cannot be read`);
-        }
+        const read = (await readHistoryFile(file))!;
         const ids = new Set(read.records.map(({ id }) => id));
         return records.filter(({ id }) => !ids.has(id));
     }

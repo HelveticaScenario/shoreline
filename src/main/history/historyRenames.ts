@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { compareStamps } from '../../shared/historyOrder';
 import {
+    isMissing,
     readHistoryFile,
     stampAfterAppend,
     type FileAppend,
@@ -37,6 +38,9 @@ export function movedFile(
         : path.join(to, rel);
 }
 
+/** Where history `historyId` says its patch is. */
+export type NamedPath = PathRecord & { historyId: string };
+
 /**
  * The path each history of a workspace names last. Records may be noted in
  * any order, any number of times.
@@ -49,26 +53,37 @@ export class HistoryContents {
 
     constructor(private readonly shorelineDir: string) {}
 
-    /** Notes what every history file new or changed since the last scan holds. */
+    /**
+     * Notes what every history file new or changed since the last scan holds,
+     * and of one that cannot be read, that it is there. Rejects when the
+     * folder cannot be listed.
+     */
     async scan(): Promise<void> {
         let names: string[];
         try {
             names = await fs.promises.readdir(
                 path.join(this.shorelineDir, 'history'),
             );
-        } catch {
-            return;
+        } catch (error) {
+            if (isMissing(error)) {
+                return;
+            }
+            throw error;
         }
         for (const name of names.filter((n) => n.endsWith('.jsonl'))) {
             const historyId = name.slice(0, -'.jsonl'.length);
             const file = historyFilePath(this.shorelineDir, historyId);
-            const read = await readHistoryFile(file, {
-                holding: PATH_RECORD_MARK,
-                since: this.scanned.get(historyId) ?? null,
-            });
-            if (read) {
-                this.scanned.set(historyId, read.stamp);
-                this.noteAll(historyId, read.records);
+            try {
+                const read = await readHistoryFile(file, {
+                    holding: PATH_RECORD_MARK,
+                    since: this.scanned.get(historyId) ?? null,
+                });
+                if (read) {
+                    this.scanned.set(historyId, read.stamp);
+                    this.noteAll(historyId, read.records);
+                }
+            } catch {
+                this.noteAll(historyId, []);
             }
         }
     }
@@ -125,29 +140,28 @@ export class HistoryContents {
         return record;
     }
 
+    /** The newest path record of each history that has one. */
+    paths(): NamedPath[] {
+        return [...this.named].flatMap(([historyId, record]) =>
+            record ? [{ ...record, historyId }] : [],
+        );
+    }
+
     /** The history of each path: of those whose path it is, the one that named it last. */
-    byPath(): Map<string, PathRecord & { historyId: string }> {
-        const newest = new Map<string, PathRecord & { historyId: string }>();
-        for (const [historyId, record] of this.named) {
-            const held = record && newest.get(record.path);
-            if (record && (!held || compareStamps(record, held) > 0)) {
-                newest.set(record.path, { ...record, historyId });
+    byPath(): Map<string, NamedPath> {
+        const newest = new Map<string, NamedPath>();
+        for (const named of this.paths()) {
+            const held = newest.get(named.path);
+            if (!held || compareStamps(named, held) > 0) {
+                newest.set(named.path, named);
             }
         }
         return newest;
     }
 
     /** The history that names `rel` last, or null when none does. */
-    at(rel: string): (PathRecord & { historyId: string }) | null {
+    at(rel: string): NamedPath | null {
         return this.byPath().get(rel) ?? null;
-    }
-
-    /** The path each history names last, by history id; null while it names none. */
-    paths(): [historyId: string, rel: string | null][] {
-        return [...this.named].map(([id, record]) => [
-            id,
-            record?.path ?? null,
-        ]);
     }
 
     /** Whether history `historyId` has a file, or a record to write to one. */

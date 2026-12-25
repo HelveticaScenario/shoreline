@@ -66,8 +66,10 @@ function setup(snapshot: SessionSnapshot) {
         sendHostRpc: vi.fn(async () => null),
     };
     const notifyWindow = vi.fn();
+    const flushWindowStorage = vi.fn();
     const engine = playedRunsWithEngine();
     const wiring = createHistoryWiring({
+        flushWindowStorage,
         playedRuns: engine.playedRuns,
         notifyWindow,
         schemas: () => undefined,
@@ -104,6 +106,7 @@ function setup(snapshot: SessionSnapshot) {
     return {
         become,
         engine,
+        flushWindowStorage,
         handlers,
         notifyWindow,
         play,
@@ -226,6 +229,63 @@ describe('history wiring', () => {
         expect(
             (await after.handlers.HISTORY_GET('untitled-2'))!.rows,
         ).toHaveLength(1);
+    });
+
+    it('keeps, as a guest’s window opens again, only the set-aside buffers that came back', async () => {
+        const { become, handlers, play } = setup(SOLO);
+        await play('untitled-1', 'U');
+        await play('untitled-2', 'V');
+        become(inSession('guest'));
+        handlers.HISTORY_BUFFERS_REOPENED([{ patch: 'untitled-2', text: 'V' }]);
+        become(SOLO);
+        expect(await handlers.HISTORY_GET('untitled-1')).toBeNull();
+        expect((await handlers.HISTORY_GET('untitled-2'))!.rows).toHaveLength(
+            1,
+        );
+    });
+
+    it('keeps, as a host’s window opens again, the untitled buffers the session shares', async () => {
+        const host = {
+            ...inSession('host'),
+            openEditors: ['song.sl', 'untitled:1'],
+        };
+        const { handlers, play } = setup(host);
+        await play('untitled-1', 'U');
+        await play('untitled-2', 'V');
+        handlers.HISTORY_BUFFERS_REOPENED([]);
+        expect((await handlers.HISTORY_GET('untitled-1'))!.rows).toHaveLength(
+            1,
+        );
+        expect(await handlers.HISTORY_GET('untitled-2')).toBeNull();
+    });
+
+    it('has the window’s buffers on disk as an untitled one gains a history', async () => {
+        const file = path.join(root, 'song.sl');
+        fs.writeFileSync(file, 'A');
+        const { flushWindowStorage, play } = setup(SOLO);
+        await play(file, 'A');
+        expect(flushWindowStorage).not.toHaveBeenCalled();
+        await play('untitled-1', 'U');
+        expect(flushWindowStorage).toHaveBeenCalled();
+    });
+
+    it('still shows what plays in an untitled buffer once a folder opens', async () => {
+        const { handlers, play, wiring } = setup(SOLO);
+        const sounding = async (patch: string) =>
+            (await handlers.HISTORY_GET(patch))!.sounding;
+        const file = path.join(root, 'song.sl');
+        fs.writeFileSync(file, 'A');
+        await play('untitled-1', 'U');
+        const elsewhere = path.join(root, 'elsewhere');
+        fs.mkdirSync(elsewhere);
+        wiring.setWorkspaceRoot(elsewhere);
+        expect(await sounding('untitled-1')).not.toBeNull();
+
+        wiring.setWorkspaceRoot(root);
+        await play(file, 'A');
+        wiring.setWorkspaceRoot(elsewhere);
+        wiring.setWorkspaceRoot(root);
+        expect(await sounding(file)).toBeNull();
     });
 
     it('tells the window and, on a host, every guest when a history changes', async () => {

@@ -4,11 +4,11 @@ import {
     remapMapKeys,
     remapPath,
 } from '../session/sessionPathMaps';
-import { readPatchFile, type PatchFile } from './historyFiles';
+import { readPatchFile, unlessFailed, type PatchFile } from './historyFiles';
 import type { HistoryFold } from './historyFold';
 import { headHolding } from './historyHeads';
-import { newId, type HistoryRecord } from './historyRecords';
-import { HistoryContents } from './historyRenames';
+import type { HistoryRecord } from './historyRecords';
+import { HistoryContents, type NamedPath } from './historyRenames';
 import { HistoryWriter } from './historyWriter';
 import { OpenHistory, type PatchHistory } from './openHistory';
 import { PatchIdentities } from './patchIdentities';
@@ -33,8 +33,8 @@ export class HistoryStore {
     private readonly loaded = new Map<string, OpenHistory>();
     private readonly byId = new Map<string, OpenHistory>();
     /**
-     * The text the buffer of each patch not in `loaded` started from, when
-     * its file does not hold it.
+     * The text the buffer of each patch not in `loaded` started from, by
+     * where its file is now, when the file does not hold it.
      */
     private readonly startTexts = new Map<string, string>();
     private isScanned = false;
@@ -52,16 +52,18 @@ export class HistoryStore {
         });
         this.contents = new HistoryContents(shorelineDir);
         this.identities = new PatchIdentities(root, this.contents);
-        void this.tasks.run(async () => {
-            await this.contents.scan();
-            this.isScanned = true;
-        });
+        void this.tasks.run(() => this.scan());
+    }
+
+    private async scan(): Promise<void> {
+        await this.contents.scan();
+        this.isScanned = true;
     }
 
     /**
      * The history of the patch file at `filePath`, created when it has none;
-     * null for a file outside the folder or not a patch. The file itself may
-     * be gone.
+     * null for a file outside the folder or not a patch. The patch file may
+     * be gone, and what cannot be read of the history is left out.
      */
     open(filePath: string): Promise<OpenHistory | null> {
         return this.tasks.run(() => this.find(filePath, true));
@@ -70,7 +72,7 @@ export class HistoryStore {
     /**
      * The history of the patch file at `filePath` and its records folded,
      * those not yet written and `extra`'s for it included; null while it has
-     * none.
+     * none. Rejects when it cannot be read.
      */
     async read(
         filePath: string,
@@ -113,13 +115,13 @@ export class HistoryStore {
     headerId(absPath: string, fresh: boolean): string | null {
         const rel = this.identities.relOf(absPath);
         if (fresh) {
-            return rel === null ? null : newId();
+            return rel === null ? null : this.identities.freshId();
         }
         const file = readPatchFile(absPath);
         if (rel === null) {
             return file?.id ?? null;
         }
-        if (file && !this.startTexts.has(rel)) {
+        if (file) {
             // The save replaces it in the file.
             this.startFrom(absPath, file.text);
         }
@@ -134,10 +136,15 @@ export class HistoryStore {
     /**
      * Notes that the buffer of the patch at `absPath` started from `text`:
      * unless its history was read before, the next run goes on from there.
+     * The first text noted stands.
      */
     startFrom(absPath: string, text: string): void {
         const rel = this.identities.relOf(absPath);
-        if (rel !== null && !this.loaded.has(rel)) {
+        if (
+            rel !== null &&
+            !this.loaded.has(rel) &&
+            !this.startTexts.has(rel)
+        ) {
             this.startTexts.set(rel, text);
         }
     }
@@ -149,10 +156,11 @@ export class HistoryStore {
      */
     adopt(
         absPath: string,
-        headerId: string | null,
-        history: OpenHistory | undefined,
+        headerId: string,
+        history: OpenHistory | null,
     ): Promise<void> {
         return this.tasks.run(() => {
+            this.identities.claimed(headerId);
             const rel = this.identities.relOf(absPath);
             if (rel === null) {
                 return;
@@ -161,30 +169,81 @@ export class HistoryStore {
             if (!history) {
                 return;
             }
-            const historyId = headerId ?? newId();
-            const records = history.moveTo(historyId);
+            history.moveTo(headerId);
             this.loaded.set(rel, history);
-            this.byId.set(historyId, history);
-            this.add(historyId, this.contents.pathRecord(historyId, rel));
-            for (const record of records) {
-                this.add(historyId, record);
-            }
+            this.byId.set(headerId, history);
+            this.add(headerId, this.contents.pathRecord(headerId, rel));
             this.changed(history);
+        });
+    }
+
+    /**
+     * Lets go of the history of the patch file at `filePath`, which was saved
+     * as `absPath` in another folder with `headerId` in its header. Its own
+     * file stays, naming that one, until it is removed. Null when it has none.
+     */
+    release(
+        filePath: string,
+        absPath: string,
+        headerId: string,
+    ): Promise<OpenHistory | null> {
+        return this.tasks.run(async () => {
+            const rel = this.identities.relOf(filePath);
+            const named = rel === null ? null : this.contents.at(rel);
+            if (!named) {
+                return null;
+            }
+            const { historyId, path: at } = named;
+            const history = await this.find(filePath, true);
+            this.add(
+                historyId,
+                this.contents.pathRecord(historyId, absPath, headerId),
+            );
+            this.loaded.delete(at);
+            this.byId.delete(historyId);
+            await this.flush();
+            return history;
+        });
+    }
+
+    /** The path each released history names, whose `copyOf` is its new id. */
+    released(): Promise<NamedPath[]> {
+        return this.tasks.run(() =>
+            this.contents.paths().filter(({ path: at }) => path.isAbsolute(at)),
+        );
+    }
+
+    /**
+     * Adds what history `historyId`, of the patch file at `absPath`, lacks of
+     * history file `file`. False while that fails, or outside the folder.
+     */
+    take(historyId: string, absPath: string, file: string): Promise<boolean> {
+        return this.tasks.run(async () => {
+            if (this.identities.relOf(absPath) === null) {
+                return false;
+            }
+            this.contents.noteAll(historyId, []);
+            return this.writer.take(historyId, file);
         });
     }
 
     /** Deletes the histories of the patch files `isGone` says so of. */
     forget(isGone: (absPath: string) => boolean): Promise<void> {
         return this.tasks.run(async () => {
-            for (const [historyId, rel] of this.contents.paths()) {
-                if (rel !== null && isGone(this.identities.absOf(rel))) {
+            for (const { historyId, path: rel } of this.contents.paths()) {
+                if (isGone(this.identities.absOf(rel))) {
                     this.loaded.delete(rel);
                     this.byId.delete(historyId);
-                    this.contents.forget(historyId);
-                    await this.writer.remove(historyId);
+                    await this.remove(historyId);
                 }
             }
         });
+    }
+
+    /** Deletes history `historyId`. */
+    async remove(historyId: string): Promise<void> {
+        this.contents.forget(historyId);
+        await this.writer.remove(historyId);
     }
 
     /**
@@ -199,6 +258,7 @@ export class HistoryStore {
             return async () => {};
         }
         const settle = this.identities.startMove({ from, to });
+        remapMapKeys(this.startTexts, from, to);
         return () =>
             this.tasks.run(() => {
                 settle();
@@ -222,10 +282,12 @@ export class HistoryStore {
             }
         }
         remapMapKeys(this.loaded, from, to);
-        remapMapKeys(this.startTexts, from, to);
     }
 
-    /** The history of the patch file at `absPath`; one is started for it only to `create`. */
+    /**
+     * The history of the patch file at `absPath`. To `create`, as recording
+     * does, one is started for it, and what cannot be read is left out.
+     */
     private async find(
         absPath: string,
         create: boolean,
@@ -234,18 +296,18 @@ export class HistoryStore {
         if (rel === null) {
             return null;
         }
+        const file = this.identities.fileAt(rel);
         const history =
-            this.loadedAt(rel, this.identities.fileAt(rel)) ??
-            (await this.load(rel, create));
+            this.loadedAt(rel, file) ?? (await this.load(rel, create));
         if (!history) {
             return null;
         }
-        const arrived = await this.refresh(history);
-        const text = this.identities.fileAt(rel)?.text ?? null;
-        // A git pull brings updates along with the text they end in.
-        if (arrived.some((r) => r.t === 'u' && r.src === text)) {
-            history.updateHead = headHolding(history.fold, text);
-        }
+        this.startTexts.delete(this.identities.placeOf(rel));
+        const arrived = await this.refresh(history, create);
+        history.follow(
+            arrived.length > 0 ? this.identities.fileAt(rel) : file,
+            arrived,
+        );
         return history;
     }
 
@@ -268,26 +330,30 @@ export class HistoryStore {
         rel: string,
         create: boolean,
     ): Promise<OpenHistory | null> {
-        const startText = this.startTexts.get(rel);
-        this.startTexts.delete(rel);
         let file = this.identities.fileAt(rel);
         let found = this.identities.identify(rel, file);
         if (!this.contents.has(found.historyId)) {
             // Another writer may have brought the file's history. The file
             // may be saved meanwhile.
-            await this.contents.scan();
+            await unlessFailed(this.scan(), create);
             file = this.identities.fileAt(rel);
             found = this.identities.identify(rel, file);
+        }
+        const open = this.loaded.get(rel);
+        if (file?.id && open?.header === null && !this.contents.has(file.id)) {
+            // The patch played before its header was there to see.
+            found = { copyOf: file.id, historyId: open.historyId };
         }
         const { copyOf, historyId } = found;
         if (!create && !this.contents.has(historyId)) {
             return null;
         }
-        this.identities.replaced.delete(rel);
-        const header = file?.id ?? null;
         const held = this.byId.get(historyId);
-        const history = held ?? new OpenHistory(historyId, header);
-        history.header = header;
+        const history = held ?? new OpenHistory(historyId);
+        if (!held) {
+            await this.refresh(history, create);
+        }
+        this.identities.replaced.delete(rel);
         for (const [at, other] of this.loaded) {
             if (other === history) {
                 this.loaded.delete(at);
@@ -295,14 +361,18 @@ export class HistoryStore {
         }
         this.loaded.set(rel, history);
         this.byId.set(historyId, history);
-        await this.refresh(history);
-        if (!history.namesPath || this.contents.pathOf(historyId) !== rel) {
+        if (
+            copyOf !== undefined ||
+            !history.namesPath ||
+            this.contents.pathOf(historyId) !== rel
+        ) {
             this.add(
                 historyId,
                 this.contents.pathRecord(historyId, rel, copyOf),
             );
         }
         if (!held) {
+            const startText = this.startTexts.get(this.identities.placeOf(rel));
             history.updateHead = headHolding(
                 history.fold,
                 startText ?? file?.text ?? null,
@@ -322,9 +392,16 @@ export class HistoryStore {
         }
     }
 
-    /** Reads what another writer added to `history`'s file since it was last read. */
-    private async refresh(history: OpenHistory): Promise<HistoryRecord[]> {
-        const arrived = await history.refresh(this.writer);
+    /**
+     * Reads what another writer added to `history`'s file since it was last
+     * read; to `create`, nothing while that fails.
+     */
+    private async refresh(
+        history: OpenHistory,
+        create: boolean,
+    ): Promise<HistoryRecord[]> {
+        const arrived =
+            (await unlessFailed(history.refresh(this.writer), create)) ?? [];
         if (arrived.length > 0) {
             this.contents.noteAll(history.historyId, arrived);
         }

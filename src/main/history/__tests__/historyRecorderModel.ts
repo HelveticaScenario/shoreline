@@ -42,13 +42,26 @@ export class MemoryStore {
         [];
 
     async open(file: string): Promise<PatchHistory> {
-        let history = this.histories.get(file);
-        if (!history) {
-            history = { historyId: file, updateHead: null };
-            this.histories.set(file, history);
+        const open = this.histories.get(file);
+        if (open) {
+            return open;
         }
+        const foldOf = (history: PatchHistory) => {
+            void this.flush();
+            return foldHistory(this.recordsOf(history));
+        };
+        const history: PatchHistory = {
+            get fold() {
+                return foldOf(this);
+            },
+            historyId: file,
+            updateHead: null,
+        };
+        this.histories.set(file, history);
         return history;
     }
+
+    async finishSaves(): Promise<void> {}
 
     /** The scenarios move no file. */
     moved() {
@@ -75,8 +88,7 @@ export class MemoryStore {
         if (!history) {
             return null;
         }
-        await this.flush();
-        return { fold: foldHistory(this.recordsOf(history)), history };
+        return { fold: history.fold, history };
     }
 
     append(history: PatchHistory, record: HistoryRecord): void {
