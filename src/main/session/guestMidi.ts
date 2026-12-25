@@ -1,6 +1,6 @@
 import type { DeviceMidiMessage } from '@modular/core';
 import type { SessionPeer } from '../../shared/sessionTypes';
-import { MidiIntake, MidiOutbox, sendableMidi } from './midiFlow';
+import { MidiIntake, MidiOutbox } from './midiFlow';
 import type { SessionChannels } from './protocol';
 import type { SessionHostBridge } from './sessionTypesInternal';
 
@@ -17,11 +17,8 @@ export class GuestMidi {
         selfId: string,
         messages: readonly DeviceMidiMessage[],
     ): void {
-        const batch = sendableMidi(messages);
-        if (batch.length > 0) {
-            this.outbox ??= new MidiOutbox(channels);
-            this.outbox.send(selfId, batch);
-        }
+        this.outbox ??= new MidiOutbox(channels);
+        this.outbox.send(selfId, messages);
     }
 
     onPeerMidi(peerId: string, messages: readonly DeviceMidiMessage[]): void {
@@ -30,7 +27,7 @@ export class GuestMidi {
         }
         const accepted = this.intake.accept(peerId, messages);
         if (accepted.length > 0) {
-            this.bridge.playPeerMidi?.(peerId, accepted);
+            this.bridge.playPeerMidi(peerId, accepted);
         }
     }
 
@@ -42,7 +39,7 @@ export class GuestMidi {
         for (const id of this.others) {
             if (!others.has(id)) {
                 this.intake.forget(id);
-                this.bridge.releasePeerMidi?.(id);
+                this.bridge.releasePeerMidi(id);
             }
         }
         this.others = others;
@@ -51,6 +48,6 @@ export class GuestMidi {
     dispose(): void {
         this.outbox?.dispose();
         this.others = new Set();
-        this.bridge.releasePeerMidi?.();
+        this.bridge.releasePeerMidi();
     }
 }

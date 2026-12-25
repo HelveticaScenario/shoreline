@@ -50,6 +50,15 @@ it('sends notes that arrive together in one batch, while connected', () => {
     expect(sentNotes()).toEqual([[60, 64], [67]]);
 });
 
+it('keeps what waits when a session that goes on changes', () => {
+    const { capture, play, sentNotes } = setup();
+    capture.setConnected(true);
+    play(60);
+    capture.setConnected(true);
+    vi.advanceTimersByTime(2);
+    expect(sentNotes()).toEqual([[60]]);
+});
+
 it('stops capturing, and sends nothing more, when the session ends', () => {
     const { capture, isCapturing, play, sentNotes } = setup();
     capture.setConnected(true);

@@ -1,19 +1,18 @@
 //! Raw MIDI byte parsing and the shared parse state it feeds: the pending
-//! message queue, 14-bit CC MSB tracking, and what each player holds.
+//! message queue, 14-bit CC MSB tracking, and what is held on each device.
 
-use super::held::{HeldInputs, Player, resting_control};
+use super::held::Held;
 use super::movements::{keep_latest, movement};
 use super::{MIDI_BUFFER_SIZE, TimestampedMessage};
 use modular_core::types::{
-    DeviceName, Message, MidiChannelPressure, MidiControl, MidiControlChange,
-    MidiControlChange14Bit, MidiControlSource, MidiNoteOff, MidiNoteOn, MidiPitchBend,
-    MidiPolyPressure,
+    DeviceName, Message, MidiChannelPressure, MidiControlChange, MidiControlChange14Bit,
+    MidiControlSource, MidiNoteOff, MidiNoteOn, MidiPitchBend, MidiPolyPressure,
 };
 use std::collections::HashMap;
 
-/// The 14-bit CC MSB values of one player's device
+/// The 14-bit CC MSB values of one device
 #[derive(Debug, Default)]
-pub(super) struct MidiCcState {
+struct MidiCcState {
     /// MSB values waiting for LSB: [channel][cc] -> msb_value
     /// Only CC 0-31 can have MSB (their LSB is CC 32-63)
     msb_values: [[Option<u8>; 32]; 16],
@@ -37,17 +36,25 @@ impl MidiCcState {
     }
 }
 
+/// What a device left unfinished: 14-bit CCs half read, and what is held on it.
+#[derive(Debug, Default)]
+pub(super) struct DeviceState {
+    cc: MidiCcState,
+    pub(super) held: Held,
+}
+
 /// Shared state for MIDI parsing across callbacks
 pub(super) struct MidiParseState {
     /// Pending messages with timestamps
     pub(super) messages: Vec<TimestampedMessage>,
     /// Next value for [`TimestampedMessage::seq`]
     next_seq: u64,
-    /// 14-bit CC state by player and device
-    cc_state: HashMap<Player, HashMap<String, MidiCcState>>,
-    /// What each player holds, let go of when a device closes or a peer
-    /// leaves and can no longer do it.
-    pub(super) held: HeldInputs,
+    /// What each device left unfinished, dropped when it closes or its player
+    /// leaves the session.
+    pub(super) devices: HashMap<DeviceName, DeviceState>,
+    /// The number each peer plays under. None is given out twice.
+    peers: HashMap<String, u32>,
+    last_peer: u32,
 }
 
 impl MidiParseState {
@@ -55,8 +62,9 @@ impl MidiParseState {
         Self {
             messages: Vec::with_capacity(MIDI_BUFFER_SIZE),
             next_seq: 0,
-            cc_state: HashMap::new(),
-            held: HeldInputs::default(),
+            devices: HashMap::new(),
+            peers: HashMap::new(),
+            last_peer: 0,
         }
     }
 
@@ -96,48 +104,58 @@ impl MidiParseState {
             .unwrap_or(0)
     }
 
-    fn cc_state(&mut self, player: &Player, device: &str) -> &mut MidiCcState {
-        self.cc_state
-            .entry(player.clone())
-            .or_default()
-            .entry(device.to_string())
-            .or_default()
+    /// The number that `peer_id` plays under.
+    pub(super) fn peer(&mut self, peer_id: &str) -> u32 {
+        *self.peers.entry(peer_id.to_string()).or_insert_with(|| {
+            self.last_peer += 1;
+            self.last_peer
+        })
     }
 
-    /// Let go of everything `player` holds on `device`, after whatever is
-    /// already queued, and return whether they held anything. A control someone
-    /// else holds on a device of that name stays put.
-    pub(super) fn release(&mut self, player: &Player, device: &str) -> bool {
-        if let Some(devices) = self.cc_state.get_mut(player) {
-            devices.remove(device);
-        }
-        let Some(held) = self.held.take(player, device) else {
-            return false;
+    pub(super) fn device(&mut self, device: &DeviceName) -> &mut DeviceState {
+        self.devices.entry(device.clone()).or_default()
+    }
+
+    /// Let go of everything held on `device`, after whatever is already queued.
+    pub(super) fn release(&mut self, device: &DeviceName) {
+        let Some(DeviceState { held, .. }) = self.devices.remove(device) else {
+            return;
         };
         let timestamp_us = self.newest_timestamp();
-        let name = DeviceName::intern(device);
-        for (channel, note) in &held.notes {
+        for (channel, note) in held.notes {
             let note_off = Message::MidiNoteOff(MidiNoteOff {
-                device: Some(name.clone()),
-                channel: *channel,
-                note: *note,
+                device: Some(device.clone()),
+                channel,
+                note,
                 velocity: 0,
             });
             self.push_unchecked(timestamp_us, note_off);
         }
-        for control in &held.controls {
-            if self.held.others_hold(player, device, *control) {
-                continue;
-            }
-            let (channel, control) = *control;
+        for (channel, control) in held.controls {
             let release = Message::MidiControlRelease(MidiControlSource {
-                device: Some(name.clone()),
+                device: Some(device.clone()),
                 channel,
                 control,
             });
             self.push_unchecked(timestamp_us, release);
         }
-        !(held.notes.is_empty() && held.controls.is_empty())
+    }
+
+    /// Let go of everything a peer holds, or everything all of them hold.
+    pub(super) fn release_peer(&mut self, peer_id: Option<&str>) {
+        let gone: Vec<u32> = match peer_id {
+            Some(id) => self.peers.remove(id).into_iter().collect(),
+            None => self.peers.drain().map(|(_, player)| player).collect(),
+        };
+        let devices: Vec<DeviceName> = self
+            .devices
+            .keys()
+            .filter(|device| gone.contains(&device.player()))
+            .cloned()
+            .collect();
+        for device in &devices {
+            self.release(device);
+        }
     }
 
     /// Drop queued movements that a later one of the same control replaces.
@@ -145,45 +163,12 @@ impl MidiParseState {
     pub(super) fn drop_replaced_movements(&mut self) {
         keep_latest(&mut self.messages, |queued| movement(&queued.message));
     }
-
-    /// Drop the 14-bit CC state of a player who left.
-    pub(super) fn forget_player(&mut self, player: &Player) {
-        self.cc_state.remove(player);
-    }
-
-    /// Drop the 14-bit CC state of everyone but this computer's player.
-    pub(super) fn forget_peers(&mut self) {
-        self.cc_state.retain(|player, _| *player == Player::Local);
-    }
-
-    /// Queue the end of a note `player` holds, or nothing if they do not hold
-    /// it, so that what a module hears ends each note exactly once.
-    fn lift(
-        &mut self,
-        player: &Player,
-        device: &DeviceName,
-        timestamp_us: u64,
-        (channel, note, velocity): (u8, u8, u8),
-    ) {
-        if self.held.lift(player, device.as_str(), (channel, note)) {
-            self.push_unchecked(
-                timestamp_us,
-                Message::MidiNoteOff(MidiNoteOff {
-                    device: Some(device.clone()),
-                    channel,
-                    note,
-                    velocity,
-                }),
-            );
-        }
-    }
 }
 
 /// Parse raw MIDI bytes and add messages to state.
 /// Handles 14-bit CC by tracking MSB (CC 0-31) and combining with LSB (CC 32-63).
 pub(super) fn parse_midi_message(
     data: &[u8],
-    player: &Player,
     device: &DeviceName,
     timestamp_us: u64,
     state: &mut MidiParseState,
@@ -207,7 +192,6 @@ pub(super) fn parse_midi_message(
 
     let message = match status {
         0x90 if data2 > 0 => {
-            let held = state.held.holds(player, device.as_str(), (channel, data1));
             let note_on = Message::MidiNoteOn(MidiNoteOn {
                 device: device_opt,
                 channel,
@@ -215,25 +199,29 @@ pub(super) fn parse_midi_message(
                 velocity: data2,
             });
             if state.push(timestamp_us, note_on) {
-                if held {
-                    // End the earlier strike once the new one sounds, so that
-                    // the note carries on without a gap.
-                    state.lift(player, device, timestamp_us, (channel, data1, 0));
-                }
-                state.held.press(player, device.as_str(), (channel, data1));
+                state.device(device).held.notes.insert((channel, data1));
             }
             return;
         }
         0x80 | 0x90 => {
-            // Note Off (or Note On with velocity 0)
-            state.lift(player, device, timestamp_us, (channel, data1, data2));
+            // Note Off (or Note On with velocity 0), which only ends a note
+            // that is held
+            if state.device(device).held.notes.remove(&(channel, data1)) {
+                let note_off = Message::MidiNoteOff(MidiNoteOff {
+                    device: device_opt,
+                    channel,
+                    note: data1,
+                    velocity: data2,
+                });
+                state.push_unchecked(timestamp_us, note_off);
+            }
             return;
         }
         0xB0 => {
             // Control Change - handle 14-bit CC
             let cc = data1;
             let value = data2;
-            let cc_state = state.cc_state(player, device.as_str());
+            let cc_state = &mut state.device(device).cc;
 
             if cc < 32 {
                 // MSB for 14-bit CC (CC 0-31)
@@ -319,18 +307,11 @@ pub(super) fn parse_midi_message(
 
     if let Some(msg) = message {
         let data = [status_byte, data1, data2];
-        // A pedal two people press on one device name comes up with the last.
-        if let Some((control @ (_, MidiControl::ControlChange(64)), true)) = resting_control(data)
-            && state.held.others_hold(player, device.as_str(), control)
-        {
-            state.held.move_control(player, device.as_str(), data);
-            return;
-        }
-        if state.held.returns_to_rest(player, device.as_str(), data) {
+        if state.device(device).held.returns_to_rest(data) {
             state.push_unchecked(timestamp_us, msg);
         } else if !state.push(timestamp_us, msg) {
             return;
         }
-        state.held.move_control(player, device.as_str(), data);
+        state.device(device).held.move_control(data);
     }
 }

@@ -79,24 +79,13 @@ pub struct MidiCc {
     state: MidiCcState,
 }
 
+impl MidiCcParams {
+    fn hears(&self, device: Option<&DeviceName>, channel: u8) -> bool {
+        super::hears(self.device.as_deref(), self.channel, device, channel)
+    }
+}
+
 impl MidiCc {
-    /// Check if we should process events from a MIDI device
-    fn should_process_device(&self, device: Option<&DeviceName>) -> bool {
-        match (&self.params.device, device) {
-            (None, _) => true, // No filter = accept all devices
-            (Some(wanted), Some(got)) => wanted == got.as_str(), // Exact match
-            (Some(_), None) => false, // Filter set but no device info
-        }
-    }
-
-    /// Check if we should process events from a MIDI channel
-    fn should_process_channel(&self, midi_channel: u8) -> bool {
-        match self.params.channel {
-            None => true,                                       // Omni mode
-            Some(ch) => midi_channel == (ch.saturating_sub(1)), // 1-indexed param to 0-indexed MIDI
-        }
-    }
-
     fn set_value(&mut self, value: f32, device: &Option<DeviceName>, channel: u8) {
         let control = MidiControl::ControlChange(self.params.cc);
         self.state
@@ -106,7 +95,7 @@ impl MidiCc {
 
     /// Handle a device going away with a controller off rest
     fn on_midi_control_release(&mut self, source: &MidiControlSource) -> Result<()> {
-        self.state.current_value.release(source);
+        self.state.current_value.retain(|by| by != source);
         Ok(())
     }
 
@@ -117,10 +106,7 @@ impl MidiCc {
             return Ok(());
         }
 
-        if msg.cc == self.params.cc
-            && self.should_process_device(msg.device.as_ref())
-            && self.should_process_channel(msg.channel)
-        {
+        if msg.cc == self.params.cc && self.params.hears(msg.device.as_ref(), msg.channel) {
             // Normalize 7-bit value (0-127) to 0.0-1.0
             self.set_value(msg.value as f32 / 127.0, &msg.device, msg.channel);
         }
@@ -134,10 +120,7 @@ impl MidiCc {
             return Ok(());
         }
 
-        if msg.cc == self.params.cc
-            && self.should_process_device(msg.device.as_ref())
-            && self.should_process_channel(msg.channel)
-        {
+        if msg.cc == self.params.cc && self.params.hears(msg.device.as_ref(), msg.channel) {
             // Normalize 14-bit value (0-16383) to 0.0-1.0
             // Note: max useful value is 127*128=16256 (MSB=127, LSB=0)
             // but we normalize to full 14-bit range for simplicity
@@ -188,6 +171,31 @@ mod tests {
             _channels: 1,
             _lane_count: 1,
             _connected: Default::default(),
+        }
+    }
+
+    #[test]
+    fn it_follows_only_its_own_controller() {
+        let mut wheel = follow(false);
+        wheel.params.device = Some("Launchkey".to_string());
+        wheel.params.channel = Some(2);
+        // Channels count from 0 in a message and from 1 in a patch.
+        for (name, channel, cc, value) in [
+            ("Launchkey", 1, 1, 1.0),
+            ("Keystep", 1, 1, 0.0),
+            ("Launchkey", 2, 1, 0.0),
+            ("Launchkey", 1, 2, 0.0),
+        ] {
+            wheel.state = MidiCcState::default();
+            wheel
+                .on_midi_cc(&MidiControlChange {
+                    device: Some(DeviceName::intern(name)),
+                    channel,
+                    cc,
+                    value: 127,
+                })
+                .unwrap();
+            assert_eq!(wheel.state.current_value.get(), value, "{name} {channel}");
         }
     }
 

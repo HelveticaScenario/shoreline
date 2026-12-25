@@ -113,15 +113,6 @@ export class MidiOutbox {
         this.timer ??= setTimeout(() => this.flush(), BACKED_UP_HOLD_MS);
     }
 
-    /** Drops what waits from a peer who left. */
-    forget(peerId: string): void {
-        for (const [key, entry] of this.held) {
-            if (entry.peerId === peerId) {
-                this.held.delete(key);
-            }
-        }
-    }
-
     dispose(): void {
         if (this.timer) {
             clearTimeout(this.timer);
@@ -131,17 +122,18 @@ export class MidiOutbox {
     }
 
     private flush(): void {
-        const bySender = new Map<string, DeviceMidiMessage[]>();
+        const runs: Array<{ peerId: string; messages: DeviceMidiMessage[] }> =
+            [];
         for (const { message, peerId } of this.held.values()) {
-            const batch = bySender.get(peerId);
-            if (batch) {
-                batch.push(message);
+            const last = runs.at(-1);
+            if (last?.peerId === peerId) {
+                last.messages.push(message);
             } else {
-                bySender.set(peerId, [message]);
+                runs.push({ messages: [message], peerId });
             }
         }
         this.dispose();
-        for (const [peerId, messages] of bySender) {
+        for (const { messages, peerId } of runs) {
             this.transmit(peerId, messages);
         }
     }

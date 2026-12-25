@@ -1,5 +1,5 @@
-import type { Duplex } from 'node:stream';
 import type Hyperswarm from 'hyperswarm';
+import type { HyperswarmSocket } from 'hyperswarm';
 import type { GuestWelcomeWaiter } from './guestControlHandler';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import {
@@ -93,7 +93,7 @@ export class GuestConnection {
             };
         });
 
-        swarm.on('connection', (socket: Duplex) => {
+        swarm.on('connection', (socket) => {
             if (this.hooks.isDisposed() || this.channels || socket.destroyed) {
                 socket.destroy();
                 return;
@@ -118,7 +118,7 @@ export class GuestConnection {
         }
     }
 
-    private attachSocket(socket: Duplex): void {
+    private attachSocket(socket: HyperswarmSocket): void {
         let channels: SessionChannels;
         try {
             channels = attachSessionChannels(socket, {

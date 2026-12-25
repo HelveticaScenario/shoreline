@@ -150,15 +150,17 @@ device → sender's engine, at once
   own devices play. `localMidiCapture.ts` takes it after a moment too short to
   hear, so that a chord crosses in one message. What peers play is not
   collected, so nothing comes back.
-- **Across.** Notes and pedals always go at once and in order. While a link is
+- **Across.** Notes and pedals are sent at once and in order. While a link is
   backed up, knobs, bends and pressure wait a moment and only their latest value
-  goes (`midiFlow.ts`).
+  goes (`midiFlow.ts`). Samples share the link, and a note waits behind whatever
+  a download already has in the network. So a download sends only as many pieces
+  at once as the link carries, which keeps about one waiting there
+  (`hostAssetStore.ts`).
 - **In.** Messages keep their device's name, so a module that names no device
   hears everyone, and one that names a controller hears everyone's controller of
-  that name. The engine keeps track of what each person holds on each device
-  (`crates/modular/src/midi/held.rs`), so each of them ends only their own
-  notes. A pedal pressed by several people on one device name comes up for the
-  modules when the last of them lifts it.
+  that name. The engine adds who played each message
+  (`crates/modular/src/midi/peers.rs`), so on controllers of one name each person
+  still ends only their own notes and lifts only their own pedal.
 - **Catching up.** After a stall, movements that later ones replace are dropped,
   on the way out (`crates/modular/src/midi/capture.rs`) and on the way in
   (`crates/modular/src/midi/peers.rs`), so a control ends where its player left

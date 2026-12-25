@@ -129,13 +129,11 @@ returns to rest only if the device that went away was the last to set it.
 
 In a session, main also takes a copy of what the devices play
 (`src/midi/capture.rs`), and adds what other people play to the same list
-(`src/midi/peers.rs`). Everything held and every half-read fine controller is
-kept per person and device, so two people with the same controller do not mix.
-Every note a module hears start ends exactly once, whatever the device sends,
-and `$midiCV` keeps a list of strikes rather than notes, so a note two people
-hold sounds until both let go. It keeps one of pedals too, and sustains a
-channel until its last pedal comes up. Both lists carry over a patch edit, which
-ends what the new params no longer listen to.
+(`src/midi/peers.rs`). A message's device carries who plays it, so two people
+with the same controller do not mix, neither in what is held nor in a module. A
+key that a module hears go down comes up exactly once, whatever the device
+sends.
+
 A device's name is never freed, as its last message may be dropped in the
 callback, so only so many names are taken from the network.
 

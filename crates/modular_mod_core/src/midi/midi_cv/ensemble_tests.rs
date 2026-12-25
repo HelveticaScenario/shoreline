@@ -1,10 +1,10 @@
 //! Several people playing one `$midiCV` at random while the patch is edited.
 
-use super::voice_tests::{KEYS, OTHER_KEYS, Player};
+use super::voice_tests::{Device, KEYS, OTHER_KEYS, Player};
 use super::*;
 
 /// The controller each person plays. The first two have the same one.
-const DEVICES: [&str; 3] = [KEYS, KEYS, OTHER_KEYS];
+const DEVICES: [(&str, u32); 3] = [(KEYS, 0), (KEYS, 1), (OTHER_KEYS, 2)];
 
 /// Repeatable pseudo-random numbers.
 struct Dice(u32);
@@ -27,9 +27,6 @@ struct Hands {
     sustained: Vec<(usize, u8, u8)>,
     /// Person and channel of each pedal that is down.
     pedals: Vec<(usize, u8)>,
-    /// One lane took over from several while its voice was silent, and waits
-    /// for the next note.
-    waits: bool,
 }
 
 impl Hands {
@@ -45,13 +42,10 @@ impl Hands {
 
     fn strike(&mut self, player: &mut Player, key @ (who, channel, note): (usize, u8, u8)) {
         player.on_from(DEVICES[who], channel, note);
-        if self.keys.contains(&key) {
-            player.off_from(DEVICES[who], channel, note);
-            if self.sustain(channel) {
-                self.sustained.push(key);
-            }
-        } else {
+        if !self.keys.contains(&key) {
             self.keys.push(key);
+        } else if self.sustain(channel) {
+            self.sustained.push(key);
         }
     }
 
@@ -63,19 +57,17 @@ impl Hands {
             self.sustained.push(key);
             assert_eq!(player.voices(), before, "a pedal holds the note");
         }
+        let poly = before.len() > 1 && player.0.params.poly_mode != PolyMode::Mpe;
+        if poly && self.keys.iter().any(|key| key.2 == note) && before.contains(&Some(note)) {
+            assert!(player.sounding().contains(&note), "someone holds {note}");
+        }
     }
 
     fn step(&mut self, player: &mut Player, who: usize, channel: u8) {
         let before = player.voices();
         if let Some(index) = self.pedals.iter().position(|p| *p == (who, channel)) {
             self.pedals.remove(index);
-            // The input layer keeps back a lift while someone else holds the
-            // pedal of a controller with the same name.
-            let shared =
-                |&(other, down): &(usize, u8)| down == channel && DEVICES[other] == DEVICES[who];
-            if !self.pedals.iter().any(shared) {
-                player.pedal_from(DEVICES[who], channel, false);
-            }
+            player.pedal_from(DEVICES[who], channel, false);
             self.drop_sustained();
         } else {
             self.pedals.push((who, channel));
@@ -88,8 +80,7 @@ impl Hands {
 
     /// Forget whoever the module no longer listens to.
     fn unheard(&mut self, params: &MidiCvParams) {
-        let hears =
-            |who: usize, channel| params.hears(Some(&DeviceName::intern(DEVICES[who])), channel);
+        let hears = |who: usize, channel| params.hears(Some(&DEVICES[who].name()), channel);
         self.keys.retain(|(who, channel, _)| hears(*who, *channel));
         self.sustained
             .retain(|(who, channel, _)| hears(*who, *channel));
@@ -97,7 +88,7 @@ impl Hands {
         self.drop_sustained();
     }
 
-    fn check(&mut self, player: &Player) {
+    fn check(&self, player: &Player) {
         for note in player.sounding() {
             let held = self.keys.iter().chain(&self.sustained);
             assert!(held.into_iter().any(|key| key.2 == note), "{note} is stuck");
@@ -108,16 +99,15 @@ impl Hands {
             .map(|hold| (hold.key.device.clone(), hold.key.channel, hold.key.note))
             .collect();
         for (who, channel, note) in &self.keys {
-            let key = (Some(DeviceName::intern(DEVICES[*who])), *channel, *note);
+            let key = (Some(DEVICES[*who].name()), *channel, *note);
             let index = strikes.iter().position(|strike| *strike == key);
             strikes.remove(index.expect("a key that is down has a strike"));
         }
         assert!(strikes.is_empty());
         let voices = player.voices();
-        self.waits &= voices == [None];
         if voices.len() == 1 {
-            let expected = !self.keys.is_empty() && !self.waits;
-            assert!(voices[0].is_some() || !expected, "a held key is silent");
+            let silent = voices == [None];
+            assert!(!silent || self.keys.is_empty(), "a held key is silent");
         } else {
             for hold in player.0.state.holds.pressed() {
                 if let Some(voice) = hold.voice {
@@ -163,10 +153,7 @@ fn a_note_ends_when_nobody_holds_it_and_not_before() {
         for _ in 0..60 {
             let who = dice.roll(DEVICES.len());
             let channel = dice.roll(2) as u8;
-            let heard = player
-                .0
-                .params
-                .hears(Some(&DeviceName::intern(DEVICES[who])), channel);
+            let heard = (player.0.params).hears(Some(&DEVICES[who].name()), channel);
             match dice.roll(10) {
                 0..4 if heard => {
                     let note = 60 + dice.roll(6) as u8;
@@ -183,10 +170,7 @@ fn a_note_ends_when_nobody_holds_it_and_not_before() {
                     assert_eq!(player.voices(), before);
                 }
                 9 => {
-                    let before = player.voices();
                     edit(&mut player, &mut dice);
-                    hands.waits |=
-                        before.len() > 1 && before[0].is_none() && player.voices().len() == 1;
                     hands.unheard(&player.0.params);
                 }
                 _ => {}

@@ -1,4 +1,3 @@
-import type { Duplex } from 'node:stream';
 import type { DeviceMidiMessage, QueuedTrigger } from '@modular/core';
 import type Hyperswarm from 'hyperswarm';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
@@ -243,10 +242,7 @@ export class HostSession implements HostRpcTarget {
                 },
             },
         );
-        this.midi = new HostMidi({
-            bridge,
-            getGuests: () => this.peerRegistry.guests,
-        });
+        this.midi = new HostMidi(bridge, this.peerRegistry.guests);
         this.runner = new HostPlaybackRunner({
             assetBarrier: this.assetBarrier,
             assetStore: this.assetStore,
@@ -344,7 +340,7 @@ export class HostSession implements HostRpcTarget {
 
         const swarm = this.createSwarm();
         this.swarm = swarm;
-        swarm.on('connection', (socket: Duplex) => {
+        swarm.on('connection', (socket) => {
             this.peerRegistry.handleConnection(socket);
         });
 

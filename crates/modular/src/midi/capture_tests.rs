@@ -1,6 +1,6 @@
-use super::capture::RawMidi;
+use super::capture::{CAPTURE_LIMIT, RawMidi};
 use super::peer_tests::{KEYS, drain, play};
-use super::{KEYBOARD_DEVICE, MidiInputManager};
+use super::{KEYBOARD_DEVICE, MIDI_BUFFER_SIZE, MidiInputManager, play_local};
 use modular_core::types::DeviceName;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -19,6 +19,10 @@ fn counting_wake(manager: &MidiInputManager) -> Arc<AtomicUsize> {
         counter.fetch_add(1, Ordering::Relaxed);
     })));
     wakes
+}
+
+fn close_keyboard(manager: &MidiInputManager) {
+    manager.close(&[KEYBOARD_DEVICE.to_string()]);
 }
 
 #[test]
@@ -61,7 +65,7 @@ fn a_closing_device_lets_go_here_and_in_the_capture() {
     manager.push_keyboard(&[0xB0, 64, 127]);
     manager.take_captured();
     drain(&manager);
-    manager.release_device(KEYBOARD_DEVICE);
+    close_keyboard(&manager);
     assert_eq!(
         drain(&manager),
         [
@@ -104,7 +108,7 @@ fn the_capture_stays_bounded_and_keeps_where_each_control_ends() {
 fn a_capture_full_of_notes_still_takes_where_a_control_ends() {
     let manager = MidiInputManager::new();
     counting_wake(&manager);
-    for _ in 0..6000 {
+    for _ in 0..2 * CAPTURE_LIMIT {
         manager.push_keyboard(&[0x90, 60, 100]);
         manager.push_keyboard(&[0x80, 60, 0]);
     }
@@ -112,34 +116,96 @@ fn a_capture_full_of_notes_still_takes_where_a_control_ends() {
         manager.push_keyboard(&[0xE0, 0, (value % 100) as u8]);
     }
     let captured = manager.take_captured();
-    assert!(captured.len() < 5000);
+    assert!(captured.len() < 2 * CAPTURE_LIMIT + 100);
     assert_eq!(captured.last(), Some(&raw(KEYBOARD_DEVICE, &[0xE0, 0, 99])));
 }
 
 #[test]
-fn a_closing_device_tells_peers_though_someone_else_holds_its_control() {
+fn a_full_capture_still_takes_what_lets_go() {
     let manager = MidiInputManager::new();
     counting_wake(&manager);
-    manager.push_keyboard(&[0xB0, 64, 127]);
-    play(&manager, "a", KEYBOARD_DEVICE, &[&[0xB0, 64, 127]]);
-    manager.take_captured();
+    manager.push_keyboard(&[0x90, 60, 100]);
+    manager.push_keyboard(&[0x90, 62, 100]);
+    // A half-damper pedal sends a stream of positions, each of which counts.
+    for step in 0..5000u32 {
+        manager.push_keyboard(&[0xB0, 64, 64 + (step % 64) as u8]);
+    }
+    manager.push_keyboard(&[0x90, 64, 100]);
+    let ends: [&[u8]; 3] = [&[0x80, 60, 0], &[0x90, 62, 0], &[0xB0, 64, 63]];
+    for data in ends {
+        manager.push_keyboard(data);
+    }
+    let captured = manager.take_captured();
+    assert_eq!(
+        captured[CAPTURE_LIMIT..],
+        ends.map(|data| raw(KEYBOARD_DEVICE, data))
+    );
+}
+
+#[test]
+fn a_closing_device_tells_peers_of_a_note_this_computer_had_no_room_for() {
+    let manager = MidiInputManager::new();
+    counting_wake(&manager);
+    for _ in 0..MIDI_BUFFER_SIZE {
+        manager.push_keyboard(&[0xB0, 74, 1]);
+    }
+    manager.push_keyboard(&[0x90, 60, 100]);
     drain(&manager);
-    manager.release_device(KEYBOARD_DEVICE);
+    close_keyboard(&manager);
     assert!(drain(&manager).is_empty());
-    assert_eq!(manager.take_captured(), [raw(KEYBOARD_DEVICE, &[])]);
+    assert_eq!(
+        manager.take_captured()[MIDI_BUFFER_SIZE..],
+        [
+            raw(KEYBOARD_DEVICE, &[0x90, 60, 100]),
+            raw(KEYBOARD_DEVICE, &[]),
+        ]
+    );
 }
 
 #[test]
 fn a_device_that_closes_in_a_full_capture_still_tells_peers() {
     let manager = MidiInputManager::new();
     counting_wake(&manager);
-    manager.push_keyboard(&[0x90, 60, 100]);
-    manager.release_device(KEYBOARD_DEVICE);
+    // Past the room that even releases have.
+    for _ in 0..2 * CAPTURE_LIMIT {
+        manager.push_keyboard(&[0x90, 60, 100]);
+        manager.push_keyboard(&[0x80, 60, 0]);
+    }
+    close_keyboard(&manager);
+    let captured = manager.take_captured();
+    assert_eq!(captured.len(), 2 * CAPTURE_LIMIT + 1);
+    assert_eq!(captured.last(), Some(&raw(KEYBOARD_DEVICE, &[])));
+}
+
+#[test]
+fn a_crowded_capture_keeps_whatever_no_later_message_replaces() {
+    let manager = MidiInputManager::new();
+    counting_wake(&manager);
+    let kept: [&[u8]; 6] = [
+        &[0xB0, 64, 127],
+        &[0xB0, 64, 0],
+        &[0xB0, 6, 3],
+        &[0xB0, 6, 4],
+        &[0xA0, 60, 90],
+        &[0xA0, 61, 80],
+    ];
+    for data in kept {
+        manager.push_keyboard(data);
+    }
+    let bend = &[0xE0, 0, 10];
+    let device = DeviceName::intern(KEYS);
+    play_local(
+        &manager.capture,
+        &manager.parse_state,
+        bend,
+        &device,
+        Some(0),
+    );
     for step in 0..6000u32 {
         manager.push_keyboard(&[0xE0, 0, (step % 100) as u8]);
     }
     let captured = manager.take_captured();
-    assert!(captured.len() < 5000);
-    assert_eq!(captured[1], raw(KEYBOARD_DEVICE, &[]));
-    assert_eq!(captured.last(), Some(&raw(KEYBOARD_DEVICE, &[0xE0, 0, 99])));
+    assert!(captured.len() < 6000);
+    assert_eq!(captured[..6], kept.map(|data| raw(KEYBOARD_DEVICE, data)));
+    assert_eq!(captured[6], raw(KEYS, bend));
 }

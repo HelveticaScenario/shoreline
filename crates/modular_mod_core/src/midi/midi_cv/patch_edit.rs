@@ -4,10 +4,11 @@ use super::MidiCv;
 use modular_runtime::types::PatchUpdateHandler;
 
 impl PatchUpdateHandler for MidiCv {
-    /// Strikes and pedals carry over from the module this one replaces, whose
-    /// device, channel and lanes may differ. A strike or pedal these params
-    /// turn down ends here, since its release is turned down as well. An edit
-    /// that leaves those params alone leaves every voice as it is.
+    /// Strikes, pedals, wheels and pressure carry over from the module this one
+    /// replaces, whose device, channel and lanes may differ. A strike or pedal
+    /// these params turn down ends here, and a wheel or pressure returns to
+    /// rest, since its next message is turned down as well. An edit that leaves
+    /// those params alone leaves every voice as it is.
     fn on_patch_update(&mut self) {
         let lanes = self.lane_state.len();
         self.state.rotate_index %= lanes;
@@ -27,6 +28,7 @@ impl PatchUpdateHandler for MidiCv {
         self.state
             .pedals
             .retain(|device, channel| params.hears(device, channel));
+        self.retain_expression(|params, by| params.hears(by.device.as_ref(), by.channel));
         self.end_unheld_strikes();
     }
 }
@@ -64,7 +66,7 @@ mod tests {
         keys.off(60);
         assert_eq!(keys.voices(), [Some(64)]);
         keys.press(0, 64, 90);
-        assert_eq!(keys.0.lane_state[0].voice.aftertouch.get(), 90);
+        assert_eq!(keys.pressures(), [90]);
         keys.pedal(true);
         keys.off(64);
         assert_eq!(keys.voices(), [Some(64)]);
@@ -73,13 +75,28 @@ mod tests {
     }
 
     #[test]
+    fn one_lane_whose_voice_is_silent_takes_on_a_note_still_held() {
+        let mut keys = Player::poly(PolyMode::Rotate);
+        for note in [60, 64, 67] {
+            keys.on(note);
+        }
+        keys.off(60);
+        keys.retriggered();
+        keys.edit(|params| params.lanes = 1);
+        assert_eq!(keys.voices(), [Some(67)]);
+        assert!(keys.retriggered());
+        keys.off(67);
+        assert_eq!(keys.voices(), [Some(64)]);
+    }
+
+    #[test]
     fn a_note_on_a_lane_that_is_gone_ends_nobody_elses() {
         let mut keys = Player::poly(PolyMode::Rotate);
         keys.on(60);
         keys.on(64);
-        keys.on(60);
+        keys.on_from((KEYS, 1), 0, 60);
         keys.edit(|params| params.lanes = 2);
-        keys.off(60);
+        keys.off_from((KEYS, 1), 0, 60);
         assert_eq!(keys.voices(), [Some(60), Some(64)]);
         keys.off(60);
         assert_eq!(keys.voices(), [None, Some(64)]);

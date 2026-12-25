@@ -6,12 +6,19 @@
 use std::collections::HashMap;
 
 use modular_runtime::params::ParamsDeserializer;
-use modular_runtime::types::{Module, ModuleSchema, SampleableConstructor};
+use modular_runtime::types::{DeviceName, Module, ModuleSchema, SampleableConstructor};
 
 mod control;
 mod holds;
 pub mod midi_cc;
 pub mod midi_cv;
+
+/// Whether a module that listens to `device` and `channel`, or to all of them
+/// where unset, hears what `from` plays on channel `on`, counted from 0.
+fn hears(device: Option<&str>, channel: Option<u8>, from: Option<&DeviceName>, on: u8) -> bool {
+    device.is_none_or(|wanted| from.is_some_and(|got| got.as_str() == wanted))
+        && channel.is_none_or(|wanted| on == wanted.saturating_sub(1))
+}
 
 pub fn install_constructors(map: &mut HashMap<String, SampleableConstructor>) {
     midi_cv::MidiCv::install_constructor(map);

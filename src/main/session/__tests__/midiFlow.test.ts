@@ -1,13 +1,24 @@
 import type { DeviceMidiMessage } from '@modular/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GuestMidi } from '../guestMidi';
+import { HostMidi } from '../hostMidi';
+import type { ConnectedGuest } from '../hostPeers';
+import { handleGuestControlMessage, type HostRpcTarget } from '../hostRpc';
 import { MidiIntake, MidiOutbox } from '../midiFlow';
 import type { SessionChannels } from '../protocol';
 import { ControlMessageSchema, type ControlMessage } from '../protocolSchemas';
+import type { SessionHostBridge } from '../sessionTypesInternal';
+import { makeBridge } from './sessionPeerDocs';
 
 const midi = (...data: number[]): DeviceMidiMessage => ({
     data,
     device: 'Launchkey',
 });
+
+/** More than anyone can play in one go. */
+const FLOOD = Array.from({ length: 20_000 }, (_, i) =>
+    midi(0xb0, 1 + (i % 32), i % 128),
+);
 
 beforeEach(() => {
     vi.useFakeTimers();
@@ -79,7 +90,10 @@ describe('MidiOutbox', () => {
 
     it.each([
         ['the sustain pedal', [0xb0, 64, 127]],
+        ['another pedal', [0xb0, 66, 127]],
         ['a parameter number', [0xb0, 101, 0]],
+        ['a coarse data entry', [0xb0, 6, 2]],
+        ['a fine data entry', [0xb0, 38, 2]],
         ['all notes off', [0xb0, 123, 0]],
     ])('never holds back %s', (_what, data) => {
         const { outbox, sent } = link(false);
@@ -87,24 +101,115 @@ describe('MidiOutbox', () => {
         expect(sent()).toEqual([[data]]);
     });
 
-    it('keeps movements of different people apart, and drops those of one who left', () => {
-        const { outbox, senders, sent } = link(false);
-        for (const id of ['a', 'b', 'c']) {
-            outbox.send(id, [midi(0xb0, 1, 10)]);
-        }
-        outbox.forget('b');
+    it('keeps apart the controls of different devices and keys', () => {
+        const { outbox, sent } = link(false);
+        outbox.send('a', [
+            midi(0xb0, 1, 10),
+            { ...midi(0xb0, 1, 20), device: 'Keystep' },
+            midi(0xa0, 60, 30),
+            midi(0xa0, 61, 40),
+        ]);
+        expect(sent()).toEqual([]);
         vi.advanceTimersByTime(30);
-        expect(senders()).toEqual(['a', 'c']);
-        expect(sent()).toHaveLength(2);
+        expect(sent()).toEqual([
+            [
+                [0xb0, 1, 10],
+                [0xb0, 1, 20],
+                [0xa0, 60, 30],
+                [0xa0, 61, 40],
+            ],
+        ]);
+    });
+
+    it('keeps sending a movement that goes on while the link is backed up', () => {
+        const { outbox, sent } = link(false);
+        for (let ms = 0; ms < 500; ms += 5) {
+            outbox.send('a', [midi(0xe0, 0, ms % 128)]);
+            vi.advanceTimersByTime(5);
+        }
+        expect(sent().length).toBeGreaterThan(10);
+    });
+
+    it('keeps the order in which different people moved the same control', () => {
+        const { outbox, senders, sent } = link(false);
+        outbox.send('a', [midi(0xb0, 74, 5)]);
+        outbox.send('b', [midi(0xb0, 1, 10)]);
+        outbox.send('a', [midi(0xb0, 1, 50)]);
+        vi.advanceTimersByTime(30);
+        expect(senders()).toEqual(['a', 'b', 'a']);
+        expect(sent()).toEqual([
+            [[0xb0, 74, 5]],
+            [[0xb0, 1, 10]],
+            [[0xb0, 1, 50]],
+        ]);
+    });
+});
+
+describe('HostMidi', () => {
+    it('passes on only as much as it plays of what a guest brings', () => {
+        const playPeerMidi = vi.fn<SessionHostBridge['playPeerMidi']>();
+        const { outbox, sent } = link(true);
+        const listener = { midiOutbox: outbox } as ConnectedGuest;
+        const host = new HostMidi(
+            makeBridge({ playPeerMidi }),
+            new Map([['b', listener]]),
+        );
+        host.onGuestMidi('a', FLOOD);
+        const [[, played]] = playPeerMidi.mock.calls;
+        expect(played.length).toBeLessThan(FLOOD.length);
+        expect(sent().flat()).toEqual(played.map(({ data }) => data));
+    });
+
+    it('takes a message as played by whoever sent it', () => {
+        const onGuestMidi = vi.fn();
+        const target = {
+            onGuestMidi,
+            peerRegistry: { guests: new Map([['a', {}]]) },
+        } as unknown as HostRpcTarget;
+        const messages = [midi(0x90, 60, 100)];
+        handleGuestControlMessage(target, 'a', {
+            messages,
+            peerId: 'b',
+            type: 'midi',
+        });
+        expect(onGuestMidi.mock.calls).toEqual([['a', messages]]);
+    });
+});
+
+describe('GuestMidi', () => {
+    const peer = (id: string) => ({
+        color: '#000000',
+        id,
+        name: id,
+        role: 'guest' as const,
+    });
+
+    it('limits what each of the others brings', () => {
+        const playPeerMidi = vi.fn<SessionHostBridge['playPeerMidi']>();
+        const guest = new GuestMidi(makeBridge({ playPeerMidi }));
+        guest.setPeers([peer('self'), peer('a')], 'self');
+        guest.onPeerMidi('a', FLOOD);
+        const [[, played]] = playPeerMidi.mock.calls;
+        expect(played.length).toBeLessThan(FLOOD.length);
+    });
+
+    it('plays only for others who are here', () => {
+        const playPeerMidi = vi.fn();
+        const guest = new GuestMidi(makeBridge({ playPeerMidi }));
+        guest.setPeers([peer('self'), peer('a'), peer('b')], 'self');
+        guest.setPeers([peer('self'), peer('a')], 'self');
+        for (const id of ['self', 'a', 'b', 'stranger']) {
+            guest.onPeerMidi(id, [midi(0x90, 60, 100)]);
+        }
+        expect(playPeerMidi.mock.calls).toEqual([['a', [midi(0x90, 60, 100)]]]);
     });
 });
 
 describe('MidiIntake', () => {
     it('limits how much a peer sends, but lets it let go', () => {
         const intake = new MidiIntake();
-        const flood = Array.from({ length: 20_000 }, () => midi(0xb0, 1, 1));
-        const accepted = intake.accept('a', flood).length;
-        expect(accepted).toBeLessThan(flood.length);
+        const accepted = intake.accept('a', FLOOD).length;
+        expect(accepted).toBeLessThan(FLOOD.length);
         expect(
             intake.accept('a', [
                 midi(0x90, 60, 100),
@@ -123,6 +228,14 @@ describe('MidiIntake', () => {
         expect(intake.accept('b', [midi(0x90, 60, 100)])).toHaveLength(1);
         vi.advanceTimersByTime(1000);
         expect(intake.accept('a', [midi(0x90, 60, 100)])).toHaveLength(1);
+    });
+
+    it('lets someone play several busy controllers at once', () => {
+        const busy = FLOOD.slice(0, 4000).map((message, i) => ({
+            ...message,
+            device: `device ${i % 8}`,
+        }));
+        expect(new MidiIntake().accept('a', busy)).toEqual(busy);
     });
 
     it('limits how many devices a peer plays', () => {

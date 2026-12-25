@@ -8,7 +8,7 @@ use modular_runtime::napi::Result;
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use super::control::Controlled;
+use super::control::Expression;
 use super::holds::{Hold, Holds, Key, Pedals};
 use modular_dsp_common::utils::{
     GATE_HIGH_VOLTAGE, GATE_LOW_VOLTAGE, TempGate, TempGateState, min_gate_samples,
@@ -62,12 +62,9 @@ struct VoiceState {
     velocity: u8,
     /// Gate state
     gate: bool,
-    /// Aftertouch (0-127)
-    aftertouch: Controlled<u8>,
-    /// Pitch wheel value (-8192 to 8191)
-    pitch_wheel: Controlled<i16>,
-    /// Mod wheel value (0-127)
-    mod_wheel: Controlled<u8>,
+    /// The voice's own wheels and pressure in MPE mode, or else the pressure on
+    /// its key
+    expression: Expression,
 }
 
 #[params]
@@ -197,14 +194,8 @@ struct MidiCvState {
     /// Every sustain pedal that is down
     pedals: Pedals,
 
-    /// Global pitch wheel (for non-MPE mode)
-    global_pitch_wheel: Controlled<i16>,
-
-    /// Global mod wheel (for non-MPE mode)
-    global_mod_wheel: Controlled<u8>,
-
-    /// Global aftertouch (for non-MPE mode)
-    global_aftertouch: Controlled<u8>,
+    /// Wheels and pressure shared by every voice (for non-MPE mode)
+    expression: Expression,
 }
 
 impl Default for MidiCvState {
@@ -214,9 +205,7 @@ impl Default for MidiCvState {
             holds: Holds::default(),
             rotate_index: 0,
             pedals: Pedals::default(),
-            global_pitch_wheel: Controlled::default(),
-            global_mod_wheel: Controlled::default(),
-            global_aftertouch: Controlled::default(),
+            expression: Expression::default(),
         }
     }
 }
@@ -224,14 +213,7 @@ impl Default for MidiCvState {
 impl MidiCvParams {
     /// Whether to listen to a MIDI device and channel (counted from 0)
     fn hears(&self, device: Option<&DeviceName>, channel: u8) -> bool {
-        let device_matches = match &self.device {
-            None => true,
-            Some(wanted) => device.is_some_and(|got| wanted == got.as_str()),
-        };
-        device_matches
-            && self
-                .channel
-                .is_none_or(|ch| channel == ch.saturating_sub(1))
+        super::hears(self.device.as_deref(), self.channel, device, channel)
     }
 }
 
@@ -326,23 +308,36 @@ impl MidiCv {
             .map(|hold| (note, hold.velocity))
     }
 
-    /// Close the gate of the voice a strike played on, unless another strike
-    /// holds the same note on it or the voice has moved on to another note.
+    /// Take the strike `key` holds down off the list, to be ended, unless the
+    /// sustain pedals of its channel hold it.
+    fn lift(&mut self, key: &Key) -> Option<Hold> {
+        if self.state.pedals.sustain(key.channel) {
+            self.state.holds.park(key);
+            return None;
+        }
+        self.state.holds.release(key)
+    }
+
+    /// Close the gate of the voice a strike played on, unless the voice has
+    /// moved on to another note, or another strike holds the same note on it or
+    /// can take it over. An MPE voice only plays its own channel.
     fn end_strike(&mut self, ended: &Hold) {
         let note = ended.key.note;
+        let mpe = self.params.poly_mode == PolyMode::Mpe;
         if let Some(index) = ended.voice
             && let Some(lane) = self.lane_state.get_mut(index)
             && lane.voice.note == note
             && !self.state.holds.holds(index, note)
+            && (mpe || !self.state.holds.hand_over(index, note))
         {
             lane.voice.gate = false;
         }
     }
 
     /// End every strike nothing holds: one left to a pedal that is up, or one
-    /// whose release the params turn down. In mono a note still held takes over.
+    /// whose release the params turn down. In mono a note still held takes over
+    /// a silent voice.
     fn end_unheld_strikes(&mut self) {
-        let was_sounding = self.lane_state[0].voice.gate;
         loop {
             let (params, pedals) = (&self.params, &self.state.pedals);
             let Some(ended) = self.state.holds.take_first(|hold| {
@@ -353,7 +348,7 @@ impl MidiCv {
             };
             self.end_strike(&ended);
         }
-        if self.lane_state.len() == 1 && was_sounding && !self.lane_state[0].voice.gate {
+        if self.lane_state.len() == 1 && !self.lane_state[0].voice.gate {
             self.play_mono_note();
         }
     }
@@ -387,6 +382,14 @@ impl MidiCv {
         let note = msg.note;
         let velocity = msg.velocity;
         let midi_channel = msg.channel;
+        let key = Key {
+            device: msg.device.clone(),
+            channel: midi_channel,
+            note,
+        };
+        // A key struck again before it came up ends its earlier strike, but only
+        // once the new one sounds, so that the note carries on without a gap.
+        let earlier = self.lift(&key);
 
         let num_voices = self.params.lanes.clamp(1, PORT_MAX_LANES);
         let voice_idx = if num_voices == 1 {
@@ -399,18 +402,11 @@ impl MidiCv {
             voice_idx
         };
         let dropped = self.state.holds.strike(Hold {
-            key: Key {
-                device: msg.device.clone(),
-                channel: midi_channel,
-                note,
-            },
+            key,
             velocity,
             voice: Some(voice_idx),
             parked: false,
         });
-        if let Some(dropped) = dropped {
-            self.end_strike(&dropped);
-        }
 
         if num_voices == 1 {
             // Monophonic mode
@@ -426,6 +422,9 @@ impl MidiCv {
                 TempGateState::Low,
                 min_gate_samples(self.state.sample_rate),
             );
+        }
+        for ended in earlier.iter().chain(&dropped) {
+            self.end_strike(ended);
         }
 
         Ok(())
@@ -443,40 +442,41 @@ impl MidiCv {
             note: msg.note,
         };
 
-        // Leave the note to the sustain pedals of its MIDI channel
-        if self.state.pedals.sustain(msg.channel) {
-            self.state.holds.park(&key);
-            return Ok(());
-        }
-
-        let Some(ended) = self.state.holds.release(&key) else {
+        let Some(ended) = self.lift(&key) else {
             return Ok(());
         };
-
-        let num_voices = self.params.lanes.clamp(1, PORT_MAX_LANES);
-
-        if num_voices == 1 {
-            // Monophonic: check if a different note should take over
-            if let Some((mono_note, mono_vel)) = self.get_mono_note() {
-                let voice = &mut self.lane_state[0].voice;
-                if voice.note != mono_note {
-                    voice.note = mono_note;
-                    voice.velocity = mono_vel;
-                    self.lane_state[0].retrigger_gate.set_state(
-                        TempGateState::High,
-                        TempGateState::Low,
-                        min_gate_samples(self.state.sample_rate),
-                    );
+        match self.get_mono_note() {
+            // In mono a note still held plays on or takes over
+            Some((note, _)) if self.lane_state.len() == 1 => {
+                if note != self.lane_state[0].voice.note {
+                    self.play_mono_note();
                 }
-            } else if !self.state.holds.holds(0, self.lane_state[0].voice.note) {
-                self.lane_state[0].voice.gate = false;
             }
-        } else {
-            // Polyphonic: release the specific voice
-            self.end_strike(&ended);
+            _ => self.end_strike(&ended),
         }
 
         Ok(())
+    }
+
+    /// The wheels and pressure that a message on `channel` moves: those of the
+    /// voice the channel plays in MPE mode, or else the shared ones
+    fn expression(&mut self, channel: u8) -> &mut Expression {
+        if self.params.poly_mode == PolyMode::Mpe && channel > 0 {
+            let index = usize::from(channel - 1).min(self.lane_state.len() - 1);
+            &mut self.lane_state[index].voice.expression
+        } else {
+            &mut self.state.expression
+        }
+    }
+
+    /// Return to rest every wheel and pressure last set by a control that `keep`
+    /// turns down
+    fn retain_expression(&mut self, keep: impl Fn(&MidiCvParams, &MidiControlSource) -> bool) {
+        let keep = |by: &MidiControlSource| keep(&self.params, by);
+        self.state.expression.retain(keep);
+        for lane in &mut self.lane_state {
+            lane.voice.expression.retain(keep);
+        }
     }
 
     /// Handle MIDI CC message (for sustain pedal and mod wheel)
@@ -488,13 +488,7 @@ impl MidiCv {
         match msg.cc {
             1 => {
                 // Mod wheel
-                let wheel = if self.params.poly_mode == PolyMode::Mpe && msg.channel > 0 {
-                    let voice_idx =
-                        ((msg.channel - 1) as usize).min(self.params.lanes.saturating_sub(1));
-                    &mut self.lane_state[voice_idx].voice.mod_wheel
-                } else {
-                    &mut self.state.global_mod_wheel
-                };
+                let wheel = &mut self.expression(msg.channel).mod_wheel;
                 let control = MidiControl::ControlChange(1);
                 wheel.set(msg.value, &msg.device, msg.channel, control);
             }
@@ -517,14 +511,7 @@ impl MidiCv {
             return Ok(());
         }
 
-        let bend = if self.params.poly_mode == PolyMode::Mpe && msg.channel > 0 {
-            // MPE: per-voice pitch bend
-            let voice_idx = ((msg.channel - 1) as usize).min(self.params.lanes.saturating_sub(1));
-            &mut self.lane_state[voice_idx].voice.pitch_wheel
-        } else {
-            // Standard: global pitch bend
-            &mut self.state.global_pitch_wheel
-        };
+        let bend = &mut self.expression(msg.channel).pitch_wheel;
         bend.set(msg.value, &msg.device, msg.channel, MidiControl::PitchBend);
 
         Ok(())
@@ -536,12 +523,7 @@ impl MidiCv {
             return Ok(());
         }
 
-        let aftertouch = if self.params.poly_mode == PolyMode::Mpe && msg.channel > 0 {
-            let voice_idx = ((msg.channel - 1) as usize).min(self.params.lanes.saturating_sub(1));
-            &mut self.lane_state[voice_idx].voice.aftertouch
-        } else {
-            &mut self.state.global_aftertouch
-        };
+        let aftertouch = &mut self.expression(msg.channel).aftertouch;
         let control = MidiControl::ChannelPressure;
         aftertouch.set(msg.pressure, &msg.device, msg.channel, control);
 
@@ -552,6 +534,18 @@ impl MidiCv {
     fn on_midi_poly_pressure(&mut self, msg: &MidiPolyPressure) -> Result<()> {
         if !self.params.hears(msg.device.as_ref(), msg.channel) {
             return Ok(());
+        }
+
+        let control = MidiControl::PolyPressure(msg.note);
+        if msg.pressure == 0 {
+            // A voice keeps the pressure of a key it no longer plays until that
+            // key comes to rest.
+            let source = MidiControlSource {
+                device: msg.device.clone(),
+                channel: msg.channel,
+                control,
+            };
+            self.retain_expression(|_, by| *by != source);
         }
 
         // Find voice playing this note and update its aftertouch
@@ -565,8 +559,8 @@ impl MidiCv {
             && lane.voice.gate
             && lane.voice.note == msg.note
         {
-            let control = MidiControl::PolyPressure(msg.note);
             lane.voice
+                .expression
                 .aftertouch
                 .set(msg.pressure, &msg.device, msg.channel, control);
         }
@@ -574,8 +568,7 @@ impl MidiCv {
         Ok(())
     }
 
-    /// Handle a device going away with a control off rest. A device the params
-    /// turn down can still have set a value before the last patch edit.
+    /// Handle a device going away with a control off rest
     fn on_midi_control_release(&mut self, source: &MidiControlSource) -> Result<()> {
         if source.control == MidiControl::ControlChange(64) {
             let device = source.device.as_ref();
@@ -583,14 +576,7 @@ impl MidiCv {
             self.end_unheld_strikes();
             return Ok(());
         }
-        self.state.global_pitch_wheel.release(source);
-        self.state.global_mod_wheel.release(source);
-        self.state.global_aftertouch.release(source);
-        for lane in &mut self.lane_state {
-            lane.voice.pitch_wheel.release(source);
-            lane.voice.mod_wheel.release(source);
-            lane.voice.aftertouch.release(source);
-        }
+        self.retain_expression(|_, by| by != source);
         Ok(())
     }
 
@@ -599,9 +585,7 @@ impl MidiCv {
         self.state.holds.clear();
         self.state.pedals.clear();
         self.state.rotate_index = 0;
-        self.state.global_pitch_wheel = Controlled::default();
-        self.state.global_mod_wheel = Controlled::default();
-        self.state.global_aftertouch = Controlled::default();
+        self.state.expression = Expression::default();
 
         for i in 0..self.lane_state.len() {
             self.lane_state[i].voice = VoiceState::default();
@@ -617,18 +601,20 @@ impl MidiCv {
         self.state.sample_rate = sample_rate;
 
         let num_voices = self.lane_count();
+        let mpe = self.params.poly_mode == PolyMode::Mpe;
 
         // Update outputs for each voice
         for i in 0..num_voices {
             let voice = &self.lane_state[i].voice;
+            let expression = if mpe {
+                &voice.expression
+            } else {
+                &self.state.expression
+            };
 
             // Pitch CV
             let pitch_cv = Self::note_to_cv(voice.note);
-            let pitch_bend_cv = if self.params.poly_mode == PolyMode::Mpe {
-                self.pitch_bend_to_cv(voice.pitch_wheel.get())
-            } else {
-                self.pitch_bend_to_cv(self.state.global_pitch_wheel.get())
-            };
+            let pitch_bend_cv = self.pitch_bend_to_cv(expression.pitch_wheel.get());
             self.outputs.pitch.set(i, pitch_cv + pitch_bend_cv);
 
             // Gate
@@ -646,15 +632,9 @@ impl MidiCv {
                 .velocity
                 .set(i, Self::velocity_to_cv(voice.velocity));
 
-            // Aftertouch
-            let aftertouch = if self.params.poly_mode == PolyMode::Mpe {
-                voice.aftertouch.get()
-            } else {
-                self.state
-                    .global_aftertouch
-                    .get()
-                    .max(voice.aftertouch.get())
-            };
+            // Aftertouch: the channel's, or the key's own where that is harder
+            let key_pressure = voice.expression.aftertouch.get();
+            let aftertouch = expression.aftertouch.get().max(key_pressure);
             self.outputs
                 .aftertouch
                 .set(i, aftertouch as f32 / 127.0 * 5.0);
@@ -665,19 +645,11 @@ impl MidiCv {
                 .set(i, self.lane_state[i].retrigger_gate.process());
 
             // Pitch wheel (raw, unscaled, -5V to +5V)
-            let pw = if self.params.poly_mode == PolyMode::Mpe {
-                voice.pitch_wheel.get()
-            } else {
-                self.state.global_pitch_wheel.get()
-            };
+            let pw = expression.pitch_wheel.get();
             self.outputs.pitch_wheel.set(i, pw as f32 / 8192.0 * 5.0);
 
             // Mod wheel
-            let mw = if self.params.poly_mode == PolyMode::Mpe {
-                voice.mod_wheel.get()
-            } else {
-                self.state.global_mod_wheel.get()
-            };
+            let mw = expression.mod_wheel.get();
             self.outputs.mod_wheel.set(i, mw as f32 / 127.0 * 5.0);
         }
     }

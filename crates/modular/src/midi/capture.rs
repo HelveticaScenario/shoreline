@@ -4,14 +4,11 @@
 use super::movements::{is_continuous, keep_latest, raw_movement};
 use modular_core::types::DeviceName;
 
-/// The most messages kept while the main thread is busy. A movement gets in
-/// past it, so that every control ends where its player leaves it.
-const CAPTURE_LIMIT: usize = 4096;
-/// Once this many wait, movements that later ones replace are dropped, which
-/// leaves the rest for notes.
-const THIN_AT: usize = CAPTURE_LIMIT / 2;
-/// The messages that arrive before the queue is searched again.
-const THIN_EVERY: usize = 512;
+/// Once this many messages wait for a busy main thread, movements that later
+/// ones replace are dropped, and if that makes no room, so are new presses. A
+/// movement still gets in, so that every control ends where its player leaves
+/// it, and so do releases, up to as many again, so that no note is left on.
+pub(super) const CAPTURE_LIMIT: usize = 4096;
 
 /// A channel-voice message as the device sent it, or no bytes at all once the
 /// device closed, which lets go of everything held on it.
@@ -30,8 +27,6 @@ pub(crate) type Wake = Box<dyn Fn() + Send>;
 pub(super) struct MidiCapture {
     wake: Option<Wake>,
     pending: Vec<RawMidi>,
-    /// How long the queue may get before it is thinned.
-    thin_at: usize,
 }
 
 impl MidiCapture {
@@ -42,7 +37,6 @@ impl MidiCapture {
     }
 
     pub(super) fn take(&mut self) -> Vec<RawMidi> {
-        self.thin_at = THIN_AT;
         std::mem::take(&mut self.pending)
     }
 
@@ -51,20 +45,20 @@ impl MidiCapture {
         let Some(data) = channel_voice(data) else {
             return;
         };
-        if !is_continuous(data) {
-            if self.pending.len() < CAPTURE_LIMIT {
-                self.push(data, device);
-            }
-            return;
-        }
-        if self.wake.is_some() && self.pending.len() >= self.thin_at {
+        if self.pending.len() >= CAPTURE_LIMIT {
             keep_latest(&mut self.pending, raw_movement);
-            self.thin_at = THIN_AT.max(self.pending.len() + THIN_EVERY);
         }
-        self.push(data, device);
+        let limit = if is_release(data) {
+            2 * CAPTURE_LIMIT
+        } else {
+            CAPTURE_LIMIT
+        };
+        if is_continuous(data) || self.pending.len() < limit {
+            self.push(data, device);
+        }
     }
 
-    /// Keep that a device closed with something held on it.
+    /// Keep that a device closed.
     pub(super) fn record_closed(&mut self, device: &DeviceName) {
         self.push(&[], device);
     }
@@ -80,6 +74,16 @@ impl MidiCapture {
         if self.pending.len() == 1 {
             wake();
         }
+    }
+}
+
+/// Whether a message lets go of a note or a pedal.
+fn is_release(data: &[u8]) -> bool {
+    match data[0] & 0xF0 {
+        0x80 => true,
+        0x90 => data[2] == 0,
+        0xB0 => matches!(data[1], 64..=69) && data[2] < 64,
+        _ => false,
     }
 }
 

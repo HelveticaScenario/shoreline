@@ -6,6 +6,27 @@ use modular_runtime::types::PatchUpdateHandler;
 pub(super) const KEYS: &str = "Launchkey";
 pub(super) const OTHER_KEYS: &str = "Keystep";
 
+/// A device by its name, played on this computer unless the number of someone
+/// else comes with it.
+pub(super) trait Device: Copy {
+    fn name(self) -> DeviceName;
+}
+
+impl Device for &str {
+    fn name(self) -> DeviceName {
+        DeviceName::intern(self)
+    }
+}
+
+impl Device for (&str, u32) {
+    fn name(self) -> DeviceName {
+        DeviceName::intern(self.0).played_by(self.1)
+    }
+}
+
+/// Someone else who plays the same controller, and one who plays another.
+const OTHERS: [(&str, u32); 2] = [(KEYS, 1), (OTHER_KEYS, 1)];
+
 pub(super) struct Player(pub(super) MidiCv);
 
 impl Player {
@@ -55,14 +76,14 @@ impl Player {
         Self::new(1, PolyMode::Rotate, mono_mode)
     }
 
-    pub(super) fn on_from(&mut self, device: &str, channel: u8, note: u8) {
+    pub(super) fn on_from(&mut self, device: impl Device, channel: u8, note: u8) {
         self.strike_from(device, channel, note, 100);
     }
 
-    fn strike_from(&mut self, device: &str, channel: u8, note: u8, velocity: u8) {
+    fn strike_from(&mut self, device: impl Device, channel: u8, note: u8, velocity: u8) {
         self.0
             .on_midi_note_on(&MidiNoteOn {
-                device: Some(DeviceName::intern(device)),
+                device: Some(device.name()),
                 channel,
                 note,
                 velocity,
@@ -70,10 +91,10 @@ impl Player {
             .unwrap();
     }
 
-    pub(super) fn off_from(&mut self, device: &str, channel: u8, note: u8) {
+    pub(super) fn off_from(&mut self, device: impl Device, channel: u8, note: u8) {
         self.0
             .on_midi_note_off(&MidiNoteOff {
-                device: Some(DeviceName::intern(device)),
+                device: Some(device.name()),
                 channel,
                 note,
                 velocity: 0,
@@ -93,10 +114,10 @@ impl Player {
         self.pedal_from(KEYS, 0, down);
     }
 
-    pub(super) fn pedal_from(&mut self, device: &str, channel: u8, down: bool) {
+    pub(super) fn pedal_from(&mut self, device: impl Device, channel: u8, down: bool) {
         self.0
             .on_midi_cc(&MidiControlChange {
-                device: Some(DeviceName::intern(device)),
+                device: Some(device.name()),
                 channel,
                 cc: 64,
                 value: if down { 127 } else { 0 },
@@ -126,6 +147,15 @@ impl Player {
 
     pub(super) fn sounding(&self) -> Vec<u8> {
         self.voices().into_iter().flatten().collect()
+    }
+
+    /// The pressure on each voice's own key.
+    pub(super) fn pressures(&self) -> Vec<u8> {
+        self.0
+            .lane_state
+            .iter()
+            .map(|lane| lane.voice.expression.aftertouch.get())
+            .collect()
     }
 
     /// Whether the first voice retriggered since the last call.
@@ -258,7 +288,7 @@ fn the_pedal_coming_up_spares_a_key_still_down() {
 
 #[test]
 fn two_people_on_one_note_end_it_with_the_pedal() {
-    for other in [KEYS, OTHER_KEYS] {
+    for other in OTHERS {
         let mut keys = Player::poly(PolyMode::Rotate);
         keys.pedal(true);
         keys.on(60);
@@ -273,12 +303,13 @@ fn two_people_on_one_note_end_it_with_the_pedal() {
 
 #[test]
 fn a_mono_note_two_people_hold_ends_with_the_last() {
-    for other in [KEYS, OTHER_KEYS] {
+    for other in OTHERS {
         let mut keys = Player::mono(MonoMode::Last);
-        keys.on(60);
-        keys.on_from(other, 0, 60);
+        keys.strike_from(KEYS, 0, 60, 30);
+        keys.strike_from(other, 0, 60, 120);
         keys.off_from(other, 0, 60);
         assert_eq!(keys.sounding(), [60]);
+        assert_eq!(keys.0.lane_state[0].voice.velocity, 120);
         keys.off(60);
         assert!(keys.sounding().is_empty());
     }
@@ -314,25 +345,94 @@ fn mpe_channels_release_their_own_voice() {
     keys.on_from(KEYS, 1, 60);
     keys.on_from(KEYS, 2, 60);
     keys.press(2, 60, 90);
-    assert_eq!(keys.0.lane_state[1].voice.aftertouch.get(), 90);
+    assert_eq!(keys.pressures(), [0, 90, 0, 0]);
     keys.off_from(KEYS, 2, 60);
     assert_eq!(keys.voices(), [Some(60), None, None, None]);
 }
 
 #[test]
-fn a_note_that_lost_its_voice_leaves_someone_elses_playing() {
-    for pedal in [false, true] {
-        let mut keys = Player::poly(PolyMode::Rotate);
-        for note in [60, 60, 64, 67, 72] {
-            keys.on(note);
+fn a_note_whose_voice_was_taken_sounds_while_anyone_holds_it() {
+    for other in OTHERS {
+        for pedal in [false, true] {
+            for order in [[(KEYS, 0), other], [other, (KEYS, 0)]] {
+                let mut keys = Player::poly(PolyMode::Rotate);
+                keys.on(60);
+                keys.on_from(other, 0, 60);
+                for note in [64, 67, 72] {
+                    keys.on(note);
+                }
+                let voices = [Some(72), Some(60), Some(64), Some(67)];
+                assert_eq!(keys.voices(), voices);
+                keys.pedal(pedal);
+                keys.off_from(order[0], 0, 60);
+                keys.pedal(false);
+                assert_eq!(keys.voices(), voices);
+                keys.off_from(order[1], 0, 60);
+                assert_eq!(keys.voices(), [Some(72), None, Some(64), Some(67)]);
+            }
         }
-        assert_eq!(keys.voices(), [Some(72), Some(60), Some(64), Some(67)]);
-        keys.pedal(pedal);
+    }
+}
+
+#[test]
+fn a_strike_dropped_from_a_full_list_ends() {
+    let mut keys = Player::poly(PolyMode::Reset);
+    keys.pedal(true);
+    keys.on(60);
+    keys.off(60);
+    for index in 0..=255 {
+        keys.on_from(KEYS, 1 + index / 64, 64 + index % 64);
+    }
+    assert_eq!(keys.voices()[0], None);
+}
+
+#[test]
+fn a_panic_lets_go_of_everything() {
+    let mut keys = Player::poly(PolyMode::Rotate);
+    keys.pedal(true);
+    keys.on(60);
+    keys.press(0, 60, 90);
+    keys.0.on_midi_panic().unwrap();
+    assert!(keys.sounding().is_empty());
+    assert_eq!(keys.pressures(), [0; 4]);
+    // The pedal came up with everything else.
+    keys.on(64);
+    keys.off(64);
+    assert!(keys.sounding().is_empty());
+}
+
+#[test]
+fn an_mpe_voice_never_takes_on_a_note_from_another_channel() {
+    let mut keys = Player::poly(PolyMode::Mpe);
+    keys.on_from(KEYS, 1, 60);
+    keys.on_from(KEYS, 1, 64);
+    keys.on_from(KEYS, 2, 60);
+    keys.off_from(KEYS, 2, 60);
+    assert_eq!(keys.voices(), [Some(64), None, None, None]);
+}
+
+#[test]
+fn key_pressure_goes_to_the_strike_its_key_holds_down() {
+    let mut keys = Player::poly(PolyMode::Rotate);
+    keys.pedal(true);
+    keys.on(60);
+    keys.off(60);
+    keys.on(60);
+    keys.press(0, 60, 90);
+    assert_eq!(keys.pressures(), [0, 90, 0, 0]);
+}
+
+#[test]
+fn key_pressure_ends_with_its_key_after_another_note_takes_the_voice() {
+    for lanes in [1, 2] {
+        let mut keys = Player::new(lanes, PolyMode::Rotate, MonoMode::Last);
+        keys.on(60);
+        keys.press(0, 60, 90);
+        keys.on(64);
+        keys.on(67);
+        keys.press(0, 60, 0);
         keys.off(60);
-        keys.pedal(false);
-        assert_eq!(keys.voices(), [Some(72), Some(60), Some(64), Some(67)]);
-        keys.off(60);
-        assert_eq!(keys.voices(), [Some(72), None, Some(64), Some(67)]);
+        assert_eq!(keys.pressures(), vec![0; lanes]);
     }
 }
 
@@ -357,29 +457,41 @@ fn a_channel_is_sustained_until_its_last_pedal_comes_up() {
     }
 }
 
-/// The input layer ends the earlier strike right after a repeated note-on.
+/// A key can send a second note-on without a note-off between them.
 #[test]
 fn a_repeated_note_carries_on_without_a_gap() {
     let mut mono = Player::mono(MonoMode::Last);
     mono.on(60);
     assert!(mono.retriggered());
     mono.on(60);
-    mono.off(60);
     assert!(!mono.retriggered());
     assert_eq!(mono.sounding(), [60]);
+    mono.off(60);
+    assert!(mono.sounding().is_empty());
+
+    let mut poly = Player::poly(PolyMode::Rotate);
+    poly.on(60);
+    poly.on(60);
+    assert_eq!(poly.voices(), [None, Some(60), None, None]);
+    poly.pedal(true);
+    poly.on(60);
+    assert_eq!(poly.voices(), [None, Some(60), Some(60), None]);
+    poly.off(60);
+    poly.pedal(false);
+    assert!(poly.sounding().is_empty());
 
     // Whichever note has priority, it plays at the velocity last struck.
     for mode in [MonoMode::First, MonoMode::Lowest, MonoMode::Highest] {
         let mut mono = Player::mono(mode);
-        mono.strike_from(KEYS, 0, 60, 30);
-        mono.strike_from(KEYS, 0, 60, 90);
-        assert_eq!(mono.0.lane_state[0].voice.velocity, 90, "{mode:?}");
+        for (device, velocity) in [((KEYS, 1), 30), ((KEYS, 0), 60), ((KEYS, 0), 90)] {
+            mono.strike_from(device, 0, 60, velocity);
+            assert_eq!(mono.0.lane_state[0].voice.velocity, velocity, "{mode:?}");
+        }
     }
 
     let mut reuse = Player::poly(PolyMode::Reuse);
     reuse.on(60);
     reuse.on(60);
-    reuse.off(60);
     assert_eq!(reuse.voices(), [Some(60), None, None, None]);
     reuse.off(60);
     assert!(reuse.sounding().is_empty());

@@ -3835,7 +3835,8 @@ pub enum ClockMessages {
     Stop,
 }
 
-/// Interned MIDI device name carried inside [`Message`]s.
+/// Interned MIDI device name carried inside [`Message`]s, with the person who
+/// plays the device. Two people's devices of one name are different devices.
 ///
 /// Messages are dispatched — and then dropped — on the audio thread, so the
 /// device field must never own its heap memory. Interning gives every distinct
@@ -3843,12 +3844,16 @@ pub enum ClockMessages {
 /// process lifetime: clones and drops of a `DeviceName` anywhere (including the
 /// audio thread) are pure refcount traffic, never a heap (de)allocation.
 #[derive(Clone, PartialEq, Eq, Hash)]
-pub struct DeviceName(Arc<str>);
+pub struct DeviceName {
+    name: Arc<str>,
+    /// 0 on this computer, or the number of someone else in a session.
+    player: u32,
+}
 
 impl DeviceName {
-    /// Intern `name`. Allocates and locks the intern table on first sight of a
-    /// name, so this must never run on the audio thread — device names are born
-    /// on the MIDI and main threads only.
+    /// Intern `name`, played on this computer. Allocates and locks the intern
+    /// table on first sight of a name, so this must never run on the audio
+    /// thread — device names are born on the MIDI and main threads only.
     pub fn intern(name: &str) -> Self {
         use std::collections::HashSet;
         use std::sync::{Mutex, OnceLock};
@@ -3857,24 +3862,34 @@ impl DeviceName {
             .get_or_init(|| Mutex::new(HashSet::new()))
             .lock()
             .unwrap();
-        match table.get(name) {
-            Some(interned) => Self(Arc::clone(interned)),
+        let name = match table.get(name) {
+            Some(interned) => Arc::clone(interned),
             None => {
                 let interned: Arc<str> = Arc::from(name);
                 table.insert(Arc::clone(&interned));
-                Self(interned)
+                interned
             }
-        }
+        };
+        Self { name, player: 0 }
+    }
+
+    /// The device of this name that `player` plays.
+    pub fn played_by(self, player: u32) -> Self {
+        Self { player, ..self }
+    }
+
+    pub fn player(&self) -> u32 {
+        self.player
     }
 
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.name
     }
 }
 
 impl std::fmt::Debug for DeviceName {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Debug::fmt(&self.0, f)
+        std::fmt::Debug::fmt(&self.name, f)
     }
 }
 
@@ -3883,7 +3898,7 @@ impl Serialize for DeviceName {
         &self,
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
-        serializer.serialize_str(&self.0)
+        serializer.serialize_str(&self.name)
     }
 }
 

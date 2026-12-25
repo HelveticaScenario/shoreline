@@ -109,12 +109,12 @@ export interface SessionHostBridge {
     /** Remote live control apply (sliders/toggle/mixer/inline panels on commit, `$btn` on press/release). */
     onControlApply?: (event: SessionControlApplyEvent) => void;
     /** Plays MIDI from a peer through the engine, beside this computer's own. */
-    playPeerMidi?: (
+    playPeerMidi: (
         peerId: string,
         messages: readonly DeviceMidiMessage[],
     ) => void;
     /** Lets go of everything a peer holds, or every peer when none is named. */
-    releasePeerMidi?: (peerId?: string) => void;
+    releasePeerMidi: (peerId?: string) => void;
     onPlaybackCommand: (command: SessionPlaybackCommand) => void;
     onClockConfig: (config: SessionClockConfig | null) => void;
     onFileSaved: (filePath: string, content: string) => void;

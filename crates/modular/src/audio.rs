@@ -4722,7 +4722,7 @@ mod closing_gate_tests;
 mod patch_edits_tests;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use modular_core::Signal;
     use modular_core::types::ModuleIdRemap;
@@ -4960,7 +4960,7 @@ mod tests {
 
     /// One module for `modular_core::insert_modules`, its params deserialized
     /// as the main thread would.
-    pub(super) fn test_module(
+    pub(crate) fn test_module(
         id: &str,
         module_type: &str,
         params: serde_json::Value,

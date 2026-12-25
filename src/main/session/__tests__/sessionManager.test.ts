@@ -618,7 +618,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         const guestCache = path.join(tmpRoot, 'guest-cache');
         await fsp.mkdir(path.join(hostWorkspace, 'wavs'), { recursive: true });
 
-        // 1.5 MiB samples so multiple 256 KiB chunks stream across the P2P connection.
+        // 1.5 MB samples, so that each crosses the P2P connection in many chunks.
         const bigA = randomBytes(1_500_000);
         const bigB = randomBytes(1_500_000);
         await fsp.writeFile(path.join(hostWorkspace, 'wavs', 'bigA.wav'), bigA);

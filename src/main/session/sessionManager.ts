@@ -16,6 +16,7 @@ import { GuestSession } from './guestSession';
 import { HostSession } from './hostSession';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import { askForLocalNetwork } from './localNetworkPermission';
+import { sendableMidi } from './midiFlow';
 import type { SessionHostBridge } from './sessionTypesInternal';
 
 export { normalizeRelativePath };
@@ -396,7 +397,7 @@ export class SessionManager {
 
     /** Sends everyone else what this computer's MIDI devices play. */
     sendMidi(messages: readonly DeviceMidiMessage[]): void {
-        this.active?.sendMidi(messages);
+        this.active?.sendMidi(sendableMidi(messages));
     }
 
     setControlLock(

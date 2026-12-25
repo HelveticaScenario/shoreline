@@ -1,9 +1,8 @@
 use super::devices::{
     plan_deferrals, plan_prunes, plan_reconnects, plan_unplugged, wanted_devices,
 };
-use super::held::Player;
 use super::parse::{MidiParseState, parse_midi_message};
-use super::{MIDI_BUFFER_SIZE, MidiInputManager};
+use super::{MIDI_BUFFER_SIZE, MidiInputManager, play_local};
 use modular_core::types::{DeviceName, Message};
 use std::collections::{HashMap, HashSet};
 
@@ -200,14 +199,14 @@ fn fourteen_bit_cc_never_grows_buffer() {
     let device = DeviceName::intern("test-device");
 
     // Store an MSB for CC 0 so a later LSB emits two messages.
-    parse_midi_message(&[0xB0, 0x00, 0x40], &Player::Local, &device, 0, &mut state);
+    parse_midi_message(&[0xB0, 0x00, 0x40], &device, 0, &mut state);
     // Fill to one below capacity, mirroring the connection callback's
     // len-check admitting one more packet.
     while state.messages.len() < MIDI_BUFFER_SIZE - 1 {
-        parse_midi_message(&[0xB0, 0x46, 0x01], &Player::Local, &device, 0, &mut state);
+        parse_midi_message(&[0xB0, 0x46, 0x01], &device, 0, &mut state);
     }
     // The LSB packet emits both the raw LSB CC and the combined 14-bit CC.
-    parse_midi_message(&[0xB0, 0x20, 0x01], &Player::Local, &device, 0, &mut state);
+    parse_midi_message(&[0xB0, 0x20, 0x01], &device, 0, &mut state);
 
     assert_eq!(state.messages.len(), MIDI_BUFFER_SIZE);
     assert_eq!(state.messages.capacity(), MIDI_BUFFER_SIZE);
@@ -222,9 +221,9 @@ fn synthesized_note_offs_survive_a_full_buffer() {
     let device = DeviceName::intern("Keystep");
     {
         let mut state = manager.parse_state.lock();
-        parse_midi_message(&[0x90, 60, 100], &Player::Local, &device, 10, &mut state);
+        parse_midi_message(&[0x90, 60, 100], &device, 10, &mut state);
         while state.messages.len() < MIDI_BUFFER_SIZE {
-            parse_midi_message(&[0xB0, 0x46, 0x01], &Player::Local, &device, 11, &mut state);
+            parse_midi_message(&[0xB0, 0x46, 0x01], &device, 11, &mut state);
         }
     }
     manager
@@ -241,7 +240,7 @@ fn synthesized_note_offs_survive_a_full_buffer() {
         &last.message,
         Message::MidiNoteOff(off) if off.channel == 0 && off.note == 60
     ));
-    assert!(state.held.devices_of(&Player::Local).is_empty());
+    assert!(state.devices.is_empty());
 }
 
 #[test]
@@ -250,9 +249,9 @@ fn prune_synthesizes_note_offs_for_held_notes() {
     let device = DeviceName::intern("Keystep");
     {
         let mut state = manager.parse_state.lock();
-        parse_midi_message(&[0x90, 60, 100], &Player::Local, &device, 10, &mut state);
-        parse_midi_message(&[0x91, 64, 100], &Player::Local, &device, 11, &mut state);
-        parse_midi_message(&[0x80, 60, 0], &Player::Local, &device, 12, &mut state);
+        parse_midi_message(&[0x90, 60, 100], &device, 10, &mut state);
+        parse_midi_message(&[0x91, 64, 100], &device, 11, &mut state);
+        parse_midi_message(&[0x80, 60, 0], &device, 12, &mut state);
     }
     manager
         .deferred_disconnects
@@ -276,22 +275,21 @@ fn prune_synthesizes_note_offs_for_held_notes() {
     assert_eq!(offs.len(), 2);
     assert!(offs.contains(&(12, 0, 60)));
     assert!(offs.contains(&(12, 1, 64)));
-    assert!(state.held.devices_of(&Player::Local).is_empty());
+    assert!(state.devices.is_empty());
 }
 
 #[test]
 fn keyboard_messages_sort_after_queued_traffic() {
     let manager = MidiInputManager::new();
-    {
-        let mut state = manager.parse_state.lock();
-        parse_midi_message(
-            &[0x90, 48, 100],
-            &Player::Local,
-            &DeviceName::intern("Keystep"),
-            40,
-            &mut state,
-        );
-    }
+    let device = DeviceName::intern("Keystep");
+    let note = &[0x90, 48, 100];
+    play_local(
+        &manager.capture,
+        &manager.parse_state,
+        note,
+        &device,
+        Some(40),
+    );
     manager.push_keyboard(&[0x90, 60, 100]);
 
     let state = manager.parse_state.lock();

@@ -1,0 +1,3 @@
+kind: Fixed
+body: "On a keyboard that senses pressure on each key, `$midiCV`'s `_aftertouch` drops back when you ease off a key, even if a later note took its voice. A key struck again under the sustain pedal presses its new note, not the one still ringing."
+time: 2026-12-25T12:00:00.000000-05:00

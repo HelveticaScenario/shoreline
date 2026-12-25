@@ -7,8 +7,8 @@ use modular_runtime::types::DeviceName;
 /// the audio thread.
 const CAPACITY: usize = 256;
 
-/// The key a strike came from. Two people who play the same controller share a
-/// key, and each of them has a strike of their own on it.
+/// The key a strike came from. A key has one strike at a time, beside those it
+/// has left to the sustain pedal.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Key {
     /// An interned name, so cloning and dropping it never touch the heap.
@@ -22,8 +22,8 @@ pub(super) struct Hold {
     pub(super) key: Key,
     pub(super) velocity: u8,
     /// The voice playing the strike, or `None` once a later note took it. The
-    /// strike stays on the list until its key comes up, so that the note-off
-    /// ends it and not somebody else's strike of the same key.
+    /// strike stays on the list until its key comes up, as it can get a voice
+    /// back from someone else who plays the same note.
     pub(super) voice: Option<usize>,
     /// The key is up and the sustain pedal of its channel holds the note.
     pub(super) parked: bool,
@@ -61,24 +61,20 @@ impl Holds {
         dropped
     }
 
-    /// The strike of `key` that a note-off ends: one without a voice if there
-    /// is any, so that nothing still heard stops early, or else the oldest.
+    /// The strike `key` holds down.
     fn position(&self, key: &Key) -> Option<usize> {
         self.0
             .iter()
-            .enumerate()
-            .filter(|(_, hold)| !hold.parked && hold.key == *key)
-            .min_by_key(|(_, hold)| hold.voice.is_some())
-            .map(|(index, _)| index)
+            .position(|hold| !hold.parked && hold.key == *key)
     }
 
-    /// End one strike of `key` and return it.
+    /// End the strike `key` holds down, and return it.
     pub(super) fn release(&mut self, key: &Key) -> Option<Hold> {
         self.position(key).map(|index| self.0.remove(index))
     }
 
-    /// Leave one strike of `key` to the sustain pedal, which has nothing to
-    /// hold if the strike lost its voice.
+    /// Leave the strike `key` holds down to the sustain pedal, which has nothing
+    /// to hold if the strike lost its voice.
     pub(super) fn park(&mut self, key: &Key) {
         if let Some(index) = self.position(key) {
             if self.0[index].voice.is_some() {
@@ -118,13 +114,19 @@ impl Holds {
             .any(|hold| hold.voice == Some(voice) && hold.key.note == note)
     }
 
-    /// The lowest voice playing a strike of `key`.
-    pub(super) fn voice_of(&self, key: &Key) -> Option<usize> {
+    /// Give `voice` to a strike of `note` that lost its own, and return whether
+    /// there is one.
+    pub(super) fn hand_over(&mut self, voice: usize, note: u8) -> bool {
         self.0
-            .iter()
-            .filter(|hold| hold.key == *key)
-            .filter_map(|hold| hold.voice)
-            .min()
+            .iter_mut()
+            .find(|hold| hold.voice.is_none() && hold.key.note == note)
+            .map(|hold| hold.voice = Some(voice))
+            .is_some()
+    }
+
+    /// The voice playing the strike `key` holds down.
+    pub(super) fn voice_of(&self, key: &Key) -> Option<usize> {
+        self.position(key).and_then(|index| self.0[index].voice)
     }
 
     /// The strikes whose keys are down, oldest first.

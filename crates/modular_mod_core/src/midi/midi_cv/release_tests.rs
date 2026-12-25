@@ -49,16 +49,15 @@ fn leave(player: &mut Player, device: &str, control: MidiControl) {
 
 /// What the first voice hears of `control`.
 fn heard(player: &Player, control: MidiControl) -> i16 {
-    let state = &player.0.state;
-    let voice = &player.0.lane_state[0].voice;
-    let mpe = player.0.params.poly_mode == PolyMode::Mpe;
+    let voice = &player.0.lane_state[0].voice.expression;
+    let expression = match (player.0.params.poly_mode, control) {
+        (PolyMode::Mpe, _) | (_, MidiControl::PolyPressure(_)) => voice,
+        _ => &player.0.state.expression,
+    };
     match control {
-        MidiControl::ControlChange(_) if mpe => voice.mod_wheel.get().into(),
-        MidiControl::ControlChange(_) => state.global_mod_wheel.get().into(),
-        MidiControl::PitchBend if mpe => voice.pitch_wheel.get(),
-        MidiControl::PitchBend => state.global_pitch_wheel.get(),
-        MidiControl::ChannelPressure if !mpe => state.global_aftertouch.get().into(),
-        _ => voice.aftertouch.get().into(),
+        MidiControl::ControlChange(_) => expression.mod_wheel.get().into(),
+        MidiControl::PitchBend => expression.pitch_wheel.get(),
+        _ => expression.aftertouch.get().into(),
     }
 }
 
@@ -73,6 +72,23 @@ fn a_device_that_goes_away_rests_only_what_it_set_last() {
             assert_eq!(heard(&keys, control), 90, "{mode:?} {control:?}");
             leave(&mut keys, OTHER_KEYS, control);
             assert_eq!(heard(&keys, control), 0, "{mode:?} {control:?}");
+        }
+    }
+}
+
+#[test]
+fn a_control_that_goes_away_leaves_the_same_one_on_another_channel() {
+    for mode in [PolyMode::Rotate, PolyMode::Mpe] {
+        for control in CONTROLS {
+            let mut keys = Player::poly(mode);
+            set(&mut keys, KEYS, control, 90);
+            let source = MidiControlSource {
+                device: Some(DeviceName::intern(KEYS)),
+                channel: 2,
+                control,
+            };
+            keys.0.on_midi_control_release(&source).unwrap();
+            assert_eq!(heard(&keys, control), 90, "{mode:?} {control:?}");
         }
     }
 }
@@ -114,12 +130,26 @@ fn key_pressure_rests_with_the_device_it_came_from() {
 }
 
 #[test]
-fn a_value_carried_through_an_edit_rests_with_its_device() {
-    let mut keys = Player::poly(PolyMode::Rotate);
-    set(&mut keys, KEYS, WHEEL, 90);
-    keys.edit(|params| params.device = Some(OTHER_KEYS.to_string()));
-    leave(&mut keys, KEYS, WHEEL);
-    assert_eq!(heard(&keys, WHEEL), 0);
+fn an_edit_rests_only_the_controls_it_turns_down() {
+    for mode in [PolyMode::Rotate, PolyMode::Mpe] {
+        for control in CONTROLS {
+            let mut keys = Player::poly(mode);
+            set(&mut keys, KEYS, control, 90);
+            keys.edit(|params| {
+                (params.device, params.channel) = (Some(KEYS.to_string()), Some(2));
+            });
+            assert_eq!(heard(&keys, control), 90, "{mode:?} {control:?}");
+            for turn_down in [
+                |params: &mut MidiCvParams| params.device = Some(OTHER_KEYS.to_string()),
+                |params: &mut MidiCvParams| params.channel = Some(3),
+            ] {
+                let mut keys = Player::poly(mode);
+                set(&mut keys, KEYS, control, 90);
+                keys.edit(turn_down);
+                assert_eq!(heard(&keys, control), 0, "{mode:?} {control:?}");
+            }
+        }
+    }
 }
 
 #[test]
