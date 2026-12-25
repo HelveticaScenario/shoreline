@@ -28,6 +28,7 @@ vi.mock('hyperswarm', async () => ({
     default: (await import('../../../renderer/session/__tests__/inMemorySwarm'))
         .InMemorySwarm,
 }));
+vi.mock('../localNetworkPermission', () => ({ askForLocalNetwork: () => {} }));
 
 const STYLE = codeStyleFromPrettier(resolvePrettierOptions());
 const ROOM = 'tide-5150-test';
