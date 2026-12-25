@@ -4,39 +4,28 @@ version = "0.1.0"
 authors = ["helveticascenario"]
 edition = "2024"
 
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
-
 [features]
 default = []
 # Dev-only: exposes `profiling::current_module_id_into` for the audio allocation
 # detector in the `modular` crate. Enabled via that crate's `alloc-detector` feature.
-alloc-detector = []
-
-[[bin]]
-name = "generate-schemas"
-path = "src/bin/generate_schemas.rs"
+alloc-detector = ["modular_runtime/alloc-detector"]
 
 [dependencies]
-serde_json = "1.0.147"
-arrayvec = "0.7"
-serde = { version = "1.0", features = ["derive"] }
-lazy_static = "1.5"
-modular_derive = { version = "*", path = "../modular_derive" }
-parking_lot = "0.12"
-schemars = { version = "1.1.0", features = ["preserve_order"] }
-deserr = { version = "0.6", features = ["serde-json"] }
-simple-easing = "1.0.1"
-napi-derive = "3.4.1"
-regex = "1.12.2"
-fasteval = "0.2.4"
-paste = "1.0"
-strum = { version = "0.27", features = ["derive"] }
-rustfft = "6.2"
-bumpalo = { version = "3.16", features = ["collections"] }
-wide = "1.7.1"
+modular_dsp_common = { path = "../modular_dsp_common" }
+modular_mod_core = { path = "../modular_mod_core" }
+modular_mod_drums = { path = "../modular_mod_drums" }
+modular_mod_filters = { path = "../modular_mod_filters" }
+modular_mod_fx = { path = "../modular_mod_fx" }
+modular_mod_mi = { path = "../modular_mod_mi" }
+modular_mod_utilities = { path = "../modular_mod_utilities" }
+modular_pattern = { path = "../modular_pattern" }
+modular_runtime = { path = "../modular_runtime" }
 
 [dev-dependencies]
 criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
+rustfft = "6.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0.147"
 
 [[bench]]
 name = "mix_bench"
@@ -53,10 +42,6 @@ harness = false
 [[bench]]
 name = "drums_bench"
 harness = false
-
-[dependencies.napi]
-version = "3.7.1"
-features = ["serde", "serde-json"]
 
 [lints]
 workspace = true

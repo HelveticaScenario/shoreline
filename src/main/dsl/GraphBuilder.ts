@@ -23,15 +23,34 @@ import type {
     VuSendDef,
 } from '../../shared/dsl/vuMeterTypes';
 import {
+    clampScopeHeight,
+    groupScopeLanes,
+    isValidScopeRange,
+    normalizeScopeTimebase,
+    scopeHeightLimits,
+    type ScopeTimebase,
+    type ScopeTriggerConfig,
+    type ScopeTriggerSource,
+} from '../../shared/dsl/scopeConstants';
+import {
     EQ_MODULE_TYPE,
     EQ_SPECTRUM_MS_PER_FRAME,
     type EqPanelDef,
 } from '../../shared/dsl/eqPanelTypes';
 import {
+    KEYFRAMES_MODULE_TYPE,
+    type KeyframesPanelDef,
+} from '../../shared/dsl/keyframesPanelTypes';
+import {
     DEFAULT_OUTPUT_GAIN,
     UNITY_OUT_GAIN,
 } from '../../shared/dsl/vuMeterTypes';
+import type { PianorollConfig } from '../../shared/dsl/pianorollTypes';
+import type { GrooveTemplate } from '../../shared/dsl/grooveTiming';
+import type { PianorollRequest } from './pianoroll';
+import { pianorollSettings } from './pianorollSettings';
 import type { ProcessedModuleSchema } from './paramsSchema';
+import { panelSites } from './inlinePanelSites';
 import { processSchemas } from './paramsSchema';
 import {
     carryDrySource,
@@ -50,10 +69,14 @@ import {
     outputSetOf,
 } from './outputResolution';
 import { isPatternPayload, patternSignal } from './patterns';
-import { signalRootOf, carrySignalRoot, setSignalRoot } from './signalRoots';
+import { mixerSpecOf } from './mixerSpec';
 import { isPlainObject } from './plainObject';
-import { trackGates } from '../../shared/dsl/trackGates';
-import { trackNameKey } from '../../shared/dsl/trackLabels';
+import {
+    type PatchLocation,
+    type TrackLabel,
+    trackNameKey,
+} from '@shoreline/lang';
+import type { SourceLocationInfo } from '../../shared/ipcTypes';
 import {
     assertSignalGroupsTopLevelOnly,
     expandSignalGroups,
@@ -64,6 +87,7 @@ import {
     type Channels,
     collectionChannels,
     liftedChannels,
+    type ModuleChannelsRecord,
 } from '../../shared/dsl/channels';
 
 import z from 'zod';
@@ -76,18 +100,25 @@ export const PORT_MAX_LANES = 64;
  * ignored by Rust but flows through to the renderer via IPC.
  */
 export type ScopeWithLocation = Scope & {
-    sourceLocation?: { line: number; column: number };
+    sourceLocation?: PatchLocation;
     /** Feeds an editor panel, never drawn as a scope view of its own. */
     headless?: boolean;
+    /** True when the user explicitly set `range` in `.scope({ range })`. */
+    rangeExplicit?: boolean;
+    /** Total zone height in CSS px (default 128). */
+    height?: number;
 };
+
+export type { ScopeTimebase, ScopeTriggerConfig, ScopeTriggerSource };
 
 /** Options accepted by `.scope()`. */
 export interface ScopeConfig {
-    msPerFrame?: number;
-    triggerThreshold?: number;
-    triggerWaitToRender?: boolean;
+    timebase?: ScopeTimebase;
     range?: [number, number];
+    trigger?: ScopeTriggerConfig;
+    triggerSource?: ScopeTriggerSource;
     split?: ScopeSplit;
+    height?: number;
 }
 
 const ResolvedModuleOutput = z.object({
@@ -105,17 +136,6 @@ export type OrArray<T> = T | T[];
 export type Signal = number | string | ModuleOutput;
 export type AnyCollection = BaseCollection<ModuleOutput>;
 export type PolySignal = OrArray<Signal | AnyCollection>;
-
-/** Groove template; mirrors Rust `GrooveTemplate` (camelCase). */
-export interface GrooveTemplate {
-    timing: number[];
-    velocity?: number[];
-    grid?: number;
-    amount?: number;
-    velocityAmount?: number;
-    random?: number;
-    seed?: number;
-}
 
 /**
  * A buffer output reference — returned by `$buffer()`, passed to readers
@@ -177,21 +197,144 @@ export interface TrackOptions {
 
 const TRACK_OPTION_NAMES = new Set(['gain', 'pan', 'spread', 'sends']);
 
-/** A track as its label declares it. */
-export interface TrackDeclaration {
-    name: string;
-    displayName: string;
-    state: { mute: boolean; solo: boolean };
-    channel: number;
-    mono: boolean;
-    /** The group track this track plays into instead of output channels. */
-    group: string | null;
+const SCOPE_OPTION_NAMES = new Set([
+    'timebase',
+    'range',
+    'trigger',
+    'triggerSource',
+    'split',
+    'height',
+]);
+
+/** The option to write in place of each name `.scope()` rejects with a hint. */
+const SCOPE_OPTION_REPLACEMENTS: Record<string, string> = {
+    msPerFrame: 'use `timebase`, the window in milliseconds (`timebase: 20`)',
+    triggerThreshold:
+        'use `trigger`, the threshold in volts (`trigger: 0`, or `trigger: true` for 0 V)',
+    triggerWaitToRender:
+        'a triggered scope always draws whole sweeps, so leave it out',
+};
+
+/** Throw on any `.scope()` option the DSL does not take, naming its replacement. */
+function checkScopeOptions(config: ScopeConfig): void {
+    for (const key of Object.keys(config)) {
+        if (SCOPE_OPTION_NAMES.has(key)) {
+            continue;
+        }
+        const replacement = Object.hasOwn(SCOPE_OPTION_REPLACEMENTS, key)
+            ? SCOPE_OPTION_REPLACEMENTS[key]
+            : 'it takes timebase, range, trigger, triggerSource, split and height';
+        throw new Error(`.scope has no \`${key}\` option: ${replacement}`);
+    }
+}
+
+function parseScopeConfig(config: ScopeConfig): {
+    height: number | undefined;
+    msPerFrame: number;
+    range: [number, number];
+    rangeExplicit: true | undefined;
+    split: ScopeSplit | undefined;
+    timebaseDivision: string | undefined;
+    triggerSource: ScopeTriggerSource | undefined;
+    triggerThreshold: [number, ScopeMode] | undefined;
+} {
+    checkScopeOptions(config);
+    const { height, range, split, timebase, trigger, triggerSource } = config;
+    if (
+        split !== undefined &&
+        split !== 'vertical' &&
+        split !== 'horizontal' &&
+        split !== 'stereo'
+    ) {
+        throw new Error(
+            `scope split must be 'vertical', 'horizontal', or 'stereo', got ${JSON.stringify(split)}`,
+        );
+    }
+    let msPerFrame = 0;
+    let timebaseDivision: string | undefined;
+    if (timebase !== undefined) {
+        const normalized = normalizeScopeTimebase(timebase);
+        if (normalized === null) {
+            throw new Error(
+                `scope timebase must be a positive number (ms), 'beat', or 'bar', got ${JSON.stringify(timebase)}`,
+            );
+        }
+        if (typeof normalized === 'string') {
+            timebaseDivision = normalized;
+        } else {
+            msPerFrame = normalized;
+        }
+    }
+    if (range !== undefined && !isValidScopeRange(range)) {
+        throw new Error(
+            `scope range must be a [min, max] pair of finite numbers with min < max, got ${JSON.stringify(range)}`,
+        );
+    }
+    if (triggerSource !== undefined) {
+        const validSide = (s: unknown): s is 'L' | 'R' =>
+            s === 'L' || s === 'R';
+        const validIdx = (n: unknown): n is number =>
+            typeof n === 'number' && Number.isInteger(n) && n >= 0;
+        const ok =
+            validSide(triggerSource) ||
+            validIdx(triggerSource) ||
+            (Array.isArray(triggerSource) &&
+                triggerSource.length === 2 &&
+                validIdx(triggerSource[0]) &&
+                validSide(triggerSource[1]));
+        if (!ok) {
+            throw new Error(
+                `scope triggerSource must be a lane index, 'L', 'R', or [laneIndex, 'L' | 'R'], got ${JSON.stringify(triggerSource)}`,
+            );
+        }
+    }
+    if (
+        height !== undefined &&
+        (typeof height !== 'number' || !Number.isFinite(height) || height <= 0)
+    ) {
+        throw new Error(
+            `scope height must be a positive number, got ${JSON.stringify(height)}`,
+        );
+    }
+    let triggerThreshold: [number, ScopeMode] | undefined =
+        triggerSource !== undefined ? [0, 'Trig'] : undefined;
+    if (trigger !== undefined) {
+        if (trigger === 'single') {
+            triggerThreshold = [0, 'Single'];
+        } else if (
+            Array.isArray(trigger) &&
+            trigger.length === 2 &&
+            trigger[0] === 'single' &&
+            typeof trigger[1] === 'number' &&
+            Number.isFinite(trigger[1])
+        ) {
+            triggerThreshold = [Math.round(trigger[1] * 1000), 'Single'];
+        } else if (typeof trigger === 'boolean') {
+            triggerThreshold = trigger ? [0, 'Trig'] : undefined;
+        } else if (typeof trigger === 'number' && Number.isFinite(trigger)) {
+            triggerThreshold = [Math.round(trigger * 1000), 'Trig'];
+        } else {
+            throw new Error(
+                `scope trigger must be a boolean, finite threshold in volts, 'single', or ['single', threshold], got ${JSON.stringify(trigger)}`,
+            );
+        }
+    }
+    return {
+        height,
+        msPerFrame,
+        range: range ?? [-5, 5],
+        rangeExplicit: range !== undefined ? true : undefined,
+        split,
+        timebaseDivision,
+        triggerSource,
+        triggerThreshold,
+    };
 }
 
 /** A `.scope()` on a track, drawn from the track's mixdown. */
 interface TrackScope {
     config?: ScopeConfig;
-    sourceLocation?: { line: number; column: number };
+    sourceLocation?: PatchLocation;
 }
 
 /** VU meter / mute / solo state shared by both out group kinds */
@@ -204,7 +347,7 @@ interface OutGroupVuState {
     /** Source-order position across all out groups; assigned by addTrack */
     ordinal: number;
     /** Location of the track's label in the DSL source */
-    sourceLocation?: { line: number; column: number };
+    sourceLocation?: PatchLocation;
     scopes: TrackScope[];
     /** Whether the label's value was a `.track(...)` result. */
     fromTrack: boolean;
@@ -281,89 +424,158 @@ interface SendGroup {
     level: PolySignal;
 }
 
+/** What a `$bus()` or `$group()` callback makes of its mix. */
+type MixProcessor = (mix: Collection) => unknown;
+
 /**
- * A send-return bus: `$bus()`. Its signal is one lane, the mix of every send
- * to it, known only once every track has run, so it is deferred until
- * `toPatch`. Sends name the bus by the track rooted at its signal.
+ * `process` applied to `mix`, the signal a bus's or group's track plays.
+ * `kind` names the global for messages.
+ */
+function processMix(
+    kind: '$bus' | '$group',
+    mix: Collection,
+    process: unknown,
+): unknown {
+    if (process === undefined) {
+        return mix;
+    }
+    if (typeof process !== 'function') {
+        throw new Error(
+            `${kind} takes a function that processes its mix, as in ${KIND_EXAMPLES[kind]}`,
+        );
+    }
+    const played = (process as MixProcessor)(mix);
+    if (played === undefined) {
+        throw new Error(
+            `the function given to ${kind} returns nothing: return the signal its track plays, as in ${KIND_EXAMPLES[kind]}`,
+        );
+    }
+    return played;
+}
+
+const KIND_EXAMPLES = {
+    $bus: 'verb: $bus(mix => mix.plate())',
+    $group: 'drums: $group(mix => mix.comp())',
+} as const;
+
+/**
+ * A send-return bus: what `$bus()` gives. Its mix is one lane, the sum of
+ * every send to it, known only once every track has run, so it is deferred
+ * until `toPatch`. Sends name the bus by the track that plays it. It is not
+ * a signal, and its state is private so that nothing reads it as one.
  */
 export class Bus {
-    private builder: GraphBuilder;
-    private sendGroups: SendGroup[] = [];
-    private readonly mix: DeferredModuleOutput;
-    readonly signal: Collection;
-    /** The track rooted at this bus's signal. */
-    trackName: string | undefined;
+    readonly #builder: GraphBuilder;
+    readonly #sendGroups: SendGroup[] = [];
+    readonly #mix: DeferredModuleOutput;
+    readonly #played: unknown;
+    #trackName: string | undefined;
 
-    constructor(builder: GraphBuilder) {
-        this.builder = builder;
-        this.mix = new DeferredModuleOutput(builder);
-        this.signal = new Collection(this.mix);
-        setSignalRoot(this.signal, this);
+    constructor(builder: GraphBuilder, process: unknown) {
+        this.#builder = builder;
+        this.#mix = new DeferredModuleOutput(builder);
         builder.addBus(this);
+        this.#played = processMix('$bus', new Collection(this.#mix), process);
+    }
+
+    /** The signal the bus's track plays: its mix, through its function. */
+    get played(): unknown {
+        return this.#played;
+    }
+
+    /** The track that plays this bus. */
+    get trackName(): string | undefined {
+        return this.#trackName;
+    }
+
+    set trackName(name: string | undefined) {
+        this.#trackName = name;
+    }
+
+    /** How the bus mixes into its track. */
+    track(options: TrackOptions): Track {
+        return new Track(this, options);
     }
 
     addSend(outputs: ModuleOutput[], level: PolySignal): void {
-        this.sendGroups.push({ level, outputs });
+        this.#sendGroups.push({ level, outputs });
     }
 
     /** The module mixing the sends, once finalized; null with none. */
     mixModuleId(): string | null {
-        return this.sendGroups.length === 0
+        return this.#sendGroups.length === 0
             ? null
-            : (this.mix.resolve()?.moduleId ?? null);
+            : (this.#mix.resolve()?.moduleId ?? null);
     }
 
-    /** Build the mix of the sends and point the bus's signal at it. */
+    /** Build the mix of the sends and point the bus's mix at it. */
     finalize() {
-        if (this.sendGroups.length === 0) {
-            this.mix.set(0);
+        if (this.#sendGroups.length === 0) {
+            this.#mix.set(0);
             return;
         }
-        const mixed = this.builder.getFactory('$mix')(
-            this.sendGroups.map((e) =>
-                this.builder.getFactory('$amp')(
-                    this.builder.$c(e.outputs),
-                    e.level,
-                ),
+        const builder = this.#builder;
+        const mixed = builder.getFactory('$mix')(
+            this.#sendGroups.map((e) =>
+                builder.getFactory('$amp')(builder.$c(e.outputs), e.level),
             ),
         );
-        this.mix.set(this.builder.getFactory('$setLanes')(mixed, 1).items[0]);
+        this.#mix.set(builder.getFactory('$setLanes')(mixed, 1).items[0]);
     }
 }
 
 /**
- * A group: `$group()`. Its signal is one stereo lane, the sum of the final
- * output of every track whose label names the group's track, known only once
- * every track is built, so it is deferred until `toPatch`.
+ * A group: what `$group()` gives. Its mix is one stereo lane, the sum of the
+ * final output of every track whose label names the group's track, known
+ * only once every track is built, so it is deferred until `toPatch`. It is
+ * not a signal, and its state is private so that nothing reads it as one.
  */
 export class Group {
-    private builder: GraphBuilder;
-    private members: ModuleOutput[][] = [];
-    private readonly mix: DeferredModuleOutput;
-    readonly signal: Collection;
-    /** The track rooted at this group's signal. */
-    trackName: string | undefined;
+    readonly #builder: GraphBuilder;
+    readonly #members: ModuleOutput[][] = [];
+    readonly #mix: DeferredModuleOutput;
+    readonly #played: unknown;
+    #trackName: string | undefined;
 
-    constructor(builder: GraphBuilder) {
-        this.builder = builder;
-        this.mix = new DeferredModuleOutput(builder);
-        this.signal = new Collection(this.mix);
-        setSignalRoot(this.signal, this);
+    constructor(builder: GraphBuilder, process: unknown) {
+        this.#builder = builder;
+        this.#mix = new DeferredModuleOutput(builder);
         builder.addGroup(this);
+        this.#played = processMix('$group', new Collection(this.#mix), process);
+    }
+
+    /** The signal the group's track plays: its mix, through its function. */
+    get played(): unknown {
+        return this.#played;
+    }
+
+    /** The track that plays this group. */
+    get trackName(): string | undefined {
+        return this.#trackName;
+    }
+
+    set trackName(name: string | undefined) {
+        this.#trackName = name;
+    }
+
+    /** How the group mixes into its track. */
+    track(options: TrackOptions): Track {
+        return new Track(this, options);
     }
 
     addMember(outputs: ModuleOutput[]): void {
-        this.members.push(outputs);
+        this.#members.push(outputs);
     }
 
-    /** Build the sum of the members and point the group's signal at it. */
+    /** Build the sum of the members and point the group's mix at it. */
     finalize() {
-        if (this.members.length === 0) {
-            this.mix.set(0);
+        if (this.#members.length === 0) {
+            this.#mix.set(0);
             return;
         }
-        const mixed = this.builder.getFactory('$mix')(this.members);
-        this.mix.set(this.builder.getFactory('$setLanes')(mixed, 1).items[0]);
+        const builder = this.#builder;
+        const mixed = builder.getFactory('$mix')(this.#members);
+        this.#mix.set(builder.getFactory('$setLanes')(mixed, 1).items[0]);
     }
 }
 
@@ -468,7 +680,6 @@ export class BaseCollection<T extends ModuleOutput> {
     slice(start?: number, end?: number): this {
         const ctor = this.constructor as new (...args: T[]) => this;
         const sliced = new ctor(...this.items.slice(start, end));
-        carrySignalRoot(sliced, this);
         const set = outputSetOf(this);
         if (set) {
             sliceRoot(sliced, set, this.items.length, start, end);
@@ -513,7 +724,6 @@ export class BaseCollection<T extends ModuleOutput> {
         }
         const joined = new ctor(...this.items, ...(that.items as T[]));
         concatRoots(joined, this, that);
-        carrySignalRoot(joined, this);
         return joined;
     }
 
@@ -535,7 +745,6 @@ export class BaseCollection<T extends ModuleOutput> {
         }
         const ctor = this.constructor as new (...args: T[]) => this;
         const scoped = new ctor(...this.items);
-        carrySignalRoot(scoped, this);
         carryDrySource(scoped, this);
         const scopedSet: OutputSet = {
             outputs: set.outputs,
@@ -548,8 +757,25 @@ export class BaseCollection<T extends ModuleOutput> {
     }
 
     /**
-     * How this signal mixes into its track: gain, pan, spread and sends. A
-     * track is heard once labelled (`bass: sig.track({ pan: -2 })`).
+     * Draw the notes this signal plays as a piano roll under the call. A
+     * pattern's roll scrolls with the playhead in the middle, the notes to
+     * come included.
+     */
+    pianoroll(config: PianorollConfig = {}): this {
+        if (this.items.length === 0) {
+            return this;
+        }
+        this.items[0].builder.addPianoroll(
+            this.items,
+            config,
+            captureSourceLocation(),
+        );
+        return this;
+    }
+
+    /**
+     * How this signal mixes into its track: gain, pan, spread and sends. It
+     * goes only on a track's whole value (`bass: sig.track({ pan: -2 })`).
      */
     track(options: TrackOptions = {}): Track {
         return new Track(this, options);
@@ -577,9 +803,7 @@ export class BaseCollection<T extends ModuleOutput> {
         mix: PolySignal = 2.5,
     ): Collection {
         const result = pipelineFunc(this);
-        const mixed = crossfadeMix(this.items[0].builder, this, result, mix);
-        carrySignalRoot(mixed, this);
-        return mixed;
+        return crossfadeMix(this.items[0].builder, this, result, mix);
     }
 
     /**
@@ -591,9 +815,7 @@ export class BaseCollection<T extends ModuleOutput> {
         if (!builder) {
             return new Collection();
         }
-        const mixed = wetMix(builder, this, mix);
-        carrySignalRoot(mixed, this);
-        return mixed;
+        return wetMix(builder, this, mix);
     }
 
     /** A one-lane collection reads as its lane, so it interpolates into patterns. */
@@ -626,11 +848,12 @@ function sliceRoot(
     for (const [name, value] of Object.entries(set.values)) {
         values[name] =
             value instanceof BaseCollection && value.length === rootLanes
-                ? new (value.constructor as new (
-                      ...args: ModuleOutput[]
-                  ) => AnyCollection)(...indices.map((i) => value.items[i]))
+                ? new (
+                      value.constructor as new (
+                          ...args: ModuleOutput[]
+                      ) => AnyCollection
+                  )(...indices.map((i) => value.items[i]))
                 : value;
-        carrySignalRoot(values[name], value);
     }
     markRoot(sliced, {
         outputs: set.outputs,
@@ -663,7 +886,6 @@ function concatRoots(joined: object, a: object, b: AnyCollection): void {
         values[name] = value.concat(
             matching ? (matching.values[name] as AnyCollection) : b,
         );
-        carrySignalRoot(values[name], value);
     }
     markRoot(joined, {
         outputs: set.outputs,
@@ -788,16 +1010,23 @@ export type FactoryFunction = (
     ...args: unknown[]
 ) => Collection | CollectionWithRange;
 
-/**
- * Source location information for mapping validation errors back to DSL code.
- */
-export interface SourceLocation {
-    /** 1-based line number in the DSL source */
-    line: number;
-    /** 1-based column number in the DSL source */
-    column: number;
-    /** Whether the module ID was explicitly set by the user */
-    idIsExplicit: boolean;
+/** The params through which a drawing's stereo signal passes unchanged. */
+const STEREO_SIGNAL_PARAMS = new Set([
+    'input',
+    'inputs',
+    'value',
+    'a',
+    'b',
+    'buffer',
+]);
+
+/** The larger of each half-extent, or `next` alone when there is no `acc`. */
+function widenBounds(
+    acc: [number, number] | undefined,
+    next: [number, number],
+): [number, number] {
+    if (acc === undefined) return next;
+    return [Math.max(acc[0], next[0]), Math.max(acc[1], next[1])];
 }
 
 /**
@@ -810,11 +1039,15 @@ export interface SourceLocation {
 export class GraphBuilder implements ChainHost {
     /** Resolves multi-output module roots and records each choice. */
     readonly outputResolver = new OutputResolver();
+    /** The channels of every module built from a file, by call site. */
+    readonly moduleChannelRecords: ModuleChannelsRecord[] = [];
     private modules = new Map<string, ModuleSpec>();
     /** The output ports handed out as ranged, as `module:port`. */
     private rangedPorts = new Set<string>();
     /** Each module's channels as the DSL settles them; unlisted is mono. */
     private moduleChannels = new Map<string, Channels>();
+    /** Aspect ratio (width / height) of each drawing-bearing module (`$svg`). */
+    private moduleDrawingAspect = new Map<string, number>();
     private counters = new Map<string, number>();
     private schemas: ProcessedModuleSchema[] = [];
     private schemaByName = new Map<string, ProcessedModuleSchema>();
@@ -823,21 +1056,29 @@ export class GraphBuilder implements ChainHost {
     private scopes: ScopeWithLocation[] = [];
     /** The roots among the scoped values, which draw the output they are taken as. */
     private scopeRoots = new Map<ScopeWithLocation, OutputSet>();
-    /** `ui: true` EQ panels, collected by `toPatch`. */
+    /** Deferred `triggerSource` specs resolved once each scope's lanes finalize. */
+    private scopeTriggerSources = new Map<
+        ScopeWithLocation,
+        ScopeTriggerSource
+    >();
+    /** EQ panels, collected by `toPatch`. */
     private eqPanels: EqPanelDef[] = [];
+    /** The script's `.pianoroll()` calls, resolved once it has run. */
+    private pianorollRequests: PianorollRequest[] = [];
+    private keyframesPanels: KeyframesPanelDef[] = [];
     /** Output groups keyed by baseChannel */
     private outGroups = new Map<number, OutGroup[]>();
     /** Monotonic source-order counter for out groups */
     private outGroupOrdinal = 0;
     private factoryRegistry = new Map<string, FactoryFunction>();
-    private sourceLocationMap = new Map<string, SourceLocation>();
+    private sourceLocationMap = new Map<string, SourceLocationInfo>();
     /** Track all deferred outputs for string replacement during toPatch */
     private deferredOutputs = new Map<string, DeferredModuleOutput>();
     /** `$trackTap` taps, resolved against their track by name in toPatch */
     private trackTaps: {
         label: string;
         tap: PendingTrackTap;
-        sourceLocation?: { line: number; column: number };
+        sourceLocation?: PatchLocation;
     }[] = [];
     /** Global tempo for ROOT_CLOCK in BPM (default: 120) */
     private tempo: number = 120;
@@ -864,17 +1105,56 @@ export class GraphBuilder implements ChainHost {
     private pendingSends: {
         track: string;
         sends: unknown;
-        sourceLocation?: { line: number; column: number };
+        sourceLocation?: PatchLocation;
     }[] = [];
     private endOfChainCb: (
         mixed: Collection,
     ) => Collection | CollectionWithRange = (e) => e;
+    private endOfChainBinding: string | null = null;
     private processingEndOfChain: boolean = false;
+    private activeBinding: string | null = null;
+    private internalIdDepth = 0;
 
     constructor(schemas: ModuleSchema[]) {
         this.schemas = processSchemas(schemas);
         this.schemaByName = new Map(this.schemas.map((s) => [s.name, s]));
         chains.addModules(this.schemas);
+    }
+
+    /** The top-level binding currently executing, or null. */
+    get currentBinding(): string | null {
+        return this.activeBinding;
+    }
+
+    /** Whether host-internal explicit module IDs are currently permitted. */
+    get allowsInternalId(): boolean {
+        return this.internalIdDepth > 0;
+    }
+
+    /** Makes `binding` the active top-level binding name, or none. */
+    enterBinding(binding: string | null): void {
+        this.activeBinding = binding;
+    }
+
+    /** Run `fn` with `binding` as the active top-level binding name. */
+    withBinding<T>(binding: string | null, fn: () => T): T {
+        const prev = this.activeBinding;
+        this.activeBinding = binding;
+        try {
+            return fn();
+        } finally {
+            this.activeBinding = prev;
+        }
+    }
+
+    /** Run `fn` permitting host-internal explicit module IDs. */
+    withInternalId<T>(fn: () => T): T {
+        this.internalIdDepth++;
+        try {
+            return fn();
+        } finally {
+            this.internalIdDepth--;
+        }
     }
 
     /** The function behind chain path `path`: `lpf` is the `$lpf` factory. */
@@ -894,32 +1174,40 @@ export class GraphBuilder implements ChainHost {
         chains.addMethod(name);
     }
 
+    private counterKeyFor(moduleType: string): string {
+        return this.activeBinding !== null
+            ? `${this.activeBinding}/${moduleType}`
+            : moduleType;
+    }
+
     /**
-     * Generate a deterministic ID for a module type
+     * Generate a deterministic ID for a module type. IDs are prefixed by the
+     * active top-level binding with per-binding counters.
      */
     private generateId(moduleType: string, explicitId?: string): string {
         if (explicitId) {
             return explicitId;
         }
 
-        let counter = (this.counters.get(moduleType) || 0) + 1;
-        let id = `${moduleType}-${counter}`;
+        const key = this.counterKeyFor(moduleType);
+        let counter = (this.counters.get(key) || 0) + 1;
+        let id = `${key}-${counter}`;
 
         // If the generated ID is already taken (e.g. by an explicit ID),
-        // Keep incrementing until we find a free one.
+        // keep incrementing until we find a free one.
         while (this.modules.has(id)) {
             counter++;
-            id = `${moduleType}-${counter}`;
+            id = `${key}-${counter}`;
         }
 
-        this.counters.set(moduleType, counter);
+        this.counters.set(key, counter);
         return id;
     }
 
     private addModule(
         moduleType: string,
         explicitId?: string,
-        sourceLocation?: { line: number; column: number },
+        sourceLocation?: PatchLocation,
     ): ModuleNode {
         const id = this.generateId(moduleType, explicitId);
 
@@ -936,9 +1224,8 @@ export class GraphBuilder implements ChainHost {
         // Store source location for error mapping
         if (sourceLocation) {
             this.sourceLocationMap.set(id, {
-                column: sourceLocation.column,
+                ...sourceLocation,
                 idIsExplicit: Boolean(explicitId),
-                line: sourceLocation.line,
             });
         }
 
@@ -961,12 +1248,13 @@ export class GraphBuilder implements ChainHost {
     buildModule<T>(
         moduleType: string,
         explicitId: string | undefined,
-        sourceLocation: { line: number; column: number } | undefined,
+        sourceLocation: PatchLocation | undefined,
         build: (node: ModuleNode) => T,
     ): T {
-        const previousCounter = this.counters.get(moduleType);
+        const key = this.counterKeyFor(moduleType);
+        const previousCounter = this.counters.get(key);
         const node = this.addModule(moduleType, explicitId, sourceLocation);
-        const counterAfterAdd = this.counters.get(moduleType);
+        const counterAfterAdd = this.counters.get(key);
         try {
             return build(node);
         } catch (error) {
@@ -974,16 +1262,17 @@ export class GraphBuilder implements ChainHost {
             this.modules.delete(id);
             this.sourceLocationMap.delete(id);
             this.moduleChannels.delete(id);
+            this.moduleDrawingAspect.delete(id);
             for (const port of [...this.rangedPorts]) {
                 if (port.startsWith(`${id}:`)) {
                     this.rangedPorts.delete(port);
                 }
             }
-            if (this.counters.get(moduleType) === counterAfterAdd) {
+            if (this.counters.get(key) === counterAfterAdd) {
                 if (previousCounter === undefined) {
-                    this.counters.delete(moduleType);
+                    this.counters.delete(key);
                 } else {
-                    this.counters.set(moduleType, previousCounter);
+                    this.counters.set(key, previousCounter);
                 }
             }
             throw error;
@@ -1006,6 +1295,130 @@ export class GraphBuilder implements ChainHost {
     /** Set the channels module `id`'s lane-following outputs carry. */
     setModuleChannels(id: string, channels: Channels): void {
         this.moduleChannels.set(id, channels);
+    }
+
+    /** Record the finite, positive aspect ratio (width / height) of a drawing module (`$svg`). */
+    setDrawingAspect(id: string, aspect: number): void {
+        this.moduleDrawingAspect.set(id, aspect);
+    }
+
+    /**
+     * Natural voltage half-extents `[halfX, halfY]` (in volts, within ±5 V) of
+     * the `$svg` drawing(s) feeding `lane`, or `undefined` if `lane` is mono or
+     * includes any non-drawing signal. Follows only stereo-preserving audio
+     * inputs and lane indices so modulation cables (FM, cutoff, sidechain,
+     * gain) and sibling polyphonic lanes never misclassify unrelated signals.
+     */
+    drawingBoundsOf(lane: ModuleOutput): [number, number] | undefined {
+        if (this.moduleDrawingAspect.size === 0) return undefined;
+        if (this.channelsOf(lane) === 'mono') return undefined;
+
+        const visiting = new Set<string>();
+
+        const resolveValue = (
+            value: unknown,
+            laneIndex: number,
+            summing: boolean,
+        ): [number, number] | undefined => {
+            if (Array.isArray(value)) {
+                if (value.length === 0) return undefined;
+                if (summing) {
+                    let acc: [number, number] | undefined;
+                    for (const item of value) {
+                        const b = resolveValue(item, laneIndex, false);
+                        if (b === undefined) return undefined;
+                        acc = widenBounds(acc, b);
+                    }
+                    return acc;
+                }
+                return resolveValue(
+                    value[laneIndex % value.length],
+                    laneIndex,
+                    false,
+                );
+            }
+            if (isPlainObject(value)) {
+                if (
+                    value.type === 'cable' &&
+                    typeof value.module === 'string'
+                ) {
+                    const targetLane =
+                        typeof value.lane === 'number' ? value.lane : 0;
+                    return resolveNode(value.module, targetLane);
+                }
+                if (
+                    value.type === 'buffer_ref' &&
+                    typeof value.module === 'string'
+                ) {
+                    return resolveNode(value.module, laneIndex);
+                }
+            }
+            return undefined;
+        };
+
+        const resolveNode = (
+            id: string,
+            laneIndex: number,
+        ): [number, number] | undefined => {
+            const key = `${id}:${laneIndex}`;
+            if (visiting.has(key)) return undefined;
+            visiting.add(key);
+            try {
+                const aspect = this.moduleDrawingAspect.get(id);
+                if (aspect !== undefined) {
+                    return aspect >= 1 ? [5, 5 / aspect] : [5 * aspect, 5];
+                }
+                const deferred = this.deferredOutputs.get(id);
+                if (deferred) {
+                    const target = deferred.resolve();
+                    return target
+                        ? resolveNode(target.moduleId, target.lane)
+                        : undefined;
+                }
+                const spec = this.modules.get(id);
+                if (!spec) return undefined;
+                const schema = this.schemaByName.get(spec.moduleType);
+                if (
+                    !schema ||
+                    schema.stereo === 'mono' ||
+                    spec.moduleType === '$stereo' ||
+                    spec.moduleType === '$fromMidSide' ||
+                    spec.moduleType === '$stereoFold'
+                ) {
+                    return undefined;
+                }
+                const properties = (
+                    schema.paramsSchema as {
+                        properties?: Record<string, { type?: unknown }>;
+                    }
+                ).properties;
+                let acc: [number, number] | undefined;
+                for (const p of schema.params) {
+                    if (
+                        !(p.name in spec.params) ||
+                        (!STEREO_SIGNAL_PARAMS.has(p.name) &&
+                            p.def !== 'Buffer')
+                    ) {
+                        continue;
+                    }
+                    const b = resolveValue(
+                        spec.params[p.name],
+                        laneIndex,
+                        p.name === 'inputs' ||
+                            properties?.[p.name]?.type === 'array' ||
+                            p.def === 'LaneSum' ||
+                            spec.moduleType === '$setLanes',
+                    );
+                    if (b === undefined) return undefined;
+                    acc = widenBounds(acc, b);
+                }
+                return acc;
+            } finally {
+                visiting.delete(key);
+            }
+        };
+
+        return resolveNode(lane.moduleId, lane.lane);
     }
 
     /** The channels each lane of output `port` of module `id` carries. */
@@ -1190,6 +1603,11 @@ export class GraphBuilder implements ChainHost {
         this.groove = template;
     }
 
+    /** The global groove; undefined plays straight. */
+    globalGroove(): GrooveTemplate | undefined {
+        return this.groove;
+    }
+
     setEndOfChainCb(
         cb: (mixed: Collection) => Collection | CollectionWithRange,
     ): void {
@@ -1199,6 +1617,7 @@ export class GraphBuilder implements ChainHost {
             );
         }
         this.endOfChainCb = cb;
+        this.endOfChainBinding = this.activeBinding;
     }
 
     /**
@@ -1277,9 +1696,8 @@ export class GraphBuilder implements ChainHost {
         const monoFactory = this.getFactory('$mono');
         const leftFactory = this.getFactory('$left');
         const rightFactory = this.getFactory('$right');
-        const ampFactory = this.getFactory('$amp');
         const gainFactory = this.getFactory('$gain');
-        const slewFactory = this.getFactory('$slew');
+        const trackGateFactory = this.getFactory('_trackGate');
         const smoothControlFactory = this.getFactory('_smoothControl');
 
         // VU meter entries, one per out group, collected in compile order and
@@ -1316,14 +1734,21 @@ export class GraphBuilder implements ChainHost {
                           1,
                       ).items
                     : setLanesFactory(monoFactory(outputs), 1).items;
-            return gainFactory(
-                mixed,
-                stage.gain,
-                tapId === undefined ? undefined : { id: tapId },
+            return this.withInternalId(() =>
+                gainFactory(
+                    mixed,
+                    stage.gain,
+                    tapId === undefined ? undefined : { id: tapId },
+                ),
             ).items;
         };
-        const gated = (signal: ModuleOutput[], gate: Collection) =>
-            (ampFactory(signal, gate) as Collection).items;
+        // A gate's id names the track it gates (and, on a send, the group
+        // whose gate it applies) rather than its place in the patch, so its
+        // fade carries over a swap and a queued update's closes find it.
+        const gated = (signal: ModuleOutput[], gate: Collection, id: string) =>
+            this.withInternalId(
+                () => trackGateFactory(signal, gate, { id }) as Collection,
+            ).items;
         // Each track's stage and the group it plays into, by name, and each
         // sending track's final signal.
         const stagesByLabel = new Map<
@@ -1353,7 +1778,9 @@ export class GraphBuilder implements ChainHost {
             if (typeof v === 'number') {
                 return {
                     control: { locked: false, moduleId: id, value: v },
-                    signal: smoothControlFactory(v, { ...range, id }),
+                    signal: this.withInternalId(() =>
+                        smoothControlFactory(v, { ...range, id }),
+                    ),
                 };
             }
             const control: VuControl = {
@@ -1396,16 +1823,6 @@ export class GraphBuilder implements ChainHost {
             const allGroups = [...this.outGroups.values()]
                 .flat()
                 .sort((a, b) => a.ordinal - b.ordinal);
-
-            const gates = trackGates(
-                allGroups.map((g) => ({
-                    group: g.group,
-                    isBus: g.isBus,
-                    key: g.label,
-                    mute: g.mute,
-                    solo: g.solo,
-                })),
-            );
 
             // Module-id suffix per group, assigned in source order. Keys are
             // track names, unique and never '__main__' (a name is an
@@ -1483,32 +1900,30 @@ export class GraphBuilder implements ChainHost {
                         tapId,
                     });
 
-                    // Mute/solo gate stage. The gate $signal holds 5 (unity
-                    // for `$amp`) or 0 (silence); the VU panel
-                    // flips it live via the single-module update path, and the
-                    // $slew declicks the 5 V swing over ~10 ms.
-                    const gate = gates.get(group.label) ? 5 : 0;
-                    const muteSig = signalFactory(gate, {
-                        ...GATE_RANGE,
-                        id: `__vuMute_${sk}`,
-                    }) as Collection;
-                    const smoothed = slewFactory(muteSig, {
-                        fall: 0.002,
-                        id: `__vuSlew_${sk}`,
-                        rise: 0.002,
-                    }) as Collection;
-                    // The gate must sit at this patch's mute state from a
-                    // swap's first sample — a carried-over open gate would
-                    // leak an on-bar attack while still closing. Live M/S
-                    // toggles replace only the $signal, so they still ramp
-                    // through this slew; the engine's swap declick smooths
-                    // the snap for sustained tones.
-                    const slewSpec = this.modules.get(`__vuSlew_${sk}`);
-                    if (slewSpec) {
-                        slewSpec.skipStateTransfer = true;
+                    // Mute/solo gate stage. The gate $signal holds 5 (open) or
+                    // 0 (muted). The engine sets it from every strip's mute
+                    // and solo before the patch plays, and again on each
+                    // mixer click; the _trackGate switches at a zero crossing
+                    // of the track's audio. The $signal starts fresh on a
+                    // swap: carried over, it would glide to its new state,
+                    // and the gate would switch late.
+                    const muteSig = this.withInternalId(
+                        () =>
+                            signalFactory(GATE_RANGE.max, {
+                                ...GATE_RANGE,
+                                id: `__vuMute_${sk}`,
+                            }) as Collection,
+                    );
+                    const muteSpec = this.modules.get(`__vuMute_${sk}`);
+                    if (muteSpec) {
+                        muteSpec.skipStateTransfer = true;
                     }
-                    const outputSignals = gated(tapOutputs, smoothed);
-                    const stage: MixStage = { ...levels, gate: smoothed };
+                    const outputSignals = gated(
+                        tapOutputs,
+                        muteSig,
+                        `__vuGate_${sk}`,
+                    );
+                    const stage: MixStage = { ...levels, gate: muteSig };
                     stagesByLabel.set(group.label, {
                         group: group.group,
                         stage,
@@ -1562,7 +1977,7 @@ export class GraphBuilder implements ChainHost {
                         const target = this.groupsByName.get(group.group);
                         if (!target) {
                             throw new Error(
-                                `track ${group.label} cannot play into ${group.group}, which is not a group. A group is a track whose signal is $group() or methods chained on it${lineSuffix(group.sourceLocation)}`,
+                                `track ${group.label} cannot play into ${group.group}, which is not a group. A group is a track whose value is $group()${lineSuffix(group.sourceLocation)}`,
                             );
                         }
                         target.addMember(outputSignals);
@@ -1611,7 +2026,13 @@ export class GraphBuilder implements ChainHost {
                     parent = stagesByLabel.get(parent)!.group
                 ) {
                     const { stage } = stagesByLabel.get(parent)!;
-                    sent = gated(gainStage(sent, stage), stage.gate);
+                    // Keys hold only word characters, so `>` keeps every
+                    // track and group pair apart.
+                    sent = gated(
+                        gainStage(sent, stage),
+                        stage.gate,
+                        `__vuSendGate_${sk}>${skByLabel.get(parent)}`,
+                    );
                 }
                 const named = sendsByTrack.get(label) ?? [];
                 meter.sends = sendBuses.map((bus): VuSendDef => {
@@ -1668,14 +2089,18 @@ export class GraphBuilder implements ChainHost {
                 '__vuGain_main',
             );
             const gainedMix = gainFactory(
-                this.endOfChainCb(finalMix),
+                this.withBinding(this.endOfChainBinding, () =>
+                    this.endOfChainCb(finalMix),
+                ),
                 mainGain.signal,
             );
 
             // The root output's lanes are device channels, so whatever stereo
             // the end-of-chain callback or a signal main gain brings in is
             // folded, keeping each lane on its own channel.
-            signalFactory(monoFactory(gainedMix), { id: 'ROOT_OUTPUT' });
+            this.withInternalId(() =>
+                signalFactory(monoFactory(gainedMix), { id: 'ROOT_OUTPUT' }),
+            );
 
             // End-of-chain master meter, pinned to the panel's right side.
             // Taps ROOT_OUTPUT itself (post end-of-chain + global gain), so
@@ -1701,7 +2126,7 @@ export class GraphBuilder implements ChainHost {
                 group.finalize();
             }
             // No outputs registered - create silent root signal (0V)
-            signalFactory(0, { id: 'ROOT_OUTPUT' });
+            this.withInternalId(() => signalFactory(0, { id: 'ROOT_OUTPUT' }));
             for (const bus of this.busses) {
                 bus.finalize();
             }
@@ -1753,7 +2178,7 @@ export class GraphBuilder implements ChainHost {
                 // audio would feed back into it.
                 tap.resolveControls(
                     sources,
-                    `${label} is a bus, so its audio can't be used here${lineSuffix(sourceLocation)}. A bus's audio is processed only on its own track: chain the effect onto ${label}'s $bus() instead. Its name still works in sends, and .active, .level and .panning read its mixer controls.`,
+                    `${label} is a bus, so its audio can't be used here${lineSuffix(sourceLocation)}. A bus's audio is processed only on its own track: process it in the function given to ${label}'s $bus() instead. Its name still works in sends, and .active, .level and .panning read its mixer controls.`,
                 );
             } else {
                 tap.resolve(sources);
@@ -1795,6 +2220,7 @@ export class GraphBuilder implements ChainHost {
 
         const { eqPanels, eqScopes } = this.collectEqPanels();
         this.eqPanels = eqPanels;
+        this.keyframesPanels = this.collectKeyframesPanels();
 
         // Build a map of deferred output strings to their resolved output strings
         const deferredStringMap = new Map<string, string | null>();
@@ -1808,7 +2234,8 @@ export class GraphBuilder implements ChainHost {
             }
         }
 
-        const ret = {
+        const ret: PatchGraph = {
+            mixer: mixerSpecOf(vuMeters),
             modules: Array.from(this.modules.values()).map((m) => {
                 // First replace signals (ModuleOutput -> cable objects)
                 const replacedParams = replaceDeferred(
@@ -1839,24 +2266,49 @@ export class GraphBuilder implements ChainHost {
                 };
             }),
             scopes: [
-                ...this.scopes.map(
-                    (scope) =>
-                        ({
-                            ...scope,
-                            // A deferred lane resolves to its output only
-                            // now, so a mono one's second trace drops here.
-                            lanes: this.scopedLanes(scope)
-                                .map((lane) => this.resolveScopeLane(lane))
-                                .filter(
-                                    (lane) =>
-                                        lane.side === undefined ||
-                                        this.portChannels(
-                                            lane.moduleId,
-                                            lane.portName,
-                                        ) !== 'mono',
-                                ),
-                        }) as ScopeWithLocation,
-                ),
+                ...this.scopes.map((scope) => {
+                    // A deferred lane resolves to its output only
+                    // now, so a mono one's second trace drops here.
+                    const lanes = this.scopedLanes(scope)
+                        .map((lane) => this.resolveScopeLane(lane))
+                        .filter(
+                            (lane) =>
+                                lane.side === undefined ||
+                                this.portChannels(
+                                    lane.moduleId,
+                                    lane.portName,
+                                ) !== 'mono',
+                        );
+                    const grouped = groupScopeLanes(lanes);
+                    const triggerSource = this.resolveScopeTriggerSource(
+                        this.scopeTriggerSources.get(scope),
+                        lanes,
+                        grouped,
+                        scope.sourceLocation,
+                    );
+                    let height = scope.height;
+                    if (height !== undefined) {
+                        const splitRows =
+                            scope.split === 'vertical'
+                                ? lanes.length
+                                : scope.split === 'stereo'
+                                  ? grouped.length
+                                  : 1;
+                        const isSplit =
+                            scope.split !== undefined && lanes.length > 1;
+                        const { maxHeight, minHeight } = scopeHeightLimits(
+                            splitRows,
+                            isSplit,
+                        );
+                        height = clampScopeHeight(height, minHeight, maxHeight);
+                    }
+                    return {
+                        ...scope,
+                        height,
+                        lanes,
+                        triggerSource,
+                    } as ScopeWithLocation;
+                }),
                 ...eqScopes,
             ],
             // Napi maps both null and undefined to None, so the renderer's
@@ -1876,7 +2328,7 @@ export class GraphBuilder implements ChainHost {
         );
         if (feedback) {
             throw new Error(
-                `track ${feedback.track.label} uses the audio of bus ${feedback.bus}${lineSuffix(feedback.track.sourceLocation)}. A bus's audio is processed only on its own track: chain the effect onto ${feedback.bus}'s $bus() instead.`,
+                `track ${feedback.track.label} uses the audio of bus ${feedback.bus}${lineSuffix(feedback.track.sourceLocation)}. A bus's audio is processed only on its own track: process it in the function given to ${feedback.bus}'s $bus() instead.`,
             );
         }
 
@@ -1890,36 +2342,20 @@ export class GraphBuilder implements ChainHost {
     }
 
     /**
-     * One panel per `$eq` with `ui: true`, plus the headless scopes
-     * feeding its spectrum. EQs sharing a call site (a loop or helper) keep
-     * their zone placement but carry no editable sourceLocation.
+     * One panel per `$eq` not set to `ui: false`, plus the headless scopes
+     * feeding its spectrum.
      */
     private collectEqPanels(): {
         eqPanels: EqPanelDef[];
         eqScopes: ScopeWithLocation[];
     } {
-        const eqModules = [...this.modules.values()].filter(
-            (m) => m.moduleType === EQ_MODULE_TYPE && m.params.ui === true,
-        );
-        const siteKey = (id: string) => {
-            const loc = this.sourceLocationMap.get(id);
-            return loc ? `${loc.line}:${loc.column}` : null;
-        };
-        const perSite = new Map<string, number>();
-        for (const m of eqModules) {
-            const key = siteKey(m.id);
-            if (key) {
-                perSite.set(key, (perSite.get(key) ?? 0) + 1);
-            }
-        }
-
         const eqPanels: EqPanelDef[] = [];
         const eqScopes: ScopeWithLocation[] = [];
-        for (const m of eqModules) {
-            const loc = this.sourceLocationMap.get(m.id);
-            const zoneLocation = loc
-                ? { column: loc.column, line: loc.line }
-                : undefined;
+        for (const { module: m, sourceLocation, zoneLocation } of panelSites(
+            this.modules.values(),
+            EQ_MODULE_TYPE,
+            this.sourceLocationMap,
+        )) {
             const sections = m.params.sections;
             const lists =
                 Array.isArray(sections) && Array.isArray(sections[0])
@@ -1934,10 +2370,7 @@ export class GraphBuilder implements ChainHost {
             eqPanels.push({
                 key: `eq:${m.id}`,
                 moduleId: m.id,
-                sourceLocation:
-                    zoneLocation && perSite.get(siteKey(m.id)!) === 1
-                        ? zoneLocation
-                        : undefined,
+                sourceLocation,
                 spectrum,
                 zoneLocation,
             });
@@ -1960,8 +2393,75 @@ export class GraphBuilder implements ChainHost {
         return { eqPanels, eqScopes };
     }
 
+    /** One panel per `$keyframes` not set to `ui: false`. */
+    private collectKeyframesPanels(): KeyframesPanelDef[] {
+        return panelSites(
+            this.modules.values(),
+            KEYFRAMES_MODULE_TYPE,
+            this.sourceLocationMap,
+        ).map(({ module, sourceLocation, zoneLocation }) => ({
+            key: `keyframes:${module.id}`,
+            moduleId: module.id,
+            sourceLocation,
+            zoneLocation,
+        }));
+    }
+
+    getKeyframesPanels(): KeyframesPanelDef[] {
+        return this.keyframesPanels;
+    }
+
     getEqPanels(): EqPanelDef[] {
         return this.eqPanels;
+    }
+
+    addPianoroll(
+        items: ModuleOutput[],
+        config: PianorollConfig,
+        sourceLocation?: PatchLocation,
+    ): void {
+        if (isSignalValue(config)) {
+            throw new Error(
+                '.pianoroll takes an options object, not a signal: pass a gate as { gate: ... }',
+            );
+        }
+        const settings = pianorollSettings(config);
+        const rawGate = config.gate;
+        if (rawGate !== undefined) {
+            const hasSignalGroup = (value: unknown): boolean =>
+                isSignalGroupLike(value) ||
+                (Array.isArray(value) && value.some(hasSignalGroup));
+            if (hasSignalGroup(rawGate)) {
+                throw new Error(
+                    'pianoroll gate cannot be a signal group ($g1/$g2/$g3): pass a signal or array of signals',
+                );
+            }
+            if (!isSignalValue(rawGate)) {
+                throw new Error(
+                    `pianoroll gate is a signal, got ${JSON.stringify(rawGate)}`,
+                );
+            }
+        }
+        const gate = Array.isArray(rawGate) ? [...rawGate] : rawGate;
+        this.pianorollRequests.push({
+            binding: this.activeBinding,
+            gate,
+            items,
+            settings,
+            sourceLocation,
+        });
+    }
+
+    /** The `.pianoroll()` calls made so far, emptying the list. */
+    takePianorollRequests(): PianorollRequest[] {
+        const requests = this.pianorollRequests;
+        this.pianorollRequests = [];
+        return requests;
+    }
+
+    /** `output`, or the output a `$deferred` was set to. */
+    resolvedOutput(output: ModuleOutput): ModuleOutput {
+        return this.deferredOutputs.get(output.moduleId)?.resolve() ?? output;
     }
 
     /**
@@ -1972,9 +2472,13 @@ export class GraphBuilder implements ChainHost {
         this.rangedPorts.clear();
         this.scopes = [];
         this.scopeRoots.clear();
+        this.scopeTriggerSources.clear();
         this.eqPanels = [];
+        this.pianorollRequests = [];
+        this.keyframesPanels = [];
         this.counters.clear();
         this.outGroups.clear();
+        this.busses = [];
         this.bussesByName.clear();
         this.groups = [];
         this.groupsByName.clear();
@@ -1988,24 +2492,29 @@ export class GraphBuilder implements ChainHost {
         this.timeSignatureNumerator = 4;
         this.timeSignatureDenominator = 4;
         this.groove = undefined;
+        this.activeBinding = null;
+        this.internalIdDepth = 0;
+        this.endOfChainCb = (e) => e;
+        this.endOfChainBinding = null;
+        this.processingEndOfChain = false;
     }
 
     /**
      * Get the source location map for error reporting.
      * Maps module IDs to their source locations in the DSL code.
      */
-    getSourceLocationMap(): Map<string, SourceLocation> {
+    getSourceLocationMap(): Map<string, SourceLocationInfo> {
         return this.sourceLocationMap;
     }
 
     /**
      * Register the track a label declares, from the labelled value: a
-     * signal or its `.track()`.
+     * signal, a bus or group, or the `.track()` of one.
      */
     addTrack(
-        declaration: TrackDeclaration,
+        declaration: TrackLabel,
         value: unknown,
-        sourceLocation?: { line: number; column: number },
+        sourceLocation?: PatchLocation,
     ): void {
         if (this.processingEndOfChain) {
             throw new Error(
@@ -2014,7 +2523,10 @@ export class GraphBuilder implements ChainHost {
         }
         const { name, channel, mono } = declaration;
         const track = value instanceof Track ? value : undefined;
-        const source = track ? track.source : value;
+        const labelled = track ? track.source : value;
+        const bus = labelled instanceof Bus ? labelled : undefined;
+        const ownGroup = labelled instanceof Group ? labelled : undefined;
+        const source = (bus ?? ownGroup)?.played ?? labelled;
         const options = track?.options ?? {};
         if (
             mono &&
@@ -2038,15 +2550,7 @@ export class GraphBuilder implements ChainHost {
         if (outputs.length === 0) {
             throw new Error(`track ${name} has no signal`);
         }
-        const root = signalRootOf(source);
-        const bus = root instanceof Bus ? root : undefined;
-        const ownGroup = root instanceof Group ? root : undefined;
         if (ownGroup) {
-            if (ownGroup.trackName !== undefined) {
-                throw new Error(
-                    `track ${name} plays the $group that track ${ownGroup.trackName} plays: a group has one track, the one label suffixes name`,
-                );
-            }
             ownGroup.trackName = name;
             this.groupsByName.set(name, ownGroup);
         }
@@ -2064,11 +2568,6 @@ export class GraphBuilder implements ChainHost {
             if (options.sends !== undefined) {
                 throw new Error(
                     `track ${name} is a bus, and a bus cannot send to another bus`,
-                );
-            }
-            if (bus.trackName !== undefined) {
-                throw new Error(
-                    `track ${name} plays the $bus that track ${bus.trackName} plays: a bus has one track, the one sends name`,
                 );
             }
             bus.trackName = name;
@@ -2154,7 +2653,7 @@ export class GraphBuilder implements ChainHost {
     private resolveSends(
         track: string,
         sends: unknown,
-        sourceLocation?: { line: number; column: number },
+        sourceLocation?: PatchLocation,
     ): [Bus, PolySignal | undefined][] {
         const entries =
             this.sendTarget(sends) !== undefined || this.isSendPair(sends)
@@ -2167,7 +2666,7 @@ export class GraphBuilder implements ChainHost {
             return new Error(
                 target === undefined
                     ? `track ${track}: sends takes a bus track's name, a [name, level] pair, or an array of them${lineSuffix(sourceLocation)}`
-                    : `track ${track}: sends cannot reach ${target}, which is not a bus${lineSuffix(sourceLocation)}. A bus is a track whose signal is $bus() or methods chained on it; to set a send's level from a track, wrap its name, as in [bus, $c(name)]`,
+                    : `track ${track}: sends cannot reach ${target}, which is not a bus${lineSuffix(sourceLocation)}. A bus is a track whose value is $bus(); to set a send's level from a track, wrap its name, as in [bus, $c(name)]`,
             );
         };
         if (!Array.isArray(entries)) {
@@ -2192,7 +2691,7 @@ export class GraphBuilder implements ChainHost {
     addTrackTap(
         label: string,
         tap: PendingTrackTap,
-        sourceLocation?: { line: number; column: number },
+        sourceLocation?: PatchLocation,
     ): void {
         this.trackTaps.push({ label, sourceLocation, tap });
     }
@@ -2208,46 +2707,62 @@ export class GraphBuilder implements ChainHost {
     addScope(
         value: ModuleOutput | ModuleOutput[],
         config: ScopeConfig = {},
-        sourceLocation?: { line: number; column: number },
+        sourceLocation?: PatchLocation,
     ) {
-        const {
-            msPerFrame = 500,
-            triggerThreshold,
-            range = [-5, 5],
-            split,
-        } = config;
-        if (
-            split !== undefined &&
-            split !== 'vertical' &&
-            split !== 'horizontal'
-        ) {
-            throw new Error(
-                `scope split must be 'vertical' or 'horizontal', got ${JSON.stringify(split)}`,
-            );
-        }
-        const realTriggerThreshold: number | undefined =
-            triggerThreshold !== undefined
-                ? triggerThreshold * 1000
-                : undefined;
-        const triggerWaitToRender = config.triggerWaitToRender ?? true;
-        let thresh: [number, ScopeMode] | undefined = undefined;
-        if (realTriggerThreshold !== undefined) {
-            thresh = [
-                realTriggerThreshold,
-                triggerWaitToRender ? 'Wait' : 'Roll',
-            ];
-        }
-
+        const parsed = parseScopeConfig(config);
+        const outputs = Array.isArray(value) ? value : [value];
+        const lanes = this.scopeLanes(outputs);
         const scope: ScopeWithLocation = {
-            lanes: this.scopeLanes(Array.isArray(value) ? value : [value]),
-            msPerFrame,
-            range,
+            height: parsed.height,
+            lanes,
+            msPerFrame: parsed.msPerFrame,
+            range: parsed.range,
+            rangeExplicit: parsed.rangeExplicit,
             sourceLocation,
-            split,
-            triggerThreshold: thresh,
+            split: parsed.split,
+            timebaseDivision: parsed.timebaseDivision,
+            triggerThreshold: parsed.triggerThreshold,
         };
         this.scopes.push(scope);
+        if (parsed.triggerSource !== undefined) {
+            this.scopeTriggerSources.set(scope, parsed.triggerSource);
+        }
         return scope;
+    }
+
+    private resolveScopeTriggerSource(
+        spec: ScopeTriggerSource | undefined,
+        resolvedLanes: ScopeWithLocation['lanes'],
+        grouped: Array<{ left: number; right?: number }>,
+        sourceLocation?: { line: number; column: number },
+    ): ScopeWithLocation['triggerSource'] {
+        if (spec === undefined || resolvedLanes.length === 0) {
+            return undefined;
+        }
+        let laneIndex = 0;
+        let side: 'L' | 'R' = 'L';
+        if (spec === 'L' || spec === 'R') {
+            side = spec;
+        } else if (typeof spec === 'number') {
+            laneIndex = spec;
+        } else {
+            [laneIndex, side] = spec;
+        }
+        if (laneIndex < 0 || laneIndex >= grouped.length) {
+            throw new Error(
+                `scope triggerSource lane ${laneIndex} is out of range for ${grouped.length} lane${grouped.length === 1 ? '' : 's'}${lineSuffix(sourceLocation)}`,
+            );
+        }
+        const entry = grouped[laneIndex];
+        if (side === 'R') {
+            if (entry.right === undefined) {
+                throw new Error(
+                    `scope triggerSource ${JSON.stringify(spec)} targets the right channel, but lane ${laneIndex} is mono${lineSuffix(sourceLocation)}`,
+                );
+            }
+            return resolvedLanes[entry.right];
+        }
+        return resolvedLanes[entry.left];
     }
 
     /**
@@ -2259,7 +2774,7 @@ export class GraphBuilder implements ChainHost {
         set: OutputSet,
         value: ModuleOutput[],
         config: ScopeConfig | undefined,
-        sourceLocation?: { line: number; column: number },
+        sourceLocation?: PatchLocation,
     ) {
         this.scopeRoots.set(this.addScope(value, config, sourceLocation), set);
     }
@@ -2677,10 +3192,9 @@ export function replaceValues(input: unknown, replacer: Replacer): unknown {
         }
 
         // A pattern payload is returned verbatim, with the payloads nested in
-        // it: walking it would collapse the nulls in its `accidental`,
-        // `octave` and weight slots to 0 via valueToSignal, producing
-        // zero-duration haps and silence. A SignalGroup wrapper is walked, so
-        // its outputs become cables; expandSignalGroups later erases it.
+        // it: its slots are pattern data, not signals. A SignalGroup wrapper
+        // is walked, so its outputs become cables; expandSignalGroups later
+        // erases it.
         if (isPatternPayload(replaced)) {
             return replaced;
         }
@@ -2838,6 +3352,18 @@ function firstLane(value: unknown): Signal {
     return 0;
 }
 
+/** Whether `value` is a signal rather than a config object. */
+export function isSignalValue(value: unknown): boolean {
+    return (
+        value instanceof BaseCollection ||
+        value instanceof ModuleOutput ||
+        isSignalGroupLike(value) ||
+        Array.isArray(value) ||
+        typeof value === 'number' ||
+        typeof value === 'string'
+    );
+}
+
 function valueToSignal(value: unknown): unknown {
     if (value instanceof ModuleOutput) {
         return {
@@ -2846,10 +3372,11 @@ function valueToSignal(value: unknown): unknown {
             port: value.portName,
             type: 'cable',
         };
-    } else if (value === null || value === undefined) {
+    } else if (value === undefined) {
         // Silence: 0 becomes Signal::Volts(0.0) in Rust
         return 0;
     }
-    // It's a number
+    // A number, or null, which leaves an optional slot unset (a keyframe's
+    // position).
     return value;
 }

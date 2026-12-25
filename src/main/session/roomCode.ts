@@ -1,0 +1,94 @@
+import { createHash, createHmac, randomBytes, randomInt } from 'node:crypto';
+
+const ADJECTIVES = [
+    'amber',
+    'brine',
+    'cedar',
+    'coral',
+    'drift',
+    'dusk',
+    'ferry',
+    'flint',
+    'glint',
+    'kelp',
+    'mist',
+    'moss',
+    'north',
+    'ochre',
+    'pearl',
+    'quartz',
+    'reef',
+    'salt',
+    'shoal',
+    'slate',
+    'solar',
+    'spark',
+    'swell',
+    'tidal',
+];
+
+const NOUNS = [
+    'atoll',
+    'basin',
+    'cove',
+    'crest',
+    'delta',
+    'dune',
+    'fjord',
+    'harbor',
+    'inlet',
+    'jetty',
+    'lagoon',
+    'ledge',
+    'marsh',
+    'pier',
+    'plume',
+    'point',
+    'ridge',
+    'shelf',
+    'shore',
+    'sound',
+    'spit',
+    'spray',
+    'surf',
+    'tide',
+];
+
+/** Changes with the session protocol, so only peers that speak the same one meet. */
+const TOPIC_NAMESPACE = 'shoreline-session-v2:';
+const GUEST_KEY_NAMESPACE = 'shoreline-guest-v1:';
+
+/**
+ * Generate a human-readable room code with ~41 bits of entropy
+ * (`adj-noun-xxxxxxxx`, 24 * 24 * 2^32 ≈ 2.47e12 combinations).
+ */
+export function generateRoomCode(): string {
+    const adj = ADJECTIVES[randomInt(ADJECTIVES.length)];
+    const noun = NOUNS[randomInt(NOUNS.length)];
+    const token = randomBytes(4).toString('hex');
+    return `${adj}-${noun}-${token}`;
+}
+
+export function normalizeRoomCode(raw: string): string {
+    return raw.trim().toLowerCase().replace(/\s+/g, '-');
+}
+
+export function topicFromRoomCode(roomCode: string): Buffer {
+    const normalized = normalizeRoomCode(roomCode);
+    if (!normalized) {
+        throw new Error('Room code cannot be empty');
+    }
+    return createHash('sha256')
+        .update(TOPIC_NAMESPACE + normalized)
+        .digest();
+}
+
+/**
+ * The key a guest gives the host so a rejoin gets its old peer id back. It
+ * differs per room, so hosts cannot recognise a guest across sessions.
+ */
+export function guestKeyFor(roomCode: string, installIdentity: string): string {
+    return createHmac('sha256', installIdentity)
+        .update(GUEST_KEY_NAMESPACE + normalizeRoomCode(roomCode))
+        .digest('hex');
+}

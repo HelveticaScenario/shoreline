@@ -1,0 +1,19 @@
+/**
+ * Which kind of file each DSL call takes where: `$sampler('/…')` takes a WAV
+ * file, `$mi.sixOp`'s voice a DX7 voice, `$v.image` an image.
+ */
+
+import type { AssetKind } from '../assetFiles';
+
+/**
+ * The file kind each positional argument takes, by index, of every DSL call
+ * that takes a file, keyed by dotted call name (`$sampler`, `$v.image`).
+ */
+export type AssetArguments = Record<string, Record<number, AssetKind>>;
+
+/** The calls that take a file without being a module. */
+export const GLOBAL_ASSET_ARGUMENTS: AssetArguments = {
+    '$v.image': { 0: 'image' },
+    '$v.video': { 0: 'video' },
+    $wavMeta: { 0: 'wav' },
+};

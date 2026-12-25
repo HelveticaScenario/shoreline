@@ -1,18 +1,30 @@
-/**
- * Line offset for DSL code wrapper.
- * The executePatchScript creates a script body with 'use strict' which adds
- * lines before user code.  This offset is configured by executor.ts at
- * runtime via `setDSLWrapperLineOffset`.
- */
-let dslWrapperLineOffset = 2;
+import type {
+    PatchLocation,
+    PatchPositions,
+    RunTableCall,
+} from '@shoreline/lang';
 
-export function setDSLWrapperLineOffset(offset: number): void {
-    dslWrapperLineOffset = offset;
+/** The lines of the script before the patch's own. */
+let wrapperLines = 0;
+/** Reads the running script's positions as the patch's. */
+let positions: PatchPositions | null = null;
+
+/** Set what the positions of the script that runs mean, or that none does. */
+export function setRunningPatch(
+    patch: { positions: PatchPositions; wrapperLines: number } | null,
+): void {
+    positions = patch?.positions ?? null;
+    wrapperLines = patch?.wrapperLines ?? 0;
 }
 
-type SourceLocation = { line: number; column: number };
+/** The call the running patch has at `location`. */
+export function runningCallAt(
+    location: PatchLocation | undefined,
+): RunTableCall | undefined {
+    return location && positions?.callAt(location);
+}
 
-let pinnedLocation: SourceLocation | undefined;
+let pinnedLocation: PatchLocation | undefined;
 
 /**
  * Run `body` with every capture inside it reading `location`: a call made on
@@ -20,7 +32,7 @@ let pinnedLocation: SourceLocation | undefined;
  * that happened to trigger it.
  */
 export function withSourceLocation<T>(
-    location: SourceLocation | undefined,
+    location: PatchLocation | undefined,
     body: () => T,
 ): T {
     if (!location) {
@@ -36,43 +48,34 @@ export function withSourceLocation<T>(
 }
 
 /**
- * Capture source location from the current stack trace.
- * Looks for the `<anonymous>` frame which corresponds to DSL code executed
- * in the vm script compiled by `executePatchScript` (the default vm script
- * filename is `evalmachine.<anonymous>`).
+ * The place in the patch that called in, from the current stack trace: its
+ * innermost frame in the vm script compiled by `executePatchScript`, whose
+ * default filename is `evalmachine.<anonymous>`.
  *
- * Returns `undefined` if the source location cannot be determined.
+ * Returns `undefined` if the place cannot be determined.
  */
-export function captureSourceLocation(): SourceLocation | undefined {
+export function captureSourceLocation(): PatchLocation | undefined {
     if (pinnedLocation) {
         return pinnedLocation;
     }
     const stackHolder: { stack?: string } = {};
     Error.captureStackTrace(stackHolder, captureSourceLocation);
-
-    if (!stackHolder.stack) {
-        return undefined;
-    }
-
-    const location = scriptLocationIn(stackHolder.stack);
-    return location?.column === undefined
+    return stackHolder.stack === undefined
         ? undefined
-        : { column: location.column, line: location.line };
+        : patchLocationIn(stackHolder.stack);
 }
 
 /**
- * Where in the patch source an error thrown while compiling or running the
- * patch script points: a SyntaxError's stack opens with the script's line,
- * and any other error's innermost script frame is the call the user wrote.
+ * Where in the patch an error thrown while compiling or running the patch
+ * script points: at the call the patch wrote, or for a SyntaxError at the text
+ * V8 refuses.
  */
-export function errorSourceLocation(
-    error: unknown,
-): { line: number; column?: number } | undefined {
+export function errorSourceLocation(error: unknown): PatchLocation | undefined {
     const stack =
         typeof error === 'object' && error !== null
             ? (error as { stack?: unknown }).stack
             : undefined;
-    return typeof stack === 'string' ? scriptLocationIn(stack) : undefined;
+    return typeof stack === 'string' ? patchLocationIn(stack) : undefined;
 }
 
 /** ` (line N)` for an error message about `location`, or nothing without one. */
@@ -81,22 +84,25 @@ export function lineSuffix(location: { line: number } | undefined): string {
 }
 
 /**
- * The first patch-source position in a stack: frames of the vm script
- * compiled by `executePatchScript` read `evalmachine.<anonymous>:line:column`,
- * and a SyntaxError's header gives only the line.
+ * The first place of the script in a stack. A frame reads
+ * `evalmachine.<anonymous>:line:column`, and a SyntaxError opens with
+ * `evalmachine.<anonymous>:line`, that line's text, and carets under the error.
  */
-function scriptLocationIn(
-    stack: string,
-): { line: number; column?: number } | undefined {
-    for (const match of stack.matchAll(/<anonymous>:(\d+)(?::(\d+))?/g)) {
-        const line = parseInt(match[1], 10) - dslWrapperLineOffset;
-        if (line > 0) {
-            return {
-                column:
-                    match[2] === undefined ? undefined : parseInt(match[2], 10),
-                line,
-            };
-        }
+const SCRIPT_PLACE = /<anonymous>:(\d+)(?::(\d+)|\n[^\n]*\n([ \t]*)\^)/;
+
+function patchLocationIn(stack: string): PatchLocation | undefined {
+    if (!positions) {
+        return undefined;
     }
-    return undefined;
+    const found = SCRIPT_PLACE.exec(stack);
+    if (!found) {
+        return undefined;
+    }
+    const [, scriptLine, scriptColumn, caretIndent] = found;
+    return positions.ofRuntime(
+        Number(scriptLine) - wrapperLines,
+        scriptColumn === undefined
+            ? caretIndent.length + 1
+            : Number(scriptColumn),
+    );
 }

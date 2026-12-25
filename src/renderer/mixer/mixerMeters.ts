@@ -10,7 +10,6 @@ import {
     updateBallistics,
     voltsToDb,
 } from '../app/vuMeter';
-import { readVuMeterColors, type VuMeterColors } from '../app/vuMeterColors';
 import { type KnobRange, paintKnob } from './knobPaint';
 import { type KnobId, knobControl } from './mixerKnobId';
 import type { MixerStore } from './mixerStore';
@@ -139,14 +138,7 @@ export class MixerMeters {
                 : output && output.gain.value !== null
                   ? outGainToDb(output.gain.value)
                   : null;
-        this.paint(
-            key,
-            meter.canvas,
-            channels,
-            gainDb,
-            output,
-            readVuMeterColors(),
-        );
+        this.paint(key, meter.canvas, channels, gainDb, output);
     }
 
     /** A stopped engine makes no sound: every meter falls to silence. The
@@ -170,7 +162,6 @@ export class MixerMeters {
         }
         const frameByModule = new Map(frames.map((f) => [f.moduleId, f]));
         const outputByKey = new Map(this.store.outputs.map((o) => [o.key, o]));
-        const colors = readVuMeterColors();
         const now = performance.now();
         for (const [key, meter] of this.canvases) {
             const frame = frameByModule.get(meter.moduleId);
@@ -211,7 +202,6 @@ export class MixerMeters {
                 channels,
                 gainValue === null ? null : outGainToDb(gainValue),
                 output,
-                colors,
             );
             if (frame.controls && output) {
                 this.paintKnobs(output, frame.controls);
@@ -234,13 +224,11 @@ export class MixerMeters {
         channels: ChannelLevels[],
         gainDb: number | null,
         output: VuMeterDef | undefined,
-        colors: VuMeterColors,
     ): void {
         const ghostGain = this.store.ghost(key)?.gain;
         drawVuMeter(
             canvas,
             channels,
-            colors,
             gainDb,
             output?.gain.locked === true,
             ghostGain !== undefined ? outGainToDb(ghostGain) : null,

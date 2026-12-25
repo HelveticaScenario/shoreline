@@ -1,0 +1,15 @@
+[package]
+name = "modular_filters_fx_dsp"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = []
+test-hooks = []
+
+[dependencies]
+modular_dsp_common = { path = "../modular_dsp_common" }
+wide = "1.7.1"
+
+[lints]
+workspace = true

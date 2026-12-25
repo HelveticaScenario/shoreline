@@ -11,7 +11,6 @@ describe('$arrange builder', () => {
         );
 
         expect(isKind(r, 'ArrangePattern')).toBe(true);
-        expect(r.__kind).toBe('ArrangePattern');
         expect(r.sections).toHaveLength(2);
 
         expect(r.sections[0].cycles).toBe(2);

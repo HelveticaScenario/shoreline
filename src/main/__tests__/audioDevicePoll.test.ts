@@ -1,6 +1,7 @@
 import type { DeviceReport, PatchGraph } from '@modular/core';
 import { describe, expect, test, vi } from 'vitest';
 import { AppliedPatchState } from '../appliedPatchState';
+import { PatchRuns } from '../dsl/patchRuns';
 import {
     appliedSettingsNotice,
     pollAudioDevices,
@@ -27,12 +28,34 @@ function fakeSynth(polled: DeviceReport | null, stopped: boolean) {
     };
 }
 
+const poll = (
+    synth: ReturnType<typeof fakeSynth>,
+    applied: AppliedPatchState,
+    runs = new PatchRuns(() => null),
+) => pollAudioDevices(synth, applied, runs);
+
+/** A run that waits for its patch to compile, which `finish` ends. */
+function waitingRun() {
+    const runs = new PatchRuns(() => null);
+    let finish = () => {};
+    const result = runs.run(
+        false,
+        (signal) =>
+            new Promise<void>((resolve) => {
+                finish = resolve;
+                signal.addEventListener('abort', () => resolve());
+            }),
+        () => 'ran',
+    );
+    return { finish: () => finish(), result, runs };
+}
+
 describe('pollAudioDevices', () => {
     test('a poll that changes nothing leaves the engine alone', () => {
         const applied = new AppliedPatchState();
         applied.record(graph, 'song', 1);
 
-        expect(pollAudioDevices(fakeSynth(null, false), applied)).toBeNull();
+        expect(poll(fakeSynth(null, false), applied)).toBeNull();
         expect(applied.baseline(1).patchGraph).not.toBeNull();
     });
 
@@ -40,10 +63,9 @@ describe('pollAudioDevices', () => {
         const applied = new AppliedPatchState();
         applied.record(graph, 'song', 1);
 
-        expect(
-            pollAudioDevices(fakeSynth(report(), false), applied)
-                ?.stoppedPlayback,
-        ).toBe(true);
+        expect(poll(fakeSynth(report(), false), applied)?.stoppedPlayback).toBe(
+            true,
+        );
         expect(applied.baseline(1).patchGraph).toBeNull();
     });
 
@@ -52,7 +74,7 @@ describe('pollAudioDevices', () => {
         applied.record(graph, 'song', 1);
         const synth = fakeSynth(report({ engineReset: false }), false);
 
-        expect(pollAudioDevices(synth, applied)?.stoppedPlayback).toBe(false);
+        expect(poll(synth, applied)?.stoppedPlayback).toBe(false);
         expect(synth.stop).not.toHaveBeenCalled();
         expect(applied.baseline(1).patchGraph).not.toBeNull();
     });
@@ -65,7 +87,7 @@ describe('pollAudioDevices', () => {
             false,
         );
 
-        expect(pollAudioDevices(synth, applied)).toMatchObject({
+        expect(poll(synth, applied)).toMatchObject({
             engineReset: false,
             stoppedPlayback: false,
         });
@@ -75,7 +97,7 @@ describe('pollAudioDevices', () => {
 
     test('a move while stopped stops nothing', () => {
         expect(
-            pollAudioDevices(fakeSynth(report(), true), new AppliedPatchState())
+            poll(fakeSynth(report(), true), new AppliedPatchState())
                 ?.stoppedPlayback,
         ).toBe(false);
     });
@@ -88,7 +110,7 @@ describe('pollAudioDevices', () => {
             false,
         );
 
-        expect(pollAudioDevices(synth, applied)?.stoppedPlayback).toBe(false);
+        expect(poll(synth, applied)?.stoppedPlayback).toBe(false);
         expect(synth.stop).not.toHaveBeenCalled();
         expect(applied.baseline(1).patchGraph).not.toBeNull();
     });
@@ -101,10 +123,32 @@ describe('pollAudioDevices', () => {
             false,
         );
 
-        expect(pollAudioDevices(synth, applied)?.stoppedPlayback).toBe(true);
+        expect(poll(synth, applied)?.stoppedPlayback).toBe(true);
         expect(synth.stop).toHaveBeenCalled();
         expect(applied.baseline(1).patchGraph).toBeNull();
     });
+
+    test.each([
+        ['stops playback', report(), false],
+        ['leaves no output', report({ outputLost: true }), true],
+    ])('a move that %s ends a waiting run', async (_name, polled, stopped) => {
+        const { result, runs } = waitingRun();
+        poll(fakeSynth(polled, stopped), new AppliedPatchState(), runs);
+        await expect(result).resolves.toBeNull();
+    });
+
+    test.each([
+        ['stops nothing', report(), true],
+        ['plays on', report({ engineReset: false }), false],
+    ])(
+        'a move that %s leaves a waiting run',
+        async (_name, polled, stopped) => {
+            const { finish, result, runs } = waitingRun();
+            poll(fakeSynth(polled, stopped), new AppliedPatchState(), runs);
+            finish();
+            await expect(result).resolves.toBe('ran');
+        },
+    );
 });
 
 describe('audioDeviceNotice', () => {

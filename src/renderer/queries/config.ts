@@ -3,41 +3,41 @@ import type { AppConfig } from '../../shared/ipcTypes';
 import electronAPI from '../electronAPI';
 import { queryClient } from './client';
 
-/** The config file. It is never stale: `watchConfig` replaces it on every
- *  change to the file, from this window or outside it. */
+/** The config file, read once. `watchConfig` keeps it current from then on. */
 export const configQuery = queryOptions({
     queryFn: () => electronAPI.config.read(),
     queryKey: ['config'],
     staleTime: Infinity,
 });
 
-const EMPTY_CONFIG: AppConfig = {};
+const UNREAD_CONFIG: AppConfig = {};
 
-/** Keeps the cached config equal to the file for the life of the window. */
+/** Follows every change to the config file, hand edits included. */
 export function watchConfig(): void {
     electronAPI.config.onChange((config) => {
+        // A first read still in flight may hold the file as it was before
+        // this change, so its reply must not land on top.
+        void queryClient.cancelQueries({ queryKey: configQuery.queryKey });
         queryClient.setQueryData(configQuery.queryKey, config);
     });
 }
 
-/**
- * The config file, empty until it has been read, and whether it has been
- * read.
- */
+/** The config file and whether it has been read; it is empty until then. */
 export function useConfig(): { config: AppConfig; loaded: boolean } {
-    const { data, isSuccess } = useQuery(configQuery);
-    return { config: data ?? EMPTY_CONFIG, loaded: isSuccess };
+    const { data } = useQuery(configQuery);
+    return { config: data ?? UNREAD_CONFIG, loaded: data !== undefined };
 }
 
 /**
  * Merges `partial` into the config and saves it. Only the changed fields are
- * written, so a copy that has not yet caught up with another edit never
- * writes that edit back over.
+ * written, so a copy that has not yet caught up with another edit never writes
+ * that edit back over. Before the first read the cache is left alone, since
+ * `partial` alone would pass for the whole file.
  */
 export function changeConfig(partial: Partial<AppConfig>): void {
-    queryClient.setQueryData(configQuery.queryKey, (prev) => ({
-        ...prev,
-        ...partial,
-    }));
+    queryClient.setQueryData(
+        configQuery.queryKey,
+        (config) => config && { ...config, ...partial },
+    );
     electronAPI.config.write(partial).catch(console.error);
 }

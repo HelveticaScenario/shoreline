@@ -28,6 +28,14 @@ These are your own shortcuts, so if you change one in `keybindings.json`
 | `bass$2m:`    | in mono on output 2          |
 | `kick$drums:` | into the group track `drums` |
 
+## Names
+
+| Write                      | Means                                 |
+| -------------------------- | ------------------------------------- |
+| `` const seq = $`c e` ``   | a name any track can use |
+| `` $sine(seq := $`c e`) `` | a name for use in the same track |
+| `$sine(seq: Pattern := …)` | the same, with a type                 |
+
 ## Pitches
 
 | Write          | Plays                        |

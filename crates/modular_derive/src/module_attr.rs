@@ -15,7 +15,7 @@ struct ModuleAttr {
     /// Custom function to derive lane count from params struct.
     /// The function must have signature: fn(&ParamsStruct) -> Option<usize>
     lanes_derive: Option<syn::Path>,
-    /// Path to the module's `crate::module_docs::ModuleDocs` const.
+    /// Path to the module's `::modular_runtime::module_docs::ModuleDocs` const.
     docs: syn::Path,
 }
 
@@ -49,7 +49,7 @@ impl syn::parse::Parse for ArgAttr {
 ///     experimental,
 /// )]
 /// ```
-pub struct ModuleAttrArgs {
+pub(crate) struct ModuleAttrArgs {
     module: ModuleAttr,
     args: Vec<ArgAttr>,
     stateful: bool,
@@ -236,7 +236,7 @@ impl syn::parse::Parse for ModuleAttrArgs {
 ///     // has_init,      // has fn init(&mut self, sample_rate: f32)
 ///     // block,         // also has fn process_block(&mut self, outputs, range,
 ///     //                // sample_rate: f32) -> Option<()>, run in Block mode
-///     //                // (see crate::block_input)
+///     //                // (see ::modular_runtime::block_input)
 ///     // experimental,  // API and sound may still change; shown to users
 ///     //                // in editor docs
 /// )]
@@ -251,7 +251,7 @@ impl syn::parse::Parse for ModuleAttrArgs {
 /// per-field initialization in the constructor: `params` comes from deserialization,
 /// `_lane_count` from the computed lane count, and all other fields use
 /// `Default::default()` on their individual types.
-pub fn module_impl(attr: TokenStream, item: TokenStream) -> TokenStream {
+pub(crate) fn module_impl(attr: TokenStream, item: TokenStream) -> TokenStream {
     let attr_args = syn::parse_macro_input!(attr as ModuleAttrArgs);
     let mut ast: DeriveInput = syn::parse_macro_input!(item as DeriveInput);
 
@@ -289,7 +289,7 @@ pub fn module_impl(attr: TokenStream, item: TokenStream) -> TokenStream {
             .map(|f| f.ty.clone());
         if let Some(outputs_ty) = outputs_ty {
             let field: syn::Field = syn::parse_quote! {
-                pub _connected: <#outputs_ty as crate::types::OutputStruct>::Connected
+                pub _connected: <#outputs_ty as ::modular_runtime::types::OutputStruct>::Connected
             };
             fields.named.push(field);
         }
@@ -363,7 +363,7 @@ fn impl_module_macro_attr(
         .map(|arg| {
             let arg_name = arg.name.to_string();
             quote! {
-                crate::types::PositionalArg {
+                ::modular_runtime::types::PositionalArg {
                     name: #arg_name.to_string(),
                 }
             }
@@ -539,21 +539,21 @@ fn impl_module_macro_attr(
     let is_stateful = attr_args.stateful;
     let experimental = attr_args.experimental;
     let stereo_mode = match attr_args.stereo.as_ref().map(|i| i.to_string()).as_deref() {
-        Some("mono") => quote! { crate::types::StereoMode::Mono },
-        Some("derived") => quote! { crate::types::StereoMode::Derived },
-        Some(_) => quote! { crate::types::StereoMode::Stereo },
-        None => quote! { crate::types::StereoMode::Lift },
+        Some("mono") => quote! { ::modular_runtime::types::StereoMode::Mono },
+        Some("derived") => quote! { ::modular_runtime::types::StereoMode::Derived },
+        Some(_) => quote! { ::modular_runtime::types::StereoMode::Stereo },
+        None => quote! { ::modular_runtime::types::StereoMode::Lift },
     };
 
     // Editor-state publishing. Only stateful modules opt in; they write their
     // live state into a pre-allocated, type-erased slot on the audio thread
     // without allocating. The immutable metadata is built and merged on the main
-    // thread (see crate::module_state). Non-stateful modules produce nothing.
+    // thread (see ::modular_runtime::module_state). Non-stateful modules produce nothing.
     let write_module_state_impl = if is_stateful {
         quote! {
-            fn write_module_state(&self, out: &mut dyn crate::module_state::ModuleLiveState) {
-                use crate::types::StatefulModule;
-                // SAFETY: Audio thread has exclusive access. See crate::types module documentation.
+            fn write_module_state(&self, out: &mut dyn ::modular_runtime::module_state::ModuleLiveState) {
+                use ::modular_runtime::types::StatefulModule;
+                // SAFETY: Audio thread has exclusive access. See ::modular_runtime::types module documentation.
                 let module = unsafe { &*self.module.get() };
                 module.write_module_state(out);
             }
@@ -578,7 +578,7 @@ fn impl_module_macro_attr(
         quote! {
             fn prepare_resources(
                 &self,
-                wav_data: &std::collections::HashMap<String, std::sync::Arc<crate::types::WavData>>,
+                wav_data: &std::collections::HashMap<String, std::sync::Arc<::modular_runtime::types::WavData>>,
             ) {
                 // SAFETY: Called on the main thread between construction and
                 // queueing the module for the audio thread. No other
@@ -595,8 +595,8 @@ fn impl_module_macro_attr(
     let on_patch_update_impl = if attr_args.patch_update {
         quote! {
             fn on_patch_update(&self) {
-                use crate::types::PatchUpdateHandler;
-                // SAFETY: Audio thread has exclusive access. See crate::types module documentation.
+                use ::modular_runtime::types::PatchUpdateHandler;
+                // SAFETY: Audio thread has exclusive access. See ::modular_runtime::types module documentation.
                 let module = unsafe { &mut *self.module.get() };
                 PatchUpdateHandler::on_patch_update(module);
             }
@@ -610,7 +610,7 @@ fn impl_module_macro_attr(
     // Check for clock_sync flag
     let clock_sync_impl = if attr_args.clock_sync {
         quote! {
-            fn sync_external_clock(&self, state: crate::types::ExternalClockState) {
+            fn sync_external_clock(&self, state: ::modular_runtime::types::ExternalClockState) {
                 let module = unsafe { &mut *self.module.get() };
                 module.sync_external_clock_impl(state);
             }
@@ -660,7 +660,7 @@ fn impl_module_macro_attr(
                     let lane = k / new_channels;
                     if side >= old_channels && lane * old_channels < old_len {
                         let (left, rest) = new_inner.lane_state.split_at_mut(k);
-                        crate::types::SeedSide::seed_side(&mut rest[0], &left[k - side]);
+                        ::modular_runtime::types::SeedSide::seed_side(&mut rest[0], &left[k - side]);
                     }
                 }
             }
@@ -733,7 +733,7 @@ fn impl_module_macro_attr(
                             fn #lane_count_fn_name(params: &#params_struct_name) -> usize {
                                 let param_value = params.#param_ident;
                                 if param_value > 0 {
-                                    param_value.clamp(1, crate::poly::PORT_MAX_LANES)
+                                    param_value.clamp(1, ::modular_runtime::poly::PORT_MAX_LANES)
                                 } else {
                                     #default
                                 }
@@ -744,7 +744,7 @@ fn impl_module_macro_attr(
                         quote! {
                             #[inline]
                             fn #lane_count_fn_name(params: &#params_struct_name) -> usize {
-                                params.#param_ident.clamp(1, crate::poly::PORT_MAX_LANES)
+                                params.#param_ident.clamp(1, ::modular_runtime::poly::PORT_MAX_LANES)
                             }
                         }
                     }
@@ -754,10 +754,10 @@ fn impl_module_macro_attr(
                 quote! {
                     #[inline]
                     fn #lane_count_fn_name(params: &#params_struct_name) -> usize {
-                        use crate::types::PolySignalFields;
+                        use ::modular_runtime::types::PolySignalFields;
                         let fields = params.poly_signal_fields();
-                        let refs: Vec<&crate::poly::PolySignal> = fields.into_iter().collect();
-                        crate::poly::PolySignal::max_lanes(&refs).max(1) as usize
+                        let refs: Vec<&::modular_runtime::poly::PolySignal> = fields.into_iter().collect();
+                        ::modular_runtime::poly::PolySignal::max_lanes(&refs).max(1) as usize
                     }
                 }
             }
@@ -787,8 +787,8 @@ fn impl_module_macro_attr(
     // single call site to inline into.
     let process_loop = if attr_args.block {
         quote! {
-            let block = self.mode == crate::types::ProcessingMode::Block && !self.f64_outputs;
-            // SAFETY: Audio thread has exclusive access. See crate::types
+            let block = self.mode == ::modular_runtime::types::ProcessingMode::Block && !self.f64_outputs;
+            // SAFETY: Audio thread has exclusive access. See ::modular_runtime::types
             // module documentation. Each call's borrows end with the call.
             let process = |range: std::ops::Range<usize>| unsafe {
                 (*self.module.get()).process_block(
@@ -802,13 +802,13 @@ fn impl_module_macro_attr(
                 start = target;
             }
             // Block mode retries in sub-ranges short enough for every input
-            // to resolve (see crate::block_input), halving the length while a
+            // to resolve (see ::modular_runtime::block_input), halving the length while a
             // sub-range is declined; a single slot that is still declined runs
             // `update`. Feedback cycles (Sample mode) run `update` one slot at
             // a time, so each read sees the cycle's previous slot.
             let mut step = if block {
                 let lanes = unsafe { (*self.module.get())._lane_count.max(1) };
-                (crate::block_input::SCRATCH_LEN / lanes).max(1)
+                (::modular_runtime::block_input::SCRATCH_LEN / lanes).max(1)
             } else {
                 0
             };
@@ -862,7 +862,7 @@ fn impl_module_macro_attr(
             /// the module ships, so current from `on_patch_update` on but not
             /// in `init`; every output is connected until a patch settles.
             #[inline]
-            pub fn connected(&self) -> <#outputs_ty as crate::types::OutputStruct>::Connected {
+            pub fn connected(&self) -> <#outputs_ty as ::modular_runtime::types::OutputStruct>::Connected {
                 self._connected
             }
 
@@ -933,7 +933,7 @@ fn impl_module_macro_attr(
             /// detection. Block-mode wrappers compute the entire block on
             /// first request; Sample-mode wrappers compute one sample per
             /// request (used for modules inside feedback cycles).
-            mode: crate::types::ProcessingMode,
+            mode: ::modular_runtime::types::ProcessingMode,
             /// Whether the `precision = inherit` outputs are f64. Block inputs
             /// resolve at f32, so such a module always runs `update`.
             f64_outputs: bool,
@@ -963,18 +963,18 @@ fn impl_module_macro_attr(
                     // callback's render ceiling: state that advances beyond
                     // the emit boundary would be transferred "from the
                     // future" by a mid-block patch swap.
-                    crate::types::ProcessingMode::Block => {
-                        self.block_size.min(crate::types::block_render_ceiling())
+                    ::modular_runtime::types::ProcessingMode::Block => {
+                        self.block_size.min(::modular_runtime::types::block_render_ceiling())
                     }
                     // Inclusive — process up through the requested slot.
-                    crate::types::ProcessingMode::Sample => index + 1,
+                    ::modular_runtime::types::ProcessingMode::Sample => index + 1,
                 };
-                crate::types::Sampleable::ensure_processed_to(self, target);
+                ::modular_runtime::types::Sampleable::ensure_processed_to(self, target);
                 index
             }
         }
 
-        impl crate::types::Sampleable for #struct_name {
+        impl ::modular_runtime::types::Sampleable for #struct_name {
             fn start_block(&self) {
                 self.index.set(0);
                 // Let modules with circular-buffer outputs (e.g. BufferWrite)
@@ -983,7 +983,7 @@ fn impl_module_macro_attr(
                 // `current_block_index()`.
                 unsafe {
                     let module = &mut *self.module.get();
-                    crate::types::OutputStruct::tick_buffers(
+                    ::modular_runtime::types::OutputStruct::tick_buffers(
                         &mut module.outputs,
                         self.block_size,
                     );
@@ -1007,7 +1007,7 @@ fn impl_module_macro_attr(
                 if self.computing.get() {
                     return;
                 }
-                let _prof_active = crate::profiling::push_frame(&self.id, self.mode);
+                let _prof_active = ::modular_runtime::profiling::push_frame(&self.id, self.mode);
                 self.computing.set(true);
                 // Keep adjacent to the loop below — `pop_frame` reports
                 // `index - start_index` as samples processed, so any code
@@ -1022,7 +1022,7 @@ fn impl_module_macro_attr(
                 );
                 self.computing.set(false);
                 if _prof_active {
-                    crate::profiling::pop_frame((target - start_index) as u32);
+                    ::modular_runtime::profiling::pop_frame((target - start_index) as u32);
                 }
             }
 
@@ -1052,8 +1052,8 @@ fn impl_module_macro_attr(
                 outputs.get_at_f64(port_idx, lane, slot)
             }
 
-            fn port_view(&self, port: &str) -> Option<crate::types::PortView> {
-                if self.mode != crate::types::ProcessingMode::Block {
+            fn port_view(&self, port: &str) -> Option<::modular_runtime::types::PortView> {
+                if self.mode != ::modular_runtime::types::ProcessingMode::Block {
                     return None;
                 }
                 let port_idx = <#block_outputs_ty>::port_index(port)?;
@@ -1062,7 +1062,7 @@ fn impl_module_macro_attr(
                 if lanes == 0 {
                     return None;
                 }
-                Some(crate::types::PortView {
+                Some(::modular_runtime::types::PortView {
                     data,
                     lanes,
                     words,
@@ -1070,24 +1070,24 @@ fn impl_module_macro_attr(
                 })
             }
 
-            fn get_bounds_at(&self, port: &str, lane: usize, index: usize) -> crate::bounds::Bounds {
+            fn get_bounds_at(&self, port: &str, lane: usize, index: usize) -> ::modular_runtime::bounds::Bounds {
                 let Some(port_idx) = <#block_outputs_ty>::port_index(port) else {
-                    return crate::bounds::Bounds::UNBOUNDED;
+                    return ::modular_runtime::bounds::Bounds::UNBOUNDED;
                 };
                 let slot = self.readable_slot(index);
                 let outputs = unsafe { &*self.block_outputs.get() };
                 outputs.get_bounds_at(port_idx, lane, slot)
             }
 
-            fn port_bounds(&self, port: &str) -> crate::bounds::PortBounds {
+            fn port_bounds(&self, port: &str) -> ::modular_runtime::bounds::PortBounds {
                 let Some(port_idx) = <#block_outputs_ty>::port_index(port) else {
-                    return crate::bounds::PortBounds::Unbounded;
+                    return ::modular_runtime::bounds::PortBounds::Unbounded;
                 };
                 let outputs = unsafe { &*self.block_outputs.get() };
                 outputs.port_bounds(
                     port_idx,
                     &self.index,
-                    self.mode != crate::types::ProcessingMode::Block,
+                    self.mode != ::modular_runtime::types::ProcessingMode::Block,
                 )
             }
 
@@ -1099,41 +1099,41 @@ fn impl_module_macro_attr(
                 <#block_outputs_ty>::PORT_NAMES
             }
 
-            fn settle_params(&self, settled: &dyn crate::bounds::Settled) {
+            fn settle_params(&self, settled: &dyn ::modular_runtime::bounds::Settled) {
                 // SAFETY: as `bounded_outputs`.
                 let params = unsafe { &mut (*self.module.get()).params };
-                crate::types::BoundsInputs::settle(params, settled);
+                ::modular_runtime::types::BoundsInputs::settle(params, settled);
             }
 
-            fn bounded_outputs(&self, settled: &dyn crate::bounds::Settled) -> u64 {
+            fn bounded_outputs(&self, settled: &dyn ::modular_runtime::bounds::Settled) -> u64 {
                 // SAFETY: main thread, before the module is shipped to the
                 // audio thread; nothing else holds the inner module.
                 let module = unsafe { &*self.module.get() };
-                <#block_outputs_ty>::settled_mask(crate::types::BoundsInputs::inputs_bounded(
+                <#block_outputs_ty>::settled_mask(::modular_runtime::types::BoundsInputs::inputs_bounded(
                     &module.params,
                     settled,
                 ))
             }
 
-            fn ranged_outputs(&self, settled: &dyn crate::bounds::Settled) -> u64 {
+            fn ranged_outputs(&self, settled: &dyn ::modular_runtime::bounds::Settled) -> u64 {
                 // SAFETY: as `bounded_outputs`.
                 let module = unsafe { &*self.module.get() };
-                <#block_outputs_ty>::settled_mask(crate::types::BoundsInputs::inputs_ranged(
+                <#block_outputs_ty>::settled_mask(::modular_runtime::types::BoundsInputs::inputs_ranged(
                     &module.params,
                     settled,
                 ))
             }
 
-            fn bounds_sources(&self, demanded: u64) -> Vec<crate::types::CableSource> {
+            fn bounds_sources(&self, demanded: u64) -> Vec<::modular_runtime::types::CableSource> {
                 // SAFETY: as `bounded_outputs`.
                 let params = unsafe { &(*self.module.get()).params };
                 let mut sources = Vec::new();
-                let mut read = crate::types::BoundsInputs::bounds_read(params);
+                let mut read = ::modular_runtime::types::BoundsInputs::bounds_read(params);
                 if demanded & <#block_outputs_ty>::INPUT_BOUNDED_PORTS != 0 {
-                    read.extend(crate::types::BoundsInputs::bounds_inputs(params));
+                    read.extend(::modular_runtime::types::BoundsInputs::bounds_inputs(params));
                 }
                 for signal in read {
-                    crate::types::Connect::collect_cables(signal, &mut sources);
+                    ::modular_runtime::types::Connect::collect_cables(signal, &mut sources);
                 }
                 sources
             }
@@ -1141,15 +1141,15 @@ fn impl_module_macro_attr(
             fn make_bounded(&self, mask: u64) {
                 // SAFETY: as `bounded_outputs`.
                 unsafe {
-                    crate::types::OutputStruct::make_bounded(&mut (*self.module.get()).outputs, mask);
+                    ::modular_runtime::types::OutputStruct::make_bounded(&mut (*self.module.get()).outputs, mask);
                     (*self.block_outputs.get()).make_bounded(mask);
                 }
             }
 
-            fn collect_cables(&self, sink: &mut Vec<crate::types::CableSource>) {
+            fn collect_cables(&self, sink: &mut Vec<::modular_runtime::types::CableSource>) {
                 // SAFETY: as `bounded_outputs`.
                 let params = unsafe { &(*self.module.get()).params };
-                crate::types::Connect::collect_cables(params, sink);
+                ::modular_runtime::types::Connect::collect_cables(params, sink);
             }
 
             fn set_connected_outputs(&self, mask: u64) {
@@ -1157,7 +1157,7 @@ fn impl_module_macro_attr(
                 // SAFETY: as `bounded_outputs`.
                 unsafe {
                     (*self.module.get())._connected =
-                        <#outputs_ty as crate::types::OutputStruct>::connected(mask);
+                        <#outputs_ty as ::modular_runtime::types::OutputStruct>::connected(mask);
                 }
             }
 
@@ -1183,21 +1183,21 @@ fn impl_module_macro_attr(
             }
 
             fn get_module_type(&self) -> &str {
-                <#name as crate::types::Module>::MODULE_TYPE
+                <#name as ::modular_runtime::types::Module>::MODULE_TYPE
             }
 
             fn get_id(&self) -> &str {
                 &self.id
             }
 
-            fn connect(&self, patch: &crate::Patch) {
+            fn connect(&self, patch: &::modular_runtime::Patch) {
                 let module = unsafe { &mut *self.module.get() };
-                crate::types::Connect::connect(&mut module.params, patch);
+                ::modular_runtime::types::Connect::connect(&mut module.params, patch);
                 // After resolving cables, hand each cable a back-pointer to
                 // this wrapper's per-block index so it knows which sample
                 // slot to read from upstream at sample-time.
                 let index_ptr = &self.index as *const std::cell::Cell<usize>;
-                crate::types::Connect::inject_index_ptr(&mut module.params, index_ptr);
+                ::modular_runtime::types::Connect::inject_index_ptr(&mut module.params, index_ptr);
             }
 
             #on_patch_update_impl
@@ -1212,15 +1212,15 @@ fn impl_module_macro_attr(
                 self
             }
 
-            fn get_buffer_output(&self, port: &str) -> Option<&crate::BufferData> {
+            fn get_buffer_output(&self, port: &str) -> Option<&::modular_runtime::BufferData> {
                 let module = unsafe { &*self.module.get() };
-                crate::types::OutputStruct::get_buffer_output(&module.outputs, port)
+                ::modular_runtime::types::OutputStruct::get_buffer_output(&module.outputs, port)
             }
 
             fn transfer_state_from(
                 &self,
-                old: &dyn crate::types::Sampleable,
-                ids: &dyn crate::types::PreviousIds,
+                old: &dyn ::modular_runtime::types::Sampleable,
+                ids: &dyn ::modular_runtime::types::PreviousIds,
             ) {
                 if let Some(old_typed) = old.as_any().downcast_ref::<Self>() {
                     // Guard against self-aliasing: if old and new are the same box,
@@ -1238,14 +1238,14 @@ fn impl_module_macro_attr(
                     #transfer_state_body
                     let generation = old_typed.glide_generation.get().wrapping_add(1);
                     self.glide_generation.set(generation);
-                    crate::types::Connect::mark_glides(
+                    ::modular_runtime::types::Connect::mark_glides(
                         &mut new_inner.params,
                         Some(&old_inner.params),
                         generation,
                         ids,
                     );
                     // Transfer buffer data (no-op for modules without buffer outputs)
-                    crate::types::OutputStruct::transfer_buffers_from(
+                    ::modular_runtime::types::OutputStruct::transfer_buffers_from(
                         &mut new_inner.outputs,
                         &mut old_inner.outputs,
                     );
@@ -1274,13 +1274,13 @@ fn impl_module_macro_attr(
         fn #constructor_name(
             id: &str,
             sample_rate: f32,
-            deserialized: crate::params::DeserializedParams,
+            deserialized: ::modular_runtime::params::DeserializedParams,
             _block_size: usize,
-            _mode: crate::types::ProcessingMode,
-        ) -> napi::Result<Box<dyn crate::types::Sampleable>> {
+            _mode: ::modular_runtime::types::ProcessingMode,
+        ) -> ::modular_runtime::napi::Result<Box<dyn ::modular_runtime::types::Sampleable>> {
             let concrete_params = deserialized.params.into_any()
                 .downcast::<#params_struct_name>()
-                .map_err(|_| napi::Error::from_reason(
+                .map_err(|_| ::modular_runtime::napi::Error::from_reason(
                     format!("Failed to downcast params for module type {}", #module_name)
                 ))?;
 
@@ -1290,13 +1290,13 @@ fn impl_module_macro_attr(
             let mut inner = #name #static_ty_generics {
                 #(#module_field_inits),*
             };
-            crate::types::OutputStruct::set_all_lanes(&mut inner.outputs, deserialized.lane_count);
-            crate::types::OutputStruct::narrow_mono_outputs(&mut inner.outputs, deserialized.channels.max(1));
-            crate::types::OutputStruct::make_f64_outputs(&mut inner.outputs, deserialized.f64_inputs);
+            ::modular_runtime::types::OutputStruct::set_all_lanes(&mut inner.outputs, deserialized.lane_count);
+            ::modular_runtime::types::OutputStruct::narrow_mono_outputs(&mut inner.outputs, deserialized.channels.max(1));
+            ::modular_runtime::types::OutputStruct::make_f64_outputs(&mut inner.outputs, deserialized.f64_inputs);
             // Fill `#[default_connection]` inputs here, on the main thread:
             // the audio-thread `connect` must stay allocation-free, so it only
             // resolves connections that are already present.
-            crate::types::Connect::apply_default_connections(&mut inner.params);
+            ::modular_runtime::types::Connect::apply_default_connections(&mut inner.params);
 
             let sampleable = #struct_name {
                 id: id.to_owned(),
@@ -1320,47 +1320,47 @@ fn impl_module_macro_attr(
             Ok(Box::new(sampleable))
         }
 
-        impl #impl_generics crate::types::Module for #name #ty_generics #where_clause {
+        impl #impl_generics ::modular_runtime::types::Module for #name #ty_generics #where_clause {
             const MODULE_TYPE: &'static str = #module_name;
 
-            fn install_constructor(map: &mut std::collections::HashMap<String, crate::types::SampleableConstructor>) {
+            fn install_constructor(map: &mut std::collections::HashMap<String, ::modular_runtime::types::SampleableConstructor>) {
                 map.insert(Self::MODULE_TYPE.into(), Box::new(#constructor_name));
             }
 
-            fn install_params_deserializer(map: &mut std::collections::HashMap<String, crate::params::ParamsDeserializer>) {
-                fn deserializer(params: serde_json::Value) -> std::result::Result<crate::params::CachedParams, crate::param_errors::ModuleParamErrors> {
-                    let parsed: #params_struct_name = deserr::deserialize::<_, _, crate::param_errors::ModuleParamErrors>(params)?;
+            fn install_params_deserializer(map: &mut std::collections::HashMap<String, ::modular_runtime::params::ParamsDeserializer>) {
+                fn deserializer(params: serde_json::Value) -> std::result::Result<::modular_runtime::params::CachedParams, ::modular_runtime::param_errors::ModuleParamErrors> {
+                    let parsed: #params_struct_name = deserr::deserialize::<_, _, ::modular_runtime::param_errors::ModuleParamErrors>(params)?;
                     let lane_count = #lane_count_fn_name(&parsed);
-                    Ok(crate::params::CachedParams {
+                    Ok(::modular_runtime::params::CachedParams {
                         params: Box::new(parsed),
                         lane_count,
                     })
                 }
-                map.insert(Self::MODULE_TYPE.into(), deserializer as crate::params::ParamsDeserializer);
+                map.insert(Self::MODULE_TYPE.into(), deserializer as ::modular_runtime::params::ParamsDeserializer);
             }
 
-            fn get_schema() -> crate::types::ModuleSchema {
+            fn get_schema() -> ::modular_runtime::types::ModuleSchema {
                 let params_schema = schemars::schema_for!(#params_struct_name);
-                let outputs = <#outputs_ty as crate::types::OutputStruct>::schemas();
+                let outputs = <#outputs_ty as ::modular_runtime::types::OutputStruct>::schemas();
 
-                crate::types::ModuleSchema {
+                ::modular_runtime::types::ModuleSchema {
                     name: Self::MODULE_TYPE.to_string(),
-                    docs: crate::module_docs::ModuleDocsSchema::from(&#docs_path),
-                    params_schema: crate::types::SchemaContainer {
+                    docs: ::modular_runtime::module_docs::ModuleDocsSchema::from(&#docs_path),
+                    params_schema: ::modular_runtime::types::SchemaContainer {
                         schema: params_schema,
                     },
                     outputs,
-                    buffer_outputs: <#outputs_ty as crate::types::OutputStruct>::buffer_port_names(),
+                    buffer_outputs: <#outputs_ty as ::modular_runtime::types::OutputStruct>::buffer_port_names(),
                     signal_params: {
-                        let mut params = <#params_struct_name as crate::types::SignalParamMeta>::signal_param_schemas();
-                        if #stereo_mode == crate::types::StereoMode::Mono {
+                        let mut params = <#params_struct_name as ::modular_runtime::types::SignalParamMeta>::signal_param_schemas();
+                        if #stereo_mode == ::modular_runtime::types::StereoMode::Mono {
                             for param in &mut params {
                                 param.fold = !param.reads_sides;
                             }
                         }
                         params
                     },
-                    nested_folds: <#params_struct_name as crate::types::SignalParamMeta>::nested_fold_params(),
+                    nested_folds: <#params_struct_name as ::modular_runtime::types::SignalParamMeta>::nested_fold_params(),
                     positional_args: vec![
                         #(#positional_args_exprs),*
                     ],
@@ -1369,10 +1369,10 @@ fn impl_module_macro_attr(
                     lanes_param_default: #module_lanes_param_default,
                     experimental: #experimental,
                     stereo: #stereo_mode,
-                    declared_range: <#params_struct_name as crate::types::BoundsInputs>::DECLARED_RANGE
+                    declared_range: <#params_struct_name as ::modular_runtime::types::BoundsInputs>::DECLARED_RANGE
                         .map(|(min, max)| vec![min.to_string(), max.to_string()]),
-                    bounding_param: <#params_struct_name as crate::types::BoundsInputs>::BOUNDING_PARAM
-                        .map(|(name, values)| crate::types::BoundingParam {
+                    bounding_param: <#params_struct_name as ::modular_runtime::types::BoundsInputs>::BOUNDING_PARAM
+                        .map(|(name, values)| ::modular_runtime::types::BoundingParam {
                             name: name.to_string(),
                             values: values.iter().map(|v| v.to_string()).collect(),
                         }),

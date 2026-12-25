@@ -2,8 +2,8 @@
 export const PATCH_EXTENSION = '.sl';
 
 /**
- * Every extension the app opens, runs and stamps as a patch: `.sl`, plus the
- * `.mjs` and `.js` files patches are also kept in.
+ * Every extension the app opens, runs and stamps as a patch: `.sl`,
+ * plus the `.mjs` and `.js` files patches are also kept in.
  */
 const PATCH_EXTENSIONS = [PATCH_EXTENSION, '.mjs', '.js'];
 

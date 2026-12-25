@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { changeConfig, useConfig } from '../queries/config';
-import { useTheme } from '../themes/useTheme';
 import { performanceOutput } from '../video/PerformanceOutput';
 import { BUNDLED_FONTS } from '../../shared/fonts';
 import { useInstalledSystemFonts } from './fonts';
 import { PerformanceSettings } from './PerformanceSettings';
+import { Button } from './ui';
 import './Settings.css';
 import './PerformancePanel.css';
 
@@ -14,7 +14,6 @@ import './PerformancePanel.css';
  */
 export function PerformancePanel() {
     const { config } = useConfig();
-    const { themes } = useTheme();
     const systemFonts = useInstalledSystemFonts();
     const [open, setOpen] = useState(performanceOutput.isOpen);
 
@@ -28,15 +27,15 @@ export function PerformancePanel() {
 
     return (
         <div className="performance-panel">
-            <button
+            <Button
+                fullWidth
                 className="performance-panel-toggle"
                 onClick={() => performanceOutput.toggle()}
             >
                 {open ? 'Close Performance Window' : 'Open Performance Window'}
-            </button>
+            </Button>
             <PerformanceSettings
                 config={config}
-                themes={themes}
                 fontGroups={[
                     { fonts: BUNDLED_FONTS, label: 'Bundled' },
                     { fonts: systemFonts, label: 'System' },

@@ -113,10 +113,11 @@ export function expandSignalGroups(
     for (const name of wrappedNames) {
         const wrapper = params[name] as SignalGroup;
         const desc = schema.paramsByName?.[name];
-        if (!desc?.isPolySignalInput) {
-            const why = desc?.isLaneSumInput
-                ? 'is a mono (summing) input'
-                : 'is not a polyphonic signal input';
+        if (desc?.def !== 'PolySignal') {
+            const why =
+                desc?.def === 'LaneSum'
+                    ? 'is a mono (summing) input'
+                    : 'is not a polyphonic signal input';
             throw new Error(
                 `$g${wrapper.group}: parameter "${name}" of ${moduleType} ${why} — signal groups are not supported here`,
             );
@@ -127,7 +128,7 @@ export function expandSignalGroups(
     // group 0.
     const members: GroupMember[] = [];
     for (const desc of schema.params) {
-        if (!desc.isPolySignalInput) {
+        if (desc.def !== 'PolySignal') {
             continue;
         }
         const raw = params[desc.name];

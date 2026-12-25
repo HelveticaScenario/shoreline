@@ -1,8 +1,8 @@
 //! Dev-only runtime detector for heap allocation/deallocation on the audio thread.
 //!
-//! Gated behind the `alloc-detector` Cargo feature (off by default). `yarn start`
+//! Gated behind the `alloc-detector` Cargo feature (off by default). `pnpm start`
 //! never compiles it in — the default build installs no global allocator and is
-//! byte-identical. `yarn start:alloc` or `yarn build-native-alloc` builds with `--features=alloc-detector`,
+//! byte-identical. `pnpm start:alloc` or `pnpm build-native-alloc` builds with `--features=alloc-detector`,
 //! which installs [`AudioAllocDetector`] as the process `#[global_allocator]`.
 //!
 //! How it works: every allocation/deallocation in the native addon runs the real
@@ -116,14 +116,14 @@ static INIT: Once = Once::new();
 /// RAII guard marking the current thread as the audio thread for the detector's
 /// duration. Entered at the top of the cpal callback; dropped when the callback
 /// returns (including on a caught unwind, since it is bound outside `catch_unwind`).
-pub struct AudioThreadScope;
+pub(crate) struct AudioThreadScope;
 
 impl AudioThreadScope {
     /// Mark the current thread as the audio thread. Lazily builds the ring and
     /// spawns the logger thread on first use (a one-off cost on the first callback,
     /// acceptable for an opt-in diagnostic build), then sets the `ON_AUDIO` flag.
     #[inline]
-    pub fn enter() -> AudioThreadScope {
+    pub(crate) fn enter() -> AudioThreadScope {
         // Runs before `ON_AUDIO` is set, so the allocations it makes (ring buffer,
         // logger thread) are not recorded.
         INIT.call_once(init_detector);
@@ -516,7 +516,7 @@ fn logger_loop(mut consumer: Consumer<AllocEvent>) {
                     eprintln!(
                         "[alloc-detector] AUDIO-THREAD {kind} in module \"{name}\" — {} bytes \
                          (×{} since last report). Move allocation out of process()/update() into \
-                         init()/on_patch_update() (see CLAUDE.md lifecycle rules).",
+                         init()/on_patch_update() (see AGENTS.md lifecycle rules).",
                         offender.last_size, offender.pending,
                     );
                 }
@@ -558,7 +558,7 @@ fn logger_loop(mut consumer: Consumer<AllocEvent>) {
 /// The global allocator installed by the `alloc-detector` feature build. Every
 /// method delegates to `std::alloc::System` (so allocation behavior is unchanged)
 /// and then records the event via [`record_event`].
-pub struct AudioAllocDetector;
+pub(crate) struct AudioAllocDetector;
 
 // SAFETY: every method performs the real `System` operation first and returns its
 // result unchanged; `record_event` only reads thread-locals / atomics and pushes

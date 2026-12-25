@@ -2,7 +2,7 @@ import React, { useEffect, useRef, type RefObject } from 'react';
 import type { editor } from 'monaco-editor';
 import type { Monaco } from '../hooks/useCustomMonaco';
 import { placeContextMenuCaret } from '../keybindings/editorMenuItems';
-import { useTheme } from '../themes/useTheme';
+import { useSettings } from '../settings/useSettings';
 import {
     acquireExampleModel,
     releaseExampleModel,
@@ -94,9 +94,8 @@ function optionsFor(
 }
 
 /**
- * A docs example as a read-only editor laid over its static code: hover,
- * inlay hints and navigation as the patch editor gives them, and nothing
- * that edits.
+ * A docs example as a read-only editor laid over its static code, with the
+ * patch editor's hover and go to definition.
  */
 export const ExampleEditor: React.FC<ExampleEditorProps> = ({
     monaco,
@@ -105,7 +104,7 @@ export const ExampleEditor: React.FC<ExampleEditorProps> = ({
     onLive,
 }) => {
     const hostRef = useRef<HTMLDivElement>(null);
-    const { fontLigatures } = useTheme();
+    const { fontLigatures } = useSettings();
 
     useEffect(() => {
         const host = hostRef.current;

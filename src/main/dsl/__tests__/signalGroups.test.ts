@@ -5,9 +5,8 @@
 
 import { describe, expect, test } from 'vitest';
 import type { PatchGraph } from '@modular/core';
-import schemas from '@modular/core/schemas.json';
 import type { ParamDescriptor, ProcessedModuleSchema } from '../paramsSchema';
-import { executePatchScript } from '../executor';
+import { runPatch } from './runPatch';
 import {
     $g1,
     $g2,
@@ -18,10 +17,7 @@ import {
 } from '../signalGroups';
 
 function execPatch(source: string): PatchGraph {
-    return executePatchScript(source, schemas, {
-        sampleRate: 48_000,
-        workspaceRoot: '/workspace',
-    }).patch;
+    return runPatch(source).patch;
 }
 
 function findModule(patch: PatchGraph, moduleType: string) {
@@ -37,12 +33,11 @@ function polySchema(
 ): ProcessedModuleSchema {
     const params: ParamDescriptor[] = [
         ...names.map((name) => ({
+            def: 'PolySignal',
             name,
-            kind: 'polySignal' as const,
-            optional: true,
-            isPolySignalInput: true,
+            nullable: true,
         })),
-        ...extra.map((d) => ({ kind: 'unknown', optional: true, ...d })),
+        ...extra.map((d) => ({ def: null, nullable: true, ...d })),
     ] as ParamDescriptor[];
     const paramsByName: Record<string, ParamDescriptor> = {};
     for (const p of params) {
@@ -178,10 +173,7 @@ describe('expandSignalGroups', () => {
     });
 
     test('non-signal params are left alone and never expanded', () => {
-        const schema = polySchema(
-            ['a'],
-            [{ name: 'mode', kind: 'string' }, { name: 'steps' }],
-        );
+        const schema = polySchema(['a'], [{ name: 'mode' }, { name: 'steps' }]);
         const steps = [1, 2, 3, 4];
         const out = expandSignalGroups(
             { a: $g1([0, 1]), mode: 'wrap', steps },
@@ -198,8 +190,7 @@ describe('expandSignalGroups', () => {
             [
                 {
                     name: 'spread',
-                    kind: 'polySignal',
-                    isLaneSumInput: true,
+                    def: 'LaneSum',
                 },
             ],
         );
@@ -215,7 +206,7 @@ describe('expandSignalGroups', () => {
     });
 
     test('rejects a wrapper on a non-signal param', () => {
-        const schema = polySchema(['a'], [{ name: 'mode', kind: 'string' }]);
+        const schema = polySchema(['a'], [{ name: 'mode' }]);
         expect(() =>
             expandSignalGroups({ mode: $g2('wrap') }, schema, '$test'),
         ).toThrow(

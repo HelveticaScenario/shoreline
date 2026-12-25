@@ -1,5 +1,5 @@
 import type { editor, IRange } from 'monaco-editor';
-import { FIRST_LINE_COLUMN_OFFSET } from '../../shared/dsl/spanTypes';
+import type { DSLExecuteResult } from '../../shared/ipcTypes';
 import type { VideoPreviewSite } from '../../shared/video/videoGraph';
 import type { VideoPreviewZone } from '../types/editor';
 import { type ModelRanges, createModelRanges } from './modelAnchors';
@@ -20,9 +20,7 @@ export interface VideoPreviewAnchors {
 export function createVideoPreviewAnchors(
     editorInstance: editor.IStandaloneCodeEditor,
     sites: VideoPreviewSite[],
-    callSiteSpans:
-        | Record<string, { startLine: number; endLine: number }>
-        | undefined,
+    callEndLines: DSLExecuteResult['callEndLines'],
     file: string,
 ): VideoPreviewAnchors {
     const model = editorInstance.getModel();
@@ -31,17 +29,7 @@ export function createVideoPreviewAnchors(
         const loc = site.sourceLocation;
         const range =
             model && loc
-                ? resolveScopeCallRange(
-                      model,
-                      {
-                          column:
-                              loc.line === 1
-                                  ? loc.column - FIRST_LINE_COLUMN_OFFSET
-                                  : loc.column,
-                          line: loc.line,
-                      },
-                      callSiteSpans?.[`${loc.line}:${loc.column}`],
-                  )
+                ? resolveScopeCallRange(model, loc, callEndLines?.[loc.offset])
                 : null;
         if (range) {
             ranges.push(range);

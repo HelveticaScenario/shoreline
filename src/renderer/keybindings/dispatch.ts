@@ -1,9 +1,11 @@
 /**
  * Universal command dispatch shared by the keymap and the editor context
- * menu. A command id resolves in one of two ways:
+ * menu. A command id resolves in one of three ways:
  *
  *  1. A Shoreline registry command (`shoreline.*`) → run via `executeCommand`.
- *  2. Otherwise a Monaco command — a core editing command (`cursorDown`) or
+ *  2. A command of the part of the app holding the focus outside the editor,
+ *     such as undo in the Control Panel (see `surfaceCommands`).
+ *  3. Otherwise a Monaco command — a core editing command (`cursorDown`) or
  *     an editor action (`editor.action.*`) — dispatched to the active editor
  *     via `editor.trigger`, which handles both kinds plus clipboard.
  *
@@ -13,6 +15,8 @@
 import type { editor } from 'monaco-editor';
 
 import { executeCommand, getCommand } from './commands';
+import { isSurfaceCommand, runSurfaceCommand } from './surfaceCommands';
+import { runSessionUndoRedo } from '../session/sessionBridge';
 
 let activeEditor: editor.IStandaloneCodeEditor | null = null;
 
@@ -49,12 +53,21 @@ export function dispatchCommand(
         executeCommand(id, args);
         return true;
     }
+    if (runSurfaceCommand(id, args)) {
+        return true;
+    }
+    if (isSurfaceCommand(id)) {
+        return false;
+    }
     const ed = activeEditor;
     if (!ed) {
         return false;
     }
     if (options?.requireEditorFocus && !ed.hasTextFocus()) {
         return false;
+    }
+    if ((id === 'undo' || id === 'redo') && runSessionUndoRedo(id)) {
+        return true;
     }
     // `trigger` routes editor actions (incl. registerAction2 commands via the
     // command service), core editor commands, and clipboard; the source

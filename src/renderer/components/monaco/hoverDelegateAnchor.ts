@@ -1,9 +1,5 @@
 import type * as Monaco from 'monaco-editor';
-// monaco-editor ships types only for its main entry; allowJs resolves this
-// deep ESM file directly, so an ambient declare-module is ignored. The symbol
-// is typed `any`; the calls below are trivial.
-// @ts-expect-error -- no shipped types for this deep ESM path (monaco-editor#4612)
-import { getDefaultHoverDelegate } from 'monaco-editor/esm/vs/base/browser/ui/hover/hoverDelegateFactory.js';
+import { getDefaultHoverDelegate } from '@codingame/monaco-vscode-api/vscode/vs/base/browser/ui/hover/hoverDelegateFactory';
 
 let anchorEditor: Monaco.editor.IStandaloneCodeEditor | undefined;
 

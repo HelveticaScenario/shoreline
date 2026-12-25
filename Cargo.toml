@@ -1,11 +1,35 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/modular_dsp_common",
+    "crates/modular_pattern",
+    "crates/modular_drums_dsp",
+    "crates/modular_mi_dsp",
+    "crates/modular_filters_fx_dsp",
+    "crates/modular_runtime",
+    "crates/modular_mod_utilities",
+    "crates/modular_mod_drums",
+    "crates/modular_mod_mi",
+    "crates/modular_mod_filters",
+    "crates/modular_mod_fx",
+    "crates/modular_mod_core",
     "crates/modular_core",
     "crates/modular_derive",
     "crates/modular",
 ]
 default-members = [
+    "crates/modular_dsp_common",
+    "crates/modular_pattern",
+    "crates/modular_drums_dsp",
+    "crates/modular_mi_dsp",
+    "crates/modular_filters_fx_dsp",
+    "crates/modular_runtime",
+    "crates/modular_mod_utilities",
+    "crates/modular_mod_drums",
+    "crates/modular_mod_mi",
+    "crates/modular_mod_filters",
+    "crates/modular_mod_fx",
+    "crates/modular_mod_core",
     "crates/modular_core",
     "crates/modular_derive",
     "crates/modular",
@@ -13,6 +37,9 @@ default-members = [
 
 [workspace.dependencies]
 profiling = "1.0"
+
+[workspace.lints.rust]
+unreachable_pub = "deny"
 
 [workspace.lints.clippy]
 all = "deny"
@@ -48,3 +75,19 @@ opt-level = 1
 inherits = "release"
 strip = "none"
 debug = 1
+
+# `pnpm start` and `pnpm build-native`: release speed within a few percent
+# (thin-local LTO across codegen units, no cross-crate LTO) with incremental
+# rebuilds. Never measure performance on it. On macOS `scripts/napi-build.mjs`
+# keeps its debug info in the object files, so a rebuild writes no `.dSYM`.
+[profile.dev-opt]
+inherits = "release"
+lto = false
+debug = "line-tables-only"
+incremental = true
+
+# `pnpm build-native-test`: the quickest build that runs the test suites.
+[profile.quick]
+inherits = "dev"
+debug = false
+incremental = true

@@ -7,6 +7,7 @@ import {
     type VideoHistory,
     VIDEO_HISTORY_LEN,
     type VideoNode,
+    type VideoPlayhead,
     type VideoPreview,
     type VideoPreviewSite,
     type VideoScope,
@@ -19,9 +20,9 @@ import {
     BaseCollection,
     Collection,
     type CollectionWithRange,
+    isSignalValue,
     ModuleOutput,
 } from '../GraphBuilder';
-import { isSignalGroupLike } from '../signalGroups';
 import { VideoOutput, type VideoOps } from './VideoOutput';
 import { colorMethods } from './videoColor';
 import { filterMethods } from './videoFilters';
@@ -33,6 +34,7 @@ import { sourceMethods } from './videoSources';
 import { warpMethods } from './videoWarps';
 import {
     describe,
+    fitOf,
     type AudioSignal,
     type VideoInputs,
     type VideoNodeExtra,
@@ -85,13 +87,20 @@ export class VideoGraphBuilder implements VideoCore {
     private tapIndexes = new Map<string, number>();
     private histories: VideoHistory[] = [];
     private sources: VideoSourceDef[] = [];
+    private playheads: VideoPlayhead[] = [];
+    /** The playhead signal already made for each video source index. */
+    private playheadSignals = new Map<number, Collection>();
     private scopes: VideoScope[] = [];
     /**
      * What each tap carries, published once `build` knows which taps are
      * live: an audio signal, or one side of a lane, whose `$left` or
-     * `$right` module is made only then.
+     * `$right` module is made only then, under the top-level binding captured when
+     * the tap was added.
      */
-    private tapSignals: (AudioSignal | LaneSide)[] = [];
+    private tapSignals: {
+        source: AudioSignal | LaneSide;
+        runInBinding: <T>(fn: () => T) => T;
+    }[] = [];
 
     constructor(private readonly host: VideoGraphHost) {
         Object.assign(
@@ -195,7 +204,11 @@ export class VideoGraphBuilder implements VideoCore {
                 `${fn}: ${name} would be signal ${MAX_VIDEO_TAPS + 1}; a patch can read at most ${MAX_VIDEO_TAPS} audio signals into video`,
             );
         }
-        const tap = this.tapSignals.push(source) - 1;
+        const tap =
+            this.tapSignals.push({
+                runInBinding: this.captureBinding(),
+                source,
+            }) - 1;
         this.tapIndexes.set(key, tap);
         return tap;
     }
@@ -293,7 +306,7 @@ export class VideoGraphBuilder implements VideoCore {
      */
     scopeXY = (signal: unknown, config?: VideoScopeConfig): VideoOutput => {
         const fn = '$v.scopeXY';
-        if (isScopeSignal(config)) {
+        if (isSignalValue(config)) {
             throw new Error(
                 `${fn}: takes one stereo signal whose left side is x and right side is y; join two signals with $stereo(x, y)`,
             );
@@ -358,15 +371,28 @@ export class VideoGraphBuilder implements VideoCore {
             }
             return value;
         };
+        const laneBounds = lanes.map((lane) => this.host.drawingBoundsOf(lane));
+        const allDrawings = laneBounds.every((b) => b !== undefined);
+        let halfX = 0;
+        let halfY = 0;
+        for (const bounds of laneBounds) {
+            const [hx, hy] = bounds ?? [5, 5];
+            if (hx > halfX) halfX = hx;
+            if (hy > halfY) halfY = hy;
+        }
+        const defaultXRange: [number, number] = [-halfX, halfX];
+        const defaultYRange: [number, number] = [-halfY, halfY];
+        const fit = fitOf(fn, config?.fit, allDrawings ? 'cover' : 'stretch');
         const scope = this.scopes.push({
+            fit,
             intensity: setting('intensity'),
             lineWidth: setting('lineWidth'),
             persistence: setting('persistence'),
             samples,
             traces,
             upsample: config?.upsample ?? false,
-            xRange: voltRange(fn, 'xRange', config?.xRange),
-            yRange: voltRange(fn, 'yRange', config?.yRange),
+            xRange: voltRange(fn, 'xRange', config?.xRange, defaultXRange),
+            yRange: voltRange(fn, 'yRange', config?.yRange, defaultYRange),
         });
         return this.addNode('scopeXY', {}, { scope: scope - 1 });
     };
@@ -407,6 +433,20 @@ export class VideoGraphBuilder implements VideoCore {
 
     mediaAudio(path: string, playback: VideoAudioPlayback): Collection {
         return this.host.mediaAudio(path, playback);
+    }
+
+    captureBinding(): <T>(fn: () => T) => T {
+        return this.host.captureBinding?.() ?? ((fn) => fn());
+    }
+
+    videoPlayhead(source: number, initialValue: number): Collection {
+        const known = this.playheadSignals.get(source);
+        if (known !== undefined) return known;
+        const id = `__videoPlayhead_${this.playheads.length}`;
+        const signal = this.host.playheadSignal(id, initialValue);
+        this.playheads.push({ id, source });
+        this.playheadSignals.set(source, signal);
+        return signal;
     }
 
     /** One channel of a signal, or its brightness, as a gray signal. */
@@ -525,14 +565,17 @@ export class VideoGraphBuilder implements VideoCore {
     }
 
     /**
-     * The graph reachable from the output and the previews, or null when the
-     * patch has neither. A patch with previews but no `$v.out` shows black.
-     * Only what that graph uses is kept: the media it opens, the audio it
-     * reads, and the taps the engine publishes for it.
+     * The graph reachable from the output, the previews and the playheads, or
+     * null when the patch has none. A patch with previews or playheads but no
+     * `$v.out` shows no picture. Only what that graph uses is kept: the media
+     * it opens, the audio it reads, and the taps the engine publishes for it.
      */
     build(): VideoGraph | null {
         const hasOutput = this.outputId !== null;
-        if (this.outputId === null && this.previews.length > 0) {
+        if (
+            this.outputId === null &&
+            (this.previews.length > 0 || this.playheads.length > 0)
+        ) {
             this.outputId = this.addOut({ kind: 'const', value: 0 });
         }
         if (this.outputId === null) return null;
@@ -548,7 +591,12 @@ export class VideoGraphBuilder implements VideoCore {
                 this.scopes[k].traces.flatMap(({ x, y }) => [x, y]),
             ),
         ]);
-        const sources = keptIndices(liveNodes.map((n) => n.source));
+        const sampledSources = keptIndices(liveNodes.map((n) => n.source));
+        const sampledSet = new Set(sampledSources);
+        const playheadOnlySources = keptIndices(
+            this.playheads.map((p) => p.source),
+        ).filter((k) => !sampledSet.has(k));
+        const sources = [...sampledSources, ...playheadOnlySources];
         const slots = keptIndices(
             [
                 ...liveNodes.flatMap((n) => Object.values(n.inputs)),
@@ -566,17 +614,22 @@ export class VideoGraphBuilder implements VideoCore {
         checkTextures(
             buffers.length,
             histories.length > 0 ? 1 : 0,
-            sources.length,
+            sampledSources.length,
             scopes.length,
         );
         taps.forEach((tap, k) => {
-            const source = this.tapSignals[tap];
-            this.host.publishTap(
-                source instanceof BaseCollection
-                    ? source
-                    : this.host.side(new Collection(source.lane), source.side),
-                k,
-            );
+            const { runInBinding, source } = this.tapSignals[tap];
+            runInBinding(() => {
+                this.host.publishTap(
+                    source instanceof BaseCollection
+                        ? source
+                        : this.host.side(
+                              new Collection(source.lane),
+                              source.side,
+                          ),
+                    k,
+                );
+            });
         });
 
         const remap = (v: VideoValue): VideoValue =>
@@ -609,6 +662,11 @@ export class VideoGraphBuilder implements VideoCore {
                 tap: taps.indexOf(this.histories[row].tap),
             })),
             sources: sources.map((k) => this.sources[k]),
+            sampledSourceCount: sampledSources.length,
+            playheads: this.playheads.map((p) => ({
+                id: p.id,
+                source: sources.indexOf(p.source),
+            })),
             scopes: scopes.map((k) => ({
                 ...this.scopes[k],
                 intensity: remapSetting(this.scopes[k].intensity),
@@ -693,7 +751,10 @@ function checkTextures(
     )
         .filter(([count]) => count > 0)
         .map(([count, what]) => `${count} ${what}${count === 1 ? '' : 's'}`);
-    const listed = `${used.slice(0, -1).join(', ')} and ${used[used.length - 1]}`;
+    const listed =
+        used.length === 1
+            ? used[0]
+            : `${used.slice(0, -1).join(', ')} and ${used[used.length - 1]}`;
     throw new Error(
         `$v: a patch can use at most ${MAX_SAMPLED_TEXTURES} textures, counting feedback buffers and frame delays, one for all of $v.fromAudio and the XY scopes' signals, one per media source and one per XY scope; this one uses ${listed}`,
     );
@@ -715,18 +776,6 @@ interface LaneSide {
 /** Names one lane of one output. */
 const laneKey = (o: ModuleOutput) => `${o.moduleId}\0${o.portName}\0${o.lane}`;
 
-/** Whether `value` is a signal rather than a config object. */
-function isScopeSignal(value: unknown): boolean {
-    return (
-        value instanceof BaseCollection ||
-        value instanceof ModuleOutput ||
-        isSignalGroupLike(value) ||
-        Array.isArray(value) ||
-        typeof value === 'number' ||
-        typeof value === 'string'
-    );
-}
-
 /** A config number from `min` to `max`, or `fallback` when absent. */
 function boundedNumber(
     fn: string,
@@ -745,14 +794,22 @@ function boundedNumber(
     return value;
 }
 
-/** A `[min, max]` window in volts, [-5, 5] when absent. */
-function voltRange(fn: string, name: string, value: unknown): [number, number] {
-    if (value === undefined) return [-5, 5];
+/** A `[min, max]` window in volts, `fallback` when absent. */
+function voltRange(
+    fn: string,
+    name: string,
+    value: unknown,
+    fallback: [number, number] = [-5, 5],
+): [number, number] {
+    if (value === undefined) return fallback;
     if (
         !Array.isArray(value) ||
         value.length !== 2 ||
-        !value.every((v) => typeof v === 'number' && Number.isFinite(v)) ||
-        value[0] >= value[1]
+        !value.every(
+            (v) => typeof v === 'number' && Number.isFinite(Math.fround(v)),
+        ) ||
+        value[0] >= value[1] ||
+        !Number.isFinite(Math.fround(value[1] - value[0]))
     ) {
         throw new Error(
             `${fn}: ${name} must be [min, max] in volts with min < max, got ${describe(value)}`,

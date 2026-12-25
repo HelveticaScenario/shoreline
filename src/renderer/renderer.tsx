@@ -32,58 +32,59 @@ import { StrictMode } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { ErrorBoundary, type FallbackProps } from 'react-error-boundary';
 import App from './App';
+import { applyMonacoTheme } from './components/monaco/theme';
+import { tokens } from './design';
 import { queryClient } from './queries/client';
 import { watchConfig } from './queries/config';
+import { startMonaco } from './monacoSetup';
+import { installHoverDelegateAnchor } from './components/monaco/hoverDelegateAnchor';
 
-function RendererCrash({ error, resetErrorBoundary }: FallbackProps) {
-    const err = error instanceof Error ? error : new Error(String(error));
+const asError = (error: unknown) =>
+    error instanceof Error ? error : new Error(String(error));
+
+/** What the renderer shows when it cannot go on: the error and a way out. */
+function CrashReport({
+    title,
+    error,
+    retry,
+}: {
+    title: string;
+    error: Error;
+    retry: { label: string; onClick: () => void };
+}) {
     return (
         <div
             style={{
-                color: '#ff6b6b',
-                fontFamily: 'monospace',
+                color: tokens.color.status.error,
+                fontFamily: tokens.font.mono,
                 padding: 24,
                 whiteSpace: 'pre-wrap',
             }}
         >
-            <strong>Renderer crashed</strong>
+            <strong>{title}</strong>
             {'\n\n'}
-            {err.message}
+            {error.message}
             {'\n\n'}
-            {err.stack}
+            {error.stack}
             {'\n\n'}
-            <button onClick={resetErrorBoundary}>Retry</button>
+            <button onClick={retry.onClick}>{retry.label}</button>
         </div>
     );
 }
 
-// Configure Monaco Editor workers for Vite (replaces MonacoWebpackPlugin)
-import editorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
-import tsWorker from './components/monaco/dslTsWorker?worker';
-import jsonWorker from 'monaco-editor/esm/vs/language/json/json.worker?worker';
-import cssWorker from 'monaco-editor/esm/vs/language/css/css.worker?worker';
+function RenderCrash({ error, resetErrorBoundary }: FallbackProps) {
+    return (
+        <CrashReport
+            title="Renderer crashed"
+            error={asError(error)}
+            retry={{ label: 'Retry', onClick: resetErrorBoundary }}
+        />
+    );
+}
 
-(self as any).MonacoEnvironment = {
-    getWorker(_: string, label: string) {
-        if (label === 'typescript' || label === 'javascript') {
-            return new tsWorker();
-        }
-        if (label === 'json') {
-            return new jsonWorker();
-        }
-        if (label === 'css' || label === 'scss' || label === 'less') {
-            return new cssWorker();
-        }
-        return new editorWorker();
-    },
-};
-
-import * as monaco from 'monaco-editor';
-import { installHoverDelegateAnchor } from './components/monaco/hoverDelegateAnchor';
-
-// Suppress Monaco Editor's harmless "Canceled" errors that occur during
-// Normal operations like dismissing the "Go to Symbol" dialog with Escape.
-// These must be registered early before React/webpack error overlays catch them.
+// The editor rejects with a harmless "Canceled" during normal operations, such
+// as dismissing Go to Symbol with Escape. These capture-phase listeners swallow
+// it before any other error handler sees it.
 window.addEventListener(
     'error',
     (event) => {
@@ -94,7 +95,7 @@ window.addEventListener(
         }
     },
     true,
-); // Use capture phase to intercept before other handlers
+);
 
 window.addEventListener(
     'unhandledrejection',
@@ -108,7 +109,25 @@ window.addEventListener(
     true,
 );
 
-// Make monaco available globally
+const root = document.getElementById('root');
+if (!root) {
+    throw new Error('Failed to find the root element');
+}
+
+// No editor can exist before the editor's services start, so a failure here
+// leaves the app nothing to show but the error.
+const monaco = await startMonaco().catch((error: unknown) => {
+    const failure = asError(error);
+    createRoot(root).render(
+        <CrashReport
+            title="The editor could not start"
+            error={failure}
+            retry={{ label: 'Reload', onClick: () => location.reload() }}
+        />,
+    );
+    throw failure;
+});
+// The editor's loader takes the instance it finds here.
 (window as any).monaco = monaco;
 
 // Pin monaco's process-global hover-delegate factory to an immortal anchor
@@ -116,6 +135,7 @@ window.addEventListener(
 // dispose, which otherwise throws "InstantiationService has been disposed" on
 // the next suggest/hover. monaco-editor#4612.
 installHoverDelegateAnchor(monaco);
+applyMonacoTheme(monaco);
 
 // Set up main process log forwarding to renderer console
 // This allows viewing main process logs in the renderer's DevTools
@@ -158,17 +178,12 @@ window.electronAPI.onMainLog((entry) => {
     }
 });
 
-const root = document.getElementById('root');
-if (!root) {
-    throw new Error('Failed to find the root element');
-}
-
 watchConfig();
 
 createRoot(root).render(
     <StrictMode>
         <ErrorBoundary
-            FallbackComponent={RendererCrash}
+            FallbackComponent={RenderCrash}
             onError={(error, info) =>
                 console.error(
                     '[ErrorBoundary] Render error:',

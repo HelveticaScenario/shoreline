@@ -2,9 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import electronAPI from '../electronAPI';
 
 /**
- * The audio engine's CPU budget, re-read every second while a caller is
- * mounted. Dropped once the last caller unmounts, so the next one starts
- * from a fresh read.
+ * The audio callback's load, read every second. The last reading goes with the
+ * component that shows it, so the next one to mount never starts on an old one.
  */
 export function useEngineHealth() {
     return useQuery({
@@ -15,11 +14,9 @@ export function useEngineHealth() {
     });
 }
 
-/**
- * Per-module timings, re-read every second while `enabled`. Dropped once the
- * last caller unmounts, like {@link useEngineHealth}.
- */
-export function useModuleProfile(enabled: boolean) {
+/** Each module's timings, read every second while `enabled` and dropped like
+ *  {@link useEngineHealth}'s. */
+export function useModuleTimings(enabled: boolean) {
     return useQuery({
         enabled,
         gcTime: 0,
@@ -29,8 +26,8 @@ export function useModuleProfile(enabled: boolean) {
     });
 }
 
-/** What the engine runs with: device, sample rate, buffer size. Re-read each
- *  time a caller becomes `enabled`. */
+/** The device, sample rate and buffer size the engine runs with, read each
+ *  time `enabled` turns on. */
 export function useAudioState(enabled: boolean) {
     return useQuery({
         enabled,
@@ -39,8 +36,7 @@ export function useAudioState(enabled: boolean) {
     });
 }
 
-/** Whether the audio thread has panicked, re-read every 500 ms. A failed
- *  read keeps the last answer until the next one succeeds. */
+/** Whether the audio thread has crashed. A failed read keeps the last answer. */
 export function useAudioPanicked() {
     return useQuery({
         queryFn: () => electronAPI.synthesizer.isAudioThreadPanicked(),
@@ -49,7 +45,7 @@ export function useAudioPanicked() {
     });
 }
 
-/** Where the engine writes its panic logs; it never moves. */
+/** The folder the engine writes panic logs to, which never changes. */
 export function usePanicLogDir() {
     return useQuery({
         queryFn: () => electronAPI.synthesizer.panicLogDir(),

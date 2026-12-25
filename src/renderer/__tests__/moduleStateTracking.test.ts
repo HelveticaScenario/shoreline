@@ -1,236 +1,129 @@
-/**
- * Tests for pattern step highlighting ($ / .scale) via startModuleStatePolling.
- *
- * Invariants guarded:
- * - Tracked decorations anchor every leaf span on the first poll after a
- *   patch evaluates — `argument_spans` are evaluation-time offsets, so
- *   anchoring must happen before edits can shift the document — including
- *   params with no currently active spans.
- * - Anchors persist across polling restarts (cache keyed by model) and keep
- *   following edits instead of being re-derived from stale evaluation-time
- *   offsets.
- * - A change to a pattern's evaluated `source` rebuilds its tracked
- *   decorations, so an edited step highlights without a restart. Ground truth
- *   from the native module: a same-width value edit (e.g. `1` -> `7`) leaves
- *   both `argument_spans` and `all_spans` identical — only `source` changes —
- *   while the retype collapses the step's tracked decoration
- *   (NeverGrowsWhenTypingAtEdges).
- * - Interpolated patterns redirect highlights into const literals: positions
- *   in a nested template const's literal text re-map from evaluated to raw
- *   offsets, and boundary positions are biased so a span start resolves into
- *   the region that begins there and a span end into the region that ends
- *   there.
- * - Step highlights live on the running buffer's model, whether or not an
- *   editor shows it: a stopped session leaves none behind, and they move to
- *   the new model when the running buffer changes.
- */
-
+// Step highlights follow the user's edits through the model's own tracked
+// decorations, so the tests type into a real text model.
+import type { editor } from 'monaco-editor';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-
-import { startModuleStatePolling } from '../components/monaco/moduleStateTracking';
-import { setActiveInterpolationResolutions } from '../../shared/dsl/spanTypes';
+import { realTextModel } from '../app/__tests__/textModel';
+import {
+    setInterpolationResolutions,
+    startModuleStatePolling,
+} from '../components/monaco/moduleStateTracking';
 
 const ACTIVE = 'active-seq-step';
+type Spans = [number, number][];
+type Song = ReturnType<typeof realTextModel>;
 
-class FakeRange {
-    constructor(
-        public startLineNumber: number,
-        public startColumn: number,
-        public endLineNumber: number,
-        public endColumn: number,
-    ) {}
-    isEmpty(): boolean {
-        return (
-            this.startLineNumber === this.endLineNumber &&
-            this.startColumn === this.endColumn
-        );
-    }
-}
+/** The highlighted steps of `model`: where each starts, and its text. */
+const highlights = (model: editor.ITextModel) =>
+    model
+        .getAllDecorations()
+        .filter((d) => d.options.className === ACTIVE)
+        .map((d) => [
+            model.getOffsetAt(d.range.getStartPosition()),
+            model.getValueInRange(d.range),
+        ]);
 
-/**
- * Minimal Monaco model mock. Decorations are registered by id
- * (via `model.deltaDecorations`) so `getDecorationRange` resolves them,
- * mirroring Monaco's model-owned tracked decorations. Documents are single
- * line, so offset N maps to column N+1.
- *
- * `collapseExisting()` models a text edit that collapses every decoration that
- * already exists to an empty range (what NeverGrowsWhenTypingAtEdges does when
- * the user replaces a span's content). Decorations created afterward are valid.
- *
- * `applyEditShift(delta)` models an insertion above/before all decorations:
- * every existing decoration range shifts by `delta` columns (as Monaco's
- * tracking does), while raw offsets from module state do not.
- */
-function makeHarness(docText?: string) {
-    const ranges = new Map<string, FakeRange>();
-    const classNames = new Map<string, string | undefined>();
-    let idCounter = 0;
-    let collapseThreshold = -1;
-    let trackedDecorationWrites = 0;
+/** The ids of the anchors that steps are highlighted from. */
+const anchors = (model: editor.ITextModel) =>
+    model
+        .getAllDecorations()
+        .filter((d) => d.options.className !== ACTIVE)
+        .map((d) => d.id);
 
-    const model = {
-        isDisposed: () => false,
-        getPositionAt: (offset: number) => ({
-            lineNumber: 1,
-            column: offset + 1,
-        }),
-        getValueInRange: (r: { startColumn: number; endColumn: number }) =>
-            docText
-                ? docText.slice(r.startColumn - 1, r.endColumn - 1)
-                : '"0 2 4"',
-        deltaDecorations: (
-            oldIds: string[],
-            newDecos: { range: FakeRange; options?: { className?: string } }[],
-        ) => {
-            for (const id of oldIds) {
-                ranges.delete(id);
-                classNames.delete(id);
-            }
-            if (newDecos.some((d) => d.options?.className !== ACTIVE)) {
-                trackedDecorationWrites++;
-            }
-            const out: string[] = [];
-            for (const d of newDecos) {
-                const id = `d${idCounter++}`;
-                ranges.set(id, d.range);
-                classNames.set(id, d.options?.className);
-                out.push(id);
-            }
-            return out;
-        },
-        getDecorationRange: (id: string) => {
-            const createdAt = Number(id.slice(1));
-            if (createdAt < collapseThreshold) {
-                // Edited-over decoration collapsed to zero width.
-                return new FakeRange(1, 1, 1, 1);
-            }
-            const r = ranges.get(id);
-            // Snapshot (Monaco returns a fresh Range) so a stored range is
-            // never registered under a second id and shifted twice.
-            return r
-                ? new FakeRange(
-                      r.startLineNumber,
-                      r.startColumn,
-                      r.endLineNumber,
-                      r.endColumn,
-                  )
-                : null;
-        },
-    };
-
-    const monaco = {
-        Range: FakeRange,
-        editor: { TrackedRangeStickiness: { NeverGrowsWhenTypingAtEdges: 0 } },
-    };
-
-    return {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        model: model as any,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        monaco: monaco as any,
-        /** The step highlights on the model. */
-        activeDecos: (): { range: FakeRange }[] =>
-            [...ranges]
-                .filter(([id]) => classNames.get(id) === ACTIVE)
-                .map(([, range]) => ({ range })),
-        collapseExisting: () => {
-            collapseThreshold = idCounter;
-        },
-        applyEditShift: (delta: number) => {
-            for (const r of ranges.values()) {
-                r.startColumn += delta;
-                r.endColumn += delta;
-            }
-        },
-        trackedDecorationWrites: () => trackedDecorationWrites,
-    };
-}
-
-function seqState(
+/** The state of one module playing `source` from the literal at `literal`. */
+const playing = (
+    literal: { end: number; start: number },
     source: string,
-    activeSpans: [number, number][],
-    allSpans: [number, number][],
-    argSpan: { start: number; end: number } = { start: 0, end: 7 },
-): Record<string, unknown> {
-    return {
-        seq1: {
-            argument_spans: { pattern: argSpan },
-            param_spans: {
-                pattern: { spans: activeSpans, source, all_spans: allSpans },
-            },
-        },
-    };
-}
+    active: Spans,
+    all: Spans,
+) => ({
+    seq1: {
+        argument_spans: { pattern: literal },
+        param_spans: { pattern: { all_spans: all, source, spans: active } },
+    },
+});
 
-const ALL = [
-    [0, 1],
-    [2, 3],
-    [4, 5],
-] as [number, number][];
-
-describe('startModuleStatePolling step highlighting', () => {
-    beforeEach(() => vi.useFakeTimers());
-    afterEach(() => {
-        vi.useRealTimers();
-        setActiveInterpolationResolutions(null);
+/** Polls `states` for the patch in `song`; `poll` runs one poll. */
+const track = (
+    song: { model: editor.ITextModel } | (() => editor.ITextModel),
+    states: () => Record<string, unknown> | Promise<Record<string, unknown>>,
+) => {
+    const getModuleStates = vi.fn(async () => states());
+    const stop = startModuleStatePolling({
+        getModel: typeof song === 'function' ? song : () => song.model,
+        getModuleStates,
+        pollInterval: 50,
     });
+    return {
+        getModuleStates,
+        poll: () => vi.advanceTimersByTimeAsync(50),
+        stop,
+    };
+};
 
-    test('same-width edit re-highlights the edited step after its decoration collapses', async () => {
-        // `0 1 4` -> `0 7 4`: argument_spans and all_spans are unchanged;
-        // only `source` differs. Retyping the middle step collapses its
-        // tracked decoration. The edited step must still highlight without a
-        // restart.
-        const { model, monaco, activeDecos, collapseExisting } = makeHarness();
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => {
+    vi.useRealTimers();
+    setInterpolationResolutions(undefined);
+});
 
-        let state = seqState('0 1 4', [[2, 3]], ALL);
-        const getModuleStates = vi.fn(async () => state);
+describe('a pattern', () => {
+    const SONG = "$cycle('0 1 4')";
+    const LITERAL = { end: 14, start: 7 };
+    const STEPS: Spans = [
+        [0, 1],
+        [2, 3],
+        [4, 5],
+    ];
 
-        const stop = startModuleStatePolling({
-            getModel: () => model,
-            monaco,
-            getModuleStates,
-            pollInterval: 50,
-        });
-
-        await vi.advanceTimersByTimeAsync(50);
-        expect(activeDecos().length).toBe(1);
-
-        // The user retypes the middle step; its existing decoration collapses.
-        collapseExisting();
-        state = seqState('0 7 4', [[2, 3]], ALL);
-
-        await vi.advanceTimersByTimeAsync(50);
-        expect(activeDecos().length).toBe(1);
-
+    test('highlights the step that plays', async () => {
+        const song = realTextModel(SONG);
+        let active: Spans = [[0, 1]];
+        const { poll, stop } = track(song, () =>
+            playing(LITERAL, '0 1 4', active, STEPS),
+        );
+        await poll();
+        expect(highlights(song.model)).toEqual([[8, '0']]);
+        active = [[2, 3]];
+        await poll();
+        expect(highlights(song.model)).toEqual([[10, '1']]);
         stop();
     });
 
-    test('width-change edit (new leaf offsets) highlights the edited step', async () => {
-        const { model, monaco, activeDecos, collapseExisting } = makeHarness();
+    test('shows no highlight on a step deleted before the patch runs again', async () => {
+        const song = realTextModel(SONG);
+        const { poll, stop } = track(song, () =>
+            playing(LITERAL, '0 1 4', [[2, 3]], STEPS),
+        );
+        await poll();
+        song.type(10, '', 11);
+        await poll();
+        expect(highlights(song.model)).toEqual([]);
+        stop();
+    });
 
-        let state = seqState('0 1 4', [[0, 1]], ALL);
-        const getModuleStates = vi.fn(async () => state);
+    test('highlights a step deleted and typed again as wide once it runs again', async () => {
+        const song = realTextModel(SONG);
+        let source = '0 1 4';
+        const { poll, stop } = track(song, () =>
+            playing(LITERAL, source, [[2, 3]], STEPS),
+        );
+        await poll();
+        song.type(10, '', 11);
+        song.type(10, '7');
+        source = '0 7 4';
+        await poll();
+        expect(highlights(song.model)).toEqual([[10, '7']]);
+        stop();
+    });
 
-        const stop = startModuleStatePolling({
-            getModel: () => model,
-            monaco,
-            getModuleStates,
-            pollInterval: 50,
-        });
-
-        await vi.advanceTimersByTimeAsync(50);
-        expect(activeDecos().length).toBe(1);
-
-        // `0 1 4` -> `0 33 4`: middle step widens; offsets shift, edited step
-        // now playing at the new [2,4] span.
-        //
-        // argSpan is deliberately left unchanged here. In the real editor a
-        // widening edit also moves the literal's end bound (argSpanChanged
-        // would fire on its own), but pinning argSpan isolates the
-        // source-change trigger: without it the stale span map lacks the "2:4"
-        // id and the edited step never re-highlights.
-        collapseExisting();
-        state = seqState(
+    test('highlights a step typed over with a wider one', async () => {
+        const song = realTextModel(SONG);
+        let state = playing(LITERAL, '0 1 4', [[0, 1]], STEPS);
+        const { poll, stop } = track(song, () => state);
+        await poll();
+        song.type(10, '33', 11);
+        state = playing(
+            { end: 15, start: 7 },
             '0 33 4',
             [[2, 4]],
             [
@@ -239,418 +132,233 @@ describe('startModuleStatePolling step highlighting', () => {
                 [5, 6],
             ],
         );
-
-        await vi.advanceTimersByTimeAsync(50);
-        expect(activeDecos().length).toBe(1);
-
+        await poll();
+        expect(highlights(song.model)).toEqual([[10, '33']]);
         stop();
     });
 
-    test('reposition (argSpan moves, source unchanged) re-anchors the highlight', async () => {
-        // Insert lines above the running pattern, then re-eval: the literal's
-        // document bounds shift (argSpan.start changes) but `source` is the
-        // same. If the tracked decoration drifted/collapsed, only the
-        // argSpanChanged re-anchor rebuilds it — `source` alone would not.
-        const { model, monaco, activeDecos, collapseExisting } = makeHarness();
-
-        let state = seqState('0 1 4', [[2, 3]], ALL, { start: 0, end: 7 });
-        const getModuleStates = vi.fn(async () => state);
-
-        const stop = startModuleStatePolling({
-            getModel: () => model,
-            monaco,
-            getModuleStates,
-            pollInterval: 50,
-        });
-
-        await vi.advanceTimersByTimeAsync(50);
-        expect(activeDecos().length).toBe(1);
-
-        // Literal moved down the document; existing decorations drifted.
-        collapseExisting();
-        state = seqState('0 1 4', [[2, 3]], ALL, { start: 20, end: 27 });
-
-        await vi.advanceTimersByTimeAsync(50);
-        expect(activeDecos().length).toBe(1);
-
+    test('highlights a pattern cut and pasted elsewhere once it runs again', async () => {
+        const song = realTextModel(SONG);
+        let literal = LITERAL;
+        const { poll, stop } = track(song, () =>
+            playing(literal, '0 1 4', [[2, 3]], STEPS),
+        );
+        await poll();
+        song.type(7, "\n'0 1 4'", 14);
+        literal = { end: 15, start: 8 };
+        await poll();
+        expect(highlights(song.model)).toEqual([[11, '1']]);
         stop();
     });
 
-    test('unchanged source does not rebuild tracked decorations every poll (no churn)', async () => {
-        const { model, monaco, activeDecos, trackedDecorationWrites } =
-            makeHarness();
+    test('keeps its anchors while only the playing step moves', async () => {
+        const song = realTextModel(SONG);
+        let active: Spans = [[0, 1]];
+        const { poll, stop } = track(song, () =>
+            playing(LITERAL, '0 1 4', active, STEPS),
+        );
+        await poll();
+        const first = anchors(song.model);
+        expect(first).toHaveLength(3);
+        active = [[2, 3]];
+        await poll();
+        active = [[4, 5]];
+        await poll();
+        expect(anchors(song.model)).toEqual(first);
+        stop();
+    });
 
-        // Active span moves across steps while source stays the same.
-        let state = seqState('0 1 4', [[0, 1]], ALL);
-        const getModuleStates = vi.fn(async () => state);
-
-        const stop = startModuleStatePolling({
-            getModel: () => model,
-            monaco,
-            getModuleStates,
-            pollInterval: 50,
-        });
-
-        await vi.advanceTimersByTimeAsync(50);
-        expect(activeDecos().length).toBe(1);
-        // First poll builds the tracked decorations. Capture that baseline;
-        // an unchanged `source` must not create any further tracked
-        // decorations later.
-        const writesAfterFirstPoll = trackedDecorationWrites();
-
-        // Playhead advances to the next step; source unchanged -> still
-        // highlights, and no rebuild.
-        state = seqState('0 1 4', [[2, 3]], ALL);
-        await vi.advanceTimersByTimeAsync(50);
-        expect(activeDecos().length).toBe(1);
-        expect(trackedDecorationWrites()).toBe(writesAfterFirstPoll);
-
-        state = seqState('0 1 4', [[4, 5]], ALL);
-        await vi.advanceTimersByTimeAsync(50);
-        expect(activeDecos().length).toBe(1);
-        expect(trackedDecorationWrites()).toBe(writesAfterFirstPoll);
-
+    test('that leaves the patch takes its anchors and highlights with it', async () => {
+        const song = realTextModel(SONG);
+        let states: Record<string, unknown> = playing(
+            LITERAL,
+            '0 1 4',
+            [[0, 1]],
+            STEPS,
+        );
+        const { poll, stop } = track(song, () => states);
+        await poll();
+        states = {};
+        await poll();
+        expect(song.model.getAllDecorations()).toEqual([]);
         stop();
     });
 });
 
-describe('startModuleStatePolling anchor lifetime', () => {
-    beforeEach(() => vi.useFakeTimers());
-    afterEach(() => {
-        vi.useRealTimers();
-        setActiveInterpolationResolutions(null);
-    });
-
-    const DOC = "$arrange([8, 'a b'], [8, 'c d'])";
-    const P0 = DOC.indexOf("'a b'");
-    const P1 = DOC.indexOf("'c d'");
-
-    function arrangeState(
-        p0Spans: [number, number][],
-        p1Spans: [number, number][],
-    ): Record<string, unknown> {
-        return {
-            seq1: {
-                argument_spans: {
-                    'pattern.0': { start: P0, end: P0 + 5 },
-                    'pattern.1': { start: P1, end: P1 + 5 },
+describe('the anchors of an arrangement', () => {
+    const SONG = "$arrange([8, 'a b'], [8, 'c d'])";
+    const FIRST = SONG.indexOf("'a b'");
+    const SECOND = SONG.indexOf("'c d'");
+    const STEPS: Spans = [
+        [0, 1],
+        [2, 3],
+    ];
+    /** The arrangement, playing the first step of `section`. */
+    const arranged = (section: 0 | 1) => ({
+        seq1: {
+            argument_spans: {
+                'pattern.0': { end: FIRST + 5, start: FIRST },
+                'pattern.1': { end: SECOND + 5, start: SECOND },
+            },
+            param_spans: {
+                'pattern.0': {
+                    all_spans: STEPS,
+                    source: 'a b',
+                    spans: section === 0 ? [[0, 1]] : [],
                 },
-                param_spans: {
-                    'pattern.0': {
-                        spans: p0Spans,
-                        source: 'a b',
-                        all_spans: [
-                            [0, 1],
-                            [2, 3],
-                        ],
-                    },
-                    'pattern.1': {
-                        spans: p1Spans,
-                        source: 'c d',
-                        all_spans: [
-                            [0, 1],
-                            [2, 3],
-                        ],
-                    },
+                'pattern.1': {
+                    all_spans: STEPS,
+                    source: 'c d',
+                    spans: section === 1 ? [[0, 1]] : [],
                 },
             },
-        };
-    }
+        },
+    });
 
-    test('a param with no active spans anchors on the first poll, so its highlights follow later edits', async () => {
-        // Arrange section 'pattern.1' is silent for its first 8 cycles: its
-        // active spans are empty while 'pattern.0' plays. Its anchors must
-        // still be created on the first poll — an edit made before the
-        // section first activates must not misplace its highlights.
-        const { model, monaco, activeDecos, applyEditShift } = makeHarness(DOC);
-
-        let state = arrangeState([[0, 1]], []);
-        const getModuleStates = vi.fn(async () => state);
-
-        const stop = startModuleStatePolling({
-            getModel: () => model,
-            monaco,
-            getModuleStates,
-            pollInterval: 50,
-        });
-
-        await vi.advanceTimersByTimeAsync(50);
-        expect(activeDecos().length).toBe(1);
-
-        // The user inserts 5 characters before the patch code; tracked
-        // decorations follow, raw evaluation-time offsets do not.
-        applyEditShift(5);
-
-        // The arrange advances to the second section.
-        state = arrangeState([], [[0, 1]]);
-        await vi.advanceTimersByTimeAsync(50);
-
-        const decos = activeDecos();
-        expect(decos).toHaveLength(1);
-        // Anchored at evaluate time (content offset 0 of 'c d'), then shifted
-        // with the edit — not resolved from the stale offset after the edit.
-        expect(decos[0].range.startColumn).toBe(P1 + 2 + 5);
-
+    test('are set on the first poll, so a silent section still follows edits', async () => {
+        const song = realTextModel(SONG);
+        let section: 0 | 1 = 0;
+        const { poll, stop } = track(song, () => arranged(section));
+        await poll();
+        song.type(0, '// x\n');
+        section = 1;
+        await poll();
+        expect(highlights(song.model)).toEqual([[SECOND + 6, 'c']]);
         stop();
     });
 
-    test('anchors survive a polling restart and keep following edits', async () => {
-        const {
-            model,
-            monaco,
-            activeDecos,
-            applyEditShift,
-            trackedDecorationWrites,
-        } = makeHarness(DOC);
-
-        let state = arrangeState([[0, 1]], []);
-        const getModuleStates = vi.fn(async () => state);
-
-        const params = {
-            getModel: () => model,
-            monaco,
-            getModuleStates,
-            pollInterval: 50,
-        };
-
-        const stop = startModuleStatePolling(params);
-        await vi.advanceTimersByTimeAsync(50);
-        expect(activeDecos().length).toBe(1);
-        const writesAfterFirstSession = trackedDecorationWrites();
-        stop();
-
-        // Edit while the polling effect is restarting (e.g. a tab switch).
-        applyEditShift(5);
-
-        const stop2 = startModuleStatePolling(params);
-        state = arrangeState([[0, 1]], []);
-        await vi.advanceTimersByTimeAsync(50);
-
-        const decos = activeDecos();
-        expect(decos).toHaveLength(1);
-        // The restarted session reuses the live tracked anchors (shifted by
-        // the edit) rather than re-anchoring from evaluation-time offsets.
-        expect(decos[0].range.startColumn).toBe(P0 + 2 + 5);
-        expect(trackedDecorationWrites()).toBe(writesAfterFirstSession);
-
-        stop2();
+    test('last through a restart of the polling and keep following edits', async () => {
+        const song = realTextModel(SONG);
+        const first = track(song, () => arranged(0));
+        await first.poll();
+        const before = anchors(song.model);
+        first.stop();
+        song.type(0, '// x\n');
+        const second = track(song, () => arranged(0));
+        await second.poll();
+        expect(highlights(song.model)).toEqual([[FIRST + 6, 'a']]);
+        expect(anchors(song.model)).toEqual(before);
+        second.stop();
     });
 
-    test('stopping a session clears its highlights, including a poll still in flight', async () => {
-        const { model, monaco, activeDecos } = makeHarness(DOC);
-        const state = arrangeState([[0, 1]], []);
-        let release = () => {};
-        const getModuleStates = vi.fn(async () => state);
-
-        const stop = startModuleStatePolling({
-            getModel: () => model,
-            monaco,
-            getModuleStates,
-            pollInterval: 50,
-        });
-        await vi.advanceTimersByTimeAsync(50);
-        expect(activeDecos()).toHaveLength(1);
-
-        // The next poll waits on module states while the session stops.
+    test('leave no highlight once stopped, even from a poll in flight', async () => {
+        const song = realTextModel(SONG);
+        const { getModuleStates, poll, stop } = track(song, () => arranged(0));
+        await poll();
+        expect(highlights(song.model)).toHaveLength(1);
+        let answer = () => {};
         getModuleStates.mockImplementationOnce(
             () =>
                 new Promise((resolve) => {
-                    release = () => resolve(state);
+                    answer = () => resolve(arranged(0));
                 }),
         );
-        await vi.advanceTimersByTimeAsync(50);
+        await poll();
         stop();
-        expect(activeDecos()).toHaveLength(0);
-        release();
-        await vi.advanceTimersByTimeAsync(50);
-        expect(activeDecos()).toHaveLength(0);
+        expect(highlights(song.model)).toEqual([]);
+        answer();
+        await poll();
+        expect(highlights(song.model)).toEqual([]);
     });
 
-    test('highlights move to the new model when the running buffer changes', async () => {
-        const first = makeHarness(DOC);
-        const second = makeHarness(DOC);
-        let running = first.model;
-        const state = arrangeState([[0, 1]], []);
-
-        const stop = startModuleStatePolling({
-            getModel: () => running,
-            monaco: first.monaco,
-            getModuleStates: vi.fn(async () => state),
-            pollInterval: 50,
-        });
-        await vi.advanceTimersByTimeAsync(50);
-        expect(first.activeDecos()).toHaveLength(1);
-
-        running = second.model;
-        await vi.advanceTimersByTimeAsync(50);
-        expect(first.activeDecos()).toHaveLength(0);
-        expect(second.activeDecos()).toHaveLength(1);
-
+    test('move their highlights to the new model when the running buffer changes', async () => {
+        const first = realTextModel(SONG);
+        const second = realTextModel(SONG);
+        let running: Song = first;
+        const { poll, stop } = track(
+            () => running.model,
+            () => arranged(0),
+        );
+        await poll();
+        expect(highlights(first.model)).toHaveLength(1);
+        running = second;
+        await poll();
+        expect(highlights(first.model)).toEqual([]);
+        expect(highlights(second.model)).toEqual([[FIRST + 1, 'a']]);
         stop();
     });
 });
 
-describe('startModuleStatePolling interpolation resolution', () => {
-    beforeEach(() => vi.useFakeTimers());
-    afterEach(() => {
-        vi.useRealTimers();
-        setActiveInterpolationResolutions(null);
-    });
-
-    test('positions in a nested template const literal re-map through its interpolation regions', async () => {
-        // chord is itself a template: its raw `${root}` (7 chars) evaluates
-        // to 'c4' (2 chars), so positions in chord's literal tail sit 5 chars
-        // later in the raw source than in the evaluated result.
-        const DOC =
+describe('a template', () => {
+    test('highlights steps inside the templates and literals its values name', async () => {
+        const SONG =
             "const root = 'c4'; const chord = `${root} e4 g4`; $(`${chord} b4`)";
-        const rootStart = DOC.indexOf("'c4'");
-        const chordStart = DOC.indexOf('`${root} e4 g4`');
-        const argStart = DOC.indexOf('`${chord} b4`');
-        const argSpan = { start: argStart, end: argStart + 13 };
-
-        setActiveInterpolationResolutions(
-            new Map([
-                [
-                    `${argSpan.start}:${argSpan.end}`,
-                    [
+        const root = SONG.indexOf("'c4'");
+        const chord = SONG.indexOf('`${root} e4 g4`');
+        const template = SONG.indexOf('`${chord} b4`');
+        const literal = { end: template + 13, start: template };
+        setInterpolationResolutions({
+            [`${literal.start}:${literal.end}`]: [
+                {
+                    constLiteralSpan: { end: chord + 15, start: chord },
+                    evaluatedLength: 8,
+                    evaluatedStart: 0,
+                    nestedResolutions: [
                         {
+                            constLiteralSpan: { end: root + 4, start: root },
+                            evaluatedLength: 2,
                             evaluatedStart: 0,
-                            evaluatedLength: 8,
-                            constLiteralSpan: {
-                                start: chordStart,
-                                end: chordStart + 15,
-                            },
-                            nestedResolutions: [
-                                {
-                                    evaluatedStart: 0,
-                                    evaluatedLength: 2,
-                                    constLiteralSpan: {
-                                        start: rootStart,
-                                        end: rootStart + 4,
-                                    },
-                                },
-                            ],
                         },
                     ],
-                ],
-            ]),
-        );
-
-        const { model, monaco, activeDecos } = makeHarness(DOC);
-
-        // Evaluated pattern: 'c4 e4 g4 b4'. Leaf 'e4' = [3,5] lives in
-        // chord's literal tail; leaf 'c4' = [0,2] lives in root's result.
-        const allSpans: [number, number][] = [
+                },
+            ],
+        });
+        const song = realTextModel(SONG);
+        const STEPS: Spans = [
             [0, 2],
             [3, 5],
             [6, 8],
             [9, 11],
         ];
-        let state = seqState('c4 e4 g4 b4', [[3, 5]], allSpans, argSpan);
-        const getModuleStates = vi.fn(async () => state);
-
-        const stop = startModuleStatePolling({
-            getModel: () => model,
-            monaco,
-            getModuleStates,
-            pollInterval: 50,
-        });
-
-        await vi.advanceTimersByTimeAsync(50);
-        let decos = activeDecos();
-        expect(decos).toHaveLength(1);
-        let text = DOC.slice(
-            decos[0].range.startColumn - 1,
-            decos[0].range.endColumn - 1,
+        let active: Spans = [[3, 5]];
+        const { poll, stop } = track(song, () =>
+            playing(literal, 'c4 e4 g4 b4', active, STEPS),
         );
-        expect(text).toBe('e4');
-        // 'e4' sits at chord content offset 8 in the raw literal, not at its
-        // evaluated offset 3.
-        expect(decos[0].range.startColumn - 1).toBe(chordStart + 1 + 8);
-
-        // A position inside the nested interpolation's result redirects all
-        // the way to the root const literal.
-        state = seqState('c4 e4 g4 b4', [[0, 2]], allSpans, argSpan);
-        await vi.advanceTimersByTimeAsync(50);
-        decos = activeDecos();
-        expect(decos).toHaveLength(1);
-        text = DOC.slice(
-            decos[0].range.startColumn - 1,
-            decos[0].range.endColumn - 1,
-        );
-        expect(text).toBe('c4');
-        expect(decos[0].range.startColumn - 1).toBe(rootStart + 1);
-
+        await poll();
+        expect(highlights(song.model)).toEqual([[chord + 9, 'e4']]);
+        active = [[0, 2]];
+        await poll();
+        expect(highlights(song.model)).toEqual([[root + 1, 'c4']]);
+        active = [[9, 11]];
+        await poll();
+        expect(highlights(song.model)).toEqual([[template + 10, 'b4']]);
         stop();
     });
 
-    test('a span starting on the boundary of adjacent interpolations resolves into the const that begins there', async () => {
-        const DOC = "const a = 'c4 '; const b = 'e4'; $(`${a}${b}`)";
-        const aStart = DOC.indexOf("'c4 '");
-        const bStart = DOC.indexOf("'e4'");
-        const argStart = DOC.indexOf('`${a}${b}`');
-        const argSpan = { start: argStart, end: argStart + 10 };
-
-        setActiveInterpolationResolutions(
-            new Map([
-                [
-                    `${argSpan.start}:${argSpan.end}`,
-                    [
-                        {
-                            evaluatedStart: 0,
-                            evaluatedLength: 3,
-                            constLiteralSpan: {
-                                start: aStart,
-                                end: aStart + 5,
-                            },
-                        },
-                        {
-                            evaluatedStart: 3,
-                            evaluatedLength: 2,
-                            constLiteralSpan: {
-                                start: bStart,
-                                end: bStart + 4,
-                            },
-                        },
-                    ],
-                ],
-            ]),
-        );
-
-        const { model, monaco, activeDecos } = makeHarness(DOC);
-
-        // Evaluated pattern: 'c4 e4'. Leaf 'e4' = [3,5] starts exactly where
-        // a's result ends and b's result begins. Its highlight must cover
-        // only b's literal — never span from const a to const b.
-        const state = seqState(
-            'c4 e4',
-            [[3, 5]],
-            [
-                [0, 2],
-                [3, 5],
+    test('highlights a step that starts where two values meet in the value that begins there', async () => {
+        const SONG = "const a = 'c4 '; const b = 'e4'; $(`${a}${b}`)";
+        const a = SONG.indexOf("'c4 '");
+        const b = SONG.indexOf("'e4'");
+        const template = SONG.indexOf('`${a}${b}`');
+        const literal = { end: template + 10, start: template };
+        setInterpolationResolutions({
+            [`${literal.start}:${literal.end}`]: [
+                {
+                    constLiteralSpan: { end: a + 5, start: a },
+                    evaluatedLength: 3,
+                    evaluatedStart: 0,
+                },
+                {
+                    constLiteralSpan: { end: b + 4, start: b },
+                    evaluatedLength: 2,
+                    evaluatedStart: 3,
+                },
             ],
-            argSpan,
-        );
-        const getModuleStates = vi.fn(async () => state);
-
-        const stop = startModuleStatePolling({
-            getModel: () => model,
-            monaco,
-            getModuleStates,
-            pollInterval: 50,
         });
-
-        await vi.advanceTimersByTimeAsync(50);
-        const decos = activeDecos();
-        expect(decos).toHaveLength(1);
-        const text = DOC.slice(
-            decos[0].range.startColumn - 1,
-            decos[0].range.endColumn - 1,
+        const song = realTextModel(SONG);
+        const { poll, stop } = track(song, () =>
+            playing(
+                literal,
+                'c4 e4',
+                [[3, 5]],
+                [
+                    [0, 2],
+                    [3, 5],
+                ],
+            ),
         );
-        expect(text).toBe('e4');
-        expect(decos[0].range.startColumn - 1).toBe(bStart + 1);
-        expect(decos[0].range.endColumn - 1).toBe(bStart + 3);
-
+        await poll();
+        expect(highlights(song.model)).toEqual([[b + 1, 'e4']]);
         stop();
     });
 });

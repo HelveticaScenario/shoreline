@@ -17,11 +17,7 @@ function makeModel(lines: string[]): ScopeCallModel {
 describe('resolveScopeCallRange', () => {
     test('covers the full call span when the analyzed lines exist', () => {
         const model = makeModel(['$sine(1)', '    .scope()', '    .lpf(1);']);
-        const range = resolveScopeCallRange(
-            model,
-            { column: 5, line: 2 },
-            { endLine: 3, startLine: 2 },
-        );
+        const range = resolveScopeCallRange(model, { column: 5, line: 2 }, 3);
         expect(range).toEqual({
             endColumn: '    .lpf(1);'.length + 1,
             endLineNumber: 3,
@@ -39,11 +35,7 @@ describe('resolveScopeCallRange', () => {
 
     test('clamps the end line to the current document', () => {
         const model = makeModel(['$sine(1)', '    .scope().lpf(1);']);
-        const range = resolveScopeCallRange(
-            model,
-            { column: 1, line: 1 },
-            { endLine: 4, startLine: 1 },
-        );
+        const range = resolveScopeCallRange(model, { column: 1, line: 1 }, 4);
         expect(range).toEqual({
             endColumn: '    .scope().lpf(1);'.length + 1,
             endLineNumber: 2,

@@ -3,6 +3,7 @@ import type { editor } from 'monaco-editor';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import { trackCodeBacking } from '../monaco/codeBacking';
 import { formatPath } from '../monaco/monacoHelpers';
+import { fetchModuleStates } from '../../app/moduleStates';
 import { startModuleStatePolling } from '../monaco/moduleStateTracking';
 
 interface CodeDecorationsParams {
@@ -31,9 +32,7 @@ export function useCodeDecorations({
         const uri = monaco.Uri.parse(formatPath(runningBufferId));
         return startModuleStatePolling({
             getModel: () => monaco.editor.getModel(uri),
-            getModuleStates: () =>
-                window.electronAPI.synthesizer.getModuleStates(),
-            monaco,
+            getModuleStates: fetchModuleStates,
         });
     }, [monaco, runningBufferId]);
 

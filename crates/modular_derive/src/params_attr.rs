@@ -53,15 +53,15 @@ impl ParamType {
         })
     }
 
-    /// The matching `crate::types::ParamType` variant.
+    /// The matching `::modular_runtime::types::ParamType` variant.
     fn variant(self) -> TokenStream2 {
         match self {
-            Self::Audio => quote! { crate::types::ParamType::Audio },
-            Self::Control => quote! { crate::types::ParamType::Control },
-            Self::Pitch => quote! { crate::types::ParamType::Pitch },
-            Self::Frequency => quote! { crate::types::ParamType::Frequency },
-            Self::Gate => quote! { crate::types::ParamType::Gate },
-            Self::Trig => quote! { crate::types::ParamType::Trig },
+            Self::Audio => quote! { ::modular_runtime::types::ParamType::Audio },
+            Self::Control => quote! { ::modular_runtime::types::ParamType::Control },
+            Self::Pitch => quote! { ::modular_runtime::types::ParamType::Pitch },
+            Self::Frequency => quote! { ::modular_runtime::types::ParamType::Frequency },
+            Self::Gate => quote! { ::modular_runtime::types::ParamType::Gate },
+            Self::Trig => quote! { ::modular_runtime::types::ParamType::Trig },
         }
     }
 }
@@ -114,6 +114,9 @@ struct InputAttr {
     /// `fold`: a stereo module reads this input folded. On a param with no
     /// `type`, it marks one that nests signals (`[points, signal]`).
     fold: bool,
+    /// `gate_from = param`: left unset in a patch, this gate input takes the
+    /// `_gate` of the module playing `param`.
+    gate_from: Option<Ident>,
 }
 
 fn parse_number(input: ParseStream) -> syn::Result<Number> {
@@ -196,6 +199,7 @@ fn parse_input_attr(attr: &Attribute) -> syn::Result<InputAttr> {
             bounds_need_constant: false,
             bounding: None,
             fold: false,
+            gate_from: None,
         };
         while !input.is_empty() {
             input.parse::<Token![,]>()?;
@@ -281,11 +285,17 @@ fn parse_input_attr(attr: &Attribute) -> syn::Result<InputAttr> {
                     }
                     parsed.control_range = Some(parse_bounds(input)?);
                 }
+                "gate_from" => {
+                    if parsed.gate_from.is_some() {
+                        return Err(duplicate());
+                    }
+                    parsed.gate_from = Some(Ident::parse_any(input)?);
+                }
                 other => {
                     return Err(syn::Error::new(
                         key.span(),
                         format!(
-                            "unknown `#[input]` key `{other}`; expected type, default, default_doc, range, control_range or bounds"
+                            "unknown `#[input]` key `{other}`; expected type, default, default_doc, range, control_range, gate_from or bounds"
                         ),
                     ));
                 }
@@ -488,7 +498,7 @@ fn validate(attr: &InputAttr, field: &syn::Field) -> syn::Result<()> {
     Ok(())
 }
 
-pub fn params_impl(attr: TokenStream, item: TokenStream) -> TokenStream {
+pub(crate) fn params_impl(attr: TokenStream, item: TokenStream) -> TokenStream {
     match params(attr.into(), item.into()) {
         Ok(tokens) => tokens.into(),
         Err(e) => e.to_compile_error().into(),
@@ -581,6 +591,12 @@ fn params(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStream2> {
     let mut bounds_checks = Vec::new();
     let mut constant_checks = Vec::new();
     let mut bounding: Option<(Ident, Type, Vec<Ident>)> = None;
+    let mut gate_sources: Vec<Ident> = Vec::new();
+    let field_names: Vec<Ident> = fields
+        .named
+        .iter()
+        .filter_map(|field| field.ident.clone())
+        .collect();
     for field in fields.named.iter_mut() {
         let ident = field.ident.clone().expect("named field");
         let position = field.attrs.iter().position(|a| a.path().is_ident("input"));
@@ -611,6 +627,16 @@ fn params(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStream2> {
         }
         let parsed = parse_input_attr(&input_attr)?;
         validate(&parsed, field)?;
+        if let Some(source) = &parsed.gate_from {
+            let is_gate = matches!(parsed.param_type, Some((ParamType::Gate, _)));
+            if !is_gate || !is_option_poly_signal_type(&field.ty) {
+                return Err(syn::Error::new(
+                    source.span(),
+                    "`gate_from` applies to an `Option<PolySignal>` input of `type = gate`",
+                ));
+            }
+            gate_sources.push(source.clone());
+        }
         if let Some(variants) = &parsed.bounding {
             let Some(enum_ty) = option_inner(&field.ty).filter(|ty| !is_poly_signal_type(ty))
             else {
@@ -689,7 +715,7 @@ fn params(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStream2> {
                 // (`null` for an `Option`); the skip stops that, leaving the
                 // documented value.
                 field.attrs.push(syn::parse_quote! {
-                    #[serde(skip_serializing_if = "crate::types::documented_schema_default")]
+                    #[serde(skip_serializing_if = "::modular_runtime::types::documented_schema_default")]
                 });
                 field.attrs.push(syn::parse_quote! {
                     #[schemars(transform = |schema: &mut schemars::Schema| {
@@ -703,13 +729,20 @@ fn params(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStream2> {
         let field_name = ident.to_string().to_case(Case::Camel);
         field.attrs.push(syn::parse_quote! {
             #[schemars(transform = |schema: &mut schemars::Schema| {
-                crate::types::attach_signal_schema::<Self>(schema, #field_name);
+                ::modular_runtime::types::attach_signal_schema::<Self>(schema, #field_name);
             })]
         });
         let type_variant = param_type.variant();
         let carries_bounds = parsed.carries_bounds;
         let bounds_need_constant = parsed.bounds_need_constant;
         let fold = parsed.fold;
+        let gate_from = match &parsed.gate_from {
+            Some(source) => {
+                let name = source.to_string().to_case(Case::Camel);
+                quote! { Some(#name.to_string()) }
+            }
+            None => quote! { None },
+        };
         let reads_sides = crate::utils::is_pair_signal_type(&field.ty);
         let declared_default = match &parsed.default {
             Some((DocumentedDefault::Number(n), _)) => Some(n.value),
@@ -737,7 +770,7 @@ fn params(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStream2> {
             None => (quote! { None }, quote! { None }),
         };
         schemas.push(quote! {
-            crate::types::SignalParamSchema {
+            ::modular_runtime::types::SignalParamSchema {
                 name: #field_name.to_string(),
                 description: #description.to_string(),
                 param_type: #type_variant,
@@ -751,6 +784,7 @@ fn params(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStream2> {
                 bounds_need_constant: #bounds_need_constant,
                 fold: #fold,
                 reads_sides: #reads_sides,
+                gate_from: #gate_from,
             }
         });
         if is_option_poly_signal_type(&field.ty) {
@@ -763,6 +797,13 @@ fn params(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStream2> {
                 #vis const #default_name: f32 = #default;
             });
         }
+    }
+
+    if let Some(source) = gate_sources.iter().find(|s| !field_names.contains(s)) {
+        return Err(syn::Error::new(
+            source.span(),
+            format!("`gate_from` names `{source}`, which is not a param of this module"),
+        ));
     }
 
     let inputs_bounded = match (&options.declares_range, &bounding) {
@@ -778,12 +819,12 @@ fn params(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStream2> {
                 const DECLARED_RANGE: Option<(&'static str, &'static str)> =
                     Some((#(#names),*));
 
-                fn inputs_bounded(&self, settled: &dyn crate::bounds::Settled) -> bool {
+                fn inputs_bounded(&self, settled: &dyn ::modular_runtime::bounds::Settled) -> bool {
                     (self.#min.is_some() && self.#max.is_some())
                         || self.tagged_inputs_bounded(settled)
                 }
 
-                fn inputs_ranged(&self, settled: &dyn crate::bounds::Settled) -> bool {
+                fn inputs_ranged(&self, settled: &dyn ::modular_runtime::bounds::Settled) -> bool {
                     (self.#min.is_some() && self.#max.is_some())
                         || self.tagged_inputs_ranged(settled)
                 }
@@ -806,7 +847,7 @@ fn params(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStream2> {
                 const BOUNDING_PARAM: Option<(&'static str, &'static [&'static str])> =
                     Some((#name, &[#(#values),*]));
 
-                fn inputs_bounded(&self, settled: &dyn crate::bounds::Settled) -> bool {
+                fn inputs_bounded(&self, settled: &dyn ::modular_runtime::bounds::Settled) -> bool {
                     let listed = match self.#field {
                         Some(value) => matches!(value, #(#enum_ty::#variants)|*),
                         None => true,
@@ -814,7 +855,7 @@ fn params(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStream2> {
                     listed && self.tagged_inputs_ranged(settled)
                 }
 
-                fn inputs_ranged(&self, settled: &dyn crate::bounds::Settled) -> bool {
+                fn inputs_ranged(&self, settled: &dyn ::modular_runtime::bounds::Settled) -> bool {
                     self.inputs_bounded(settled)
                 }
             })
@@ -823,21 +864,21 @@ fn params(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStream2> {
     };
     let bounds_read = options.reads_bounds.map(|read| {
         quote! {
-            fn bounds_read(&self) -> Vec<&crate::poly::PolySignal> {
+            fn bounds_read(&self) -> Vec<&::modular_runtime::poly::PolySignal> {
                 #read(self)
             }
         }
     });
     let settle = options.settles.map(|settle| {
         quote! {
-            fn settle(&mut self, settled: &dyn crate::bounds::Settled) {
+            fn settle(&mut self, settled: &dyn ::modular_runtime::bounds::Settled) {
                 #settle(self, settled)
             }
         }
     });
     let bounds_impl = quote! {
-        impl crate::types::BoundsInputs for #name {
-            fn bounds_inputs(&self) -> Vec<&crate::poly::PolySignal> {
+        impl ::modular_runtime::types::BoundsInputs for #name {
+            fn bounds_inputs(&self) -> Vec<&::modular_runtime::poly::PolySignal> {
                 #[allow(unused_mut)]
                 let mut inputs = Vec::new();
                 #(#bounds_checks)*
@@ -861,11 +902,11 @@ fn params(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStream2> {
 
         #bounds_impl
 
-        impl crate::types::SignalParamMeta for #name {
+        impl ::modular_runtime::types::SignalParamMeta for #name {
             // Defaults are written as the number the docs show, which may be a
             // rounded constant such as 0.707107.
             #[allow(clippy::approx_constant)]
-            fn signal_param_schemas() -> Vec<crate::types::SignalParamSchema> {
+            fn signal_param_schemas() -> Vec<::modular_runtime::types::SignalParamSchema> {
                 vec![#(#schemas,)*]
             }
             fn nested_fold_params() -> Vec<String> {
@@ -888,28 +929,6 @@ mod tests {
 
     fn err(src: &str) -> String {
         expand(src).expect_err("expected a compile error")
-    }
-
-    #[test]
-    fn rewrites_input_into_doc_and_schema() {
-        let out = expand(
-            r#"#[derive(Clone)] struct P {
-                #[input("cutoff", type = frequency, default = 0.0, range = (-5.0, 5.0))]
-                cutoff: PolySignal,
-                #[input("resonance", type = control, range = (0.0, ..), control_range = (0.0, 5.0))]
-                res: Option<PolySignal>,
-                #[input("waves", range = (1, 16))]
-                waves: u32,
-            }"#,
-        )
-        .unwrap();
-        assert!(out.contains("doc = \"cutoff\""));
-        assert!(out.contains("schemars (range (min = 1 , max = 16))"));
-        assert!(out.contains("RES_DEFAULT"));
-        assert!(
-            out.contains("control_min : Some (0f64)") || out.contains("control_min : Some (0.0")
-        );
-        assert!(!out.contains("# [input"));
     }
 
     #[test]

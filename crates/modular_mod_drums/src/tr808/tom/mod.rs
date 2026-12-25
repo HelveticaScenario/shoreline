@@ -1,0 +1,11 @@
+use deserr::Deserr;
+use modular_drums_dsp::group::*;
+use modular_drums_dsp::tr808::tom::parts::*;
+use modular_drums_dsp::tr808::tom::tuning::*;
+use modular_drums_dsp::tr808::tom::*;
+use modular_drums_dsp::voice::*;
+use modular_dsp_common::utils::rng::seed_base;
+use modular_runtime::poly::{PolyOutput, PolySignal};
+use schemars::JsonSchema;
+mod modules;
+pub(super) use modules::*;

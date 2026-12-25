@@ -1,5 +1,5 @@
 import { useEngineHealth } from '../queries/engine';
-import { useOverlayPanel } from '../hooks/useOverlayPanel';
+import { Dialog } from './ui';
 import './EngineHealth.css';
 
 interface EngineHealthProps {
@@ -21,42 +21,10 @@ function formatNs(ns: number): string {
     return `${ns.toFixed(0)} ns/sample`;
 }
 
-export function EngineHealth({ isOpen, onClose }: EngineHealthProps) {
-    const panelRef = useOverlayPanel(isOpen, onClose);
-
-    if (!isOpen) return null;
-
-    return (
-        <div className="engine-health-overlay" onClick={onClose}>
-            <div
-                className="engine-health-panel"
-                ref={panelRef}
-                tabIndex={-1}
-                onClick={(e) => e.stopPropagation()}
-            >
-                <div className="engine-health-header">
-                    <h2>Engine Health</h2>
-                    <button
-                        className="engine-health-close-btn"
-                        onClick={onClose}
-                        aria-label="Close"
-                    >
-                        ×
-                    </button>
-                </div>
-
-                <div className="engine-health-body">
-                    <EngineHealthBody />
-                </div>
-            </div>
-        </div>
-    );
-}
-
-/** Mounted only while the panel is open, so each opening reads afresh. */
-function EngineHealthBody() {
+/** Reads the engine while mounted, which is while the dialog is open. */
+function AudioLoad() {
     const { data: snapshot } = useEngineHealth();
-    if (snapshot === undefined) {
+    if (!snapshot) {
         return <div className="engine-health-loading">Loading…</div>;
     }
     return (
@@ -89,5 +57,19 @@ function EngineHealthBody() {
                 </div>
             </div>
         </div>
+    );
+}
+
+export function EngineHealth({ isOpen, onClose }: EngineHealthProps) {
+    return (
+        <Dialog
+            open={isOpen}
+            onClose={onClose}
+            title="Engine Health"
+            size="sm"
+            panelClassName="engine-health-panel"
+        >
+            <AudioLoad />
+        </Dialog>
     );
 }
