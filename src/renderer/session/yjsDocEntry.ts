@@ -1,7 +1,7 @@
 import * as Y from 'yjs';
 import { normalizeLf } from '../../shared/sessionPaths';
 import type { EditKind } from '../../shared/sessionTypes';
-import type { LocalContentChange } from './yjsModelOps';
+import type { LocalEdit } from './yjsModelOps';
 import type { PreviewRegion } from './yjsPreviewRegions';
 
 export const CONTENT_KEY = 'content';
@@ -26,7 +26,7 @@ export interface RendererDocEntry {
     preHydrateText: string | null;
     /** The uncommitted previews the model shows over the doc. */
     previewRegions: readonly PreviewRegion[];
-    pendingLocal: Array<readonly LocalContentChange[]>;
+    pendingLocal: LocalEdit[];
     pendingRemote: Uint8Array[];
     disposed: boolean;
 }

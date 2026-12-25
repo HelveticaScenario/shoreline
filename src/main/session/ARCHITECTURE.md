@@ -63,6 +63,9 @@ A document holds text and nothing else: Yjs lets a guest put other things in it,
 which would throw off every edit made by offset, so a message with any of them
 in it is dropped whole (`textUpdate.ts`).
 
+What you type before a file's shared text has arrived is carried over to it
+(`src/renderer/session/yjsRebase.ts`).
+
 The editor uses a Yjs document outside a session too, so undo works the same
 alone and together: it takes back only your own edits.
 

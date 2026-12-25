@@ -1,4 +1,4 @@
-import type { SourceEdit } from '@shoreline/lang';
+import { diffEdits, type SourceEdit } from '@shoreline/lang';
 import * as Y from 'yjs';
 import { normalizeLf } from '../../shared/sessionPaths';
 import { rangeOfSpan } from '../components/monaco/positions';
@@ -9,12 +9,6 @@ export interface BindableTextModel {
     getEOL(): string;
     setEOL(eol: number): void;
     getValue(): string;
-    getFullModelRange(): {
-        startLineNumber: number;
-        startColumn: number;
-        endLineNumber: number;
-        endColumn: number;
-    };
     getPositionAt(offset: number): { lineNumber: number; column: number };
     applyEdits(
         operations: Array<{
@@ -34,6 +28,12 @@ export interface LocalContentChange {
     rangeOffset: number;
     rangeLength: number;
     text: string;
+}
+
+/** Changes Monaco reported at once, and the Yjs origin of what made them. */
+export interface LocalEdit {
+    changes: readonly LocalContentChange[];
+    origin: string;
 }
 
 /** A `Y.Text` delta as edits in the changed doc's old offsets. */
@@ -130,23 +130,36 @@ export function setModelLfQuietly(
     });
 }
 
+function applyEditsToModel(
+    model: BindableTextModel,
+    edits: readonly SourceEdit[],
+    withApplyingRemote: (fn: () => void) => void,
+): void {
+    if (edits.length === 0) {
+        return;
+    }
+    withApplyingRemote(() => {
+        model.applyEdits(
+            edits.map((edit) => ({
+                forceMoveMarkers: false,
+                range: rangeOfSpan(model, edit),
+                text: edit.text,
+            })),
+        );
+    });
+}
+
+/** Makes an LF model read `nextText`, editing only what differs so the caret keeps its place. */
 export function replaceModelText(
     model: BindableTextModel,
     nextText: string,
     withApplyingRemote: (fn: () => void) => void,
 ): void {
-    if (normalizeLf(model.getValue()) === nextText) {
-        return;
-    }
-    withApplyingRemote(() => {
-        model.applyEdits([
-            {
-                forceMoveMarkers: false,
-                range: model.getFullModelRange(),
-                text: nextText,
-            },
-        ]);
-    });
+    applyEditsToModel(
+        model,
+        diffEdits(model.getValue(), nextText),
+        withApplyingRemote,
+    );
 }
 
 export function applyYDeltaToModel(
@@ -160,27 +173,8 @@ export function applyYDeltaToModel(
     if (normalizeLf(model.getValue()) === expectedText) {
         return;
     }
-    const ops = yDeltaToEditOps(delta);
-    withApplyingRemote(() => {
-        if (ops.length > 0) {
-            model.applyEdits(
-                ops.map((op) => ({
-                    forceMoveMarkers: false,
-                    range: rangeOfSpan(model, op),
-                    text: op.text,
-                })),
-            );
-        }
-        if (normalizeLf(model.getValue()) !== expectedText) {
-            model.applyEdits([
-                {
-                    forceMoveMarkers: false,
-                    range: model.getFullModelRange(),
-                    text: expectedText,
-                },
-            ]);
-        }
-    });
+    applyEditsToModel(model, yDeltaToEditOps(delta), withApplyingRemote);
+    replaceModelText(model, expectedText, withApplyingRemote);
 }
 
 /** Moves the docs at or under `oldRel` to `newRel`, and returns them. */

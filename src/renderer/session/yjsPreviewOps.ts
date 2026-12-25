@@ -176,6 +176,7 @@ export class YjsDocPreviews {
         const model = this.modelOf(relPath);
         const text = entry.text.toJSON();
         if (model && normalizeLf(model.getValue()) !== text) {
+            setModelLfQuietly(model, this.host.eolLf, this.withApplyingRemote);
             replaceModelText(model, text, this.withApplyingRemote);
             if (this.host.isActiveModel(model)) {
                 this.host.onModelSynced(text);

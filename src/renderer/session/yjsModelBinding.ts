@@ -4,8 +4,6 @@ import { normalizeLf } from '../../shared/sessionPaths';
 import {
     createDocEntry,
     encodeEntryState,
-    CONTROL_ORIGIN,
-    LOCAL_ORIGIN,
     REMOTE_ORIGIN,
     replaceDocParts,
     seedSoloEntry,
@@ -27,6 +25,7 @@ import {
 } from './yjsModelOps';
 import { applyLocalChangesToEntry } from './yjsPreview';
 import { composePreview } from './yjsPreviewRegions';
+import { rebaseEdits } from './yjsRebase';
 import { YjsDocPreviews, type PreviewOptions } from './yjsPreviewOps';
 import { YjsSessionAttach } from './yjsSessionAttach';
 import { UndoGestures } from './yjsUndoGestures';
@@ -246,16 +245,13 @@ export class YjsModelBinding {
         if (!entry || entry.disposed) {
             return;
         }
+        const { origin } = this.gestures;
         if (!entry.hydrated) {
-            entry.pendingLocal.push(changes);
+            entry.pendingLocal.push({ changes, origin });
             return;
         }
-        this.gestures.noteLocalEdit(entry);
-        applyLocalChangesToEntry(
-            entry,
-            changes,
-            entry.lastEditKind === 'gesture' ? CONTROL_ORIGIN : LOCAL_ORIGIN,
-        );
+        this.gestures.noteLocalEdit(entry, origin);
+        applyLocalChangesToEntry(entry, changes, origin);
         const model = this.host.getModel(relPath);
         if (model && !this.host.isActiveModel(model)) {
             // The editor reports changes only of the buffer it shows.
@@ -377,21 +373,18 @@ export class YjsModelBinding {
             }
 
             const hydratedText = entry.text.toJSON();
-            const queuedLocal = entry.pendingLocal.splice(0);
-            const canReplayLocal =
-                queuedLocal.length > 0 &&
-                entry.preHydrateText !== null &&
-                entry.preHydrateText === hydratedText;
-
-            if (canReplayLocal) {
-                for (const batch of queuedLocal) {
-                    applyLocalChangesToYText(
-                        entry.doc,
-                        entry.text,
-                        batch,
-                        LOCAL_ORIGIN,
-                    );
-                }
+            for (const { changes, origin } of rebaseEdits(
+                entry.pendingLocal.splice(0),
+                entry.preHydrateText ?? hydratedText,
+                hydratedText,
+            )) {
+                this.gestures.noteLocalEdit(entry, origin);
+                applyLocalChangesToYText(
+                    entry.doc,
+                    entry.text,
+                    changes,
+                    origin,
+                );
             }
 
             if (state && state.byteLength > 0) {

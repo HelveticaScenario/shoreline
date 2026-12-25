@@ -81,8 +81,8 @@ export function commitLocalPreview(entry: RendererDocEntry): boolean {
 /**
  * Apply local Monaco changes, in offsets of the model before them, to a
  * hydrated doc, as edits from `origin`. A preview a change reaches into was
- * edited as the model showed it, so its text lands first; changes map around
- * the others.
+ * edited as the model showed it, so its text lands first, as a control's
+ * edit; changes map around the others.
  */
 export function applyLocalChangesToEntry(
     entry: RendererDocEntry,
@@ -93,43 +93,38 @@ export function applyLocalChangesToEntry(
         applyLocalChangesToYText(entry.doc, entry.text, changes, origin);
         return;
     }
-    entry.doc.transact(() => {
-        const { previewRegions } = entry;
-        const starts = modelStarts(previewRegions);
-        landRegions(
-            entry,
-            previewRegions.filter((r, i) =>
-                changes.some(
-                    (c) =>
-                        c.rangeOffset < starts[i] + r.text.length &&
-                        c.rangeOffset + c.rangeLength > starts[i],
-                ),
+    const { previewRegions } = entry;
+    const starts = modelStarts(previewRegions);
+    landRegions(
+        entry,
+        previewRegions.filter((r, i) =>
+            changes.some(
+                (c) =>
+                    c.rangeOffset < starts[i] + r.text.length &&
+                    c.rangeOffset + c.rangeLength > starts[i],
             ),
-        );
-        const regions = entry.previewRegions;
-        const shownAt = modelStarts(regions);
-        const isBefore = (i: number, c: LocalContentChange) =>
-            shownAt[i] + regions[i].text.length <= c.rangeOffset;
-        const mapped = changes.map((c) => ({
-            ...c,
-            rangeOffset:
-                c.rangeOffset -
-                growthOf(regions.filter((_, i) => isBefore(i, c))),
-        }));
-        applyLocalChangesToYText(entry.doc, entry.text, mapped, origin);
-        entry.previewRegions = regions.map((r, i) =>
-            shiftRegion(
-                r,
-                changes.reduce(
-                    (shift, c) =>
-                        isBefore(i, c)
-                            ? shift
-                            : shift +
-                              normalizeLf(c.text).length -
-                              c.rangeLength,
-                    0,
-                ),
+        ),
+    );
+    const regions = entry.previewRegions;
+    const shownAt = modelStarts(regions);
+    const isBefore = (i: number, c: LocalContentChange) =>
+        shownAt[i] + regions[i].text.length <= c.rangeOffset;
+    const mapped = changes.map((c) => ({
+        ...c,
+        rangeOffset:
+            c.rangeOffset - growthOf(regions.filter((_, i) => isBefore(i, c))),
+    }));
+    applyLocalChangesToYText(entry.doc, entry.text, mapped, origin);
+    entry.previewRegions = regions.map((r, i) =>
+        shiftRegion(
+            r,
+            changes.reduce(
+                (shift, c) =>
+                    isBefore(i, c)
+                        ? shift
+                        : shift + normalizeLf(c.text).length - c.rangeLength,
+                0,
             ),
-        );
-    }, origin);
+        ),
+    );
 }
