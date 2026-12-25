@@ -1,24 +1,11 @@
 import type { SourceSpan } from '../ast';
 
 /** Separator between a top-level slot ID (`track:kick`) and a sub-slot facet key (`state`, `tr808.kick.tone`). */
-export const FACET_SEPARATOR = '::';
+const FACET_SEPARATOR = '::';
 
-export interface ParsedFacetId {
+interface ParsedFacetId {
     readonly slotId: string;
     readonly facetKey: string | null;
-}
-
-export interface SlotFacet {
-    /** Canonical claim/facet ID (e.g. `track:kick::state`, `track:kick::tr808.kick.tone`). */
-    readonly facetId: string;
-    /** Enclosing top-level slot ID (e.g. `track:kick`). */
-    readonly slotId: string;
-    /** Sub-slot key after `::`, or null for whole-slot facets. */
-    readonly facetKey: string | null;
-    /** Short human-readable label (e.g. `mute/solo`, `pattern`, `tone`, `gain`). */
-    readonly label: string;
-    /** Exact UTF-16 span in the parsed source. */
-    readonly span: SourceSpan;
 }
 
 export type DirtyFacetKind = 'modified' | 'added' | 'removed' | 'structural';
@@ -29,7 +16,18 @@ export interface ItemJoint {
     readonly after: string;
 }
 
-export interface DirtySlotFacet extends SlotFacet {
+/** A part of a slot whose live text differs from its committed text. */
+export interface DirtySlotFacet {
+    /** Canonical claim/facet ID (e.g. `track:kick::state`, `track:kick::tr808.kick.tone`). */
+    readonly facetId: string;
+    /** Enclosing top-level slot ID (e.g. `track:kick`). */
+    readonly slotId: string;
+    /** Sub-slot key after `::`, or null for whole-slot facets. */
+    readonly facetKey: string | null;
+    /** Short human-readable label (e.g. `mute/solo`, `pattern`, `tone`, `gain`). */
+    readonly label: string;
+    /** Exact UTF-16 span in the parsed source. */
+    readonly span: SourceSpan;
     readonly kind: DirtyFacetKind;
     /** The code this changes, which plays until it is applied; null if added. */
     readonly committedText: string | null;
@@ -39,15 +37,8 @@ export interface DirtySlotFacet extends SlotFacet {
     readonly joint?: ItemJoint;
 }
 
-export interface SplicedSlotResult {
-    /** True when at least one selected dirty facet was spliced onto `committedSource`. */
-    readonly changed: boolean;
-    /** The slot's resulting source: `committedSource` when nothing changed. */
-    readonly sourceText: string;
-}
-
 /** Splits a claim ID into its top-level slot ID and optional sub-slot facet key. */
-export function parseFacetId(claimId: string): ParsedFacetId {
+function parseFacetId(claimId: string): ParsedFacetId {
     const idx = claimId.indexOf(FACET_SEPARATOR);
     if (idx === -1) {
         return { facetKey: null, slotId: claimId };
@@ -95,11 +86,6 @@ export function facetCovers(claimId: string, targetFacetId: string): boolean {
     );
 }
 
-/** True when two claim IDs overlap hierarchically and cannot be held simultaneously. */
-export function facetsConflict(a: string, b: string): boolean {
-    return facetCovers(a, b) || facetCovers(b, a);
-}
-
 /** Formats a facet key for compact UI display (e.g. `tr808.kick.tone` -> `tone`). */
 export function formatFacetLabel(facetKey: string | null): string {
     if (!facetKey) {
@@ -123,33 +109,14 @@ export function formatFacetLabel(facetKey: string | null): string {
     if (facetKey === 'tap') {
         return 'output';
     }
-    if (facetKey.startsWith('order.')) {
-        return `move .${facetKey.slice('order.'.length)}`;
+    if (facetKey.endsWith('.order')) {
+        return `${formatFacetLabel(facetKey.slice(0, -'.order'.length))} order`;
     }
     const slashParts = facetKey.split('/');
     const tail = slashParts[slashParts.length - 1] ?? facetKey;
-    if (tail.startsWith('order.')) {
-        return `move .${tail.slice('order.'.length)}`;
-    }
-    if (tail === 'op' || tail.endsWith('.op')) {
-        return 'mix/op';
-    }
     const dotParts = tail.split('.');
     if (dotParts.length >= 2) {
         return dotParts.slice(-2).join('.');
     }
     return dotParts[0] ?? tail;
-}
-
-/** True when some claim in `selected` covers `facetId`. */
-export function isFacetSelected(
-    selected: ReadonlySet<string>,
-    facetId: string,
-): boolean {
-    for (const claimId of selected) {
-        if (facetCovers(claimId, facetId)) {
-            return true;
-        }
-    }
-    return false;
 }

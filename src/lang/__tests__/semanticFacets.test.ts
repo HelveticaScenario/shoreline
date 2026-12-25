@@ -5,25 +5,32 @@ import {
     createFacetParamResolver,
     diffSlotFacets,
     facetCovers,
-    facetsConflict,
     formatFacetLabel,
     parseDeclaration,
-    parseFacetId,
-    parseShoreline,
-    spliceSlotFacets,
+    type FacetParamResolver,
+    type SourceSpan,
 } from '../index';
 
-describe('semanticFacets', () => {
-    it('parses and compares facet hierarchy cleanly', () => {
-        expect(parseFacetId('track:kick')).toEqual({
-            facetKey: null,
-            slotId: 'track:kick',
-        });
-        expect(parseFacetId('track:kick::tr808.kick.tone')).toEqual({
-            facetKey: 'tr808.kick.tone',
-            slotId: 'track:kick',
-        });
+/** Each facet's ID, the committed code it changes and the live code it spans. */
+function changesOf(
+    committed: string,
+    live: string,
+    slotId: string,
+    resolver?: FacetParamResolver,
+): Array<[facetId: string, was: string | null, is: string]> {
+    return diffSlotFacets(committed, live, slotId, 0, resolver).map(
+        ({ committedSpan, committedText, facetId, span }) => {
+            expect(
+                committedSpan &&
+                    committed.slice(committedSpan.start, committedSpan.end),
+            ).toBe(committedText);
+            return [facetId, committedText, live.slice(span.start, span.end)];
+        },
+    );
+}
 
+describe('semanticFacets', () => {
+    it('tells which facets a claim covers', () => {
         // Parent covers children
         expect(facetCovers('track:kick', 'track:kick::state')).toBe(true);
         expect(facetCovers('track:kick', 'track:kick::tr808.kick.tone')).toBe(
@@ -40,27 +47,28 @@ describe('semanticFacets', () => {
             false,
         );
 
-        // Sibling facets do not conflict
-        expect(
-            facetsConflict('track:kick::state', 'track:kick::tr808.kick.tone'),
-        ).toBe(false);
-        expect(
-            facetsConflict(
-                'track:kick::tr808.kick.0',
-                'track:kick::tr808.kick.tone',
-            ),
-        ).toBe(false);
-        expect(facetsConflict('track:kick::body', 'track:kick::state')).toBe(
-            false,
-        );
+        // Nothing covers a facet beside it
+        const TONE = 'track:kick::tr808.kick.tone';
+        expect(facetCovers('track:kick::state', TONE)).toBe(false);
+        expect(facetCovers('track:kick::tr808.kick.0', TONE)).toBe(false);
+        expect(facetCovers(TONE, 'track:kick')).toBe(false);
 
-        // Ancestor/descendant conflict
-        expect(
-            facetsConflict('track:kick', 'track:kick::tr808.kick.tone'),
-        ).toBe(true);
-        expect(
-            facetsConflict('track:kick::eq.0', 'track:kick::eq.0.0.freq'),
-        ).toBe(true);
+        // A facet covers those inside it
+        const EQ = 'track:kick::eq.0';
+        expect(facetCovers(EQ, `${EQ}.0.freq`)).toBe(true);
+        expect(facetCovers(`${EQ}.0.freq`, EQ)).toBe(false);
+    });
+
+    it.each([
+        [null, 'track'],
+        ['state', 'mute/solo'],
+        ['base', 'source'],
+        ['tap', 'output'],
+        ['tr808.kick.tone', 'kick.tone'],
+        ['lpf.cutoff/slider.value', 'slider.value'],
+        ['mix.inputs.order', 'mix.inputs order'],
+    ])('names the facet %s %s', (key, label) => {
+        expect(formatFacetLabel(key)).toBe(label);
     });
 
     it('diffs mute/solo, inline pattern, and module param independently on one track', () => {
@@ -75,59 +83,19 @@ describe('semanticFacets', () => {
             '  .track({ gain: 4 })',
         ].join('\n');
 
-        const diff = diffSlotFacets(committed, live, 'track:kick');
-        expect(diff.map((f) => f.facetId)).toEqual([
-            'track:kick::state',
-            'track:kick::tr808.kick.0',
-            'track:kick::tr808.kick.tone',
-            'track:kick::lpf.0/slider.value',
+        expect(changesOf(committed, live, 'track:kick')).toEqual([
+            ['track:kick::state', 'kick', '_kick'],
+            ['track:kick::tr808.kick.0', '$`x ~ x ~`', '$`x ~ x x`'],
+            ['track:kick::tr808.kick.tone', '0.5', '0.85'],
+            ['track:kick::lpf.0/slider.value', '1200', '2400'],
         ]);
+        const diff = diffSlotFacets(committed, live, 'track:kick');
         expect(diff.map((f) => f.label)).toEqual([
             'mute',
             'pattern',
             'tone',
             'cutoff',
         ]);
-
-        // Applying ONLY the pattern leaves mute, tone, and cutoff untouched!
-        const onlyPattern = spliceSlotFacets(
-            committed,
-            live,
-            'track:kick',
-            new Set(['track:kick::tr808.kick.0']),
-        );
-        expect(onlyPattern.changed).toBe(true);
-        expect(onlyPattern.sourceText).toContain(
-            'kick: $tr808.kick($`x ~ x x`, { tone: 0.5, decay: 0.4 })',
-        );
-        expect(onlyPattern.sourceText).toContain(
-            '$slider("cutoff", 1200, 100, 5000)',
-        );
-
-        // Then applying mute + tone on top of the already-updated pattern
-        const thenMuteAndTone = spliceSlotFacets(
-            onlyPattern.sourceText,
-            live,
-            'track:kick',
-            new Set(['track:kick::state', 'track:kick::tr808.kick.tone']),
-        );
-        expect(thenMuteAndTone.changed).toBe(true);
-        expect(thenMuteAndTone.sourceText).toContain(
-            '_kick: $tr808.kick($`x ~ x x`, { tone: 0.85, decay: 0.4 })',
-        );
-        expect(thenMuteAndTone.sourceText).toContain(
-            '$slider("cutoff", 1200, 100, 5000)',
-        );
-
-        // Finally applying cutoff brings it to full parity with live
-        const finalRes = spliceSlotFacets(
-            thenMuteAndTone.sourceText,
-            live,
-            'track:kick',
-            new Set(['track:kick::lpf.0/slider.value']),
-        );
-        expect(finalRes.changed).toBe(true);
-        expect(finalRes.sourceText).toBe(live);
     });
 
     it('handles .eq, .keyframes, added/removed options, and added/removed .track()', () => {
@@ -144,60 +112,34 @@ describe('semanticFacets', () => {
             '  .track({ gain: 4, pan: -0.3 })',
         ].join('\n');
 
-        const diff = diffSlotFacets(committed, live, 'track:pad');
-        expect(diff.map((f) => f.facetId)).toEqual([
-            'track:pad::eq.0.0.freq',
-            'track:pad::keyframes.0.1.1',
-            'track:pad::track.pan',
+        expect(changesOf(committed, live, 'track:pad')).toEqual([
+            ['track:pad::eq.0.0.freq', '120', '240'],
+            ['track:pad::keyframes.0.1.1', '1', '0.5'],
+            ['track:pad::track.pan', null, 'pan: -0.3'],
         ]);
 
-        // Apply only the added `pan` property
-        const spliced = spliceSlotFacets(
-            committed,
-            live,
-            'track:pad',
-            new Set(['track:pad::track.pan']),
-        );
-        expect(spliced.changed).toBe(true);
-        expect(spliced.sourceText).toContain('.track({ gain: 4, pan: -0.3 })');
-        expect(spliced.sourceText).toContain('freq: 120');
-        expect(spliced.sourceText).toContain('[4, 1]');
-
-        // Adding a `.track()` tail to a track that didn't have one
-        const noTrack = 'lead: $saw("c4")';
-        const withTrack = 'lead: $saw("c4").track({ gain: 3.5 })';
-        const tailDiff = diffSlotFacets(noTrack, withTrack, 'track:lead');
-        expect(tailDiff.map((f) => f.facetId)).toEqual(['track:lead::track']);
-        const tailSpliced = spliceSlotFacets(
-            noTrack,
-            withTrack,
-            'track:lead',
-            new Set(['track:lead::track']),
-        );
-        expect(tailSpliced.sourceText).toBe(withTrack);
+        // Adding a `.track()` tail to a track that has none
+        expect(
+            changesOf(
+                'lead: $saw("c4")',
+                'lead: $saw("c4").track({ gain: 3.5 })',
+                'track:lead',
+            ),
+        ).toEqual([['track:lead::track', null, '.track({ gain: 3.5 })']]);
     });
 
     it('keeps track mute/solo independent even when the track body is structurally rewritten', () => {
         const committed = 'bass: $saw("c2").lpf(800).track({ gain: 4 })';
         const live = '_bass: $square("c2").amp(0.5)';
 
-        const diff = diffSlotFacets(committed, live, 'track:bass');
-        expect(diff.map((f) => f.facetId)).toEqual([
-            'track:bass::state',
-            'track:bass::body',
+        expect(changesOf(committed, live, 'track:bass')).toEqual([
+            ['track:bass::state', 'bass', '_bass'],
+            [
+                'track:bass::body',
+                '$saw("c2").lpf(800).track({ gain: 4 })',
+                '$square("c2").amp(0.5)',
+            ],
         ]);
-
-        // Peer B can apply ONLY mute without applying Peer A's body rewrite!
-        const onlyMute = spliceSlotFacets(
-            committed,
-            live,
-            'track:bass',
-            new Set(['track:bass::state']),
-        );
-        expect(onlyMute.changed).toBe(true);
-        expect(onlyMute.sourceText).toBe(
-            '_bass: $saw("c2").lpf(800).track({ gain: 4 })',
-        );
     });
 
     it('handles chained pattern output selectors like $`x ~ x ~`._gate', () => {
@@ -206,21 +148,10 @@ describe('semanticFacets', () => {
         const live =
             'kick: $sampler(kickWav, $`x ~ x x`._gate)\n  .track({ gain: 2.5 })';
 
-        const diff = diffSlotFacets(committed, live, 'track:kick');
-        expect(diff.map((f) => f.facetId)).toEqual([
-            'track:kick::sampler.1/pattern',
-            'track:kick::track.gain',
+        expect(changesOf(committed, live, 'track:kick')).toEqual([
+            ['track:kick::sampler.1/pattern', '$`x ~ x ~`', '$`x ~ x x`'],
+            ['track:kick::track.gain', '4', '2.5'],
         ]);
-
-        const onlyPat = spliceSlotFacets(
-            committed,
-            live,
-            'track:kick',
-            new Set(['track:kick::sampler.1/pattern']),
-        );
-        expect(onlyPat.sourceText).toBe(
-            'kick: $sampler(kickWav, $`x ~ x x`._gate)\n  .track({ gain: 4 })',
-        );
     });
 
     it('returns empty diff when only formatting or comments changed', () => {
@@ -230,7 +161,7 @@ describe('semanticFacets', () => {
         expect(diff).toEqual([]);
     });
 
-    it('granularly diffs and splices added, removed, and reordered chain modules independently of param edits', () => {
+    it('granularly diffs added, removed, and reordered chain modules independently of param edits', () => {
         const committed = [
             "keys: $enosc('c', $enosc.scale.fifthsMinor, {",
             '  crossFm:2,',
@@ -245,25 +176,11 @@ describe('semanticFacets', () => {
             '  fold:8',
             '}).lpf(800).delay(0.5).reverb(2)',
         ].join('\n');
-        const addDiff = diffSlotFacets(committed, withAdd, 'track:keys');
-        expect(addDiff.map((f) => f.facetId)).toEqual([
-            'track:keys::routing',
-            'track:keys::enosc.crossFm',
-            'track:keys::delay',
+        expect(changesOf(committed, withAdd, 'track:keys')).toEqual([
+            ['track:keys::routing', null, '$2'],
+            ['track:keys::enosc.crossFm', '2', '3'],
+            ['track:keys::delay', null, '.delay(0.5)'],
         ]);
-        // Apply ONLY added `.delay(0.5)` -> keeps `keys:` and `crossFm:2`!
-        const onlyDelay = spliceSlotFacets(
-            committed,
-            withAdd,
-            'track:keys',
-            new Set(['track:keys::delay']),
-        );
-        expect(onlyDelay.changed).toBe(true);
-        expect(onlyDelay.sourceText).toContain('keys: $enosc');
-        expect(onlyDelay.sourceText).toContain('crossFm:2');
-        expect(onlyDelay.sourceText).toContain(
-            '.lpf(800).delay(0.5).reverb(2)',
-        );
 
         // 2. Remove `.lpf(800)` + edit `.reverb(2) -> 4`
         const withRemove = [
@@ -272,28 +189,10 @@ describe('semanticFacets', () => {
             '  fold:8',
             '}).reverb(4)',
         ].join('\n');
-        const remDiff = diffSlotFacets(committed, withRemove, 'track:keys');
-        expect(remDiff.map((f) => f.facetId)).toEqual([
-            'track:keys::reverb.0',
-            'track:keys::lpf',
+        expect(changesOf(committed, withRemove, 'track:keys')).toEqual([
+            ['track:keys::reverb.0', '2', '4'],
+            ['track:keys::lpf', '.lpf(800)', ''],
         ]);
-        // Apply ONLY `.reverb(4)` -> keeps `.lpf(800)`!
-        const onlyRev = spliceSlotFacets(
-            committed,
-            withRemove,
-            'track:keys',
-            new Set(['track:keys::reverb.0']),
-        );
-        expect(onlyRev.sourceText).toContain('.lpf(800).reverb(4)');
-        // Apply ONLY removing `.lpf(800)` -> keeps `.reverb(2)`!
-        const onlyDelLpf = spliceSlotFacets(
-            committed,
-            withRemove,
-            'track:keys',
-            new Set(['track:keys::lpf']),
-        );
-        expect(onlyDelLpf.sourceText).not.toContain('.lpf');
-        expect(onlyDelLpf.sourceText).toContain('}).reverb(2)');
 
         // 3. Reordering chain steps (`.lpf(800).reverb(2)` -> `.reverb(4).lpf(800)`)
         //    is a structural routing change and falls back cleanly to `::body`.
@@ -311,98 +210,52 @@ describe('semanticFacets', () => {
         // 1. Base generator swap while downstream `.reverb` param also changes
         const baseC = "keys: $enosc('c', $enosc.scale.fifthsMinor).reverb(2)";
         const baseL = "keys: $saw('c3').reverb(4)";
-        const baseDiff = diffSlotFacets(baseC, baseL, 'track:keys');
-        expect(baseDiff.map((f) => f.facetId)).toEqual([
-            'track:keys::base',
-            'track:keys::reverb.0',
+        expect(changesOf(baseC, baseL, 'track:keys')).toEqual([
+            [
+                'track:keys::base',
+                "$enosc('c', $enosc.scale.fifthsMinor)",
+                "$saw('c3')",
+            ],
+            ['track:keys::reverb.0', '2', '4'],
         ]);
-        expect(
-            spliceSlotFacets(
-                baseC,
-                baseL,
-                'track:keys',
-                new Set(['track:keys::base']),
-            ).sourceText,
-        ).toBe("keys: $saw('c3').reverb(2)");
 
         // 2. Member output tap swap `._wet` -> `._dry` independent of `.reverb` param
         const tapC = "keys: $saw('c3').reverb(2)._wet";
         const tapL = "keys: $saw('c3').reverb(4)._dry";
-        const tapDiff = diffSlotFacets(tapC, tapL, 'track:keys');
-        expect(tapDiff.map((f) => f.facetId)).toEqual([
-            'track:keys::reverb.0',
-            'track:keys::tap',
+        expect(changesOf(tapC, tapL, 'track:keys')).toEqual([
+            ['track:keys::reverb.0', '2', '4'],
+            ['track:keys::tap', '._wet', '._dry'],
         ]);
-        expect(
-            spliceSlotFacets(
-                tapC,
-                tapL,
-                'track:keys',
-                new Set(['track:keys::tap']),
-            ).sourceText,
-        ).toBe("keys: $saw('c3').reverb(2)._dry");
 
         // 3. Duplicate module insertion/removal without key collision
         const dupC = "keys: $saw('c3').lpf(1200)";
         const dupL = "keys: $saw('c3').lpf(600).lpf(1200)";
-        const dupDiff = diffSlotFacets(dupC, dupL, 'track:keys');
-        expect(dupDiff.map((f) => f.facetId)).toEqual(['track:keys::lpf@2']);
-        expect(
-            spliceSlotFacets(
-                dupC,
-                dupL,
-                'track:keys',
-                new Set(['track:keys::lpf@2']),
-            ).sourceText,
-        ).toBe("keys: $saw('c3').lpf(600).lpf(1200)");
+        expect(changesOf(dupC, dupL, 'track:keys')).toEqual([
+            ['track:keys::lpf@2', null, '.lpf(600)'],
+        ]);
         // Deleting the FIRST duplicate `.lpf(800)` keeps `.lpf(1200)` aligned!
         const dupRemC = "keys: $saw('c3').lpf(800).lpf(1200)";
         const dupRemL = "keys: $saw('c3').lpf(1200)";
-        const dupRemDiff = diffSlotFacets(dupRemC, dupRemL, 'track:keys');
-        expect(dupRemDiff.map((f) => f.facetId)).toEqual(['track:keys::lpf']);
-        expect(
-            spliceSlotFacets(
-                dupRemC,
-                dupRemL,
-                'track:keys',
-                new Set(['track:keys::lpf']),
-            ).sourceText,
-        ).toBe("keys: $saw('c3').lpf(1200)");
+        expect(changesOf(dupRemC, dupRemL, 'track:keys')).toEqual([
+            ['track:keys::lpf', '.lpf(800)', ''],
+        ]);
 
         // 4. Array LCS (add element while another peer edits existing element)
         const mixC = "pad: $mix([$saw('c3'), $sine('g3')])";
         const mixL = "pad: $mix([$saw('d3'), $sine('g3'), $tri('e4')])";
-        const mixDiff = diffSlotFacets(mixC, mixL, 'track:pad');
-        expect(mixDiff.map((f) => f.facetId)).toEqual([
-            'track:pad::mix.0.0/saw.0',
-            'track:pad::mix.0.2',
+        expect(changesOf(mixC, mixL, 'track:pad')).toEqual([
+            ['track:pad::mix.0.0/saw.0', "'c3'", "'d3'"],
+            ['track:pad::mix.0.2', null, "$tri('e4')"],
         ]);
-        expect(
-            spliceSlotFacets(
-                mixC,
-                mixL,
-                'track:pad',
-                new Set(['track:pad::mix.0.2']),
-            ).sourceText,
-        ).toBe("pad: $mix([$saw('c3'), $sine('g3'), $tri('e4')])");
 
         // 5. Same-operator binary routing (`$saw('c2') + $sine('g2')`) stays granular,
         //    while wrapping into a new binary operator falls back cleanly to `::body`.
         const binSameC = "bass: $saw('c2') + $sine('g2')";
         const binSameL = "bass: $saw('d2') + $sine('a2')";
-        expect(
-            diffSlotFacets(binSameC, binSameL, 'track:bass').map(
-                (f) => f.facetId,
-            ),
-        ).toEqual(['track:bass::lhs/saw.0', 'track:bass::rhs/sine.0']);
-        expect(
-            spliceSlotFacets(
-                binSameC,
-                binSameL,
-                'track:bass',
-                new Set(['track:bass::rhs/sine.0']),
-            ).sourceText,
-        ).toBe("bass: $saw('c2') + $sine('a2')");
+        expect(changesOf(binSameC, binSameL, 'track:bass')).toEqual([
+            ['track:bass::lhs/saw.0', "'c2'", "'d2'"],
+            ['track:bass::rhs/sine.0', "'g2'", "'a2'"],
+        ]);
 
         const binWrapC = "bass: $saw('c2')";
         const binWrapL = "bass: $saw('d2') + $sine('g2')";
@@ -415,31 +268,31 @@ describe('semanticFacets', () => {
         // 6. Editing the first of two identical duplicate modules must NOT invert pairing or emit bogus moves
         const sameDupC = "keys: $saw('c2').lpf(800).reverb(0.3).lpf(800)";
         const sameDupL = "keys: $saw('c2').lpf(600).reverb(0.3).lpf(800)";
-        const sameDupDiff = diffSlotFacets(sameDupC, sameDupL, 'track:keys');
-        expect(sameDupDiff.map((f) => f.facetId)).toEqual([
-            'track:keys::lpf.0',
+        expect(changesOf(sameDupC, sameDupL, 'track:keys')).toEqual([
+            ['track:keys::lpf.0', '800', '600'],
         ]);
 
-        // 7. Parenthesized receivers must fall back cleanly to `::body` rather than slicing unbalanced `)`
+        // 7. Parenthesized receivers fall back cleanly to `::body`, whose span holds both parentheses
         const parenC = "bass: ($saw('c2') + $sine('g2')).lpf(800).reverb(0.3)";
         const parenL = "bass: ($saw('c2') + $sine('g2')).reverb(0.3).lpf(800)";
-        const parenDiff = diffSlotFacets(parenC, parenL, 'track:bass');
-        expect(parenDiff.map((f) => f.facetId)).toEqual(['track:bass::body']);
+        expect(changesOf(parenC, parenL, 'track:bass')).toEqual([
+            [
+                'track:bass::body',
+                "($saw('c2') + $sine('g2')).lpf(800).reverb(0.3)",
+                "($saw('c2') + $sine('g2')).reverb(0.3).lpf(800)",
+            ],
+        ]);
 
-        // 8. Non-contiguous positional argument addition must NOT shift arg 3 into parameter slot 2
+        // 8. Each added positional argument is its own facet, keyed by its position
         const posC = "bass: $saw('c2', 0.5)";
         const posL = "bass: $saw('c2', 0.5, 1, 2)";
-        const nonContig = spliceSlotFacets(
-            posC,
-            posL,
-            'track:bass',
-            new Set(['track:bass::saw.3']),
-        );
-        expect(nonContig.changed).toBe(false);
-        expect(nonContig.sourceText).toBe(posC);
+        expect(changesOf(posC, posL, 'track:bass')).toEqual([
+            ['track:bass::saw.2', null, '1'],
+            ['track:bass::saw.3', null, '2'],
+        ]);
     });
 
-    it('anchors removed object properties and removed track routing to zero-width non-overlapping spans (C5)', () => {
+    it('anchors removed object properties and removed track routing to zero-width non-overlapping spans', () => {
         // Removing the first object property anchors right after `{`, not across `{ ... }`
         const objFirstC = 'kick: $tr808.kick($`x`, { tone: 0.5, decay: 0.4 })';
         const objFirstL = 'kick: $tr808.kick($`x`, { decay: 0.9 })';
@@ -487,7 +340,7 @@ describe('semanticFacets', () => {
         expect(routingFacet?.span).toEqual({ end: 5, start: 5 });
     });
 
-    it('falls back to whole-slot structural facet when VariableDeclaration kind, pattern, or type annotation changes (H10)', () => {
+    it('falls back to whole-slot structural facet when VariableDeclaration kind, pattern, or type annotation changes', () => {
         const cases: Array<[string, string, string]> = [
             ['const x = $saw("c2")', 'let x = $saw("d2")', 'const:x'],
             [
@@ -499,16 +352,9 @@ describe('semanticFacets', () => {
             ['const [a, b] = [1, 2]', 'const [a, ...b] = [1, 2]', 'const:a,b'],
         ];
         for (const [committed, live, slotId] of cases) {
-            const diff = diffSlotFacets(committed, live, slotId);
-            expect(diff.map((f) => f.facetId)).toEqual([slotId]);
-            const spliced = spliceSlotFacets(
-                committed,
-                live,
-                slotId,
-                new Set([`${slotId}::saw.0`]),
-            );
-            expect(spliced.changed).toBe(false);
-            expect(spliced.sourceText).toBe(committed);
+            expect(changesOf(committed, live, slotId)).toEqual([
+                [slotId, committed, live],
+            ]);
         }
 
         // Identical header still diffs initializer granularly
@@ -520,7 +366,7 @@ describe('semanticFacets', () => {
         expect(sameHeader.map((f) => f.facetId)).toEqual(['const:x::rhs']);
     });
 
-    it('preserves multiline array formatting when untouched and avoids duplication on prepend+edit (M13)', () => {
+    it('keeps comments and trailing commas out of array facets and pairs elements by shape on prepend+edit', () => {
         const multiC = [
             'pad: $mix([',
             '  // bass voice',
@@ -536,83 +382,44 @@ describe('semanticFacets', () => {
             "  $tri('e4'),",
             ']).track({ gain: 2.5 })',
         ].join('\n');
-        // Applying ONLY `.track({ gain })` leaves the multiline array + comment untouched!
-        const onlyGain = spliceSlotFacets(
-            multiC,
-            multiL,
-            'track:pad',
-            new Set(['track:pad::track.gain']),
-        );
-        expect(onlyGain.changed).toBe(true);
-        expect(onlyGain.sourceText).toBe(
-            [
-                'pad: $mix([',
-                '  // bass voice',
-                "  $saw('c3'),",
-                "  $sine('g3'),",
-                ']).track({ gain: 2.5 })',
-            ].join('\n'),
-        );
+        expect(changesOf(multiC, multiL, 'track:pad')).toEqual([
+            ['track:pad::mix.0.2', null, "$tri('e4')"],
+            ['track:pad::track.gain', '4', '2.5'],
+        ]);
 
         // Prepending `$tri('e4')` while editing `$saw('c3') -> $saw('d3')` pairs `$saw` with `$saw`
         const prepC = "pad: $mix([$saw('c3'), $sine('g3')])";
         const prepL = "pad: $mix([$tri('e4'), $saw('d3'), $sine('g3')])";
-        const prepDiff = diffSlotFacets(prepC, prepL, 'track:pad');
-        expect(prepDiff.map((f) => f.facetId)).toEqual([
-            'track:pad::mix.0.0',
-            'track:pad::mix.0.1/saw.0',
+        expect(changesOf(prepC, prepL, 'track:pad')).toEqual([
+            ['track:pad::mix.0.0', null, "$tri('e4')"],
+            ['track:pad::mix.0.1/saw.0', "'c3'", "'d3'"],
         ]);
-        const onlyPrepend = spliceSlotFacets(
-            prepC,
-            prepL,
-            'track:pad',
-            new Set(['track:pad::mix.0.0']),
-        );
-        expect(onlyPrepend.sourceText).toBe(
-            "pad: $mix([$tri('e4'), $saw('c3'), $sine('g3')])",
-        );
-        const onlyEdit = spliceSlotFacets(
-            prepC,
-            prepL,
-            'track:pad',
-            new Set(['track:pad::mix.0.1/saw.0']),
-        );
-        expect(onlyEdit.sourceText).toBe(
-            "pad: $mix([$saw('d3'), $sine('g3')])",
-        );
     });
 
-    it('handles comments and generic typeArguments before `(` in call arg splicing (M14)', () => {
+    it('finds an added argument after comments and generic typeArguments before `(`', () => {
         const commentC = 'lead: helper/* (note) */("c2")';
         const commentL = 'lead: helper/* (note) */("c2", 0.5)';
-        const commentRes = spliceSlotFacets(
-            commentC,
-            commentL,
-            'track:lead',
-            new Set(['track:lead::helper.1']),
-        );
-        expect(commentRes.changed).toBe(true);
-        expect(commentRes.sourceText).toBe(commentL);
+        expect(changesOf(commentC, commentL, 'track:lead')).toEqual([
+            ['track:lead::helper.1', null, '0.5'],
+        ]);
 
         const genericC = 'lead: helper<() => void>("c2")';
         const genericL = 'lead: helper<() => void>("c2", 0.5)';
-        const genericRes = spliceSlotFacets(
-            genericC,
-            genericL,
-            'track:lead',
-            new Set(['track:lead::helper.1']),
-        );
-        expect(genericRes.changed).toBe(true);
-        expect(genericRes.sourceText).toBe(genericL);
+        expect(changesOf(genericC, genericL, 'track:lead')).toEqual([
+            ['track:lead::helper.1', null, '0.5'],
+        ]);
     });
 
-    it('rejects duplicate object keys in isSimpleObject (M15) and diffs BinaryExpressions inside objects (L22)', () => {
-        // Duplicate key falls back to the object arg facet rather than corrupting output
+    it('takes an object with duplicate keys whole and diffs BinaryExpressions inside objects', () => {
+        // A duplicate key makes the object arg one facet
         const dupObjC = 'kick: $tr808.kick($`x`, { tone: 0.5, tone: 0.7 })';
         const dupObjL = 'kick: $tr808.kick($`x`, { tone: 0.8 })';
-        const dupObjDiff = diffSlotFacets(dupObjC, dupObjL, 'track:kick');
-        expect(dupObjDiff.map((f) => f.facetId)).toEqual([
-            'track:kick::tr808.kick.1',
+        expect(changesOf(dupObjC, dupObjL, 'track:kick')).toEqual([
+            [
+                'track:kick::tr808.kick.1',
+                '{ tone: 0.5, tone: 0.7 }',
+                '{ tone: 0.8 }',
+            ],
         ]);
 
         // BinaryExpression inside object properties diffs granularly
@@ -620,37 +427,22 @@ describe('semanticFacets', () => {
             'kick: $tr808.kick($`x`, { tone: base + 0.1, decay: 0.4 })';
         const binObjL =
             'kick: $tr808.kick($`x`, { tone: base + 0.3, decay: 0.6 })';
-        const binObjDiff = diffSlotFacets(binObjC, binObjL, 'track:kick');
-        expect(binObjDiff.map((f) => f.facetId)).toEqual([
-            'track:kick::tr808.kick.tone.rhs',
-            'track:kick::tr808.kick.decay',
+        expect(changesOf(binObjC, binObjL, 'track:kick')).toEqual([
+            ['track:kick::tr808.kick.tone.rhs', '0.1', '0.3'],
+            ['track:kick::tr808.kick.decay', '0.4', '0.6'],
         ]);
-        const onlyToneRhs = spliceSlotFacets(
-            binObjC,
-            binObjL,
-            'track:kick',
-            new Set(['track:kick::tr808.kick.tone.rhs']),
-        );
-        expect(onlyToneRhs.sourceText).toBe(
-            'kick: $tr808.kick($`x`, { tone: base + 0.3, decay: 0.4 })',
-        );
 
-        // Shorthand property updated to BinaryExpression produces valid `key: expr`
+        // A shorthand property's facet is its value, which is also its name
         const shortC = 'kick: $tr808.kick($`x`, { tone, decay: 0.4 })';
         const shortL =
             'kick: $tr808.kick($`x`, { tone: base + 0.2, decay: 0.6 })';
-        const onlyShort = spliceSlotFacets(
-            shortC,
-            shortL,
-            'track:kick',
-            new Set(['track:kick::tr808.kick.tone']),
-        );
-        expect(onlyShort.sourceText).toBe(
-            'kick: $tr808.kick($`x`, { tone: base + 0.2, decay: 0.4 })',
-        );
+        expect(changesOf(shortC, shortL, 'track:kick')).toEqual([
+            ['track:kick::tr808.kick.tone', 'tone', 'base + 0.2'],
+            ['track:kick::tr808.kick.decay', '0.4', '0.6'],
+        ]);
     });
 
-    it('spans multiline removed chain steps across the whitespace/trivia gap (M16)', () => {
+    it('spans multiline removed chain steps across the whitespace/trivia gap', () => {
         const multiC = ["keys: $saw('c3')", '  .lpf(800)', '  .reverb(2)'].join(
             '\n',
         );
@@ -667,7 +459,7 @@ describe('semanticFacets', () => {
         );
     });
 
-    describe('algebraic splicing invariants (commutativity, idempotence, valid intermediates)', () => {
+    describe('facets are independent and stand for the whole difference', () => {
         const CASES: Array<{
             name: string;
             slotId: string;
@@ -775,111 +567,52 @@ describe('semanticFacets', () => {
             },
         ];
 
-        function assertParsesCleanly(code: string, context: string) {
-            const parsed = parseShoreline(code, {
-                cache: false,
-                recover: false,
-            });
-            expect(
-                parsed.diagnostics,
-                `parse error in ${context}: ${code}`,
-            ).toEqual([]);
-            expect(parsed.recovered, `recovered in ${context}: ${code}`).toBe(
-                false,
+        /** `text` without `spans`, whitespace and commas. */
+        function without(text: string, spans: readonly SourceSpan[]): string {
+            return spans
+                .toSorted((a, b) => b.start - a.start)
+                .reduce(
+                    (rest, { end, start }) =>
+                        rest.slice(0, start) + rest.slice(end),
+                    text,
+                )
+                .replace(/[\s,]/g, '');
+        }
+
+        function expectDisjoint(spans: readonly SourceSpan[]): void {
+            const sorted = spans.toSorted(
+                (a, b) => a.start - b.start || a.end - b.end,
             );
-        }
-
-        function permutations<T>(arr: readonly T[]): T[][] {
-            if (arr.length <= 1) {
-                return [[...arr]];
-            }
-            const out: T[][] = [];
-            for (let i = 0; i < arr.length; i++) {
-                const rest = [...arr.slice(0, i), ...arr.slice(i + 1)];
-                for (const p of permutations(rest)) {
-                    out.push([arr[i], ...p]);
-                }
-            }
-            return out;
-        }
-
-        for (const tc of CASES) {
-            it(`satisfies empty/full/idempotence/commutativity invariants: ${tc.name}`, () => {
-                const initialDiff = diffSlotFacets(
-                    tc.committed,
-                    tc.live,
-                    tc.slotId,
-                );
-                const allIds = initialDiff.map((f) => f.facetId);
-                expect(allIds.length).toBeGreaterThanOrEqual(2);
-                // Facet IDs must be unique within a single diff.
-                expect(new Set(allIds).size).toBe(allIds.length);
-
-                // 1. Empty selection -> no change, exact committed text
-                const emptyRes = spliceSlotFacets(
-                    tc.committed,
-                    tc.live,
-                    tc.slotId,
-                    new Set(),
-                );
-                expect(emptyRes.changed).toBe(false);
-                expect(emptyRes.sourceText).toBe(tc.committed);
-
-                // 2. Full selection -> fullyApplied and semantically equal to live
-                const fullRes = spliceSlotFacets(
-                    tc.committed,
-                    tc.live,
-                    tc.slotId,
-                    new Set(allIds),
-                );
-                expect(fullRes.changed).toBe(true);
-                assertParsesCleanly(fullRes.sourceText, `${tc.name} (full)`);
-                expect(
-                    diffSlotFacets(fullRes.sourceText, tc.live, tc.slotId),
-                ).toEqual([]);
-
-                // 3. Partition into up to 3 disjoint buckets and test EVERY permutation
-                const bucketCount = Math.min(3, allIds.length);
-                const buckets: string[][] = Array.from(
-                    { length: bucketCount },
-                    () => [],
-                );
-                allIds.forEach((id, idx) => {
-                    buckets[idx % bucketCount].push(id);
-                });
-
-                for (const order of permutations(buckets)) {
-                    let cur = tc.committed;
-                    for (let step = 0; step < order.length; step++) {
-                        const sel = new Set(order[step]);
-                        const res = spliceSlotFacets(
-                            cur,
-                            tc.live,
-                            tc.slotId,
-                            sel,
-                        );
-                        expect(res.changed).toBe(true);
-                        assertParsesCleanly(
-                            res.sourceText,
-                            `${tc.name} step ${step}`,
-                        );
-
-                        // Idempotence: re-applying the same selection produces no change
-                        const again = spliceSlotFacets(
-                            res.sourceText,
-                            tc.live,
-                            tc.slotId,
-                            sel,
-                        );
-                        expect(again.changed).toBe(false);
-
-                        cur = res.sourceText;
-                    }
-                    // Final result after all subsets in ANY order matches live!
-                    expect(diffSlotFacets(cur, tc.live, tc.slotId)).toEqual([]);
-                }
+            sorted.slice(1).forEach(({ start }, i) => {
+                expect(start).toBeGreaterThanOrEqual(sorted[i].end);
             });
         }
+
+        const BOTH_WAYS = CASES.flatMap(({ committed, live, name, slotId }) => [
+            { from: committed, name, slotId, to: live },
+            { from: live, name: `${name}, undone`, slotId, to: committed },
+        ]);
+        it.each(BOTH_WAYS)('$name', ({ from, slotId, to }) => {
+            const facets = diffSlotFacets(from, to, slotId);
+            const ids = facets.map((f) => f.facetId);
+            expect(ids.length).toBeGreaterThanOrEqual(2);
+
+            // No claim on one facet reaches another.
+            for (const id of ids) {
+                expect(facetCovers(slotId, id)).toBe(true);
+                expect(ids.filter((other) => facetCovers(id, other))).toEqual([
+                    id,
+                ]);
+            }
+
+            const spans = facets.map((f) => f.span);
+            const committedSpans = facets.flatMap((f) => f.committedSpan ?? []);
+            expectDisjoint(spans);
+            expectDisjoint(committedSpans);
+            expect(without(to, spans)).toBe(without(from, committedSpans));
+
+            expect(diffSlotFacets(to, to, slotId)).toEqual([]);
+        });
     });
 
     it('resolves real positional argument names from schemas and built-in DSL functions', () => {
@@ -910,13 +643,13 @@ describe('semanticFacets', () => {
         const live =
             "lead: $saw('g3').lpf($slider('Cutoff', 1200, 100, 5000), 3).reverb(4)";
 
-        const diff = diffSlotFacets(committed, live, 'track:lead', 0, resolver);
-        expect(diff.map((f) => f.facetId)).toEqual([
-            'track:lead::saw.freq',
-            'track:lead::lpf.cutoff/slider.value',
-            'track:lead::lpf.resonance',
-            'track:lead::reverb.mix',
+        expect(changesOf(committed, live, 'track:lead', resolver)).toEqual([
+            ['track:lead::saw.freq', "'c3'", "'g3'"],
+            ['track:lead::lpf.cutoff/slider.value', '400', '1200'],
+            ['track:lead::lpf.resonance', '1', '3'],
+            ['track:lead::reverb.mix', '2', '4'],
         ]);
+        const diff = diffSlotFacets(committed, live, 'track:lead', 0, resolver);
         expect(diff.map((f) => formatFacetLabel(f.facetKey))).toEqual([
             'saw.freq',
             'slider.value',
@@ -927,62 +660,52 @@ describe('semanticFacets', () => {
         // Direct call $lpf(sig, cutoff, resonance) uses arg 1 = cutoff, arg 2 = resonance
         const directC = "lead: $lpf($saw('c3'), 400, 1)";
         const directL = "lead: $lpf($saw('c3'), 900, 2)";
-        const directDiff = diffSlotFacets(
-            directC,
-            directL,
-            'track:lead',
-            0,
-            resolver,
-        );
-        expect(directDiff.map((f) => f.facetId)).toEqual([
-            'track:lead::lpf.cutoff',
-            'track:lead::lpf.resonance',
+        expect(changesOf(directC, directL, 'track:lead', resolver)).toEqual([
+            ['track:lead::lpf.cutoff', '400', '900'],
+            ['track:lead::lpf.resonance', '1', '2'],
         ]);
-
-        // Selective splice using named facets works identically
-        const spliced = spliceSlotFacets(
-            committed,
-            live,
-            'track:lead',
-            new Set(['track:lead::lpf.cutoff/slider.value']),
-            resolver,
-        );
-        expect(spliced.changed).toBe(true);
-        expect(spliced.sourceText).toBe(
-            "lead: $saw('c3').lpf($slider('Cutoff', 1200, 100, 5000), 1).reverb(2)",
-        );
     });
 });
 
 describe('semanticFacets edge cases', () => {
     it('reports a live slot that does not parse as one structural facet', () => {
-        const diff = diffSlotFacets(
-            "bass: $saw('c2')",
-            "bass: $saw('c2').",
-            'track:bass',
-        );
-        expect(diff.map((f) => f.facetId)).toEqual(['track:bass']);
+        const committed = "bass: $saw('c2')";
+        const live = "bass: $saw('c2').";
+        expect(changesOf(committed, live, 'track:bass')).toEqual([
+            ['track:bass', committed, live],
+        ]);
+        expect(
+            diffSlotFacets(committed, live, 'track:bass').map((f) => f.kind),
+        ).toEqual(['structural']);
     });
 
-    it('keeps comments and line breaks between kept options', () => {
-        const res = spliceSlotFacets(
+    it.each([
+        ['x: $f(1)', 'x: $f(1, (a + b))', null, '(a + b)'],
+        ['x: $f([1])', 'x: $f([1, (a + b)])', null, '(a + b)'],
+        ['x: (a + b).lpf(1)', 'x: ($saw(1)).lpf(1)', '(a + b)', '($saw(1))'],
+    ])(
+        'keeps parentheses with what is in them: %s, %s',
+        (from, to, was, is) => {
+            expect(changesOf(from, to, 'track:x')).toEqual([
+                [expect.any(String), was, is],
+            ]);
+        },
+    );
+
+    it('leaves comments and line breaks between kept options out of their facets', () => {
+        const changes = changesOf(
             "x: $saw('c2', {a: 1, // keep\n b: 2})",
             "x: $saw('c2', {a: 1, // keep\n b: 3, c: 4})",
             'track:x',
-            new Set(['track:x::saw']),
         );
-        expect(res.sourceText).toBe(
-            "x: $saw('c2', {a: 1, // keep\n b: 3, c: 4})",
-        );
-        const partial = spliceSlotFacets(
-            "x: $saw('c2', {a: 1, // keep\n b: 2})",
-            "x: $saw('c2', {a: 1, // keep\n b: 3, c: 4})",
-            'track:x',
-            new Set(['track:x::saw.c']),
-        );
-        expect(partial.sourceText).toBe(
-            "x: $saw('c2', {a: 1, // keep\n b: 2, c: 4})",
-        );
+        expect(changes).toEqual([
+            ['track:x::saw.b', '2', '3'],
+            ['track:x::saw.c', null, 'c: 4'],
+        ]);
+        // A claim on the module covers each of its options.
+        for (const [facetId] of changes) {
+            expect(facetCovers('track:x::saw', facetId)).toBe(true);
+        }
     });
 
     it("labels a control's value by the control's label", () => {
@@ -1008,21 +731,15 @@ describe('semanticFacets edge cases', () => {
 
 describe('every change is a facet', () => {
     const facetsOf = (committed: string, live: string) =>
-        diffSlotFacets(committed, live, 'track:x').map((f) => f.facetKey);
-    const taking = (committed: string, live: string, key: string) =>
-        spliceSlotFacets(
-            committed,
-            live,
-            'track:x',
-            new Set([`track:x::${key}`]),
-        ).sourceText;
+        changesOf(committed, live, 'track:x');
 
     it.each([
         ["x: $delay($saw('c2'), 1)", "x: delay($saw('c2'), 1)"],
         ['x: a.lpf(800)', 'x: a?.lpf(800)'],
     ])('takes the body for one no facet stands for: %s to %s', (from, to) => {
-        expect(facetsOf(from, to)).toEqual(['body']);
-        expect(taking(from, to, 'body')).toBe(to);
+        expect(facetsOf(from, to)).toEqual([
+            ['track:x::body', from.slice('x: '.length), to.slice('x: '.length)],
+        ]);
     });
 
     it.each([
@@ -1033,24 +750,25 @@ describe('every change is a facet', () => {
     });
 
     it('finds an element removed and one added in a list as long as before', () => {
-        const [from, to] = ['x: $mix([a, b, c])', 'x: $mix([b, c, d])'];
-        expect(facetsOf(from, to)).toHaveLength(2);
-        const keys = facetsOf(from, to) as string[];
-        expect(keys.map((key) => taking(from, to, key)).sort()).toEqual([
-            'x: $mix([a, b, c, d])',
-            'x: $mix([b, c])',
+        expect(facetsOf('x: $mix([a, b, c])', 'x: $mix([b, c, d])')).toEqual([
+            ['track:x::mix.0.-0', 'a', ''],
+            ['track:x::mix.0.2', null, 'd'],
         ]);
     });
 
     it.each([
-        ['x: (a + b).lpf(1).hpf(2)', 'x: (a + c).lpf(3).hpf(2)', 'lpf.0'],
-        ['x: a + b', 'x: (a + b).lpf(3)', 'lpf'],
-        ['x: a * b', 'x: a * (b + c)', 'rhs'],
-    ])('keeps the parentheses of %s to %s', (from, to, key) => {
-        expect(facetsOf(from, to)).toContain(key);
-        expect(taking(from, to, key)).toBe(
-            key === 'lpf.0' ? 'x: (a + b).lpf(3).hpf(2)' : to,
-        );
+        [
+            'x: (a + b).lpf(1).hpf(2)',
+            'x: (a + c).lpf(3).hpf(2)',
+            [
+                ['track:x::base.rhs', 'b', 'c'],
+                ['track:x::lpf.0', '1', '3'],
+            ],
+        ],
+        ['x: a + b', 'x: (a + b).lpf(3)', [['track:x::lpf', null, '.lpf(3)']]],
+        ['x: a * b', 'x: a * (b + c)', [['track:x::rhs', 'b', 'b + c']]],
+    ])('leaves the parentheses of %s to %s out', (from, to, changes) => {
+        expect(facetsOf(from, to)).toEqual(changes);
     });
 });
 

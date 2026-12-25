@@ -1,51 +1,87 @@
-import { outerRange, type ShorelineNode } from '../ast';
+import type { ObjectExpression, Property, ShorelineNode } from '../ast';
 import { isPatternTag } from '../astLiterals';
 import { unwrapAssertions } from '../nodeQueries';
-import { diffAndSpliceArray } from './arrays';
-import { diffAndSpliceChain } from './chainSplice';
-import {
-    committedText,
-    committedWith,
-    liveText,
-    takeFacet,
-    type DiffContext,
-    type TextReplace,
-} from './context';
-import { diffAndSpliceObject } from './objects';
+import { diffArray } from './arrays';
+import { diffChain } from './chainDiff';
+import { jointOf, reportFacet, type DiffContext } from './context';
 import {
     canonicalEqual,
     isBinaryExpression,
     isSimpleArray,
     isSimpleObject,
+    propertyKeyName,
     sameMeaning,
 } from './syntax';
 
-/** The committed `node` with `inner`, a node inside it, replaced by `text`. */
-function committedAround(
+type SimpleObject = ObjectExpression & { properties: Property[] };
+
+/** The properties of `obj` by name, in the order they are written. */
+function byName(obj: SimpleObject): Map<string, Property> {
+    const props = obj.properties as Property[];
+    return new Map(props.map((prop) => [propertyKeyName(prop)!, prop]));
+}
+
+/** Diffs two object literals property by property, keyed `<prefix>.<key>`. */
+function diffObject(
+    cObj: SimpleObject,
+    lObj: SimpleObject,
+    prefix: string,
     ctx: DiffContext,
-    node: ShorelineNode,
-    inner: ShorelineNode,
-    text: string,
-): string {
-    return committedWith(ctx, node, [
-        { end: inner.end, start: inner.start, text },
-    ]);
+): void {
+    const cProps = byName(cObj);
+    const lProps = byName(lObj);
+    const keyOf = (name: string) => (prefix ? `${prefix}.${name}` : name);
+
+    for (const [name, lProp] of lProps) {
+        const cProp = cProps.get(name);
+        if (cProp) {
+            diffExpr(cProp.value, lProp.value, keyOf(name), name, ctx);
+        } else {
+            reportFacet(ctx, keyOf(name), 'added', name, lProp, null);
+        }
+    }
+
+    // A removed property's place is after the nearest one before it that is
+    // still in the live object.
+    let before: Property | null = null;
+    for (const [name, cProp] of cProps) {
+        const lProp = lProps.get(name);
+        if (lProp) {
+            before = lProp;
+            continue;
+        }
+        const at = before?.end ?? lObj.start + 1;
+        reportFacet(
+            ctx,
+            keyOf(name),
+            'removed',
+            name,
+            { end: at, start: at },
+            cProp,
+            jointOf(
+                ctx,
+                at,
+                lProps.size,
+                before !== null,
+                cProp === cObj.properties[0],
+            ),
+        );
+    }
 }
 
 /**
- * Diffs two expressions at facet path `prefix` (a trailing `/` marks a chain
- * position) and returns the committed expression with the selected facets
- * spliced in, or '' when only reporting.
+ * Diffs two expressions at facet path `prefix`, where a trailing `/` marks a
+ * chain position.
  */
-export function diffAndSpliceExpr(
+export function diffExpr(
     cNode: ShorelineNode,
     lNode: ShorelineNode,
     prefix: string,
     fallbackLabel: string,
     ctx: DiffContext,
-): string {
+): void {
     if (canonicalEqual(cNode, lNode)) {
-        return ctx.selected ? committedText(ctx, cNode) : '';
+        return;
     }
 
     const cUn = unwrapAssertions(cNode);
@@ -53,13 +89,13 @@ export function diffAndSpliceExpr(
     const cleanPrefix = prefix.endsWith('/') ? prefix.slice(0, -1) : prefix;
 
     if (isSimpleObject(cUn) && isSimpleObject(lUn)) {
-        const text = diffAndSpliceObject(cUn, lUn, cleanPrefix, ctx);
-        return ctx.selected ? committedAround(ctx, cNode, cUn, text) : '';
+        diffObject(cUn, lUn, cleanPrefix, ctx);
+        return;
     }
 
     if (isSimpleArray(cUn) && isSimpleArray(lUn)) {
-        const text = diffAndSpliceArray(cUn, lUn, cleanPrefix, ctx);
-        return ctx.selected ? committedAround(ctx, cNode, cUn, text) : '';
+        diffArray(cUn, lUn, cleanPrefix, ctx);
+        return;
     }
 
     // Binary routing / arithmetic expressions (`$saw('c2') + $sine('g2')`, `sig * 0.5`).
@@ -68,75 +104,49 @@ export function diffAndSpliceExpr(
         isBinaryExpression(lUn) &&
         cUn.operator === lUn.operator
     ) {
-        const sides = [
-            ['lhs', 'left', cUn.left, lUn.left],
-            ['rhs', 'right', cUn.right, lUn.right],
-        ] as const;
-        const replacements: TextReplace[] = [];
-        for (const [key, label, cSide, lSide] of sides) {
-            const text = diffAndSpliceExpr(
-                cSide,
-                lSide,
-                cleanPrefix ? `${cleanPrefix}.${key}` : key,
-                label,
-                ctx,
-            );
-            if (ctx.selected && text !== committedText(ctx, cSide)) {
-                replacements.push({ end: cSide.end, start: cSide.start, text });
-            }
-        }
-        return ctx.selected ? committedWith(ctx, cNode, replacements) : '';
+        const keyOf = (side: string) =>
+            cleanPrefix ? `${cleanPrefix}.${side}` : side;
+        diffExpr(cUn.left, lUn.left, keyOf('lhs'), 'left', ctx);
+        diffExpr(cUn.right, lUn.right, keyOf('rhs'), 'right', ctx);
+        return;
     }
 
-    const chain = diffAndSpliceChain(cUn, lUn, prefix, ctx);
-    if (chain !== null) {
-        return ctx.selected ? committedAround(ctx, cNode, cUn, chain) : '';
+    if (diffChain(cUn, lUn, prefix, ctx)) {
+        return;
     }
 
     const isPattern =
         lUn.type === 'TaggedTemplateExpression' && isPatternTag(lUn);
-    if (
-        cleanPrefix
-            ? takeFacet(
-                  ctx,
-                  cleanPrefix,
-                  'modified',
-                  isPattern ? 'pattern' : fallbackLabel,
-                  lNode,
-                  cNode,
-              )
-            : takeBody(ctx, cNode, lNode, isPattern ? 'pattern' : fallbackLabel)
-    ) {
-        return liveText(ctx, outerRange(lNode));
+    const label = isPattern ? 'pattern' : fallbackLabel;
+    if (cleanPrefix) {
+        reportFacet(ctx, cleanPrefix, 'modified', label, lNode, cNode);
+    } else {
+        reportBody(ctx, cNode, lNode, label);
     }
-    return ctx.selected ? committedText(ctx, cNode) : '';
 }
 
-function takeBody(
+function reportBody(
     ctx: DiffContext,
     cNode: ShorelineNode,
     lNode: ShorelineNode,
     label: string,
-): boolean {
-    return takeFacet(ctx, 'body', 'structural', label, lNode, cNode);
+): void {
+    reportFacet(ctx, 'body', 'structural', label, lNode, cNode);
 }
 
 /**
- * Diffs a statement's root expression as `diffAndSpliceExpr` does. A change
- * no facet stands for, such as `$delay` to `delay`, changes it whole.
+ * Diffs a statement's root expression as `diffExpr` does. A change no facet
+ * stands for, such as `$delay` to `delay`, changes it whole.
  */
-export function diffAndSpliceRoot(
+export function diffRoot(
     cNode: ShorelineNode,
     lNode: ShorelineNode,
     label: string,
     ctx: DiffContext,
-): string {
+): void {
     const reported = ctx.facets.length;
-    const text = diffAndSpliceExpr(cNode, lNode, '', label, ctx);
-    if (ctx.facets.length > reported || sameMeaning(cNode, lNode)) {
-        return text;
+    diffExpr(cNode, lNode, '', label, ctx);
+    if (ctx.facets.length === reported && !sameMeaning(cNode, lNode)) {
+        reportBody(ctx, cNode, lNode, label);
     }
-    return takeBody(ctx, cNode, lNode, label)
-        ? liveText(ctx, outerRange(lNode))
-        : text;
 }
