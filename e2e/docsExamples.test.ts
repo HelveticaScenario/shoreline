@@ -12,7 +12,7 @@ test('a guide example hovers like the patch editor', async ({ window }) => {
     await openUntitledBuffer(window);
     await window.getByRole('button', { name: 'Docs' }).click();
     const docs = window.locator('.docs-panel');
-    await docs.getByRole('button', { name: 'Guide' }).click();
+    await docs.getByRole('tab', { name: 'Guide' }).click();
 
     const example = docs.locator('.code-example.live').first();
     await expect(example).toBeVisible({ timeout: 20_000 });
@@ -47,7 +47,7 @@ test('go to definition on a documented name opens its docs', async ({
     await openUntitledBuffer(window);
     await window.getByRole('button', { name: 'Docs' }).click();
     const docs = window.locator('.docs-panel');
-    await docs.getByRole('button', { name: 'Guide' }).click();
+    await docs.getByRole('tab', { name: 'Guide' }).click();
     const sine = docs
         .locator('.code-example.live .view-line span span')
         .filter({ hasText: /\$sine/ })
@@ -76,7 +76,7 @@ test("a patch's diagnostics are its own while examples show", async ({
     );
     await window.getByRole('button', { name: 'Docs' }).click();
     const docs = window.locator('.docs-panel');
-    await docs.getByRole('button', { name: 'Guide' }).click();
+    await docs.getByRole('tab', { name: 'Guide' }).click();
     await expect(docs.locator('.code-example.live').first()).toBeVisible({
         timeout: 20_000,
     });

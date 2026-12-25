@@ -1,0 +1,123 @@
+import type { ScopeActiveMode } from '@modular/core';
+import type { ScopeTimebase } from '../../shared/dsl/scopeConstants';
+import { isPresetRange, isPresetTimebase, statsToTimebase } from './scopeScale';
+
+/** Which pane a split scope's shared trigger comes from, seen from one pane. */
+export type ScopeTriggerRole = 'self' | 'source' | 'follower';
+
+export interface ScopeControlSnapshot {
+    timebase: ScopeTimebase;
+    range: [number, number];
+    /** The last shown timebase and range that are no preset, kept in the menus. */
+    customTimebase: ScopeTimebase | null;
+    customRange: [number, number] | null;
+    mode: ScopeActiveMode;
+    triggerRole: ScopeTriggerRole;
+    /** Lane every pane triggers from, or null when each triggers itself. */
+    triggerSource: string | null;
+    chordName: string | null;
+}
+
+const DEFAULT_TIMEBASE: ScopeTimebase = 500;
+
+/**
+ * What a scope's controls show. The frame loop writes it on every engine
+ * frame, so it tells its listeners only when a value changes.
+ */
+export class ScopeControlState {
+    private snapshot: ScopeControlSnapshot;
+    private readonly listeners = new Set<() => void>();
+    private timebaseSettled = false;
+
+    constructor(timebase: ScopeTimebase | undefined, range: [number, number]) {
+        this.snapshot = {
+            chordName: null,
+            customRange: null,
+            customTimebase: null,
+            mode: 'roll',
+            range,
+            timebase: DEFAULT_TIMEBASE,
+            triggerRole: 'self',
+            triggerSource: null,
+        };
+        this.reset(timebase, range);
+    }
+
+    readonly getSnapshot = (): ScopeControlSnapshot => this.snapshot;
+
+    readonly subscribe = (listener: () => void): (() => void) => {
+        this.listeners.add(listener);
+        return () => this.listeners.delete(listener);
+    };
+
+    private set(changes: Partial<ScopeControlSnapshot>): void {
+        const next = { ...this.snapshot, ...changes };
+        const keys = Object.keys(changes) as (keyof ScopeControlSnapshot)[];
+        if (keys.every((key) => next[key] === this.snapshot[key])) {
+            return;
+        }
+        this.snapshot = next;
+        for (const listener of this.listeners) {
+            listener();
+        }
+    }
+
+    /**
+     * Show the configured timebase and range. An unconfigured timebase follows
+     * the engine's stats until set.
+     */
+    reset(timebase: ScopeTimebase | undefined, range: [number, number]): void {
+        this.set({ customRange: null, customTimebase: null });
+        this.setTimebase(timebase ?? DEFAULT_TIMEBASE);
+        this.timebaseSettled = timebase !== undefined;
+        this.setRange(range);
+    }
+
+    setTimebase(timebase: ScopeTimebase): void {
+        this.timebaseSettled = true;
+        this.set(
+            isPresetTimebase(timebase)
+                ? { timebase }
+                : { customTimebase: timebase, timebase },
+        );
+    }
+
+    syncTimebaseFromStats(msPerFrame: number, label: string | null): void {
+        if (this.timebaseSettled) {
+            return;
+        }
+        const timebase = statsToTimebase(msPerFrame, label);
+        if (timebase !== null) {
+            this.setTimebase(timebase);
+        }
+    }
+
+    setRange(range: [number, number]): void {
+        const shown = this.snapshot.range;
+        const next: [number, number] =
+            shown[0] === range[0] && shown[1] === range[1]
+                ? shown
+                : [range[0], range[1]];
+        this.set(
+            isPresetRange(next)
+                ? { range: next }
+                : { customRange: next, range: next },
+        );
+    }
+
+    setMode(mode: ScopeActiveMode): void {
+        this.set({ mode });
+    }
+
+    setTriggerRole(role: ScopeTriggerRole): void {
+        this.set({ triggerRole: role });
+    }
+
+    setTriggerSource(laneKey: string | null): void {
+        this.set({ triggerSource: laneKey });
+    }
+
+    setChordName(chordName: string | null): void {
+        this.set({ chordName });
+    }
+}

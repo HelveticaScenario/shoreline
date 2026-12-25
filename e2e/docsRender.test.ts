@@ -471,7 +471,7 @@ test.describe('docs render', () => {
 
             const failures: string[] = [];
             for (const { tab, cards } of TABS) {
-                await docs.getByRole('button', { name: tab }).click();
+                await docs.getByRole('tab', { name: tab }).click();
                 for (const spec of cards) {
                     await search.fill('');
                     await search.fill(spec.name);

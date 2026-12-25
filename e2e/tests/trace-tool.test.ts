@@ -9,7 +9,12 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { test, expect, openUntitledBuffer } from '../fixtures';
+import {
+    chooseSelectOption,
+    test,
+    expect,
+    openUntitledBuffer,
+} from '../fixtures';
 
 test('a picture traces into an SVG drawing', async ({
     electronApp,
@@ -117,7 +122,11 @@ test('a video traces into one frame group per sampled frame', async ({
 
     const dialog = window.getByRole('dialog', { name: 'Trace to SVG' });
     await expect(dialog.getByText(/^1 stroke,/)).toBeVisible();
-    await dialog.getByLabel('Frame rate').selectOption('6');
+    await chooseSelectOption(
+        window,
+        dialog.getByRole('combobox', { name: 'Frame rate' }),
+        '6 fps',
+    );
     await dialog.getByRole('button', { name: 'Trace 12 frames' }).click();
     await expect(dialog.getByText(/^12 frames at 6 fps,/)).toBeVisible({
         timeout: 20_000,

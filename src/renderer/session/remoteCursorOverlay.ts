@@ -38,7 +38,7 @@ class PeerLabelWidget implements editor.IContentWidget {
         el.className = 'shoreline-remote-cursor-label';
         el.style.cssText = [
             `color: ${tokens.color.session.ink}`,
-            'font-size: var(--text-xs)',
+            'font-size: var(--text-sm)',
             'font-weight: 600',
             'line-height: 14px',
             'padding: 0 var(--space-1)',
