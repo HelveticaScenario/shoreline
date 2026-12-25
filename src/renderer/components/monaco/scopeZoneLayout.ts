@@ -7,7 +7,7 @@ import {
     scopeHeightLimits,
 } from '../../../shared/dsl/scopeConstants';
 import { PIANOROLL_HEIGHT } from '../../app/pianoroll/pianorollChrome';
-import type { ScopeTriggerOption } from '../../app/scopeGroupBar';
+import type { ScopeTriggerOption } from '../../app/ScopeControlsView';
 
 /** One canvas of a zone: the lanes it draws, and its place in the group. */
 export interface ScopePaneSpec {

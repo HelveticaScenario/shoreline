@@ -2,7 +2,12 @@ import type { ComponentPropsWithRef, ReactNode } from 'react';
 import { classNames } from './classNames';
 
 export type ButtonVariant =
-    'primary' | 'primary-soft' | 'secondary' | 'danger' | 'danger-solid';
+    | 'primary'
+    | 'primary-soft'
+    | 'secondary'
+    | 'warning'
+    | 'danger'
+    | 'danger-solid';
 
 export type ButtonSize = 'xs' | 'sm' | 'md';
 

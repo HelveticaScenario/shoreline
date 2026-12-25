@@ -102,6 +102,18 @@
     color: var(--text-primary);
 }
 
+.ui-btn--warning {
+    background: var(--tint-warning-bg);
+    border-color: var(--tint-warning-border);
+    color: var(--status-warning);
+}
+
+.ui-btn--warning:hover:not(:disabled) {
+    background: var(--tint-warning-hover);
+    border-color: var(--status-warning);
+    color: var(--status-warning);
+}
+
 .ui-btn--danger {
     background: var(--tint-error-bg);
     border-color: var(--tint-error-border);
@@ -606,6 +618,19 @@
     min-height: var(--control-md);
     font-size: var(--text-md);
     padding: var(--space-0-5) var(--space-2);
+}
+
+.ui-select--xs {
+    min-height: var(--control-sm);
+    padding: 0 var(--space-1-5);
+    gap: var(--space-1);
+    font-size: var(--text-sm);
+    line-height: var(--leading-none);
+}
+
+.ui-select--xs .ui-select-icon svg {
+    width: 9px;
+    height: 9px;
 }
 
 .ui-select-value {

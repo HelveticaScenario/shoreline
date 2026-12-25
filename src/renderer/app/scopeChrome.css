@@ -62,10 +62,6 @@
     text-overflow: ellipsis;
 }
 
-.scope-group-bar-chord[data-empty='true'] {
-    visibility: hidden;
-}
-
 .scope-canvas-wrap {
     position: relative;
     z-index: 10;
@@ -82,24 +78,6 @@
 
 .scope-canvas-wrap[data-shared-controls='true'] {
     container-name: scope-pane scope-pane-compact;
-}
-
-@container scope-pane-full (max-width: 311px) {
-    .scope-gutter-right {
-        display: none;
-    }
-}
-
-@container scope-pane-compact (max-width: 233px) {
-    .scope-gutter-right {
-        display: none;
-    }
-}
-
-@container scope-pane (max-width: 147px) {
-    .scope-gutter-left {
-        display: none;
-    }
 }
 
 .scope-side-badge,
@@ -273,74 +251,10 @@
 .scope-mode-badge {
     grid-column: 1;
     justify-self: start;
-    appearance: none;
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    padding: var(--space-0-5) var(--space-1);
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border-default);
-    background: var(--bg-overlay-strong);
-    font-family: inherit;
-    font-size: var(--text-xs);
-    line-height: 1;
-    font-weight: 600;
-    letter-spacing: 0.03em;
-    color: var(--text-secondary);
-    cursor: pointer;
-    transition:
-        color var(--transition-fast),
-        border-color var(--transition-fast),
-        background-color var(--transition-fast);
 }
 
 .scope-canvas-wrap[data-shared-controls='true'] .scope-mode-badge {
     grid-column: 1 / -1;
-}
-
-.scope-mode-badge:hover {
-    color: var(--text-primary);
-    border-color: var(--accent-primary);
-    background: var(--tint-accent-bg);
-}
-
-.scope-mode-badge:active {
-    transform: translateY(0.5px);
-}
-
-.scope-mode-badge[data-mode='trig'],
-.scope-mode-badge[data-mode='single'] {
-    color: var(--accent-primary);
-    border-color: var(--tint-accent-border);
-    background: var(--tint-accent-bg);
-}
-
-.scope-mode-badge[data-mode='trig']:hover,
-.scope-mode-badge[data-mode='single']:hover {
-    color: var(--accent-primary);
-    border-color: var(--accent-primary);
-    background: var(--tint-accent-hover);
-}
-
-.scope-mode-badge[data-mode='wait'],
-.scope-mode-badge[data-mode='arm'],
-.scope-mode-badge[data-mode='trig'][data-trigger-role='source'] {
-    color: var(--viz-scope-trigger);
-    border-color: var(--tint-warning-border);
-    background: var(--tint-warning-bg);
-}
-
-.scope-mode-badge[data-mode='wait']:hover,
-.scope-mode-badge[data-mode='arm']:hover,
-.scope-mode-badge[data-mode='trig'][data-trigger-role='source']:hover {
-    color: var(--viz-scope-trigger);
-    border-color: var(--viz-scope-trigger);
-    background: var(--tint-warning-hover);
-}
-
-.scope-mode-badge[data-mode='trig'][data-trigger-role='follower'] {
-    color: var(--text-secondary);
-    border-color: var(--tint-accent-border);
 }
 
 .scope-header-actions {
@@ -357,6 +271,10 @@
     border-radius: var(--radius-pill);
     background: currentColor;
     flex: 0 0 auto;
+}
+
+.scope-readout-slot {
+    display: contents;
 }
 
 .scope-signal-line {
@@ -405,22 +323,6 @@
     margin-top: var(--space-0-5);
 }
 
-.scope-scale-grid .scope-overlay-btn {
-    width: 100%;
-    min-width: 0;
-    box-sizing: border-box;
-    text-align: center;
-}
-
-.scope-scale-grid .scope-overlay-select {
-    text-align: left;
-    letter-spacing: 0;
-    padding: var(--space-0-5) var(--space-3) var(--space-0-5) var(--space-1);
-    background-position:
-        calc(100% - 5.5px) 50%,
-        calc(100% - 2.5px) 50%;
-}
-
 .scope-scale-grid .scope-overlay-timebase {
     grid-column: 1 / 3;
     grid-row: 1;
@@ -434,128 +336,104 @@
 .scope-scale-grid .scope-overlay-polarity {
     grid-column: 2;
     grid-row: 2;
-    padding: var(--space-0-5) 0;
-    font-weight: 600;
 }
 
 .scope-scale-grid .scope-overlay-auto {
     grid-column: 3;
     grid-row: 1 / 3;
     align-self: stretch;
-    display: grid;
-    place-items: center;
-    padding: 0 var(--space-0-5);
 }
 
-.scope-overlay-btn {
-    appearance: none;
-    border: 1px solid var(--border-subtle);
-    background: var(--bg-overlay-strong);
-    color: var(--text-secondary);
-    font-family: inherit;
-    font-size: var(--text-xs);
-    line-height: 1;
-    padding: var(--space-0-5) var(--space-1);
+/* The shared controls, shrunk to fit beside the waveform. */
+.scope-gutter-right :is(.ui-btn, .ui-select) {
+    min-width: 0;
+    min-height: 18px;
+    padding: 0 var(--space-1);
+    gap: var(--space-0-5);
     border-radius: var(--radius-sm);
-    cursor: pointer;
-    letter-spacing: 0.03em;
-    text-transform: uppercase;
+    font-size: var(--text-xs);
+    line-height: var(--leading-none);
 }
 
-.scope-overlay-select {
-    text-transform: none;
-    padding: var(--space-0-5) var(--space-3) var(--space-0-5) var(--space-1);
-    text-overflow: ellipsis;
-    background-image:
-        linear-gradient(45deg, transparent 50%, currentColor 50%),
-        linear-gradient(135deg, currentColor 50%, transparent 50%);
-    background-position:
-        calc(100% - 6px) 50%,
-        calc(100% - 3px) 50%;
-    background-size:
-        3px 3px,
-        3px 3px;
-    background-repeat: no-repeat;
+.scope-gutter-right .scope-mode-badge {
+    gap: var(--space-1);
+    font-weight: 600;
 }
 
-.scope-group-bar .scope-overlay-btn {
-    font-size: var(--text-sm);
-    font-weight: 500;
-    line-height: 1;
-    height: var(--control-sm);
-    padding: 0 var(--space-2);
-    border-radius: var(--radius-md);
-    color: var(--text-primary);
-    background-color: var(--bg-overlay-strong);
-    border-color: var(--border-default);
-    transition:
-        color var(--transition-fast),
-        border-color var(--transition-fast),
-        background-color var(--transition-fast);
+.scope-gutter-right .scope-overlay-polarity {
+    padding-inline: 0;
 }
 
-.scope-group-bar .scope-overlay-select {
-    padding: 0 var(--space-4) 0 var(--space-1-5);
-    background-position:
-        calc(100% - 7.5px) 50%,
-        calc(100% - 4px) 50%;
-    background-size:
-        3.5px 3.5px,
-        3.5px 3.5px;
+/* A pane too narrow for its gutters gives their room to the waveform, keeping
+   only the controls no menu bar above it holds: the mode, Single and Re-arm. */
+@container scope-pane-full (max-width: 311px) {
+    .scope-gutter-right {
+        grid-template-columns: auto;
+        padding-inline: var(--space-1);
+    }
+    .scope-header-row {
+        row-gap: var(--space-1);
+    }
+    .scope-header-actions {
+        grid-column: 1;
+        justify-self: stretch;
+        flex-direction: column;
+        align-items: stretch;
+    }
+    .scope-signal-line,
+    .scope-stats-grid,
+    .scope-scale-grid {
+        display: none;
+    }
+}
+
+@container scope-pane-compact (max-width: 233px) {
+    .scope-canvas-wrap[data-shared-controls='true'] .scope-gutter-right {
+        grid-template-columns: auto;
+        padding-inline: var(--space-1);
+    }
+    .scope-signal-line,
+    .scope-stats-grid {
+        display: none;
+    }
+}
+
+@container scope-pane (max-width: 147px) {
+    .scope-gutter-left {
+        display: none;
+    }
 }
 
 .scope-group-bar .scope-overlay-timebase {
-    width: 72px;
+    width: 76px;
 }
 
 .scope-group-bar .scope-overlay-range {
-    width: 60px;
+    width: 64px;
 }
 
 .scope-group-bar .scope-overlay-polarity {
     min-width: 24px;
-    padding: 0 var(--space-1-5);
-    font-weight: 600;
-    text-align: center;
 }
 
-.scope-group-bar .scope-overlay-rearm {
-    min-width: 24px;
-    padding: 0 var(--space-1);
-    font-size: var(--text-sm);
-    text-align: center;
+@container scope-group-bar (max-width: 400px) {
+    .scope-group-bar :is(.ui-btn, .ui-select) {
+        padding: 0 var(--space-1);
+        font-size: var(--text-xs);
+    }
+    .scope-group-bar .scope-overlay-timebase,
+    .scope-group-bar .scope-overlay-range {
+        width: 50px;
+    }
+    .scope-group-bar .ui-select-icon {
+        display: none;
+    }
 }
 
-.scope-header-actions .scope-overlay-single {
-    font-size: var(--text-xs);
-    letter-spacing: 0.02em;
-    padding: var(--space-0-5) var(--space-1);
-}
-
-.scope-header-actions .scope-overlay-rearm {
-    font-size: var(--text-xs);
-    padding: var(--space-0-5) var(--space-1);
-    line-height: 1;
-}
-
-.scope-overlay-btn:hover,
-.scope-overlay-select:focus {
-    outline: none;
-    color: var(--text-primary);
-    border-color: var(--accent-primary);
-}
-
-.scope-overlay-polarity[data-polarity='unipolar'] {
-    color: var(--accent-primary);
-    border-color: var(--tint-accent-border);
-    background-color: var(--tint-accent-bg);
-}
-
-.scope-overlay-trigger[data-active='true'],
-.scope-overlay-single[data-active='true'] {
-    color: var(--viz-scope-trigger);
+.ui-select.scope-select--source {
+    color: var(--status-warning);
     border-color: var(--tint-warning-border);
-    background-color: var(--tint-warning-bg);
+    background: var(--tint-warning-bg);
 }
 
 .scope-resize-handle {
