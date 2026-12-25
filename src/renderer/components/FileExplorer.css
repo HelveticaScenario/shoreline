@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   File Explorer - vim/NERDTree inspired sidebar
+   File Explorer — Phosphor Chalk 14px-base sidebar
    ═══════════════════════════════════════════════════════════════════════════ */
 
 .file-explorer {
@@ -7,91 +7,13 @@
     flex-direction: column;
     height: 100%;
     background: var(--bg-secondary);
-    font-size: var(--font-size);
-}
-
-.file-explorer-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: var(--sp-half) var(--sp-1);
-    border-bottom: 1px solid var(--border-subtle);
-    background: var(--bg-tertiary);
-}
-
-.file-explorer-title {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-half);
-}
-
-.file-explorer-header h3 {
-    margin: 0;
-    font-size: var(--font-size);
-    font-weight: 400;
-    color: var(--text-secondary);
-    text-transform: uppercase;
-    letter-spacing: 0.1em;
-}
-
-.file-count {
-    font-size: var(--font-size);
-    color: var(--text-muted);
-    background: transparent;
-    border: none;
-    padding: 0;
-}
-
-.file-count::before {
-    content: '[';
-    color: var(--text-muted);
-}
-
-.file-count::after {
-    content: ']';
-    color: var(--text-muted);
-}
-
-.file-explorer-actions {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-half);
-}
-
-.action-button {
-    background: transparent;
-    border: none;
-    color: var(--text-muted);
-    font-family: var(--font-mono);
-    font-size: var(--font-size);
-    padding: 0 var(--sp-half);
-    cursor: pointer;
-    transition: color 0.1s;
-}
-
-.action-button:hover {
-    color: var(--text-primary);
-}
-
-.refresh-button {
-    background: transparent;
-    border: none;
-    color: var(--text-muted);
-    font-family: var(--font-mono);
-    font-size: var(--font-size);
-    cursor: pointer;
-    padding: 0 var(--sp-half);
-    transition: color 0.1s;
-}
-
-.refresh-button:hover {
-    color: var(--text-primary);
+    font-size: var(--text-base);
 }
 
 .file-list {
     flex: 1;
     overflow-y: auto;
-    padding: var(--sp-half) 0;
+    padding: var(--space-1) 0;
 }
 
 .file-sections {
@@ -126,64 +48,41 @@
 }
 
 .section-header {
-    padding: var(--sp-half) var(--sp-1);
-    color: var(--text-muted);
-    font-size: var(--font-size);
-    letter-spacing: 0.05em;
-    text-transform: lowercase;
+    height: var(--control-md);
+    padding: 0 var(--space-2-5);
+    color: var(--text-tertiary);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
     display: flex;
     justify-content: space-between;
     align-items: center;
     background: var(--bg-tertiary);
 }
 
-.section-header::before {
-    content: '─ ';
-    color: var(--text-muted);
-}
-
 .section-action {
     background: transparent;
     border: none;
-    color: var(--text-muted);
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
     font-family: var(--font-mono);
-    font-size: var(--font-size);
+    font-size: var(--text-md);
     cursor: pointer;
     padding: 0;
-    width: 2ch;
-    height: calc(var(--font-size) * var(--line-height));
+    width: var(--control-sm);
+    height: var(--control-sm);
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: color 0.1s;
+    transition:
+        color var(--transition-fast),
+        background-color var(--transition-fast);
 }
 
 .section-action:hover {
     color: var(--accent-primary);
-}
-
-.action-buttons {
-    display: flex;
-    gap: var(--sp-1);
-    padding: var(--sp-half) var(--sp-1);
-    flex-wrap: wrap;
-}
-
-.action-button.danger {
-    color: var(--color-error);
-}
-
-.action-button.danger:hover {
-    color: var(--color-error);
-}
-
-.action-button:disabled {
-    opacity: 0.3;
-    cursor: not-allowed;
-}
-
-.action-button:disabled:hover {
-    color: var(--text-muted);
+    background: var(--bg-hover);
 }
 
 .file-list ul {
@@ -193,20 +92,20 @@
 }
 
 .file-list li {
-    padding: 0 var(--sp-1);
+    height: var(--control-sm);
+    padding: 0 var(--space-2-5);
     cursor: pointer;
-    color: var(--text-secondary);
-    font-size: var(--font-size);
-    line-height: var(--line-height);
+    color: var(--text-primary);
+    font-size: var(--text-md);
     transition:
-        background 0.05s,
-        color 0.05s;
+        background-color var(--transition-fast),
+        color var(--transition-fast);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     display: flex;
     align-items: center;
-    gap: var(--sp-half);
+    gap: var(--space-1-5);
 }
 
 .file-list li.buffer-item {
@@ -216,17 +115,18 @@
 .close-button {
     background: transparent;
     border: none;
-    color: var(--text-muted);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
     font-family: var(--font-mono);
-    font-size: var(--font-size);
+    font-size: var(--text-base);
     cursor: pointer;
     padding: 0;
-    width: 2ch;
-    height: calc(var(--font-size) * var(--line-height));
+    width: var(--control-sm);
+    height: var(--control-sm);
     display: none;
     align-items: center;
     justify-content: center;
-    transition: color 0.1s;
+    transition: color var(--transition-fast);
     margin-left: auto;
 }
 
@@ -235,12 +135,11 @@
 }
 
 .close-button:hover {
-    color: var(--color-error);
+    color: var(--status-error);
 }
 
 .file-list li:hover {
     background: var(--bg-hover);
-    color: var(--text-primary);
 }
 
 .file-list li.active {
@@ -249,18 +148,15 @@
 }
 
 .file-list li.running {
-    border-left: 2px solid var(--color-success);
-    padding-left: calc(var(--sp-1) - 2px);
+    border-left: 2px solid var(--status-success);
+    padding-left: var(--space-2);
 }
 
 .running-badge {
     background: transparent;
-    color: var(--color-success);
-    border-radius: 0;
+    color: var(--status-success);
     padding: 0;
-    font-size: var(--font-size);
-    letter-spacing: 0;
-    text-transform: none;
+    font-size: var(--text-md);
 }
 
 .file-list li.dirty .file-name {
@@ -269,44 +165,35 @@
 
 .file-list li.preview .file-name {
     font-style: italic;
-    color: var(--text-muted);
 }
 
 .file-name {
     flex: 1;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .dirty-dot {
-    color: var(--color-warning);
+    color: var(--status-warning);
     font-weight: 400;
 }
 
-.badge {
-    background: transparent;
-    color: var(--color-success);
-    border-radius: 0;
-    padding: 0;
-    font-size: var(--font-size);
-    text-transform: none;
-    letter-spacing: 0;
-}
-
 .empty-message {
-    padding: var(--sp-1);
+    padding: var(--space-2-5);
     text-align: left;
-    color: var(--text-muted);
-    font-size: var(--font-size);
+    color: var(--text-tertiary);
+    font-size: var(--text-md);
     font-style: italic;
 }
 
 .empty-message::before {
-    content: '  ~ ';
+    content: '~ ';
+    color: var(--text-muted);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   File Tree - NERDTree style
+   File Tree
    ═══════════════════════════════════════════════════════════════════════════ */
 
 .file-tree-section {
@@ -319,6 +206,7 @@
 .file-tree {
     flex: 1;
     min-height: 0;
+    padding: var(--space-1) 0;
     display: flex;
     flex-direction: column;
 }
@@ -328,16 +216,15 @@
     flex: 1;
     min-height: 0;
     overflow: hidden;
-    line-height: var(--line-height);
 }
 
-/* Sizes the tree's rows and indent from the stylesheet's units. */
+/* Sizes the tree's rows and indent from the design tokens. */
 .workspace-tree-probe {
     position: absolute;
     visibility: hidden;
     pointer-events: none;
-    width: var(--sp-2);
-    height: calc(var(--line-height) * 1em);
+    width: var(--space-4);
+    height: var(--control-sm);
 }
 
 .workspace-tree-list:focus-visible {
@@ -350,21 +237,19 @@
 
 .tree-entry {
     height: 100%;
-    padding-right: var(--sp-1);
+    padding-right: var(--space-2-5);
     display: flex;
     align-items: center;
-    gap: var(--sp-half);
+    gap: var(--space-1-5);
     cursor: pointer;
-    color: var(--text-secondary);
+    color: var(--text-primary);
+    font-size: var(--text-md);
     white-space: nowrap;
-    transition:
-        background 0.05s,
-        color 0.05s;
+    transition: background-color var(--transition-fast);
 }
 
 .tree-entry:hover {
     background: var(--bg-hover);
-    color: var(--text-primary);
 }
 
 .tree-entry.active {
@@ -373,7 +258,8 @@
 }
 
 .workspace-tree-list:focus-within .tree-entry.focused {
-    box-shadow: inset 0 0 0 1px var(--accent-muted);
+    outline: 1px solid var(--accent-muted);
+    outline-offset: -1px;
 }
 
 .tree-entry.dragging {
@@ -388,12 +274,11 @@
     position: fixed;
     top: 0;
     left: 0;
-    z-index: 100;
-    height: calc(var(--line-height) * 1em);
-    padding: 0 var(--sp-1);
+    z-index: var(--z-popover);
+    height: var(--control-sm);
+    padding: 0 var(--space-2-5);
     pointer-events: none;
     background: var(--bg-tertiary);
-    color: var(--text-primary);
     opacity: 0.85;
 }
 
@@ -422,11 +307,12 @@
     background: var(--bg-tertiary);
     color: var(--text-primary);
     border: 1px solid var(--accent-primary);
+    border-radius: var(--radius-sm);
     outline: none;
     font-family: var(--font-mono);
-    font-size: var(--font-size);
-    padding: 0 var(--sp-half);
+    font-size: var(--text-md);
+    padding: 0 var(--space-1-5);
     width: 100%;
-    margin-right: var(--sp-half);
-    border-radius: 0;
+    height: 100%;
+    margin-right: var(--space-1-5);
 }

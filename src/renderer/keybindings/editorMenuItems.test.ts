@@ -1,7 +1,6 @@
 /**
- * Tests for the editor context-menu builder. The command registry and the
- * context-key service are global singletons, so each test cleans up after
- * itself. The editor is stubbed to a minimal `getAction`.
+ * The command registry and the context keys are shared by every test, so each
+ * test cleans up after itself. The editor is a stand-in with only `getAction`.
  */
 import { afterEach, describe, expect, test } from 'vitest';
 import type { editor } from 'monaco-editor';
@@ -23,8 +22,8 @@ afterEach(() => {
 });
 
 /**
- * Stub editor whose `getAction` reports every requested action as supported
- * with a label derived from the id, unless an override map says otherwise.
+ * An editor whose every action is supported and labelled with its id, except
+ * as `overrides` says; `null` is an action the editor does not expose.
  */
 function fakeEditor(
     overrides: Record<
@@ -34,173 +33,157 @@ function fakeEditor(
 ): editor.ICodeEditor {
     return {
         getAction: (id: string) => {
-            if (id in overrides && overrides[id] === null) {
+            if (overrides[id] === null) {
                 return null;
             }
             const o = overrides[id] ?? {};
             return {
                 id,
-                label: o.label ?? id,
                 isSupported: () => o.supported ?? true,
+                label: o.label ?? id,
                 run: () => Promise.resolve(),
             };
         },
     } as unknown as editor.ICodeEditor;
 }
 
-function commandIds(items: ReturnType<typeof buildEditorMenuItems>): string[] {
-    return items
-        .filter((i) => i && i.kind === 'command')
-        .map((i) => (i as { commandId: string }).commandId);
+type Menu = ReturnType<typeof buildEditorMenuItems>;
+type Row = string | [string, boolean] | [string, Row[]];
+
+/**
+ * A menu as rows: a command as its id and whether it is enabled, a submenu as
+ * its label and rows, a clipboard role by name, and `---` between groups.
+ */
+function rows(items: Menu): Row[] {
+    return items.map((item): Row => {
+        if (item === null) {
+            return '---';
+        }
+        switch (item.kind) {
+            case 'command':
+                return [item.commandId, item.enabled];
+            case 'submenu':
+                return [item.label, rows(item.items)];
+            case 'role':
+                return item.role;
+        }
+    });
 }
 
-describe('buildEditorMenuItems', () => {
-    test('includes navigation, modification, a Peek submenu, and clipboard roles', () => {
-        const items = buildEditorMenuItems(fakeEditor());
-        const ids = commandIds(items);
-        expect(ids).toContain('editor.action.revealDefinition');
-        expect(ids).toContain('editor.action.goToReferences');
-        expect(ids).toContain('editor.action.quickOutline');
-        expect(ids).toContain('editor.action.rename');
-        expect(ids).toContain('editor.action.formatDocument');
-
-        const submenu = items.find((i) => i && i.kind === 'submenu');
-        expect(submenu).toBeDefined();
-        if (!submenu || submenu.kind !== 'submenu') {
-            throw new Error('expected a Peek submenu');
-        }
-        expect(submenu.label).toBe('Peek');
-        expect(
-            submenu.items.map((i) => (i as { commandId: string }).commandId),
-        ).toEqual([
-            'editor.action.peekDefinition',
-            'editor.action.referenceSearch.trigger',
+describe('the editor menu', () => {
+    test('holds navigation, a Peek submenu, editing and the clipboard, in groups', () => {
+        expect(rows(buildEditorMenuItems(fakeEditor()))).toEqual([
+            ['editor.action.revealDefinition', true],
+            ['editor.action.goToReferences', true],
+            ['editor.action.quickOutline', true],
+            [
+                'Peek',
+                [
+                    ['editor.action.peekDefinition', true],
+                    ['editor.action.referenceSearch.trigger', true],
+                ],
+            ],
+            '---',
+            ['editor.action.rename', true],
+            ['editor.action.changeAll', true],
+            ['editor.action.formatDocument', true],
+            ['editor.action.formatSelection', true],
+            '---',
+            'cut',
+            'copy',
+            'paste',
         ]);
-
-        const roles = items.filter((i) => i && i.kind === 'role');
-        expect(roles).toHaveLength(3);
     });
 
-    test('reflects label and enabled state from the live editor action', () => {
+    test('takes the label and enabled state of an action from the editor', () => {
         const items = buildEditorMenuItems(
             fakeEditor({
                 'editor.action.rename': {
-                    label: 'Rename Symbol',
+                    label: 'Rename Symbol ',
                     supported: false,
                 },
             }),
         );
-        const rename = items.find(
-            (i) =>
-                i &&
-                i.kind === 'command' &&
-                i.commandId === 'editor.action.rename',
-        ) as { label: string; enabled: boolean };
-        expect(rename.label).toBe('Rename Symbol');
-        expect(rename.enabled).toBe(false);
+        expect(items[5]).toEqual({
+            commandId: 'editor.action.rename',
+            enabled: false,
+            kind: 'command',
+            label: 'Rename Symbol',
+        });
     });
 
-    test('gates a registerAction2 nav item (getAction null) on its provider context key', () => {
-        const find = (items: ReturnType<typeof buildEditorMenuItems>) =>
-            items.find(
-                (i) =>
-                    i &&
-                    i.kind === 'command' &&
-                    i.commandId === 'editor.action.quickOutline',
-            ) as { label: string; enabled: boolean };
-
-        // getAction returns null for quickOutline; enabled follows the
-        // editorHasDocumentSymbolProvider context key.
+    test('enables an action the editor does not expose by its provider', () => {
         const stub = fakeEditor({ 'editor.action.quickOutline': null });
-
         contextKeys.set('editorHasDocumentSymbolProvider', false);
-        const disabled = find(buildEditorMenuItems(stub));
-        expect(disabled.label).toBe('Go to Symbol...');
-        expect(disabled.enabled).toBe(false);
-
+        const items = buildEditorMenuItems(stub);
+        expect(items[2]).toEqual({
+            commandId: 'editor.action.quickOutline',
+            enabled: false,
+            kind: 'command',
+            label: 'Go to Symbol...',
+        });
         contextKeys.set('editorHasDocumentSymbolProvider', true);
-        expect(find(buildEditorMenuItems(stub)).enabled).toBe(true);
+        expect(rows(buildEditorMenuItems(stub))[2]).toEqual([
+            'editor.action.quickOutline',
+            true,
+        ]);
     });
 
-    test('places registry commands by group: patch first, palette last', () => {
+    test('puts patch commands first and the palette last, each in a group', () => {
         registerCommand('test.ctx.update', () => {}, {
-            label: 'Update Patch',
             contextMenu: { group: '1_patch', order: 1 },
+            label: 'Update Patch',
         });
         registerCommand('test.ctx.palette', () => {}, {
-            label: 'Command Palette',
             contextMenu: { group: 'z_commands', order: 1 },
+            label: 'Command Palette',
         });
-
-        const items = buildEditorMenuItems(fakeEditor());
-        const ids = commandIds(items);
-        expect(ids[0]).toBe('test.ctx.update');
-        expect(ids.at(-1)).toBe('test.ctx.palette');
+        const menu = rows(buildEditorMenuItems(fakeEditor()));
+        expect(menu.slice(0, 2)).toEqual([['test.ctx.update', true], '---']);
+        expect(menu.slice(-2)).toEqual(['---', ['test.ctx.palette', true]]);
     });
 
-    test('filters a registry command whose when-clause is false', () => {
+    test('leaves out a command whose when-clause is false', () => {
         registerCommand('test.ctx.when', () => {}, {
+            contextMenu: { group: '1_patch', order: 1 },
             label: 'Focused Only',
             when: 'editorFocused',
-            contextMenu: { group: '1_patch', order: 1 },
         });
-
+        const first = () => rows(buildEditorMenuItems(fakeEditor()))[0];
         contextKeys.set('editorFocused', false);
-        expect(commandIds(buildEditorMenuItems(fakeEditor()))).not.toContain(
-            'test.ctx.when',
-        );
-
+        expect(first()).toEqual(['editor.action.revealDefinition', true]);
         contextKeys.set('editorFocused', true);
-        expect(commandIds(buildEditorMenuItems(fakeEditor()))).toContain(
-            'test.ctx.when',
-        );
+        expect(first()).toEqual(['test.ctx.when', true]);
     });
 });
 
-describe('buildReadOnlyEditorMenuItems', () => {
-    test('offers navigation and Copy, and nothing that edits', () => {
+describe('the menu of a docs example', () => {
+    test('offers definitions and Copy, and nothing that edits', () => {
         registerCommand('test.ctx.update', () => {}, {
             contextMenu: { group: '1_patch', order: 1 },
             label: 'Update Patch',
         });
-        const items = buildReadOnlyEditorMenuItems(fakeEditor());
-        const ids = commandIds(items);
-        expect(ids).toContain('editor.action.revealDefinition');
-        expect(ids).not.toContain('editor.action.rename');
-        expect(ids).not.toContain('editor.action.formatDocument');
-        expect(ids).not.toContain('test.ctx.update');
-        const roles = items.flatMap((i) =>
-            i?.kind === 'role' ? [i.role] : [],
-        );
-        expect(roles).toEqual(['copy']);
-        expect(items.some((i) => i?.kind === 'submenu')).toBe(true);
+        expect(rows(buildReadOnlyEditorMenuItems(fakeEditor()))).toEqual([
+            ['editor.action.revealDefinition', true],
+            ['editor.action.peekDefinition', true],
+            '---',
+            'copy',
+        ]);
     });
 
-    test('enables navigation whatever language the patch editor holds', () => {
-        for (const key of [
-            'editorHasDefinitionProvider',
-            'editorHasReferenceProvider',
-            'editorHasDocumentSymbolProvider',
-        ]) {
-            contextKeys.set(key, false);
-        }
+    test('enables definitions whatever language the patch editor holds', () => {
+        contextKeys.set('editorHasDefinitionProvider', false);
         const items = buildReadOnlyEditorMenuItems(
             fakeEditor({
-                'editor.action.goToReferences': null,
-                'editor.action.quickOutline': null,
+                'editor.action.peekDefinition': null,
                 'editor.action.revealDefinition': null,
             }),
         );
-        const commands = items.flatMap((i) =>
-            i?.kind === 'command'
-                ? [i]
-                : i?.kind === 'submenu'
-                  ? i.items.filter((s) => s?.kind === 'command')
-                  : [],
-        );
-        expect(commands.length).toBeGreaterThan(3);
-        expect(commands.every((c) => c?.kind === 'command' && c.enabled)).toBe(
-            true,
-        );
+        expect(rows(items)).toEqual([
+            ['editor.action.revealDefinition', true],
+            ['editor.action.peekDefinition', true],
+            '---',
+            'copy',
+        ]);
     });
 });

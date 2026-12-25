@@ -6,7 +6,7 @@ use syn::{Data, DeriveInput, Fields};
 
 use crate::utils::{is_option_poly_signal_type, is_poly_signal_type};
 
-pub fn impl_lane_count_macro(ast: &DeriveInput) -> TokenStream {
+pub(crate) fn impl_lane_count_macro(ast: &DeriveInput) -> TokenStream {
     let name = &ast.ident;
 
     let poly_signal_field_refs: Vec<TokenStream2> = match &ast.data {
@@ -51,8 +51,8 @@ pub fn impl_lane_count_macro(ast: &DeriveInput) -> TokenStream {
     };
 
     let generated = quote! {
-        impl crate::types::PolySignalFields for #name {
-            fn poly_signal_fields(&self) -> Vec<&crate::poly::PolySignal> {
+        impl ::modular_runtime::types::PolySignalFields for #name {
+            fn poly_signal_fields(&self) -> Vec<&::modular_runtime::poly::PolySignal> {
                 let mut fields = Vec::new();
                 #(#poly_signal_field_refs)*
                 fields

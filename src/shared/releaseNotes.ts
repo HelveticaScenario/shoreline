@@ -18,7 +18,7 @@ export type ReleaseNoteKind = (typeof RELEASE_NOTE_KINDS)[number];
 export type ReleaseNoteSections = Partial<Record<ReleaseNoteKind, string[]>>;
 
 export interface ReleaseNotes {
-    /** Plain `X.Y.Z`, without a leading `v`. */
+    /** `X.Y.Z` or a canary's `X.Y.Z-canaryN`, without a leading `v`. */
     version: string;
     /** Human-readable release date, when the source records one. */
     date: string | null;
@@ -38,25 +38,43 @@ export interface CombinedReleaseNotes {
     releases: ReleaseNotes[];
 }
 
-type Version = [number, number, number];
+/** Major, minor, patch and canary stamp. */
+type Version = [number, number, number, number];
 
-/** Parses `X.Y.Z` or `vX.Y.Z`. Prerelease and build suffixes are rejected. */
+/** The canary stamp of a release, which sorts it after its own canaries. */
+const RELEASED = Number.MAX_SAFE_INTEGER;
+
+/**
+ * Parses `X.Y.Z` or a canary's `X.Y.Z-canaryN`, with or without a leading
+ * `v`. Other suffixes are rejected.
+ */
 export function parseVersion(text: string): Version | null {
-    const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(text.trim());
+    const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-canary(\d+))?$/.exec(text.trim());
     if (!match) {
         return null;
     }
-    return [Number(match[1]), Number(match[2]), Number(match[3])];
+    return [
+        Number(match[1]),
+        Number(match[2]),
+        Number(match[3]),
+        match[4] ? Number(match[4]) : RELEASED,
+    ];
+}
+
+/** Whether `version` names a canary build, which precedes its release. */
+export function isCanaryVersion(version: string): boolean {
+    const parsed = parseVersion(version);
+    return parsed !== null && parsed[3] !== RELEASED;
 }
 
 /** Orders two parsed versions: negative when `a` is older than `b`. */
 function compareParsed(a: Version, b: Version): number {
-    return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+    return a[0] - b[0] || a[1] - b[1] || a[2] - b[2] || a[3] - b[3];
 }
 
 /**
  * Orders two version strings: negative when `a` is older than `b`. Returns
- * `NaN` when either is not a plain `X.Y.Z` version.
+ * `NaN` when `parseVersion` rejects either.
  */
 export function compareVersions(a: string, b: string): number {
     const pa = parseVersion(a);
@@ -153,7 +171,7 @@ export function hasNotes(release: ReleaseNotes): boolean {
 
 /**
  * Parses CHANGELOG.md into one entry per `## vX.Y.Z — <date>` section, in
- * file order. Sections whose heading is not a plain version are skipped.
+ * file order. Sections whose heading is not a version are skipped.
  */
 export function parseChangelog(markdown: string): ReleaseNotes[] {
     const releases: ReleaseNotes[] = [];
@@ -163,9 +181,10 @@ export function parseChangelog(markdown: string): ReleaseNotes[] {
         if (!current) {
             return;
         }
-        const match = /^v?(\d+\.\d+\.\d+)(?:\s+—\s+(.+))?\s*$/.exec(
-            current.heading.trim(),
-        );
+        const match =
+            /^v?(\d+\.\d+\.\d+(?:-canary\d+)?)(?:\s+—\s+(.+))?\s*$/.exec(
+                current.heading.trim(),
+            );
         if (match) {
             releases.push({
                 date: match[2]?.trim() || null,
@@ -188,22 +207,50 @@ export function parseChangelog(markdown: string): ReleaseNotes[] {
     return releases;
 }
 
+/** `release` without the entries that also appear in `seen`. */
+function withoutEntries(
+    release: ReleaseNotes,
+    seen: ReleaseNotes,
+): ReleaseNotes {
+    const sections: ReleaseNoteSections = {};
+    for (const kind of RELEASE_NOTE_KINDS) {
+        const entries = release.sections[kind]?.filter(
+            (entry) => !seen.sections[kind]?.includes(entry),
+        );
+        if (entries?.length) {
+            sections[kind] = entries;
+        }
+    }
+    return { ...release, sections };
+}
+
 /**
  * Releases newer than `after` up to and including `upTo` that have notes,
- * newest first.
+ * newest first. A canary's notes repeat everything since the last release, so
+ * a canary counts only when it is `upTo` itself, and entries the canary
+ * `after` already listed are left out.
  */
 export function releasesInRange(
     releases: ReleaseNotes[],
     after: string,
     upTo: string,
 ): ReleaseNotes[] {
+    const installedCanary = isCanaryVersion(after)
+        ? releases.find((release) => release.version === after)
+        : undefined;
     return releases
         .filter(
             (release) =>
                 isNewerVersion(release.version, after) &&
                 compareVersions(release.version, upTo) <= 0 &&
-                hasNotes(release),
+                (!isCanaryVersion(release.version) || release.version === upTo),
         )
+        .map((release) =>
+            installedCanary
+                ? withoutEntries(release, installedCanary)
+                : release,
+        )
+        .filter(hasNotes)
         .sort((a, b) => compareVersions(b.version, a.version));
 }
 

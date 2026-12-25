@@ -2,7 +2,7 @@
  * Volts/Hz/note conversions for unit-aware sliders.
  *
  * Pitch convention: 1V/oct, 0V = C4. Note strings follow the Rust
- * string-signal convention (crates/modular_core/src/types.rs): letter a-g,
+ * string-signal convention (crates/modular_runtime/src/types.rs): letter a-g,
  * optional #/b, optional octave defaulting to 4.
  *
  * Shared between the main-process executor and the renderer, so it must stay
@@ -14,7 +14,7 @@ export type SliderUnit = 'number' | 'hz' | 'note';
 const C4_HZ = 261.6255653005986;
 
 const HZ_RE = /^(-?\d*\.?\d+)hz$/i;
-// Mirrors the Rust RE_NOTE (crates/modular_core/src/types.rs): the letter is
+// Mirrors the Rust RE_NOTE (crates/modular_runtime/src/types.rs): the letter is
 // case-insensitive but the accidental is strictly lowercase `b` or `#`, so
 // e.g. "AB3" is rejected rather than silently parsed without the flat.
 const NOTE_RE = /^([a-gA-G])([#b]?)(-?\d+)?$/;
@@ -95,6 +95,17 @@ export function parseSliderValue(v: number | string): {
     );
 }
 
+/** `parseSliderValue` of any value, or null for one it does not take. */
+export function tryParseSliderValue(
+    v: unknown,
+): ReturnType<typeof parseSliderValue> | null {
+    try {
+        return parseSliderValue(v as number | string);
+    } catch {
+        return null;
+    }
+}
+
 /** Snap V/Oct volts to the nearest semitone (exact MIDI-integer volts). */
 export function snapVoltsToSemitone(volts: number): number {
     return (Math.round(volts * 12 + 60) - 60) / 12;
@@ -105,9 +116,24 @@ export function snapVoltsToSemitone(volts: number): number {
  * same midi rounding as snapVoltsToSemitone, so parsing the returned name
  * yields exactly the snapped volts.
  */
+/** `x` wrapped into `[0, n)`. */
+export function mod(x: number, n: number): number {
+    return ((x % n) + n) % n;
+}
+
+/** A semitone's place in its octave, 0 for C. */
+export function pitchClass(semitone: number): number {
+    return mod(semitone, 12);
+}
+
+/** Whether a semitone falls on a black key: one spelled with a sharp. */
+export function isBlackKey(semitone: number): boolean {
+    return SHARP_NAMES[pitchClass(semitone)].endsWith('#');
+}
+
 export function voltsToNoteName(volts: number): string {
     const midi = Math.round(volts * 12 + 60);
-    const name = SHARP_NAMES[((midi % 12) + 12) % 12];
+    const name = SHARP_NAMES[pitchClass(midi)];
     const octave = Math.floor(midi / 12) - 1;
     return `${name}${octave}`;
 }

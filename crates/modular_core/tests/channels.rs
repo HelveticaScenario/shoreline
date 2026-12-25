@@ -3,11 +3,13 @@
 //! port stores lane `l` side `c` at `l * channels + c`.
 
 use modular_core::Patch;
-use modular_core::dsp::{get_constructors, get_params_deserializers, schema};
-use modular_core::params::DeserializedParams;
+use modular_core::dsp::{get_constructors, schema};
 use modular_core::patch::Settlement;
 use modular_core::types::{ProcessingMode, SameIds};
 use serde_json::{Value, json};
+
+mod common;
+use common::deserialize;
 
 const SAMPLE_RATE: f32 = 48000.0;
 
@@ -29,27 +31,13 @@ fn build_settled(modules: &[(&str, &str, Value)]) -> Result<(Patch, Settlement),
 /// `modules` constructed but not yet connected, as a patch update builds
 /// them before carrying state over.
 fn insert(modules: &[(&str, &str, Value)]) -> Result<(Patch, Settlement), String> {
-    let deserializers = get_params_deserializers();
-    let mut patch = Patch::new();
-    let settlement = patch.insert_modules(
+    common::insert(
         modules.iter().map(|(id, module_type, params)| {
-            let cached = deserializers[*module_type](params.clone()).unwrap();
-            (
-                id.to_string(),
-                module_type.to_string(),
-                DeserializedParams {
-                    params: cached.params,
-                    lane_count: cached.lane_count,
-                    f64_inputs: false,
-                    channels: 1,
-                },
-                ProcessingMode::Sample,
-            )
+            (*id, *module_type, params.clone(), ProcessingMode::Sample)
         }),
         SAMPLE_RATE,
         1,
-    )?;
-    Ok((patch, settlement))
+    )
 }
 
 fn default_port(module_type: &str) -> String {
@@ -134,16 +122,8 @@ fn a_module_rebuilt_on_its_own_keeps_its_settled_channels() {
         ),
     ])
     .unwrap();
-    let cached =
-        get_params_deserializers()["$add"](json!({ "input": cable("st", 0), "offset": 20.0 }))
-            .unwrap();
-    let mut params = DeserializedParams {
-        params: cached.params,
-        lane_count: cached.lane_count,
-        f64_inputs: false,
-        channels: 1,
-    };
-    let mode = settlement.prepare_rebuilt("sum", &mut params).unwrap();
+    let mut params = deserialize("$add", json!({ "input": cable("st", 0), "offset": 20.0 }));
+    let mode = modular_core::prepare_rebuilt(&settlement, "sum", &mut params).unwrap();
     assert_eq!(mode, ProcessingMode::Sample);
     let rebuilt = get_constructors()["$add"]("sum", SAMPLE_RATE, params, 1, mode).unwrap();
     settlement.settle_rebuilt("sum", rebuilt.as_ref());
@@ -588,6 +568,7 @@ fn quantizer_snaps_each_side() {
 const PER_SIDE: &[(&str, &[&str])] = &[
     ("$pan", &["input"]),
     ("$stereoFold", &["input"]),
+    ("$rotate", &["input", "origin"]),
     (
         "$granular",
         &[
@@ -601,7 +582,10 @@ const PER_SIDE: &[(&str, &[&str])] = &[
     ),
     ("$dattorro", &["input"]),
     ("$plate", &["input"]),
+    ("$convolve", &["input"]),
     ("$hall", &["input"]),
+    ("$spectralWash", &["input"]),
+    ("$spectralEcho", &["input"]),
     ("$reverb", &["input"]),
     ("$mi.chorus", &["input"]),
     ("$supersaw", &["freq", "detune", "fm", "sync", "restart"]),
@@ -1303,4 +1287,130 @@ fn stereo_fold_reads_a_stereo_width_at_its_sides_average() {
         &step(&patch, "f"),
         &[(near + 2.0 * far) * g, (far + 2.0 * near) * g],
     );
+}
+
+#[test]
+fn rotate_turns_a_quarter_turn_clockwise() {
+    let patch = build(&[
+        ("l", "$signal", signal(json!([1.0, 0.0]))),
+        ("r", "$signal", signal(json!([0.0, 1.0]))),
+        (
+            "st",
+            "$stereo",
+            json!({ "left": cables("l", 2), "right": cables("r", 2) }),
+        ),
+        (
+            "rot",
+            "$rotate",
+            json!({ "input": cables("st", 2), "angle": 1.25 }),
+        ),
+    ])
+    .unwrap();
+    assert_close(&step(&patch, "rot"), &[0.0, -1.0, 1.0, 0.0]);
+}
+
+#[test]
+fn rotate_turns_a_mono_input_once_per_angle_lane() {
+    // A mono 1 sits at (1, 1); half a turn takes it to (-1, -1).
+    let patch = build(&[(
+        "rot",
+        "$rotate",
+        json!({ "input": 1.0, "angle": [0.0, 2.5] }),
+    )])
+    .unwrap();
+    assert_close(&step(&patch, "rot"), &[1.0, 1.0, -1.0, -1.0]);
+}
+
+#[test]
+fn rotate_turns_around_a_stereo_origin() {
+    // (2, 1) half-turned around an asymmetric origin (1, 3) lands at (0, 5).
+    let patch = build(&[
+        ("in", "$signal", signal(json!([2.0, 1.0]))),
+        ("o", "$signal", signal(json!([1.0, 3.0]))),
+        (
+            "st",
+            "$stereo",
+            json!({ "left": cable("in", 0), "right": cable("in", 1) }),
+        ),
+        (
+            "origin",
+            "$stereo",
+            json!({ "left": cable("o", 0), "right": cable("o", 1) }),
+        ),
+        (
+            "rot",
+            "$rotate",
+            json!({ "input": cable("st", 0), "angle": 2.5, "origin": cable("origin", 0) }),
+        ),
+    ])
+    .unwrap();
+    assert_close(&step(&patch, "rot"), &[0.0, 5.0]);
+}
+
+#[test]
+fn rotate_reads_a_stereo_angle_at_its_sides_average() {
+    // Angles 0 on the left and 2.5 on the right average to 1.25 (quarter turn).
+    let patch = build(&[
+        ("l", "$signal", signal(json!(1.0))),
+        ("r", "$signal", signal(json!(0.0))),
+        (
+            "st",
+            "$stereo",
+            json!({ "left": cable("l", 0), "right": cable("r", 0) }),
+        ),
+        ("al", "$signal", signal(json!(0.0))),
+        ("ar", "$signal", signal(json!(2.5))),
+        (
+            "ang",
+            "$stereo",
+            json!({ "left": cable("al", 0), "right": cable("ar", 0) }),
+        ),
+        (
+            "rot",
+            "$rotate",
+            json!({ "input": cable("st", 0), "angle": cable("ang", 0) }),
+        ),
+    ])
+    .unwrap();
+    assert_close(&step(&patch, "rot"), &[0.0, -1.0]);
+}
+
+#[test]
+fn rotate_glides_an_edited_angle_the_short_way_round() {
+    let at_angle = |angle: f32| {
+        insert(&[
+            ("l", "$signal", signal(json!(1.0))),
+            ("r", "$signal", signal(json!(0.0))),
+            (
+                "st",
+                "$stereo",
+                json!({ "left": cable("l", 0), "right": cable("r", 0) }),
+            ),
+            (
+                "rot",
+                "$rotate",
+                json!({ "input": cable("st", 0), "angle": angle }),
+            ),
+        ])
+        .unwrap()
+        .0
+    };
+    let before = at_angle(4.9);
+    before.connect_all();
+    step(&before, "rot");
+
+    let after = at_angle(0.1);
+    swap(&before, &after);
+    // Crossing 4.9 -> 0.1 moves through 0, so x stays near +1 instead of swinging through -1.
+    let mut last = Vec::new();
+    for frame in 0..4800 {
+        last = step(&after, "rot");
+        assert!(
+            last[0] > 0.99,
+            "frame {frame}: x = {} swung the long way round",
+            last[0]
+        );
+    }
+    let (sin, cos) = (0.02 * std::f32::consts::TAU).sin_cos();
+    assert_close(&last, &[cos, -sin]);
 }

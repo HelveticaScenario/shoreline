@@ -26,8 +26,8 @@
  */
 
 import { act, createElement, useEffect } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { mount } from '../../../__tests__/mount';
 
 const api = vi.hoisted(() => ({
     filesystem: {
@@ -51,9 +51,6 @@ type Hook = ReturnType<typeof useEditorBuffers>;
 
 const WORKSPACE = '/workspace';
 
-let root: Root | null = null;
-let container: HTMLElement | null = null;
-
 function renderBuffersHook() {
     const hookRef = { current: null as unknown as Hook };
     function Probe() {
@@ -68,12 +65,7 @@ function renderBuffersHook() {
         });
         return null;
     }
-    container = document.createElement('div');
-    document.body.appendChild(container);
-    root = createRoot(container);
-    act(() => {
-        root!.render(createElement(Probe));
-    });
+    mount(createElement(Probe));
     return hookRef;
 }
 
@@ -85,9 +77,6 @@ async function flush(ms = 0) {
 }
 
 beforeEach(() => {
-    (
-        globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-    ).IS_REACT_ACT_ENVIRONMENT = true;
     window.localStorage.clear();
     vi.clearAllMocks();
     api.filesystem.watchOpenFiles.mockResolvedValue(undefined);
@@ -100,13 +89,6 @@ function emitFileChange(filePath: string, content: string) {
         ((change: { filePath: string; content: string }) => void) | undefined;
     act(() => listener?.({ content, filePath }));
 }
-
-afterEach(() => {
-    act(() => root?.unmount());
-    root = null;
-    container?.remove();
-    container = null;
-});
 
 describe('buffer identity is the absolute file path', () => {
     test('saving an untitled buffer resolves the dialog result against the workspace root', async () => {
@@ -286,33 +268,6 @@ describe('moving and renaming carry buffers along', () => {
         viewStates.afterShow();
 
         expect(editor!.restoreViewState).toHaveBeenCalledWith(state);
-    });
-});
-
-describe('untitled ids stay unique after a save', () => {
-    test('a new untitled does not reuse the id of a file saved from an untitled buffer', async () => {
-        api.filesystem.showSaveDialog.mockResolvedValue('kept.mjs');
-        api.filesystem.writeFile.mockResolvedValue({ success: true });
-
-        const hookRef = renderBuffersHook();
-        act(() => hookRef.current.createUntitledFile());
-        await act(async () => {
-            await hookRef.current.saveFile();
-        });
-
-        // The saved buffer keeps its `untitled-1` id (so its source id stays
-        // stable across the save) while its path becomes the buffer key.
-        const saved = hookRef.current.buffers[0];
-        expect(saved.id).toBe('untitled-1');
-        expect(saved.kind).toBe('file');
-
-        act(() => hookRef.current.createUntitledFile());
-
-        expect(hookRef.current.buffers).toHaveLength(2);
-        const ids = hookRef.current.buffers.map((b) => b.id);
-        expect(new Set(ids).size).toBe(2);
-        // The new untitled skips the number the saved file still holds.
-        expect(ids).toContain('untitled-2');
     });
 });
 

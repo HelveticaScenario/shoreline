@@ -198,9 +198,13 @@ describe('atom kinds', () => {
         });
     });
 
-    test('x must stand alone (ident-continuation guard)', () => {
-        expect(() => $('x4')).toThrow(MiniParseError);
-        expect(() => $('xx')).toThrow(MiniParseError);
+    test('x followed by letters or digits is a word', () => {
+        expect(firstPureAtom(patternPayload($('x4')).ast)).toMatchObject({
+            Pure: { node: { Word: 'x4' } },
+        });
+        expect(firstPureAtom(patternPayload($('xx')).ast)).toMatchObject({
+            Pure: { node: { Word: 'xx' } },
+        });
         expect(() => $('x_')).toThrow(MiniParseError);
     });
 });
@@ -702,20 +706,25 @@ describe('leaf spans', () => {
 });
 
 describe('negative cases (dropped atom kinds)', () => {
-    test('midi shorthand m60 is a parse error', () => {
-        expect(() => $('m60')).toThrow(MiniParseError);
-    });
-
-    test('identifier bd is a parse error', () => {
-        expect(() => $('bd')).toThrow(MiniParseError);
+    test('a letter then letters and digits is a word', () => {
+        expect(firstPureAtom(patternPayload($('m60')).ast)).toMatchObject({
+            Pure: { node: { Word: 'm60' } },
+        });
+        expect(firstPureAtom(patternPayload($('bd')).ast)).toMatchObject({
+            Pure: { node: { Word: 'bd' } },
+        });
+        expect(firstPureAtom(patternPayload($('cba')).ast)).toMatchObject({
+            Pure: { node: { Word: 'cba' } },
+        });
     });
 
     test('module reference is a parse error', () => {
         expect(() => $('module(osc1:out:0)')).toThrow(MiniParseError);
     });
 
-    test('voltage shorthand 2v is a parse error', () => {
+    test('a number running into a letter is a parse error', () => {
         expect(() => $('2v')).toThrow(MiniParseError);
+        expect(() => $('2bd')).toThrow(MiniParseError);
     });
 });
 

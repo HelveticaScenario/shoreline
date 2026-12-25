@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'vitest';
 
+import type { ResolvedControls } from '@shoreline/lang';
 import { bindControls } from '../controlBinding';
 import type { ButtonDefinition } from '../../../shared/dsl/buttonTypes';
 import type { SliderDefinition } from '../../../shared/dsl/sliderTypes';
-import type { ResolvedControls } from '../../dsl/extractControls';
 
 /** Code controls at fixed call offsets: vol @0, hit @100, drone @200. */
 const CODE: ResolvedControls = {

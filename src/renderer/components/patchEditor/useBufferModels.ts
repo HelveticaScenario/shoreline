@@ -4,6 +4,12 @@ import type { Monaco } from '../../hooks/useCustomMonaco';
 import type { EditorViewStates } from '../../app/editorViewStates';
 import { formatPath } from '../monaco/monacoHelpers';
 import { createModelValueSync } from '../monaco/modelValueSync';
+import {
+    isInMultiplayerSession,
+    isSessionApplyingRemote,
+    setSessionApplyingRemote,
+    toSessionBufferPath,
+} from '../../session/sessionBridge';
 
 interface BufferModelsParams {
     editor: editor.IStandaloneCodeEditor | null;
@@ -20,15 +26,21 @@ interface BufferModelsParams {
 /**
  * Replaces the model's text as one undoable edit. `writing.current` is true
  * for the duration, so the change event the edit fires is recognised as the
- * write and not as typing.
+ * write and not as typing. A file the session shares keeps the text of its
+ * shared doc, so its doc does not take the write.
  */
 function writeModelText(
     editor: editor.IStandaloneCodeEditor,
     model: editor.ITextModel,
     text: string,
+    isShared: boolean,
     writing: { current: boolean },
 ) {
     writing.current = true;
+    const suppressYjs = isShared && !isSessionApplyingRemote();
+    if (suppressYjs) {
+        setSessionApplyingRemote(true);
+    }
     try {
         editor.executeEdits('', [
             {
@@ -39,6 +51,9 @@ function writeModelText(
         ]);
         editor.pushUndoStop();
     } finally {
+        if (suppressYjs) {
+            setSessionApplyingRemote(false);
+        }
         writing.current = false;
     }
 }
@@ -95,7 +110,7 @@ export function useBufferModels({
     const syncedModelRef = useRef<editor.ITextModel | null>(null);
     const writingValueRef = useRef(false);
     const handleEditorChange = (text: string | undefined) => {
-        if (writingValueRef.current) {
+        if (writingValueRef.current || isSessionApplyingRemote()) {
             return;
         }
         valueSync.noteEmitted(text ?? '');
@@ -111,7 +126,10 @@ export function useBufferModels({
             valueSync.reset();
         }
         if (valueSync.shouldWrite(value, model.getValue())) {
-            writeModelText(editor, model, value, writingValueRef);
+            const isShared =
+                isInMultiplayerSession() &&
+                toSessionBufferPath(currentFile) !== null;
+            writeModelText(editor, model, value, isShared, writingValueRef);
         }
     }, [editor, value, currentFile, valueSync]);
 
@@ -133,5 +151,8 @@ export function useBufferModels({
         return () => disposable.dispose();
     }, [editor, tabSize]);
 
-    return handleEditorChange;
+    return {
+        handleEditorChange,
+        noteModelSynced: (text: string) => valueSync.noteEmitted(text),
+    };
 }

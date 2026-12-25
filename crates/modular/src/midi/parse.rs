@@ -86,6 +86,15 @@ impl MidiParseState {
         });
     }
 
+    /// The newest timestamp among pending messages, or 0 when none are.
+    pub(super) fn newest_timestamp(&self) -> u64 {
+        self.messages
+            .iter()
+            .map(|m| m.timestamp_us)
+            .max()
+            .unwrap_or(0)
+    }
+
     fn get_cc_state(&mut self, device: &str) -> &mut MidiCcState {
         self.cc_state.entry(device.to_string()).or_default()
     }

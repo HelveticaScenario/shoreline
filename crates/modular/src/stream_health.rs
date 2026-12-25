@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 /// Written by the stream callbacks, read by the main thread's watchdog.
 #[derive(Debug, Default)]
-pub struct StreamHealth {
+pub(crate) struct StreamHealth {
     callbacks: AtomicU64,
     lost: AtomicBool,
     invalidated: AtomicBool,
@@ -19,14 +19,14 @@ pub struct StreamHealth {
 impl StreamHealth {
     /// Count one output callback. Audio thread; never allocates.
     #[inline(always)]
-    pub fn beat(&self) {
+    pub(crate) fn beat(&self) {
         self.callbacks.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Record a stream error. Device loss and invalidation (the device's
     /// sample rate changed under it) end the stream; an xrun or backend
     /// hiccup does not.
-    pub fn report(&self, err: &cpal::Error) {
+    pub(crate) fn report(&self, err: &cpal::Error) {
         match err.kind() {
             cpal::ErrorKind::DeviceNotAvailable => {
                 eprintln!("Audio stream error: {err}");
@@ -50,13 +50,13 @@ impl StreamHealth {
     }
 
     /// The stream ended: its device left or changed format.
-    pub fn has_ended(&self) -> bool {
+    pub(crate) fn has_ended(&self) -> bool {
         self.is_lost() || self.invalidated.load(Ordering::Relaxed)
     }
 
     /// The stream ended because its device changed format, not because the
     /// device left.
-    pub fn was_invalidated(&self) -> bool {
+    pub(crate) fn was_invalidated(&self) -> bool {
         self.invalidated.load(Ordering::Relaxed) && !self.is_lost()
     }
 }
@@ -72,12 +72,12 @@ const STALL: Duration = Duration::from_secs(3);
 const LONG_GAP: Duration = Duration::from_secs(10);
 
 /// Least time between two attempts to reopen a dead stream.
-pub const RETRY_INTERVAL: Duration = Duration::from_secs(1);
+pub(crate) const RETRY_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Main-thread half: polls a `StreamHealth` and decides when the stream is
 /// dead and when to try reopening it.
 #[derive(Debug)]
-pub struct StreamWatchdog {
+pub(crate) struct StreamWatchdog {
     last_callbacks: u64,
     last_progress: Instant,
     last_check: Instant,
@@ -87,7 +87,7 @@ pub struct StreamWatchdog {
 }
 
 impl StreamWatchdog {
-    pub fn new(now: Instant) -> Self {
+    pub(crate) fn new(now: Instant) -> Self {
         Self {
             last_callbacks: 0,
             last_progress: now,
@@ -100,13 +100,13 @@ impl StreamWatchdog {
 
     /// Whether the stream is dead as of `now`. A dead stream never resumes,
     /// so once dead it stays dead.
-    pub fn is_dead(&mut self, health: &StreamHealth, now: Instant) -> bool {
+    pub(crate) fn is_dead(&mut self, health: &StreamHealth, now: Instant) -> bool {
         self.dead = self.dead || health.has_ended() || self.stalled(health, now);
         self.dead
     }
 
     /// Whether the last `is_dead` check found the stream dead.
-    pub fn has_died(&self) -> bool {
+    pub(crate) fn has_died(&self) -> bool {
         self.dead
     }
 
@@ -124,12 +124,12 @@ impl StreamWatchdog {
 
     /// True the first time it is called for this stream, so a loss that
     /// cannot be recovered from yet is reported once.
-    pub fn take_first_loss(&mut self) -> bool {
+    pub(crate) fn take_first_loss(&mut self) -> bool {
         !std::mem::replace(&mut self.loss_reported, true)
     }
 
     /// Whether a reopen may be tried at `now`; claims the attempt if so.
-    pub fn take_retry(&mut self, now: Instant) -> bool {
+    pub(crate) fn take_retry(&mut self, now: Instant) -> bool {
         if now < self.next_retry {
             return false;
         }

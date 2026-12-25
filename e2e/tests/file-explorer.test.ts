@@ -116,7 +116,7 @@ test.describe('workspace tree', () => {
         fs.mkdirSync(path.join(root, 'samples'), { recursive: true });
         fs.writeFileSync(
             path.join(root, 'songs', 'intro.js'),
-            '$sine("c4").out()\n',
+            'keys: $sine("c4")\n',
         );
         fs.writeFileSync(path.join(root, 'loose.js'), '// loose\n');
         fs.writeFileSync(path.join(root, 'samples', 'kick.wav'), '');
@@ -208,15 +208,7 @@ test.describe('workspace tree', () => {
 
         await expect
             .poll(() =>
-                window.evaluate(() =>
-                    window.monaco.editor
-                        .getEditors()
-                        .find(
-                            (e) =>
-                                e.getModel()?.getLanguageId() === 'javascript',
-                        )!
-                        .getValue(),
-                ),
+                window.evaluate(() => window.__TEST_API__!.getEditorValue()),
             )
             .toContain('/samples/kick.wav');
     });

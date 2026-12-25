@@ -68,39 +68,51 @@ export function useFileActions({
         );
 
     /**
+     * Prompt to save or discard dirty file buffers before replacing the
+     * workspace. Returns false if the user cancelled or a save failed.
+     */
+    const settleDirtyFiles = async (): Promise<boolean> => {
+        const dirty = files.buffers.filter(
+            (b): b is FileBuffer => b.kind === 'file' && b.dirty,
+        );
+        if (dirty.length === 0) {
+            return true;
+        }
+        const response = await electronAPI.showUnsavedChangesDialog(
+            dirty.map((b) => b.filePath).join(', '),
+        );
+        if (response === 2) {
+            // Cancel
+            return false;
+        }
+        if (response === 0) {
+            // Save
+            for (const buffer of dirty) {
+                try {
+                    const saved = await files.saveFile(getBufferId(buffer));
+                    if (saved === undefined) {
+                        return false;
+                    }
+                } catch (err) {
+                    showError(getErrorMessage(err, 'Failed to save file'));
+                    return false;
+                }
+            }
+        } else {
+            // Don't Save
+            files.discardUnsavedFiles();
+        }
+        return true;
+    };
+
+    /**
      * Switch workspace folder, first settling the open files' unsaved
      * changes with the user. A file that fails to save or hits a save
      * conflict keeps the current workspace open.
      */
     const settleAndSwitchWorkspace = async () => {
-        const dirty = files.buffers.filter(
-            (b): b is FileBuffer => b.kind === 'file' && b.dirty,
-        );
-        if (dirty.length > 0) {
-            const response = await electronAPI.showUnsavedChangesDialog(
-                dirty.map((b) => b.filePath).join(', '),
-            );
-            if (response === 2) {
-                // Cancel
-                return;
-            }
-            if (response === 0) {
-                // Save
-                for (const buffer of dirty) {
-                    try {
-                        const saved = await files.saveFile(getBufferId(buffer));
-                        if (saved === undefined) {
-                            return;
-                        }
-                    } catch (err) {
-                        showError(getErrorMessage(err, 'Failed to save file'));
-                        return;
-                    }
-                }
-            } else {
-                // Don't Save
-                files.discardUnsavedFiles();
-            }
+        if (!(await settleDirtyFiles())) {
+            return;
         }
         await chooseWorkspace();
     };
@@ -138,6 +150,7 @@ export function useFileActions({
         openKeybindings,
         remove,
         save,
+        settleDirtyFiles,
         switchWorkspace,
     };
 }

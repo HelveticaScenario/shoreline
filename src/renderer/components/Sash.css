@@ -2,7 +2,7 @@
    the editor's scrollbar alone. Each panel places it on its own edge. */
 .app-sash {
     position: absolute;
-    z-index: 20;
+    z-index: var(--z-sash);
     touch-action: none;
 }
 
@@ -24,7 +24,7 @@
     content: '';
     position: absolute;
     background: transparent;
-    transition: background-color 0.1s;
+    transition: background-color var(--transition-fast);
 }
 
 .app-sash.x::after {
@@ -46,14 +46,9 @@
     background: var(--accent-primary);
 }
 
-.app-sash.active::after,
-.app-sash:focus-visible::after {
+.app-sash.active::after {
     transition-delay: 0s;
     background: var(--accent-primary);
-}
-
-.app-sash:focus-visible {
-    outline: none;
 }
 
 body.app-sash-resizing-x {

@@ -1,0 +1,83 @@
+## Scopes
+
+Add `.scope()` to a signal and an oscilloscope appears beside that line in
+the editor:
+
+```js
+lfo: $sine('2hz').scope()
+```
+
+A scope's settings stay put until you change them: 500 ms across, -5 to 5 V
+tall (one bar and 0 to 5 V for gates and triggers), scrolling freely. Pick
+another timebase or range in its header, or click **Auto** to fit the
+timebase, range and triggering to the signal; either way the scope writes
+them into your code.
+
+## Triggering
+
+Triggering holds a repeating wave in place so it stops scrolling past.
+
+| Do                                 | Gets                                  |
+| ---------------------------------- | ------------------------------------- |
+| click `ROLL` / `TRIG`              | free scrolling, or a steady trace     |
+| drag the amber line                | the level that sets off the trace     |
+| click `SINGLE`, then `↻` to re-arm | one capture, held until you re-arm it |
+
+## Several lanes
+
+A chord or stereo signal draws every lane on one scope, sharing its timebase
+and range. Pass `split` to give each lane a scope of its own:
+
+```js
+chord: $saw(['c3', 'e3', 'g3'])
+  .scope({ split: 'vertical' })
+  .track({ gain: 4.5 })
+```
+
+`'vertical'` stacks the lanes, `'horizontal'` sets them side by side, and
+`'stereo'` puts left beside right. Pick a trigger source in the header, or
+pass `triggerSource`, to line every trace up with one lane.
+
+## Scope options
+
+Everything you set on a scope by hand lives in its options:
+
+| Option          | Sets                                                       |
+| --------------- | ---------------------------------------------------------- |
+| `timebase`      | ms across, or `'beat'` / `'bar'`                           |
+| `range`         | the voltages shown, `[min, max]`                           |
+| `trigger`       | `true`, a level in volts, `'single'` or `['single', 1]`    |
+| `triggerSource` | the lane every trace lines up with: `0`, `'L'`, `[1, 'R']` |
+| `split`         | `'vertical'`, `'horizontal'` or `'stereo'`                 |
+| `height`        | pixels tall; drag the scope's bottom edge to change it     |
+
+## Piano rolls
+
+Add `.pianoroll()` to a pattern or any pitch signal and a piano roll appears
+under the call, drawing the notes it plays and naming its chords. A pattern's
+roll shows what is coming as well as what has played, with the playhead in
+the middle; any other signal's roll scrolls through the bars just played.
+
+```js
+const seq = $`<c3:M7 a2:m7 d3:m9 g2:7^1>`
+chords: $saw(seq.pianoroll({ color: 'rainbow' }))
+  .lpf('c5', 1)
+  .track({ gain: 4 })
+```
+
+| Option    | Sets                                                          |
+| --------- | ------------------------------------------------------------- |
+| `color`   | `'rainbow'` gives each voice its own hue                      |
+| `range`   | the lowest and highest notes shown, such as `['c2', 'c6']`    |
+| `history` | how many bars the roll spans                                  |
+| `trace`   | draws the exact pitch over the notes, to see bends and drifts |
+| `gate`    | what starts and ends each note                                |
+
+With `trace`, a roll shows how a played or modulated pitch moves between the
+keys:
+
+```js
+lead: $sine(
+  $midiCV({ pitchBendRange: 2 }).pianoroll({ trace: true }),
+)
+```

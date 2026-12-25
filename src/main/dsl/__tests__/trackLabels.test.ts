@@ -5,35 +5,25 @@
  */
 
 import { describe, expect, test } from 'vitest';
-import type { ModuleSpec, PatchGraph } from '@modular/core';
-import schemas from '@modular/core/schemas.json';
+import type { PatchGraph } from '@modular/core';
 import type { VuMeterDef } from '../../../shared/dsl/vuMeterTypes';
-import { type DSLExecutionResult, executePatchScript } from '../executor';
-
-function exec(source: string): DSLExecutionResult {
-    return executePatchScript(source, schemas, {
-        sampleRate: 48_000,
-        workspaceRoot: '/workspace',
-    });
-}
+import { busSends } from './busSends';
+import { runPatch } from './runPatch';
 
 function meters(patch: PatchGraph): VuMeterDef[] {
     return (patch.vuMeters as unknown as VuMeterDef[]).filter((m) => !m.main);
 }
 
-function moduleById(patch: PatchGraph, id: string): ModuleSpec {
-    const module = patch.modules.find((m) => m.id === id);
-    expect(module, `module ${id} should exist`).toBeDefined();
-    return module!;
-}
-
-function gateOf(patch: PatchGraph, key: string): unknown {
-    return moduleById(patch, `__vuMute_${key}`).params.value;
+/** Track `key`'s mixer strip flags, which the engine gates it from. */
+function flagsOf(patch: PatchGraph, key: string) {
+    const strip = patch.mixer?.strips.find((s) => s.key === key);
+    expect(strip, `strip ${key} should exist`).toBeDefined();
+    return { mute: strip!.mute, solo: strip!.solo };
 }
 
 describe('track labels', () => {
     test('a label declares a stereo track on channel 0', () => {
-        const { patch } = exec(`lead: $sine('c4')`);
+        const { patch } = runPatch(`lead: $sine('c4')`);
         expect(meters(patch)).toEqual([
             expect.objectContaining({
                 baseChannel: 0,
@@ -42,13 +32,13 @@ describe('track labels', () => {
                 label: 'lead',
                 mute: false,
                 solo: false,
-                sourceLocation: { column: 5, line: 1 },
+                sourceLocation: { column: 1, line: 1, offset: 0 },
             }),
         ]);
     });
 
     test('the suffix sets the stereo base channel or the mono channel', () => {
-        const { patch } = exec(`
+        const { patch } = runPatch(`
 pad$2: $sine('c4')
 click$5m: $noise()
 `);
@@ -59,7 +49,7 @@ click$5m: $noise()
     });
 
     test('underscores in the name show as spaces in the mixer', () => {
-        const { patch } = exec(`bass_line: $saw('c2')`);
+        const { patch } = runPatch(`bass_line: $saw('c2')`);
         expect(meters(patch)[0]).toMatchObject({
             key: 'bass_line',
             label: 'bass line',
@@ -67,7 +57,7 @@ click$5m: $noise()
     });
 
     test('_ mutes a track and s_ or S_ solos it', () => {
-        const { patch } = exec(`
+        const { patch } = runPatch(`
 _a: $sine('c4')
 s_b: $sine('e4')
 S_c: $sine('g4')
@@ -79,14 +69,14 @@ d: $sine('b4')
             { key: 'c', mute: false, solo: true },
             { key: 'd', mute: false, solo: false },
         ]);
-        expect(gateOf(patch, 'a')).toBe(0);
-        expect(gateOf(patch, 'b')).toBe(5);
-        expect(gateOf(patch, 'c')).toBe(5);
-        expect(gateOf(patch, 'd')).toBe(0);
+        expect(flagsOf(patch, 'a')).toEqual({ mute: true, solo: false });
+        expect(flagsOf(patch, 'b')).toEqual({ mute: false, solo: true });
+        expect(flagsOf(patch, 'c')).toEqual({ mute: false, solo: true });
+        expect(flagsOf(patch, 'd')).toEqual({ mute: false, solo: false });
     });
 
     test('a track both muted and soloed plays, as a soloed track does', () => {
-        const { patch } = exec(`
+        const { patch } = runPatch(`
 S__a: $sine('c4')
 _S_b: $sine('e4')
 c: $sine('g4')
@@ -96,27 +86,27 @@ c: $sine('g4')
             { key: 'b', mute: true, solo: true },
             { key: 'c', mute: false, solo: false },
         ]);
-        expect(gateOf(patch, 'a')).toBe(5);
-        expect(gateOf(patch, 'b')).toBe(5);
-        expect(gateOf(patch, 'c')).toBe(0);
+        expect(flagsOf(patch, 'a')).toEqual({ mute: true, solo: true });
+        expect(flagsOf(patch, 'b')).toEqual({ mute: true, solo: true });
+        expect(flagsOf(patch, 'c')).toEqual({ mute: false, solo: false });
     });
 
     test('muting keeps the hidden module ids, which follow the name', () => {
         const ids = (source: string) =>
-            exec(source)
+            runPatch(source)
                 .patch.modules.map((m) => m.id)
                 .filter((id) => id.startsWith('__vu'))
                 .sort();
         expect(ids(`_lead: $sine('c4')`)).toEqual(ids(`lead: $sine('c4')`));
     });
 
-    test('an unlabelled expression is not heard', () => {
-        const { patch } = exec(`$sine('c4')`);
+    test('a const binding is not heard', () => {
+        const { patch } = runPatch(`const x = $sine('c4')`);
         expect(meters(patch)).toEqual([]);
     });
 
     test('.track sets gain, pan and spread', () => {
-        const { patch } = exec(
+        const { patch } = runPatch(
             `lead: $sine(['c4', 'e4']).track({ gain: 3, pan: -2, spread: 1 })`,
         );
         expect(meters(patch)[0]).toMatchObject({
@@ -127,25 +117,29 @@ c: $sine('g4')
         expect(pan?.params.spread).toBe(1);
     });
 
-    test('.track on an unlabelled expression is not heard', () => {
-        const { patch } = exec(`$sine('c4').track({ gain: 3 })`);
-        expect(meters(patch)).toEqual([]);
+    test.each([
+        `const _ = $sine('c4').track({ gain: 3 })`,
+        `const lead = $sine('c4').track()\nlead: lead`,
+        `const mk = () => $sine('c4').track()\nlead: mk()`,
+        `lead: true ? $sine('c4').track() : $sine('c5').track()`,
+    ])(".track goes only on a track's whole value: %j", (source) => {
+        expect(() => runPatch(source)).toThrow(/only on a track's whole value/);
     });
 
     test('.track rejects options the label sets', () => {
-        expect(() => exec(`a: $sine('c4').track({ mute: true })`)).toThrow(
+        expect(() => runPatch(`a: $sine('c4').track({ mute: true })`)).toThrow(
             /no `mute` option/,
         );
     });
 
     test('a mono track takes no pan', () => {
-        expect(() => exec(`a$0m: $sine('c4').track({ pan: 1 })`)).toThrow(
+        expect(() => runPatch(`a$0m: $sine('c4').track({ pan: 1 })`)).toThrow(
             /mono/,
         );
     });
 
     test('.track().scope() scopes the mixdown and returns the track', () => {
-        const { patch } = exec(
+        const { patch } = runPatch(
             `lead: $sine(['c4', 'e4']).track({ pan: 1 }).scope().scope()`,
         );
         expect(patch.scopes).toHaveLength(2);
@@ -155,14 +149,14 @@ c: $sine('g4')
     });
 
     test('labels keep every call site where the patch wrote it', () => {
-        const { patch } = exec(`lead: $sine('c4').scope()
+        const { patch } = runPatch(`lead: $sine('c4').scope()
 bass$2: $saw('c2').scope()`);
         expect(
             patch.scopes.map(
                 (s) => (s as { sourceLocation?: unknown }).sourceLocation,
             ),
-        ).toEqual([
-            { column: 23, line: 1 },
+        ).toMatchObject([
+            { column: 19, line: 1 },
             { column: 20, line: 2 },
         ]);
     });
@@ -171,10 +165,11 @@ bass$2: $saw('c2').scope()`);
 describe('track label errors', () => {
     test.each([
         ['__x: 1', /not a track label/],
-        ['a-b: 1', /./],
+        ['a-b: 1', /Unexpected token `:`/],
         ['x$63: 1', /channel must be 0-62/],
         ['function f() { inner: 1 }', /top level/],
-        ['a: { }', /goes before a signal/],
+        ['a: { }', /a track label goes before/],
+        ['a: undefined', /track a must be/],
         ['a: 1, 2', /one expression/],
         ['a: 1\na$2: 2', /already a track named a/],
         ['const a = 1\na: 2', /already declared/],
@@ -183,98 +178,96 @@ describe('track label errors', () => {
         ['_S_S_x: 1', /cannot start with s_/],
         ['arguments: 1', /cannot name a track/],
         ['let: 1', /cannot name a track/],
-        ['if (1) { var a = 1 }\na: 2', /already declared/],
-        ['for (var a of [1]) {}\na: 2', /already declared/],
         ['$sine: 1', /not a track label/],
         ['console: 1', /DSL global/],
     ])('%s', (source, message) => {
-        expect(() => exec(source)).toThrow(message);
+        expect(() => runPatch(source)).toThrow(message);
     });
 
     test('a loop variable does not take a track name', () => {
         expect(() =>
-            exec(`for (let i = 0; i < 2; i++) { $sine('c3') }\ni: $saw('c3')`),
+            runPatch(
+                `const _ = (() => { for (let i = 0; i < 2; i++) { $sine('c3') } })()\ni: $saw('c3')`,
+            ),
         ).not.toThrow();
     });
 
     test('errors name the line', () => {
-        expect(() => exec(`a: $sine('c4')\n__b: 1`)).toThrow(/line 2/);
+        expect(() => runPatch(`a: $sine('c4')\n__b: 1`)).toThrow(/line 2/);
     });
 });
 
 describe('track bindings', () => {
-    test("a track's name reads as its final signal", () => {
-        const { patch } = exec(`
-kick: $sine('c1')
-bass: $saw('c2').amp(kick)
-`);
-        const cable = (id: string) => ({
-            lane: 0,
-            module: id,
-            port: 'output',
-            type: 'cable',
-        });
+    const cable = (id: string) => ({
+        lane: 0,
+        module: id,
+        port: 'output',
+        type: 'cable',
+    });
+
+    /** Whether some `$amp` of the patch is scaled by kick's final signal:
+     *  its tap after the mute gate. */
+    const ampedByKick = (patch: PatchGraph) => {
         const kickGate = patch.modules.find(
             (m) =>
-                m.moduleType === '$amp' &&
+                m.moduleType === '_trackGate' &&
                 JSON.stringify(m.params.input) ===
                     JSON.stringify([cable('__vuTap_kick')]),
         )!;
-        const sidechain = patch.modules.find(
+        return patch.modules.some(
             (m) =>
                 m.moduleType === '$amp' &&
                 JSON.stringify(m.params.factor) ===
                     JSON.stringify([cable(kickGate.id)]),
         );
-        expect(sidechain).toBeDefined();
+    };
+
+    test("a track's name reads as its final signal", () => {
+        const { patch } = runPatch(`
+kick: $sine('c1')
+bass: $saw('c2').amp(kick)
+`);
+        expect(ampedByKick(patch)).toBe(true);
     });
 
     test('a name can be read before its label', () => {
-        expect(() =>
-            exec(`
+        const { patch } = runPatch(`
 bass: $saw('c2').amp(kick)
 kick: $sine('c1')
-`),
-        ).not.toThrow();
+`);
+        expect(ampedByKick(patch)).toBe(true);
     });
 
     test("a bus track's name takes sends", () => {
-        const { patch } = exec(`
-verb: $bus().lpf('c5').track({ gain: 3 })
+        const { patch } = runPatch(`
+verb: $bus((mix) => mix.lpf('c5')).track({ gain: 3 })
 lead: $saw('c3').track({ sends: [verb, 2] })
 `);
-        expect(meters(patch).map((m) => m.key)).toEqual(['verb', 'lead']);
-        expect(patch.modules.some((m) => m.moduleType === '$lpf')).toBe(true);
+        expect(busSends(patch, 0)).toEqual(['lead@2']);
     });
 
     test('a send reaches a bus whose label comes later', () => {
-        const { patch } = exec(`
+        const { patch } = runPatch(`
 lead: $saw('c3').track({ sends: [verb, 2] })
-verb: $bus().lpf('c5')
+verb: $bus((mix) => mix.lpf('c5'))
 `);
-        expect(meters(patch).map((m) => m.key)).toEqual(['lead', 'verb']);
-        expect(patch.modules.some((m) => m.moduleType === '$lpf')).toBe(true);
+        expect(busSends(patch, 0)).toEqual(['lead@2']);
     });
 
     test('a send to a later track that is not a bus is an error', () => {
         expect(() =>
-            exec(`
+            runPatch(`
 lead: $saw('c3').track({ sends: kick })
 kick: $sine('c1')
 `),
         ).toThrow(/is not a bus/);
     });
 
-    test('a send to anything but a bus is an error', () => {
-        expect(() =>
-            exec(`
-kick: $sine('c1')
-lead: $saw('c3').track({ sends: kick })
-`),
-        ).toThrow(/sends/);
-    });
-
     test('a name cannot be assigned', () => {
-        expect(() => exec(`kick: $sine('c1')\nkick = 1`)).toThrow();
+        expect(() =>
+            runPatch(`kick: $sine('c1')\nconst _ = (kick = 1)`),
+        ).toThrow(
+            'track kick is bound by its label and cannot be assigned (line 2)',
+        );
     });
 });

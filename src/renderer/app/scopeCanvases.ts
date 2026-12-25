@@ -1,69 +1,142 @@
-import type { ScopeStats } from '@modular/core';
-import { drawOscilloscope, readScopeColors } from './oscilloscope';
+import type { TransportSnapshot } from '../../shared/ipcTypes';
+import type { ScopeView } from '../types/editor';
+import { PianorollCanvases } from './pianoroll/pianorollCanvases';
+import type { ScopeChrome } from './scopeChrome';
+import { ScopeControls } from './scopeControls';
+import { drawScopeFrames } from './scopeFrameRenderer';
+import type { ScopeFrames } from './scopeFrames';
+import type { ScopeGroupBar } from './scopeGroupBar';
+import { ScopeViewRegistry } from './scopeViewRegistry';
+import type { ScopeZoneHeight } from './scopeViewState';
 
-/** One poll of the engine's scope buffers, by buffer key. */
-export type ScopeFrames = Map<
-    string,
-    { data: Float32Array; stats: ScopeStats }
->;
+export {
+    type ScopeFrames,
+    scopeBufferKeyFromLane,
+    scopeBufferKeyToString,
+    toScopeFrames,
+} from './scopeFrames';
+
+export type ScopeCanvasRegistration =
+    | {
+          kind: 'pianoroll';
+          canvas: HTMLCanvasElement;
+      }
+    | {
+          kind: 'oscilloscope';
+          canvas: HTMLCanvasElement;
+          viewKey: string;
+          laneKeys: string[];
+          chrome: ScopeChrome;
+          groupBar: ScopeGroupBar | null;
+          zoneHeight: ScopeZoneHeight;
+      };
 
 /**
  * The editor's scope canvases, drawn outside React from each poll of the
- * engine. A canvas names its lanes and range in its data attributes.
+ * engine.
  */
 export class ScopeCanvases {
-    private readonly canvases = new Map<string, HTMLCanvasElement>();
+    private readonly views = new ScopeViewRegistry();
+    private readonly pianorolls = new PianorollCanvases();
+    private readonly controls = new ScopeControls(this.views, {
+        draw: (frames) => this.draw(frames),
+        redrawLast: () => {
+            if (this.lastFrames) {
+                this.draw(this.lastFrames);
+            }
+        },
+    });
+    /** Most recent scope frame snapshot, replayed once after batched pane registration. */
+    private lastFrames: ScopeFrames | null = null;
+    private replayScheduled = false;
 
-    readonly register = (key: string, canvas: HTMLCanvasElement): void => {
-        this.canvases.set(key, canvas);
+    /** Take the running patch's views, updating piano rolls and resetting state for changed/removed scopes. */
+    setViews(views: ScopeView[]): void {
+        this.views.setViews(views);
+        this.pianorolls.setViews(views);
+    }
+
+    /** Whether any mounted pianoroll canvas needs live module state polling. */
+    hasMountedRecordedPianoroll(): boolean {
+        return this.pianorolls.hasMountedRecorded();
+    }
+
+    /**
+     * Draw the piano rolls: a pattern's at the clock's position, a signal's
+     * from what its `_pianoroll` last published, as is a traced pattern's
+     * trace.
+     */
+    drawPianorolls(
+        transport: TransportSnapshot,
+        moduleStates: Record<string, unknown> | null,
+    ): void {
+        this.pianorolls.draw(transport, moduleStates);
+    }
+
+    /**
+     * Redraw remounted canvases from their last frames once the current React
+     * commit settles: a re-run mounts a reused key's canvas before `setViews`
+     * evicts the previous patch's frames, so drawing at `register` would show
+     * them.
+     */
+    private scheduleReplay(): void {
+        if (this.replayScheduled) {
+            return;
+        }
+        this.replayScheduled = true;
+        queueMicrotask(() => {
+            this.replayScheduled = false;
+            if (this.lastFrames && this.views.panes.size > 0) {
+                this.draw(this.lastFrames);
+            }
+            this.pianorolls.redraw();
+        });
+    }
+
+    readonly register = (
+        key: string,
+        registration: ScopeCanvasRegistration,
+    ): void => {
+        if (registration.kind === 'pianoroll') {
+            if (this.pianorolls.register(key, registration.canvas)) {
+                this.scheduleReplay();
+            }
+            return;
+        }
+
+        const { canvas, chrome, groupBar, laneKeys, viewKey, zoneHeight } =
+            registration;
+        const state = this.views.addPane({
+            canvas,
+            chrome,
+            key,
+            laneKeys,
+            viewKey,
+            zoneHeight,
+        });
+        const newGroupBar =
+            groupBar && state.groupBar !== groupBar ? groupBar : null;
+        if (newGroupBar) {
+            state.groupBar = newGroupBar;
+        }
+        this.controls.bind(viewKey, chrome, newGroupBar);
+        this.views.syncViewChrome(viewKey, state);
+
+        if (
+            this.lastFrames &&
+            laneKeys.some((lk) => this.lastFrames!.has(lk))
+        ) {
+            this.scheduleReplay();
+        }
     };
 
     readonly unregister = (key: string): void => {
-        this.canvases.delete(key);
+        this.pianorolls.unregister(key);
+        this.views.removePane(key);
     };
 
     draw(frames: ScopeFrames): void {
-        const colors = readScopeColors();
-        for (const canvas of this.canvases.values()) {
-            const laneKeysStr = canvas.dataset.scopeLaneKeys;
-            if (!laneKeysStr) {
-                continue;
-            }
-            const lanes: Float32Array[] = [];
-            const readOffset: number[] = [];
-            const triggerOffset: number[] = [];
-            let min = Infinity;
-            let max = -Infinity;
-            for (const laneKey of JSON.parse(laneKeysStr) as string[]) {
-                const entry = frames.get(laneKey);
-                if (entry) {
-                    lanes.push(entry.data);
-                    readOffset.push(entry.stats.readOffset);
-                    triggerOffset.push(entry.stats.triggerOffset);
-                    if (entry.stats.min < min) {
-                        min = entry.stats.min;
-                    }
-                    if (entry.stats.max > max) {
-                        max = entry.stats.max;
-                    }
-                }
-            }
-            if (lanes.length > 0) {
-                drawOscilloscope(lanes, canvas, {
-                    colors,
-                    range: [
-                        parseFloat(canvas.dataset.scopeRangeMin || '-5'),
-                        parseFloat(canvas.dataset.scopeRangeMax || '5'),
-                    ],
-                    stats: {
-                        max,
-                        min,
-                        peakToPeak: max - min,
-                        readOffset,
-                        triggerOffset,
-                    },
-                });
-            }
-        }
+        this.lastFrames = frames;
+        drawScopeFrames(this.views, frames);
     }
 }

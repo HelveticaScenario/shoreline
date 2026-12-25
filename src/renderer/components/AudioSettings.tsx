@@ -1,4 +1,5 @@
 import { SelectSetting } from './SettingsControls';
+import { Button, Callout } from './ui';
 import { PREFERRED_SAMPLE_RATE } from './audioSettings/deviceOptions';
 import { useAudioSettings } from './audioSettings/useAudioSettings';
 
@@ -23,6 +24,7 @@ export function AudioSettingsTab({ isActive }: AudioSettingsTabProps) {
         refreshDeviceList,
         select,
         selection,
+        unlistedInputName,
         unlistedOutputName,
         warning,
     } = useAudioSettings(isActive);
@@ -34,14 +36,23 @@ export function AudioSettingsTab({ isActive }: AudioSettingsTabProps) {
         sampleRates,
         selectedInputDevice,
         selectedOutputDevice,
+        unlistedInputDeviceId,
         unlistedOutputDeviceId,
     } = options;
 
     return (
         <div className="settings-tab-content">
-            {error && <div className="settings-tab-error">{error}</div>}
+            {error && (
+                <Callout tone="error" className="settings-tab-notice">
+                    {error}
+                </Callout>
+            )}
 
-            {warning && <div className="settings-tab-warning">{warning}</div>}
+            {warning && (
+                <Callout tone="warning" className="settings-tab-notice">
+                    {warning}
+                </Callout>
+            )}
 
             {loading ? (
                 <div className="settings-tab-loading">Loading devices...</div>
@@ -52,13 +63,11 @@ export function AudioSettingsTab({ isActive }: AudioSettingsTabProps) {
                         onApproach={refreshDeviceList}
                         value={selection.hostId || ''}
                         onChange={(value) => select({ hostId: value || null })}
-                    >
-                        {hosts.map((h) => (
-                            <option key={h.hostId} value={h.hostId}>
-                                {h.hostName}
-                            </option>
-                        ))}
-                    </SelectSetting>
+                        options={hosts.map((h) => ({
+                            label: h.hostName,
+                            value: h.hostId,
+                        }))}
+                    />
 
                     <SelectSetting
                         label="Output Device"
@@ -67,6 +76,36 @@ export function AudioSettingsTab({ isActive }: AudioSettingsTabProps) {
                         onChange={(value) =>
                             select({ outputDeviceId: value || null })
                         }
+                        options={[
+                            {
+                                label: `System Default${
+                                    followedOutputDevice &&
+                                    !followedOutputDevice.followsDefault
+                                        ? ` (${followedOutputDevice.name})`
+                                        : ''
+                                }`,
+                                value: '',
+                            },
+                            {
+                                label: 'Devices',
+                                options: [
+                                    ...(unlistedOutputDeviceId
+                                        ? [
+                                              {
+                                                  label: `${unlistedOutputName} (not connected)`,
+                                                  value: unlistedOutputDeviceId,
+                                              },
+                                          ]
+                                        : []),
+                                    ...outputDevices
+                                        .filter((d) => !d.followsDefault)
+                                        .map((d) => ({
+                                            label: `${d.name} (${d.outputChannels} ch)`,
+                                            value: d.id,
+                                        })),
+                                ],
+                            },
+                        ]}
                         note={
                             selectedOutputDevice && (
                                 <div className="device-info">
@@ -76,29 +115,7 @@ export function AudioSettingsTab({ isActive }: AudioSettingsTabProps) {
                                 </div>
                             )
                         }
-                    >
-                        <option value="">
-                            System Default
-                            {followedOutputDevice &&
-                            !followedOutputDevice.followsDefault
-                                ? ` (${followedOutputDevice.name})`
-                                : ''}
-                        </option>
-                        <optgroup label="Devices">
-                            {unlistedOutputDeviceId && (
-                                <option value={unlistedOutputDeviceId}>
-                                    {unlistedOutputName} (not connected)
-                                </option>
-                            )}
-                            {outputDevices
-                                .filter((d) => !d.followsDefault)
-                                .map((d) => (
-                                    <option key={d.id} value={d.id}>
-                                        {d.name} ({d.outputChannels} ch)
-                                    </option>
-                                ))}
-                        </optgroup>
-                    </SelectSetting>
+                    />
 
                     <SelectSetting
                         label="Input Device"
@@ -107,6 +124,25 @@ export function AudioSettingsTab({ isActive }: AudioSettingsTabProps) {
                         onChange={(value) =>
                             select({ inputDeviceId: value || null })
                         }
+                        options={[
+                            { label: 'None (No Input)', value: '' },
+                            ...(unlistedInputDeviceId
+                                ? [
+                                      {
+                                          label: `${unlistedInputName} (not connected)`,
+                                          value: unlistedInputDeviceId,
+                                      },
+                                  ]
+                                : []),
+                            ...inputDevices.map((d) => ({
+                                label: `${d.name} (${d.inputChannels} ch)${
+                                    d.isDefault && !d.followsDefault
+                                        ? ' (Default)'
+                                        : ''
+                                }`,
+                                value: d.id,
+                            })),
+                        ]}
                         note={
                             selectedInputDevice && (
                                 <div className="device-info">
@@ -115,17 +151,7 @@ export function AudioSettingsTab({ isActive }: AudioSettingsTabProps) {
                                 </div>
                             )
                         }
-                    >
-                        <option value="">None (No Input)</option>
-                        {inputDevices.map((d) => (
-                            <option key={d.id} value={d.id}>
-                                {d.name} ({d.inputChannels} ch)
-                                {d.isDefault && !d.followsDefault
-                                    ? ' (Default)'
-                                    : ''}
-                            </option>
-                        ))}
-                    </SelectSetting>
+                    />
 
                     <SelectSetting
                         label="Sample Rate"
@@ -134,17 +160,20 @@ export function AudioSettingsTab({ isActive }: AudioSettingsTabProps) {
                             select({ sampleRate: Number(value) || null })
                         }
                         disabled={sampleRates.length === 0}
-                    >
-                        {sampleRates.length === 0 ? (
-                            <option value="">Select devices first</option>
-                        ) : (
-                            sampleRates.map((rate) => (
-                                <option key={rate} value={rate}>
-                                    {rate} Hz
-                                </option>
-                            ))
-                        )}
-                    </SelectSetting>
+                        options={
+                            sampleRates.length === 0
+                                ? [
+                                      {
+                                          label: 'Select devices first',
+                                          value: '',
+                                      },
+                                  ]
+                                : sampleRates.map((rate) => ({
+                                      label: `${rate} Hz`,
+                                      value: String(rate),
+                                  }))
+                        }
+                    />
 
                     <SelectSetting
                         label="Buffer Size"
@@ -153,34 +182,35 @@ export function AudioSettingsTab({ isActive }: AudioSettingsTabProps) {
                             select({ bufferSize: Number(value) || null })
                         }
                         disabled={bufferSizes.length === 0}
-                    >
-                        {bufferSizes.length === 0 ? (
-                            <option value="">Select devices first</option>
-                        ) : (
-                            bufferSizes.map((size) => (
-                                <option key={size} value={size}>
-                                    {size} samples (~
-                                    {(
-                                        (size /
-                                            (selection.sampleRate ||
-                                                PREFERRED_SAMPLE_RATE)) *
-                                        1000
-                                    ).toFixed(1)}{' '}
-                                    ms)
-                                </option>
-                            ))
-                        )}
-                    </SelectSetting>
+                        options={
+                            bufferSizes.length === 0
+                                ? [
+                                      {
+                                          label: 'Select devices first',
+                                          value: '',
+                                      },
+                                  ]
+                                : bufferSizes.map((size) => ({
+                                      label: `${size} samples (~${(
+                                          (size /
+                                              (selection.sampleRate ||
+                                                  PREFERRED_SAMPLE_RATE)) *
+                                          1000
+                                      ).toFixed(1)} ms)`,
+                                      value: String(size),
+                                  }))
+                        }
+                    />
 
                     <div className="settings-section settings-row">
                         <span className="action-spacer" />
-                        <button
-                            className="btn btn-primary"
+                        <Button
+                            variant="primary"
                             onClick={applyConfig}
                             disabled={applying || !isDirty}
                         >
                             {applying ? 'Applying…' : 'Apply'}
-                        </button>
+                        </Button>
                     </div>
                 </>
             )}

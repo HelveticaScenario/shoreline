@@ -1,5 +1,4 @@
 import type { AppConfig, MonospaceFont } from '../../shared/ipcTypes';
-import type { AppTheme } from '../themes/types';
 import type { SidebarSide } from './sidebarLayout';
 import {
     CURSOR_STYLES,
@@ -12,31 +11,17 @@ import { RangeSetting, SelectSetting, ToggleSetting } from './SettingsControls';
 
 interface EditorSettingsTabProps {
     config: AppConfig;
-    themes: AppTheme[];
     onConfigChange: (partial: Partial<AppConfig>) => void;
 }
 
 export function EditorSettingsTab({
     config,
-    themes,
     onConfigChange,
 }: EditorSettingsTabProps) {
     const availableSystemFonts = useInstalledSystemFonts();
 
     return (
         <div className="settings-tab-content">
-            <SelectSetting
-                label="Color Theme"
-                value={config.theme || 'modular-dark'}
-                onChange={(value) => onConfigChange({ theme: value })}
-            >
-                {themes.map((t) => (
-                    <option key={t.id} value={t.id}>
-                        {t.name}
-                    </option>
-                ))}
-            </SelectSetting>
-
             <SelectSetting
                 label="Font"
                 value={config.font || 'Fira Code'}
@@ -45,24 +30,27 @@ export function EditorSettingsTab({
                         font: value as MonospaceFont,
                     })
                 }
-            >
-                <optgroup label="Bundled">
-                    {BUNDLED_FONTS.map((f) => (
-                        <option key={f} value={f}>
-                            {f}
-                        </option>
-                    ))}
-                </optgroup>
-                {availableSystemFonts.length > 0 && (
-                    <optgroup label="System">
-                        {availableSystemFonts.map((f) => (
-                            <option key={f} value={f}>
-                                {f}
-                            </option>
-                        ))}
-                    </optgroup>
-                )}
-            </SelectSetting>
+                options={[
+                    {
+                        label: 'Bundled',
+                        options: BUNDLED_FONTS.map((f) => ({
+                            label: f,
+                            value: f,
+                        })),
+                    },
+                    ...(availableSystemFonts.length > 0
+                        ? [
+                              {
+                                  label: 'System',
+                                  options: availableSystemFonts.map((f) => ({
+                                      label: f,
+                                      value: f,
+                                  })),
+                              },
+                          ]
+                        : []),
+                ]}
+            />
 
             <RangeSetting
                 label="Font Size"
@@ -88,13 +76,8 @@ export function EditorSettingsTab({
                         cursorStyle: value as CursorStyle,
                     })
                 }
-            >
-                {CURSOR_STYLES.map((s) => (
-                    <option key={s} value={s}>
-                        {s}
-                    </option>
-                ))}
-            </SelectSetting>
+                options={CURSOR_STYLES.map((s) => ({ label: s, value: s }))}
+            />
 
             <RangeSetting
                 label="Code Backing Over Video"
@@ -116,10 +99,11 @@ export function EditorSettingsTab({
                         sidebarSide: value as SidebarSide,
                     })
                 }
-            >
-                <option value="left">left</option>
-                <option value="right">right</option>
-            </SelectSetting>
+                options={[
+                    { label: 'left', value: 'left' },
+                    { label: 'right', value: 'right' },
+                ]}
+            />
 
             <SelectSetting
                 label="Docs Location"
@@ -129,10 +113,11 @@ export function EditorSettingsTab({
                         docsLocation: value as 'bottom' | 'sidebar',
                     })
                 }
-            >
-                <option value="bottom">bottom</option>
-                <option value="sidebar">sidebar</option>
-            </SelectSetting>
+                options={[
+                    { label: 'bottom', value: 'bottom' },
+                    { label: 'sidebar', value: 'sidebar' },
+                ]}
+            />
         </div>
     );
 }

@@ -1,0 +1,74 @@
+<Tip title="Experimental — only session with people you trust">
+
+Sessions are an early preview. Everyone you admit can read, change and save the
+files in the host's workspace, and a patch anyone plays runs as code on every
+computer in the session. Only host or join sessions with people you trust.
+
+</Tip>
+
+## Hosting and joining
+
+Open the **Session** tab in the sidebar to start or join a live room.
+
+- **Host** — Open a workspace folder, pick a display name (or roll a random one
+  with the dice button), and click **Start Hosting**. Shoreline copies the room
+  code to your clipboard so you can send it to collaborators.
+- **Join** — Switch to **Join**, paste the room code, and click **Join Session**.
+  You will wait in the lobby until the host lets you in.
+- **Approval** — Every join request appears in the host's **Waiting to join**
+  list (and flags the Session icon in the sidebar) with **Admit** and
+  **Decline** buttons. Nobody sees your files until you admit them.
+
+You can rename yourself at any time while connected without leaving the room.
+
+## Sharing files
+
+Everyone works in the host's workspace folder, on the same open tabs:
+
+| Action                                    | What happens                                                                |
+| ----------------------------------------- | --------------------------------------------------------------------------- |
+| Opening a tab, even an untitled one       | It opens for everyone                                                       |
+| Typing in a file                          | Everyone sees it as you type, with your cursor and selection in your color  |
+| Undo and redo                             | Only your own edits are undone, never someone else's                        |
+| Saving (<Key command="shoreline.save" />) | The file is saved on the host's computer, with everyone's edits             |
+| Renaming, moving or deleting a file       | It changes on the host's computer and for every guest                       |
+| Samples, images and video                 | Guests download them from the host when a patch needs them                  |
+
+## Playing together
+
+Updating a patch (<Key command="shoreline.updatePatch" /> or
+<Key command="shoreline.updatePatchNextBeat" />) or stopping
+(<Key command="shoreline.stop" />) applies to everyone in the room. The sound is
+made on each computer, all following one clock, so bars and patterns line up for
+everyone.
+
+Ableton Link is off while you are in a session and becomes available again once
+you leave.
+
+## Moving controls
+
+Everyone hears you move a slider, button, mixer fader, EQ band or keyframe:
+
+- **While you drag**, everyone hears it move and sees the value change in the
+  code.
+- **When you let go**, the last value is written to the code, and one undo takes
+  the whole drag back. A `$toggleBtn`, mute or solo is written as you click it.
+- **A `$btn`** plays for everyone for as long as you hold it.
+- **Scope settings** (height, range, timebase and trigger) are written to the
+  code when you let go, and take effect with the next update.
+
+## Whose edit is whose
+
+Host and guests can all edit and update the patch. You can each work on
+different tracks, or on different settings of the same track, without holding
+each other up:
+
+- **Your update plays your edits.** Edits the others haven't played yet stay as
+  they are, and their half-typed code never stops your update. A mistake in your
+  own edits does stop it, and only you see the error.
+- **An edit belongs to whoever changed it last**, until it plays or is put back
+  to what is playing. The editor outlines your edits in one color and everyone
+  else's in another.
+- **When someone leaves**, their edits stay in the code in a third color, and
+  nobody else's update plays them. They get them back when they rejoin, unless
+  someone else has changed them since.

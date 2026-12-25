@@ -14,8 +14,10 @@ describe('isPatchPath', () => {
         expect(isPatchPath('keybindings.json')).toBe(false);
         expect(isPatchPath('sample.wav')).toBe(false);
         expect(isPatchPath('README.md')).toBe(false);
+        expect(isPatchPath('foo.sl2')).toBe(false);
         expect(isPatchPath('mjs')).toBe(false);
         expect(isPatchPath('sl')).toBe(false);
+        expect(isPatchPath('sl2')).toBe(false);
     });
 });
 

@@ -1,6 +1,7 @@
 import React from 'react';
 import { toKeyChipGroups } from '../../shared/keybindings/accelerator';
 import electronAPI from '../electronAPI';
+import { useCommandBinding } from '../keybindings/useCommandBinding';
 import './KeyChips.css';
 
 // Glyphs on macOS, text elsewhere.
@@ -20,3 +21,9 @@ export const KeyChips: React.FC<{ binding: string }> = ({ binding }) => (
         ))}
     </span>
 );
+
+/** A command's current shortcut as key chips. */
+export const CommandKeyChips: React.FC<{ command: string }> = ({ command }) => {
+    const binding = useCommandBinding(command);
+    return binding ? <KeyChips binding={binding} /> : <em>no shortcut</em>;
+};

@@ -8,14 +8,14 @@
 /// Holds the CPU's flush-to-zero mode on for its lifetime and restores the
 /// thread's previous mode on drop, so the audio host's own code on the
 /// callback thread runs in the mode it set.
-pub struct FlushDenormals {
+pub(crate) struct FlushDenormals {
     #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     previous: usize,
 }
 
 impl FlushDenormals {
     #[inline]
-    pub fn enter() -> Self {
+    pub(crate) fn enter() -> Self {
         #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         {
             let previous = arch::read();
@@ -40,10 +40,10 @@ mod arch {
     use std::arch::asm;
 
     /// MXCSR's flush-to-zero (bit 15) and denormals-are-zero (bit 6).
-    pub const FLUSH: usize = 1 << 15 | 1 << 6;
+    pub(super) const FLUSH: usize = 1 << 15 | 1 << 6;
 
     #[inline(always)]
-    pub fn read() -> usize {
+    pub(super) fn read() -> usize {
         let mut mxcsr: u32 = 0;
         // SAFETY: stores MXCSR to a local.
         unsafe { asm!("stmxcsr [{}]", in(reg) &mut mxcsr, options(nostack, preserves_flags)) };
@@ -51,7 +51,7 @@ mod arch {
     }
 
     #[inline(always)]
-    pub fn write(value: usize) {
+    pub(super) fn write(value: usize) {
         let mxcsr = value as u32;
         // SAFETY: loads MXCSR from a value read from it with only the flush
         // bits changed, which leaves rounding and exception masks as they were.
@@ -67,10 +67,10 @@ mod arch {
 
     /// FPCR's flush-to-zero (bit 24), which flushes denormal inputs and
     /// results alike.
-    pub const FLUSH: usize = 1 << 24;
+    pub(super) const FLUSH: usize = 1 << 24;
 
     #[inline(always)]
-    pub fn read() -> usize {
+    pub(super) fn read() -> usize {
         let fpcr: usize;
         // SAFETY: reads FPCR.
         unsafe { asm!("mrs {}, fpcr", out(reg) fpcr, options(nomem, nostack, preserves_flags)) };
@@ -78,7 +78,7 @@ mod arch {
     }
 
     #[inline(always)]
-    pub fn write(value: usize) {
+    pub(super) fn write(value: usize) {
         // SAFETY: writes FPCR from a value read from it with only the flush
         // bit changed, which leaves rounding and traps as they were.
         unsafe { asm!("msr fpcr, {}", in(reg) value, options(nomem, nostack, preserves_flags)) };

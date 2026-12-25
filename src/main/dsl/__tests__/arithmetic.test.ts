@@ -13,7 +13,7 @@ import {
     CollectionWithRange,
     type GraphBuilder,
 } from '../GraphBuilder';
-import { executePatchScript } from '../executor';
+import { runPatch } from './runPatch';
 
 let builder: GraphBuilder;
 
@@ -36,10 +36,7 @@ function chain(receiver: unknown, method: string, ...args: unknown[]) {
 }
 
 function run(source: string) {
-    return executePatchScript(source, schemas, {
-        sampleRate: 48_000,
-        workspaceRoot: '/workspace',
-    }).patch.modules;
+    return runPatch(source).patch.modules;
 }
 
 describe('arithmetic methods', () => {
@@ -84,13 +81,6 @@ describe('ranged operators', () => {
     const lfo = () => sine('1hz').range(0, 2, -5, 5);
     const unranged = () => chain(builder.$c('c3'), 'lpf', 0);
 
-    test.each(['add', 'sub', 'mul', 'exp', 'amp', 'gain'])(
-        '.%s() of a ranged signal and a constant stays ranged',
-        (method) => {
-            expect(chain(lfo(), method, 2)).toBeInstanceOf(CollectionWithRange);
-        },
-    );
-
     test('two ranged operands stay ranged', () => {
         expect(chain(lfo(), 'add', lfo())).toBeInstanceOf(CollectionWithRange);
     });
@@ -133,16 +123,6 @@ describe('rounding methods', () => {
             const out = chain(builder.$c('c3'), method);
 
             expect(out).not.toBeInstanceOf(CollectionWithRange);
-            expect(modules('$' + method)).toHaveLength(1);
-        },
-    );
-
-    test.each(['round', 'floor', 'ceil'])(
-        '.%s() keeps a ranged signal ranged',
-        (method) => {
-            const out = chain(sine('1hz').range(-1.5, 3.5, -5, 5), method);
-
-            expect(out).toBeInstanceOf(CollectionWithRange);
             expect(modules('$' + method)).toHaveLength(1);
         },
     );

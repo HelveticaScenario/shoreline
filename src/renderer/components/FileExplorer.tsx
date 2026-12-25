@@ -108,6 +108,10 @@ export function FileExplorer({
         );
 
         void electronAPI.showContextMenu({
+            assetKind:
+                entry.fileType === undefined || entry.fileType === 'patch'
+                    ? undefined
+                    : entry.fileType,
             bufferId: buffer ? getBufferId(buffer) : undefined,
             isOpenBuffer: !!buffer,
             isWorkspaceFile: true,

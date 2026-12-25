@@ -191,7 +191,7 @@ pub(crate) fn default_device(selector: AudioObjectPropertySelector) -> Option<Au
 /// `(outputs, inputs)`. A device with both directions appears in both lists.
 /// Ids match cpal's `DeviceId` strings, so they resolve through cpal when a
 /// stream is opened.
-pub fn enumerate_devices(host_id: &str) -> (Vec<AudioDeviceInfo>, Vec<AudioDeviceInfo>) {
+pub(crate) fn enumerate_devices(host_id: &str) -> (Vec<AudioDeviceInfo>, Vec<AudioDeviceInfo>) {
     let system = kAudioObjectSystemObject as AudioObjectID;
     let devices_address = address(
         kAudioHardwarePropertyDevices,

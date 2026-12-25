@@ -38,7 +38,7 @@ export const VIDEO_GROUPS = [
 
 export const VIDEO_INTRO = {
     description:
-        'Video synthesis. Patches build a graph of signals that is drawn per pixel behind the code in the editor when a patch calls `$v.out`. View, Toggle Performance Window (Control+Shift+V on macOS, Ctrl+Shift+Y elsewhere) opens a second window for an audience that shows the same picture with the code laid over it, in a font, size, theme and opacity of its own, set in the Perform tab of the sidebar; View, Toggle Performance Code (Control+Shift+H) fades that code in and out. While the window is open, the picture behind the code takes the shape and resolution of that window, and a copy of the window shows in the corner of the editor. Video signals cannot be connected to audio inputs.\n\nEvery video signal is a color with an alpha at each pixel. A number, such as the frequency of an oscillator or a mix amount, can be given a signal too, and reads its brightness; a gray signal, such as an oscillator or a ramp, gives the same value in every channel. The generators draw at the position of each pixel, so `$v.osc(10)` already varies across the frame; their config takes other coordinates when you want them. The picture shows a signal laid over black by its alpha. As in Hydra, channels may go below 0 or above 1 from one function to the next; they are clipped to 0..1 only where the picture is shown and where a frame is stored for feedback.\n\nSliders, buttons and audio signals can be passed anywhere a number is accepted, and the picture follows them live. A pattern is an audio signal like any other, and its values are used as they are, so `` $`0 0.25 0.5 0.75` `` steps through four hues a cycle. Audio signals are sampled about 60 times a second and used in volts as the audio graph produces them, so scale them to the range an input expects, for example `.range(0, 1)`; `.range(min, max)` on a video signal sets any other range, such as `.range(1, 3)` for a zoom of one to three times. A signal of several lanes, such as a chord or a stereo pair, is summed to one.',
+        'Video synthesis. Patches build a graph of signals that is drawn per pixel behind the code in the editor when a patch calls `$v.out`. View, Toggle Performance Window (Control+Shift+V on macOS, Ctrl+Shift+Y elsewhere) opens a second window for an audience that shows the same picture with the code laid over it, in a font, size and opacity of its own, set in the Perform tab of the sidebar; View, Toggle Performance Code (Control+Shift+H) fades that code in and out. While the window is open, the picture behind the code takes the shape and resolution of that window, and a copy of the window shows in the corner of the editor. Video signals cannot be connected to audio inputs.\n\nEvery video signal is a color with an alpha at each pixel. A number, such as the frequency of an oscillator or a mix amount, can be given a signal too, and reads its brightness; a gray signal, such as an oscillator or a ramp, gives the same value in every channel. The generators draw at the position of each pixel, so `$v.osc(10)` already varies across the frame; their config takes other coordinates when you want them. The picture shows a signal laid over black by its alpha. As in Hydra, channels may go below 0 or above 1 from one function to the next; they are clipped to 0..1 only where the picture is shown and where a frame is stored for feedback.\n\nSliders, buttons and audio signals can be passed anywhere a number is accepted, and the picture follows them live. A pattern is an audio signal like any other, and its values are used as they are, so `` $`0 0.25 0.5 0.75` `` steps through four hues a cycle. Audio signals are sampled about 60 times a second and used in volts as the audio graph produces them, so scale them to the range an input expects, for example `.range(0, 1)`; `.range(min, max)` on a video signal sets any other range, such as `.range(1, 3)` for a zoom of one to three times. A signal of several lanes, such as a chord or a stereo pair, is summed to one.',
     examples: [
         '$v.osc(10).kaleid(6).hsv().out()',
         "$v.out($v.hsv($slider('Hue', 0.3, 0, 1), 1, $slider('Level', 1, 0, 1)))",
@@ -184,14 +184,19 @@ export const VIDEO_DOCS: VideoDoc[] = [
                     'A stereo audio signal, or an array of them: left is horizontal, right is vertical, and each lane is a trace',
             },
             {
+                name: 'config.fit',
+                description:
+                    "How the scope's voltage box fills the frame, matching `$v.video`: `'cover'` fills it and crops the overflow, `'contain'` fits the whole box inside the frame, `'stretch'` ignores the aspect ratio (default `'cover'` for `$svg`, `'stretch'` otherwise)",
+            },
+            {
                 name: 'config.xRange',
                 description:
-                    'Volts at the left and right edges, `[min, max]` (default [-5, 5])',
+                    "Volts at the left and right edges, `[min, max]` (default [-5, 5], or the drawing's fitted X span for `$svg`)",
             },
             {
                 name: 'config.yRange',
                 description:
-                    'Volts at the bottom and top edges, `[min, max]` (default [-5, 5])',
+                    "Volts at the bottom and top edges, `[min, max]` (default [-5, 5], or the drawing's fitted Y span for `$svg`)",
             },
             {
                 name: 'config.samples',
@@ -226,7 +231,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
             "$scopeXY($stereo($sine('c3'), $sine('g3')), { intensity: $slider('Beam', 0.6, 0, 1), lineWidth: $sine('0.25hz').range(0.5, 3) })",
         ],
         declarations: [
-            'scopeXY(signal: ScopeSignal, config?: { xRange?: [number, number]; yRange?: [number, number]; samples?: number; intensity?: number | Collection | CollectionWithRange; persistence?: number | Collection | CollectionWithRange; lineWidth?: number | Collection | CollectionWithRange; upsample?: boolean }): VideoSignal;',
+            "scopeXY(signal: ScopeSignal, config?: { fit?: 'cover' | 'contain' | 'stretch'; xRange?: [number, number]; yRange?: [number, number]; samples?: number; intensity?: number | Collection | CollectionWithRange; persistence?: number | Collection | CollectionWithRange; lineWidth?: number | Collection | CollectionWithRange; upsample?: boolean }): VideoSignal;",
         ],
     },
     {
@@ -440,7 +445,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
         name: 'video',
         group: 'Generators',
         description:
-            "A recording from the workspace folder (`.mp4`, `.webm`, `.mov`, `.m4v` or `.ogv`) as a color, played in a loop. The picture is muted; the video's sound is its `.audio` property, an audio signal you route like any other, such as `soundtrack: $v.video('/clips/loop.mp4').audio`. The sound plays at the same `speed` between the same `loop` points, starting when the patch starts, and has no sound at speed 0. Reading `.audio` of a file without sound is an error. Sound is read from AAC, ALAC, FLAC, MP3, Vorbis and PCM tracks of up to ten minutes; the sound of a file with Opus audio, as most `.webm` files have, does not play. Like `$v.image`, it is read at the coordinate being drawn. It plays while the patch plays, holds its frame when the patch is stopped, and starts over from its loop start when the patch starts. Changing `speed` or `loop` and running the patch again keeps the video playing from where it is. Which formats play depends on the codecs the app's browser engine includes (H.264, HEVC, VP8/VP9 and AV1); `speed` and `loop` are fixed numbers, and video cannot play backwards.",
+            "A recording from the workspace folder (`.mp4`, `.webm`, `.mov`, `.m4v` or `.ogv`) as a color, played in a loop. The picture is muted; the video's sound is its `.audio` property, an audio signal you route like any other, such as `soundtrack: $v.video('/clips/loop.mp4').audio`. The sound plays at the same `speed` between the same `loop` points, starting when the patch starts, and has no sound at speed 0. Reading `.audio` of a file without sound is an error. Sound is read from AAC, ALAC, FLAC, MP3, Opus, Vorbis and PCM tracks of up to ten minutes. Its `._playhead` property is an audio signal giving the video's current playback position in seconds, updated each frame. Like `$v.image`, it is read at the coordinate being drawn. It plays while the patch plays, holds its frame when the patch is stopped, and starts over from its loop start when the patch starts. Changing `speed` or `loop` and running the patch again keeps the video playing from where it is. Which formats play depends on the codecs the app's browser engine includes (H.264, HEVC, VP8/VP9 and AV1); `speed` and `loop` are fixed numbers, and video cannot play backwards.",
         params: [
             {
                 name: 'path',
@@ -467,7 +472,8 @@ export const VIDEO_DOCS: VideoDoc[] = [
             "$v.out($v.video('/clips/loop.mp4'))",
             "$v.video('/clips/loop.mp4').mult($v.hsv($v.ramp(), 0.5, 1)).warp({ rotate: 0.02 }).out()",
             "$v.video('/clips/loop.mp4', { speed: 0.5, loop: [1, 2.5] }).out()",
-            "const clip = $v.video('/clips/loop.mp4');\nclip.out();\nsoundtrack: clip.audio;",
+            "const clip = $v.video('/clips/loop.mp4')\nclip.out()\nsoundtrack: clip.audio",
+            "const clip = $v.video('/clips/loop.mp4')\nclip.hue(clip._playhead.mul(0.2)).out()",
         ],
         declarations: [
             "video(\n    path: string,\n    config?: {\n        fit?: 'cover' | 'contain' | 'stretch';\n        speed?: number;\n        loop?: [start: number, end?: number];\n    },\n): VideoFile;",
@@ -1029,7 +1035,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
             "$v.out($v.preview($v.hsv($v.ramp('angular')), { view: 'vectorscope' }))",
         ],
         declarations: [
-            "preview(signal: VideoSignal, config?: { view?: 'image' | 'waveform' | 'vectorscope' }): VideoSignal;",
+            "preview<T extends VideoSignal>(signal: T, config?: { view?: 'image' | 'waveform' | 'vectorscope' }): T;",
         ],
     },
     {

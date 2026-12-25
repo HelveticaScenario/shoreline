@@ -1,5 +1,5 @@
 import { fontFamilyWithFallback } from '../../shared/fonts';
-import type { AppTheme } from '../themes/types';
+import { tokens as designTokens } from '../design';
 import { drawLineControls, type InlineControl } from './drawControls';
 import type { TokenColors, TokenStyle } from './tokenColors';
 
@@ -62,9 +62,6 @@ export interface CodeLook {
     lineNumbers: boolean;
     /** Opacity of the backing behind each line, and of the cursor line's highlight. */
     backing: number;
-    /** The background of a playing pattern step, as CSS. */
-    stepBackground: string;
-    theme: AppTheme;
     colors: TokenColors;
 }
 
@@ -196,7 +193,7 @@ export function drawCode(
     look: CodeLook,
     layout: CodeLayout,
 ): void {
-    const { colors: theme } = look.theme;
+    const { bg, editor } = designTokens.color;
     const { charWidth, lineHeightPx } = look;
     ctx.clearRect(0, 0, layout.width, layout.height);
     ctx.textBaseline = 'middle';
@@ -243,8 +240,8 @@ export function drawCode(
                 width > 0 ? Math.max(layout.textX, xOf(width)) : layout.textX;
             ctx.globalAlpha = look.backing;
             for (const fill of cursorLines.has(line)
-                ? [theme.bgPrimary, theme.editorLineHighlight]
-                : [theme.bgPrimary]) {
+                ? [bg.primary, editor.lineHighlight]
+                : [bg.primary]) {
                 ctx.fillStyle = fill;
                 ctx.fillRect(
                     left - charWidth / 2,
@@ -258,8 +255,8 @@ export function drawCode(
         if (look.lineNumbers) {
             ctx.font = fontOf(look, { bold: false, italic: false });
             ctx.fillStyle = cursorLines.has(line)
-                ? theme.lineNumberActiveForeground
-                : theme.lineNumberForeground;
+                ? editor.lineNumberActive
+                : editor.lineNumber;
             ctx.textAlign = 'right';
             ctx.fillText(
                 String(line + 1),
@@ -274,7 +271,7 @@ export function drawCode(
         ctx.beginPath();
         ctx.rect(layout.textX, 0, layout.width - layout.textX, layout.height);
         ctx.clip();
-        ctx.fillStyle = theme.editorSelection;
+        ctx.fillStyle = editor.selection;
         for (const { start, end } of frame.selections) {
             if (line < start.line || line > end.line) continue;
             const from = columns[line === start.line ? start.column : 0];
@@ -291,7 +288,7 @@ export function drawCode(
         }
         // A playing step is a box behind the text, as the editor draws its
         // step decoration; the text keeps its own style.
-        ctx.fillStyle = look.stepBackground;
+        ctx.fillStyle = editor.activeSeqStep;
         for (const [from, to] of spansOnLine(
             frame.highlights,
             line,
@@ -339,7 +336,7 @@ export function drawCode(
         ctx.restore();
     }
 
-    ctx.fillStyle = theme.editorCursor;
+    ctx.fillStyle = editor.cursor;
     const caret = Math.max(2, Math.round(look.fontPx * 0.08));
     for (const { active } of frame.selections) {
         if (active.line < first || active.line > last) continue;

@@ -14,9 +14,19 @@ rustflags = ["-C", "target-cpu=x86-64-v2", "-C", "target-feature=+crt-static"]
 # sccache client-side mode runs each rustc inside its own build, under that
 # build's jobserver, so killing a build (Ctrl-C, a watch-native restart) cannot
 # leak tokens from the shared sccache server and stall every build on the
-# machine. No effect without sccache.
+# machine. `SCCACHE_MAX_FRAME_LENGTH` raises the client↔daemon IPC frame cap
+# above `modular_core`'s ~166 MiB `.rlib`+`.rmeta` output so client-side writes
+# do not silently drop it. `SCCACHE_ALLOW_INCREMENTAL = "cache"` lets sccache
+# cache `dev-opt` and `quick` crates despite `incremental = true`, and
+# `SCCACHE_BASEDIRS` strips the checkout root from cache keys so worktrees
+# share entries (requires sccache >0.20.1 for per-compile basedirs). No effect
+# without sccache.
 [env]
 SCCACHE_CLIENT_SIDE = "1"
+SCCACHE_MAX_FRAME_LENGTH = "268435456"
+SCCACHE_ALLOW_INCREMENTAL = "cache"
+SCCACHE_BASEDIRS = { value = ".", relative = true }
+SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS = "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH"
 # Vendored C code built with `-std=c99` (aubio) calls POSIX functions such as
 # `strncasecmp`, which glibc's headers declare under strict C only with
 # `_DEFAULT_SOURCE`; GCC rejects the implicit declarations otherwise.

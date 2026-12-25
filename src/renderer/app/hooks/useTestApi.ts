@@ -1,16 +1,19 @@
 import { useEffect, useEffectEvent } from 'react';
 import electronAPI from '../../electronAPI';
 import type { EqPanelController } from '../../eq/eqPanelController';
+import type { KeyframesPanelController } from '../../keyframes/keyframesPanelController';
 import { executeCommand } from '../../keybindings/commands';
 import { getActiveEditor } from '../../keybindings/dispatch';
+import { getCommandBinding } from '../../keybindings/keymap';
 import type { MixerController } from '../../mixer/MixerController';
 
 /** Exposes `window.__TEST_API__`, which the E2E tests drive the app through. */
 export function useTestApi(app: {
     eqController: EqPanelController;
+    keyframesController: KeyframesPanelController;
     mixer: MixerController;
     isClockRunning: boolean;
-    submit: () => void;
+    submit: () => Promise<void>;
     getLastResult: () => unknown;
     openEngineHealth: () => void;
     openModuleProfile: () => void;
@@ -20,10 +23,11 @@ export function useTestApi(app: {
 
     useEffect(() => {
         window.__TEST_API__ = {
-            executePatch: async () => {
-                latest().submit();
-            },
+            executePatch: () => latest().submit(),
             getAudioHealth: () => electronAPI.synthesizer.getHealth(),
+            getActiveModelUri: () =>
+                getActiveEditor()?.getModel()?.uri.toString() ?? null,
+            getCommandBinding,
             getCursorOffset: () => {
                 const editorNow = getActiveEditor();
                 const model = editorNow?.getModel();
@@ -32,6 +36,7 @@ export function useTestApi(app: {
             },
             getEditorValue: () => getActiveEditor()?.getValue() ?? '',
             getEqPanels: () => latest().eqController.snapshot(),
+            getKeyframesPanels: () => latest().keyframesController.snapshot(),
             getLastPatchResult: () => latest().getLastResult(),
             getScopeData: () => electronAPI.synthesizer.getScopes(),
             getVuMeterData: () => electronAPI.synthesizer.getVuMeters(),

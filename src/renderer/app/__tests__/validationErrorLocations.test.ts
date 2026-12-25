@@ -15,6 +15,7 @@ const loc = (line: number, idIsExplicit = false): SourceLocationInfo => ({
     column: 1,
     idIsExplicit,
     line,
+    offset: 0,
 });
 
 describe('transformErrorsWithSourceLocations', () => {

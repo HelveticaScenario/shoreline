@@ -5,14 +5,15 @@
 
 use modular_core::patch::Patch;
 use modular_core::profiling::ModuleProfileAccum;
-use modular_core::types::{ModuleIdRemap, PreviousIds, Sampleable, ScopeBufferKey};
+use modular_core::types::{ModuleIdRemap, PreviousIds, Sampleable};
 use napi::Error;
 use napi_derive::napi;
 use rtrb::PushError;
 use std::collections::HashMap;
 
-use crate::audio::{CommandProducer, ScopeBuffer, ScopeStash, VuMeterState};
+use crate::audio::{CommandProducer, ScopeStash, ScopeState, VuMeterState};
 use crate::link::LinkResources;
+use crate::session_clock::SessionClockConfig;
 
 /// When a queued patch update should be applied.
 #[napi(string_enum)]
@@ -28,7 +29,7 @@ pub enum QueuedTrigger {
 /// Transport/meter values extracted from the patch's ROOT_CLOCK, carried to the
 /// audio thread so the meter write and the Link tempo push happen at apply time,
 /// atomically with the module swap. `None` when the patch has no ROOT_CLOCK.
-pub struct TransportMeta {
+pub(crate) struct TransportMeta {
     /// Tempo in BPM.
     pub tempo: f64,
     /// Time signature numerator (beats per bar).
@@ -44,7 +45,7 @@ pub struct TransportMeta {
 /// This struct ensures the audio thread receives a complete, consistent batch of changes.
 /// The main thread computes the entire diff and sends it as one unit.
 #[derive(Default)]
-pub struct PatchUpdate {
+pub(crate) struct PatchUpdate {
     /// Unique ID for this update, used to track apply/discard on the audio thread.
     pub update_id: u64,
 
@@ -62,14 +63,18 @@ pub struct PatchUpdate {
     /// ID remappings (applied before inserts/deletes)
     pub transfer_sources: HashMap<String, Option<String>>,
 
-    /// The complete next scope membership, built on the main thread with a
-    /// fresh buffer per key. At apply time the audio thread moves each
-    /// carried-over key's live buffer into this map in place (no allocation)
-    /// and swaps the whole map in — it never inserts into or removes from the
-    /// shared collection, and membership never depends on a snapshot taken
-    /// before other updates applied. The displaced map rides this update back
-    /// through the garbage queue.
-    pub scope_next: HashMap<ScopeBufferKey, ScopeBuffer>,
+    /// The track gates this update closes. While it waits for a bar or beat,
+    /// the playing patch's gates under these ids (or their remap sources)
+    /// fade so they land shut on the swap.
+    pub closing_gates: Vec<crate::track_gates::ClosingGate>,
+
+    /// The complete next scope membership (buffers and multi-lane groups),
+    /// built on the main thread with a fresh or pooled buffer per key. At apply
+    /// time the audio thread moves each carried-over key's live buffer into
+    /// this state in place (no allocation) and swaps the whole state in — it
+    /// never inserts into or removes from the shared collection. The displaced
+    /// state rides this update back through the garbage queue.
+    pub scope_next: ScopeState,
 
     /// Stash storage sized for `scope_next`'s taps, swapped in alongside it;
     /// the displaced stash rides this update back through the garbage queue.
@@ -77,8 +82,8 @@ pub struct PatchUpdate {
 
     /// The complete next VU meter membership, built on the main thread with
     /// running levels carried over from matching current entries. The audio
-    /// thread swaps this in wholesale; the displaced Vec rides this update
-    /// back through the garbage queue.
+    /// thread swaps this in wholesale; the displaced Vec goes back through
+    /// the garbage queue.
     pub vu_next: Vec<VuMeterState>,
 
     /// Empty, main-thread-allocated storage for the audio thread's processing
@@ -91,11 +96,12 @@ pub struct PatchUpdate {
     /// applied. `None` when the patch has no ROOT_CLOCK.
     pub transport_meta: Option<TransportMeta>,
 
-    /// When true, restart ROOT_CLOCK's transport (phase, beat, bar count) to zero
-    /// as this update is applied. Set by the main thread when the update switches
-    /// playback to a different buffer (song); a same-buffer live-coding update
-    /// leaves it false so the clock keeps running uninterrupted.
+    /// Restart ROOT_CLOCK's transport when this update applies.
     pub reset_clock: bool,
+
+    /// When set under an active session clock, hold this update until the
+    /// session timeline reaches `at_bar` (bars).
+    pub at_bar: Option<f64>,
 
     /// Pre-allocated TLS profiler records map, one entry per constructed module
     /// id. Consumed by `profiling::swap_records` on the audio thread; the
@@ -112,7 +118,7 @@ pub struct PatchUpdate {
 }
 
 impl PatchUpdate {
-    pub fn set_remaps(&mut self, remaps: &[ModuleIdRemap]) {
+    pub(crate) fn set_remaps(&mut self, remaps: &[ModuleIdRemap]) {
         self.transfer_sources.clear();
         for remap in remaps {
             self.transfer_sources
@@ -129,7 +135,7 @@ impl PatchUpdate {
 /// [`PatchUpdate::transfer_sources`] read as a [`PreviousIds`]: each incoming
 /// module id resolves to the live module it takes state from — its remap
 /// source, nothing when flagged fresh, else itself.
-pub struct TransferSourceIds<'a>(pub &'a HashMap<String, Option<String>>);
+pub(crate) struct TransferSourceIds<'a>(pub &'a HashMap<String, Option<String>>);
 
 impl PreviousIds for TransferSourceIds<'_> {
     fn previous<'b>(&'b self, id: &'b str) -> Option<&'b str> {
@@ -142,7 +148,7 @@ impl PreviousIds for TransferSourceIds<'_> {
 }
 
 /// Commands sent to audio thread via the command queue.
-pub enum GraphCommand {
+pub(crate) enum GraphCommand {
     /// Queued patch update - stored and applied when the trigger condition is met.
     /// `Immediate` applies on the next frame; `NextBar`/`NextBeat` wait for
     /// ROOT_CLOCK's bar_trigger or beat_trigger output respectively.
@@ -166,8 +172,9 @@ pub enum GraphCommand {
         update_id: u64,
     },
 
-    /// Transport control: start playback
-    Start,
+    /// Transport control: start playback. When `at_bar` is `Some(bar)` and the
+    /// multiplayer session clock is active, arms playback to release at `bar`.
+    Start { at_bar: Option<f64> },
 
     /// Transport control: stop playback
     Stop,
@@ -190,11 +197,14 @@ pub enum GraphCommand {
     /// the resources it holds. Old resources removed by this command are
     /// pushed to the garbage queue so the main thread can drop them safely.
     SetLink(Option<Box<LinkResources>>),
+
+    /// Install or clear the networked multiplayer session clock.
+    SetSessionClock(Option<SessionClockConfig>),
 }
 
 /// Error types that can be reported from the audio thread back to the main thread.
 #[derive(Debug)]
-pub enum AudioError {
+pub(crate) enum AudioError {
     GarbageQueueFull { message: PushError<GarbageItem> },
     MessageDispatchFailed { message: Error },
 }
@@ -219,7 +229,7 @@ impl std::fmt::Display for AudioError {
 impl std::error::Error for AudioError {}
 
 /// Capacity for the command queue (main → audio)
-pub const COMMAND_QUEUE_CAPACITY: usize = 1024;
+pub(crate) const COMMAND_QUEUE_CAPACITY: usize = 1024;
 
 /// Queue slots single-module updates leave free, so patch, transport and
 /// Link commands still fit while the engine is not draining the queue, as
@@ -303,13 +313,13 @@ impl CommandSender {
 }
 
 /// Capacity for the error queue (audio → main)
-pub const ERROR_QUEUE_CAPACITY: usize = 256;
+pub(crate) const ERROR_QUEUE_CAPACITY: usize = 256;
 
 /// Items to be deallocated on the main thread instead of the audio thread.
 /// The audio thread pushes removed modules here; the main thread drains and drops them.
 /// Fields are intentionally never read — the value of this type is in its `Drop`.
 #[allow(dead_code)]
-pub enum GarbageItem {
+pub(crate) enum GarbageItem {
     /// A module replaced by `SingleModuleUpdate`, paired with the command's id
     /// string so both heap owners drop together on the main thread.
     Module((String, Box<dyn Sampleable>)),
@@ -323,10 +333,12 @@ pub enum GarbageItem {
     OrderIds(Vec<String>),
     /// Live Link resources removed from the audio thread.
     Link(Box<LinkResources>),
+    /// Meters displaced by a patch update, or never installed before the next.
+    Meters(Vec<VuMeterState>),
     /// Profiler records map evicted by `swap_records` / `try_swap_shared`.
     ProfileMap(HashMap<String, ModuleProfileAccum>),
 }
 
 /// Capacity for the garbage queue (audio → main).
 /// Generous to avoid blocking the audio thread if main thread is slow to drain.
-pub const GARBAGE_QUEUE_CAPACITY: usize = 4096;
+pub(crate) const GARBAGE_QUEUE_CAPACITY: usize = 4096;

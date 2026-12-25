@@ -6,6 +6,7 @@ import {
     Image,
     KeyboardMusic,
     Parentheses,
+    PenLine,
     type LucideIcon,
 } from 'lucide-react';
 import {
@@ -28,7 +29,8 @@ import {
 } from 'react-arborist';
 import type { FileTreeEntry } from '../../../shared/ipcTypes';
 import { toAbsoluteWorkspacePath } from '../../app/buffers';
-import { WORKSPACE_PATH_MIME } from '../monaco/workspacePathCompletion';
+import { WORKSPACE_PATH_MIME } from '../monaco/workspacePathDrop';
+import { classNames } from '../ui/classNames';
 import { readExpandedFolders, storeExpandedFolders } from './expandedFolders';
 import { RenameInput } from './RenameInput';
 
@@ -37,6 +39,7 @@ const FILE_ICONS: Record<NonNullable<FileTreeEntry['fileType']>, LucideIcon> = {
     wav: AudioLines,
     image: Image,
     video: Film,
+    drawing: PenLine,
     syx: KeyboardMusic,
 };
 
@@ -314,7 +317,7 @@ function TreeRow({
         !destination.isRoot &&
         (destination.id === node.id || destination.isAncestorOf(node));
 
-    const className = [
+    const className = classNames(
         'tree-entry',
         node.isInternal ? 'tree-folder' : 'tree-file',
         asset && 'tree-file-asset',
@@ -322,9 +325,7 @@ function TreeRow({
         node.isFocused && 'focused',
         node.isDragging && 'dragging',
         inDropTarget && 'drop-target',
-    ]
-        .filter(Boolean)
-        .join(' ');
+    );
 
     // Only an asset may land in the editor, as a copy of its path. Any other
     // entry only moves, so the editor refuses it, and it keeps the tree's
@@ -348,7 +349,7 @@ function TreeRow({
         <div
             ref={dragHandle}
             style={{
-                paddingLeft: `calc(var(--sp-1) + ${style.paddingLeft}px)`,
+                paddingLeft: `calc(var(--space-2-5) + ${style.paddingLeft}px)`,
             }}
             className={className}
             title={
