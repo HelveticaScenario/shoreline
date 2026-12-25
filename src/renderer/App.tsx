@@ -55,6 +55,7 @@ import { StatusNotice, type Notice } from './components/StatusNotice';
 import { TransportDisplay } from './components/TransportDisplay';
 import { useKeyboardMidi } from './keyboardMidi/useKeyboardMidi';
 import { VuMeterPanel } from './components/VuMeterPanel';
+import { Button } from './components/ui';
 import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
 import electronAPI from './electronAPI';
 import { EqPanelController } from './eq/eqPanelController';
@@ -496,12 +497,12 @@ function App() {
                 <div className="app-workspace">
                     {!workspace.root ? (
                         <div className="empty-state">
-                            <button
-                                className="open-folder-button"
+                            <Button
+                                variant="primary-soft"
                                 onClick={() => void switchWorkspace()}
                             >
                                 Open Folder
-                            </button>
+                            </Button>
                         </div>
                     ) : (
                         <div className="editor-panel">

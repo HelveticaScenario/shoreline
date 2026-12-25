@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react';
+import { type ReactNode, useRef } from 'react';
 import Markdown, { type Components, type ExtraProps } from 'react-markdown';
 import {
     combineReleaseNotes,
@@ -6,8 +6,8 @@ import {
     RELEASE_NOTE_KINDS,
     type ReleaseNotes,
 } from '../../shared/releaseNotes';
-import { useClosePanel } from '../keybindings/surfaceCommands';
 import { ColorizedCode } from './ColorizedCode';
+import { Badge, Button, Callout, Dialog } from './ui';
 import './ReleaseNotesDialog.css';
 
 export interface ReleaseNotesAction {
@@ -45,18 +45,10 @@ function InstallTag({
 }) {
     const order = compareVersions(version, installedVersion);
     if (order > 0) {
-        return (
-            <span className="release-notes-install-tag release-notes-install-tag--pending">
-                Not installed
-            </span>
-        );
+        return <Badge tone="info">Not installed</Badge>;
     }
     if (order === 0) {
-        return (
-            <span className="release-notes-install-tag release-notes-install-tag--current">
-                Installed
-            </span>
-        );
+        return <Badge tone="accent">Installed</Badge>;
     }
     return null;
 }
@@ -115,117 +107,23 @@ export function ReleaseNotesDialog({
         { label: 'Close', onClick: onClose, primary: true },
     ];
 
-    useClosePanel(true, onClose);
+    const primaryRef = useRef<HTMLButtonElement>(null);
 
     const isEmpty =
         combined.breaking.length === 0 && combined.releases.length === 0;
 
     return (
-        <div
-            className="release-notes-overlay"
-            onMouseDown={(event) => {
-                if (event.target === event.currentTarget) onClose();
-            }}
-        >
-            <div
-                className="release-notes-panel"
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="release-notes-title"
-            >
-                <header className="release-notes-header">
-                    <div>
-                        <h2 id="release-notes-title">{title}</h2>
-                        {summary && (
-                            <p className="release-notes-summary">{summary}</p>
-                        )}
-                    </div>
-                    <button
-                        type="button"
-                        className="release-notes-close"
-                        aria-label="Close"
-                        onClick={onClose}
-                    >
-                        ×
-                    </button>
-                </header>
-
-                <div className="release-notes-body">
-                    {isEmpty && (
-                        <p className="release-notes-empty">
-                            There are no release notes to show yet.
-                        </p>
-                    )}
-
-                    {combined.breaking.length > 0 && (
-                        <section className="release-notes-breaking">
-                            <h3>Breaking changes</h3>
-                            <p className="release-notes-breaking-intro">
-                                Some of your patches may need small edits to
-                                keep sounding the same.
-                            </p>
-                            <ul>
-                                {combined.breaking.map((change, index) => (
-                                    <li key={`${change.version}-${index}`}>
-                                        <span className="release-notes-version-tag">
-                                            {change.version}
-                                        </span>
-                                        <div className="release-notes-entry">
-                                            <NoteMarkdown text={change.entry} />
-                                        </div>
-                                    </li>
-                                ))}
-                            </ul>
-                        </section>
-                    )}
-
-                    {combined.releases.map((release) => (
-                        <section
-                            key={release.version}
-                            className="release-notes-release"
-                        >
-                            <h3>
-                                Version {release.version}
-                                {installedVersion && (
-                                    <InstallTag
-                                        version={release.version}
-                                        installedVersion={installedVersion}
-                                    />
-                                )}
-                                {release.date && (
-                                    <span className="release-notes-date">
-                                        {release.date}
-                                    </span>
-                                )}
-                            </h3>
-                            {RELEASE_NOTE_KINDS.map((kind) => {
-                                const entries = release.sections[kind];
-                                if (!entries?.length) return null;
-                                return (
-                                    <div
-                                        key={kind}
-                                        className={`release-notes-kind release-notes-kind--${kind.toLowerCase()}`}
-                                    >
-                                        <h4>{kind}</h4>
-                                        <ul>
-                                            {entries.map((entry, index) => (
-                                                <li key={index}>
-                                                    <div className="release-notes-entry">
-                                                        <NoteMarkdown
-                                                            text={entry}
-                                                        />
-                                                    </div>
-                                                </li>
-                                            ))}
-                                        </ul>
-                                    </div>
-                                );
-                            })}
-                        </section>
-                    ))}
-                </div>
-
-                <footer className="release-notes-actions">
+        <Dialog
+            open
+            onClose={onClose}
+            size="lg"
+            title={title}
+            subtitle={summary}
+            initialFocus={primaryRef}
+            panelClassName="release-notes-panel"
+            bodyClassName="release-notes-body"
+            footer={
+                <>
                     {link && (
                         <a
                             className="release-notes-link"
@@ -237,22 +135,88 @@ export function ReleaseNotesDialog({
                         </a>
                     )}
                     {footer.map((action) => (
-                        <button
+                        <Button
                             key={action.label}
-                            type="button"
-                            className={
-                                action.primary
-                                    ? 'release-notes-btn release-notes-btn--primary'
-                                    : 'release-notes-btn'
-                            }
+                            variant={action.primary ? 'primary' : 'secondary'}
                             onClick={action.onClick}
-                            autoFocus={action.primary}
+                            ref={action.primary ? primaryRef : undefined}
                         >
                             {action.label}
-                        </button>
+                        </Button>
                     ))}
-                </footer>
-            </div>
-        </div>
+                </>
+            }
+        >
+            {isEmpty && (
+                <p className="release-notes-empty">
+                    There are no release notes to show yet.
+                </p>
+            )}
+
+            {combined.breaking.length > 0 && (
+                <Callout tone="warning" className="release-notes-breaking">
+                    <h3>Breaking changes</h3>
+                    <p className="release-notes-breaking-intro">
+                        Some of your patches may need small edits to keep
+                        sounding the same.
+                    </p>
+                    <ul>
+                        {combined.breaking.map((change, index) => (
+                            <li key={`${change.version}-${index}`}>
+                                <Badge tone="warning" variant="outline">
+                                    {change.version}
+                                </Badge>
+                                <div className="release-notes-entry">
+                                    <NoteMarkdown text={change.entry} />
+                                </div>
+                            </li>
+                        ))}
+                    </ul>
+                </Callout>
+            )}
+
+            {combined.releases.map((release) => (
+                <section
+                    key={release.version}
+                    className="release-notes-release"
+                >
+                    <h3>
+                        Version {release.version}
+                        {installedVersion && (
+                            <InstallTag
+                                version={release.version}
+                                installedVersion={installedVersion}
+                            />
+                        )}
+                        {release.date && (
+                            <span className="release-notes-date">
+                                {release.date}
+                            </span>
+                        )}
+                    </h3>
+                    {RELEASE_NOTE_KINDS.map((kind) => {
+                        const entries = release.sections[kind];
+                        if (!entries?.length) return null;
+                        return (
+                            <div
+                                key={kind}
+                                className={`release-notes-kind--${kind.toLowerCase()}`}
+                            >
+                                <h4>{kind}</h4>
+                                <ul>
+                                    {entries.map((entry, index) => (
+                                        <li key={index}>
+                                            <div className="release-notes-entry">
+                                                <NoteMarkdown text={entry} />
+                                            </div>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                        );
+                    })}
+                </section>
+            ))}
+        </Dialog>
     );
 }

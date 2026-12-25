@@ -3,6 +3,7 @@ import { measureElement, useVirtualizer } from '@tanstack/react-virtual';
 import referenceCategories from '@modular/core/referenceCategories.json';
 import { ReferenceCard } from './ReferenceCard';
 import { Sash } from './Sash';
+import { TextInput } from './ui';
 import { useStoredSize } from '../hooks/useStoredSize';
 import type { DslTypeName } from '../../shared/dsl/typeDocs';
 import type { ReferenceEntry } from '../../shared/dsl/referenceDocs';
@@ -206,13 +207,12 @@ const ReferenceIndex = memo(function ReferenceIndex({
                 className="reference-index-sash"
                 onSizeChange={onWidthChange}
             />
-            <input
+            <TextInput
                 type="text"
                 placeholder={`Search ${noun}...`}
                 aria-label={`Search ${noun}`}
                 value={searchQuery}
                 onChange={(e) => onSearchQueryChange(e.target.value)}
-                className="search-input"
             />
             <ul
                 ref={listRef}

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * A view without an anchor — a null decorationIndex, or a tracked decoration
  * range that is empty or missing — has no line in the document, so it gets no
@@ -29,50 +30,6 @@ class FakeRange {
             this.startColumn === this.endColumn
         );
     }
-}
-
-interface FakeElement {
-    style: Record<string, string> & {
-        setProperty: (k: string, v: string) => void;
-    };
-    dataset: Record<string, string>;
-    className: string;
-    clientWidth: number;
-    width: number;
-    height: number;
-    children: FakeElement[];
-    listeners: Record<string, ((e: { stopPropagation: () => void }) => void)[]>;
-    addEventListener: (
-        type: string,
-        cb: (e: { stopPropagation: () => void }) => void,
-    ) => void;
-    appendChild: (child: FakeElement) => FakeElement;
-}
-
-function makeElement(): FakeElement {
-    const children: FakeElement[] = [];
-    const listeners: FakeElement['listeners'] = {};
-    return {
-        style: {
-            setProperty: () => {},
-        } as unknown as Record<string, string> & {
-            setProperty: (k: string, v: string) => void;
-        },
-        dataset: {},
-        className: '',
-        clientWidth: 0,
-        width: 0,
-        height: 0,
-        children,
-        listeners,
-        addEventListener: (type, cb) => {
-            (listeners[type] ??= []).push(cb);
-        },
-        appendChild: (child) => {
-            children.push(child);
-            return child;
-        },
-    };
 }
 
 /**
@@ -141,7 +98,6 @@ function makeView(key: string, decorationIndex: number | null): ScopeView {
 
 describe('createScopeViewZones', () => {
     beforeEach(() => {
-        vi.stubGlobal('document', { createElement: () => makeElement() });
         vi.stubGlobal(
             'ResizeObserver',
             class {
@@ -186,7 +142,7 @@ describe('createScopeViewZones', () => {
         handle.dispose();
     });
 
-    test('a split view registers one canvas per lane in a single zone', () => {
+    test('a split view registers one canvas per lane in a single zone', async () => {
         const view = (key: string, split: ScopeSplit | null): ScopeView => ({
             laneKeys: ['lane0', 'lane1', 'lane2'],
             decorationIndex: 0,
@@ -205,7 +161,17 @@ describe('createScopeViewZones', () => {
                 2 * SCOPE_SPLIT_GAP,
         );
         expect(vertical.registered).toEqual(['v#0', 'v#1', 'v#2']);
+
+        // The bar and every pane mount their controls and unmount them with the zone.
+        const buttons = () =>
+            vertical.addedZones[0].domNode.querySelectorAll(
+                '.scope-group-bar .scope-overlay-timebase, .scope-mode-badge',
+            ).length;
+        await Promise.resolve();
+        expect(buttons()).toBe(4);
         vertical.handle.dispose();
+        await Promise.resolve();
+        expect(buttons()).toBe(0);
 
         const horizontal = zonesFor([view('h', 'horizontal')], line);
         expect(horizontal.addedZones).toHaveLength(1);
@@ -304,14 +270,13 @@ describe('createScopeViewZones', () => {
         expect(zone.domNode.style.zIndex).toBe('10');
         expect(zone.domNode.style.position).toBe('relative');
         expect(zone.domNode.style.pointerEvents).toBe('auto');
-        const dom = zone.domNode as unknown as FakeElement;
         for (const eventType of ['mousedown', 'pointerdown']) {
-            const stopPropagation = vi.fn();
-            expect(dom.listeners[eventType]).toHaveLength(1);
-            dom.listeners[eventType][0]({ stopPropagation });
+            const event = new Event(eventType, { bubbles: true });
+            const stopPropagation = vi.spyOn(event, 'stopPropagation');
+            zone.domNode.dispatchEvent(event);
             expect(stopPropagation).toHaveBeenCalledOnce();
         }
-        const layout = dom.children[0];
+        const layout = zone.domNode.firstElementChild as HTMLElement;
         expect(layout.style.width).toBe('792px');
 
         emitLayout({ contentWidth: 600, verticalScrollbarWidth: 8 });
@@ -364,13 +329,11 @@ describe('createScopeViewZones', () => {
             [new FakeRange(2, 1, 2, 12)],
         );
         const zonesObserver = observers.at(-1)!;
-        const canvas = zonesObserver.targets[0] as HTMLCanvasElement & {
-            clientWidth: number;
-        };
+        const canvas = zonesObserver.targets[0] as HTMLCanvasElement;
         const roll = chromeOf(canvas)!;
         roll.onResize = vi.fn();
 
-        canvas.clientWidth = 400;
+        Object.defineProperty(canvas, 'clientWidth', { value: 400 });
         zonesObserver.callback();
         expect(roll.onResize).toHaveBeenCalledOnce();
 

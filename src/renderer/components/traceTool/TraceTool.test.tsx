@@ -3,7 +3,8 @@
 /**
  * Invariant: the "Saved" banner only ever describes the drawing on screen. A
  * save still in flight when the settings or the save path change reports
- * nothing when it lands.
+ * nothing when it lands. The dialog's work ends only on purpose, never on a
+ * press beside it.
  */
 
 import { act, createElement } from 'react';
@@ -76,12 +77,13 @@ vi.mock('./TraceControls', () => ({
         ),
 }));
 
+import { runSurfaceCommand } from '../../keybindings/surfaceCommands';
 import { TraceTool } from './TraceTool';
 
 function openDialog(): HTMLElement {
-    const container = mount(createElement(TraceTool));
+    mount(createElement(TraceTool));
     act(() => api.command!({ command: 'trace', path: 'pics/cat.png' }));
-    return container;
+    return document.body;
 }
 
 function click(container: HTMLElement, selector: string) {
@@ -137,5 +139,21 @@ describe('trace dialog save banner', () => {
         await finishWrite({ success: false, error: 'Disk full' });
         expect(container.querySelector('.trace-saved')).toBeNull();
         expect(container.textContent).not.toContain('Disk full');
+    });
+});
+
+describe('trace dialog dismissal', () => {
+    test('stays open on a press beside it and closes on Escape', () => {
+        const container = openDialog();
+        const backdrop = container.querySelector('.ui-dialog-backdrop')!;
+        act(() => {
+            for (const type of ['pointerdown', 'mousedown', 'click']) {
+                backdrop.dispatchEvent(new MouseEvent(type, { bubbles: true }));
+            }
+        });
+        expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+
+        act(() => void runSurfaceCommand('shoreline.closePanel', undefined));
+        expect(container.querySelector('[role="dialog"]')).toBeNull();
     });
 });

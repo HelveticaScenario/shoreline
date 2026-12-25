@@ -1,7 +1,7 @@
 /* Sits above the language status pill, so both can show. */
 .status-notice {
     position: fixed;
-    bottom: 78px;
+    bottom: 84px;
     left: 50%;
     z-index: var(--z-popover);
     padding: var(--space-1) var(--space-3);
@@ -9,6 +9,7 @@
     border-radius: var(--radius-pill);
     background: var(--bg-tertiary);
     color: var(--text-primary);
-    font-size: calc(var(--font-size) * 0.72);
+    box-shadow: var(--shadow-popover);
+    font-size: var(--text-base);
     transform: translateX(-50%);
 }

@@ -1,4 +1,5 @@
 import { mediaUrl } from '../../../shared/video/mediaUrl';
+import { tokens } from '../../design';
 
 /** A picture's pixels, four RGBA bytes each, row by row. */
 interface Picture {
@@ -119,7 +120,7 @@ export function picturePixels(
     const canvas = new OffscreenCanvas(width, height);
     const context = canvas.getContext('2d', { willReadFrequently: true });
     if (!context) throw new Error('no 2D canvas to read the picture with');
-    context.fillStyle = '#fff';
+    context.fillStyle = tokens.color.text.white;
     context.fillRect(0, 0, width, height);
     if (invert) context.filter = 'invert(1)';
     context.drawImage(still, 0, 0, width, height);

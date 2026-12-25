@@ -3,6 +3,7 @@ import {
     getSessionBridgeState,
     subscribeSessionBridge,
 } from '../session/sessionBridge';
+import { Banner, Button } from './ui';
 import './SessionAssetSyncBanner.css';
 
 interface SessionAssetSyncBannerProps {
@@ -58,10 +59,18 @@ export function SessionAssetSyncBanner({
     const assetLabel = `${sync.assetCount} asset${sync.assetCount === 1 ? '' : 's'}`;
 
     return (
-        <div
-            className="session-asset-sync-banner"
+        <Banner
+            tone="info"
             role="status"
             aria-live="polite"
+            actions={
+                // Without it, this guest alone would not hear what everyone plays.
+                !sync.isOwnDownload && (
+                    <Button size="sm" onClick={onCancel}>
+                        Cancel
+                    </Button>
+                )
+            }
         >
             <div className="session-asset-sync-main">
                 <span className="session-asset-sync-label">
@@ -84,16 +93,6 @@ export function SessionAssetSyncBanner({
                     />
                 </div>
             </div>
-            {/* Without it, this guest alone would not hear what everyone plays. */}
-            {!sync.isOwnDownload && (
-                <button
-                    type="button"
-                    className="session-asset-sync-cancel"
-                    onClick={onCancel}
-                >
-                    Cancel
-                </button>
-            )}
-        </div>
+        </Banner>
     );
 }

@@ -12,27 +12,41 @@ function tabFor(config: AppConfig) {
     const tab = mount(
         createElement(FormatterSettingsTab, { config, onConfigChange }),
     );
-    /** The input or select under the heading `heading`. */
-    const control = (heading: string) =>
-        [...tab.querySelectorAll('.settings-section')]
-            .find((s) => s.querySelector('h3')?.textContent === heading)!
-            .querySelector('input, select') as HTMLInputElement &
-            HTMLSelectElement;
+    const section = (heading: string) =>
+        [...tab.querySelectorAll('.settings-section')].find(
+            (s) => s.querySelector('h3')?.textContent === heading,
+        )!;
+    const input = (heading: string) =>
+        section(heading).querySelector('input') as HTMLInputElement;
+    const checkbox = (heading: string) =>
+        section(heading).querySelector('[role="checkbox"]') as HTMLElement;
+    const select = (heading: string) =>
+        section(heading).querySelector(
+            '[role="combobox"]',
+        ) as HTMLButtonElement;
+    const choose = (heading: string, optionLabel: string) => {
+        act(() => select(heading).click());
+        const option = [
+            ...document.body.querySelectorAll<HTMLElement>('[role="option"]'),
+        ].find((el) => el.textContent?.trim() === optionLabel)!;
+        act(() => option.click());
+    };
     const changes = () =>
         onConfigChange.mock.calls.map(([partial]) => partial as AppConfig);
-    return { changes, control };
+    return { changes, checkbox, choose, input, select };
 }
 
 /** What the tab shows for `config`, read by heading. */
 function shown(config: AppConfig) {
-    const { control } = tabFor(config);
+    const { checkbox, input, select } = tabFor(config);
     return {
-        printWidth: control('Print Width').value,
-        quotes: control('Quotes').value,
-        semi: control('Semicolons').checked,
-        tabWidth: control('Tab Width').value,
-        trailingComma: control('Trailing Commas').value,
-        wetOnSameLine: control('Wet Mix').checked,
+        printWidth: input('Print Width').value,
+        quotes: select('Quotes').textContent?.trim(),
+        semi: checkbox('Semicolons').getAttribute('aria-checked') === 'true',
+        tabWidth: input('Tab Width').value,
+        trailingComma: select('Trailing Commas').textContent?.trim(),
+        wetOnSameLine:
+            checkbox('Wet Mix').getAttribute('aria-checked') === 'true',
     };
 }
 
@@ -40,7 +54,7 @@ describe('the formatter settings', () => {
     test('show the built-in defaults for an empty config', () => {
         expect(shown({})).toEqual({
             printWidth: '60',
-            quotes: 'single',
+            quotes: "Single: 'text'",
             semi: false,
             tabWidth: '2',
             trailingComma: 'all',
@@ -62,7 +76,7 @@ describe('the formatter settings', () => {
             }),
         ).toEqual({
             printWidth: '99',
-            quotes: 'double',
+            quotes: 'Double: "text"',
             semi: true,
             tabWidth: '4',
             trailingComma: 'none',
@@ -71,16 +85,16 @@ describe('the formatter settings', () => {
     });
 
     test('unticking Wet Mix keeps the rest of the config', () => {
-        const { changes, control } = tabFor({ prettier: { printWidth: 99 } });
-        act(() => control('Wet Mix').click());
+        const { changes, checkbox } = tabFor({ prettier: { printWidth: 99 } });
+        act(() => checkbox('Wet Mix').click());
         expect(changes()).toEqual([
             { prettier: { printWidth: 99, wetOnSameLine: false } },
         ]);
     });
 
     test('a print width typed in is written as a number', () => {
-        const { changes, control } = tabFor({});
-        const width = control('Print Width');
+        const { changes, input } = tabFor({});
+        const width = input('Print Width');
         act(() => {
             Object.getOwnPropertyDescriptor(
                 HTMLInputElement.prototype,
@@ -92,14 +106,10 @@ describe('the formatter settings', () => {
     });
 
     test('a quote chosen replaces the single-quote setting', () => {
-        const { changes, control } = tabFor({
+        const { changes, choose } = tabFor({
             prettier: { singleQuote: true },
         });
-        const quotes = control('Quotes');
-        act(() => {
-            quotes.value = 'backtick';
-            quotes.dispatchEvent(new Event('change', { bubbles: true }));
-        });
+        choose('Quotes', 'Backtick: `text`');
         expect(changes()).toEqual([
             { prettier: { quotes: 'backtick', singleQuote: undefined } },
         ]);

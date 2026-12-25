@@ -24,7 +24,7 @@ const mainEntry = path.join(projectRoot, '.vite', 'build', 'main.cjs');
 
 /** Asks to join `roomCode` from the open Session panel. */
 async function joinSession(window: Page, roomCode: string): Promise<void> {
-    await window.getByRole('tab', { name: 'Join' }).click();
+    await window.getByRole('button', { name: 'Join', exact: true }).click();
     await window.locator('input[placeholder*="reef-tide"]').fill(roomCode);
     await window.getByRole('button', { name: 'Join Session' }).click();
 }

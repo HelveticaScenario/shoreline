@@ -1,6 +1,6 @@
 import type { SessionCloseRequest } from '../../shared/sessionTypes';
 import { sessionTabName } from '../session/sessionNotices';
-import './NoticeCard.css';
+import { Banner, Button } from './ui';
 import './SessionCloseRequests.css';
 
 const listNames = new Intl.ListFormat('en', { type: 'conjunction' });
@@ -26,35 +26,34 @@ export function SessionCloseRequests({
     return (
         <div className="session-close-requests">
             {requests.map(({ names, path }) => (
-                <div
-                    className="notice-card"
+                <Banner
                     key={path}
+                    tone="info"
+                    placement="toast"
+                    className="session-close-request"
                     role="alertdialog"
                     aria-label={`Close ${sessionTabName(path)}?`}
+                    actions={
+                        <>
+                            <Button size="sm" onClick={() => onDecline(path)}>
+                                Cancel
+                            </Button>
+                            <Button size="sm" onClick={() => onDiscard(path)}>
+                                Don&apos;t Save
+                            </Button>
+                            <Button
+                                size="sm"
+                                variant="primary"
+                                onClick={() => onSave(path)}
+                            >
+                                Save
+                            </Button>
+                        </>
+                    }
                 >
                     {listNames.format(names)} asked to close{' '}
                     {sessionTabName(path)}. Save changes?
-                    <div className="notice-card__actions">
-                        <button
-                            className="notice-card__btn"
-                            onClick={() => onDecline(path)}
-                        >
-                            Cancel
-                        </button>
-                        <button
-                            className="notice-card__btn"
-                            onClick={() => onDiscard(path)}
-                        >
-                            Don&apos;t Save
-                        </button>
-                        <button
-                            className="notice-card__btn notice-card__btn--primary"
-                            onClick={() => onSave(path)}
-                        >
-                            Save
-                        </button>
-                    </div>
-                </div>
+                </Banner>
             ))}
         </div>
     );

@@ -4,7 +4,6 @@ import { act, createElement } from 'react';
 import { expect, test, vi } from 'vitest';
 import { mount } from '../../__tests__/mount';
 
-vi.mock('../NoticeCard.css', () => ({}));
 vi.mock('../SessionCloseRequests.css', () => ({}));
 
 import { SessionCloseRequests } from '../SessionCloseRequests';
