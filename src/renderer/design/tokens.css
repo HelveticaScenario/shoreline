@@ -90,6 +90,11 @@
     --session-accent: #6cb6ff;
     --session-warning: #f0a45d;
     --session-orphaned: #b48ead;
+    /* The code that plays until an edit does */
+    --session-ghost-self: #5792cc;
+    --session-ghost-other: #bd824b;
+    --session-ghost-orphaned: #a3819d;
+    --session-ghost-unclaimed: #8a8a8a;
 
     /* Semantic tints (OKLCH perceptual mixes for soft surfaces & borders) */
     --tint-accent-bg: color-mix(

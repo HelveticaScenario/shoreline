@@ -115,6 +115,16 @@ export const tokens = {
             warning: CHALK_PALETTE.apricot,
             /** Unapplied edits of a peer who left. */
             orphaned: CHALK_PALETTE.mauve,
+            /**
+             * The code that plays until an edit does, by whose edit it is:
+             * fainter than live code, and readable on the tint of its edit.
+             */
+            ghost: {
+                self: '#5792cc',
+                other: '#bd824b',
+                orphaned: '#a3819d',
+                unclaimed: '#8a8a8a',
+            },
             ink: primitives.gray950,
             fallbackPeer: CHALK_PALETTE.sky,
         },

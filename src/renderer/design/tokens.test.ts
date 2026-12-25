@@ -87,6 +87,10 @@ const SHARED_CSS_TOKENS: Readonly<Record<string, string>> = {
     '--session-accent': tokens.color.session.accent,
     '--session-warning': tokens.color.session.warning,
     '--session-orphaned': tokens.color.session.orphaned,
+    '--session-ghost-self': tokens.color.session.ghost.self,
+    '--session-ghost-other': tokens.color.session.ghost.other,
+    '--session-ghost-orphaned': tokens.color.session.ghost.orphaned,
+    '--session-ghost-unclaimed': tokens.color.session.ghost.unclaimed,
 
     '--editor-active-seq-step': tokens.color.editor.activeSeqStep,
     '--viz-scope-trigger': tokens.color.viz.scopeTrigger,
@@ -223,6 +227,25 @@ function contrastRatio(fg: string, bg: string): number {
     const l2 = relativeLuminance(bg);
     const [lighter, darker] = l1 >= l2 ? [l1, l2] : [l2, l1];
     return (lighter + 0.05) / (darker + 0.05);
+}
+
+/** `ground` under a tint such as `color-mix(in oklch, var(--x) 14%, transparent)`. */
+function tinted(
+    ground: string,
+    tint: string,
+    cssProps: ReadonlyMap<string, string>,
+): string {
+    const [, color, percent] = tint.match(
+        /var\((--[\w-]+)\)\s+(\d+)%,\s*transparent/,
+    )!;
+    const over = hexToRgb(cssProps.get(color)!);
+    const alpha = Number(percent) / 100;
+    const channels = hexToRgb(ground).map((under, i) =>
+        Math.round((over[i] * alpha + under * (1 - alpha)) * 255)
+            .toString(16)
+            .padStart(2, '0'),
+    );
+    return `#${channels.join('')}`;
 }
 
 function lineNumberAt(source: string, offset: number): number {
@@ -516,6 +539,38 @@ describe('design tokens', () => {
             ),
             'status.dangerInk on status.dangerFill',
         ).toBeGreaterThanOrEqual(4.5);
+    });
+
+    it('keeps the code that still plays readable on its tint, and fainter than live code', () => {
+        const cssProps = parseRootCustomProperties(
+            readNormalized(TOKENS_CSS_PATH),
+        );
+        const { comment: _comment, ...liveCode } = tokens.color.syntax;
+        const faintest = Math.min(
+            ...Object.values(liveCode).map((color) =>
+                contrastRatio(color, tokens.color.bg.primary),
+            ),
+        );
+        for (const [group, ghost] of Object.entries(
+            tokens.color.session.ghost,
+        )) {
+            const tint = cssProps.get(`--tint-dirty-${group}-bg`)!;
+            for (const ground of [
+                tokens.color.bg.primary,
+                tokens.color.editor.lineHighlight,
+            ]) {
+                for (const bg of [ground, tinted(ground, tint, cssProps)]) {
+                    expect(
+                        contrastRatio(ghost, bg),
+                        `session.ghost.${group} (${ghost}) on ${bg}`,
+                    ).toBeGreaterThanOrEqual(4.5);
+                }
+            }
+            expect(
+                contrastRatio(ghost, tokens.color.bg.primary),
+                `session.ghost.${group} (${ghost}) against live code`,
+            ).toBeLessThan(faintest);
+        }
     });
 
     it('uses only defined CSS custom properties across renderer stylesheets and sources', () => {

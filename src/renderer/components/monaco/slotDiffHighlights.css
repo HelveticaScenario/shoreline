@@ -45,29 +45,33 @@
 .shoreline-playing-ghost--self {
     --dirty-fill: var(--tint-dirty-self-bg);
     --dirty-line: var(--tint-dirty-self-border);
+    --dirty-ghost: var(--session-ghost-self);
 }
 
 .shoreline-dirty-span--other,
 .shoreline-playing-ghost--other {
     --dirty-fill: var(--tint-dirty-other-bg);
     --dirty-line: var(--tint-dirty-other-border);
+    --dirty-ghost: var(--session-ghost-other);
 }
 
 .shoreline-dirty-span--orphaned,
 .shoreline-playing-ghost--orphaned {
     --dirty-fill: var(--tint-dirty-orphaned-bg);
     --dirty-line: var(--tint-dirty-orphaned-border);
+    --dirty-ghost: var(--session-ghost-orphaned);
 }
 
 .shoreline-dirty-span--unclaimed,
 .shoreline-playing-ghost--unclaimed {
     --dirty-fill: var(--tint-dirty-unclaimed-bg);
     --dirty-line: var(--tint-dirty-unclaimed-border);
+    --dirty-ghost: var(--session-ghost-unclaimed);
 }
 
 /* The editor's own token color is as specific as one class. */
 .monaco-editor .shoreline-playing-ghost {
-    color: var(--dirty-line);
+    color: var(--dirty-ghost);
     font-size: var(--text-inline);
     font-style: italic;
 }
@@ -77,7 +81,7 @@
     display: inline-block;
     /* Its borders take up the other 2px. */
     line-height: calc(1lh - 2px);
-    padding-right: 5px;
+    padding-right: var(--space-1);
     vertical-align: top;
 }
 
