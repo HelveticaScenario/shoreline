@@ -1,0 +1,4 @@
+/* Sits above the language status pill, so both can show. */
+.status-notice {
+    bottom: 84px;
+}

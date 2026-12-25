@@ -1,0 +1,3 @@
+kind: Fixed
+body: When a file can't be saved as you close its tab, an error says why. Before, the tab stayed open without a word.
+time: 2026-12-25T03:17:27.363915-06:00

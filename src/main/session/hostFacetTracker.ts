@@ -13,17 +13,18 @@ import type { HostClaimStore } from './hostClaims';
 import { EditLog } from './hostEditLog';
 import { isSlotBroken, isSlotValid, parseTree } from './hostSlotTree';
 import {
-    coveringOwner,
     deletionOf,
     editorOfFacet,
     facetState,
     NO_OWNERS,
+    overlappingOwner,
     ownersOf,
     renumberedFacet,
     type BufferEdits,
     type EditContext,
     type PendingFacet,
     type PendingFacets,
+    type PendingOwners,
 } from './pendingFacets';
 import { deleteMapKeysUnder, remapMapKeys } from './sessionPathMaps';
 
@@ -136,7 +137,7 @@ export class HostFacetTracker {
                 const owner =
                     old?.get(id)?.owner ??
                     log.editorOf(facet?.span ?? slot.span) ??
-                    coveringOwner(old, id) ??
+                    overlappingOwner(old, id) ??
                     null;
                 pending.set(id, { owner, state });
             }
@@ -189,13 +190,49 @@ export class HostFacetTracker {
         );
     }
 
+    /** Who owns the pending edits of each buffer, to give back with `restoreOwners`. */
+    captureOwners(): PendingOwners {
+        return new Map(
+            [...this.buffers].map(([path, { deletedBy, pending }]) => [
+                path,
+                { deletedBy: new Map(deletedBy), pending: new Map(pending) },
+            ]),
+        );
+    }
+
+    /**
+     * Gives edits of `path` that stopped being pending since `owners` was
+     * captured their owners back. An edit someone made since stays theirs.
+     */
+    restoreOwners(path: string, text: string, owners: PendingOwners): void {
+        const captured = owners.get(path);
+        if (!captured) {
+            return;
+        }
+        const buffer = this.bufferAt(path, text);
+        for (const [slotId, facets] of captured.pending) {
+            const merged = new Map(facets);
+            for (const [id, facet] of buffer.pending.get(slotId) ?? []) {
+                if (facet.owner !== null || !merged.has(id)) {
+                    merged.set(id, facet);
+                }
+            }
+            buffer.pending.set(slotId, merged);
+        }
+        for (const [slotId, owner] of captured.deletedBy) {
+            if (!buffer.deletedBy.has(slotId)) {
+                buffer.deletedBy.set(slotId, owner);
+            }
+        }
+    }
+
     clearAll(): void {
         this.buffers.clear();
     }
 
-    clearExcept(keepPath: string): void {
+    clearExcept(keepPaths: readonly (string | null)[]): void {
         for (const path of [...this.buffers.keys()]) {
-            if (path !== keepPath) {
+            if (!keepPaths.includes(path)) {
                 this.buffers.delete(path);
             }
         }

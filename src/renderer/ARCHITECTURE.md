@@ -51,6 +51,12 @@ Unsaved buffers are kept in local storage, so they survive a restart. When a fil
 changes on disk, a buffer without edits takes the new text. One with edits keeps
 them, and its next save reports a conflict (`components/SaveConflicts.tsx`).
 
+A session's files belong to its host, so a guest cannot save, rename or delete
+them. `isManagedByHost` in `session/sessionBridge.ts` says which buffers those
+are: Save is off in the menus, its shortcut shows a notice
+(`components/StatusNotice.tsx`), and closing a buffer asks the host, which
+answers in `components/SessionCloseRequests.tsx`.
+
 ## The editor
 
 `components/MonacoPatchEditor.tsx` holds one editor that moves between models, one
@@ -102,7 +108,8 @@ the last reply has arrived, so slow replies never pile up. Each frame goes to:
   spectra. A scope's buttons and menus are React (`app/ScopeControlsView.tsx`),
   and render only when a value they show changes;
 - the transport store, which renders only the components that read it;
-- the patch runner, which watches for a waiting run to play.
+- the patch runner, which watches for a waiting run to play. When a session
+  cancels one, it watches on a timer too, as a hidden window draws no frames.
 
 `App` does not render for any of this. Step highlights, and panels that show
 moving values, poll the engine's module states on timers of their own.

@@ -37,12 +37,12 @@ color and its pending edits back, and no host can recognise it in another room.
 
 Each connection carries four channels (`protocol.ts`):
 
-| Channel   | Carries                                                                            |
-| --------- | ---------------------------------------------------------------------------------- |
-| `control` | JSON messages: peers, tabs, edit owners, control moves, runs, clock pings          |
-| `yjs`     | Edits to the shared text                                                           |
-| `assets`  | Samples, images and video, in pieces                                               |
-| `rpc`     | A guest's requests to the host: open, save, rename, write a control change, update |
+| Channel   | Carries                                                                                           |
+| --------- | ------------------------------------------------------------------------------------------------- |
+| `control` | JSON messages: peers, tabs, edit owners, control moves, runs, clock pings                         |
+| `yjs`     | Edits to the shared text                                                                          |
+| `assets`  | Samples, images and video, in pieces                                                              |
+| `rpc`     | A guest's requests to the host: open or close a tab, write a control change, update or cancel one |
 
 A `control` message too big to send whole goes compressed and in pieces
 (`controlChunks.ts`).
@@ -60,13 +60,29 @@ editor → renderer's document → main → host → every other guest with the 
 that counts, and only the host writes files to disk (`hostFileStore.ts`). A file
 that changes on the host's disk during a session counts as the host's edit.
 
+A guest edits, and leaves the files to the host: it cannot save, create, rename,
+move or delete one. The host answers no request that would
+(`hostRpc.ts`), and the guest's own `sessionManager.ts` and interface refuse
+first.
+
+The host also owns the list of open tabs (`hostOpenEditors.ts`). A guest asks for
+a new untitled buffer or a close, and its own tabs change when the host's list
+does. A tab without unsaved edits closes at once. Otherwise the host's user is
+asked to save, drop or keep the edits
+(`src/renderer/components/SessionCloseRequests.tsx`), and a guest hears if the
+tab is kept. A tab someone has typed in since the host's user chose to save stays
+open. A closed file is read from disk again when it is next opened, as another
+program may have changed it. The host never gives an untitled number out twice in
+a session, as a guest may still hold the text of a closed one.
+
 The editor uses a Yjs document outside a session too, so undo works the same
 alone and together: it takes back only your own edits.
 
 ## Whose edit is whose
 
 An update plays only its sender's edits, so the host has to know who made each
-one. It keeps track in the buffer that is playing; elsewhere, and before anyone
+one. It keeps track in the buffer that is playing, which includes the one still
+heard while a switch to another waits for its bar; elsewhere, and before anyone
 else joins, edits belong to no one.
 
 - A **slot** is one top-level statement of a patch, usually a track. A **facet**
@@ -92,15 +108,28 @@ Whoever presses Update, the host does the work (`hostPlaybackRunner.ts`):
    and only the sender sees it.
 3. **Prepare.** Every computer fetches the samples it lacks, compiles the text
    and builds its modules (`hostAssetBarrier.ts`, `guestPrepareAssets.ts`,
-   `src/main/sessionPatchStaging.ts`). The host waits for all of them, but goes
-   on without a guest that cannot build the patch or has stopped answering. A
-   guest that cannot get a sample stops the update.
+   `src/main/sessionPatchStaging.ts`). The host (`hostRunPrepare.ts`) waits for
+   all of them, but goes on without a guest that cannot build the patch or has
+   stopped answering. A guest that cannot get a sample stops the update.
 4. **Commit.** The host picks where in the bar count the update lands: the next
    bar, the next beat, or a moment from now (`hostRunClock.ts`). It sends
    everyone the text and that position. Each engine already holds the finished
    patch and swaps it in when the position comes.
 
-A newer update or a stop takes the place of one still being prepared.
+A newer update or a stop takes the place of one still being prepared. When what
+plays changes under it, as a cancel does, it starts over from the text it was
+pressed on. Control moves made since then stay in what it plays.
+
+Cancelling takes back only the canceller's own updates. An update waiting for its
+bar can hold several people's, so the host keeps what each one changed and what
+plays until they land (`hostRunQueue.ts`, `hostQueuedRuns.ts`). On a cancel it
+tells every engine to drop the update, returns to what plays, and queues the
+others' changes again, perhaps for a later bar. They go ahead of an update still
+being prepared, so they never wait for its samples. If all or part of those
+cannot play without what was cancelled, whoever made them is told. A computer that
+is not playing what the session returns to, such as one that joined while the
+update waited, starts it (`src/renderer/app/sessionPlayhead.ts`). A cancel too
+close to the bar for every peer to hear of it is refused.
 
 ## One clock
 
@@ -144,13 +173,21 @@ contents (`hostAssetStore.ts`). A guest downloads what a patch uses, checks it
 against its hash and keeps it for later sessions (`guestAssetCache.ts`). It sees
 them in a folder laid out like the host's, so patches need no changes.
 
+Anyone can cancel the download an update waits for, which cancels the update for
+everyone. A guest cannot cancel one it makes to catch up with what already plays,
+as it alone would then hear something else. That one ends with the update or the
+playback it is for.
+
 ## Rules
 
 - **The host decides.** A guest asks and shows the answer; it never changes
-  shared state on its own, apart from typing.
+  shared state on its own, apart from typing and the sound of a control or MIDI
+  note it plays.
 - **Nothing from the network is trusted.** Every message is size-limited and
   checked against a schema (`protocolSchemas.ts`, `protocolControlSchemas.ts`),
   and every path must stay inside the workspace (`hostWorkspaceFs.ts`).
+- **Only the host changes files.** Give a guest no request that writes, creates,
+  renames or deletes anything in the workspace folder.
 - **A peer that vanishes cannot hold anything up.** Its locks, held buttons and
   place in a preparing update all end when it leaves.
 - **All peers run the same version.** A change to the messages changes the topic

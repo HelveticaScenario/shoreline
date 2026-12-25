@@ -65,8 +65,10 @@ function makeRunner({
             guests: new Map(withGuest ? [['guest', {}]] : []),
         },
         playback: {
+            controlMark: () => 0,
             finalizeRun,
-            forgetPrepared: vi.fn(),
+            forgetControls: vi.fn(),
+            getOwed: () => null,
             isPlayingBuffer: () => false,
             prepareRun,
             resetSwitchLandingMs,
@@ -77,8 +79,11 @@ function makeRunner({
                 await validate();
                 return { accessedAssets: [] };
             },
+            withControlsSince: (_mark: number, _path: string, text: unknown) =>
+                text,
         },
         slotClaims: {
+            noteOwnersBeforeRun: vi.fn(),
             settleCommittedRun: vi.fn(),
             treeOf: (_path: string, text: string) =>
                 buildPatchDocumentTree(parseShoreline(text, { recover: true })),
@@ -238,9 +243,13 @@ describe('a session run', () => {
         expect(assetBarrier.prepare).toHaveBeenCalledOnce();
         expect(validate).toHaveBeenCalledOnce();
         expect(prepareRun).toHaveBeenCalledOnce();
-        expect(finalizeRun).toHaveBeenCalledWith('song.sl', 'NextBar', 'host', {
-            source: pressed,
-        });
+        expect(finalizeRun).toHaveBeenCalledWith(
+            'song.sl',
+            'NextBar',
+            'host',
+            { source: pressed },
+            false,
+        );
     });
 
     test('that cannot land with a pending reset switch commits once the switch lands', async () => {

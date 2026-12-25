@@ -19,6 +19,8 @@ export interface HostFileStoreHooks {
     readonly docs: WorkspaceDocStore;
     readonly bridge: SessionHostBridge;
     isDisposed: () => boolean;
+    /** Whether a path is among the shared tabs. */
+    isListed: (path: string) => boolean;
     onFileSaved: (filePath: string, content: string) => void;
     onPathRenamed: (oldNorm: string, newNorm: string) => void;
     onPathDeleted: (normalized: string) => void;
@@ -44,6 +46,8 @@ export class HostFileStore {
     private fsMutationGen = 0;
     private refreshInFlight: Promise<void> | null = null;
     private refreshDirty = false;
+    /** Closed files whose unsaved edits the host's user chose to drop. */
+    private readonly discarded = new Set<string>();
 
     constructor(private readonly hooks: HostFileStoreHooks) {}
 
@@ -101,12 +105,47 @@ export class HostFileStore {
             try {
                 const norm = normalizeRelativePath(buf.path);
                 this.hooks.docs.ensureDoc(norm, buf.content, buf.yjsState);
-                if (!isSessionUntitledPath(norm)) {
-                    this.hooks.docs.markSaved(norm, buf.savedContent);
-                }
+                this.hooks.docs.markSaved(norm, buf.savedContent);
             } catch {
                 // Skip paths outside the workspace.
             }
+        }
+    }
+
+    /**
+     * Loads a file someone opens as a tab. A closed one kept in memory takes
+     * what the disk holds by now, unless it has unsaved edits. Edits still on
+     * their way when they were discarded go too.
+     */
+    async openFile(
+        path: string,
+    ): Promise<{ content: string; savedContent: string; state: Uint8Array }> {
+        const { bridge, docs, isListed, workspaceRoot } = this.hooks;
+        const takesDisk = () =>
+            !isListed(path) &&
+            (this.discarded.has(path) ||
+                docs.getContent(path) === docs.getSavedContent(path));
+        if (!isSessionUntitledPath(path) && docs.has(path) && takesDisk()) {
+            const saved = docs.getSavedContent(path) ?? '';
+            const disk = await readDiskForEditor(
+                resolveInsideWorkspace(workspaceRoot, path),
+                bridge,
+            ).catch(() => saved);
+            if (takesDisk()) {
+                docs.syncFromDisk(path, disk);
+                this.discarded.delete(path);
+            }
+        }
+        return this.loadFile(path);
+    }
+
+    /** Puts a closing file's text back to what was last saved. */
+    discardEdits(path: string): void {
+        const { docs } = this.hooks;
+        const saved = docs.getSavedContent(path);
+        if (saved !== null) {
+            docs.syncFromDisk(path, saved);
+            this.discarded.add(path);
         }
     }
 
@@ -119,16 +158,12 @@ export class HostFileStore {
         if (existing !== null && existingState !== null) {
             return {
                 content: existing,
-                savedContent: isSessionUntitledPath(normalizedPath)
-                    ? ''
-                    : (docs.getSavedContent(normalizedPath) ?? existing),
+                savedContent: docs.getSavedContent(normalizedPath) ?? existing,
                 state: existingState,
             };
         }
         if (isSessionUntitledPath(normalizedPath)) {
-            docs.ensureDoc(normalizedPath, '');
-            const state = docs.encodeState(normalizedPath)!;
-            return { content: '', savedContent: '', state };
+            throw new Error(`No longer open: ${normalizedPath}`);
         }
         const inFlight = this.inFlightOpens.get(normalizedPath);
         if (inFlight) {
@@ -230,11 +265,9 @@ export class HostFileStore {
         return { path: fileNorm, savedContent: content };
     }
 
-    /** Writes a file for `authorPeerId`, the author of what it changes in an open doc. */
     async writeFileContent(
         relativePath: string,
         rawContent: string,
-        authorPeerId: string,
     ): Promise<{ path: string; savedContent: string }> {
         const normalized = normalizeRelativePath(relativePath);
         const content = normalizeLf(rawContent);
@@ -245,7 +278,7 @@ export class HostFileStore {
         const existedOnDisk = fs.existsSync(absPath);
         await writeDiskFromEditor(absPath, content, this.hooks.bridge);
         if (this.hooks.docs.has(normalized)) {
-            this.hooks.docs.syncFromDisk(normalized, content, authorPeerId);
+            this.hooks.docs.syncFromDisk(normalized, content);
         } else {
             this.hooks.docs.ensureDoc(normalized, content);
             this.hooks.docs.markSaved(normalized, content);

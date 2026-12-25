@@ -27,6 +27,7 @@ import type {
     SemanticControlIntent,
     SessionControlApplyEvent,
     SessionCursorEvent,
+    SessionNotice,
     SessionPathDeletedEvent,
     SessionPathRenamedEvent,
     SessionPlaybackCommand,
@@ -500,6 +501,7 @@ export const IPC_CHANNELS = {
     SHOW_CONTEXT_MENU: 'ui:show-context-menu',
     ON_CONTEXT_MENU_COMMAND: 'ui:on-context-menu-command',
     MENU_SET_ACCELERATORS: 'ui:menu-set-accelerators',
+    MENU_SET_SAVE_ENABLED: 'ui:menu-set-save-enabled',
     SHOW_UNSAVED_CHANGES_DIALOG: 'ui:show-unsaved-changes-dialog',
 
     // Config operations
@@ -572,6 +574,7 @@ export const IPC_CHANNELS = {
     SESSION_ON_FILE_SAVED: 'modular:session:on-file-saved',
     SESSION_ON_PATH_RENAMED: 'modular:session:on-path-renamed',
     SESSION_ON_PATH_DELETED: 'modular:session:on-path-deleted',
+    SESSION_ON_NOTICE: 'modular:session:on-notice',
 } as const;
 
 export const MENU_CHANNELS = {
@@ -767,6 +770,7 @@ export interface IPCHandlers extends SessionEditingIPCHandlers {
     [IPC_CHANNELS.MENU_SET_ACCELERATORS]: (
         accelerators: Record<string, string>,
     ) => void;
+    [IPC_CHANNELS.MENU_SET_SAVE_ENABLED]: (enabled: boolean) => void;
     [IPC_CHANNELS.SHOW_UNSAVED_CHANGES_DIALOG]: (
         fileName: string,
     ) => Promise<number>;
@@ -887,6 +891,7 @@ export interface IPCHandlers extends SessionEditingIPCHandlers {
     [IPC_CHANNELS.SESSION_ON_PATH_RENAMED]: (
         event: SessionPathRenamedEvent,
     ) => void;
+    [IPC_CHANNELS.SESSION_ON_NOTICE]: (notice: SessionNotice) => void;
     [IPC_CHANNELS.SESSION_ON_PATH_DELETED]: (
         event: SessionPathDeletedEvent,
     ) => void;

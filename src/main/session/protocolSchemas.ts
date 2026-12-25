@@ -6,6 +6,7 @@ import type {
     SessionClockState,
     SessionControlLock,
     SessionControlLocks,
+    SessionNotice,
     SessionPeer,
     SessionPeerAssetProgress,
     SessionPlaybackCommand,
@@ -121,7 +122,33 @@ const SessionPlaybackCommandSchema: z.ZodType<SessionPlaybackCommand> =
             senderId: z.string(),
             seq: z.number().int().nonnegative(),
         }),
+        z.object({
+            clock: SessionClockStateSchema,
+            kind: z.literal('cancel'),
+            playing: z.object({
+                bufferPath: z.string(),
+                seq: z.number().int().nonnegative(),
+                source: z.string(),
+            }),
+            senderId: z.string(),
+            seq: z.number().int().nonnegative(),
+        }),
     ]);
+
+const SessionNoticeSchema: z.ZodType<SessionNotice> = z.discriminatedUnion(
+    'kind',
+    [
+        z.object({
+            kind: z.literal('closeDeclined'),
+            path: z.string().min(1).max(1024),
+        }),
+        z.object({
+            by: z.string().max(64),
+            isPartial: z.boolean(),
+            kind: z.literal('updateDropped'),
+        }),
+    ],
+);
 
 export const ControlMessageSchema = z.discriminatedUnion('type', [
     z.object({
@@ -270,6 +297,10 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
         type: z.literal('joinDenied'),
     }),
     z.object({
+        notice: SessionNoticeSchema,
+        type: z.literal('notice'),
+    }),
+    z.object({
         type: z.literal('hostLeaving'),
     }),
 ]);
@@ -280,24 +311,8 @@ export const RpcPathParamSchema = z.object({
     path: z.string().min(1).max(1024),
 });
 
-export const RpcWriteFileParamSchema = z.object({
-    content: z.string(),
-    path: z.string().min(1).max(1024),
-});
-
 export const RpcCreateUntitledParamSchema = z.object({
     content: z.string().max(4 * 1024 * 1024),
-});
-
-export const RpcPromoteUntitledParamSchema = z.object({
-    content: z.string().max(4 * 1024 * 1024),
-    filePath: z.string().min(1).max(1024),
-    untitledPath: z.string().min(1).max(1024),
-});
-
-export const RpcRenamePathParamSchema = z.object({
-    newPath: z.string().min(1).max(1024),
-    oldPath: z.string().min(1).max(1024),
 });
 
 export const RpcPlaybackRunParamSchema = z.object({

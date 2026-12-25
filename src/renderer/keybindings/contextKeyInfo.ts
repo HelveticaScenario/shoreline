@@ -120,6 +120,12 @@ export const CONTEXT_KEY_INFO: readonly ContextKeyInfo[] = [
         description: 'The file explorer tree has focus.',
     },
     {
+        key: 'savedByHost',
+        type: 'boolean',
+        description:
+            'The open buffer is shared in a session only its host can save files in.',
+    },
+    {
         key: 'keyboardMidiActive',
         type: 'boolean',
         description:

@@ -78,6 +78,15 @@ export function isInMultiplayerSession(): boolean {
     );
 }
 
+/**
+ * Names the session this window is in, or null outside one. Compare it across
+ * an await: in another session the same buffer id can name another buffer.
+ */
+export function currentSessionKey(): string | null {
+    const { roomCode, selfId } = state.snapshot;
+    return isInMultiplayerSession() ? `${roomCode}/${selfId}` : null;
+}
+
 export function isGuestSession(): boolean {
     return (
         state.snapshot.status === 'connected' && state.snapshot.role === 'guest'
@@ -157,6 +166,21 @@ export function activeSessionBufferPath(
 
 export function fromSessionBufferPath(relativePath: string): string | null {
     return fromSessionRelativePath(state.snapshot.workspaceRoot, relativePath);
+}
+
+/**
+ * Whether only the host can save, rename or delete this buffer or path: it is
+ * shared in a session this window has joined as a guest.
+ */
+export function isManagedByHost(
+    bufferIdOrPath: string | undefined,
+    snapshot: SessionSnapshot = state.snapshot,
+): boolean {
+    return (
+        snapshot.status === 'connected' &&
+        snapshot.role === 'guest' &&
+        toSessionRelativePath(snapshot.workspaceRoot, bufferIdOrPath) !== null
+    );
 }
 
 // ---------------------------------------------------------------------------

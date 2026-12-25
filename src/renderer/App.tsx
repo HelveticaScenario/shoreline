@@ -48,8 +48,10 @@ import { MonacoPatchEditor as PatchEditor } from './components/MonacoPatchEditor
 import { PerformancePanel } from './components/PerformancePanel';
 import { SaveConflicts } from './components/SaveConflicts';
 import { SessionAssetSyncBanner } from './components/SessionAssetSyncBanner';
+import { SessionCloseRequests } from './components/SessionCloseRequests';
 import { SessionControls } from './components/SessionControls';
 import { Sidebar } from './components/Sidebar';
+import { StatusNotice, type Notice } from './components/StatusNotice';
 import { TransportDisplay } from './components/TransportDisplay';
 import { useKeyboardMidi } from './keyboardMidi/useKeyboardMidi';
 import { VuMeterPanel } from './components/VuMeterPanel';
@@ -67,9 +69,12 @@ import { MixerController } from './mixer/MixerController';
 import { fetchModuleStates } from './app/moduleStates';
 import { useMixerJump } from './mixer/useMixerJump';
 import {
+    fromSessionBufferPath,
     isInMultiplayerSession,
+    isManagedByHost,
     toSessionBufferPath,
 } from './session/sessionBridge';
+import { noticeMessage } from './session/sessionNotices';
 import { useSession } from './session/useSession';
 import { useSettings } from './settings/SettingsContext';
 import type { EditorBuffer } from './types/editor';
@@ -133,11 +138,15 @@ function App() {
     const isMixerVisible = bottomPanel.tab === 'mixer';
 
     const errors = usePatchErrors();
+    const [statusNotice, setStatusNotice] = useState<Notice | null>(null);
+    const showNotice = (message: string) => setStatusNotice({ message });
     const workspace = useWorkspace();
     const keybindingsFile = useKeybindingsFile();
     const files = useEditorBuffers({
         onFileSaved: keybindingsFile.onFileSaved,
         quotes: prettierOptions.quotes,
+        showError: errors.show,
+        showNotice,
         refreshFileTree: workspace.refreshFileTree,
         workspaceRoot: workspace.root,
     });
@@ -152,6 +161,7 @@ function App() {
         ensureKeybindingsFile: keybindingsFile.ensureFile,
         files,
         showError: errors.show,
+        showNotice,
     });
 
     const { getCode, handleEditorChange } = useLatestCode(
@@ -189,15 +199,14 @@ function App() {
             files.leaveGuestSession();
             void patch.stopLocal();
         },
+        onNotice: (notice) => showNotice(noticeMessage(notice)),
         onRemoteBufferClosed: (bufferId) => {
             files.closeRemoteBuffer(bufferId);
         },
         onRemoteFileOpened: (absPath, content, savedContent, activate) => {
             files.openRemoteFile(absPath, content, savedContent, activate);
         },
-        onRemoteUntitledOpened: (id, content, activate) => {
-            files.openRemoteUntitled(id, content, activate);
-        },
+        onRemoteUntitledOpened: files.openRemoteUntitled,
         onRemoteControlApply: (event) =>
             applyRemoteControl(event, {
                 codeStyle,
@@ -375,12 +384,33 @@ function App() {
         [],
     );
 
-    useAppCommands({
+    const cancelQueuedUpdate = async () => {
+        try {
+            const refusal = await patch.cancelQueuedUpdate();
+            if (refusal) {
+                showNotice(refusal);
+            }
+        } catch {
+            errors.show('Failed to cancel the update');
+        }
+    };
+    /** Runs `settle` on the buffer open on a session path. */
+    const onSessionBuffer =
+        (settle: (bufferId: string) => unknown) => (path: string) => {
+            const bufferId = fromSessionBufferPath(path);
+            if (bufferId) {
+                void settle(bufferId);
+            }
+        };
+
+    const canSave = !isManagedByHost(activeBufferId, session.snapshot);
+    useAppCommands(canSave, {
         closeActiveBuffer: () => {
             if (activeBufferId) {
                 void files.closeBuffer(activeBufferId);
             }
         },
+        cancelQueuedUpdate: () => void cancelQueuedUpdate(),
         newFile: files.createUntitledFile,
         openEngineHealth: () => setIsEngineHealthOpen(true),
         openKeybindings: () => void fileActions.openKeybindings(),
@@ -454,6 +484,10 @@ function App() {
             <AudioPanicDialog />
             <AudioDeviceBanner playing={isClockRunning} />
             <LanguageStatusPill />
+            <StatusNotice
+                notice={statusNotice}
+                onExpire={() => setStatusNotice(null)}
+            />
             <CommandPalette
                 open={isPaletteOpen}
                 onOpenChange={setIsPaletteOpen}
@@ -578,7 +612,17 @@ function App() {
                 onToggle={bottomPanel.toggle}
                 docsLocation={bottomPanel.docs.location}
             />
-            <SaveConflicts files={files} showError={errors.show} />
+            <div className="ui-toast-stack">
+                <SaveConflicts files={files} showError={errors.show} />
+                <SessionCloseRequests
+                    requests={session.snapshot.closeRequests ?? []}
+                    onSave={onSessionBuffer(files.saveAndClose)}
+                    onDiscard={onSessionBuffer(files.discardAndClose)}
+                    onDecline={(path) =>
+                        void electronAPI.session.declineClose(path)
+                    }
+                />
+            </div>
             <AppUpdates />
             {/* Keyed by the workspace: a switch closes the dialog, whose save
                 path is relative to the workspace. */}

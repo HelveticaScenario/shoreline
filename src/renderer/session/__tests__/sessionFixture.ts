@@ -2,6 +2,23 @@ import { createPeers, waitFor, type Peer } from './sessionPeers';
 
 const ROOM = 'reef-1234-test';
 
+/** Starts a session on `host` and has `guest` join it. */
+export async function admitGuest(host: Peer, guest: Peer): Promise<void> {
+    await host.run(() =>
+        host.ui.session.host({ displayName: 'Alice', roomCode: ROOM }),
+    );
+    const joined = guest.run(() =>
+        guest.ui.session.join({ displayName: 'Bob', roomCode: ROOM }),
+    );
+    await waitFor(
+        () => (host.snapshot().pendingJoinRequests?.length ?? 0) === 1,
+        'join request',
+    );
+    const request = host.snapshot().pendingJoinRequests![0];
+    await host.run(() => host.ui.session.approveJoin(request.id));
+    await joined;
+}
+
 /**
  * A host sharing `files` and a guest it admitted, both showing `shown`.
  * `dispose` leaves the session and removes the workspace.
@@ -19,19 +36,7 @@ export async function startSession(
             () => host.surface.shown?.text() === files[shown],
             `host shows ${shown}`,
         );
-        await host.run(() =>
-            host.ui.session.host({ displayName: 'Alice', roomCode: ROOM }),
-        );
-        const joined = guest.run(() =>
-            guest.ui.session.join({ displayName: 'Bob', roomCode: ROOM }),
-        );
-        await waitFor(
-            () => (host.snapshot().pendingJoinRequests?.length ?? 0) === 1,
-            'join request',
-        );
-        const request = host.snapshot().pendingJoinRequests![0];
-        await host.run(() => host.ui.session.approveJoin(request.id));
-        await joined;
+        await admitGuest(host, guest);
         await waitFor(
             () => guest.text(shown) === files[shown],
             `guest shows ${shown}`,

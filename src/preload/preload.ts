@@ -42,6 +42,7 @@ import type {
     SemanticControlIntent,
     SessionControlApplyEvent,
     SessionCursorEvent,
+    SessionNotice,
     SessionPathDeletedEvent,
     SessionPathRenamedEvent,
     SessionPlaybackCommand,
@@ -319,6 +320,8 @@ export interface ElectronAPI {
     menu: {
         /** Push command -> accelerator so the app menu shows live shortcuts. */
         setAccelerators: (accelerators: Record<string, string>) => void;
+        /** Enable or grey out the app menu's Save item. */
+        setSaveEnabled: (enabled: boolean) => void;
     };
 
     // Main process log forwarding
@@ -399,6 +402,7 @@ export interface ElectronAPI {
         onPathRenamed: (
             callback: (event: SessionPathRenamedEvent) => void,
         ) => () => void;
+        onNotice: (callback: (notice: SessionNotice) => void) => () => void;
         onPathDeleted: (
             callback: (event: SessionPathDeletedEvent) => void,
         ) => () => void;
@@ -657,6 +661,9 @@ const electronAPI: ElectronAPI = {
         setAccelerators: (accelerators) => {
             void invokeIPC('MENU_SET_ACCELERATORS', accelerators);
         },
+        setSaveEnabled: (enabled) => {
+            void invokeIPC('MENU_SET_SAVE_ENABLED', enabled);
+        },
     },
 
     // Main process log forwarding
@@ -734,6 +741,9 @@ const electronAPI: ElectronAPI = {
         ),
         onPathRenamed: menuEventHandler<[SessionPathRenamedEvent]>(
             IPC_CHANNELS.SESSION_ON_PATH_RENAMED,
+        ),
+        onNotice: menuEventHandler<[SessionNotice]>(
+            IPC_CHANNELS.SESSION_ON_NOTICE,
         ),
         onPathDeleted: menuEventHandler<[SessionPathDeletedEvent]>(
             IPC_CHANNELS.SESSION_ON_PATH_DELETED,

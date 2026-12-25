@@ -1,8 +1,10 @@
 <Tip title="Experimental — only session with people you trust">
 
-Sessions are an early preview. Everyone you admit can read, change and save the
-files in the host's workspace, and a patch anyone plays runs as code on every
-computer in the session. Only host or join sessions with people you trust.
+Sessions are an early preview. Everyone you admit can read the host's workspace
+and edit its patches. Only the host can save, rename or delete files, but a patch
+anyone plays runs as code on every computer in the session, so that is no
+protection from someone who means harm. Only host or join sessions with people
+you trust.
 
 </Tip>
 
@@ -30,9 +32,15 @@ Everyone works in the host's workspace folder, on the same open tabs:
 | Opening a tab, even an untitled one       | It opens for everyone                                                       |
 | Typing in a file                          | Everyone sees it as you type, with your cursor and selection in your color  |
 | Undo and redo                             | Only your own edits are undone, never someone else's                        |
-| Saving (<Key command="shoreline.save" />) | The file is saved on the host's computer, with everyone's edits             |
-| Renaming, moving or deleting a file       | It changes on the host's computer and for every guest                       |
+| Saving (<Key command="shoreline.save" />) | Host only: the file is saved on the host's computer, with everyone's edits  |
+| Renaming, moving or deleting a file       | Host only: it changes on the host's computer and for every guest            |
+| Closing a tab                             | It closes for everyone, once the host agrees if it has unsaved edits        |
 | Samples, images and video                 | Guests download them from the host when a patch needs them                  |
+
+Guests can start untitled patches, but only the host can save them. When a guest
+closes a tab with unsaved edits, the host is asked whether to save them, drop them
+or keep the tab open. The tab stays open for everyone until the host answers, and
+the music carries on.
 
 ## Playing together
 
@@ -41,6 +49,11 @@ Updating a patch (<Key command="shoreline.updatePatch" /> or
 (<Key command="shoreline.stop" />) applies to everyone in the room. The sound is
 made on each computer, all following one clock, so bars and patterns line up for
 everyone.
+
+**Cancel Queued Update** (<Key command="shoreline.cancelQueuedUpdate" />) takes
+back only your own update. Anyone else's queued with it still plays, though it can
+move to a later bar. If part of theirs can't play without yours, that part is
+dropped and Shoreline tells them. An update about to play can't be cancelled.
 
 Ableton Link is off while you are in a session and becomes available again once
 you leave.

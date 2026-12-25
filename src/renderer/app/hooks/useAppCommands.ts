@@ -7,11 +7,13 @@ import {
     registerCommand,
     unregisterCommand,
 } from '../../keybindings/commands';
+import { contextKeys } from '../../keybindings/contextKey';
 import { performanceOutput } from '../../video/PerformanceOutput';
 
 export interface AppCommandHandlers {
     submit: (trigger: QueuedTrigger) => void;
     stop: () => void;
+    cancelQueuedUpdate: () => void;
     newFile: () => void;
     closeActiveBuffer: () => void;
     save: () => void;
@@ -58,8 +60,14 @@ const MENU_COMMANDS = [
  * routes the Electron menu to them. The menu, the command palette, the
  * editor context menu and the keymap all dispatch through `executeCommand`,
  * so each command's behaviour lives in one place.
+ *
+ * While `canSave` is false, Save leaves the palette and is greyed out in the
+ * menu; its shortcut still runs, so the handler can say why nothing is saved.
  */
-export function useAppCommands(handlers: AppCommandHandlers): void {
+export function useAppCommands(
+    canSave: boolean,
+    handlers: AppCommandHandlers,
+): void {
     // Commands register once and always run the latest handlers.
     const run = useEffectEvent(
         <K extends keyof AppCommandHandlers>(
@@ -91,7 +99,7 @@ export function useAppCommands(handlers: AppCommandHandlers): void {
             ],
             [
                 'shoreline.cancelQueuedUpdate',
-                () => void electronAPI.synthesizer.cancelQueuedUpdate(),
+                () => run('cancelQueuedUpdate'),
                 {
                     category: 'Patch',
                     label: 'Cancel Queued Update',
@@ -111,7 +119,11 @@ export function useAppCommands(handlers: AppCommandHandlers): void {
             [
                 'shoreline.save',
                 () => run('save'),
-                { category: 'File', label: 'Save' },
+                {
+                    category: 'File',
+                    label: 'Save',
+                    when: '!savedByHost',
+                },
             ],
             [
                 'shoreline.openWorkspace',
@@ -155,6 +167,11 @@ export function useAppCommands(handlers: AppCommandHandlers): void {
             }
         };
     }, []);
+
+    useEffect(() => {
+        contextKeys.set('savedByHost', !canSave);
+        electronAPI.menu.setSaveEnabled(canSave);
+    }, [canSave]);
 
     // The Syphon output exists on macOS only; elsewhere its command stays
     // out of the palette, as its menu item does. The action lives in the

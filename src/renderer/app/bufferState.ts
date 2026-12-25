@@ -41,6 +41,7 @@ export type BufferAction =
           type: 'openRemoteUntitled';
           id: string;
           content: string;
+          savedContent: string;
           activate: boolean;
       }
     /** Replace the entire open buffer list and active buffer (e.g. Guest enter/leave session). */
@@ -90,8 +91,8 @@ export type BufferAction =
       }
     /** Replace a file buffer's content with what its file holds. */
     | { type: 'revertToDisk'; bufferId: string; diskContent: string }
-    /** Close every file buffer with unsaved changes, dropping the changes. */
-    | { type: 'discardUnsavedFiles' }
+    /** Close the buffers of `filePaths` with unsaved changes, dropping the changes. */
+    | { type: 'discardUnsavedFiles'; filePaths: readonly string[] }
     /** Carry open buffers along when a remote peer renames a file or folder. */
     | { type: 'remotePathRenamed'; oldPath: string; newPath: string }
     /** Close open buffers when a remote peer deletes a file or folder. */
@@ -199,7 +200,7 @@ export const bufferReducer = (
                     ...buffers,
                     {
                         content: action.content,
-                        dirty: false,
+                        dirty: action.content !== action.savedContent,
                         id: action.id,
                         kind: 'untitled',
                     },
@@ -240,7 +241,9 @@ export const bufferReducer = (
             return {
                 ...state,
                 buffers: updateBuffer(buffers, action.bufferId, (b) =>
-                    withBufferContent(b, action.content),
+                    b.content === action.content
+                        ? b
+                        : withBufferContent(b, action.content),
                 ),
             };
         case 'adoptId':
@@ -342,7 +345,13 @@ export const bufferReducer = (
                 ),
             };
         case 'discardUnsavedFiles':
-            return withoutBuffers(state, (b) => b.kind === 'file' && b.dirty);
+            return withoutBuffers(
+                state,
+                (b) =>
+                    b.kind === 'file' &&
+                    b.dirty &&
+                    action.filePaths.includes(b.filePath),
+            );
         case 'remotePathRenamed': {
             const untitledSource = findBuffer(buffers, action.oldPath);
             if (untitledSource && untitledSource.kind === 'untitled') {

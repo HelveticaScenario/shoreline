@@ -3,7 +3,6 @@ import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import * as Y from 'yjs';
 import { codeStyleFromPrettier, parseShoreline } from '@shoreline/lang';
 import { resolvePrettierOptions } from '../../../shared/dsl/prettierOptions';
 import type {
@@ -18,6 +17,7 @@ import type {
 import { readWorkspaceTree } from '../../workspaceTree';
 import { SessionManager } from '../sessionManager';
 import { makeBridge } from './sessionPeerDocs';
+import { editText } from './songSession';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const createTestnet = require('hyperdht/testnet') as (
@@ -26,6 +26,21 @@ const createTestnet = require('hyperdht/testnet') as (
     bootstrap: Array<{ host: string; port: number }>;
     destroy: () => Promise<void>;
 }>;
+
+/** `guest` replaces all of `file` with `text`, once `host` has it. */
+async function rewrite(
+    guest: SessionManager,
+    host: SessionManager,
+    file: string,
+    text: string,
+): Promise<void> {
+    await guest.openFile(file);
+    editText(guest, file, (content) => {
+        content.delete(0, content.length);
+        content.insert(0, text);
+    });
+    await waitFor(() => host.getDocContent(file) === text);
+}
 
 const DEFAULT_STYLE = codeStyleFromPrettier(resolvePrettierOptions());
 const VERSION_HEADER = '// @shoreline 1.0\n';
@@ -349,8 +364,8 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         const openedB = await guestB.openFile('main.sl');
         expect(openedB.content).toBe(syncedCode);
 
-        // 3. Guest A triggers Save -> Host writes with version header without double-stamping.
-        await guestA.saveFile('main.sl');
+        // 3. Host saves -> it writes with version header without double-stamping.
+        await host.saveFile('main.sl');
         const onDisk = await fsp.readFile(
             path.join(hostWorkspace, 'main.sl'),
             'utf8',
@@ -409,14 +424,14 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         expect(guestBEvents.playbacks[1].kind).toBe('stop');
 
         // 6. Rename & delete propagate onPathRenamed / onPathDeleted events to guests.
-        await guestA.renamePath('extra.sl', 'lead.sl');
+        await host.renamePath('extra.sl', 'lead.sl');
         await waitFor(() => guestBEvents.renamed.length >= 1);
         expect(guestBEvents.renamed[0]).toEqual({
             newPath: 'lead.sl',
             oldPath: 'extra.sl',
         });
 
-        await guestA.deletePath('lead.sl');
+        await host.deletePath('lead.sl');
         await waitFor(() => guestBEvents.deleted.length >= 1);
         expect(guestBEvents.deleted[0]).toEqual({ path: 'lead.sl' });
 
@@ -477,12 +492,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         );
         expect(statesAfterFirst).toBeGreaterThanOrEqual(statesBefore);
 
-        // 10. Guest writeFileContent (Save Untitled) creates the file on Host and hydrates Guest's doc.
-        await guestA.writeFileContent('new-song.sl', "pad: $sine('c3')\n");
-        expect(guestA.getDocContent('new-song.sl')).toBe("pad: $sine('c3')\n");
-        expect(host.getDocContent('new-song.sl')).toBe("pad: $sine('c3')\n");
-
-        // 10b. Live control apply: Guest A slider/button broadcasts to Host & Guest B (no echo to Guest A); Host broadcasts to both Guests.
+        // 10. Live control apply: Guest A slider/button broadcasts to Host & Guest B (no echo to Guest A); Host broadcasts to both Guests.
         guestA.sendLiveControl({
             bufferPath: 'main.sl',
             group: [],
@@ -529,7 +539,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
             value: 3.25,
         });
 
-        // 10c. Shared open editors (including untitled buffers): create, open, promote, and close sync across all peers.
+        // 10b. Shared open editors (including untitled buffers): create, open, promote, and close sync across all peers.
         const createdUntitled = await guestA.createUntitledBuffer(
             "scratch: $sine('c4')\n",
         );
@@ -547,14 +557,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
 
         // The creator's edit builds on the host's insertion of the text, so
         // every peer holds one copy with the edit in it.
-        const creatorDoc = new Y.Doc();
-        Y.applyUpdate(creatorDoc, guestA.getDocState('untitled:1')!);
-        const beforeEdit = Y.encodeStateVector(creatorDoc);
-        creatorDoc.getText('content').insert(5, 'X');
-        guestA.applyLocalYjsUpdate(
-            'untitled:1',
-            Y.encodeStateAsUpdate(creatorDoc, beforeEdit),
-        );
+        editText(guestA, 'untitled:1', (text) => text.insert(5, 'X'));
         const editedUntitled = "scratXch: $sine('c4')\n";
         await waitFor(
             () =>
@@ -564,7 +567,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         expect(guestA.getDocContent('untitled:1')).toBe(editedUntitled);
 
         // Promote shared untitled buffer to a real workspace file
-        const promoted = await guestB.promoteUntitled(
+        const promoted = await host.promoteUntitled(
             'untitled:1',
             'promoted.sl',
             "scratch: $sine('e4')\n",
@@ -584,7 +587,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         );
 
         // Closing a shared editor removes it for all peers
-        await guestA.closeSharedEditor('promoted.sl');
+        await guestA.requestEditorClose('promoted.sl');
         await waitFor(
             () =>
                 !(host.getSnapshot().openEditors ?? []).includes(
@@ -760,7 +763,9 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         //    and show progress on both Host and Guest (only counting the 1 newly added uncached asset!).
         await fsp.writeFile(path.join(hostWorkspace, 'wavs', 'bigB.wav'), bigB);
         await host.refreshHostWorkspace();
-        await guest.writeFileContent(
+        await rewrite(
+            guest,
+            host,
             'main.sl',
             "trackA: $sampler('/wavs/bigA.wav', 5)\ntrackB: $sampler('/wavs/bigB.wav', 5)\n",
         );
@@ -809,7 +814,9 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         //    guest.cancelAssetSync() aborts the pending update WITHOUT stopping active playback!
         const bigC = randomBytes(1_000_000);
         await fsp.writeFile(path.join(hostWorkspace, 'wavs', 'bigC.wav'), bigC);
-        await guest.writeFileContent(
+        await rewrite(
+            guest,
+            host,
             'main.sl',
             "const dynamicBigC = '/wavs/' + 'big' + 'C.wav'\ntrackA: $sampler('/wavs/bigA.wav', 5)\ntrackC: $sampler(dynamicBigC, 5)\n",
         );

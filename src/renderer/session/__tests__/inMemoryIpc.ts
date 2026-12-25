@@ -1,21 +1,28 @@
 /** Stand-ins for the two directions of Electron IPC between a renderer and main. */
 
-/** Delivers calls in order, each in a later macrotask, as one IPC direction does. */
+/**
+ * Delivers calls in order, each in a macrotask of its own, as one IPC
+ * direction does. React settles between two of them.
+ */
 export class MessageQueue {
     private readonly queue: Array<() => void> = [];
     private scheduled = false;
 
     post(fn: () => void): void {
         this.queue.push(fn);
-        if (!this.scheduled) {
-            this.scheduled = true;
-            setImmediate(() => {
-                this.scheduled = false;
-                for (const next of this.queue.splice(0)) {
-                    next();
-                }
-            });
+        this.schedule();
+    }
+
+    private schedule(): void {
+        if (this.scheduled || this.queue.length === 0) {
+            return;
         }
+        this.scheduled = true;
+        setImmediate(() => {
+            this.queue.shift()!();
+            this.scheduled = false;
+            this.schedule();
+        });
     }
 }
 

@@ -975,25 +975,78 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     )
                     .toContain('// shared-untitled');
 
-                // Guest closes `Untitled-1` (dismiss unsaved dialog with "Don't Save") -> closes on Host too!
-                await guest.app.evaluate(({ dialog }) => {
-                    dialog.showMessageBox = async () => ({
-                        checkboxChecked: false,
-                        response: 1,
-                    });
-                });
+                // Only the Host saves: the Guest's shortcut says so, and its Save menu item is off.
+                await guest.window.keyboard.press(`${mod}+s`);
+                await expect(
+                    guest.window.getByText('Only the host can save files'),
+                ).toBeVisible();
+                const saveEnabled = ({ app }: Instance) =>
+                    app.evaluate(
+                        ({ Menu }) =>
+                            Menu.getApplicationMenu()?.getMenuItemById('save')
+                                ?.enabled,
+                    );
+                expect(await saveEnabled(guest)).toBe(false);
+                expect(await saveEnabled(host)).toBe(true);
+                expect(fs.readdirSync(hostWs).sort()).toEqual([
+                    'song.sl',
+                    'wavs',
+                ]);
+
+                // Guest asks to close the edited `untitled-1` -> it stays open until the Host answers.
                 await host.window
                     .getByRole('button', { name: 'Explorer' })
                     .click();
+                const hostUntitledItem = host.window.locator('.buffer-item', {
+                    hasText: /untitled-1/i,
+                });
+                const closePrompt = host.window.getByRole('alert', {
+                    name: 'Close untitled-1?',
+                });
                 await guestUntitledItem.locator('.close-button').click();
+                await expect(closePrompt).toContainText(
+                    'asked to close untitled-1. Save changes?',
+                );
+                await expect(guestUntitledItem).toBeVisible();
+                await closePrompt
+                    .getByRole('button', { name: 'Cancel' })
+                    .click();
+                await expect(
+                    guest.window.getByText('The host kept untitled-1 open'),
+                ).toBeVisible();
+                await expect(closePrompt).toHaveCount(0);
+                await expect(guestUntitledItem).toBeVisible();
+
+                await guestUntitledItem.locator('.close-button').click();
+                await closePrompt
+                    .getByRole('button', { name: "Don't Save" })
+                    .click();
                 await expect(guestUntitledItem).toHaveCount(0, {
                     timeout: 10_000,
                 });
-                await expect(
-                    host.window.locator('.buffer-item', {
-                        hasText: /untitled-1/i,
-                    }),
-                ).toHaveCount(0, { timeout: 10_000 });
+                await expect(hostUntitledItem).toHaveCount(0);
+                await expect(closePrompt).toHaveCount(0);
+
+                // The Host saves on the Guest's request: the edits reach the disk and the tab closes for both.
+                const songItem = ({ window }: Instance) =>
+                    window.locator('.buffer-item', { hasText: 'song.sl' });
+                await songItem(guest).click();
+                await guest.window.locator('.view-line').first().click();
+                await guest.window.keyboard.press('Home');
+                await guest.window.keyboard.insertText('// from the guest ');
+                const songPath = path.join(hostWs, 'song.sl');
+                await songItem(guest).hover();
+                await songItem(guest).locator('.close-button').click();
+                await host.window
+                    .getByRole('alert', { name: 'Close song.sl?' })
+                    .getByRole('button', { exact: true, name: 'Save' })
+                    .click();
+                for (const peer of [host, guest]) {
+                    await expect(songItem(peer)).toHaveCount(0);
+                }
+                expect(fs.readFileSync(songPath, 'utf8')).toContain(
+                    '// from the guest ',
+                );
             } catch (err) {
                 if (host.logs.length > 0) {
                     console.log('--- HOST LOGS ---\n' + host.logs.join('\n'));
@@ -1089,6 +1142,126 @@ base.describe('Multiplayer 2-instance E2E', () => {
                         barBefore,
                     );
                 }
+            } finally {
+                await Promise.all([host.close(), guest.close()]);
+                for (const ws of workspaces) {
+                    fs.rmSync(ws, { force: true, recursive: true });
+                }
+            }
+        },
+    );
+
+    base(
+        "cancelling a queued update takes back only the canceller's own",
+        async () => {
+            const workspaces = ['host', 'guest'].map((tag) =>
+                fs.mkdtempSync(path.join(os.tmpdir(), `modular-mp-${tag}-ws-`)),
+            );
+            // At 40 BPM a bar lasts 6 s, long enough to queue and cancel in.
+            fs.writeFileSync(
+                path.join(workspaces[0], 'song.sl'),
+                "$setTempo(40)\nbass: $saw('c2')\n",
+            );
+            const [host, guest] = await Promise.all([
+                launchInstance('host', workspaces[0]),
+                launchInstance('guest', workspaces[1]),
+            ]);
+            const tracks = ({ window }: Instance) =>
+                window.evaluate(() =>
+                    window
+                        .__TEST_API__!.getVuOutputs()
+                        .map((o) => o.key)
+                        .filter((key) => ['bass', 'hat', 'pad'].includes(key))
+                        .sort(),
+                );
+            const text = ({ window }: Instance) =>
+                window.evaluate(() => window.__TEST_API__!.getEditorValue());
+            /** Adds a track in `peer`'s editor and queues it for the next bar. */
+            const queueTrack = async (peer: Instance, line: string) => {
+                const others = peer === host ? guest : host;
+                await peer.window.locator('.view-line').first().click();
+                await peer.window.keyboard.press(
+                    process.platform === 'darwin'
+                        ? 'Meta+ArrowDown'
+                        : 'Control+End',
+                );
+                await peer.window.keyboard.insertText(`${line}\n`);
+                await expect.poll(() => text(others)).toContain(line);
+                await peer.window
+                    .getByRole('button', { name: /update/i })
+                    .first()
+                    .click();
+            };
+            const lastUpdate = ({ window }: Instance) =>
+                window.evaluate(async () => {
+                    const t =
+                        await window.electronAPI.synthesizer.getTransportState();
+                    return {
+                        applied: t.lastAppliedUpdateId,
+                        cancelled: t.lastCancelledUpdateId,
+                        queued: t.hasQueuedUpdate,
+                    };
+                });
+            /** Leaves most of a bar to queue and cancel in. */
+            const nextBarStart = () =>
+                expect
+                    .poll(
+                        () =>
+                            host.window.evaluate(async () => {
+                                const { synthesizer } = window.electronAPI;
+                                return (await synthesizer.getTransportState())
+                                    .barPhase;
+                            }),
+                        { intervals: [50], timeout: 15_000 },
+                    )
+                    .toBeLessThan(0.15);
+            const queued = async (peer: Instance) =>
+                (await lastUpdate(peer)).queued;
+            try {
+                await connect(host, guest);
+                await host.window.evaluate(() =>
+                    window.__TEST_API__!.executePatch(),
+                );
+                for (const peer of [host, guest]) {
+                    await expect
+                        .poll(() => tracks(peer), { timeout: 30_000 })
+                        .toEqual(['bass']);
+                }
+
+                await nextBarStart();
+                await queueTrack(guest, "pad: $sine('e3')");
+                for (const peer of [host, guest]) {
+                    await expect.poll(() => queued(peer)).toBe(true);
+                }
+                // The Host's own cancel leaves the Guest's update queued.
+                await host.window.keyboard.press('Control+\\');
+                await expect(
+                    host.window.getByText('You can only cancel your own'),
+                ).toBeVisible();
+                expect(await queued(guest)).toBe(true);
+
+                await guest.window.keyboard.press('Control+\\');
+                for (const peer of [host, guest]) {
+                    await expect.poll(() => queued(peer)).toBe(false);
+                    expect(await tracks(peer)).toEqual(['bass']);
+                }
+
+                // Both queue one; taking the Guest's back leaves the Host's.
+                await nextBarStart();
+                await guest.window
+                    .getByRole('button', { name: /update/i })
+                    .first()
+                    .click();
+                await expect.poll(() => queued(host)).toBe(true);
+                await queueTrack(host, "hat: $sine('e5')");
+                await expect.poll(() => queued(guest)).toBe(true);
+                await guest.window.keyboard.press('Control+\\');
+                for (const peer of [host, guest]) {
+                    await expect
+                        .poll(() => tracks(peer), { timeout: 15_000 })
+                        .toEqual(['bass', 'hat']);
+                }
+                expect(await text(host)).toContain('pad:');
             } finally {
                 await Promise.all([host.close(), guest.close()]);
                 for (const ws of workspaces) {

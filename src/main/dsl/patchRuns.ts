@@ -12,21 +12,31 @@ export class PatchRuns {
     constructor(private readonly workspace: () => string | null) {}
 
     /**
-     * Compiles with `compile`, then runs what it gave with `apply`. Null when
-     * something ended the run first, which aborts the signal `compile` gets so
-     * that it settles at once. `queued` runs start at a bar or a beat.
+     * Compiles with `compile`, then runs what it gave with `apply`. Null as
+     * soon as something ends the run first, whatever `compile` then comes to;
+     * the signal it gets aborts. `queued` runs start at a bar or a beat.
+     * `compile` begins before the run that waits ends, so a download both
+     * need carries on.
      */
     async run<C, R>(
         queued: boolean,
         compile: (signal: AbortSignal) => Promise<C>,
         apply: (compiled: C) => R,
     ): Promise<R | null> {
-        this.cancel();
         const run = { ended: new AbortController(), queued };
+        const { signal } = run.ended;
+        const compiling = compile(signal);
+        this.cancel();
         this.waiting = run;
         const root = this.workspace();
-        const compiled = await compile(run.ended.signal);
-        if (this.waiting !== run) {
+        const ended = new Promise<null>((resolve) => {
+            signal.addEventListener('abort', () => resolve(null));
+        });
+        const outcome = await Promise.race([
+            ended,
+            compiling.then((compiled) => ({ compiled })),
+        ]);
+        if (!outcome || this.waiting !== run) {
             return null;
         }
         const { changes } = this;
@@ -34,7 +44,7 @@ export class PatchRuns {
         if (this.workspace() !== root) {
             return null;
         }
-        const result = apply(compiled);
+        const result = apply(outcome.compiled);
         for (const change of changes) {
             try {
                 change();

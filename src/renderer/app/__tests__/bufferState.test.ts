@@ -31,6 +31,7 @@ const untitled = (id: string, content = 'draft'): EditorBuffer => ({
 const A = '/w/a.sl';
 const B = '/w/b.sl';
 const C = '/w/c.sl';
+const D = '/w/d.sl';
 
 const state = (
     buffers: EditorBuffer[],
@@ -262,6 +263,34 @@ describe('renameFile', () => {
     });
 });
 
+describe('an untitled buffer another peer opened', () => {
+    const open = (savedContent: string) =>
+        bufferReducer(state([], undefined), {
+            activate: true,
+            content: 'draft',
+            id: 'untitled-3',
+            savedContent,
+            type: 'openRemoteUntitled',
+        });
+
+    test('is dirty when it was already edited', () => {
+        expect(open('patch').buffers[0].dirty).toBe(true);
+        expect(open('draft').buffers[0].dirty).toBe(false);
+    });
+
+    test('turns dirty with an edit, not with the text it already has', () => {
+        const opened = open('draft');
+        const edit = (content: string) =>
+            bufferReducer(opened, {
+                bufferId: 'untitled-3',
+                content,
+                type: 'remoteEdit',
+            }).buffers[0].dirty;
+        expect(edit('draft')).toBe(false);
+        expect(edit('draft!')).toBe(true);
+    });
+});
+
 describe('saveUntitledAs', () => {
     const save: BufferAction = {
         filePath: A,
@@ -370,7 +399,7 @@ describe('disk content', () => {
 });
 
 describe('discardUnsavedFiles', () => {
-    test('dirty file buffers close; clean files and untitled buffers stay', () => {
+    test('the named dirty files close; other dirty files, clean ones and untitled buffers stay', () => {
         const next = run(
             state(
                 [
@@ -378,12 +407,13 @@ describe('discardUnsavedFiles', () => {
                     file(B, { dirty: true }),
                     untitled('untitled-1'),
                     file(C),
+                    file(D, { dirty: true }),
                 ],
                 B,
             ),
-            { type: 'discardUnsavedFiles' },
+            { filePaths: [A, B, C], type: 'discardUnsavedFiles' },
         );
-        expect(ids(next)).toEqual(['untitled-1', C]);
+        expect(ids(next)).toEqual(['untitled-1', C, D]);
         expect(next.activeBufferId).toBe('untitled-1');
     });
 });

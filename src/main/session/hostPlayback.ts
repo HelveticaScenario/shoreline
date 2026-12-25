@@ -16,23 +16,26 @@ import {
 import { cachedFacetParamResolver } from './facetParamResolver';
 import type { AdoptedRun } from './hostAdoptPlaying';
 import {
-    commitControlToRegistry,
-    patchRunSource,
+    commitControls,
+    type ControlEdit,
     type LiveControlCommitOptions,
 } from './hostCommittedControl';
+import {
+    commitControlTo,
+    nothingPlaying,
+    remapPlaying,
+    withoutPath,
+    type PlayingState,
+} from './hostQueuedRuns';
 import { resetSwitchToAwait, scheduleRunClock } from './hostRunClock';
 import { buildRunCommand } from './hostRunCommand';
+import { HostRunQueue, type CancelledRuns } from './hostRunQueue';
 import {
     mergedRunSource,
     prepareScopedRun,
     type PreparedRun,
 } from './hostRunScope';
-import {
-    deleteMapKeysUnder,
-    matchesOrUnder,
-    remapMapKeys,
-    remapPath,
-} from './sessionPathMaps';
+import { parseTree, type ParsedText } from './hostSlotTree';
 import type {
     PlaybackValidationResult,
     SessionHostBridge,
@@ -45,30 +48,24 @@ const DEFAULT_TRANSPORT = { denominator: 4, numerator: 4, tempo: 120 };
  * Authoritative Host clock timeline and playback sequencer.
  */
 export class HostPlaybackController {
-    private clock: SessionClockState = defaultClock();
+    /** What the last committed run plays, though it may wait for its bar. */
+    private committed: PlayingState = nothingPlaying(defaultClock(), null);
     private playbackSeq = 0;
-    private lastPlayback: SessionPlaybackCommand | null = null;
-    private activeBufferPath: string | null = null;
-    private readonly committedRegistries = new Map<string, SlotRegistry>();
     /** What the validation of each prepared run that passed it gave. */
     private readonly validations = new WeakMap<
         PreparedRun,
         PlaybackValidationResult
     >();
     /**
-     * Control edits committed into the latest prepared run's buffer since it
-     * was prepared, which its commit replays over its own merge so a run that
-     * waited on validation or the prepare barrier never reverts them.
+     * Control edits made in any buffer since the run in flight began, in
+     * order. Its text and its merge each keep those made after them, so a run
+     * that waits on validation or the prepare barrier never reverts one.
      */
-    private controlsSincePrepare: {
-        prepared: PreparedRun;
-        path: string;
-        edits: Array<{
-            intent: SemanticControlIntent;
-            options: LiveControlCommitOptions;
-        }>;
-    } | null = null;
+    private controls: ControlEdit[] | null = null;
+    /** The `controlMark` of each prepared run's merge. */
+    private readonly mergeMarks = new WeakMap<PreparedRun, number>();
 
+    private readonly queue: HostRunQueue;
     private readonly paramResolver: () => FacetParamResolver | undefined;
 
     constructor(
@@ -78,26 +75,39 @@ export class HostPlaybackController {
         ) => void,
     ) {
         this.paramResolver = cachedFacetParamResolver(bridge.getSchemas);
+        this.queue = new HostRunQueue(
+            () => this.landingMs(),
+            this.paramResolver,
+        );
     }
 
     getClock(): SessionClockState {
-        return settleClockAtHostMs(this.clock, Date.now());
-    }
-
-    isPlaying(): boolean {
-        return this.clock.playing;
+        return settleClockAtHostMs(this.committed.clock, Date.now());
     }
 
     getActiveBufferPath(): string | null {
-        return this.clock.playing ? this.activeBufferPath : null;
+        return this.committed.bufferPath;
     }
 
     isPlayingBuffer(normalizedPath: string): boolean {
-        return this.clock.playing && this.activeBufferPath === normalizedPath;
+        return this.committed.bufferPath === normalizedPath;
+    }
+
+    /** The buffer still heard while a switch to another waits for its bar. */
+    getSoundingPath(): string | null {
+        return this.queue.getSoundingPath(Date.now());
+    }
+
+    /** Whether the engines play `normalizedPath`, or do from the next bar. */
+    isHeard(normalizedPath: string): boolean {
+        return (
+            this.isPlayingBuffer(normalizedPath) ||
+            this.getSoundingPath() === normalizedPath
+        );
     }
 
     getLastPlayback(): SessionPlaybackCommand | null {
-        return this.lastPlayback;
+        return this.committed.lastPlayback;
     }
 
     /**
@@ -110,8 +120,8 @@ export class HostPlaybackController {
         lastPlayback: SessionPlaybackCommand | null;
     } {
         const now = Date.now();
-        const clock = settleClockAtHostMs(this.clock, now);
-        const last = this.lastPlayback;
+        const clock = settleClockAtHostMs(this.committed.clock, now);
+        const last = this.committed.lastPlayback;
         if (last?.kind !== 'run' || last.atBar === undefined) {
             return { clock, lastPlayback: last };
         }
@@ -139,80 +149,135 @@ export class HostPlaybackController {
         trigger: QueuedTrigger,
     ): number | null {
         const now = Date.now();
-        const settled = settleClockAtHostMs(this.clock, now);
         return resetSwitchToAwait(
-            settled,
+            settleClockAtHostMs(this.committed.clock, now),
             now,
             trigger,
-            this.isSwitchingTo(settled, normalizedPath),
+            this.isSwitchingTo(normalizedPath),
         );
     }
 
-    private isSwitchingTo(
-        settled: SessionClockState,
-        normalizedPath: string,
-    ): boolean {
-        return (
-            settled.playing &&
-            this.activeBufferPath !== null &&
-            this.activeBufferPath !== normalizedPath
-        );
+    private isSwitchingTo(normalizedPath: string): boolean {
+        const { bufferPath } = this.committed;
+        return bufferPath !== null && bufferPath !== normalizedPath;
     }
 
     /** Takes `run`, the patch the engine already plays, as the session's first run. */
     adopt(run: AdoptedRun): void {
-        this.clock = run.clock;
-        this.activeBufferPath = run.bufferPath;
-        this.committedRegistries.clear();
-        this.committedRegistries.set(run.bufferPath, run.registry);
-        this.lastPlayback = { ...run.command, seq: ++this.playbackSeq };
+        const { bufferPath, clock, command, registry } = run;
+        this.committed = {
+            bufferPath,
+            clock,
+            lastPlayback: { ...command, seq: ++this.playbackSeq },
+            registry,
+        };
+        this.queue.forget();
     }
 
-    publishInitialClock(): void {
-        this.bridge.onClockConfig(toLocalClockConfig(this.clock, 0));
+    /** Whether an update waits for its bar. */
+    hasQueued(): boolean {
+        return this.queue.waiting(Date.now()) !== null;
+    }
+
+    /** When the last run lands, or landed. */
+    private landingMs(): number {
+        const last = this.committed.lastPlayback;
+        return last?.kind === 'run' && last.atBar !== undefined
+            ? hostMsAtBar(last.clock, last.atBar)
+            : 0;
+    }
+
+    getOwed(): ReturnType<HostRunQueue['getOwed']> {
+        return this.queue.getOwed();
+    }
+
+    forgetOwed(): void {
+        this.queue.forgetOwed();
+    }
+
+    /**
+     * Takes `senderId`'s runs out of the update waiting for its bar. The
+     * engines drop that update, what plays becomes the baseline again, and
+     * everyone else's runs in it are owed.
+     */
+    cancelQueued(senderId: string): Omit<CancelledRuns, 'restored'> {
+        const now = Date.now();
+        const { restored, ...cancelled } = this.queue.cancel(
+            senderId,
+            this.committed,
+            now,
+        );
+        if (restored) {
+            this.restore(restored, senderId, now);
+        }
+        return cancelled;
+    }
+
+    /** Has every engine drop the queued update and play `restored` on. */
+    private restore(
+        restored: PlayingState,
+        senderId: string,
+        now: number,
+    ): void {
+        const { lastPlayback } = restored;
+        if (lastPlayback?.kind !== 'run') {
+            this.sendStop(senderId);
+            return;
+        }
+        const clock = settleClockAtHostMs(restored.clock, now);
+        this.committed = { ...restored, clock };
+        const { bufferPath, seq, source } = lastPlayback;
+        this.send({
+            clock: { ...clock },
+            kind: 'cancel',
+            playing: { bufferPath, seq, source },
+            senderId,
+            seq: ++this.playbackSeq,
+        });
+    }
+
+    /**
+     * Sends what was just committed: the clock it needs, then the command to
+     * the guests, then to the host's own engine.
+     */
+    private send(command: SessionPlaybackCommand): void {
+        this.publishClock();
+        this.broadcastPlayback(command);
+        this.bridge.onPlaybackCommand(command);
+    }
+
+    publishClock(): void {
+        this.bridge.onClockConfig(toLocalClockConfig(this.committed.clock, 0));
+    }
+
+    /** The run that queues the owed ones again: their merge, with no new text. */
+    prepareOwed(): PreparedRun {
+        const prepared = this.queue.prepareOwed(this.committed);
+        this.mergeMarks.set(prepared, this.controlMark());
+        return prepared;
+    }
+
+    private committedRegistry(path: string): SlotRegistry | null {
+        const { bufferPath, registry } = this.committed;
+        return bufferPath === path ? registry : null;
     }
 
     remapPath(oldNorm: string, newNorm: string): void {
-        if (this.activeBufferPath) {
-            this.activeBufferPath = remapPath(
-                this.activeBufferPath,
-                oldNorm,
-                newNorm,
-            );
-        }
-        if (this.lastPlayback?.kind === 'run') {
-            this.lastPlayback = {
-                ...this.lastPlayback,
-                bufferPath: remapPath(
-                    this.lastPlayback.bufferPath,
-                    oldNorm,
-                    newNorm,
-                ),
-            };
-        }
-        remapMapKeys(this.committedRegistries, oldNorm, newNorm);
+        this.committed = remapPlaying(this.committed, oldNorm, newNorm);
+        this.queue.remapPath(oldNorm, newNorm);
     }
 
     deletePath(normalized: string): void {
-        if (
-            this.activeBufferPath &&
-            matchesOrUnder(this.activeBufferPath, normalized)
-        ) {
-            this.activeBufferPath = null;
-        }
-        if (
-            this.lastPlayback?.kind === 'run' &&
-            matchesOrUnder(this.lastPlayback.bufferPath, normalized)
-        ) {
-            this.lastPlayback = null;
-        }
-        deleteMapKeysUnder(this.committedRegistries, normalized);
+        this.committed = withoutPath(this.committed, normalized);
+        this.queue.deletePath(normalized);
     }
 
     getCommittedSlotSources(
         normalizedPath: string,
     ): ReadonlyMap<string, string> | null {
-        const reg = this.committedRegistries.get(normalizedPath);
+        const reg =
+            this.committedRegistry(normalizedPath) ??
+            this.queue.getSoundingRegistry(normalizedPath, Date.now());
         if (!reg) {
             return null;
         }
@@ -227,45 +292,50 @@ export class HostPlaybackController {
      * Reflect a live-applied UI control edit (mute/solo, slider, toggle, gain,
      * pan, send, EQ, keyframes) in the playing buffer's committed baseline so
      * it is never marked dirty/claimed and cannot be reverted by another peer's
-     * scoped patch run.
+     * scoped patch run. Returns whether that baseline changed.
      */
     applyLiveControlToCommitted(
         normalizedPath: string,
         intent: SemanticControlIntent,
         options: LiveControlCommitOptions = {},
     ): boolean {
-        if (!this.isPlayingBuffer(normalizedPath)) {
-            return false;
+        const edit = { intent, options, path: normalizedPath };
+        this.controls?.push(edit);
+        this.queue.applyControl(edit);
+        return commitControlTo(this.committed, edit);
+    }
+
+    /** Where the control edits made from here on start, for the run in flight. */
+    controlMark(): number {
+        this.controls ??= [];
+        return this.controls.length;
+    }
+
+    /** Stops noting control edits, as no run is in flight. */
+    forgetControls(): void {
+        this.controls = null;
+    }
+
+    private controlsSince(mark: number, path: string): ControlEdit[] {
+        return (this.controls ?? [])
+            .slice(mark)
+            .filter((edit) => edit.path === path);
+    }
+
+    /** `text` of `path`, read at `mark`, with the control edits made since. */
+    withControlsSince(
+        mark: number,
+        path: string,
+        text: ParsedText,
+    ): ParsedText {
+        const edits = this.controlsSince(mark, path);
+        if (edits.length === 0) {
+            return text;
         }
-        const reg = this.committedRegistries.get(normalizedPath);
-        if (!reg) {
-            return false;
-        }
-        const committed = commitControlToRegistry(reg, intent, options);
-        if (!committed) {
-            return false;
-        }
-        if (this.controlsSincePrepare?.path === normalizedPath) {
-            this.controlsSincePrepare.edits.push({ intent, options });
-        }
-        if (
-            this.lastPlayback?.kind === 'run' &&
-            this.lastPlayback.bufferPath === normalizedPath
-        ) {
-            const nextSource = patchRunSource(
-                this.lastPlayback.source,
-                committed,
-                intent,
-                options,
-            );
-            if (nextSource !== null) {
-                this.lastPlayback = {
-                    ...this.lastPlayback,
-                    source: nextSource,
-                };
-            }
-        }
-        return true;
+        const slots = new SlotRegistry();
+        slots.commit(slots.planMerge(text.tree).nextCommitted);
+        const source = commitControls(slots, text.source, edits);
+        return { source, tree: parseTree(source) };
     }
 
     /** `sourceTree`, when given, is `source` already parsed. */
@@ -275,29 +345,15 @@ export class HostPlaybackController {
         editsOfOthers: ReadonlySet<string> = new Set(),
         sourceTree?: PatchDocumentTree,
     ): PreparedRun {
-        // A buffer without a baseline gets a detached registry that joins
-        // `committedRegistries` only when `finalizeRun` commits it, so a run
-        // that fails or is superseded leaves every baseline untouched.
-        const registry =
-            this.committedRegistries.get(normalizedPath) ?? new SlotRegistry();
         const prepared = prepareScopedRun(
-            registry,
+            this.committedRegistry(normalizedPath) ?? new SlotRegistry(),
             source,
             editsOfOthers,
             this.paramResolver,
             sourceTree,
         );
-        this.controlsSincePrepare = {
-            edits: [],
-            path: normalizedPath,
-            prepared,
-        };
+        this.mergeMarks.set(prepared, this.controlMark());
         return prepared;
-    }
-
-    /** Stops recording control edits for a prepared run that will not commit. */
-    forgetPrepared(): void {
-        this.controlsSincePrepare = null;
     }
 
     /**
@@ -316,66 +372,65 @@ export class HostPlaybackController {
         return { effectiveSource: mergedRunSource(prepared, plan), plan };
     }
 
+    /** `isRequeue` marks the run that queues the owed ones again. */
     finalizeRun(
         normalizedPath: string,
         trigger: QueuedTrigger,
         senderId: string,
         prepared: PreparedRun,
+        isRequeue = false,
     ): SessionPlaybackCommand {
-        const merged = this.resolveMerge(prepared);
-        const { plan } = merged;
-        prepared.registry.commit(plan.nextCommitted);
-        let effectiveSource = merged.effectiveSource;
-        const replayed =
-            this.controlsSincePrepare?.prepared === prepared
-                ? this.controlsSincePrepare.edits
-                : [];
-        this.controlsSincePrepare = null;
-        for (const { intent, options } of replayed) {
-            const committed = commitControlToRegistry(
-                prepared.registry,
-                intent,
-                options,
-            );
-            if (committed) {
-                effectiveSource =
-                    patchRunSource(
-                        effectiveSource,
-                        committed,
-                        intent,
-                        options,
-                    ) ?? effectiveSource;
-            }
-        }
-        // Only the playing buffer keeps a committed baseline.
-        this.committedRegistries.clear();
-        this.committedRegistries.set(normalizedPath, prepared.registry);
-
+        const { effectiveSource, plan } = this.resolveMerge(prepared);
         const now = Date.now();
-        const settled = settleClockAtHostMs(this.clock, now);
-        const scheduled = scheduleRunClock(
+        const playing = this.queue.waiting(now)?.playing ?? this.committed;
+        const before = prepared.registry.snapshots;
+        const registry = new SlotRegistry();
+        registry.commit(plan.nextCommitted);
+        const source = commitControls(
+            registry,
+            effectiveSource,
+            this.controlsSince(this.mergeMarks.get(prepared)!, normalizedPath),
+        );
+        const runs = this.queue.takeRuns(
+            isRequeue
+                ? null
+                : {
+                      after: registry.snapshots,
+                      before: before.size > 0 ? before : null,
+                      bufferPath: normalizedPath,
+                      senderId,
+                      trigger,
+                  },
+        );
+
+        const settled = settleClockAtHostMs(this.committed.clock, now);
+        const { atBar, clock } = scheduleRunClock(
             settled,
             now,
             trigger,
             this.validations.get(prepared)?.transport ?? DEFAULT_TRANSPORT,
-            this.isSwitchingTo(settled, normalizedPath),
+            this.isSwitchingTo(normalizedPath),
         );
-        this.clock = scheduled.clock;
+        const isWaiting =
+            settled.playing && trigger !== 'Immediate' && atBar !== undefined;
+        this.queue.setQueued(isWaiting ? { playing, runs } : null);
 
         const command = buildRunCommand({
-            atBar: scheduled.atBar,
+            atBar,
             bufferPath: normalizedPath,
-            clock: this.clock,
+            clock,
             senderId,
             seq: ++this.playbackSeq,
-            source: effectiveSource,
+            source,
             trigger,
         });
-        this.activeBufferPath = normalizedPath;
-        this.lastPlayback = command;
-        this.bridge.onClockConfig(toLocalClockConfig(this.clock, 0));
-        this.broadcastPlayback(command);
-        this.bridge.onPlaybackCommand(command);
+        this.committed = {
+            bufferPath: normalizedPath,
+            clock,
+            lastPlayback: command,
+            registry,
+        };
+        this.send(command);
         return command;
     }
 
@@ -400,11 +455,14 @@ export class HostPlaybackController {
     }
 
     stop(senderId: string): SessionPlaybackCommand {
-        this.activeBufferPath = null;
-        this.committedRegistries.clear();
+        this.queue.forget();
+        return this.sendStop(senderId);
+    }
+
+    private sendStop(senderId: string): SessionPlaybackCommand {
         const now = Date.now();
-        const settled = settleClockAtHostMs(this.clock, now);
-        this.clock = {
+        const settled = settleClockAtHostMs(this.committed.clock, now);
+        const clock: SessionClockState = {
             denominator: settled.denominator,
             numerator: settled.numerator,
             originBar: barAtHostMs(settled, now),
@@ -414,15 +472,13 @@ export class HostPlaybackController {
             tempo: settled.tempo,
         };
         const command: SessionPlaybackCommand = {
-            clock: { ...this.clock },
+            clock: { ...clock },
             kind: 'stop',
             senderId,
             seq: ++this.playbackSeq,
         };
-        this.lastPlayback = command;
-        this.bridge.onClockConfig(toLocalClockConfig(this.clock, 0));
-        this.broadcastPlayback(command);
-        this.bridge.onPlaybackCommand(command);
+        this.committed = nothingPlaying(clock, command);
+        this.send(command);
         return command;
     }
 }

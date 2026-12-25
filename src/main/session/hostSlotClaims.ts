@@ -8,8 +8,10 @@ import { HostFacetTracker } from './hostFacetTracker';
 import type { HostPlaybackController } from './hostPlayback';
 import { isSlotBroken } from './hostSlotTree';
 import { normalizeRelativePath } from './hostWorkspaceFs';
+import type { PendingOwners } from './pendingFacets';
 import type { ControlMessage } from './protocolSchemas';
 import type { DocTextMutation } from './docTextMutation';
+import { remapMapKeys } from './sessionPathMaps';
 import type { WorkspaceDocStore } from './workspaceDoc';
 
 export interface HostSlotClaimsDeps {
@@ -30,6 +32,8 @@ export class HostSlotClaims {
     private readonly controlLocks = new HostControlLockStore();
     private controlLockPruneTimer: ReturnType<typeof setInterval> | null = null;
     private readonly facetTracker: HostFacetTracker;
+    /** Who owned the pending edits before each run the queued update holds. */
+    private ownersBeforeRuns: PendingOwners[] = [];
 
     constructor(private readonly deps: HostSlotClaimsDeps) {
         this.facetTracker = new HostFacetTracker(deps.getSchemas);
@@ -79,11 +83,15 @@ export class HostSlotClaims {
         }
     }
 
-    /** Whether `text` of `normalized` parses whole, every slot of it. */
+    /**
+     * Whether `text` of `normalized` parses whole, every slot of it. True in a
+     * buffer nobody hears: it runs whole, so nothing reads its edit history.
+     */
     parsesWhole(normalized: string, text: string): boolean {
-        return !this.facetTracker
-            .treeOf(normalized, text)
-            .slots.some(isSlotBroken);
+        return (
+            !this.deps.playback.isHeard(normalized) ||
+            !this.facetTracker.treeOf(normalized, text).slots.some(isSlotBroken)
+        );
     }
 
     /** The live text of `normalized` parsed, reusing the last edit's tree. */
@@ -91,14 +99,20 @@ export class HostSlotClaims {
         return this.facetTracker.treeOf(normalized, text);
     }
 
-    /** Attributes a text edit in the playing buffer to its author. */
+    /**
+     * Attributes a text edit in a buffer being heard to its author. In one
+     * about to give way to another buffer nobody is shown who, but a cancel
+     * that keeps it playing needs to know.
+     */
     handleTextMutation(mutation: DocTextMutation): void {
-        const committed = this.deps.playback.getCommittedSlotSources(
-            mutation.filePath,
+        const { playback } = this.deps;
+        const isShown = playback.isPlayingBuffer(mutation.filePath);
+        const changed = this.facetTracker.handleMutation(
+            mutation,
+            playback.getCommittedSlotSources(mutation.filePath),
+            isShown ? this.claims : new HostClaimStore(),
         );
-        if (
-            this.facetTracker.handleMutation(mutation, committed, this.claims)
-        ) {
+        if (isShown && changed) {
             this.broadcastClaims();
         }
     }
@@ -168,16 +182,54 @@ export class HostSlotClaims {
     }
 
     /**
-     * Settles claims after a run commits: those of other buffers end, and
-     * the edits that now play stop being pending.
+     * Settles claims once `normalized` plays: those of other buffers end, and
+     * the edits that play stop being pending.
      */
     settleCommittedRun(normalized: string): void {
-        this.facetTracker.clearExcept(normalized);
+        const { playback } = this.deps;
+        this.facetTracker.clearExcept([
+            normalized,
+            playback.getSoundingPath(),
+            playback.getOwed()?.bufferPath ?? null,
+        ]);
         const cleared = this.claims.clearExcept(normalized);
         const settled = this.syncCommitted(normalized);
         if (cleared || settled) {
             this.broadcastClaims();
         }
+    }
+
+    /** Notes who owns the pending edits, as a run is about to be committed. */
+    noteOwnersBeforeRun(): void {
+        if (!this.deps.playback.hasQueued()) {
+            this.ownersBeforeRuns = [];
+        }
+        this.ownersBeforeRuns.push(this.facetTracker.captureOwners());
+    }
+
+    /**
+     * Settles claims after a queued update is cancelled: its edits are
+     * pending again for who made them, in the buffer that goes on playing and
+     * the one that others' runs are about to switch to again.
+     */
+    settleCancelledRun(): void {
+        const { docs, playback } = this.deps;
+        const normalized = playback.getActiveBufferPath();
+        if (normalized === null) {
+            this.clearForStop();
+            return;
+        }
+        const owed = playback.getOwed();
+        const paths = owed ? [normalized, owed.bufferPath] : [normalized];
+        for (const path of paths) {
+            const text = docs.getContent(path);
+            if (text !== null) {
+                for (const owners of this.ownersBeforeRuns.toReversed()) {
+                    this.facetTracker.restoreOwners(path, text, owners);
+                }
+            }
+        }
+        this.settleCommittedRun(normalized);
     }
 
     /** Forgets every edit and claim when playback stops. */
@@ -203,6 +255,9 @@ export class HostSlotClaims {
 
     remapFacets(oldNorm: string, newNorm: string): void {
         this.facetTracker.remapPath(oldNorm, newNorm);
+        for (const owners of this.ownersBeforeRuns) {
+            remapMapKeys(owners, oldNorm, newNorm);
+        }
     }
 
     remapClaimsAndLocks(oldNorm: string, newNorm: string): void {

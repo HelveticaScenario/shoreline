@@ -25,15 +25,29 @@ function applyOpenEditorsReply(
     }
 }
 
-export async function requestEditorTabChange(
+export async function requestEditorOpen(
     mirror: GuestEditorsMirror,
-    method: 'openSharedEditor' | 'closeSharedEditor',
     relativePath: string,
 ): Promise<void> {
-    const res = (await mirror.transport.sendRpc(method, {
+    const res = (await mirror.transport.sendRpc('openSharedEditor', {
         path: normalizeRelativePath(relativePath),
     })) as OpenEditorsReply;
     applyOpenEditorsReply(mirror, res);
+}
+
+/**
+ * Asks the host to close a tab. Returns whether the host's user has to decide,
+ * which they do when it has unsaved edits.
+ */
+export async function requestEditorClose(
+    mirror: GuestEditorsMirror,
+    relativePath: string,
+): Promise<boolean> {
+    const res = (await mirror.transport.sendRpc('closeSharedEditor', {
+        path: normalizeRelativePath(relativePath),
+    })) as OpenEditorsReply & { asked: boolean };
+    applyOpenEditorsReply(mirror, res);
+    return res.asked;
 }
 
 /**
@@ -55,20 +69,4 @@ export async function requestUntitledBuffer(
     );
     applyOpenEditorsReply(mirror, res);
     return { path: res.path };
-}
-
-export async function requestPromoteUntitled(
-    mirror: GuestEditorsMirror,
-    untitledPath: string,
-    filePath: string,
-    content: string,
-): Promise<{ path: string; savedContent: string }> {
-    const res = (await mirror.transport.sendRpc('promoteUntitled', {
-        content,
-        filePath: normalizeRelativePath(filePath),
-        untitledPath: normalizeRelativePath(untitledPath),
-    })) as { path: string; savedContent: string };
-    mirror.docs.rename(normalizeRelativePath(untitledPath), res.path);
-    mirror.docs.markSaved(res.path, res.savedContent);
-    return res;
 }

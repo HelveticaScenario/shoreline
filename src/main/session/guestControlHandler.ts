@@ -242,6 +242,9 @@ export function handleGuestHostMessage(
             ctx.assetSync = msg.state;
             ctx.emitState();
             break;
+        case 'notice':
+            ctx.bridge.onNotice?.(msg.notice);
+            break;
         case 'hostLeaving':
             if (!ctx.disposed) {
                 ctx.onDisconnect('Host ended the session');

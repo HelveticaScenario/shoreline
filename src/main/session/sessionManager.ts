@@ -3,9 +3,11 @@ import Hyperswarm from 'hyperswarm';
 import type {
     ControlCommitResult,
     HostSessionOptions,
+    InitialHostBuffer,
     JoinSessionOptions,
     RemoteCursorState,
     SemanticControlIntent,
+    SessionCancelRunResult,
     SessionControlApplyEvent,
     SessionPlaybackCommand,
     SessionPlaybackRunResult,
@@ -87,6 +89,15 @@ export class SessionManager {
             throw new Error('No active session');
         }
         return this.active;
+    }
+
+    /** The hosted session, for what only the host does. */
+    private requireHost(): HostSession {
+        const active = this.requireActive();
+        if (!(active instanceof HostSession)) {
+            throw new Error('Only the host can do that in this session');
+        }
+        return active;
     }
 
     getSnapshot(): SessionSnapshot {
@@ -308,9 +319,39 @@ export class SessionManager {
         );
     }
 
-    closeSharedEditor(relativePath: string): Promise<void> {
+    /** Closes a tab for everyone; `discard` drops a file's unsaved edits. */
+    closeSharedEditor(
+        relativePath: string,
+        discard: boolean,
+    ): Promise<boolean> {
         return Promise.resolve().then(() =>
-            this.requireActive().closeSharedEditor(relativePath),
+            this.requireHost().closeSharedEditor(relativePath, discard),
+        );
+    }
+
+    /**
+     * Asks the host to close a tab. Returns whether the host's user has to
+     * decide, which they do when it has unsaved edits.
+     */
+    requestEditorClose(relativePath: string): Promise<boolean> {
+        return Promise.resolve().then(() => {
+            const active = this.requireActive();
+            if (!(active instanceof GuestSession)) {
+                throw new Error('Only a guest asks the host to close a tab');
+            }
+            return active.requestEditorClose(relativePath);
+        });
+    }
+
+    declineClose(relativePath: string): void {
+        if (this.active instanceof HostSession) {
+            this.active.declineClose(relativePath);
+        }
+    }
+
+    shareBuffer(buffer: InitialHostBuffer): Promise<void> {
+        return Promise.resolve().then(() =>
+            this.requireHost().shareBuffer(buffer),
         );
     }
 
@@ -320,11 +361,7 @@ export class SessionManager {
         content: string,
     ): Promise<{ path: string; savedContent: string }> {
         return Promise.resolve().then(() =>
-            this.requireActive().promoteUntitled(
-                untitledPath,
-                filePath,
-                content,
-            ),
+            this.requireHost().promoteUntitled(untitledPath, filePath, content),
         );
     }
 
@@ -348,7 +385,7 @@ export class SessionManager {
 
     saveFile(relativePath: string): Promise<{ savedContent: string }> {
         return Promise.resolve().then(() =>
-            this.requireActive().saveFile(relativePath),
+            this.requireHost().saveFile(relativePath),
         );
     }
 
@@ -357,13 +394,13 @@ export class SessionManager {
         content: string,
     ): Promise<{ path: string; savedContent: string }> {
         return Promise.resolve().then(() =>
-            this.requireActive().writeFileContent(relativePath, content),
+            this.requireHost().writeFileContent(relativePath, content),
         );
     }
 
     createFolder(relativePath: string): Promise<{ path: string }> {
         return Promise.resolve().then(() =>
-            this.requireActive().createFolder(relativePath),
+            this.requireHost().createFolder(relativePath),
         );
     }
 
@@ -372,13 +409,13 @@ export class SessionManager {
         newPath: string,
     ): Promise<{ oldPath: string; newPath: string }> {
         return Promise.resolve().then(() =>
-            this.requireActive().renamePath(oldPath, newPath),
+            this.requireHost().renamePath(oldPath, newPath),
         );
     }
 
     deletePath(relativePath: string): Promise<void> {
         return Promise.resolve().then(() =>
-            this.requireActive().deletePath(relativePath),
+            this.requireHost().deletePath(relativePath),
         );
     }
 
@@ -417,15 +454,24 @@ export class SessionManager {
         );
     }
 
+    cancelQueuedRun(): Promise<SessionCancelRunResult> {
+        return Promise.resolve().then(() =>
+            this.requireActive().cancelQueuedRun(),
+        );
+    }
+
     cancelAssetSync(): Promise<boolean> {
         return Promise.resolve().then(() =>
             this.active ? this.active.cancelAssetSync() : false,
         );
     }
 
-    async ensureAssetsForSource(source: string): Promise<void> {
+    async ensureAssetsForSource(
+        source: string,
+        ended?: AbortSignal,
+    ): Promise<void> {
         if (this.active instanceof GuestSession) {
-            await this.active.ensureAssetsForSource(source);
+            await this.active.ensureAssetsForSource(source, ended);
         }
     }
 
