@@ -1,18 +1,9 @@
-.session-asset-sync-banner {
+/* Everyone's download progress, shown to every session peer. */
+.session-asset-sync-main {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 6px 14px;
-    background: color-mix(
-        in srgb,
-        var(--session-accent) 10%,
-        var(--bg-secondary)
-    );
-    border-bottom: 1px solid
-        color-mix(in srgb, var(--session-accent) 35%, var(--border-subtle));
-    font-size: 12px;
-    color: var(--text-primary);
+    gap: var(--space-3);
+    min-width: 0;
 }
 
 .session-asset-sync-summary {
@@ -23,7 +14,7 @@
 
 .session-asset-sync-label {
     font-weight: 600;
-    color: var(--session-accent);
+    color: var(--status-info);
     white-space: nowrap;
 }
 
@@ -69,15 +60,14 @@
     min-width: 40px;
     height: 5px;
     border-radius: var(--radius-sm);
-    background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+    background: var(--bg-surface);
     overflow: hidden;
 }
 
 .session-asset-sync-fill {
     height: 100%;
     border-radius: var(--radius-sm);
-    background: var(--session-accent);
-    opacity: 0.75;
+    background: var(--status-info);
     transition: width 120ms linear;
 }
 
@@ -96,27 +86,10 @@
 }
 
 .session-asset-sync-peer.ready .session-asset-sync-state {
-    color: var(--color-success);
+    color: var(--status-success);
 }
 
 .session-asset-sync-peer.error .session-asset-sync-state {
     flex: 1;
-    color: var(--session-error);
-}
-
-.session-asset-sync-cancel {
-    height: 22px;
-    padding: 0 8px;
-    border-radius: 3px;
-    border: 1px solid var(--border-subtle);
-    background: transparent;
-    color: var(--text-secondary);
-    font-size: 11px;
-    cursor: pointer;
-    flex-shrink: 0;
-}
-
-.session-asset-sync-cancel:hover {
-    background: color-mix(in srgb, var(--text-primary) 10%, transparent);
-    color: var(--text-primary);
+    color: var(--status-error);
 }

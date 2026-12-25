@@ -21,17 +21,9 @@ import {
     type YjsWireMessage,
 } from './protocol';
 import type { ControlMessage } from './protocolSchemas';
+import { PEER_PALETTE } from '../../shared/palette';
 
-const PEER_COLORS = [
-    '#5ec2f2',
-    '#f29d5e',
-    '#7bd88f',
-    '#e378c6',
-    '#e8cf58',
-    '#9a8cff',
-    '#5fe0c8',
-    '#f26d6d',
-];
+const PEER_COLORS = PEER_PALETTE;
 
 const HELLO_TIMEOUT_MS = 10_000;
 

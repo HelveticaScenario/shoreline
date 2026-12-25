@@ -4,6 +4,7 @@ import {
     getSessionBridgeState,
     subscribeSessionBridge,
 } from '../session/sessionBridge';
+import { Banner, Button } from './ui';
 import './SessionAssetSyncBanner.css';
 
 interface SessionAssetSyncBannerProps {
@@ -114,36 +115,40 @@ export function SessionAssetSyncBanner({
     const ready = sync.peers.filter((p) => p.done && !p.error).length;
 
     return (
-        <div className="session-asset-sync-banner">
-            <div className="session-asset-sync-summary" role="status">
-                <span className="session-asset-sync-label">Syncing files</span>
-                {sync.peers.length > 1 && (
-                    <span className="session-asset-sync-count">
-                        {ready} of {sync.peers.length} ready
+        <Banner
+            tone="info"
+            actions={
+                <Button size="sm" onClick={onCancel}>
+                    Cancel
+                </Button>
+            }
+        >
+            <div className="session-asset-sync-main">
+                <div className="session-asset-sync-summary" role="status">
+                    <span className="session-asset-sync-label">
+                        Syncing files
                     </span>
-                )}
+                    {sync.peers.length > 1 && (
+                        <span className="session-asset-sync-count">
+                            {ready} of {sync.peers.length} ready
+                        </span>
+                    )}
+                </div>
+                <ul className="session-asset-sync-peers">
+                    {sync.peers.map((progress) => (
+                        <PeerRow
+                            key={progress.peerId}
+                            color={colors.get(progress.peerId)}
+                            name={
+                                progress.peerId === snapshot.selfId
+                                    ? 'You'
+                                    : progress.name
+                            }
+                            progress={progress}
+                        />
+                    ))}
+                </ul>
             </div>
-            <ul className="session-asset-sync-peers">
-                {sync.peers.map((progress) => (
-                    <PeerRow
-                        key={progress.peerId}
-                        color={colors.get(progress.peerId)}
-                        name={
-                            progress.peerId === snapshot.selfId
-                                ? 'You'
-                                : progress.name
-                        }
-                        progress={progress}
-                    />
-                ))}
-            </ul>
-            <button
-                type="button"
-                className="session-asset-sync-cancel"
-                onClick={onCancel}
-            >
-                Cancel
-            </button>
-        </div>
+        </Banner>
     );
 }

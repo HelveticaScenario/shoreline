@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   Sidebar - resizable panel plus a vertical activity bar on the outer edge
+   Sidebar — resizable panel plus a vertical activity bar on the outer edge
    ═══════════════════════════════════════════════════════════════════════════ */
 
 .app-sidebar {
@@ -9,7 +9,7 @@
     height: 100%;
     background: var(--bg-secondary);
     border-left: 1px solid var(--border-subtle);
-    font-size: var(--font-size);
+    font-size: var(--text-base);
 }
 
 /* The activity bar stays on the window's outer edge. */
@@ -23,7 +23,7 @@
 .app-sidebar-panel {
     display: flex;
     flex-direction: column;
-    width: 32ch;
+    width: 280px;
     border-bottom: 1px solid var(--border-subtle);
 }
 
@@ -47,13 +47,13 @@
 
 .app-sidebar-title {
     margin: 0;
-    font-weight: normal;
-    padding: var(--sp-half) var(--sp-1);
+    font-weight: 600;
+    padding: var(--space-2) var(--space-3);
     font-family: var(--font-mono);
-    font-size: calc(var(--font-size) - 1px);
-    color: var(--text-muted);
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
     text-transform: uppercase;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.08em;
     text-align: center;
     border-bottom: 1px solid var(--border-subtle);
     flex-shrink: 0;
@@ -83,7 +83,7 @@
     display: flex;
     flex-direction: column;
     flex-shrink: 0;
-    width: 40px;
+    width: 44px;
     background: var(--bg-tertiary);
     border-left: 1px solid var(--border-subtle);
 }
@@ -103,61 +103,61 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    height: 40px;
+    height: 44px;
     padding: 0;
     background: transparent;
     border: none;
     border-right: 2px solid transparent;
     border-left: 2px solid transparent;
-    color: var(--text-muted);
+    color: var(--text-tertiary);
     cursor: pointer;
     transition:
-        color 0.1s,
-        border-color 0.1s;
+        color var(--transition-fast),
+        border-color var(--transition-fast);
 }
 
 .app-activity-bar-badge {
     position: absolute;
-    right: 5px;
-    bottom: 5px;
-    min-width: 14px;
-    height: 14px;
-    padding: 0 3px;
-    border-radius: 7px;
-    background: var(--session-accent);
-    color: var(--session-ink);
+    right: var(--space-1);
+    bottom: var(--space-1);
+    min-width: 16px;
+    height: 16px;
+    padding: 0 var(--space-0-5);
+    border-radius: var(--radius-pill);
+    background: var(--status-info);
+    color: var(--text-inverse);
     font-family: var(--font-mono);
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
     font-weight: 700;
-    line-height: 14px;
+    line-height: 16px;
     text-align: center;
     pointer-events: none;
-    box-shadow: 0 0 0 1.5px var(--bg-tertiary);
+    outline: 1.5px solid var(--bg-tertiary);
 }
 
 .app-activity-bar-badge.pending {
-    background: var(--session-warning);
+    background: var(--status-warning);
 }
 
 .app-activity-bar-item:hover {
-    color: var(--text-secondary);
-}
-
-.app-activity-bar-item.active {
     color: var(--text-primary);
 }
 
+.app-activity-bar-item.active {
+    color: var(--accent-primary);
+}
+
 .app-sidebar.right .app-activity-bar-item.active {
-    border-right-color: var(--text-primary);
+    border-right-color: var(--accent-primary);
 }
 
 .app-sidebar.left .app-activity-bar-item.active {
-    border-left-color: var(--text-primary);
+    border-left-color: var(--accent-primary);
 }
 
 .app-activity-bar-item:focus-visible {
-    outline: 1px solid var(--text-secondary);
-    outline-offset: -1px;
+    outline: 1.5px solid var(--focus-ring);
+    outline-offset: -2px;
 }
 
 /* With the panel closed, the sidebar's own border is the bar's only edge. */

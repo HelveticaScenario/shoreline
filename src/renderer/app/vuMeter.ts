@@ -234,7 +234,7 @@ export function drawVuMeter(
     ctx.fillRect(0, 0, w, h);
 
     // Horizontal layout: triangle gutter | bars | tick dashes | labels.
-    const labelW = 15 * dpr;
+    const labelW = 17 * dpr;
     const tickW = 6 * dpr;
     const triW = 9 * dpr;
     const padY = 5 * dpr;
@@ -344,11 +344,11 @@ export function drawVuMeter(
     // dB scale: minor dashes every 6 dB when there's room, labels by tier.
     ctx.strokeStyle = text.muted;
     ctx.fillStyle = text.muted;
-    ctx.font = `${9 * dpr}px ${tokens.font.mono}`;
+    ctx.font = `${11 * dpr}px ${tokens.font.mono}`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
 
-    const labels = new Set(pickLabels(scaleH, 13 * dpr));
+    const labels = new Set(pickLabels(scaleH, 15 * dpr));
     const sixDbGap = (dbToNorm(-30) - dbToNorm(-24)) * scaleH;
     const drawMinor = sixDbGap >= 5 * dpr;
     for (let db = VU_CEIL_DB; db >= VU_FLOOR_DB; db -= 6) {
