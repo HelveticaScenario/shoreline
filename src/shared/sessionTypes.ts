@@ -352,7 +352,7 @@ export interface SessionSnapshot {
     claims?: SessionSlotClaims;
     /** Active per-buffer control locks held while a peer drags a slider or mixer control. */
     controlLocks?: SessionControlLocks;
-    /** Active pre-start asset sync progress while delaying playback from stopped. */
+    /** Downloads to show in the sync banner, or null when there are none. */
     assetSync?: SessionAssetSyncState | null;
     /** Last error surfaced to the user, if any. */
     error?: string;

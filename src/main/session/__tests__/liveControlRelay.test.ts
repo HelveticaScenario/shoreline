@@ -4,20 +4,19 @@
  * run a late joiner is handed, and a momentary button held by a peer that
  * leaves is released on every peer still in the session.
  */
-import * as fsp from 'node:fs/promises';
-import * as os from 'node:os';
-import * as path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { codeStyleFromPrettier } from '@shoreline/lang';
-import { resolvePrettierOptions } from '../../../shared/dsl/prettierOptions';
+import { describe, expect, it, vi } from 'vitest';
 import type {
     SemanticControlIntent,
     SessionControlApplyEvent,
     SessionPlaybackCommand,
 } from '../../../shared/sessionTypes';
-import { readWorkspaceTree } from '../../workspaceTree';
-import { SessionManager } from '../sessionManager';
-import { makeBridge } from './sessionPeerDocs';
+import type { SessionManager } from '../sessionManager';
+import {
+    letIn,
+    member,
+    startSession,
+    withSessionWorkspace,
+} from './sessionMembers';
 
 vi.mock('hyperswarm', async () => ({
     default: (await import('../../../renderer/session/__tests__/inMemorySwarm'))
@@ -25,9 +24,9 @@ vi.mock('hyperswarm', async () => ({
 }));
 vi.mock('../localNetworkPermission', () => ({ askForLocalNetwork: () => {} }));
 
-const STYLE = codeStyleFromPrettier(resolvePrettierOptions());
 const MAIN = "const hit = $btn('hit')\nbass: $saw('c2').mul(hit)\n";
-const ROOM = 'tide-4321-test';
+
+withSessionWorkspace({ 'main.sl': MAIN });
 
 async function waitFor(predicate: () => boolean, what: string): Promise<void> {
     const start = performance.now();
@@ -39,78 +38,36 @@ async function waitFor(predicate: () => boolean, what: string): Promise<void> {
     }
 }
 
-interface Member {
-    manager: SessionManager;
-    applies: SessionControlApplyEvent[];
-    playbacks: SessionPlaybackCommand[];
-}
-
-let tmp: string;
-const members: Member[] = [];
-
-afterEach(async () => {
-    for (const m of members.splice(0).reverse()) {
-        await m.manager.leaveSession();
-    }
-    await fsp.rm(tmp, { force: true, recursive: true });
-});
-
-function member(name: string, workspace: string | null): Member {
+/** An app that keeps the control moves and runs it is told to play. */
+function recorder() {
     const applies: SessionControlApplyEvent[] = [];
     const playbacks: SessionPlaybackCommand[] = [];
-    const manager = new SessionManager({
-        ...makeBridge(),
-        cacheRoot: path.join(tmp, `${name}-cache`),
-        getCodeStyle: () => STYLE,
-        getHostWorkspaceRoot: () => workspace,
-        listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
-        onClockConfig: () => {},
-        onControlApply: (e) => applies.push(e),
-        onFileSaved: () => {},
-        onPlaybackCommand: (cmd) => playbacks.push(cmd),
-        onStateChange: () => {},
-        onYjsUpdate: () => {},
-    });
-    const m = { applies, manager, playbacks };
-    members.push(m);
-    return m;
-}
-
-async function admit(host: Member, name: string): Promise<Member> {
-    const guest = member(name, null);
-    const joined = guest.manager.joinSession({
-        displayName: name,
-        roomCode: ROOM,
-    });
-    await waitFor(
-        () => (host.manager.getSnapshot().pendingJoinRequests?.length ?? 0) > 0,
-        `${name}'s join request`,
-    );
-    host.manager.approveJoinRequest(
-        host.manager.getSnapshot().pendingJoinRequests![0].id,
-    );
-    await joined;
-    return guest;
+    return {
+        applies,
+        onControlApply: (e: SessionControlApplyEvent) => {
+            applies.push(e);
+        },
+        onPlaybackCommand: (cmd: SessionPlaybackCommand) => {
+            playbacks.push(cmd);
+        },
+        playbacks,
+    };
 }
 
 /** A host playing `main.sl` and two guests. */
-async function session(): Promise<{ host: Member; a: Member; b: Member }> {
-    tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'sl-live-relay-'));
-    const workspace = path.join(tmp, 'ws');
-    await fsp.mkdir(workspace);
-    await fsp.writeFile(path.join(workspace, 'main.sl'), MAIN, 'utf8');
-    const host = member('host', workspace);
-    await host.manager.hostSession({ displayName: 'Host', roomCode: ROOM });
+async function session() {
+    const host = await startSession(recorder());
     await host.manager.openFile('main.sl');
     await host.manager.requestPlaybackRun('main.sl', 'Immediate');
-    const a = await admit(host, 'A');
-    const b = await admit(host, 'B');
+    const a = member('A', recorder());
+    const b = member('B', recorder());
+    await letIn(host, [a, b]);
     return { a, b, host };
 }
 
 /** A mute or solo click from `peer`, as the mixer sends it. */
 async function click(
-    peer: Member,
+    peer: { manager: SessionManager },
     prop: 'mute' | 'solo',
     value: boolean,
 ): Promise<void> {
@@ -151,7 +108,8 @@ describe('controls relay to every peer live', () => {
         );
         expect(a.applies.some(stateEvent('mute', true))).toBe(false);
 
-        const late = await admit(host, 'C');
+        const late = member('C', recorder());
+        await letIn(host, [late]);
         await waitFor(
             () => late.playbacks.some((p) => p.kind === 'run'),
             "the late joiner's run",

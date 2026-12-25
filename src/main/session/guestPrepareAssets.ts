@@ -92,7 +92,6 @@ export function runGuestPrepare(
     const { assetCache, bridge, isDisposed, streamBlob } = deps;
     const { assets, bufferPath, source, syncId } = request;
     const entries = partitionCached(assetCache, assets);
-    const assetCount = entries.missing.length;
     const missingBytes = totalBytes(entries.missing);
 
     const throttle = createProgressThrottle(
@@ -107,7 +106,6 @@ export function runGuestPrepare(
                 return;
             }
             deps.sendControl({
-                assetCount,
                 bytesDone: p.bytesDone,
                 bytesTotal: p.bytesTotal,
                 done: p.done,
@@ -141,7 +139,7 @@ export function runGuestPrepare(
         );
         let prepareError: string | undefined;
         if (!error && !isDisposed() && !ac.signal.aborted) {
-            if (assetCount > 0) {
+            if (missingBytes > 0) {
                 throttle.flush({ ...bytes, done: false });
             }
             try {

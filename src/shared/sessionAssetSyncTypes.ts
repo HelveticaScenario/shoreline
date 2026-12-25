@@ -4,7 +4,6 @@
  */
 export interface SessionPeerAssetProgress {
     peerId: string;
-    name: string;
     bytesDone: number;
     bytesTotal: number;
     /** False until the host first hears from the peer; its byte counts mean nothing yet. */
@@ -13,8 +12,10 @@ export interface SessionPeerAssetProgress {
     error?: string;
 }
 
-/** Live progress while the Host waits for all peers to cache assets before starting playback. */
+/**
+ * Everyone's downloads while an update waits for them and, on a guest, what it is
+ * fetching for itself.
+ */
 export interface SessionAssetSyncState {
-    syncId: string;
     peers: SessionPeerAssetProgress[];
 }

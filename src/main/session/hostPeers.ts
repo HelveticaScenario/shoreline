@@ -218,6 +218,7 @@ export class HostPeerRegistry {
         const welcome = this.callbacks.getWelcomeState();
         entry.channels.sendControl({
             activeEditor: welcome.activeEditor,
+            assetSync: welcome.assetSync,
             assignedPeerId: peer.id,
             claims: welcome.claims,
             clock: welcome.clock,
@@ -234,12 +235,6 @@ export class HostPeerRegistry {
             t1: Date.now(),
             type: 'welcome',
         });
-        if (welcome.assetSync) {
-            entry.channels.sendControl({
-                state: welcome.assetSync,
-                type: 'assetSync',
-            });
-        }
         this.broadcastPeers();
         this.callbacks.emitState();
         return true;

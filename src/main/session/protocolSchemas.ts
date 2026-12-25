@@ -44,14 +44,12 @@ const SessionPeerAssetProgressSchema: z.ZodType<SessionPeerAssetProgress> =
         bytesTotal: z.number().int().nonnegative(),
         done: z.boolean(),
         error: z.string().max(512).optional(),
-        name: z.string().max(64),
         peerId: z.string().min(1).max(128),
         reported: z.boolean(),
     });
 
 const SessionAssetSyncStateSchema: z.ZodType<SessionAssetSyncState> = z.object({
     peers: z.array(SessionPeerAssetProgressSchema),
-    syncId: z.string().min(1).max(128),
 });
 
 const SessionClockStateSchema: z.ZodType<SessionClockState> = z.object({
@@ -130,6 +128,7 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
     }),
     z.object({
         activeEditor: z.string().min(1).max(512).nullable(),
+        assetSync: SessionAssetSyncStateSchema.nullable(),
         assignedPeerId: z.string().min(1).max(128),
         claims: SessionSlotClaimsSchema,
         clock: SessionClockStateSchema,
@@ -246,7 +245,6 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
         type: z.literal('cancelPrepareAssets'),
     }),
     z.object({
-        assetCount: z.number().int().nonnegative(),
         bytesDone: z.number().int().nonnegative(),
         bytesTotal: z.number().int().nonnegative(),
         done: z.boolean(),

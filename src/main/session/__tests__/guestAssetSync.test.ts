@@ -15,18 +15,22 @@ import { GuestAssetSync } from '../guestAssetSync';
 import type { ControlMessage } from '../protocolSchemas';
 import { makeBridge } from './sessionPeerDocs';
 
-const SAMPLE = Buffer.from('kick-sample-bytes');
-const KICK: AssetManifestEntry = {
+const wavEntry = (name: string, content: Buffer): AssetManifestEntry => ({
     kind: 'wav',
-    path: 'wavs/kick.wav',
-    sha256: createHash('sha256').update(SAMPLE).digest('hex'),
-    size: SAMPLE.byteLength,
-};
+    path: `wavs/${name}`,
+    sha256: createHash('sha256').update(content).digest('hex'),
+    size: content.byteLength,
+});
+const KICK_BYTES = Buffer.from('kick-sample-bytes');
+const KICK = wavEntry('kick.wav', KICK_BYTES);
+const SNARE_BYTES = Buffer.from('snare-bytes');
+const SNARE = wavEntry('snare.wav', SNARE_BYTES);
 
 /** One download the host is asked for, held until the test sends its bytes. */
 interface Stream {
     signal: AbortSignal;
-    send: () => Promise<void>;
+    /** Sends the whole sample, the kick unless told otherwise. */
+    send: (content?: Buffer) => Promise<void>;
 }
 
 let tmp: string;
@@ -58,7 +62,7 @@ function guest() {
             },
         }),
         emitState: () => {},
-        getSelf: () => ({ name: 'Guest', peerId: 'guest' }),
+        getPeerId: () => 'guest',
         isDisposed: () => false,
         sendControl: (msg) => {
             if (msg.type === 'assetSyncProgress') {
@@ -71,8 +75,8 @@ function guest() {
                     reject(new Error('stream aborted')),
                 );
                 streams.push({
-                    send: async () => {
-                        await writer.writeChunk(0, new Uint8Array(SAMPLE));
+                    send: async (content = KICK_BYTES) => {
+                        await writer.writeChunk(0, new Uint8Array(content));
                         resolve();
                     },
                     signal,
@@ -105,7 +109,7 @@ describe('a guest downloading a sample for an Update', () => {
 
         prepare('cached');
         expect(sent.at(-1)).toMatchObject({
-            assetCount: 0,
+            bytesTotal: 0,
             done: false,
             syncId: 'cached',
         });
@@ -144,5 +148,57 @@ describe('a guest downloading a sample for an Update', () => {
         expect(report.error).toBeUndefined();
         expect(prepared).toEqual(['// second']);
         expect(unhandled).toEqual([]);
+    });
+});
+
+describe('a guest downloading for itself', () => {
+    it('has one row beside everyone else, until the last of its downloads ends', async () => {
+        const { streams, sync } = guest();
+        const listed = (shared: string[]) =>
+            sync
+                .withOwnDownload({
+                    peers: shared.map((peerId) => ({
+                        bytesDone: 0,
+                        bytesTotal: 0,
+                        done: false,
+                        peerId,
+                        reported: true,
+                    })),
+                })
+                ?.peers.map(({ peerId }) => peerId);
+        const kick = sync.ensureEntriesWithLocalBanner([KICK]);
+        await vi.waitFor(() => expect(streams).toHaveLength(1));
+        const snare = sync.ensureEntriesWithLocalBanner([SNARE]);
+        await vi.waitFor(() => expect(streams).toHaveLength(2));
+        expect(listed(['alex'])).toEqual(['alex', 'guest']);
+        expect(listed(['alex', 'guest'])).toEqual(['alex', 'guest']);
+
+        await streams[0].send();
+        await kick;
+        expect(sync.withOwnDownload(null)?.peers).toMatchObject([
+            { bytesTotal: SNARE.size, peerId: 'guest' },
+        ]);
+        await streams[1].send(SNARE_BYTES);
+        await snare;
+        expect(listed(['alex'])).toEqual(['alex']);
+        expect(sync.withOwnDownload(null)).toBeNull();
+    });
+
+    it.each([
+        ['pressing Cancel', (sync: GuestAssetSync) => sync.cancelLocal()],
+        ['leaving', (sync: GuestAssetSync) => sync.dispose()],
+    ])('has every download under way stopped by %s', async (_how, stop) => {
+        const { streams, sync } = guest();
+        const downloads = [KICK, KICK].map((entry) =>
+            expect(sync.ensureEntriesWithLocalBanner([entry])).rejects.toThrow(
+                'Asset sync cancelled',
+            ),
+        );
+        await vi.waitFor(() => expect(streams).toHaveLength(1));
+
+        stop(sync);
+        await Promise.all(downloads);
+        expect(streams[0].signal.aborted).toBe(true);
+        expect(sync.withOwnDownload(null)).toBeNull();
     });
 });

@@ -132,7 +132,7 @@ export class GuestSession implements GuestMessageContext {
             assetCache: this.assetCache,
             bridge: this.bridge,
             emitState: () => this.emitState(),
-            getSelf: () => ({ name: this.selfName, peerId: this.selfId }),
+            getPeerId: () => this.selfId,
             isDisposed: () => this.disposed,
             sendControl: (msg) => {
                 this.connection.channels?.sendControl(msg);

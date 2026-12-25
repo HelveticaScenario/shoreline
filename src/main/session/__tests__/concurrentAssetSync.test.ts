@@ -1,19 +1,25 @@
 /**
  * Guests download at the same time, each over their own connection: every
  * transfer is under way at once, and one that stalls holds back nobody else's.
+ * Whoever cancels ends them all.
  */
 import { randomBytes } from 'node:crypto';
 import * as fsp from 'node:fs/promises';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import type { Duplex } from 'node:stream';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
-import { readWorkspaceTree } from '../../workspaceTree';
+import { describe, expect, it, vi } from 'vitest';
+import type {
+    SessionPlaybackCommand,
+    SessionSnapshot,
+} from '../../../shared/sessionTypes';
 import { HostPeerRegistry } from '../hostPeers';
-import { PROGRESS_INTERVAL_MS } from '../progressThrottle';
-import { SessionManager } from '../sessionManager';
-import { makeBridge } from './sessionPeerDocs';
+import type { SessionManager } from '../sessionManager';
+import {
+    letIn,
+    member,
+    startSession,
+    withSessionWorkspace,
+} from './sessionMembers';
 
 vi.mock('hyperswarm', async () => ({
     default: (await import('../../../renderer/session/__tests__/inMemorySwarm'))
@@ -21,50 +27,32 @@ vi.mock('hyperswarm', async () => ({
 }));
 vi.mock('../localNetworkPermission', () => ({ askForLocalNetwork: () => {} }));
 
-const ROOM = 'tide-7272-test';
 const SAMPLE_BYTES = 2_000_000;
 /** Lets a transfer start, and stops it well before its first sample is whole. */
 const STALL_AFTER_BYTES = 600_000;
 const SONG =
     "a: $sampler('shared.wav', $`x`)\nb: $sampler('other.wav', $`x`)\n";
+/** Another patch, which only the late joiner fetches samples for. */
+const LATE_SONG = "c: $sampler('late.wav', $`x`)\n";
 
-let tmp: string;
-const cleanups: Array<() => Promise<unknown>> = [];
+const workspace = withSessionWorkspace({
+    'late.wav': randomBytes(SAMPLE_BYTES),
+    'other.wav': randomBytes(SAMPLE_BYTES),
+    'shared.wav': randomBytes(SAMPLE_BYTES),
+    'song.sl': SONG,
+});
+
 const accepted = vi.spyOn(HostPeerRegistry.prototype, 'handleConnection');
 
-beforeEach(async () => {
-    accepted.mockClear();
-    tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'sl-concurrent-sync-'));
-    const ws = path.join(tmp, 'ws');
-    await fsp.mkdir(ws);
-    await fsp.writeFile(path.join(ws, 'song.sl'), SONG, 'utf8');
-    for (const name of ['shared.wav', 'other.wav', 'late.wav']) {
-        await fsp.writeFile(path.join(ws, name), randomBytes(SAMPLE_BYTES));
-    }
+/** Waits as long as a slow machine takes to encrypt and save the samples. */
+const eventually = (check: () => void | Promise<void>) =>
+    vi.waitFor(check, 10_000);
+
+/** An app that keeps every run and stop it is told to play and every state it is in. */
+const player = () => ({
+    onPlaybackCommand: vi.fn<(command: SessionPlaybackCommand) => void>(),
+    onStateChange: vi.fn<(snapshot: SessionSnapshot) => void>(),
 });
-
-afterEach(async () => {
-    while (cleanups.length > 0) {
-        await cleanups.pop()!();
-    }
-    await fsp.rm(tmp, { force: true, recursive: true });
-});
-
-function member(name: string, workspace: string | null) {
-    const playbacks: SessionPlaybackCommand[] = [];
-    const manager = new SessionManager(
-        makeBridge({
-            cacheRoot: path.join(tmp, `${name}-cache`),
-            getHostWorkspaceRoot: () => workspace,
-            listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
-            onPlaybackCommand: (cmd) => playbacks.push(cmd),
-        }),
-    );
-    cleanups.push(() => manager.leaveSession());
-    return { manager, playbacks };
-}
-
-type Member = ReturnType<typeof member>;
 
 /** The host's end of one guest's connection. */
 interface Link {
@@ -101,33 +89,24 @@ function linkOf(socket: Duplex): Link {
 }
 
 /** Lets everyone in `names` join, all asking at once. */
-async function admitAll(host: Member, names: readonly string[]) {
+async function admitAll(
+    host: { manager: SessionManager },
+    names: readonly string[],
+) {
     const firstSocket = accepted.mock.calls.length;
-    const guests = names.map((name) => member(name, null));
-    const joins = guests.map(({ manager }, i) =>
-        manager.joinSession({ displayName: names[i], roomCode: ROOM }),
-    );
-    await vi.waitFor(() =>
-        expect(host.manager.getSnapshot().pendingJoinRequests).toHaveLength(
-            names.length,
-        ),
-    );
-    for (const { id } of host.manager.getSnapshot().pendingJoinRequests!) {
-        host.manager.approveJoinRequest(id);
-    }
-    await Promise.all(joins);
+    const guests = names.map((name) => member(name, player()));
+    await letIn(host, guests);
     return guests.map((guest, i) => ({
         ...guest,
         link: linkOf(accepted.mock.calls[firstSocket + i][0]),
-        name: names[i],
     }));
 }
 
-/** Everyone's transfer as `peer` sees it, by name. */
-function transfers(peer: Member) {
+/** Everyone's transfer in `snapshot`, by name. */
+function transfersIn({ assetSync, peers }: SessionSnapshot) {
     return Object.fromEntries(
-        (peer.manager.getSnapshot().assetSync?.peers ?? []).map((p) => [
-            p.name,
+        (assetSync?.peers ?? []).map((p) => [
+            peers.find(({ id }) => id === p.peerId)?.name,
             p.done
                 ? 'ready'
                 : p.bytesDone > 0 && p.bytesDone < p.bytesTotal
@@ -137,10 +116,17 @@ function transfers(peer: Member) {
     );
 }
 
+/** Everyone's transfer as `peer` sees it now. */
+const transfers = ({ manager }: { manager: SessionManager }) =>
+    transfersIn(manager.getSnapshot());
+
+/** What is in the blob cache of the guest called `name`, whole or partway. */
+const cachedBlobs = (name: string) =>
+    fsp.readdir(path.join(workspace(), '..', `${name}-cache`, 'blobs'));
+
 describe('several guests missing samples', () => {
     it('download at once, and a stalled one holds back only the update', async () => {
-        const host = member('host', path.join(tmp, 'ws'));
-        await host.manager.hostSession({ displayName: 'Host', roomCode: ROOM });
+        const host = await startSession(player());
         const guests = await admitAll(host, ['Alex', 'Sam', 'Kai']);
         const [alex, sam, kai] = guests;
         // Sam has one of the two samples already, so the guests miss
@@ -151,7 +137,7 @@ describe('several guests missing samples', () => {
             link.stallSoon();
         }
         const run = host.manager.requestPlaybackRun('song.sl', 'Immediate');
-        await vi.waitFor(() =>
+        await eventually(() =>
             expect(transfers(host)).toEqual({
                 Alex: 'partway',
                 Kai: 'partway',
@@ -160,7 +146,7 @@ describe('several guests missing samples', () => {
         );
 
         sam.link.resume();
-        await vi.waitFor(() =>
+        await eventually(() =>
             expect(transfers(host)).toEqual({
                 Alex: 'partway',
                 Kai: 'partway',
@@ -168,7 +154,7 @@ describe('several guests missing samples', () => {
             }),
         );
         alex.link.resume();
-        await vi.waitFor(() =>
+        await eventually(() =>
             expect(transfers(host)).toEqual({
                 Alex: 'ready',
                 Kai: 'partway',
@@ -180,10 +166,8 @@ describe('several guests missing samples', () => {
         // sees their own transfer beside the others'.
         const [late] = await admitAll(host, ['Late']);
         late.link.stallSoon();
-        const lateDownload = late.manager.ensureAssetsForSource(
-            "c: $sampler('late.wav', $`x`)\n",
-        );
-        await vi.waitFor(() =>
+        const lateDownload = late.manager.ensureAssetsForSource(LATE_SONG);
+        await eventually(() =>
             expect(transfers(late)).toEqual({
                 Alex: 'ready',
                 Kai: 'partway',
@@ -195,35 +179,33 @@ describe('several guests missing samples', () => {
         await lateDownload;
 
         expect(transfers(host).Kai).toBe('partway');
-        expect(host.playbacks).toEqual([]);
+        expect(host.onPlaybackCommand).not.toHaveBeenCalled();
         kai.link.resume();
         expect((await run).kind).toBe('run');
-        await vi.waitFor(() => {
-            for (const { playbacks } of guests) {
-                expect(playbacks).toHaveLength(1);
+        await eventually(() => {
+            for (const { onPlaybackCommand } of guests) {
+                expect(onPlaybackCommand).toHaveBeenCalledOnce();
             }
         });
     });
 
-    it('shows a file a late joiner fetches by itself beside the transfers under way', async () => {
-        const host = member('host', path.join(tmp, 'ws'));
-        await host.manager.hostSession({ displayName: 'Host', roomCode: ROOM });
+    it('shows a late joiner the transfers under way from the start, and what it fetches by itself beside them', async () => {
+        const host = await startSession(player());
         const [alex] = await admitAll(host, ['Alex']);
         alex.link.stallSoon();
         const run = host.manager.requestPlaybackRun('song.sl', 'Immediate');
-        await vi.waitFor(() =>
+        await eventually(() =>
             expect(transfers(host)).toEqual({ Alex: 'partway' }),
         );
-        // Long enough that no progress report is still on its way to Late.
-        await new Promise((r) => setTimeout(r, PROGRESS_INTERVAL_MS * 3));
 
         const [late] = await admitAll(host, ['Late']);
-        await vi.waitFor(() =>
-            expect(transfers(late)).toEqual({ Alex: 'partway' }),
-        );
+        const [joined] = late.onStateChange.mock.calls
+            .map(([snapshot]) => snapshot)
+            .filter(({ status }) => status === 'connected');
+        expect(transfersIn(joined)).toEqual({ Alex: 'partway' });
         late.link.stallSoon();
         const fetched = late.manager.ensureAssetPath('late.wav');
-        await vi.waitFor(() =>
+        await eventually(() =>
             expect(transfers(late)).toEqual({
                 Alex: 'partway',
                 Late: 'partway',
@@ -234,5 +216,71 @@ describe('several guests missing samples', () => {
         expect(await fetched).not.toBeNull();
         alex.link.resume();
         expect((await run).kind).toBe('run');
+    });
+
+    it('shows a late joiner one row for all it is still fetching when the update lands', async () => {
+        const host = await startSession(player());
+        const [late] = await admitAll(host, ['Late']);
+        late.link.stallSoon();
+        const catchUp = late.manager.ensureAssetsForSource(LATE_SONG);
+        await eventually(() =>
+            expect(transfers(late)).toEqual({ Late: 'partway' }),
+        );
+
+        const landed = late.manager.ensureAssetsForSource(SONG);
+        expect(transfers(late)).toEqual({ Late: 'partway' });
+        expect(late.manager.getSnapshot().assetSync?.peers).toMatchObject([
+            { bytesTotal: 3 * SAMPLE_BYTES },
+        ]);
+
+        late.link.resume();
+        await Promise.all([catchUp, landed]);
+        expect(late.onStateChange.mock.lastCall?.[0].assetSync).toBeNull();
+    });
+
+    it('all stop when a late joiner cancels, though it only fetches files of its own', async () => {
+        const host = await startSession(player());
+        const guests = await admitAll(host, ['Alex', 'Kai']);
+        for (const { link } of guests) {
+            link.stallSoon();
+        }
+        const run = host.manager.requestPlaybackRun('song.sl', 'Immediate');
+        await eventually(() =>
+            expect(transfers(host)).toEqual({
+                Alex: 'partway',
+                Kai: 'partway',
+            }),
+        );
+        const [late] = await admitAll(host, ['Late']);
+        late.link.stallSoon();
+        const ownFetch = late.manager.ensureAssetPath('late.wav');
+        void ownFetch.catch(() => {});
+        await eventually(() =>
+            expect(transfers(late)).toEqual({
+                Alex: 'partway',
+                Kai: 'partway',
+                Late: 'partway',
+            }),
+        );
+
+        const cancelled = late.manager.cancelAssetSync();
+        expect(await run).toEqual({ kind: 'cancelled' });
+        for (const { link } of [...guests, late]) {
+            link.resume();
+        }
+        expect(await cancelled).toBe(true);
+        for (const { manager, name } of guests) {
+            await eventually(async () => {
+                expect(manager.getSnapshot().assetSync).toBeNull();
+                expect(await cachedBlobs(name)).toEqual([]);
+            });
+        }
+        expect(host.manager.getSnapshot().assetSync).toBeNull();
+        expect(host.onPlaybackCommand).not.toHaveBeenCalled();
+        await eventually(() => {
+            expect(transfers(late)).not.toHaveProperty('Alex');
+            expect(transfers(late)).not.toHaveProperty('Kai');
+        });
+        await ownFetch.catch(() => {});
     });
 });

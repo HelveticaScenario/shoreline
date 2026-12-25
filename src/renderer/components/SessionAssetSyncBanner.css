@@ -71,11 +71,6 @@
     transition: width 120ms linear;
 }
 
-/* The message takes the bar's place. */
-.session-asset-sync-peer.error .session-asset-sync-track {
-    display: none;
-}
-
 .session-asset-sync-state {
     flex: 0 0 26ch;
     overflow: hidden;

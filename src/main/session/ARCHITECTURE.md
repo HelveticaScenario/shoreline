@@ -28,8 +28,8 @@ user has time to click Allow (`guestConnection.ts`).
 
 A guest that connects waits in the lobby (`hostJoinGate.ts`), and can ask
 nothing of the host until the host lets it in. It then gets a welcome with
-everything it needs: the peers, the files, the open tabs, the clock, and the
-patch that is playing.
+everything it needs: the peers, the files, the open tabs, the clock, the patch
+that is playing, and the downloads an update is waiting for.
 
 The host remembers each guest by a key made from a secret on the guest's
 computer and the room code (`installIdentity.ts`). A guest that rejoins gets its

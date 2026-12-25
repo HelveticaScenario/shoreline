@@ -1,9 +1,13 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
     AssetManifestEntry,
     SessionAssetSyncState,
 } from '../../../shared/sessionTypes';
-import { HostAssetBarrier, PEER_STALL_MS } from '../hostAssetBarrier';
+import {
+    HostAssetBarrier,
+    PEER_STALL_MS,
+    type AssetProgressUpdate,
+} from '../hostAssetBarrier';
 import type { ConnectedGuest } from '../hostPeers';
 import type { ControlMessage } from '../protocolSchemas';
 
@@ -26,6 +30,18 @@ function makeGuest(
     return { guest, sent };
 }
 
+/** Starts a prepare for everyone in `names`, whose ids are their names. */
+function prepareFor(barrier: HostAssetBarrier, names: readonly string[]) {
+    const made = names.map((name) => makeGuest(name, name));
+    const guests = new Map(names.map((name, i) => [name, made[i].guest]));
+    const result = barrier.prepare('song.sl', ASSETS, guests, 'kick: 1');
+    const [msg] = made[0].sent;
+    if (msg.type !== 'prepareAssets') {
+        throw new Error('expected prepareAssets');
+    }
+    return { guests, result, syncId: msg.syncId };
+}
+
 const ASSETS: AssetManifestEntry[] = [
     { kind: 'wav', path: 'wavs/kick.wav', sha256: 'a'.repeat(64), size: 1000 },
     { kind: 'wav', path: 'wavs/alan2.wav', sha256: 'b'.repeat(64), size: 4000 },
@@ -40,7 +56,7 @@ describe('HostAssetBarrier', () => {
             ['peer-a', a.guest],
             ['peer-b', b.guest],
         ]);
-        const done = { assetCount: 0, bytesDone: 0, bytesTotal: 0, done: true };
+        const done = { bytesDone: 0, bytesTotal: 0, done: true };
 
         const compiled = barrier.prepare('song.sl', [], guests, 'kick: 1');
         let msg = a.sent.at(-1);
@@ -98,7 +114,6 @@ describe('HostAssetBarrier', () => {
         expect(barrier.getState()).toBeNull();
 
         barrier.handlePeerProgress('peer-a', {
-            assetCount: 0,
             bytesDone: 0,
             bytesTotal: 0,
             done: true,
@@ -107,7 +122,6 @@ describe('HostAssetBarrier', () => {
         expect(states).toHaveLength(0);
 
         barrier.handlePeerProgress('peer-b', {
-            assetCount: 0,
             bytesDone: 0,
             bytesTotal: 0,
             done: true,
@@ -154,7 +168,6 @@ describe('HostAssetBarrier', () => {
 
         // Peer A finishes immediately (already cached locally) -> still hidden.
         barrier.handlePeerProgress('peer-a', {
-            assetCount: 0,
             bytesDone: 0,
             bytesTotal: 0,
             done: true,
@@ -166,7 +179,6 @@ describe('HostAssetBarrier', () => {
 
         // Peer B reports it needs 4000 bytes for 1 uncached asset -> banner reveals immediately at 0 / 4000.
         barrier.handlePeerProgress('peer-b', {
-            assetCount: 1,
             bytesDone: 0,
             bytesTotal: 4000,
             done: false,
@@ -178,7 +190,6 @@ describe('HostAssetBarrier', () => {
                     bytesDone: 0,
                     bytesTotal: 0,
                     done: true,
-                    name: 'Alex',
                     peerId: 'peer-a',
                     reported: true,
                 },
@@ -186,17 +197,14 @@ describe('HostAssetBarrier', () => {
                     bytesDone: 0,
                     bytesTotal: 4000,
                     done: false,
-                    name: 'Sam',
                     peerId: 'peer-b',
                     reported: true,
                 },
             ],
-            syncId,
         });
 
         // Peer B reports partial progress then finishes.
         barrier.handlePeerProgress('peer-b', {
-            assetCount: 1,
             bytesDone: 2500,
             bytesTotal: 4000,
             done: false,
@@ -208,7 +216,6 @@ describe('HostAssetBarrier', () => {
         });
 
         barrier.handlePeerProgress('peer-b', {
-            assetCount: 1,
             bytesDone: 4000,
             bytesTotal: 4000,
             done: true,
@@ -222,30 +229,20 @@ describe('HostAssetBarrier', () => {
 
     it('tells a peer it has not heard from apart from one preparing with nothing to download', () => {
         const barrier = new HostAssetBarrier(() => {});
-        const names = ['Alex', 'Sam', 'Kai'];
-        const made = names.map((name) => makeGuest(name, name));
-        const guests = new Map(names.map((name, i) => [name, made[i].guest]));
-        void barrier.prepare('song.sl', ASSETS, guests, 'kick: 1');
-        const [msg] = made[0].sent;
-        if (msg.type !== 'prepareAssets') {
-            throw new Error('expected prepareAssets');
-        }
-        const { syncId } = msg;
+        const { syncId } = prepareFor(barrier, ['Alex', 'Sam', 'Kai']);
         const started = { bytesDone: 0, done: false, syncId };
         barrier.handlePeerProgress('Sam', {
             ...started,
-            assetCount: 0,
             bytesTotal: 0,
         });
         expect(barrier.getState()).toBeNull();
         barrier.handlePeerProgress('Kai', {
             ...started,
-            assetCount: 1,
             bytesTotal: 4000,
         });
 
         expect(
-            barrier.getState()?.peers.map((p) => [p.name, p.reported]),
+            barrier.getState()?.peers.map((p) => [p.peerId, p.reported]),
         ).toEqual([
             ['Alex', false],
             ['Sam', true],
@@ -281,7 +278,6 @@ describe('HostAssetBarrier', () => {
             throw new Error('expected prepareAssets');
         }
         barrier.handlePeerProgress('peer-c', {
-            assetCount: 1,
             bytesDone: 500,
             bytesTotal: 5000,
             done: true,
@@ -294,13 +290,73 @@ describe('HostAssetBarrier', () => {
         });
     });
 
-    describe('stalled guests', () => {
+    it('names whoever could not download as they are called by then', async () => {
+        const barrier = new HostAssetBarrier(() => {});
+        const { guests, result, syncId } = prepareFor(barrier, ['Alex']);
+        const alex = guests.get('Alex')!;
+        alex.peer = { ...alex.peer, name: 'Alexa' };
+        barrier.handlePeerProgress('Alex', {
+            bytesDone: 500,
+            bytesTotal: 5000,
+            done: true,
+            error: 'Timed out',
+            syncId,
+        });
+        expect(await result).toEqual({
+            error: 'Asset sync failed for Alexa: Timed out',
+            ready: false,
+        });
+    });
+
+    describe('guests that fail or drop out', () => {
+        beforeEach(() => {
+            vi.useFakeTimers();
+        });
         afterEach(() => {
             vi.useRealTimers();
         });
 
+        it('are shown to everyone as failed or gone at once', () => {
+            const states: Array<SessionAssetSyncState | null> = [];
+            const barrier = new HostAssetBarrier((state) => states.push(state));
+            const names = ['Alex', 'Sam', 'Kai', 'Ana', 'Mia'];
+            const { syncId } = prepareFor(barrier, names);
+            const report = (
+                peerId: string,
+                update: Partial<AssetProgressUpdate> = {},
+            ) =>
+                barrier.handlePeerProgress(peerId, {
+                    bytesDone: 0,
+                    bytesTotal: 5000,
+                    done: false,
+                    syncId,
+                    ...update,
+                });
+            const shown = () =>
+                states.at(-1)?.peers.map((p) => p.error ?? p.peerId);
+            for (const name of names) {
+                report(name);
+            }
+
+            report('Alex', { done: true, error: 'Timed out' });
+            expect(shown()).toEqual(['Timed out', 'Sam', 'Kai', 'Ana', 'Mia']);
+            barrier.handlePeerDisconnected('Sam');
+            expect(shown()).toEqual(['Timed out', 'Kai', 'Ana', 'Mia']);
+            report('Kai', {
+                done: true,
+                error: 'Language server timed out',
+                prepareFailed: true,
+            });
+            expect(shown()).toEqual(['Timed out', 'Ana', 'Mia']);
+
+            vi.advanceTimersByTime(PEER_STALL_MS / 2);
+            report('Ana');
+            vi.advanceTimersByTime(PEER_STALL_MS / 2);
+            expect(shown()).toEqual(['Timed out', 'Ana']);
+            barrier.cancel();
+        });
+
         it('starts without a guest that stays silent, and cancels its prepare', async () => {
-            vi.useFakeTimers();
             const barrier = new HostAssetBarrier(() => {});
             const a = makeGuest('peer-a', 'Alex');
             const b = makeGuest('peer-b', 'Sam');
@@ -317,7 +373,6 @@ describe('HostAssetBarrier', () => {
             // A guest that keeps reporting is never dropped, however long it takes.
             for (let t = 0; t < PEER_STALL_MS * 2; t += 10_000) {
                 barrier.handlePeerProgress('peer-a', {
-                    assetCount: 1,
                     bytesDone: t,
                     bytesTotal: PEER_STALL_MS * 2,
                     done: false,
@@ -334,7 +389,6 @@ describe('HostAssetBarrier', () => {
             );
 
             barrier.handlePeerProgress('peer-a', {
-                assetCount: 1,
                 bytesDone: 0,
                 bytesTotal: 0,
                 done: true,

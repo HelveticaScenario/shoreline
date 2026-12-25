@@ -62,7 +62,7 @@ function PeerRow({
     progress,
 }: {
     color: string | undefined;
-    name: string;
+    name: string | undefined;
     progress: SessionPeerAssetProgress;
 }) {
     const { kind, pct, text } = peerStatus(progress);
@@ -71,24 +71,23 @@ function PeerRow({
             <span className="session-asset-sync-name" title={name}>
                 {name}
             </span>
-            <div
-                className="session-asset-sync-track"
-                role="progressbar"
-                aria-label={name}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={pct}
-                aria-valuetext={text}
-            >
+            {!progress.error && (
                 <div
-                    className="session-asset-sync-fill"
-                    style={{ backgroundColor: color, width: `${pct}%` }}
-                />
-            </div>
-            <span
-                className="session-asset-sync-state"
-                title={kind === 'error' ? text : undefined}
-            >
+                    className="session-asset-sync-track"
+                    role="progressbar"
+                    aria-label={name}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={pct}
+                    aria-valuetext={text}
+                >
+                    <div
+                        className="session-asset-sync-fill"
+                        style={{ backgroundColor: color, width: `${pct}%` }}
+                    />
+                </div>
+            )}
+            <span className="session-asset-sync-state" title={progress.error}>
                 {text}
             </span>
         </li>
@@ -111,7 +110,7 @@ export function SessionAssetSyncBanner({
         return null;
     }
 
-    const colors = new Map(snapshot.peers.map((peer) => [peer.id, peer.color]));
+    const peerById = new Map(snapshot.peers.map((p) => [p.id, p]));
     const ready = sync.peers.filter((p) => p.done && !p.error).length;
 
     return (
@@ -135,18 +134,22 @@ export function SessionAssetSyncBanner({
                     )}
                 </div>
                 <ul className="session-asset-sync-peers">
-                    {sync.peers.map((progress) => (
-                        <PeerRow
-                            key={progress.peerId}
-                            color={colors.get(progress.peerId)}
-                            name={
-                                progress.peerId === snapshot.selfId
-                                    ? 'You'
-                                    : progress.name
-                            }
-                            progress={progress}
-                        />
-                    ))}
+                    {sync.peers.map((progress) => {
+                        const { peerId } = progress;
+                        const peer = peerById.get(peerId);
+                        return (
+                            <PeerRow
+                                key={peerId}
+                                color={peer?.color}
+                                name={
+                                    peerId === snapshot.selfId
+                                        ? 'You'
+                                        : peer?.name
+                                }
+                                progress={progress}
+                            />
+                        );
+                    })}
                 </ul>
             </div>
         </Banner>
