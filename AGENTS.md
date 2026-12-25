@@ -40,7 +40,7 @@ pnpm prove                 # Check the proof that performers' edits stay apart (
 | Renderer UI/UX         | `pnpm test:e2e`                              |
 | Everything             | `pnpm test:all`                              |
 
-After changing `src/main/session/changes/changes.ts` or its `proof/`, also run `pnpm prove` (about a minute). `pnpm test:all` does not include it. It needs [Dafny](https://dafny.org) 4.11 and Z3: `$DAFNY` and `$Z3` name them when they are not on the path.
+After changing `src/main/session/changes/changes.ts` or its `proof/`, also run `pnpm prove` (about a minute), as CI does. `pnpm test:all` does not include it. It needs [Dafny](https://dafny.org) 4.11 and Z3: `$DAFNY` and `$Z3` name them when they are not on the path.
 
 E2E tests require the Vite main/preload bundles (`.vite/build`) to exist — run `pnpm start` once first.
 
