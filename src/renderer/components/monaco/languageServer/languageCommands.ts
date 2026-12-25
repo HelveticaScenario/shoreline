@@ -7,7 +7,6 @@ import {
 import { parseDocsPageUri } from '../../../../shared/dsl/docsIndex';
 import type { Monaco } from '../../../hooks/useCustomMonaco';
 import { executeCommand } from '../../../keybindings/commands';
-import { releasePeer } from '../../../session/peerFollow';
 import { SHOW_DOCS_COMMAND, toDocsTarget } from '../../docsCommand';
 import { toMonacoPosition } from '../positions';
 
@@ -50,7 +49,6 @@ function placeCursor(
     character: number,
 ): editor.ICodeEditor | undefined {
     const ed = editorForUri(monaco, uri);
-    releasePeer();
     ed?.setPosition(toMonacoPosition({ character, line }));
     ed?.focus();
     return ed;

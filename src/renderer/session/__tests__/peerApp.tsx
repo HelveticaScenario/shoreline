@@ -1,14 +1,9 @@
 /** The parts of the app a session runs through, mounted once per peer. */
-import {
-    useEffect,
-    useLayoutEffect,
-    useSyncExternalStore,
-    type ReactElement,
-} from 'react';
+import { useEffect, useSyncExternalStore, type ReactElement } from 'react';
 import { URI } from '@codingame/monaco-vscode-api/vscode/vs/base/common/uri';
 import { codeStyleFromPrettier } from '@shoreline/lang';
 import { resolvePrettierOptions } from '../../../shared/dsl/prettierOptions';
-import { fileUri } from './editorSurface';
+import { formatPath } from '../../components/monaco/monacoHelpers';
 import type { Peer } from './sessionPeers';
 
 export const CODE_STYLE = codeStyleFromPrettier(resolvePrettierOptions());
@@ -25,6 +20,9 @@ export async function loadRendererModules() {
         patchRunner,
         mixer,
         remoteApply,
+        controlPanel,
+        follow,
+        peerFollow,
     ] = await Promise.all([
         import('../sessionBridge'),
         import('../sessionControlDrag'),
@@ -35,16 +33,22 @@ export async function loadRendererModules() {
         import('../../app/hooks/usePatchRunner'),
         import('../../mixer/MixerController'),
         import('../../app/remoteControlApply'),
+        import('../../components/ControlPanel'),
+        import('../peerFollow'),
+        import('../usePeerFollow'),
     ]);
     return {
         applyRemoteControl: remoteApply.applyRemoteControl,
         bridge,
         controlDrag,
+        ControlPanel: controlPanel.ControlPanel,
+        follow,
         MixerController: mixer.MixerController,
         useControlActions: controls.useControlActions,
         useControlViews: controls.useControlViews,
         useEditorBuffers: editorBuffers.useEditorBuffers,
         usePatchRunner: patchRunner.usePatchRunner,
+        usePeerFollow: peerFollow.usePeerFollow,
         useSession: session.useSession,
         useSessionEditorSync: editorSync.useSessionEditorSync,
     };
@@ -77,7 +81,7 @@ const NO_PANEL = {
 };
 
 /** The parts of `App` and `MonacoPatchEditor` a session runs through. */
-export function PeerApp({ peer }: { peer: Peer }): ReactElement | null {
+export function PeerApp({ peer }: { peer: Peer }): ReactElement {
     const m = peer.modules;
     // A guest's workspace is the session's mirror of the host's.
     const workspaceRoot =
@@ -98,11 +102,11 @@ export function PeerApp({ peer }: { peer: Peer }): ReactElement | null {
     );
 
     // The model follows the tab shown, as the Editor's `path` prop does.
-    useLayoutEffect(() => {
+    useEffect(() => {
         peer.surface.keepOnly(
-            new Set(openFiles.map((f) => URI.parse(fileUri(f)).toString())),
+            new Set(openFiles.map((f) => URI.parse(formatPath(f)).toString())),
         );
-        peer.surface.show(active && fileUri(active), files.patchCode);
+        peer.surface.show(active && formatPath(active), files.patchCode);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [active, openFiles.join('\n')]);
 
@@ -141,7 +145,7 @@ export function PeerApp({ peer }: { peer: Peer }): ReactElement | null {
         onRemoteFileOpened: files.openRemoteFile,
         onRemoteFileSaved: () => {},
         onRemotePathDeleted: () => {},
-        onRemotePathRenamed: () => {},
+        onRemotePathRenamed: files.applyRemotePathRenamed,
         onRemotePlayback: (command) => {
             peer.playbacks.push(command);
         },
@@ -155,6 +159,12 @@ export function PeerApp({ peer }: { peer: Peer }): ReactElement | null {
         onRemoteBufferContent: files.applyRemoteContent,
         openFiles,
     });
+    m.usePeerFollow({
+        activeBufferId: files.activeBufferId,
+        editorInstance: peer.surface.editor,
+        openSessionPath: session.openSessionPath,
+        showError: (message) => peer.notices.push(message),
+    });
     const controls = m.useControlViews(active ?? '', code, running);
     const actions = m.useControlActions({
         codeStyle: CODE_STYLE,
@@ -167,5 +177,25 @@ export function PeerApp({ peer }: { peer: Peer }): ReactElement | null {
     useEffect(() => {
         Object.assign(peer.ui, { actions, controls, files, runner, session });
     });
-    return null;
+    // A control still held as its panel goes is let go of whenever React gets to
+    // it, which can be while the other peer's code runs.
+    const asPeer =
+        <A extends unknown[]>(fn: (...args: A) => void) =>
+        (...args: A) =>
+            peer.run(() => fn(...args));
+    return (
+        <m.ControlPanel
+            key={active}
+            sliders={controls.views.sliders}
+            buttons={controls.views.buttons}
+            groups={controls.groups}
+            sessionBufferPath={m.bridge.toSessionBufferPath(active)}
+            onGroupToggle={actions.toggleGroup}
+            onHistory={actions.runHistory}
+            onSliderChange={asPeer(actions.changeSlider)}
+            onSliderLockChange={asPeer(actions.setSliderLock)}
+            onButtonChange={asPeer(actions.changeButton)}
+            onJump={actions.jumpTo}
+        />
+    );
 }

@@ -1,26 +1,22 @@
-export function formatPath(currentFile: string) {
-    if (!currentFile.startsWith('/')) {
-        currentFile = '/' + currentFile;
-    }
+/** The path in the URI of buffer `bufferId`'s model. */
+function modelPath(bufferId: string): string {
+    const path = bufferId.startsWith('/') ? bufferId : `/${bufferId}`;
     // Every patch is a TypeScript model, .mts; .json keeps its own URI, so
     // keybindings.json and config.json stay JSON models.
-    if (!currentFile.endsWith('.json')) {
-        currentFile += '.mts';
-    }
-    return `file://${currentFile}`;
+    return path.endsWith('.json') ? path : `${path}.mts`;
 }
 
 /**
- * Inverse of `formatPath` for Monaco model URIs: strips `file://` and the
- * synthetic `.mts` suffix appended to non-`.json` buffers (while keeping real
- * `.mts` files untouched if they already ended in `.mts.mts`).
+ * The URI of buffer `bufferId`'s model, as text for `Uri.parse`, which cuts a
+ * path at a bare `#` or `?` and decodes a `%20`.
  */
-export function unformatPath(raw: string): string {
-    let p = raw.startsWith('file://') ? raw.slice('file://'.length) : raw;
-    if (p.endsWith('.mts')) {
-        p = p.slice(0, -'.mts'.length);
-    }
-    return p;
+export function formatPath(bufferId: string): string {
+    return `file://${modelPath(bufferId).replace(/[%#?]/g, encodeURIComponent)}`;
+}
+
+/** A model URI's path without the `.mts` that `formatPath` adds. */
+export function unformatPath(path: string): string {
+    return path.endsWith('.mts') ? path.slice(0, -'.mts'.length) : path;
 }
 
 /** Whether `model` is the one `formatPath` names for buffer `bufferId`. */
@@ -28,5 +24,5 @@ export function modelShowsBuffer(
     model: { uri: { path: string } } | null | undefined,
     bufferId: string,
 ): boolean {
-    return `file://${model?.uri.path}` === formatPath(bufferId);
+    return model?.uri.path === modelPath(bufferId);
 }

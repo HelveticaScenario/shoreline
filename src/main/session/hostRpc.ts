@@ -2,7 +2,6 @@ import type { QueuedTrigger } from '@modular/core';
 import type {
     AssetManifestEntry,
     ControlCommitResult,
-    RemoteCursorState,
     SemanticControlIntent,
     SessionControlApplyEvent,
     SessionPlaybackCommand,
@@ -96,7 +95,6 @@ export interface HostRpcTarget {
         locked: boolean,
         senderId: string,
     ) => void;
-    onCursor: (peerId: string, cursor: RemoteCursorState | null) => void;
 }
 
 /**
@@ -273,19 +271,9 @@ export function handleGuestControlMessage(
             );
             break;
         }
-        case 'cursor': {
-            const sanitized = sanitizeCursor(msg.cursor);
-            target.peerRegistry.updatePeerActiveFile(
-                peerId,
-                sanitized?.filePath,
-            );
-            target.onCursor(peerId, sanitized);
-            target.peerRegistry.broadcastControlBestEffort(
-                { cursor: sanitized, peerId, type: 'cursor' },
-                peerId,
-            );
+        case 'cursor':
+            target.peerRegistry.setCursor(peerId, sanitizeCursor(msg.cursor));
             break;
-        }
         case 'assetReq':
             void target.peerRegistry.streamAssetToGuest(
                 guest,

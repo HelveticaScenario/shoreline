@@ -267,10 +267,8 @@ function App() {
     });
     usePeerFollow({
         activeBufferId,
-        buffers,
         editorInstance,
         openSessionPath: session.openSessionPath,
-        showBuffer: files.showBuffer,
         showError: errors.show,
     });
     const joinSession = async (options: Parameters<typeof session.join>[0]) => {
@@ -567,7 +565,10 @@ function App() {
                     }
                     performContent={<PerformancePanel />}
                     controlContent={
+                        // Keyed by the buffer: a control still held when the
+                        // editor shows another one lets go in its own.
                         <ControlPanel
+                            key={activeSourceId}
                             sliders={controls.views.sliders}
                             buttons={controls.views.buttons}
                             groups={controls.groups}

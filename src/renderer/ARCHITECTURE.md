@@ -123,8 +123,10 @@ The mixer (`mixer/MixerController.ts`), the control panel
 
 Going back, the control panel reads its sliders and buttons from the visible text
 and pairs them with the running patch's modules (`app/controlBinding.ts`), so
-typing a number moves the slider. The mixer and the inline panels show the patch
-that is playing, and take new values when a run lands.
+typing a number moves the slider. Each buffer has a control panel of its own, so
+a control still held when the editor shows another file lets go in the one it
+belongs to. The mixer and the inline panels show the patch that is playing, and
+take new values when a run lands.
 
 The mixer writes to the buffer its tracks came from, whichever one the editor
 shows. Once that buffer is closed, a move changes the sound alone.

@@ -1,56 +1,20 @@
-import type { editor, IPosition } from 'monaco-editor';
+import type { editor } from 'monaco-editor';
 import type { RemoteCursorState } from '../../shared/sessionTypes';
-import type { Monaco } from '../hooks/useCustomMonaco';
-import {
-    getPeerTarget,
-    releasePeer,
-    subscribePeerTarget,
-    type PeerTarget,
-} from './peerFollow';
+import { getPeerTarget, releasePeer, subscribePeerTarget } from './peerFollow';
 import {
     getSessionBridgeState,
     getSessionCursors,
-    isSessionApplyingRemote,
     modelUriToSessionBufferPath,
     subscribeSessionBridge,
     subscribeSessionCursors,
 } from './sessionBridge';
-import {
-    resolveSessionRelPos,
-    subscribeSessionDocs,
-} from './sessionEditorBinding';
-
-/**
- * The sources of a selection change that follows from an edit, a fold or a
- * buffer being shown. Any other means the user moved the caret, by hand or by a
- * jump: to a track, a definition or a search result.
- */
-const PASSIVE_SOURCES = new Set([
-    'model',
-    'modelChange',
-    'restoreState',
-    'viewModel',
-]);
+import { cursorPosition, subscribeSessionDocs } from './sessionEditorBinding';
 
 export interface PeerFollowHost {
-    /**
-     * Show the session file at `path`, opening it if needed. A file that took
-     * a while to load is opened and shown only if `isWanted` still holds.
-     */
+    /** Show the session file at `path`, unless `isWanted` no longer holds
+     *  once it has loaded. */
     showFile: (path: string, isWanted: () => boolean) => Promise<void>;
-    onJumpFailed: (peerName: string, path: string) => void;
-}
-
-/** Null while the shared text has yet to load or to reach the cursor. */
-function cursorPosition(
-    model: editor.ITextModel,
-    cursor: RemoteCursorState,
-): IPosition | null {
-    if (!cursor.relPos) {
-        return model.validatePosition(cursor);
-    }
-    const offset = resolveSessionRelPos(cursor.filePath, cursor.relPos);
-    return offset === null ? null : model.getPositionAt(offset);
+    onJumpFailed: (path: string) => void;
 }
 
 /** Whether `path` is a tab everyone has. A cursor can outlive its file's tab
@@ -60,53 +24,36 @@ function isShared(path: string): boolean {
     return openEditors?.includes(path) ?? false;
 }
 
-/** Release the peer once the user takes the editor into their own hands. */
-function releaseOnUserInput(
-    editor: editor.IStandaloneCodeEditor,
-    monaco: Monaco,
-): Array<() => void> {
-    const { CONTENT_EMPTY, CONTENT_TEXT } = monaco.editor.MouseTargetType;
-    const subs = [
-        editor.onMouseDown(({ target }) => {
-            if (target.type === CONTENT_TEXT || target.type === CONTENT_EMPTY) {
-                releasePeer();
-            }
-        }),
-        editor.onDidChangeCursorSelection(({ source }) => {
-            if (!PASSIVE_SOURCES.has(source) && !isSessionApplyingRemote()) {
-                releasePeer();
-            }
-        }),
-        // Without the focus, a change comes from a slider or another panel.
-        editor.onDidChangeModelContent(() => {
-            if (!isSessionApplyingRemote() && editor.hasTextFocus()) {
-                releasePeer();
-            }
-        }),
-    ];
-    return subs.map((sub) => () => sub.dispose());
+/** Whether the target, whoever it is by then, has their cursor in `path`. */
+function isTargetIn(path: string): boolean {
+    const target = getPeerTarget();
+    return (
+        target !== null &&
+        getSessionCursors().get(target.peerId)?.filePath === path
+    );
 }
 
 /**
  * Take the editor to the peer of `peerFollow`'s store: at once, and as their
- * cursor, the shared text or the target changes. Returns the detach.
+ * cursor, the shared text or the target changes. The user takes it back by
+ * giving it the focus, which a follow's own scrolling and file switches never
+ * do. Returns the detach.
  */
 export function attachPeerFollow(
     editor: editor.IStandaloneCodeEditor | null,
-    monaco: Monaco | null,
     host: PeerFollowHost,
 ): () => void {
-    /** The file being opened. */
+    /** The file being opened, for whoever is the target once it has loaded. */
     let opening: string | null = null;
-    /** Where the view last went, so a user who scrolls away stays there until
-     *  the followed cursor moves. */
-    let revealed: { target: unknown; position: IPosition } | null = null;
+    /** The cursor last brought into view, so a user who scrolls away stays
+     *  there until the next one arrives. */
+    let revealed: RemoteCursorState | null = null;
 
-    const show = (target: PeerTarget, peerName: string, path: string): void => {
+    const open = (path: string): void => {
         const fail = () => {
-            if (target.mode === 'jump' && getPeerTarget() === target) {
+            if (getPeerTarget()?.mode === 'jump' && isTargetIn(path)) {
                 releasePeer();
-                host.onJumpFailed(peerName, path);
+                host.onJumpFailed(path);
             }
         };
         if (!isShared(path)) {
@@ -117,12 +64,8 @@ export function attachPeerFollow(
             return;
         }
         opening = path;
-        const isWanted = () =>
-            getPeerTarget() === target &&
-            isShared(path) &&
-            getSessionCursors().get(target.peerId)?.filePath === path;
         void host
-            .showFile(path, isWanted)
+            .showFile(path, () => isTargetIn(path) && isShared(path))
             .catch(fail)
             .finally(() => {
                 if (opening === path) {
@@ -136,9 +79,11 @@ export function attachPeerFollow(
         if (!target) {
             return;
         }
-        const { snapshot } = getSessionBridgeState();
-        const peer = snapshot.peers.find((p) => p.id === target.peerId);
-        if (snapshot.status !== 'connected' || !peer) {
+        const { peers, status } = getSessionBridgeState().snapshot;
+        if (
+            status !== 'connected' ||
+            !peers.some((p) => p.id === target.peerId)
+        ) {
             releasePeer();
             return;
         }
@@ -155,7 +100,7 @@ export function attachPeerFollow(
             !model ||
             modelUriToSessionBufferPath(model.uri) !== cursor.filePath
         ) {
-            show(target, peer.name, cursor.filePath);
+            open(cursor.filePath);
             return;
         }
         const position = cursorPosition(model, cursor);
@@ -167,25 +112,25 @@ export function attachPeerFollow(
             editor.setPosition(position);
             editor.revealPositionInCenterIfOutsideViewport(position);
             editor.focus();
-            return;
+        } else if (revealed !== cursor) {
+            revealed = cursor;
+            editor.revealPositionInCenterIfOutsideViewport(position);
         }
-        if (
-            revealed?.target === target &&
-            revealed.position.lineNumber === position.lineNumber &&
-            revealed.position.column === position.column
-        ) {
-            return;
-        }
-        revealed = { position, target };
-        editor.revealPositionInCenterIfOutsideViewport(position);
     };
 
+    // Monaco's own focus event comes only once it has noticed an earlier blur,
+    // which it does on a timer.
+    const container = editor?.getContainerDomNode();
+    container?.addEventListener('focusin', releasePeer);
     const disposables = [
-        subscribePeerTarget(update),
+        () => container?.removeEventListener('focusin', releasePeer),
+        subscribePeerTarget(() => {
+            revealed = null;
+            update();
+        }),
         subscribeSessionBridge(update),
         subscribeSessionCursors(update),
         subscribeSessionDocs(update),
-        ...(editor && monaco ? releaseOnUserInput(editor, monaco) : []),
     ];
     update();
     return () => {

@@ -38,7 +38,7 @@ import {
     sliderControlLockId,
 } from '../../../shared/controlLockIds';
 import { startSession } from './sessionFixture';
-import { waitFor, type Peer } from './sessionPeers';
+import { settle, waitFor, type Peer } from './sessionPeers';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
 
@@ -53,9 +53,6 @@ const THIRD = "pad: $tri('e3')\n";
 const CUTOFF_GROUP = ['cutoff'];
 const CUTOFF_LOCK = sliderControlLockId(CUTOFF_GROUP, 'cutoff');
 const BASS_GAIN_LOCK = mixerControlLockId('bass', 'gain');
-
-/** Long enough for any message in flight to cross both IPC hops and the swarm. */
-const settle = () => new Promise((r) => setTimeout(r, 20));
 
 let cleanup: (() => Promise<void>) | null = null;
 afterEach(async () => {

@@ -307,7 +307,7 @@ export class GuestSession implements GuestMessageContext {
         if (!this.isConnected() || !ch) {
             return;
         }
-        ch.sendControlBestEffort({
+        ch.sendControl({
             cursor: sanitizeCursor(cursor),
             peerId: this.selfId,
             type: 'cursor',

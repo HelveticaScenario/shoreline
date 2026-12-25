@@ -23,7 +23,7 @@ export function createEditorYjsBinding(
         onModelSynced,
         onRemoteContent,
     }: {
-        onDocChanged: (bufferId: string, hydratedNow?: boolean) => void;
+        onDocChanged: (bufferId: string, isModelEdit?: boolean) => void;
         onModelSynced: (content: string) => void;
         onRemoteContent: (bufferId: string, content: string) => void;
     },

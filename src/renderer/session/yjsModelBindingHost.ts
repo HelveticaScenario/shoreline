@@ -17,8 +17,12 @@ export interface YjsModelBindingHost {
     /** Called when something other than typing in the editor sets the model's text. */
     onRemoteContent: (relPath: string, content: string) => void;
     onModelSynced: (content: string) => void;
-    /** Called after `entry.doc` mutates (local edit, remote delta, or initial hydration). */
-    onDocChanged: (relPath: string, hydratedNow?: boolean) => void;
+    /**
+     * Called after `entry.doc` mutates (local edit, remote delta, or initial
+     * hydration). `isModelEdit` when it takes in an edit made to the model, for
+     * which the editor may not have moved its caret yet.
+     */
+    onDocChanged: (relPath: string, isModelEdit?: boolean) => void;
     /** Called whenever `applyingRemote` transitions so model listeners can ignore remote edits. */
     onApplyingRemoteChange: (applying: boolean) => void;
 }

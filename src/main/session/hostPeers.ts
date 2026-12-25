@@ -3,8 +3,10 @@ import type { Duplex } from 'node:stream';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type {
     PendingJoinRequest,
+    RemoteCursorState,
     SessionClockState,
     SessionControlLocks,
+    SessionCursorEvent,
     SessionPeer,
     SessionPlaybackCommand,
     SessionSlotClaims,
@@ -53,6 +55,7 @@ export interface HostPeerCallbacks {
         msg: YjsWireMessage,
     ) => void;
     onPeerDisconnected: (peerId: string) => void;
+    onCursor: (event: SessionCursorEvent) => void;
     emitState: () => void;
 }
 
@@ -66,6 +69,8 @@ export class HostPeerRegistry {
     private readonly joinGate: HostJoinGate;
     private readonly pendingSockets = new Set<Duplex>();
     private peers: SessionPeer[];
+    /** Where each peer's cursor is, by peer id, for whoever joins. */
+    private readonly cursors = new Map<string, RemoteCursorState>();
     private colorCounter = 1;
     /** Every guest admitted so far, by guest key, so a rejoin restores its id and color. */
     private readonly identities = new Map<
@@ -129,7 +134,31 @@ export class HostPeerRegistry {
         this.callbacks.emitState();
     }
 
-    updatePeerActiveFile(peerId: string, activeFile: string | undefined): void {
+    /** Keep `peerId`'s cursor, or that they have none, and tell everyone else. */
+    setCursor(peerId: string, cursor: RemoteCursorState | null): void {
+        if (cursor) {
+            this.cursors.set(peerId, cursor);
+        } else {
+            this.cursors.delete(peerId);
+        }
+        this.updatePeerActiveFile(peerId, cursor?.filePath);
+        this.callbacks.onCursor({ cursor, peerId });
+        this.broadcastControl({ cursor, peerId, type: 'cursor' }, peerId);
+    }
+
+    /** Drop the cursors in a file, or under a folder, that no tab shows any more. */
+    dropCursorsIn(normalized: string): void {
+        for (const [peerId, { filePath }] of this.cursors) {
+            if (matchesOrUnder(filePath, normalized)) {
+                this.setCursor(peerId, null);
+            }
+        }
+    }
+
+    private updatePeerActiveFile(
+        peerId: string,
+        activeFile: string | undefined,
+    ): void {
         const current = this.peers.find((p) => p.id === peerId);
         if (!current || current.activeFile === activeFile) {
             return;
@@ -149,14 +178,12 @@ export class HostPeerRegistry {
             }
             guest.openFiles = nextOpen;
         }
-        this.peers = this.peers.map((p) =>
-            p.activeFile
-                ? {
-                      ...p,
-                      activeFile: remapPath(p.activeFile, oldNorm, newNorm),
-                  }
-                : p,
-        );
+        for (const [peerId, cursor] of this.cursors) {
+            const filePath = remapPath(cursor.filePath, oldNorm, newNorm);
+            if (filePath !== cursor.filePath) {
+                this.setCursor(peerId, { ...cursor, filePath });
+            }
+        }
     }
 
     deletePaths(normalized: string): void {
@@ -167,11 +194,7 @@ export class HostPeerRegistry {
                 }
             }
         }
-        this.peers = this.peers.map((p) =>
-            p.activeFile && matchesOrUnder(p.activeFile, normalized)
-                ? { ...p, activeFile: undefined }
-                : p,
-        );
+        this.dropCursorsIn(normalized);
     }
 
     approveJoinRequest(requestId: string): boolean {
@@ -232,6 +255,9 @@ export class HostPeerRegistry {
             t1: Date.now(),
             type: 'welcome',
         });
+        for (const [id, cursor] of this.cursors) {
+            entry.channels.sendControl({ cursor, peerId: id, type: 'cursor' });
+        }
         this.broadcastPeers();
         this.callbacks.emitState();
         return true;
@@ -245,11 +271,7 @@ export class HostPeerRegistry {
         this.guests.delete(peerId);
         this.peers = this.peers.filter((p) => p.id !== peerId);
         this.callbacks.onPeerDisconnected(peerId);
-        this.broadcastControlBestEffort({
-            cursor: null,
-            peerId,
-            type: 'cursor',
-        });
+        this.setCursor(peerId, null);
         this.broadcastPeers();
         this.callbacks.emitState();
     }

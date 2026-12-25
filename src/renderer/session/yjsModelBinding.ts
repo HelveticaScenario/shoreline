@@ -255,7 +255,7 @@ export class YjsModelBinding {
             // The editor reports changes only of the buffer it shows.
             this.host.onRemoteContent(relPath, normalizeLf(model.getValue()));
         }
-        this.host.onDocChanged(entry.path);
+        this.host.onDocChanged(entry.path, true);
     }
 
     /** Apply an incoming remote Yjs update only if `relPath` is currently tracked. */
@@ -418,7 +418,7 @@ export class YjsModelBinding {
                     Y.applyUpdate(entry.doc, update, REMOTE_ORIGIN);
                 }
             }
-            this.host.onDocChanged(entry.path, true);
+            this.host.onDocChanged(entry.path);
         } catch {
             if (!entry.disposed && entry.hydrateGen === gen) {
                 entry.sessionBound = false;

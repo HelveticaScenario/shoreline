@@ -50,13 +50,10 @@ export function useBufferTabs({
 }: UseBufferTabsParams) {
     const [readFile] = useState(createFileReader);
 
-    const showBuffer = (bufferId: string) =>
-        dispatch({ bufferId, type: 'setActive' });
-
     /** The user's own switch to a buffer, which ends any follow of a peer. */
     const setActiveBufferId = (bufferId: string) => {
         releasePeer();
-        showBuffer(bufferId);
+        dispatch({ bufferId, type: 'setActive' });
     };
 
     const handlePatchChange = (value: string) =>
@@ -213,6 +210,5 @@ export function useBufferTabs({
         openAbsoluteFile,
         openFile,
         setActiveBufferId,
-        showBuffer,
     };
 }

@@ -1,6 +1,7 @@
 import { Eye } from 'lucide-react';
 import type { SessionPeer } from '../../shared/sessionTypes';
 import { releasePeer, useFollowedPeerId } from '../session/peerFollow';
+import { Button } from './ui';
 import './FollowIndicator.css';
 
 /** Names the followed peer at the foot of the editor, clear of the
@@ -12,15 +13,16 @@ export function FollowIndicator({ peers }: { peers: readonly SessionPeer[] }) {
         return null;
     }
     return (
-        <button
-            type="button"
+        <Button
+            variant="primary"
+            size="xs"
             className="follow-indicator"
-            style={{ backgroundColor: peer.color }}
+            style={{ backgroundColor: peer.color, borderColor: peer.color }}
             title={`Stop following ${peer.name}`}
             onClick={releasePeer}
         >
             <Eye size={12} />
             <span className="follow-indicator-name">Following {peer.name}</span>
-        </button>
+        </Button>
     );
 }

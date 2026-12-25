@@ -4,31 +4,17 @@
     left: 50%;
     transform: translateX(-50%);
     z-index: 5;
-    display: flex;
-    align-items: center;
-    gap: var(--space-1);
     max-width: 40%;
-    padding: var(--space-1) var(--space-2);
-    border: none;
     border-radius: var(--radius-pill);
-    color: var(--text-inverse);
-    font-family: var(--font-mono);
-    font-size: var(--text-sm);
-    font-weight: 600;
-    cursor: pointer;
 }
 
 .follow-indicator svg {
     flex-shrink: 0;
 }
 
-.follow-indicator:focus-visible {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: 1px;
-}
-
 .follow-indicator-name {
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
+    /* Room for descenders, which `overflow` would clip. */
+    line-height: var(--leading-tight);
 }

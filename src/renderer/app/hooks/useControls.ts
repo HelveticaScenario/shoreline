@@ -9,7 +9,6 @@ import {
     type ResolvedControls,
 } from '@shoreline/lang';
 import { sliderControlLockId } from '../../../shared/controlLockIds';
-import { setValue } from '../../../shared/paramOps';
 import electronAPI from '../../electronAPI';
 import type { ChangePhase } from '../../inlinePanel/gestures';
 import { applyButtonChange, applyGroupCollapse } from '../buttonChange';
@@ -27,7 +26,6 @@ import {
     sendSessionLiveControl,
     subscribeSessionBridge,
 } from '../../session/sessionBridge';
-import { releasePeer } from '../../session/peerFollow';
 import { modelUriToBufferId } from '../../session/sessionEditorBinding';
 import { setActiveSliderFlushHandler } from '../../session/sessionControlDrag';
 import { isRemotelyLocked, SliderDrags } from './sliderDrags';
@@ -166,48 +164,11 @@ export function useControlActions({
 }) {
     const drag = useRef<{ key: string; edit: EditGesture } | null>(null);
     const [drags] = useState(() => new SliderDrags());
-    /** Captures an active momentary `$btn` press so tab switches release it cleanly. */
-    const sessionGateHold = useRef<{
-        bufferPath: string | null;
-        group: string[];
-        label: string;
-        moduleId: string;
-    } | null>(null);
-
-    const releaseHeldGate = () => {
-        const held = sessionGateHold.current;
-        if (!held) {
-            return;
-        }
-        sessionGateHold.current = null;
-        void electronAPI.synthesizer.setModuleParam(
-            held.moduleId,
-            '$signal',
-            setValue(0),
-        );
-        setButtonValue(held.moduleId, false);
-        if (held.bufferPath) {
-            sendSessionLiveControl({
-                bufferPath: held.bufferPath,
-                group: held.group,
-                kind: 'button',
-                label: held.label,
-                mode: 'gate',
-                pressed: false,
-            });
-        }
-    };
 
     const endDrag = () => {
         drag.current?.edit.end();
         drag.current = null;
     };
-
-    const onModelChanged = useEffectEvent(() => {
-        endDrag();
-        drags.flushSession();
-        releaseHeldGate();
-    });
 
     const flushSessionDrag = useEffectEvent(() => {
         drags.flushSession();
@@ -232,21 +193,6 @@ export function useControlActions({
             cleanupOnUnmount();
         };
     }, []);
-
-    // End any slider drag or held gate whenever the visible buffer changes
-    // (covers tabs that declare a control with the same label and reuse the component).
-    useEffect(() => {
-        if (
-            !editorInstance ||
-            typeof editorInstance.onDidChangeModel !== 'function'
-        ) {
-            return;
-        }
-        const sub = editorInstance.onDidChangeModel(() => {
-            onModelChanged();
-        });
-        return () => sub.dispose();
-    }, [editorInstance]);
 
     // The panel only shows the visible buffer's controls, so it writes to
     // the editor's model.
@@ -380,9 +326,6 @@ export function useControlActions({
     const changeButton = (callStart: number, pressed: boolean) => {
         const button = views.buttons.find((b) => b.callStart === callStart);
         if (!button) {
-            if (!pressed) {
-                releaseHeldGate();
-            }
             return;
         }
         if (pressed || button.mode === 'toggle') {
@@ -411,16 +354,6 @@ export function useControlActions({
                     label: button.label,
                     pressed,
                 });
-            }
-            if (button.mode === 'gate') {
-                sessionGateHold.current = pressed
-                    ? {
-                          bufferPath,
-                          group: button.group,
-                          label: button.label,
-                          moduleId: button.moduleId,
-                      }
-                    : null;
             }
         }
         if (bufferPath) {
@@ -470,7 +403,6 @@ export function useControlActions({
         if (!editorInstance || !textModel) {
             return;
         }
-        releasePeer();
         const position = textModel.getPositionAt(offset);
         editorInstance.setPosition(position);
         editorInstance.revealPositionInCenterIfOutsideViewport(position);

@@ -13,13 +13,16 @@ import { vi } from 'vitest';
 import { URI } from '@codingame/monaco-vscode-api/vscode/vs/base/common/uri';
 import type {
     SessionControlApplyEvent,
+    SessionCursorEvent,
+    SessionPathRenamedEvent,
     SessionPlaybackCommand,
     SessionSnapshot,
 } from '../../../shared/sessionTypes';
 import { SessionManager } from '../../../main/session/sessionManager';
 import { makeBridge } from '../../../main/session/__tests__/sessionPeerDocs';
 import { readWorkspaceTree } from '../../../main/workspaceTree';
-import { EditorSurface, fileUri, type TextModel } from './editorSurface';
+import { formatPath } from '../../components/monaco/monacoHelpers';
+import { EditorSurface, type TextModel } from './editorSurface';
 import { MessageQueue, RendererEvent } from './inMemoryIpc';
 import {
     CODE_STYLE,
@@ -53,13 +56,20 @@ export async function waitFor(
     }
 }
 
+/** Long enough for any message in flight to cross both IPC hops and the swarm. */
+export const settle = () => new Promise((r) => setTimeout(r, 20));
+
 /** One app window: its renderer modules, editor, IPC and main-process `SessionManager`. */
 export class Peer {
-    readonly surface = new EditorSurface();
+    surface!: EditorSurface;
     readonly ui = {} as PeerUi;
+    /** Where this peer's control panel is shown. */
+    readonly panel = document.createElement('div');
     readonly playbacks: SessionPlaybackCommand[] = [];
     /** The patch this peer runs and its engine. */
     readonly engine = new RunningPatchStub();
+    /** What this peer's user was told, failures included. */
+    readonly notices: string[] = [];
     /** The session path of every Yjs update main sent this renderer. */
     readonly yjsUpdates: string[] = [];
     manager!: SessionManager;
@@ -70,10 +80,10 @@ export class Peer {
     private readonly toRenderer = new MessageQueue();
     private readonly events = {
         controlApply: new RendererEvent<SessionControlApplyEvent>(),
-        cursor: new RendererEvent<never>(),
+        cursor: new RendererEvent<SessionCursorEvent>(),
         fileSaved: new RendererEvent<never>(),
         pathDeleted: new RendererEvent<never>(),
-        pathRenamed: new RendererEvent<never>(),
+        pathRenamed: new RendererEvent<SessionPathRenamedEvent>(),
         playback: new RendererEvent<SessionPlaybackCommand>(),
         state: new RendererEvent<SessionSnapshot>(),
         yjsUpdate: new RendererEvent<{
@@ -143,7 +153,7 @@ export class Peer {
                 this.invoke(() => this.manager.commitControlIntent(intent)),
             getDocState: (rel: string) =>
                 this.invoke(() => this.manager.getDocState(rel)),
-            getState: () => this.invoke(() => this.manager.getSnapshot()),
+            getState: () => this.invoke(() => this.manager.syncWindow()),
             host: (options: never) =>
                 this.invoke(() => this.manager.hostSession(options)),
             join: (options: never) =>
@@ -191,7 +201,9 @@ export class Peer {
             listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
             onClockConfig: () => {},
             onControlApply: (e) => this.send(this.events.controlApply, e),
+            onCursor: (e) => this.send(this.events.cursor, e),
             onFileSaved: () => {},
+            onPathRenamed: (e) => this.send(this.events.pathRenamed, e),
             onPlaybackCommand: (cmd) => this.send(this.events.playback, cmd),
             onStateChange: (s) => this.send(this.events.state, s),
             onYjsUpdate: (e) => {
@@ -202,6 +214,13 @@ export class Peer {
             writeFileFromEditor: (absPath, content) =>
                 fsp.writeFile(absPath, content, 'utf8'),
         });
+        await this.loadWindow();
+    }
+
+    /** Load the window: once as the app starts, and again as it reloads. */
+    async loadWindow(): Promise<void> {
+        this.closeWindow();
+        this.surface = new EditorSurface();
         vi.resetModules();
         vi.doMock('../../electronAPI', () => ({ default: this.api }));
         this.modules = await this.run(loadRendererModules);
@@ -213,7 +232,7 @@ export class Peer {
         this.mixer.edits.attachEditor(this.surface.editor);
         window.localStorage.clear();
         this.run(() => {
-            this.root = createRoot(document.createElement('div'));
+            this.root = createRoot(this.panel);
             this.root.render(createElement(PeerApp, { peer: this }));
         });
     }
@@ -224,7 +243,7 @@ export class Peer {
         return abs === null
             ? null
             : (this.surface.models
-                  .get(URI.parse(fileUri(abs)).toString())
+                  .get(URI.parse(formatPath(abs)).toString())
                   ?.text() ?? null);
     }
 
@@ -234,7 +253,9 @@ export class Peer {
         const m =
             abs === null
                 ? undefined
-                : this.surface.models.get(URI.parse(fileUri(abs)).toString());
+                : this.surface.models.get(
+                      URI.parse(formatPath(abs)).toString(),
+                  );
         if (!m) {
             throw new Error(`${this.name} has no model for ${rel}`);
         }
@@ -290,9 +311,14 @@ export class Peer {
         );
     }
 
-    async dispose(): Promise<void> {
+    private closeWindow(): void {
         this.run(() => this.root?.unmount());
         this.root = null;
+        this.surface?.dispose();
+    }
+
+    async dispose(): Promise<void> {
+        this.closeWindow();
         await this.manager?.leaveSession();
     }
 }

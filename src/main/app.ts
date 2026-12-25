@@ -3014,7 +3014,7 @@ registerIPCHandler('SESSION_APPROVE_JOIN', (requestId) => {
 registerIPCHandler('SESSION_DENY_JOIN', (requestId) => {
     sessionManager.denyJoinRequest(requestId);
 });
-registerIPCHandler('SESSION_GET_STATE', () => sessionManager.getSnapshot());
+registerIPCHandler('SESSION_GET_STATE', () => sessionManager.syncWindow());
 registerIPCHandler('SESSION_OPEN_FILE', (relativePath) =>
     sessionManager.openFile(relativePath),
 );

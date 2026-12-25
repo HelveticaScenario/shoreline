@@ -10,7 +10,6 @@ import electronAPI from '../electronAPI';
 import { formatPath } from '../components/monaco/monacoHelpers';
 import type { Monaco } from '../hooks/useCustomMonaco';
 import { CursorBroadcast } from './cursorBroadcast';
-import { releasePeer } from './peerFollow';
 import { RemoteCursorOverlay } from './remoteCursorOverlay';
 import {
     fromSessionBufferPath,
@@ -61,6 +60,7 @@ export function useSessionEditorSync({
     const connected = snapshot.status === 'connected';
 
     const bindingRef = useRef<YjsModelBinding | null>(null);
+    const cursorBroadcastRef = useRef<CursorBroadcast | null>(null);
     const trackOpenRef = useRef<(() => void) | null>(null);
     const idByUriRef = useRef(new Map<string, string>());
     useLayoutEffect(() => {
@@ -77,7 +77,7 @@ export function useSessionEditorSync({
         idByUriRef.current = nextMap;
     }, [monaco, openFiles]);
     const onDocChangedRef = useRef<
-        ((bufferId: string, hydratedNow?: boolean) => void) | null
+        ((bufferId: string, isModelEdit?: boolean) => void) | null
     >(null);
 
     const handleRemoteContent = useEffectEvent(
@@ -99,8 +99,8 @@ export function useSessionEditorSync({
             uriToBufferId(editor.getModel()?.uri, idByUriRef.current);
 
         const binding = createEditorYjsBinding(editor, monaco, {
-            onDocChanged: (bufferId, hydratedNow) => {
-                onDocChangedRef.current?.(bufferId, hydratedNow);
+            onDocChanged: (bufferId, isModelEdit) => {
+                onDocChangedRef.current?.(bufferId, isModelEdit);
                 notifySessionDocChanged();
             },
             onModelSynced: (content) => handleModelSynced(content),
@@ -117,11 +117,15 @@ export function useSessionEditorSync({
         // Undo and redo, by key, menu or panel, reach the buffer's doc.
         setSessionUndoRedoHandler((command) => {
             const bufferId = resolveActiveBufferId();
-            releasePeer();
-            return (
+            const isRun =
                 bufferId !== null &&
-                runYjsHistory(editor, binding, bufferId, command)
-            );
+                runYjsHistory(editor, binding, bufferId, command);
+            if (isRun) {
+                // The doc changes the model as a peer's edit does, which the
+                // broadcast takes for no move of the user's.
+                cursorBroadcastRef.current?.emit();
+            }
+            return isRun;
         });
 
         const models = trackOpenModels(
@@ -168,23 +172,19 @@ export function useSessionEditorSync({
 
         binding.attachSession();
 
-        let cursorBroadcast: CursorBroadcast | null = null;
-        const overlay = new RemoteCursorOverlay(editor, monaco, {
-            resolveRelPos: (relPath, bytes) => {
-                const absPath = fromSessionBufferPath(relPath);
-                return absPath ? binding.resolveRelPos(absPath, bytes) : null;
-            },
-        });
+        const cursorBroadcast = new CursorBroadcast(editor);
+        cursorBroadcastRef.current = cursorBroadcast;
+        const overlay = new RemoteCursorOverlay(editor, monaco);
 
-        onDocChangedRef.current = (bufferId, hydratedNow) => {
+        onDocChangedRef.current = (bufferId, isModelEdit) => {
             const activeId = uriToBufferId(
                 editor.getModel()?.uri,
                 idByUriRef.current,
             );
             if (activeId === bufferId) {
                 overlay.render();
-                if (hydratedNow) {
-                    cursorBroadcast?.emit();
+                if (!isModelEdit) {
+                    cursorBroadcast.onTextChanged();
                 }
             }
         };
@@ -201,18 +201,12 @@ export function useSessionEditorSync({
             if (oldAbs && newAbs) {
                 binding.rename(oldAbs, newAbs);
             }
-            cursorBroadcast?.renamePath(ev);
-        });
-
-        cursorBroadcast = new CursorBroadcast(editor, {
-            bufferIdOf: (uri) => uriToBufferId(uri, idByUriRef.current),
-            encodeRelPos: (bufferId, offset) =>
-                binding.encodeRelPos(bufferId, offset),
         });
 
         return () => {
             onDocChangedRef.current = null;
-            cursorBroadcast?.dispose();
+            cursorBroadcast.dispose();
+            cursorBroadcastRef.current = null;
             offYjs();
             offRenamed();
             overlay.dispose();

@@ -7,6 +7,7 @@ import type {
     RemoteCursorState,
     SemanticControlIntent,
     SessionControlApplyEvent,
+    SessionCursorEvent,
     SessionPlaybackCommand,
     SessionPlaybackRunResult,
     SessionRole,
@@ -71,9 +72,19 @@ export class SessionManager {
     private lifecycleGen = 0;
     private lifecycleQueue: Promise<unknown> = Promise.resolve();
     private readonly installIdentity: string;
+    private readonly bridge: SessionHostBridge;
+    /** The last word on each peer's cursor, by peer id. */
+    private readonly cursors = new Map<string, SessionCursorEvent>();
 
-    constructor(private readonly bridge: SessionHostBridge) {
+    constructor(bridge: SessionHostBridge) {
         this.installIdentity = bridge.getInstallIdentity();
+        this.bridge = {
+            ...bridge,
+            onCursor: (event) => {
+                this.cursors.set(event.peerId, event);
+                bridge.onCursor?.(event);
+            },
+        };
     }
 
     private runLifecycle<T>(fn: () => Promise<T>): Promise<T> {
@@ -107,6 +118,15 @@ export class SessionManager {
             status: 'disconnected',
             workspaceRoot: null,
         };
+    }
+
+    /** The snapshot for a window that has just loaded, which is first told
+     *  again where everyone's cursor is. */
+    syncWindow(): SessionSnapshot {
+        for (const event of this.cursors.values()) {
+            this.bridge.onCursor?.(event);
+        }
+        return this.getSnapshot();
     }
 
     isConnected(): boolean {
@@ -244,6 +264,7 @@ export class SessionManager {
     private async teardownActive(emitIfActive: boolean): Promise<void> {
         const current = this.active;
         this.active = null;
+        this.cursors.clear();
         if (current) {
             await current.dispose().catch(() => {});
             if (this.pendingGuestCleanup === current) {
