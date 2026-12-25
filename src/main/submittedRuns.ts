@@ -19,10 +19,15 @@ export interface PlayedPatch {
     updateId: number;
 }
 
-/** An update the engine plays or holds for its bar. */
-export interface StandingSubmission extends PlayedPatch {
+interface SubmittedUpdate extends PlayedPatch {
     run: SubmittedRun;
-    /** Whether it waits for its bar. */
+    /** Whether the engine holds it for its bar rather than play it at once. */
+    held: boolean;
+}
+
+/** An update the engine plays or is about to. */
+export interface StandingSubmission extends SubmittedUpdate {
+    /** Whether the engine has yet to apply it. */
     waiting: boolean;
 }
 
@@ -34,12 +39,6 @@ export interface StartedRun {
     source: string;
     /** The engine makes every control edit after this stamp over its patch. */
     readonly stamp: number;
-}
-
-interface SubmittedUpdate extends PlayedPatch {
-    run: SubmittedRun;
-    /** Whether the engine holds it for its bar rather than play it at once. */
-    held: boolean;
 }
 
 /**
@@ -108,13 +107,7 @@ export class SubmittedRuns {
         const latest = this.runs.at(-1);
         return [...new Set([playing, latest])].flatMap((each) =>
             each && each.updateId !== lastCancelledUpdateId
-                ? [
-                      {
-                          ...each,
-                          waiting:
-                              each.held && each.updateId > lastAppliedUpdateId,
-                      },
-                  ]
+                ? [{ ...each, waiting: each.updateId > lastAppliedUpdateId }]
                 : [],
         );
     }

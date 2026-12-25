@@ -27,7 +27,8 @@ export function createStandingRunsReader({
             lastAppliedUpdateId,
             lastCancelledUpdateId,
         );
-        return standing.map(({ run, source, sourceId, updateId, waiting }) => {
+        return standing.map(({ held, waiting, ...played }) => {
+            const { run, source, sourceId, updateId } = played;
             const { executed, moduleIdRemap } = run;
             const { execution } = executed;
             if (editor && editor.sourceId === sourceId) {
@@ -42,7 +43,7 @@ export function createStandingRunsReader({
             const result = executeResultOf(execution, {
                 errors: [],
                 moduleIdRemap,
-                queued: waiting,
+                queued: held && waiting,
                 updateId,
             });
             const flags = synth.mixerFlags(updateId) ?? {};

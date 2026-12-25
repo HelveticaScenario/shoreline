@@ -90,17 +90,23 @@ describe('PlayedRuns', () => {
         ]);
     });
 
-    it('looks for a landing every 250 ms while a run waits, and stops once none does', async () => {
-        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-        const { heard, land, record } = watched();
-        record('song', A, 1);
-        await vi.advanceTimersByTimeAsync(250);
-        expect(heard).toEqual([]);
-        land(1);
-        await vi.advanceTimersByTimeAsync(250);
-        expect(heard).toEqual([[A, false]]);
-        expect(vi.getTimerCount()).toBe(0);
-    });
+    it.each([
+        ['for its bar', true],
+        ['to play at once', false],
+    ])(
+        'looks for a landing every 250 ms while a run waits %s, and stops once none does',
+        async (_case, held) => {
+            vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+            const { heard, land, record } = watched();
+            record('song', A, 1, held);
+            await vi.advanceTimersByTimeAsync(250);
+            expect(heard).toEqual([]);
+            land(1);
+            await vi.advanceTimersByTimeAsync(250);
+            expect(heard).toEqual([[A, false]]);
+            expect(vi.getTimerCount()).toBe(0);
+        },
+    );
 
     it('sends control edits to the patch that plays, or is about to at once', () => {
         const { cancel, land, playedRuns, record } = watched();
