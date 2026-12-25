@@ -70,6 +70,7 @@ import { useKeymap } from './keybindings/useKeymap';
 import { useReservedCtrlEnter } from './keybindings/useReservedCtrlEnter';
 import { MixerController } from './mixer/MixerController';
 import { fetchModuleStates } from './app/moduleStates';
+import { setPlayingModuleParam } from './app/playingModuleParam';
 import { useMixerJump } from './mixer/useMixerJump';
 import {
     isInMultiplayerSession,
@@ -97,7 +98,7 @@ const createKeyframesController = () =>
 const createMixer = () =>
     new MixerController({
         setMixerMuteSolo: electronAPI.synthesizer.setMixerMuteSolo,
-        setModuleParam: electronAPI.synthesizer.setModuleParam,
+        setModuleParam: setPlayingModuleParam,
     });
 
 const toggleLink = (enabled: boolean) => {
@@ -211,7 +212,7 @@ function App() {
                 mixer,
                 patchUi,
                 setButtonValue: patch.setButtonValue,
-                setModuleParam: electronAPI.synthesizer.setModuleParam,
+                setModuleParam: setPlayingModuleParam,
                 setSliderValue: patch.setSliderValue,
                 shownBufferId: patch.shownBufferId,
             }),

@@ -75,8 +75,9 @@ Each of those shows the code that still plays: inside the end of its outline, or
 struck through where nothing replaces it. A statement that is gone from the text
 is struck through on a line of its own (`components/monaco/removedSlotZones.ts`),
 which stays put, or goes below the caret, so that the line you type on stays where
-it is. While a statement does not parse, its marks stay as they were and move with
-the text.
+it is. While a statement does not parse, it is compared as it last parsed
+(`components/monaco/keptMarks.ts`): its marks move with the text, and go once their
+code is what plays or an edit replaces the whole statement.
 
 ## Pressing Update
 
@@ -123,13 +124,17 @@ The mixer (`mixer/MixerController.ts`), the control panel
 (`app/hooks/useControls.ts`) and the EQ and keyframe panels
 (`inlinePanel/InlinePanelHost.ts`) work alike. A drag does three things:
 
-1. **Engine.** Send the value to the module that plays it.
+1. **Engine.** Send the value to the module that plays it, with the buffer its patch
+   was run from (`app/playingModuleParam.ts`). Main drops it once another buffer's
+   patch plays.
 2. **Code.** Replace the value in the model, found through its anchor or its name.
    `app/editGesture.ts` makes the whole drag one undo step.
 3. **Record.** Tell `app/slotRunState.ts` the engine already plays this edit, so
    the code is not marked as waiting for an update. Once the control holds still,
    or a run starts or lands, the edit is written in the runs on their way too, and
-   sent to main's own record of what plays (`src/main/submittedRuns.ts`).
+   sent to main's own record of what plays (`src/main/submittedRuns.ts`). An EQ or
+   keyframe call is found there by the text from before the drag, which is how those
+   records still have it.
 
 Going back, the control panel reads its sliders and buttons from the visible text
 and pairs them with the running patch's modules (`app/controlBinding.ts`), so

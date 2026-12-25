@@ -124,7 +124,9 @@ output channels → $setEndOfChainCb → main gain → ROOT_OUTPUT
 `$slider`, `$btn` and `$toggleBtn` (`controls.ts`) each make a module whose ID comes
 from the control's label and group. A move reaches a patch in two ways:
 
-- The engine rebuilds that one module, with no run.
+- The engine rebuilds that one module, with no run. The move names the buffer whose
+  control it is, and main drops it once another buffer's patch plays, as that patch
+  can have a control of the same name.
 - The renderer rewrites a slider's or toggle's literal in the text, so the next run
   starts from the new value.
 
@@ -142,9 +144,11 @@ cancelled, so the IDs the engine reports decide which is playing.
 | `src/main/submittedRuns.ts`     | The run's result, and its text | Hosting what plays (`src/main/playingPatch.ts`); showing it in a reloaded window (`src/main/standingRuns.ts`) |
 
 Control moves are written into that text too (`src/shared/playingControls.ts`), so it
-says what is heard. So are those made while a run compiles, which the engine applies
-over its patch, unless the run switches buffers. Whoever records a run, writes a
-move into one or clears them does it through `src/main/playedRuns.ts`, which tells
+says what is heard. So are those made while a run compiles, or while a session's
+patch waits for its run, which the engine applies over the patch, unless the run
+switches buffers. The renderer cannot know which moves a session's patch took, so the
+result of its run says what it plays. Whoever records a run, writes a move into one
+or clears them does it through `src/main/playedRuns.ts`, which tells
 [history](../history/ARCHITECTURE.md) when what plays changes.
 
 ## The editor's type library

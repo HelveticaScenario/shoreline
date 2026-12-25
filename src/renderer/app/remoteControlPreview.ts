@@ -34,6 +34,11 @@ export function applyRemoteCodePreview(
             ? (resolveSessionRelPos(event.bufferPath, intent.anchorRelPos) ??
               intent.anchorOffset)
             : undefined;
+    // Read before the preview is written, as what plays lacks the move too.
+    const source =
+        resolvedAnchor === undefined
+            ? null
+            : getSessionModelText(event.bufferPath);
     if (intent && isLiveControlApplyEvent(event)) {
         previewSemanticIntent(event.bufferPath, intent, {
             owner: controlLockIdForApplyEvent(event) ?? REMOTE_PREVIEW_OWNER,
@@ -41,10 +46,6 @@ export function applyRemoteCodePreview(
             style: codeStyle,
         });
     }
-    const source =
-        resolvedAnchor === undefined
-            ? null
-            : getSessionModelText(event.bufferPath);
     syncCommittedControlEvent(
         shownBufferId,
         event,

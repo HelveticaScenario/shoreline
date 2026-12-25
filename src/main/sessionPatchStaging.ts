@@ -19,11 +19,12 @@ import { stampToSend, waitsForBar } from './patchUpdateRetry';
 import { reportRunActivity } from './runActivity';
 import { runError, type SlotRunExecution } from './slotRunExecution';
 import type { SlotRunHost } from './slotRunHost';
+import type { StartedRun } from './submittedRuns';
 
 interface StagedSessionPatch {
     executed: ExecutedPatch;
     placement: EnginePlacement;
-    source: string;
+    started: StartedRun;
     updateId: number;
 }
 
@@ -51,7 +52,7 @@ export function createSessionPatchStaging(
     { execute }: SlotRunExecution,
     { noteRun, recordRun }: PatchSubmission,
 ) {
-    const { activeWorkspaceRoot, appliedPatch, synth } = host;
+    const { activeWorkspaceRoot, appliedPatch, submittedRuns, synth } = host;
 
     let stagedSessionPatch: StagedSessionPatch | null = null;
     let stagedSessionPrepareGen = 0;
@@ -63,6 +64,7 @@ export function createSessionPatchStaging(
     function discardStaged(): void {
         const prev = stagedSessionPatch;
         stagedSessionPatch = null;
+        submittedRuns.unstage();
         if (prev === null) {
             return;
         }
@@ -90,7 +92,7 @@ export function createSessionPatchStaging(
             return;
         }
 
-        const stamp = synth.beginPatchUpdate();
+        const started = submittedRuns.stage(source, synth.beginPatchUpdate());
         const executed = await execute({
             assets,
             signal,
@@ -122,7 +124,7 @@ export function createSessionPatchStaging(
             stampToSend(
                 synth,
                 placement.playingSourceId !== null && !placement.reconciled,
-                stamp,
+                started.stamp,
             ),
         );
         if (errors.length > 0) {
@@ -135,7 +137,7 @@ export function createSessionPatchStaging(
             synth.discardPreparedPatch(updateId);
             return;
         }
-        stagedSessionPatch = { executed, placement, source, updateId };
+        stagedSessionPatch = { executed, placement, started, updateId };
     }
 
     /**
@@ -151,12 +153,13 @@ export function createSessionPatchStaging(
             return null;
         }
         stagedSessionPatch = null;
+        submittedRuns.unstage();
         const transport = synth.getTransportState();
         appliedPatch.resolve(transport.lastCancelledUpdateId);
         const baseline = appliedPatch.baseline(transport.lastAppliedUpdateId);
         const { placement } = staged;
         if (
-            staged.source !== request.source ||
+            staged.started.request.source !== request.source ||
             transport.lastAppliedUpdateId !== placement.baselineUpdateId ||
             isSameSource(request.sourceId)(baseline.sourceId) !==
                 placement.reconciled
@@ -182,14 +185,15 @@ export function createSessionPatchStaging(
             staged.updateId,
         );
         noteRun(request, execution, staged.updateId, placement.placedVideo);
-        recordRun(
+        const source = recordRun(
             request,
-            request.source,
+            staged.started,
             {
                 executed: staged.executed,
                 moduleIdRemap: placement.moduleIdRemap,
             },
             staged.updateId,
+            resetClock,
         );
         staged.executed.remapForEditor(request.editorSource ?? request.source);
         const queued = waitsForBar(
@@ -197,12 +201,13 @@ export function createSessionPatchStaging(
             resetClock,
             synth.getTransportState().linkEnabled,
         );
-        return executeResultOf(execution, {
+        const result = executeResultOf(execution, {
             errors: [],
             moduleIdRemap: placement.moduleIdRemap,
             queued,
             updateId: staged.updateId,
         });
+        return { ...result, source };
     }
 
     return {

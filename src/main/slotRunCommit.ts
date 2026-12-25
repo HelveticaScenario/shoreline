@@ -9,7 +9,7 @@ import {
     type EnginePlacer,
 } from './enginePlacement';
 import { executeResultOf } from './executeResult';
-import { playedSource, type PatchSubmission } from './patchSubmission';
+import type { PatchSubmission } from './patchSubmission';
 import { reportRunActivity } from './runActivity';
 import { stampToSend, waitsForBar } from './patchUpdateRetry';
 import { runError, type SlotRunExecution } from './slotRunExecution';
@@ -170,9 +170,10 @@ export function createSlotRunCommit(
         noteRun(request, execution, updateId, placement.placedVideo);
         recordRun(
             request,
-            playedSource(started, resetClock),
+            started,
             { executed, moduleIdRemap },
             updateId,
+            resetClock,
         );
         const queued = waitsForBar(
             request.trigger,

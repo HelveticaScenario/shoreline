@@ -42,6 +42,12 @@ export class PlayedRuns {
         this.notify(false);
     }
 
+    /** Whether the engine makes a control edit sent now in the patch of
+     *  buffer `sourceId`. */
+    takesEdits(sourceId: string | null): boolean {
+        return this.submittedRuns.takesEdits(sourceId, ...this.updateIds());
+    }
+
     /** The run the engine holds for its bar, or null when none will change what plays. */
     waiting(): StandingSubmission | null {
         const standing = this.submittedRuns.standing(...this.updateIds());

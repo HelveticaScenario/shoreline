@@ -15,7 +15,7 @@ import { updateVideoShader } from './videoBridge';
  * The text the engine plays `started` as. It makes the control edits since
  * the run started over its patch, unless the run switches buffers.
  */
-export const playedSource = (
+const playedSource = (
     { request, source }: StartedRun,
     switchesBuffer: boolean,
 ): string => (switchesBuffer ? request.source : source);
@@ -33,23 +33,34 @@ export function createPatchSubmission(host: SlotRunHost) {
     } = host;
 
     /**
-     * Records that the engine took `run`, of `request`, as update `updateId`,
-     * which plays `source`.
+     * Records that the engine took `run`, started as `started` and sent as
+     * `request`, as update `updateId`, which restarts the clock or not.
+     * Returns the text it plays.
      */
     function recordRun(
         request: DslExecuteRequest,
-        source: string,
+        started: StartedRun,
         run: SubmittedRun,
         updateId: number,
-    ): void {
-        const { filePath, senderId, sourceId } = request;
+        resetClock: boolean,
+    ): string {
+        const { atBar, filePath, senderId, sourceId, trigger } = request;
+        const source = playedSource(started, resetClock);
+        const held =
+            atBar !== undefined ||
+            waitsForBar(
+                trigger,
+                resetClock,
+                synth.getTransportState().linkEnabled,
+            );
         history.noteSubmitted(updateId, {
             filePath,
             senderId,
             sourceId: sourceId ?? null,
         });
-        submittedRuns.record(sourceId, source, run, updateId);
+        submittedRuns.record(sourceId, source, run, updateId, held);
         playedRuns.submitted();
+        return source;
     }
 
     /**
@@ -158,9 +169,10 @@ export function createPatchSubmission(host: SlotRunHost) {
             noteRun(request, run, outcome.updateId, outcome.placedVideo);
             recordRun(
                 request,
-                playedSource(started, outcome.resetClock),
+                started,
                 { executed, moduleIdRemap: outcome.moduleIdRemap },
                 outcome.updateId,
+                outcome.resetClock,
             );
         }
         return executeResultOf(run, outcome);

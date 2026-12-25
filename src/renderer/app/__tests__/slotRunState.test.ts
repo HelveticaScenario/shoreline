@@ -183,7 +183,14 @@ describe('Main', () => {
     });
     afterEach(() => {
         vi.unstubAllGlobals();
+        vi.useRealTimers();
     });
+
+    /** Expects one move of `level` in `BUFFER`, to `value` at `madeAt`. */
+    const expectHeard = (value: number, madeAt = expect.any(Number)) =>
+        expect(commitLiveControl.mock.calls).toEqual([
+            [BUFFER, expect.objectContaining({ value }), madeAt, undefined],
+        ]);
 
     it('hears of a move before the run that starts after it', () => {
         play(SOURCE);
@@ -191,9 +198,24 @@ describe('Main', () => {
         setLevel(0.75);
         expect(commitLiveControl).not.toHaveBeenCalled();
         begin(atLevel(0.75));
-        expect(commitLiveControl.mock.calls).toEqual([
-            [BUFFER, expect.objectContaining({ value: 0.75 }), undefined],
-        ]);
+        expectHeard(0.75);
+    });
+
+    it('hears of a move once playback stops', () => {
+        play(SOURCE);
+        setLevel(0.75);
+        clearSlotRunState();
+        expectHeard(0.75);
+    });
+
+    it('hears when a move was made, not when it settled', () => {
+        vi.useFakeTimers({ now: 1000 });
+        play(SOURCE);
+        setLevel(0.6);
+        vi.advanceTimersByTime(50);
+        setLevel(0.75);
+        vi.runAllTimers();
+        expectHeard(0.75, 1050);
     });
 
     it('hears which buffer a move was made in once another plays', () => {
@@ -201,9 +223,7 @@ describe('Main', () => {
         const other = begin(SOURCE, 'other');
         setLevel(0.75);
         recordSlotRun(other);
-        expect(commitLiveControl.mock.calls).toEqual([
-            [BUFFER, expect.objectContaining({ value: 0.75 }), undefined],
-        ]);
+        expectHeard(0.75);
     });
 });
 

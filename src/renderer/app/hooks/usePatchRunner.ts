@@ -392,6 +392,7 @@ export function usePatchRunner({
             return;
         }
 
+        slotRun.source = result.source ?? slotRun.source;
         const queued =
             result.queued ?? (trigger === 'NextBar' || trigger === 'NextBeat');
         present({ ...result, queued }, { clickMark, slotRun });

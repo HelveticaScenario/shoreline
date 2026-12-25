@@ -56,11 +56,11 @@ export function getSlotRunState(): SlotRunState {
 export interface PendingSlotRun {
     bufferId: string;
     readonly sourceId: string | null;
-    /** The source it was sent with. */
-    readonly sent: string;
-    /** That source, with each control moved since, which the engine moves in
-     *  its patch too. */
+    /** The source it was sent with, or the one Main says it plays of that. */
     source: string;
+    /** Writes each control moved since in a source, as the engine moves it in
+     *  the run's patch too. */
+    readonly moves: ((source: string) => string)[];
 }
 
 const pendingRuns = new Set<PendingSlotRun>();
@@ -69,13 +69,12 @@ const pendingRuns = new Set<PendingSlotRun>();
  * Starts a run of `source`, which has just been read from buffer `bufferId`.
  * It ends with `recordSlotRun` once its patch plays, or with `dropSlotRun`.
  */
-export function beginSlotRun({
-    source,
-    ...buffer
-}: Pick<PendingSlotRun, 'bufferId' | 'source' | 'sourceId'>): PendingSlotRun {
+export function beginSlotRun(
+    sent: Pick<PendingSlotRun, 'bufferId' | 'source' | 'sourceId'>,
+): PendingSlotRun {
     // Its source has the controls moved until here.
     settleMoves();
-    const run: PendingSlotRun = { ...buffer, sent: source, source };
+    const run: PendingSlotRun = { ...sent, moves: [] };
     pendingRuns.add(run);
     return run;
 }
@@ -91,11 +90,13 @@ export function dropSlotRun(run: PendingSlotRun): void {
  */
 export function recordSlotRun(run: PendingSlotRun, wasPlaying = false): void {
     settleMoves();
+    unplaced.clear();
     pendingRuns.delete(run);
     const { bufferId, sourceId } = run;
     // The engine plays a patch that switches buffers as it was sent.
     const isSameBuffer = currentState.sourceId === sourceId;
-    const source = isSameBuffer ? run.source : run.sent;
+    const moves = isSameBuffer ? run.moves : [];
+    const source = moves.reduce((moved, move) => move(moved), run.source);
     const before = isSameBuffer ? currentState.source : null;
     const played = slotTextsOf(wasPlaying ? source : (before ?? ''));
     currentState = {
@@ -142,7 +143,11 @@ const SETTLE_MS = 120;
 /** The latest move of each control yet to settle, oldest first. */
 const unsettled = new Map<
     string,
-    { settle: () => void; timer: ReturnType<typeof setTimeout> }
+    {
+        liveAnchor: LiveControlAnchor | undefined;
+        settle: () => void;
+        timer: ReturnType<typeof setTimeout>;
+    }
 >();
 
 /** Settles every move at once. */
@@ -162,16 +167,25 @@ function settleLater(
     options: PlayingControlOptions,
 ): void {
     const { sourceId } = currentState;
+    const madeAt = Date.now();
     const key = JSON.stringify(controlIdentity(intent));
-    clearTimeout(unsettled.get(key)?.timer);
+    const last = unsettled.get(key);
+    clearTimeout(last?.timer);
     unsettled.delete(key);
+    // The runs and Main's record have the control as it was before its first
+    // unsettled move, so they find its call by the text from before that one.
+    const { liveAnchor } = last ?? options;
     const settle = () => {
         unsettled.delete(key);
         for (const run of pendingRuns) {
             if (run.sourceId === sourceId) {
-                run.source =
-                    withControlPlaying(run.source, intent, options) ??
-                    run.source;
+                run.moves.push(
+                    (source) =>
+                        withControlPlaying(source, intent, {
+                            ...options,
+                            liveAnchor,
+                        }) ?? source,
+                );
             }
         }
         const synth =
@@ -179,11 +193,22 @@ function settleLater(
                 ? undefined
                 : window.electronAPI?.synthesizer;
         void synth
-            ?.commitLiveControl?.(sourceId, intent, options.liveAnchor)
+            ?.commitLiveControl?.(sourceId, intent, madeAt, liveAnchor)
             .catch(() => {});
     };
-    unsettled.set(key, { settle, timer: setTimeout(settle, SETTLE_MS) });
+    unsettled.set(key, {
+        liveAnchor,
+        settle,
+        timer: setTimeout(settle, SETTLE_MS),
+    });
 }
+
+/**
+ * The live buffer from before the first move of each EQ or keyframes call that
+ * had no sure place in what plays. What plays still has the call as it is
+ * there, so its later moves are placed by it too.
+ */
+const unplaced = new Map<string, LiveControlAnchor>();
 
 /** What a control intent edits, without the value it sets. An op that
  *  reshapes a list (EQ, keyframes) is its own identity. */
@@ -254,11 +279,26 @@ export function syncCommittedControlIntent(
     ) {
         return;
     }
-    const options = { liveAnchor, style };
+    const call = JSON.stringify(
+        intent.kind === 'eq' || intent.kind === 'keyframes'
+            ? [intent.kind, intent.anchorRelPos ?? intent.anchorOffset]
+            : intent.kind,
+    );
+    const options = { liveAnchor: unplaced.get(call) ?? liveAnchor, style };
     const source = withControlPlaying(currentState.source, intent, options);
     if (source === null) {
+        const isMove =
+            liveAnchor !== undefined &&
+            withControlPlaying(liveAnchor.source, intent, {
+                liveAnchor,
+                style,
+            }) !== null;
+        if (isMove && options.liveAnchor) {
+            unplaced.set(call, options.liveAnchor);
+        }
         return;
     }
+    unplaced.delete(call);
     settleLater(intent, options);
     currentState = { ...currentState, source };
     notify();
@@ -282,6 +322,7 @@ export function syncCommittedControlEvent(
 
 export function clearSlotRunState(): void {
     settleMoves();
+    unplaced.clear();
     if (currentState.bufferId === null) {
         return;
     }

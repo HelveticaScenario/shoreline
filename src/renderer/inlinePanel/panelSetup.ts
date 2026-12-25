@@ -29,6 +29,8 @@ export interface PanelDef extends PanelLocation {
  * bar/beat).
  */
 export interface PanelSetup<P extends WritablePanel> extends AnchoredSetup {
+    /** The buffer the patch was run from. */
+    sourceId: string | null;
     defs: P['def'][];
     params: Map<string, P['params']>;
     /**
@@ -48,6 +50,7 @@ export function createPanelSetup<P extends WritablePanel>(
     defs: P['def'][],
     editorInstance: editor.IStandaloneCodeEditor | null,
     listKey: keyof P['params'],
+    sourceId: string | null,
 ): PanelSetup<P> {
     const params: PanelSetup<P>['params'] = new Map();
     for (const m of result.appliedPatch?.modules ?? []) {
@@ -59,6 +62,7 @@ export function createPanelSetup<P extends WritablePanel>(
         defs,
         moduleIdRemap: result.moduleIdRemap ?? {},
         params,
+        sourceId,
         ...anchorPanels(result, defs, editorInstance),
     };
 }

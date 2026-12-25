@@ -27,8 +27,8 @@ describe('the patch the engine plays', () => {
         const runs = new SubmittedRuns();
         const first = "bass: $saw('c2')\n";
         const second = "bass: $saw('e2')\n";
-        runs.record('a', first, submittedRun(), 1);
-        runs.record('a', second, submittedRun(), 2);
+        runs.record('a', first, submittedRun(), 1, true);
+        runs.record('a', second, submittedRun(), 2, true);
         const read = createPlayingPatchReader(
             engine({
                 bar: 3,
@@ -53,7 +53,7 @@ describe('the patch the engine plays', () => {
     it('is nothing while the engine is stopped or has applied no run', () => {
         const runs = new SubmittedRuns();
         const source = "bass: $saw('c2')\n";
-        runs.record('a', source, submittedRun(), 4);
+        runs.record('a', source, submittedRun(), 4, true);
         expect(createPlayingPatchReader(engine({}, true), runs)()).toBeNull();
         expect(
             createPlayingPatchReader(

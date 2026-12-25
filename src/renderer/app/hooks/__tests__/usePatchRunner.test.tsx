@@ -407,6 +407,14 @@ describe('a run queued for the next bar', () => {
         expect(getSlotRunState().source).toBe(level(3));
     });
 
+    test('plays the controls that Main says moved before it was sent', async () => {
+        const runner = mountRunner();
+        const source = 'kick: $saw(2)';
+        electronAPI.executeDSL.mockResolvedValue({ ...PLAYED, source });
+        await act(() => runner.submit());
+        expect(getSlotRunState().source).toBe(source);
+    });
+
     test("keeps the mixer's edits on the playing patch's buffer until it applies", async () => {
         inSession.current = true;
         const runner = mountRunner();

@@ -12,7 +12,7 @@ function reader({ applied = 0, cancelled = 0, stopped = false }) {
     const submittedRuns = new SubmittedRuns();
     const runs = [FIRST, SECOND].map((source, i) => {
         const run = submittedRun({ patch: { vuMeters: [BASS] } });
-        submittedRuns.record('song', source, run, i + 1);
+        submittedRuns.record('song', source, run, i + 1, true);
         return run;
     });
     const updateRunRecords = vi.fn();

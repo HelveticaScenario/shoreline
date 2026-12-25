@@ -1357,16 +1357,24 @@ registerIPCHandler('SYNTH_CANCEL_QUEUED_UPDATE', () => {
 
 registerIPCHandler('SYNTH_IS_STOPPED', () => synth.isStopped());
 
-registerIPCHandler('SYNTH_SET_MODULE_PARAM', (moduleId, moduleType, ops) => {
-    // The engine applies this edit again over a patch that is still
-    // compiling. Only the video shader, which is built from that patch's
-    // source, needs the value set again once that patch starts playing.
-    synth.setModuleParam(moduleId, moduleType, ops);
-    const value = editedValue(ops);
-    if (value !== undefined) {
-        patchRuns.change(() => setVideoControl(moduleId, value));
-    }
-});
+registerIPCHandler(
+    'SYNTH_SET_MODULE_PARAM',
+    (sourceId, moduleId, moduleType, ops) => {
+        // A window hears that another buffer's patch took over a moment after
+        // it did, and the two can share module ids.
+        if (!playedRuns.takesEdits(sourceId)) {
+            return;
+        }
+        // The engine applies this edit again over a patch that is still
+        // compiling. Only the video shader, which is built from that patch's
+        // source, needs the value set again once that patch starts playing.
+        synth.setModuleParam(moduleId, moduleType, ops);
+        const value = editedValue(ops);
+        if (value !== undefined) {
+            patchRuns.change(() => setVideoControl(moduleId, value));
+        }
+    },
+);
 
 registerIPCHandler('SYNTH_SET_MIXER_MUTE_SOLO', (key, mute, solo) =>
     synth.setMixerMuteSolo(key, mute, solo),
@@ -1374,7 +1382,7 @@ registerIPCHandler('SYNTH_SET_MIXER_MUTE_SOLO', (key, mute, solo) =>
 
 registerIPCHandler(
     'SYNTH_COMMIT_LIVE_CONTROL',
-    (sourceId, intent, liveAnchor) => {
+    (sourceId, intent, madeAt, liveAnchor) => {
         histories.commitLiveControl(intent, () =>
             playedRuns.revise(() => {
                 const { lastAppliedUpdateId, lastCancelledUpdateId } =
@@ -1390,6 +1398,7 @@ registerIPCHandler(
                     },
                     lastAppliedUpdateId,
                     lastCancelledUpdateId,
+                    madeAt,
                 );
             }),
         );

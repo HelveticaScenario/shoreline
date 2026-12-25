@@ -307,6 +307,9 @@ export interface DSLExecuteResult {
     updateId?: number;
     /** True when the engine holds this update until the next bar or beat. */
     queued?: boolean;
+    /** What it plays of the text sent, when a session had built its patch
+     *  ahead: that text, with each control moved since the patch was built. */
+    source?: string;
     /** Whether each mixer track of the update's patch is heard, by key, as
      *  the engine gates it from every track's mute and solo. */
     mixerGates?: Record<string, boolean>;
@@ -676,7 +679,10 @@ export interface IPCHandlers
 
     [IPC_CHANNELS.SYNTH_IS_STOPPED]: typeof Synthesizer.prototype.isStopped;
 
+    /** Edits a module of the patch of buffer `sourceId`, unless another
+     *  buffer's plays. */
     [IPC_CHANNELS.SYNTH_SET_MODULE_PARAM]: (
+        sourceId: string | null,
         moduleId: string,
         moduleType: string,
         ops: ParamOp[],
@@ -692,11 +698,12 @@ export interface IPCHandlers
 
     /** Records a control edit the engine applied live (a mute, a slider,
      *  a `$toggleBtn`, a panel) to the patch of buffer `sourceId` as part of
-     *  it. `liveAnchor` locates an EQ or keyframes call in the editor's
-     *  buffer. */
+     *  it. `madeAt` is when, as `Date.now()` has it. `liveAnchor` locates an
+     *  EQ or keyframes call in the editor's buffer. */
     [IPC_CHANNELS.SYNTH_COMMIT_LIVE_CONTROL]: (
         sourceId: string | null,
         intent: SemanticControlIntent,
+        madeAt: number,
         liveAnchor?: LiveControlAnchor,
     ) => void;
 

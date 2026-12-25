@@ -102,6 +102,25 @@ describe('PlayedRuns', () => {
         expect(vi.getTimerCount()).toBe(0);
     });
 
+    it('sends control edits to the patch that plays, or is about to at once', () => {
+        const { cancel, land, playedRuns, record } = watched();
+        const taking = () =>
+            ['one', 'two'].filter((song) => playedRuns.takesEdits(song));
+        expect(taking()).toEqual([]);
+        record('one', A, 1);
+        expect(taking()).toEqual([]);
+        land(1);
+        record('two', A, 2);
+        expect(taking()).toEqual(['one']);
+        land(2);
+        expect(taking()).toEqual(['two']);
+        record('one', A, 3);
+        cancel(3);
+        expect(taking()).toEqual(['two']);
+        record('one', A, 4, false);
+        expect(taking()).toEqual(['one']);
+    });
+
     it('holds a run for its bar only when it will change what plays', () => {
         const { land, playedRuns, record } = watched();
         record('one', A, 1);

@@ -1,3 +1,3 @@
 kind: Fixed
-body: 'Mute, solo and fader moves you make while the next patch waits for its bar change only the patch you are hearing, not a track of the same name in the next one.'
+body: 'Moving a control or fader, or clicking mute or solo, while the next patch waits for its bar changes only the patch you are hearing, not a control or track of the same name in the next one. So does a drag you are still making when the next patch takes over.'
 time: 2026-12-20T22:50:00.019163-05:00

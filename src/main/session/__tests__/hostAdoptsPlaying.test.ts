@@ -216,7 +216,7 @@ describe('hosting while the engine plays', () => {
             "s: $sampler('loop.wav', $`x ~ x ~`)\n" +
             "bass: $saw('c2').lpf(cut)\n";
         const runs = new SubmittedRuns();
-        runs.record('buffer-1', ran, submittedRun(), 1);
+        runs.record('buffer-1', ran, submittedRun(), 1, true);
         const live = (intent: SemanticControlIntent) =>
             runs.applyLiveControl('buffer-1', intent, { style: STYLE }, 1, 0);
         live({

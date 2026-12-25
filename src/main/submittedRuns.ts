@@ -28,12 +28,18 @@ export interface StandingSubmission extends PlayedPatch {
 
 /** A run from when its text is read until the engine takes its patch. */
 export interface StartedRun {
+    /** Its text alone while its patch is staged ahead of it. */
     readonly request: DslExecuteRequest;
     /** Its text, with each control edit made to its buffer's patch since. */
     source: string;
-    readonly sourceId: string | null;
     /** The engine makes every control edit after this stamp over its patch. */
     readonly stamp: number;
+}
+
+interface SubmittedUpdate extends PlayedPatch {
+    run: SubmittedRun;
+    /** Whether the engine holds it for its bar rather than play it at once. */
+    held: boolean;
 }
 
 /**
@@ -43,9 +49,11 @@ export interface StartedRun {
  */
 export class SubmittedRuns {
     /** The update that plays, once one does, and those submitted since. */
-    private runs: (PlayedPatch & { run: SubmittedRun })[] = [];
+    private runs: SubmittedUpdate[] = [];
     /** The latest run started, until the engine takes a patch. */
-    private started: StartedRun | null = null;
+    private started: (StartedRun & { sourceId: string | null }) | null = null;
+    /** The run whose patch a session has built, or builds, ahead of it. */
+    private staged: (StartedRun & { startedAt: number }) | null = null;
 
     /** The update that plays. The engine never goes back to one before it. */
     private playing(
@@ -106,10 +114,29 @@ export class SubmittedRuns {
     }
 
     /**
+     * Whether the engine makes a control edit sent now in the patch of buffer
+     * `sourceId`: the one that plays, unless an update that waits for no bar
+     * has been sent to replace it.
+     */
+    takesEdits(
+        sourceId: string | null,
+        lastAppliedUpdateId: number,
+        lastCancelledUpdateId: number,
+    ): boolean {
+        const edited = this.runs.findLast(
+            ({ held, updateId }) =>
+                !held ||
+                (updateId <= lastAppliedUpdateId &&
+                    updateId !== lastCancelledUpdateId),
+        );
+        return edited?.sourceId === sourceId;
+    }
+
+    /**
      * Writes a control edit the engine applied live to buffer `sourceId`'s
-     * patch into it and into the runs of that buffer on their way, which the
-     * engine plays with the edit too once they apply. An edit of a patch that
-     * no longer plays changes nothing.
+     * patch at `madeAt` into it and into the runs of that buffer on their way,
+     * which the engine plays with the edit too once they apply. An edit of a
+     * patch that no longer plays changes nothing.
      */
     applyLiveControl(
         sourceId: string | null,
@@ -117,6 +144,7 @@ export class SubmittedRuns {
         options: PlayingControlOptions,
         lastAppliedUpdateId: number,
         lastCancelledUpdateId: number,
+        madeAt = Date.now(),
     ): void {
         const playing = this.playing(
             lastAppliedUpdateId,
@@ -125,8 +153,14 @@ export class SubmittedRuns {
         if (playing?.sourceId !== sourceId) {
             return;
         }
-        for (const each of [...this.runs, this.started]) {
-            if (each?.sourceId === sourceId) {
+        const { runs, staged, started } = this;
+        for (const each of [
+            ...[...runs, started].filter((run) => run?.sourceId === sourceId),
+            // The window tells of a move once it settles, so one made before
+            // the staging can come after it.
+            staged && staged.startedAt <= madeAt ? staged : null,
+        ]) {
+            if (each) {
                 each.source =
                     withControlPlaying(each.source, intent, options) ??
                     each.source;
@@ -141,23 +175,44 @@ export class SubmittedRuns {
         return this.started;
     }
 
+    /** Starts staging the patch of `source`, read at `stamp`, ahead of its run. */
+    stage(source: string, stamp: number): StartedRun {
+        const startedAt = Date.now();
+        this.staged = { request: { source }, source, stamp, startedAt };
+        return this.staged;
+    }
+
+    /** Ends the staging, as its run commits it or it is dropped. */
+    unstage(): void {
+        this.staged = null;
+    }
+
     /**
      * Notes that the engine took `run`, of `source` in `sourceId`'s buffer,
-     * as update `updateId`. One run compiles at a time, so none does then.
+     * as update `updateId`, `held` for its bar or not. One run compiles at a
+     * time, so none does then.
      */
     record(
         sourceId: string | undefined,
         source: string,
         run: SubmittedRun,
         updateId: number,
+        held: boolean,
     ): void {
         this.started = null;
-        this.runs.push({ run, source, sourceId: sourceId ?? null, updateId });
+        this.runs.push({
+            held,
+            run,
+            source,
+            sourceId: sourceId ?? null,
+            updateId,
+        });
     }
 
     /** The engine holds no patch any more. */
     clear(): void {
         this.runs = [];
         this.started = null;
+        this.staged = null;
     }
 }

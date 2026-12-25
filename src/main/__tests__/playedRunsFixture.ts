@@ -51,9 +51,21 @@ export function playedRunsWithEngine() {
                 ),
             ),
         playedRuns,
-        /** Records `source`, from `sourceId`'s buffer, as update `updateId`. */
-        record: (sourceId: string, source: string, updateId: number) => {
-            submittedRuns.record(sourceId, source, submittedRun(), updateId);
+        /** Records `source`, from `sourceId`'s buffer, as update `updateId`,
+         *  `held` for its bar or not. */
+        record: (
+            sourceId: string,
+            source: string,
+            updateId: number,
+            held = true,
+        ) => {
+            submittedRuns.record(
+                sourceId,
+                source,
+                submittedRun(),
+                updateId,
+                held,
+            );
             playedRuns.submitted();
         },
         /** What plays, then what waits for its bar. */
