@@ -1,13 +1,13 @@
 /** Cancelling a queued update, between a real host and guest. */
 import { expect, it, vi } from 'vitest';
-import * as Y from 'yjs';
-import type { SessionManager } from '../sessionManager';
+import { withSessionWorkspace } from './sessionMembers';
 import {
+    editText,
     session,
     SONG,
     typeAtStart,
-    withSessionWorkspace,
-} from './sessionMembers';
+    type Member,
+} from './songSession';
 
 vi.mock('hyperswarm', async () => ({
     default: (await import('../../../renderer/session/__tests__/inMemorySwarm'))
@@ -15,9 +15,7 @@ vi.mock('hyperswarm', async () => ({
 }));
 vi.mock('../localNetworkPermission', () => ({ askForLocalNetwork: () => {} }));
 
-withSessionWorkspace();
-
-type Member = Awaited<ReturnType<typeof session>>['host'];
+withSessionWorkspace({ 'kick.wav': 'RIFF', 'song.sl': SONG });
 
 /** A session playing `song.sl`, which its guest has open. */
 async function playing() {
@@ -69,7 +67,12 @@ it.each([
         const both = await playing();
         const all = [both.host, both.guest];
         await queue(both[canceller], all, "pad: $sine('e3')\n");
-        replaceNote(both[told].manager);
+        // The pad's note, which plays only with the pad.
+        editText(both[told].manager, 'song.sl', (text) => {
+            const at = text.toJSON().indexOf('e3');
+            text.delete(at, 2);
+            text.insert(at, 'a3');
+        });
         await vi.waitFor(() =>
             expect(both.host.manager.getDocContent('song.sl')).toContain('a3'),
         );
@@ -86,16 +89,10 @@ it.each([
     },
 );
 
-/** `peer` changes the pad's note, which plays only with the pad. */
-function replaceNote(peer: SessionManager) {
-    const doc = new Y.Doc();
-    Y.applyUpdate(doc, peer.getDocState('song.sl')!);
-    const before = Y.encodeStateVector(doc);
-    const text = doc.getText('content');
-    const at = text.toJSON().indexOf('e3');
-    doc.transact(() => {
-        text.delete(at, 2);
-        text.insert(at, 'a3');
-    });
-    peer.applyLocalYjsUpdate('song.sl', Y.encodeStateAsUpdate(doc, before));
-}
+it('a guest fetches no samples for a run that has ended', async () => {
+    const { guest } = await session();
+    const source = "kick: $sampler('kick.wav', $`x`)\n";
+    await expect(
+        guest.manager.ensureAssetsForSource(source, AbortSignal.abort()),
+    ).rejects.toThrow('cancelled');
+});

@@ -49,4 +49,24 @@ describe('a control edit committed while a run waits to commit', () => {
         ).toBe("bass: $saw('c2').track({ gain: 4.5 })");
         expect(playback.getLastPlayback()).toEqual(command);
     });
+
+    it('is in a run that switches to its buffer', () => {
+        const playback = controller();
+        runPlayback(playback, 'b.sl', KICK, 'NextBar', 'a');
+        const prepared = playback.prepareRun('main.sl', BASS);
+        playback.applyLiveControlToCommitted('main.sl', BASS_GAIN);
+        expect(
+            playback.finalizeRun('main.sl', 'NextBar', 'a', prepared),
+        ).toMatchObject({ source: BASS.replace('4', '4.5') });
+    });
+
+    it('leaves the same track of another buffer alone', () => {
+        const playback = controller();
+        runPlayback(playback, 'main.sl', BASS, 'NextBar', 'a');
+        const prepared = playback.prepareRun('b.sl', BASS);
+        playback.applyLiveControlToCommitted('main.sl', BASS_GAIN);
+        expect(
+            playback.finalizeRun('b.sl', 'NextBar', 'a', prepared),
+        ).toMatchObject({ kind: 'run', source: BASS });
+    });
 });

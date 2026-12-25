@@ -26,7 +26,8 @@ interface UseEditorBuffersParams {
     onFileSaved?: (filePath: string) => void;
     /** The quote style a new untitled buffer's patch is written in. */
     quotes: QuoteStyle;
-    /** Says something in passing. */
+    showError: (message: string) => void;
+    /** Tells the user something that is not an error, for a moment. */
     showNotice: (message: string) => void;
 }
 
@@ -35,6 +36,7 @@ export function useEditorBuffers({
     refreshFileTree,
     onFileSaved,
     quotes,
+    showError,
     showNotice,
 }: UseEditorBuffersParams) {
     const defaultPatch = requote(DEFAULT_PATCH, quotes);
@@ -84,6 +86,7 @@ export function useEditorBuffers({
         ...shared,
         defaultPatch,
         saveFile: saving.saveFile,
+        showError,
         showNotice,
     });
 

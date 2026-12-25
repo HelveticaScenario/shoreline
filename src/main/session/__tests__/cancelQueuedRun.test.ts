@@ -3,46 +3,28 @@
  * runs: everyone else's are queued again, what plays goes on, and the edits
  * taken back are pending again for whoever made them.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createSessionSim, type SessionSim } from './sessionSim';
+import { describe, expect, it, vi } from 'vitest';
+import {
+    ADA,
+    HOST,
+    LANDS_IN_MS,
+    lastCommand,
+    LEAD_NOTE,
+    NOTE,
+    onceWhileValidating,
+    queue,
+    SAM,
+    settle,
+    sim,
+    SONG,
+    withPlayingSong,
+} from './cancelSim';
 
-const HOST = 'host';
-const SAM = 'sam';
-const ADA = 'ada';
-const SONG = "bass: $saw('c2')\nlead: $sine('e4')\n";
-/** From queueing to the next bar, at the default tempo and start lead. */
-const LANDS_IN_MS = 2_120;
-
-let sim: SessionSim;
-let whileValidating: (() => void) | undefined;
-
-beforeEach(async () => {
-    vi.useFakeTimers({ now: 1_000_000 });
-    whileValidating = undefined;
-    sim = createSessionSim({
-        guestPeerIds: [SAM, ADA],
-        hostPeerId: HOST,
-        initialSource: SONG,
-        whileValidating: () => whileValidating?.(),
-    });
-    await sim.run(HOST);
-    vi.advanceTimersByTime(100);
-});
-
-afterEach(() => {
-    sim.dispose();
-    vi.useRealTimers();
-});
-
-const settle = () => vi.advanceTimersByTimeAsync(0);
-const edit = (peer: string, from: string, to: string) =>
-    sim.editReplace(peer, from, to);
-const lastCommand = () => sim.commands.at(-1)!;
+withPlayingSong();
 
 describe('cancelling a queued update', () => {
     it('goes back to what plays, for every peer', async () => {
-        edit(SAM, 'c2', 'g2');
-        await sim.run(SAM, 'NextBar');
+        await queue(SAM, NOTE);
         expect(sim.cancel(SAM)).toBe('cancelled');
         await settle();
 
@@ -57,8 +39,7 @@ describe('cancelling a queued update', () => {
     });
 
     it('leaves the edit to play on the next run', async () => {
-        edit(SAM, 'c2', 'g2');
-        await sim.run(SAM, 'NextBar');
+        await queue(SAM, NOTE);
         sim.cancel(SAM);
         await sim.run(HOST, 'NextBar');
         expect(sim.committedSource()).toContain('c2');
@@ -67,8 +48,7 @@ describe('cancelling a queued update', () => {
     });
 
     it("does nothing to someone else's", async () => {
-        edit(SAM, 'c2', 'g2');
-        await sim.run(SAM, 'NextBar');
+        await queue(SAM, NOTE);
         const sent = sim.commands.length;
         expect(sim.cancel(ADA)).toBe('none');
         await settle();
@@ -82,11 +62,8 @@ describe('cancelling a queued update', () => {
     ])(
         "queues everyone else's again when it was queued %s",
         async (_order, first, second) => {
-            const note = { [SAM]: ['c2', 'g2'], [ADA]: ['e4', 'a4'] } as const;
             for (const peer of [first, second]) {
-                const [from, to] = note[peer as keyof typeof note];
-                edit(peer, from, to);
-                await sim.run(peer, 'NextBar');
+                await queue(peer, peer === SAM ? NOTE : LEAD_NOTE);
             }
             expect(sim.cancel(SAM)).toBe('cancelled');
             await settle();
@@ -103,57 +80,75 @@ describe('cancelling a queued update', () => {
         },
     );
 
-    it('is refused once it lands too soon for every peer to hear', async () => {
-        edit(SAM, 'c2', 'g2');
-        await sim.run(SAM, 'NextBar');
-        vi.advanceTimersByTime(LANDS_IN_MS - 200);
+    it("queues someone else's again for the beat they chose", async () => {
+        await queue(SAM, NOTE);
+        sim.editReplace(ADA, ...LEAD_NOTE);
+        await sim.run(ADA, 'NextBeat');
+        sim.cancel(SAM);
+        await settle();
+        expect(lastCommand()).toMatchObject({
+            kind: 'run',
+            senderId: ADA,
+            trigger: 'NextBeat',
+        });
+    });
+
+    it.each([
+        [230, 'cancelled', 'c2'],
+        [200, 'late', 'g2'],
+    ])('%i ms before it lands is %s', async (beforeMs, outcome, note) => {
+        await queue(SAM, NOTE);
+        vi.advanceTimersByTime(LANDS_IN_MS - beforeMs);
         const sent = sim.commands.length;
-        expect(sim.cancel(SAM)).toBe('late');
-        expect(sim.commands).toHaveLength(sent);
-        expect(sim.committedSource()).toContain('g2');
+        expect(sim.cancel(SAM)).toBe(outcome);
+        expect(sim.commands).toHaveLength(outcome === 'late' ? sent : sent + 1);
+        expect(sim.committedSource()).toContain(note);
     });
 
     it('finds nothing once it has landed', async () => {
-        edit(SAM, 'c2', 'g2');
-        await sim.run(SAM, 'NextBar');
+        await queue(SAM, NOTE);
         vi.advanceTimersByTime(LANDS_IN_MS);
         expect(sim.cancel(SAM)).toBe('none');
         expect(sim.committedSource()).toContain('g2');
     });
 
     it('stops one still being checked', async () => {
-        edit(SAM, 'c2', 'g2');
-        whileValidating = () => {
-            whileValidating = undefined;
-            expect(sim.cancel(SAM)).toBe('cancelled');
-        };
-        expect(await sim.run(SAM, 'NextBar')).toEqual({ kind: 'cancelled' });
+        let outcome: string | undefined;
+        onceWhileValidating(() => {
+            outcome = sim.cancel(SAM);
+        });
+        expect(await queue(SAM, NOTE)).toEqual({ kind: 'cancelled' });
+        expect(outcome).toBe('cancelled');
         expect(sim.committedSource()).toContain('c2');
     });
 
+    it('leaves one that plays at once', async () => {
+        sim.holdGuests(true);
+        void sim.run(SAM, 'Immediate');
+        await vi.waitFor(() => expect(sim.isPreparing()).toBe(true));
+        expect(sim.cancel(SAM)).toBe('none');
+        expect(sim.isPreparing()).toBe(true);
+    });
+
     it("starts another's over when it is being checked on top", async () => {
-        edit(SAM, 'c2', 'g2');
-        await sim.run(SAM, 'NextBar');
-        edit(ADA, 'e4', 'a4');
-        whileValidating = () => {
-            whileValidating = undefined;
-            expect(sim.cancel(SAM)).toBe('cancelled');
-        };
-        await sim.run(ADA, 'NextBar');
-        await settle();
+        await queue(SAM, NOTE);
+        let outcome: string | undefined;
+        onceWhileValidating(() => {
+            outcome = sim.cancel(SAM);
+        });
+        await queue(ADA, LEAD_NOTE);
+        expect(outcome).toBe('cancelled');
         expect(sim.committedSource()).toContain('c2');
         expect(sim.committedSource()).toContain('a4');
     });
 
     it("tells whoever's update cannot play without it", async () => {
-        edit(SAM, 'c2', 'g2');
-        await sim.run(SAM, 'NextBar');
-        edit(ADA, 'e4', 'a4');
-        await sim.run(ADA, 'NextBar');
+        await queue(SAM, NOTE);
+        await queue(ADA, LEAD_NOTE);
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-        whileValidating = () => {
+        onceWhileValidating(() => {
             throw new Error('unknown name');
-        };
+        });
         sim.cancel(SAM);
         await settle();
         warn.mockRestore();

@@ -145,6 +145,7 @@ function App() {
     const files = useEditorBuffers({
         onFileSaved: keybindingsFile.onFileSaved,
         quotes: prettierOptions.quotes,
+        showError: errors.show,
         showNotice,
         refreshFileTree: workspace.refreshFileTree,
         workspaceRoot: workspace.root,
@@ -390,7 +391,7 @@ function App() {
                 showNotice(refusal);
             }
         } catch {
-            showNotice("Couldn't cancel the update");
+            errors.show('Failed to cancel the update');
         }
     };
     /** Runs `settle` on the buffer open on a session path. */
@@ -611,15 +612,17 @@ function App() {
                 onToggle={bottomPanel.toggle}
                 docsLocation={bottomPanel.docs.location}
             />
-            <SessionCloseRequests
-                requests={session.snapshot.closeRequests ?? []}
-                onSave={onSessionBuffer(files.saveAndClose)}
-                onDiscard={onSessionBuffer(files.discardAndClose)}
-                onDecline={(path) =>
-                    void electronAPI.session.declineClose(path)
-                }
-            />
-            <SaveConflicts files={files} showError={errors.show} />
+            <div className="ui-toast-stack">
+                <SaveConflicts files={files} showError={errors.show} />
+                <SessionCloseRequests
+                    requests={session.snapshot.closeRequests ?? []}
+                    onSave={onSessionBuffer(files.saveAndClose)}
+                    onDiscard={onSessionBuffer(files.discardAndClose)}
+                    onDecline={(path) =>
+                        void electronAPI.session.declineClose(path)
+                    }
+                />
+            </div>
             <AppUpdates />
             {/* Keyed by the workspace: a switch closes the dialog, whose save
                 path is relative to the workspace. */}

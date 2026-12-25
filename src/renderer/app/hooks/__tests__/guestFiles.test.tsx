@@ -84,6 +84,7 @@ function render(buffers: EditorBuffer[], activeBufferId?: string) {
             defaultPatch: DEFAULT,
             dispatch,
             saveFile,
+            showError,
             showNotice,
             workspaceRoot: '/cache/ws',
         });
@@ -200,7 +201,7 @@ describe('closing as a guest', () => {
     test('says so when the host cannot be asked', async () => {
         api.session.requestEditorClose.mockRejectedValue(new Error('gone'));
         expect(await close(file(SONG, false))).toBe(false);
-        expect(showNotice).toHaveBeenCalledWith("Couldn't close song.sl");
+        expect(showError).toHaveBeenCalledWith('Failed to close song.sl');
     });
 
     test.each(SESSION_CHANGES)(
@@ -211,6 +212,7 @@ describe('closing as a guest', () => {
                 return false;
             });
             expect(await close(untitled('bass', true))).toBe(false);
+            expect(showError).not.toHaveBeenCalled();
             expect(showNotice).not.toHaveBeenCalled();
         },
     );
@@ -244,6 +246,28 @@ describe('closing with unsaved edits', () => {
         );
     });
 
+    test('Cancel keeps the tab and the edits', async () => {
+        setRole('host');
+        api.showUnsavedChangesDialog.mockResolvedValue(2);
+        expect(await close(file(SONG, true))).toBe(false);
+        expect(api.session.closeSharedEditor).not.toHaveBeenCalled();
+        expect(saveFile).not.toHaveBeenCalled();
+    });
+
+    test.each(SESSION_CHANGES)(
+        'the host’s Save closes nothing once %s',
+        async (_what, change) => {
+            setRole('host');
+            api.showUnsavedChangesDialog.mockResolvedValue(0);
+            saveFile.mockImplementationOnce(async (id) => {
+                change();
+                return id;
+            });
+            expect(await close(file(SONG, true))).toBe(false);
+            expect(api.session.closeSharedEditor).not.toHaveBeenCalled();
+        },
+    );
+
     test('edits typed while the host saved keep it open', async () => {
         setRole('host');
         api.showUnsavedChangesDialog.mockResolvedValue(0);
@@ -258,18 +282,29 @@ describe('closing with unsaved edits', () => {
         setRole('host');
         api.session.closeSharedEditor.mockRejectedValueOnce(new Error('gone'));
         expect(await close(file(SONG, false))).toBe(false);
-        expect(showNotice).toHaveBeenCalledWith("Couldn't close song.sl");
+        expect(showError).toHaveBeenCalledWith('Failed to close song.sl');
     });
 
+    test.each(SESSION_CHANGES)(
+        'a close that fails says nothing once %s',
+        async (_what, change) => {
+            setRole('host');
+            api.session.closeSharedEditor.mockImplementationOnce(async () => {
+                change();
+                throw new Error('gone');
+            });
+            expect(await close(file(SONG, false))).toBe(false);
+            expect(showError).not.toHaveBeenCalled();
+        },
+    );
+
     test('a save that fails keeps it open', async () => {
-        const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
         setRole('host');
         api.showUnsavedChangesDialog.mockResolvedValue(0);
         saveFile.mockRejectedValueOnce(new Error('disk full'));
         expect(await close(file(SONG, true))).toBe(false);
         expect(api.session.closeSharedEditor).not.toHaveBeenCalled();
-        expect(showNotice).toHaveBeenCalledWith('disk full');
-        logged.mockRestore();
+        expect(showError).toHaveBeenCalledWith('disk full');
     });
 
     test('an answer given after joining a session closes nothing', async () => {
@@ -306,8 +341,8 @@ describe('a new untitled buffer in a session', () => {
     test('opens nowhere when the host cannot open it', async () => {
         api.session.createUntitled.mockRejectedValue(new Error('timed out'));
         expect(await openNew()).toEqual([]);
-        expect(showNotice).toHaveBeenCalledWith(
-            "Couldn't open a new patch in this session",
+        expect(showError).toHaveBeenCalledWith(
+            'Failed to open a new patch in this session',
         );
     });
 
@@ -319,7 +354,7 @@ describe('a new untitled buffer in a session', () => {
         expect(await openNew()).toEqual([
             { content: DEFAULT, type: 'createUntitled' },
         ]);
-        expect(showNotice).not.toHaveBeenCalled();
+        expect(showError).not.toHaveBeenCalled();
     });
 });
 

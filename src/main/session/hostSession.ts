@@ -107,17 +107,11 @@ export class HostSession implements HostRpcTarget {
             },
             localPeerId: () => this.peerRegistry.selfId,
             onTextMutated: (mutation) => {
-                if (
-                    !this.disposed &&
-                    this.playback.isHeard(mutation.filePath)
-                ) {
+                if (!this.disposed) {
                     this.slotClaims.handleTextMutation(mutation);
                 }
             },
-            // Only a buffer being heard takes scoped runs, which read its
-            // history; every other buffer runs whole.
             parsesWhole: (filePath, text) =>
-                !this.playback.isHeard(filePath) ||
                 this.slotClaims.parsesWhole(filePath, text),
         });
         this.playback = new HostPlaybackController(bridge, (command) => {
@@ -255,7 +249,7 @@ export class HostSession implements HostRpcTarget {
             peerRegistry: this.peerRegistry,
             onRunDropped: ({ cancelledBy, isPartial, senderId }) =>
                 this.notify(senderId, {
-                    by: this.nameOf(cancelledBy),
+                    by: this.peerRegistry.nameOf(cancelledBy),
                     isPartial,
                     kind: 'updateDropped',
                 }),
@@ -278,7 +272,7 @@ export class HostSession implements HostRpcTarget {
             ...this.editors.getState(),
             peers: this.peerRegistry.getPeersSnapshot(),
             closeRequests: this.editors.getCloseRequests((peerId) =>
-                this.currentNameOf(peerId),
+                this.peerRegistry.nameOf(peerId),
             ),
             pendingJoinRequests: this.peerRegistry.getPendingJoinRequests(),
             role: 'host',
@@ -362,7 +356,7 @@ export class HostSession implements HostRpcTarget {
         }
 
         this.status = 'connected';
-        this.playback.publishInitialClock();
+        this.playback.publishClock();
         this.emitState(true);
         return this.getSnapshot();
     }
@@ -554,13 +548,10 @@ export class HostSession implements HostRpcTarget {
      */
     requestEditorClose(relativePath: string, peerId: string): boolean {
         const normalized = normalizeRelativePath(relativePath);
-        if (!this.editors.isOpen(normalized)) {
-            return false;
-        }
         if (this.closeSharedEditor(normalized)) {
             return false;
         }
-        this.editors.requestClose(normalized, peerId, this.nameOf(peerId));
+        this.editors.requestClose(normalized, peerId);
         this.emitState();
         return true;
     }
@@ -581,15 +572,6 @@ export class HostSession implements HostRpcTarget {
             this.notify(peerId, { kind: 'closeDeclined', path });
         }
         this.emitState();
-    }
-
-    private currentNameOf(peerId: string): string | undefined {
-        return this.peerRegistry.getPeersSnapshot().find((p) => p.id === peerId)
-            ?.name;
-    }
-
-    private nameOf(peerId: string): string {
-        return this.currentNameOf(peerId) ?? 'Someone';
     }
 
     private notify(peerId: string, notice: SessionNotice): void {
@@ -685,12 +667,6 @@ export class HostSession implements HostRpcTarget {
 
     onAssetSyncProgress(peerId: string, update: AssetProgressUpdate): void {
         this.assetBarrier.handlePeerProgress(peerId, update);
-    }
-
-    loadFile(
-        normalizedPath: string,
-    ): Promise<{ content: string; savedContent: string; state: Uint8Array }> {
-        return this.files.openFile(normalizedPath);
     }
 
     waitAssetManifest() {

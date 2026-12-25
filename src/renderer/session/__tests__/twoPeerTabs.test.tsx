@@ -5,6 +5,7 @@
  * to, and a tab stays on every screen until the host has closed it.
  */
 
+import { readFile } from 'node:fs/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('hyperswarm', async () => ({
@@ -34,9 +35,21 @@ afterEach(async () => {
 });
 
 async function inSession(): Promise<{ host: Peer; guest: Peer }> {
-    const peers = await startSession({ 'main.sl': MAIN }, 'main.sl');
+    const peers = await startSession(
+        { 'main.sl': MAIN, 'other.sl': MAIN },
+        'main.sl',
+    );
     cleanup = peers.dispose;
     return peers;
+}
+
+/** Both apps open, before any session. */
+async function beforeSession(): Promise<{ host: Peer; guest: Peer }> {
+    const peers = await createPeers({ 'main.sl': MAIN });
+    cleanup = peers.dispose;
+    const { guest, host } = peers;
+    await waitFor(() => !!host.ui.files && !!guest.ui.files, 'mount');
+    return { guest, host };
 }
 
 const tabs = (peer: Peer) =>
@@ -88,6 +101,20 @@ describe('a guest closing a tab', () => {
         await waitFor(() => requests(host).length === 0, 'the request ending');
     });
 
+    it('sees it close, with the edits on the disk, on Save', async () => {
+        const { guest, host } = await inSession();
+        await askToCloseEdited(host, guest);
+        await host.run(() =>
+            host.ui.files.saveAndClose(host.absPath('main.sl')!),
+        );
+        for (const peer of [host, guest]) {
+            await waitFor(() => tabs(peer).length === 0, `${peer.name}'s tab`);
+        }
+        const onDisk = `${host.hostWorkspace}/main.sl`;
+        expect(await readFile(onDisk, 'utf8')).toBe(`// ${MAIN}`);
+        expect(host.notices).toEqual([]);
+    });
+
     it('sees it close, without the edits, on Don’t Save', async () => {
         const { guest, host } = await inSession();
         await askToCloseEdited(host, guest);
@@ -103,32 +130,59 @@ describe('a guest closing a tab', () => {
     });
 });
 
-it('a buffer the host opens while its session starts is shared', async () => {
-    const peers = await createPeers({ 'main.sl': MAIN });
-    cleanup = peers.dispose;
-    const { host } = peers;
-    await waitFor(() => !!host.ui.files, 'mount');
+it('a tab the host closes while a guest loads it opens on neither', async () => {
+    const { guest, host } = await inSession();
+    const { session } = guest.api;
+    const { openFile } = session;
+    let deliver = () => {};
+    const delivery = new Promise<void>((resolve) => {
+        deliver = resolve;
+    });
+    const load = vi
+        .spyOn(session, 'openFile')
+        .mockImplementation(async (rel) => {
+            const loaded = await openFile(rel);
+            await delivery;
+            return loaded;
+        });
+    await host.run(() => host.ui.files.openFile('other.sl'));
+    await waitFor(() => load.mock.calls.length === 1, 'the guest loading it');
+    await waitFor(() => tabs(host).length === 2, 'the host showing it');
+    await closeActive(host);
+    await waitFor(
+        () => guest.snapshot().openEditors?.length === 1,
+        'the guest hearing it closed',
+    );
+    deliver();
+    await load.mock.results[0].value;
+    await settle();
+    for (const peer of [host, guest]) {
+        expect(tabs(peer)).toEqual(['main.sl']);
+    }
+});
+
+it('buffers the host opens while its session starts are shared', async () => {
+    const { host } = await beforeSession();
     await host.run(() => {
         const started = host.ui.session.host({
             displayName: 'Alice',
             roomCode: 'reef-1234-test',
         });
         host.ui.files.createUntitledFile();
+        host.ui.files.createUntitledFile();
         return started;
     });
     await waitFor(
-        () => host.snapshot().openEditors?.includes('untitled:1') ?? false,
-        'it being shared',
+        () => host.snapshot().openEditors?.length === 2,
+        'them being shared',
     );
     await settle();
-    expect(tabs(host)).toEqual(['untitled-1']);
+    expect(tabs(host)).toEqual(['untitled-1', 'untitled-2']);
+    expect(host.ui.files.activeBufferId).toBe('untitled-2');
 });
 
 it('an untitled buffer opened before the session keeps whether it is edited', async () => {
-    const peers = await createPeers({ 'main.sl': MAIN });
-    cleanup = peers.dispose;
-    const { guest, host } = peers;
-    await waitFor(() => !!host.ui.files && !!guest.ui.files, 'mount');
+    const { guest, host } = await beforeSession();
     host.run(() => host.ui.files.createUntitledFile());
     await waitFor(() => tabs(host).length === 1, 'the untouched one');
     host.run(() => host.ui.files.createUntitledFile());
@@ -144,6 +198,21 @@ it('an untitled buffer opened before the session keeps whether it is edited', as
     await waitFor(() => requests(host).length === 1, 'the request');
     expect(requests(host)[0].path).toBe('untitled:2');
     await waitFor(() => tabs(host).length === 1, 'the untouched one closing');
+});
+
+it('a new buffer takes no number a file saved from one still has', async () => {
+    const { guest, host } = await beforeSession();
+    vi.spyOn(host.api.filesystem, 'showSaveDialog').mockResolvedValue(
+        'verse.sl',
+    );
+    host.run(() => host.ui.files.createUntitledFile());
+    await waitFor(() => tabs(host).length === 1, 'the untitled one');
+    await host.run(() => host.ui.files.saveFile());
+    await waitFor(() => tabs(host)[0] === 'verse.sl', 'its save');
+    await admitGuest(host, guest);
+    guest.run(() => guest.ui.files.createUntitledFile());
+    await waitFor(() => tabs(host).length === 2, 'the new one');
+    expect(tabs(host)).toEqual(['verse.sl', 'untitled-2']);
 });
 
 it('the text of a closed untitled buffer never shows in the next one', async () => {

@@ -20,6 +20,7 @@ import type {
     SessionPathRenamedEvent,
     SessionPlaybackCommand,
 } from '../../shared/sessionTypes';
+import { untitledNumbers } from '../app/bufferList';
 import { getBufferId } from '../app/buffers';
 import electronAPI from '../electronAPI';
 import type { EditorBuffer } from '../types/editor';
@@ -66,25 +67,17 @@ interface UseSessionParams {
 /** `buf` as the host shares it under the session path `path`. */
 function toHostBuffer(buf: EditorBuffer, path: string): InitialHostBuffer {
     const yjsState = encodeBufferYjsState(getBufferId(buf), buf.content);
-    const unsaved = buf.kind === 'untitled' && buf.dirty ? '' : buf.content;
+    const untitledSavedContent = buf.dirty ? '' : buf.content;
     return {
         content: buf.content,
         path,
         savedContent:
-            buf.kind === 'file' ? (buf.savedContent ?? buf.content) : unsaved,
+            buf.kind === 'file'
+                ? (buf.savedContent ?? buf.content)
+                : untitledSavedContent,
         ...(yjsState ? { yjsState } : {}),
     };
 }
-
-/**
- * The highest number any buffer's id takes. A file saved from an untitled
- * buffer keeps the id, so a new untitled buffer must not take it.
- */
-const lastUntitledNumber = (buffers: readonly EditorBuffer[]): number =>
-    Math.max(
-        0,
-        ...buffers.map((b) => Number(/^untitled-(\d+)$/.exec(b.id)?.[1] ?? 0)),
-    );
 
 /**
  * Connects the renderer to the main-process `SessionManager`, keeping
@@ -209,15 +202,16 @@ export function useSession({
         },
     );
 
-    /** Open the session editor `rel` as a local tab, unless a newer
-     *  session sync starts while its content loads. */
+    /** Open the session editor `rel` as a local tab, unless it closes or a
+     *  newer session sync starts while its content loads. */
     const openSessionPath = async (
         rel: string,
         activate: boolean,
     ): Promise<void> => {
         const gen = syncGenRef.current;
         const loaded = await electronAPI.session.openFile(rel);
-        if (syncGenRef.current !== gen) {
+        const { openEditors } = getSessionBridgeState().snapshot;
+        if (syncGenRef.current !== gen || !openEditors?.includes(rel)) {
             return;
         }
         if (isSessionUntitledPath(rel)) {
@@ -265,7 +259,6 @@ export function useSession({
                     continue;
                 }
                 if (snapshot.role === 'host' && !listedRef.current.has(rel)) {
-                    listedRef.current.add(rel);
                     void electronAPI.session
                         .shareBuffer(toHostBuffer(buf, rel))
                         .catch(() => {});
@@ -399,7 +392,7 @@ export function useSession({
             initialPlaying: playingPath
                 ? { path: playingPath, sourceId: running.sourceId }
                 : null,
-            lastUntitled: lastUntitledNumber(buffers),
+            lastUntitled: Math.max(0, ...untitledNumbers(buffers)),
         });
     };
 

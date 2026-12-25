@@ -4,8 +4,6 @@ import { act, createElement } from 'react';
 import { expect, test, vi } from 'vitest';
 import { mount } from '../../__tests__/mount';
 
-vi.mock('../SessionCloseRequests.css', () => ({}));
-
 import { SessionCloseRequests } from '../SessionCloseRequests';
 
 const answers = { onDecline: vi.fn(), onDiscard: vi.fn(), onSave: vi.fn() };
@@ -15,7 +13,7 @@ const UNTITLED = { names: ['Sam'], path: 'untitled:2' };
 const cards = (requests: (typeof SONG)[]) => [
     ...mount(
         createElement(SessionCloseRequests, { ...answers, requests }),
-    ).querySelectorAll<HTMLElement>('[role="alertdialog"]'),
+    ).querySelectorAll<HTMLElement>('[role="alert"]'),
 ];
 
 test('each tab says who asked to close it', () => {

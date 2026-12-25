@@ -98,9 +98,13 @@ export class GuestAssetSync {
         superseded?.ac.abort();
     }
 
-    /** Downloads `assets`, showing a banner while any are missing. */
+    /**
+     * Downloads `assets`, showing a banner while any are missing, until
+     * `ended` aborts.
+     */
     async ensureEntriesWithLocalBanner(
         assets: readonly AssetManifestEntry[],
+        ended?: AbortSignal,
     ): Promise<void> {
         const { assetCache, isDisposed, streamBlob } = this.deps;
         const entries = partitionCached(assetCache, assets);
@@ -113,9 +117,10 @@ export class GuestAssetSync {
         const syncId = randomUUID();
         const ac = new AbortController();
         this.localEnsureAc = ac;
+        const signal = ended ? AbortSignal.any([ac.signal, ended]) : ac.signal;
         const throttle = createProgressThrottle(
             (p: { bytesDone: number; bytesTotal: number }) => {
-                if (isDisposed() || ac.signal.aborted) {
+                if (isDisposed() || signal.aborted) {
                     return;
                 }
                 this.setOwnDownload(
@@ -140,13 +145,13 @@ export class GuestAssetSync {
                 entries,
                 streamBlob,
                 (bytesDone, bytesTotal) => {
-                    if (!ac.signal.aborted) {
+                    if (!signal.aborted) {
                         throttle.push({ bytesDone, bytesTotal });
                     }
                 },
-                ac.signal,
+                signal,
             );
-            if (ac.signal.aborted) {
+            if (signal.aborted) {
                 throw new Error('Asset sync cancelled');
             }
             if (error) {

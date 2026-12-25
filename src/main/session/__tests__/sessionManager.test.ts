@@ -3,7 +3,6 @@ import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import * as Y from 'yjs';
 import { codeStyleFromPrettier, parseShoreline } from '@shoreline/lang';
 import { resolvePrettierOptions } from '../../../shared/dsl/prettierOptions';
 import type {
@@ -18,6 +17,7 @@ import type {
 import { readWorkspaceTree } from '../../workspaceTree';
 import { SessionManager } from '../sessionManager';
 import { makeBridge } from './sessionPeerDocs';
+import { editText } from './songSession';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const createTestnet = require('hyperdht/testnet') as (
@@ -35,13 +35,10 @@ async function rewrite(
     text: string,
 ): Promise<void> {
     await guest.openFile(file);
-    const doc = new Y.Doc();
-    Y.applyUpdate(doc, guest.getDocState(file)!);
-    const before = Y.encodeStateVector(doc);
-    const content = doc.getText('content');
-    content.delete(0, content.length);
-    content.insert(0, text);
-    guest.applyLocalYjsUpdate(file, Y.encodeStateAsUpdate(doc, before));
+    editText(guest, file, (content) => {
+        content.delete(0, content.length);
+        content.insert(0, text);
+    });
     await waitFor(() => host.getDocContent(file) === text);
 }
 
@@ -560,14 +557,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
 
         // The creator's edit builds on the host's insertion of the text, so
         // every peer holds one copy with the edit in it.
-        const creatorDoc = new Y.Doc();
-        Y.applyUpdate(creatorDoc, guestA.getDocState('untitled:1')!);
-        const beforeEdit = Y.encodeStateVector(creatorDoc);
-        creatorDoc.getText('content').insert(5, 'X');
-        guestA.applyLocalYjsUpdate(
-            'untitled:1',
-            Y.encodeStateAsUpdate(creatorDoc, beforeEdit),
-        );
+        editText(guestA, 'untitled:1', (text) => text.insert(5, 'X'));
         const editedUntitled = "scratXch: $sine('c4')\n";
         await waitFor(
             () =>

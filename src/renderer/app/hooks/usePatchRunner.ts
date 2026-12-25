@@ -57,6 +57,9 @@ type SessionPlaying = Extract<
     { kind: 'cancel' }
 >['playing'];
 
+/** How often a session's cancel looks for what became of its update. */
+const CANCEL_POLL_MS = 50;
+
 /** What a patch that was already playing changed. */
 const NO_CHANGES: PatchUpdateDiff = {
     addedSlots: [],
@@ -518,10 +521,25 @@ export function usePatchRunner({
         } else if (command.kind === 'run') {
             runFromSession(command);
         } else if (pendingRef.current || compilingRef.current > 0) {
-            cancelledToRef.current = command.playing;
-            void electronAPI.synthesizer.cancelQueuedUpdate();
+            void cancelBackTo(command.playing);
         } else {
             returnTo(command.playing, runningRef.current);
+        }
+    };
+
+    /**
+     * Cancels the queued update and sees it settle, on a timer because a
+     * hidden window draws no frames.
+     */
+    const cancelBackTo = async (playing: SessionPlaying) => {
+        const { synthesizer } = electronAPI;
+        cancelledToRef.current = playing;
+        await synthesizer.cancelQueuedUpdate();
+        while (cancelledToRef.current === playing) {
+            settleQueuedUpdate(await synthesizer.getTransportState());
+            await new Promise((resolve) => {
+                setTimeout(resolve, CANCEL_POLL_MS);
+            });
         }
     };
 

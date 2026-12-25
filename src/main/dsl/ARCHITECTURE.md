@@ -34,8 +34,9 @@ The `DSL_EXECUTE` handler in `src/main/app.ts` starts a run, and
 8. **Commit.** The prepared patch goes to the audio thread, to play at once or on
    the next bar or beat.
 
-`patchRuns.ts` lets one run wait at a time. A newer run, a stop or a change of
-workspace ends the waiting one.
+`patchRuns.ts` lets one run wait at a time. A newer run, a stop, a cancel of a
+queued run or a change of workspace ends the waiting one. All but the last do so at
+once, which also stops a session guest's download of samples that nothing else needs.
 
 In a session, the host first checks a run without playing it
 (`src/main/playbackCandidateValidation.ts`). Every computer then does steps 1 to 7,

@@ -73,17 +73,18 @@ export const withOpenedBuffer = (
 };
 
 /**
- * The lowest free `untitled-N` id. A file saved from an untitled buffer keeps
- * its `untitled-N` id, so buffers of every kind reserve their number.
+ * The numbers taken by `untitled-N` ids. A file saved from an untitled buffer
+ * keeps its id, so buffers of every kind reserve their number.
  */
-export const nextUntitledId = (buffers: EditorBuffer[]): string => {
-    const used = new Set<number>();
-    for (const buffer of buffers) {
-        const match = buffer.id.match(/^untitled-(\d+)$/);
-        if (match) {
-            used.add(parseInt(match[1], 10));
-        }
-    }
+export const untitledNumbers = (buffers: readonly EditorBuffer[]): number[] =>
+    buffers.flatMap(({ id }) => {
+        const match = /^untitled-(\d+)$/.exec(id);
+        return match ? [Number(match[1])] : [];
+    });
+
+/** The lowest free `untitled-N` id. */
+export const nextUntitledId = (buffers: readonly EditorBuffer[]): string => {
+    const used = new Set(untitledNumbers(buffers));
     let next = 1;
     while (used.has(next)) {
         next++;

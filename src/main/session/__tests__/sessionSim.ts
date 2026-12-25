@@ -49,14 +49,9 @@ export function createSessionSim(options: {
         guestPeerIds: options.guestPeerIds,
         hostPeerId,
         initialSource: options.initialSource,
-        onTextMutated: (mutation) => {
-            if (playback.isHeard(mutation.filePath)) {
-                slotClaims?.handleTextMutation(mutation);
-            }
-        },
+        onTextMutated: (mutation) => slotClaims?.handleTextMutation(mutation),
         parsesWhole: (path, text) =>
-            !playback.isHeard(path) ||
-            (slotClaims?.parsesWhole(path, text) ?? true),
+            slotClaims?.parsesWhole(path, text) ?? true,
         undoCaptureTimeout: options.undoCaptureTimeout,
     });
     const { docs } = peerDocs;
@@ -141,6 +136,7 @@ export function createSessionSim(options: {
     };
 
     return {
+        bridge,
         cancel: (senderId: string) => runner.cancelQueued(senderId),
         claimOwners,
         commands,
@@ -174,6 +170,11 @@ export function createSessionSim(options: {
         rename,
         run,
         runner,
+        stop: (senderId: string) => {
+            runner.cancelPending();
+            claims.clearForStop();
+            playback.stop(senderId);
+        },
     };
 }
 

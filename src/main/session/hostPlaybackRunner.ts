@@ -1,6 +1,7 @@
 import type { QueuedTrigger } from '@modular/core';
 import type {
     SessionCancelRunResult,
+    SessionPlaybackCommand,
     SessionPlaybackRunResult,
 } from '../../shared/sessionTypes';
 import { reportRunActivity } from '../runActivity';
@@ -9,6 +10,7 @@ import type { HostPlaybackController } from './hostPlayback';
 import { HostRunPrepare, type HostRunPrepareDeps } from './hostRunPrepare';
 import type { PreparedRun } from './hostRunScope';
 import type { HostSlotClaims } from './hostSlotClaims';
+import type { ParsedText } from './hostSlotTree';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import { ownBuffer } from './ownBuffer';
 import { matchesOrUnder } from './sessionPathMaps';
@@ -31,24 +33,36 @@ export interface HostPlaybackRunnerDeps extends HostRunPrepareDeps {
     onRunDropped: (run: DroppedRun) => void;
 }
 
-/** A run being prepared. */
+/** One performer's press of Update. */
+interface Update {
+    readonly bufferPath: string;
+    readonly senderId: string;
+    readonly trigger: QueuedTrigger;
+}
+
+/** An update and the text it was pressed on. */
+interface PressedText {
+    readonly update: Update;
+    readonly source: string;
+    /** `source` as the update's sender may play it. */
+    readonly own: ParsedText;
+    /** The playback's `controlMark` as it was read. */
+    readonly mark: number;
+}
+
+/** What is being prepared: the owed runs, while there are any, then `update`. */
 interface RunRequest {
-    /** Null for the one that queues runs again, which is several people's. */
-    readonly senderId: string | null;
-    readonly trigger: QueuedTrigger | null;
-    /** The buffer it plays. */
-    bufferPath: string;
+    /** Null when only owed runs, which may be several people's, wait. */
+    readonly update: Update | null;
     /** Counts the times it started over on a changed baseline. */
     attempt: number;
 }
 
-/** A run's merge, ready for the guests to prepare. */
-interface MergedRun {
-    readonly accessedAssets: readonly string[];
-    readonly bufferPath: string;
-    readonly prepared: PreparedRun;
-    readonly senderId: string;
-    readonly trigger: QueuedTrigger;
+/** One pass over a request, over once something changes under it. */
+interface Attempt {
+    readonly isCurrent: () => boolean;
+    /** Throws once the attempt is over. */
+    readonly assertCurrent: () => void;
 }
 
 const CANCELLED: SessionPlaybackRunResult = { kind: 'cancelled' };
@@ -84,23 +98,32 @@ export class HostPlaybackRunner {
     /** Supersedes any run in flight, on every peer preparing it. */
     cancelPending(): void {
         this.request = null;
-        this.deps.playback.forgetPrepared();
+        this.deps.playback.forgetControls();
         this.prepare.cancel();
     }
 
+    /** Has the run in flight start over, as what it merges onto has changed. */
+    private startOver(): void {
+        if (this.request) {
+            this.request.attempt += 1;
+            this.prepare.cancel();
+        }
+    }
+
     /**
-     * Cancels the run in flight when its buffer is at or under `normalized`,
-     * which is being renamed or deleted.
+     * Cancels the update in flight when its buffer is at or under
+     * `normalized`, which is being renamed or deleted. Owed runs of such a
+     * buffer start over once it is.
      */
     cancelRunOn(normalized: string): void {
-        if (
-            this.request === null ||
-            !matchesOrUnder(this.request.bufferPath, normalized)
-        ) {
-            return;
+        const isUnder = (path: string | undefined) =>
+            path !== undefined && matchesOrUnder(path, normalized);
+        if (isUnder(this.request?.update?.bufferPath)) {
+            this.cancelPending();
+            this.queueOwed();
+        } else if (isUnder(this.deps.playback.getOwed()?.bufferPath)) {
+            this.startOver();
         }
-        this.cancelPending();
-        this.queueOwed();
     }
 
     /**
@@ -111,23 +134,17 @@ export class HostPlaybackRunner {
      */
     cancelQueued(senderId: string): SessionCancelRunResult {
         const { onRunDropped, playback, slotClaims } = this.deps;
-        let isCancelled = false;
-        if (
-            this.request?.senderId === senderId &&
-            this.request.trigger !== 'Immediate'
-        ) {
+        const inFlight = this.request?.update;
+        const isCancelled =
+            inFlight?.senderId === senderId && inFlight.trigger !== 'Immediate';
+        if (isCancelled) {
             this.cancelPending();
-            isCancelled = true;
         }
         const { changed, outcome, stranded } = playback.cancelQueued(senderId);
         if (changed) {
             this.cancelledBy = senderId;
             slotClaims.settleCancelledRun();
-            if (this.request) {
-                this.request.attempt += 1;
-                playback.forgetPrepared();
-                this.prepare.cancel();
-            }
+            this.startOver();
             const kept = playback.getOwed()?.senderIds;
             for (const id of stranded) {
                 onRunDropped({
@@ -141,36 +158,26 @@ export class HostPlaybackRunner {
         return isCancelled && outcome === 'none' ? 'cancelled' : outcome;
     }
 
-    /** Queues the runs a cancelled update held for others again. */
+    /**
+     * Queues the runs a cancelled update held for others again, unless a run
+     * in flight does so first.
+     */
     private queueOwed(): void {
         const { isDisposed, playback } = this.deps;
-        const owed = playback.getOwed();
-        if (this.request || !owed || isDisposed()) {
-            return;
+        if (!this.request && playback.getOwed() && !isDisposed()) {
+            void this.runRequest(null);
         }
-        const request: RunRequest = {
-            attempt: 0,
-            bufferPath: owed.bufferPath,
-            senderId: null,
-            trigger: null,
-        };
-        void this.runRequest(request, () => this.mergeOwed(request)).catch(
-            (err) => {
-                if (playback.getOwed()) {
-                    console.warn('[session] an update could not wait:', err);
-                }
-                this.dropOwed(this.cancelledBy);
-            },
-        );
     }
 
-    /** Gives up on the owed runs, and tells whoever made them. */
+    /** Gives up on the owed runs, and tells whoever else made them. */
     private dropOwed(cancelledBy: string): void {
         const { onRunDropped, playback } = this.deps;
         const owed = playback.getOwed();
         playback.forgetOwed();
         for (const senderId of owed?.senderIds ?? []) {
-            onRunDropped({ cancelledBy, isPartial: false, senderId });
+            if (senderId !== cancelledBy) {
+                onRunDropped({ cancelledBy, isPartial: false, senderId });
+            }
         }
     }
 
@@ -179,12 +186,12 @@ export class HostPlaybackRunner {
         if (!this.prepare.isActive()) {
             return false;
         }
-        const isRequeue = this.request?.senderId === null;
+        const isUpdate = Boolean(this.request?.update);
         this.cancelPending();
-        if (isRequeue) {
-            this.dropOwed(cancelledBy);
-        } else {
+        if (isUpdate) {
             this.queueOwed();
+        } else {
+            this.dropOwed(cancelledBy);
         }
         return true;
     }
@@ -200,181 +207,179 @@ export class HostPlaybackRunner {
         senderId: string,
     ): Promise<SessionPlaybackRunResult> {
         const bufferPath = normalizeRelativePath(rawPath);
-        return this.runRequest(
-            { attempt: 0, bufferPath, senderId, trigger },
-            (assertCurrent) =>
-                this.mergeText(bufferPath, trigger, senderId, assertCurrent),
-        );
+        return this.runRequest({ bufferPath, senderId, trigger });
     }
 
     /**
-     * Runs what `merge` makes, from the start again each time the baseline
-     * changes under it.
+     * Queues the owed runs again, then runs `update`. Each time the baseline
+     * changes under them it starts over, with the text `update` was pressed on.
      */
     private async runRequest(
-        request: RunRequest,
-        merge: (assertCurrent: () => void) => Promise<MergedRun>,
+        update: Update | null,
     ): Promise<SessionPlaybackRunResult> {
+        const { controlQueue, isDisposed, playback } = this.deps;
+        const request: RunRequest = { attempt: 0, update };
         this.request = request;
-        const isLatest = () =>
-            !this.deps.isDisposed() && this.request === request;
+        const isLatest = () => !isDisposed() && this.request === request;
+        let text: PressedText | null = null;
         try {
-            while (true) {
-                const { attempt } = request;
+            while (isLatest()) {
+                const started = request.attempt;
                 const isCurrent = () =>
-                    isLatest() && attempt === request.attempt;
-                try {
-                    const result = await this.runAttempt(
-                        merge,
-                        isCurrent,
-                        request.senderId === null,
-                    );
-                    if (result !== CANCELLED || isCurrent()) {
-                        return result;
+                    isLatest() && request.attempt === started;
+                const assertCurrent = () => {
+                    if (!isCurrent()) {
+                        throw new SupersededRun();
                     }
+                };
+                const attempt: Attempt = { assertCurrent, isCurrent };
+                try {
+                    await controlQueue.drain();
+                    assertCurrent();
+                    if (update) {
+                        text ??= await this.readText(update, assertCurrent);
+                    }
+                    await this.commitOwed(attempt);
+                    return text
+                        ? await this.commitText(text, attempt)
+                        : CANCELLED;
                 } catch (err) {
                     if (isCurrent()) {
+                        if (err instanceof SupersededRun) {
+                            return CANCELLED;
+                        }
                         throw err;
                     }
                 }
-                if (!isLatest()) {
-                    return CANCELLED;
-                }
             }
+            return CANCELLED;
         } finally {
             if (this.request === request) {
                 this.request = null;
-                this.deps.playback.forgetPrepared();
-                if (request.senderId !== null) {
-                    this.queueOwed();
-                }
+                playback.forgetControls();
+                this.queueOwed();
             }
         }
     }
 
-    private async runAttempt(
-        merge: (assertCurrent: () => void) => Promise<MergedRun>,
-        isCurrent: () => boolean,
-        isRequeue: boolean,
-    ): Promise<SessionPlaybackRunResult> {
-        const { deps } = this;
-        const assertCurrent = () => {
-            if (!isCurrent()) {
-                throw new SupersededRun();
-            }
+    /** Reads the text `update` plays. What is typed after waits for the next. */
+    private async readText(
+        update: Update,
+        assertCurrent: () => void,
+    ): Promise<PressedText> {
+        const { docs, files, playback, slotClaims } = this.deps;
+        const { bufferPath, senderId } = update;
+        let source = docs.getContent(bufferPath);
+        if (source === null) {
+            const loaded = await files.loadFile(bufferPath);
+            assertCurrent();
+            source = docs.getContent(bufferPath) ?? loaded.content;
+        }
+        const tree = slotClaims.treeOf(bufferPath, source);
+        return {
+            mark: playback.controlMark(),
+            own: playback.isPlayingBuffer(bufferPath)
+                ? ownBuffer(source, tree, () =>
+                      docs.viewOf(bufferPath, senderId),
+                  )
+                : { source, tree },
+            source,
+            update,
         };
-        await deps.controlQueue.drain();
-        assertCurrent();
-        const { accessedAssets, bufferPath, prepared, senderId, trigger } =
-            await merge(assertCurrent);
-        assertCurrent();
+    }
 
-        const { effectiveSource } = deps.playback.resolveMerge(prepared);
+    /** Queues the owed runs again, or drops them when they cannot play. */
+    private async commitOwed(attempt: Attempt): Promise<void> {
+        const { playback } = this.deps;
+        const owed = playback.getOwed();
+        if (!owed) {
+            return;
+        }
+        const { bufferPath, senderIds, trigger } = owed;
+        try {
+            const prepared = playback.prepareOwed();
+            await this.commit(
+                { bufferPath, senderId: senderIds.at(-1)!, trigger },
+                prepared,
+                prepared.runSource,
+                true,
+                attempt,
+            );
+        } catch (err) {
+            attempt.assertCurrent();
+            console.warn('[session] an update could not wait:', err);
+            this.dropOwed(this.cancelledBy);
+        }
+    }
+
+    /** Commits what the sender may play of a pressed text onto what plays. */
+    private commitText(
+        { mark, own, source, update }: PressedText,
+        attempt: Attempt,
+    ): Promise<SessionPlaybackCommand> {
+        const { playback, slotClaims } = this.deps;
+        const { bufferPath, senderId } = update;
+        const text = playback.withControlsSince(mark, bufferPath, own);
+        const prepared = playback.prepareRun(
+            bufferPath,
+            text.source,
+            playback.isPlayingBuffer(bufferPath)
+                ? slotClaims.editsOfOthers(bufferPath, senderId)
+                : undefined,
+            text.tree,
+        );
+        return this.commit(update, prepared, source, false, attempt);
+    }
+
+    /**
+     * Validates a merge, has every peer prepare it, and commits it. Its errors
+     * name lines of `editorSource`. `isRequeue` marks the owed runs' merge.
+     */
+    private async commit(
+        { bufferPath, senderId, trigger }: Update,
+        prepared: PreparedRun,
+        editorSource: string,
+        isRequeue: boolean,
+        { assertCurrent, isCurrent }: Attempt,
+    ): Promise<SessionPlaybackCommand> {
+        const { controlQueue, peerRegistry, playback, slotClaims } = this.deps;
+        const { accessedAssets } = await playback.validatePrepared(
+            bufferPath,
+            prepared,
+            editorSource,
+        );
+        assertCurrent();
 
         // Phase 1 (Prepare barrier): the host and every guest fetch missing
         // assets, compile, build Rust DSP modules and run `prepare_resources`
         // on the exact `effectiveSource` BEFORE the host stamps
         // `originHostMs` / `atBar` and broadcasts the Phase 2 commit.
-        if (deps.peerRegistry.guests.size > 0) {
+        if (peerRegistry.guests.size > 0) {
             const outcome = await this.prepare.prepare(
                 bufferPath,
-                effectiveSource,
+                playback.resolveMerge(prepared).effectiveSource,
                 accessedAssets,
                 isCurrent,
                 assertCurrent,
             );
             if (outcome === 'cancelled') {
-                return CANCELLED;
+                throw new SupersededRun();
             }
         }
         await this.awaitResetSwitch(bufferPath, trigger, assertCurrent);
         assertCurrent();
 
-        deps.slotClaims.noteOwnersBeforeRun();
-        const command = deps.playback.finalizeRun(
+        slotClaims.noteOwnersBeforeRun();
+        const command = playback.finalizeRun(
             bufferPath,
             trigger,
             senderId,
             prepared,
             isRequeue,
         );
-        deps.controlQueue.clearBuffer(bufferPath);
-        deps.slotClaims.settleCommittedRun(bufferPath);
+        controlQueue.clearBuffer(bufferPath);
+        slotClaims.settleCommittedRun(bufferPath);
         return command;
-    }
-
-    /** Merges the text of `normalized` as `senderId` may play it. */
-    private async mergeText(
-        normalized: string,
-        trigger: QueuedTrigger,
-        senderId: string,
-        assertCurrent: () => void,
-    ): Promise<MergedRun> {
-        const { deps } = this;
-        const existingSource = deps.docs.getContent(normalized);
-        let source: string;
-        if (existingSource === null) {
-            const loaded = await deps.files.loadFile(normalized);
-            assertCurrent();
-            source = deps.docs.getContent(normalized) ?? loaded.content;
-        } else {
-            source = existingSource;
-        }
-
-        // The run plays the text as it is here; what is typed while it
-        // validates and the guests prepare waits for the next run.
-        const liveTree = deps.slotClaims.treeOf(normalized, source);
-        const playingThisBuffer = deps.playback.isPlayingBuffer(normalized);
-        const own = playingThisBuffer
-            ? ownBuffer(source, liveTree, () =>
-                  deps.docs.viewOf(normalized, senderId),
-              )
-            : { source, tree: liveTree };
-
-        const prepared = deps.playback.prepareRun(
-            normalized,
-            own.source,
-            playingThisBuffer
-                ? deps.slotClaims.editsOfOthers(normalized, senderId)
-                : undefined,
-            own.tree,
-        );
-        const { accessedAssets } = await deps.playback.validatePrepared(
-            normalized,
-            prepared,
-            source,
-        );
-        return {
-            accessedAssets,
-            bufferPath: normalized,
-            prepared,
-            senderId,
-            trigger,
-        };
-    }
-
-    /** Merges the owed runs onto what plays. */
-    private async mergeOwed(request: RunRequest): Promise<MergedRun> {
-        const { playback } = this.deps;
-        const owed = playback.getOwed();
-        if (!owed) {
-            throw new SupersededRun();
-        }
-        const { bufferPath, senderIds, trigger } = owed;
-        request.bufferPath = bufferPath;
-        const prepared = playback.prepareOwed();
-        const { accessedAssets } = await playback.validatePrepared(
-            bufferPath,
-            prepared,
-            prepared.runSource,
-        );
-        return {
-            accessedAssets,
-            bufferPath,
-            prepared,
-            senderId: senderIds.at(-1)!,
-            trigger,
-        };
     }
 
     /**

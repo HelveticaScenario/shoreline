@@ -5,20 +5,22 @@ import {
     type FacetParamResolver,
 } from '@shoreline/lang';
 import type {
-    SemanticControlIntent,
     SessionClockState,
     SessionPlaybackCommand,
 } from '../../shared/sessionTypes';
 import { SlotRegistry, type CommittedSlot } from '../dsl/slotRegistry';
 import { placeSlots } from '../dsl/slots/slotOrder';
 import {
+    commitControl,
     commitControlToRegistry,
-    type LiveControlCommitOptions,
+    type ControlEdit,
 } from './hostCommittedControl';
 import { spliceAllowedFacets } from './hostRunScope';
-import { remapPath } from './sessionPathMaps';
+import { matchesOrUnder, remapPath } from './sessionPathMaps';
 
 export type CommittedSlots = ReadonlyMap<string, CommittedSlot>;
+
+const NO_SLOTS: ReadonlySet<string> = new Set();
 
 /** One performer's update waiting for its bar, by what it changed. */
 export interface QueuedRun {
@@ -30,17 +32,20 @@ export interface QueuedRun {
     readonly after: CommittedSlots;
 }
 
-/** What the engines play until the queued update lands. */
+/** What the engines play once a run or a stop has landed. */
 export interface PlayingState {
-    bufferPath: string | null;
+    /** Null while nothing plays. */
+    readonly bufferPath: string | null;
+    /** The slots that play. */
     readonly registry: SlotRegistry;
     readonly clock: SessionClockState;
+    /** The command that made it play, or stop. */
     lastPlayback: SessionPlaybackCommand | null;
 }
 
 /** The runs one queued update holds, and what plays until it lands. */
 export interface QueuedUpdate {
-    playing: PlayingState;
+    readonly playing: PlayingState;
     runs: readonly QueuedRun[];
 }
 
@@ -48,7 +53,7 @@ export interface QueuedUpdate {
 export interface ReplayedRuns {
     readonly bufferPath: string | null;
     readonly slots: CommittedSlots;
-    /** The runs that change something there. */
+    /** The runs that change something there, without what was stranded. */
     readonly runs: readonly QueuedRun[];
     /** Who made the runs with a change that has nothing to apply to there. */
     readonly stranded: ReadonlySet<string>;
@@ -90,16 +95,19 @@ function withRunEdits(
         : null;
 }
 
-/** `slots` with what a run added, changed and removed. */
+/**
+ * `slots` with what a run added, changed and removed, and which of its changes
+ * are stranded: they have nothing to apply to there.
+ */
 function applyRun(
     slots: CommittedSlots,
     before: CommittedSlots,
     after: CommittedSlots,
     paramResolver: FacetParamResolver | undefined,
-): { slots: CommittedSlots; isStranded: boolean } {
+): { slots: CommittedSlots; stranded: ReadonlySet<string> } {
     const next = new Map(slots);
     const touched = new Set<string>();
-    let isStranded = false;
+    const stranded = new Set<string>();
     for (const id of before.keys()) {
         if (!after.has(id)) {
             next.delete(id);
@@ -118,14 +126,23 @@ function applyRun(
             next.set(id, edited);
             touched.add(id);
         } else {
-            isStranded = true;
+            stranded.add(id);
         }
     }
     const documentIds = [...after.values()]
         .sort((a, b) => a.order - b.order)
         .map(({ id }) => id);
     placeSlots(next, slots, documentIds, touched);
-    return { isStranded, slots: next };
+    return { slots: next, stranded };
+}
+
+/** `run` without its changes to the slots in `ids`. */
+function withoutChangesTo(ids: ReadonlySet<string>, run: QueuedRun): QueuedRun {
+    const before = run.before && new Map(run.before);
+    for (const id of ids) {
+        before?.set(id, run.after.get(id)!);
+    }
+    return { ...run, before };
 }
 
 /**
@@ -145,12 +162,12 @@ export function replayRuns(
         const isSwitch = run.bufferPath !== bufferPath;
         const applied =
             isSwitch || !run.before
-                ? { isStranded: false, slots: run.after }
+                ? { slots: run.after, stranded: NO_SLOTS }
                 : applyRun(slots, run.before, run.after, paramResolver);
         if (isSwitch || !playsTheSame(slots, applied.slots)) {
-            effective.push(run);
+            effective.push(withoutChangesTo(applied.stranded, run));
         }
-        if (applied.isStranded) {
+        if (applied.stranded.size > 0) {
             stranded.add(run.senderId);
         }
         ({ bufferPath } = run);
@@ -167,12 +184,10 @@ export function playsTheSame(a: CommittedSlots, b: CommittedSlots): boolean {
     );
 }
 
-/** `runs` with a control edit of buffer `path` in them, as in what plays. */
+/** `runs` with a control edit in them, as in what plays. */
 export function runsWithControl(
     runs: readonly QueuedRun[],
-    path: string,
-    intent: SemanticControlIntent,
-    options: LiveControlCommitOptions,
+    { intent, options, path }: ControlEdit,
 ): QueuedRun[] {
     const edited = (slots: CommittedSlots) => {
         const registry = new SlotRegistry();
@@ -203,16 +218,57 @@ export function remapRuns(
     }));
 }
 
-/** `playback` with its buffer carried along by a rename. */
-export function remapPlayback(
-    playback: SessionPlaybackCommand | null,
+export function nothingPlaying(
+    clock: SessionClockState,
+    lastPlayback: SessionPlaybackCommand | null,
+): PlayingState {
+    return {
+        bufferPath: null,
+        clock,
+        lastPlayback,
+        registry: new SlotRegistry(),
+    };
+}
+
+/** `playing` with its buffer carried along by a rename. */
+export function remapPlaying(
+    playing: PlayingState,
     oldPath: string,
     newPath: string,
-): SessionPlaybackCommand | null {
-    return playback?.kind === 'run'
-        ? {
-              ...playback,
-              bufferPath: remapPath(playback.bufferPath, oldPath, newPath),
-          }
-        : playback;
+): PlayingState {
+    const { lastPlayback } = playing;
+    if (playing.bufferPath === null || lastPlayback?.kind !== 'run') {
+        return playing;
+    }
+    const bufferPath = remapPath(playing.bufferPath, oldPath, newPath);
+    return {
+        ...playing,
+        bufferPath,
+        lastPlayback: { ...lastPlayback, bufferPath },
+    };
+}
+
+/** `playing`, or nothing when its buffer is at or under `path`. */
+export function withoutPath(playing: PlayingState, path: string): PlayingState {
+    return playing.bufferPath !== null &&
+        matchesOrUnder(playing.bufferPath, path)
+        ? nothingPlaying(playing.clock, null)
+        : playing;
+}
+
+/** Commits a control edit into `playing`; returns whether that changed it. */
+export function commitControlTo(
+    playing: PlayingState,
+    edit: ControlEdit,
+): boolean {
+    const { bufferPath, lastPlayback, registry } = playing;
+    if (bufferPath !== edit.path || lastPlayback?.kind !== 'run') {
+        return false;
+    }
+    const source = commitControl(registry, lastPlayback.source, edit);
+    if (source === null) {
+        return false;
+    }
+    playing.lastPlayback = { ...lastPlayback, source };
+    return true;
 }

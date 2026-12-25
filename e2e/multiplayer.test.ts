@@ -1000,7 +1000,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 const hostUntitledItem = host.window.locator('.buffer-item', {
                     hasText: /untitled-1/i,
                 });
-                const closePrompt = host.window.getByRole('alertdialog', {
+                const closePrompt = host.window.getByRole('alert', {
                     name: 'Close untitled-1?',
                 });
                 await guestUntitledItem.locator('.close-button').click();
@@ -1038,7 +1038,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 await songItem(guest).hover();
                 await songItem(guest).locator('.close-button').click();
                 await host.window
-                    .getByRole('alertdialog', { name: 'Close song.sl?' })
+                    .getByRole('alert', { name: 'Close song.sl?' })
                     .getByRole('button', { exact: true, name: 'Save' })
                     .click();
                 for (const peer of [host, guest]) {

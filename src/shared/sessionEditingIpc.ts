@@ -1,6 +1,9 @@
 import type { InitialHostBuffer, SessionCancelRunResult } from './sessionTypes';
 
-/** The session channels for shared and untitled editors, control locks, and asset sync. */
+/**
+ * The session channels for shared and untitled editors, control locks, and
+ * cancelling an update or an asset sync.
+ */
 export const SESSION_EDITING_CHANNELS = {
     SESSION_OPEN_SHARED_EDITOR: 'modular:session:open-shared-editor',
     SESSION_CREATE_UNTITLED: 'modular:session:create-untitled',

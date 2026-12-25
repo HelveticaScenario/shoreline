@@ -47,8 +47,8 @@ export function handleGuestYjsSync(
 export interface HostRpcTarget {
     readonly peerRegistry: HostPeerRegistry;
     readonly docs: WorkspaceDocStore;
-    loadFile: (
-        normalizedPath: string,
+    openFile: (
+        relativePath: string,
     ) => Promise<{ content: string; savedContent: string; state: Uint8Array }>;
     openSharedEditor: (relativePath: string) => Promise<void>;
     createUntitledBuffer: (content: string) => { path: string };
@@ -97,7 +97,7 @@ export function registerHostRpcResponders(
     rpc.respond('openFile', async (params) => {
         const { path: rawPath } = RpcPathParamSchema.parse(params);
         const normalized = normalizeRelativePath(rawPath);
-        const loaded = await target.loadFile(normalized);
+        const loaded = await target.openFile(normalized);
         guest.openFiles.add(normalized);
         const step2 = target.docs.encodeSyncStep2(normalized);
         const step1 = target.docs.encodeSyncStep1(normalized);

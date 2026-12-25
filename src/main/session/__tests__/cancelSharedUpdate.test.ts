@@ -2,70 +2,29 @@
  * One queued update can hold several people's runs. Taking one person's out
  * leaves the others' as they were pressed, on whatever plays by then.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SemanticControlIntent } from '../../../shared/sessionTypes';
-import { createSessionSim, type SessionSim } from './sessionSim';
+import { describe, expect, it, vi } from 'vitest';
+import {
+    ADA,
+    B_SIDE,
+    HOST,
+    LANDS_IN_MS,
+    lastCommand,
+    LEAD_NOTE,
+    lines,
+    NOTE,
+    onceWhileValidating,
+    queue,
+    SAM,
+    settle,
+    sim,
+    SONG,
+    switchBoth,
+    switchTo,
+    turnUp,
+    withPlayingSong,
+} from './cancelSim';
 
-const HOST = 'host';
-const SAM = 'sam';
-const ADA = 'ada';
-const SONG =
-    "bass: $saw('c2').track({ gain: 4 })\nlead: $sine('e4').track({ gain: 4 })\n";
-const B_SIDE = "kick: $saw('c1').track({ gain: 4 })\n";
-const BAR_MS = 2_000;
-
-let sim: SessionSim;
-let whileValidating: (() => void) | undefined;
-
-beforeEach(async () => {
-    vi.useFakeTimers({ now: 1_000_000 });
-    whileValidating = undefined;
-    sim = createSessionSim({
-        guestPeerIds: [SAM, ADA],
-        hostPeerId: HOST,
-        initialSource: SONG,
-        whileValidating: () => whileValidating?.(),
-    });
-    sim.docs.ensureDoc('b.sl', B_SIDE);
-    await sim.run(HOST);
-    vi.advanceTimersByTime(100);
-});
-
-afterEach(() => {
-    sim.dispose();
-    vi.useRealTimers();
-});
-
-const settle = () => vi.advanceTimersByTimeAsync(0);
-/** The statements of `source`. */
-const lines = (source: string | null) => source?.match(/[^\n;]+/g);
-const lastCommand = () => sim.commands.at(-1)!;
-/** `peer` makes these replacements and queues them for the next bar. */
-const queue = (peer: string, ...edits: [from: string, to: string][]) => {
-    for (const [from, to] of edits) {
-        sim.editReplace(peer, from, to);
-    }
-    return sim.run(peer, 'NextBar');
-};
-const switchTo = (peer: string, path: string) => sim.run(peer, 'NextBar', path);
-/** Has the next run stop while it is checked, to act before it commits. */
-const onceWhileValidating = (act: () => void) => {
-    whileValidating = () => {
-        whileValidating = undefined;
-        act();
-    };
-};
-const turnUp = (trackKey: string, value: number, bufferPath = 'song.sl') => {
-    const intent: SemanticControlIntent = {
-        action: { type: 'gain', value },
-        bufferPath,
-        kind: 'mixer',
-        trackKey,
-    };
-    sim.playback.applyLiveControlToCommitted(bufferPath, intent);
-};
-const NOTE: [string, string] = ["$saw('c2')", "$saw('g2')"];
-const LEAD_NOTE: [string, string] = ["$sine('e4')", "$sine('a4')"];
+withPlayingSong();
 
 describe("what is left of a queued update without one person's runs", () => {
     it('keeps a change to another part of the same track', async () => {
@@ -91,6 +50,21 @@ describe("what is left of a queued update without one person's runs", () => {
             "sub: $sine('c1')",
             "lead: $sine('e4').track({ gain: 4 })",
         ]);
+    });
+
+    it("keeps another's change once the file is renamed", async () => {
+        await queue(SAM, NOTE);
+        await queue(ADA, LEAD_NOTE);
+        sim.rename('song.sl', 'verse.sl');
+        sim.cancel(SAM);
+        await settle();
+        expect(lastCommand()).toMatchObject({
+            bufferPath: 'verse.sl',
+            kind: 'run',
+            senderId: ADA,
+        });
+        expect(sim.committedSource()).toContain('c2');
+        expect(sim.committedSource()).toContain('a4');
     });
 
     it('keeps a switch to another buffer waiting as it was', async () => {
@@ -130,14 +104,22 @@ describe("what is left of a queued update without one person's runs", () => {
         await settle();
         expect(sim.committedSource()).toContain('a4');
         expect(sim.committedSource()).not.toContain('pad');
-        expect(sim.dropped).toEqual([
-            { cancelledBy: SAM, isPartial: true, senderId: ADA },
-        ]);
+        const told = [{ cancelledBy: SAM, isPartial: true, senderId: ADA }];
+        expect(sim.dropped).toEqual(told);
+
+        await queue(HOST, NOTE);
+        sim.cancel(HOST);
+        await settle();
+        expect(sim.committedSource()).toContain('a4');
+        expect(sim.dropped).toEqual(told);
     });
 
-    it('says nothing to someone who only pressed Update', async () => {
+    it.each([
+        ['only pressed Update', () => queue(ADA)],
+        ['put the note back', () => queue(ADA, ["$saw('g2')", "$saw('c2')"])],
+    ])('says nothing to someone who %s', async (_what, press) => {
         await queue(SAM, NOTE);
-        await sim.run(ADA, 'NextBar');
+        await press();
         sim.cancel(SAM);
         await settle();
         expect(lastCommand().kind).toBe('cancel');
@@ -156,7 +138,9 @@ describe('what plays on after a cancel', () => {
             if (isCancelled) {
                 sim.cancel(SAM);
             }
-            vi.advanceTimersByTime(2 * BAR_MS);
+            const [engine] = vi.mocked(sim.bridge.onClockConfig).mock.lastCall!;
+            expect(engine?.nextTempo ?? engine?.tempo).toBe(tempo);
+            vi.advanceTimersByTime(2 * LANDS_IN_MS);
             expect(sim.playback.getClock().tempo).toBe(tempo);
         },
     );
@@ -207,21 +191,49 @@ describe('what plays on after a cancel', () => {
         },
     );
 
+    it.each([
+        ['just before', [() => turnUp('pad', 2), () => sim.cancel(SAM)]],
+        ['just after', [() => sim.cancel(SAM), () => turnUp('pad', 2)]],
+    ])(
+        "keeps a fader moved %s on a track another's update adds",
+        async (_when, acts) => {
+            await queue(SAM, NOTE);
+            const pad = "pad: $sine('e3').track({ gain: 4 })";
+            await queue(ADA, ['lead:', `${pad}\nlead:`]);
+            acts.forEach((act) => act());
+            await settle();
+            expect(sim.committedSource()).toContain(pad.replace('4', '2'));
+        },
+    );
+
     it('keeps a fader moved in a buffer two people switched to', async () => {
-        await switchTo(SAM, 'b.sl');
-        await switchTo(ADA, 'b.sl');
+        await switchBoth();
         turnUp('kick', 2, 'b.sl');
         sim.cancel(SAM);
         await settle();
-        expect(sim.committedSource()).toBe(B_SIDE.replace('4', '2'));
+        expect(lines(sim.committedSource())).toEqual(
+            lines(B_SIDE.replace('4', '2')),
+        );
+    });
+
+    it('goes by the new name of a renamed file', async () => {
+        await queue(SAM, NOTE);
+        sim.rename('song.sl', 'verse.sl');
+        sim.cancel(SAM);
+        expect(lastCommand()).toMatchObject({
+            kind: 'cancel',
+            playing: { bufferPath: 'verse.sl' },
+        });
     });
 
     it('is nothing once its buffer is gone', async () => {
+        await queue(ADA, NOTE);
         await switchTo(SAM, 'b.sl');
         sim.playback.deletePath('song.sl');
         expect(sim.cancel(SAM)).toBe('cancelled');
+        await settle();
         expect(lastCommand().kind).toBe('stop');
-        expect(sim.playback.isPlaying()).toBe(false);
+        expect(sim.playback.getActiveBufferPath()).toBeNull();
     });
 });
 
@@ -237,11 +249,41 @@ describe('who the edits of a cancelled update belong to', () => {
         expect(sim.committedSource()).not.toContain('pad');
     });
 
+    it('is whoever put a new track in the place of a deleted one', async () => {
+        await queue(SAM, ["lead: $sine('e4').track({ gain: 4 })\n", '']);
+        sim.editAt(ADA, sim.docText().length, 0, "lead: $sine('d5')\n");
+        await sim.run(ADA, 'NextBar');
+        sim.cancel(ADA);
+        await settle();
+        expect(sim.claimOwners()).toEqual({ 'track:lead': ADA });
+        await sim.run(HOST);
+        expect(sim.committedSource()).not.toContain('lead');
+    });
+
     it('is whoever has retyped it since', async () => {
         await queue(SAM, NOTE);
         sim.editReplace(ADA, 'g2', 'a2');
         sim.cancel(SAM);
         expect(Object.values(sim.claimOwners())).toEqual([ADA]);
+    });
+
+    it('is whoever retyped it for the same update', async () => {
+        await queue(SAM, NOTE);
+        await queue(ADA, ["$saw('g2')", "$saw('a2')"]);
+        sim.cancel(ADA);
+        await settle();
+        expect(Object.values(sim.claimOwners())).toEqual([ADA]);
+        await sim.run(SAM);
+        expect(sim.committedSource()).toContain('g2');
+    });
+
+    it('is whoever made them in a buffer two people switched to', async () => {
+        await switchBoth();
+        sim.cancel(SAM);
+        await settle();
+        expect(Object.values(sim.claimOwners('b.sl'))).toEqual([SAM]);
+        await sim.run(HOST, 'Immediate', 'b.sl');
+        expect(sim.committedSource()).toContain('c1');
     });
 
     it('is still its owner once the file is renamed', async () => {
@@ -263,95 +305,15 @@ describe('who the edits of a cancelled update belong to', () => {
         await sim.run(HOST);
         expect(lines(sim.committedSource())).toEqual(lines(SONG));
     });
-});
 
-describe("someone else's update being queued again", () => {
-    /** Sam cancels an update that held Ada's too, whose guests never finish. */
-    const requeueHeld = async () => {
+    it('holds for code left unfinished while a switch waits', async () => {
+        await switchTo(HOST, 'b.sl');
+        sim.editReplace(ADA, "$sine('e4')", "$sine('a4'");
+        sim.cancel(HOST);
         await queue(SAM, NOTE);
-        await queue(ADA, LEAD_NOTE);
-        sim.holdGuests(true);
-        sim.cancel(SAM);
-        await vi.waitFor(() => expect(sim.isPreparing()).toBe(true));
-    };
-
-    it('starts over when the file is renamed', async () => {
-        await requeueHeld();
-        sim.holdGuests(false);
-        sim.rename('song.sl', 'verse.sl');
-        await settle();
-        expect(lastCommand()).toMatchObject({
-            bufferPath: 'verse.sl',
-            kind: 'run',
-            senderId: ADA,
-        });
-        expect(sim.dropped).toEqual([]);
-    });
-
-    it('is dropped, and they are told, when the sync is cancelled', async () => {
-        await requeueHeld();
-        expect(sim.runner.cancelAssetSync(HOST)).toBe(true);
-        await settle();
-        expect(lastCommand().kind).toBe('cancel');
-        expect(sim.isPreparing()).toBe(false);
-        expect(sim.dropped).toEqual([
-            { cancelledBy: HOST, isPartial: false, senderId: ADA },
+        expect(lines(sim.committedSource())).toEqual([
+            "bass: $saw('g2').track({ gain: 4 })",
+            "lead: $sine('e4').track({ gain: 4 })",
         ]);
-    });
-
-    it('is theirs to cancel too', async () => {
-        await requeueHeld();
-        expect(sim.cancel(ADA)).toBe('cancelled');
-        await settle();
-        expect(lastCommand().kind).toBe('cancel');
-        expect(sim.isPreparing()).toBe(false);
-        expect(sim.dropped).toEqual([]);
-    });
-
-    it('plays with an update committed before it', async () => {
-        await queue(SAM, NOTE);
-        await queue(ADA, LEAD_NOTE);
-        sim.cancel(SAM);
-        await sim.run(HOST);
-        expect(sim.committedSource()).toContain('a4');
-        expect(sim.committedSource()).toContain('c2');
-    });
-
-    it('waits for one that is then abandoned', async () => {
-        await queue(SAM, NOTE);
-        await queue(ADA, LEAD_NOTE);
-        sim.holdGuests(true);
-        const ofHost = sim.run(HOST);
-        await vi.waitFor(() => expect(sim.isPreparing()).toBe(true));
-        sim.cancel(SAM);
-        await vi.waitFor(() => expect(sim.isPreparing()).toBe(true));
-        sim.holdGuests(false);
-        sim.runner.cancelAssetSync(HOST);
-        expect(await ofHost).toEqual({ kind: 'cancelled' });
-        await settle();
-        expect(lastCommand()).toMatchObject({ kind: 'run', senderId: ADA });
-        expect(sim.committedSource()).toContain('a4');
-        expect(sim.committedSource()).toContain('c2');
-    });
-});
-
-describe('an update still being prepared', () => {
-    it('stops on every guest when its sender cancels it', async () => {
-        sim.holdGuests(true);
-        const run = queue(SAM, NOTE);
-        await vi.waitFor(() => expect(sim.isPreparing()).toBe(true));
-        expect(sim.cancel(SAM)).toBe('cancelled');
-        expect(sim.isPreparing()).toBe(false);
-        expect(await run).toEqual({ kind: 'cancelled' });
-        expect(sim.committedSource()).toBe(SONG);
-    });
-
-    it('is too late to cancel when an earlier one is', async () => {
-        await queue(SAM, NOTE);
-        vi.advanceTimersByTime(BAR_MS + 120 - 200);
-        onceWhileValidating(() => expect(sim.cancel(SAM)).toBe('late'));
-        await queue(SAM, LEAD_NOTE);
-        expect(sim.committedSource()).toContain('g2');
-        expect(sim.committedSource()).toContain('e4');
     });
 });

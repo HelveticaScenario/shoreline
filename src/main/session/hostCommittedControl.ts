@@ -4,16 +4,21 @@ import {
     applyLiveControlIntentToSlotSources,
     type LiveControlAnchor,
 } from '../../shared/liveControlSlotSync';
-import type {
-    SemanticControlIntent,
-    SessionPlaybackCommand,
-} from '../../shared/sessionTypes';
+import type { SemanticControlIntent } from '../../shared/sessionTypes';
 import type { SlotRegistry } from '../dsl/slotRegistry';
+import { parseTree } from './hostSlotTree';
 
 export interface LiveControlCommitOptions {
     style?: CodeStyle;
     fromTrackOverride?: boolean;
     liveAnchor?: LiveControlAnchor;
+}
+
+/** A control edit made in buffer `path`. */
+export interface ControlEdit {
+    readonly path: string;
+    readonly intent: SemanticControlIntent;
+    readonly options: LiveControlCommitOptions;
 }
 
 /** `source` with a global-setting intent applied, or null when it does not apply. */
@@ -31,30 +36,36 @@ function settingCommitSource(
         : null;
 }
 
-/** `source` with its only occurrence of `from` replaced, or null when `from` is absent or repeated. */
-function replaceUniqueSlice(
+/** `source` with the text `from` of its slot `id` replaced, or null when the slot is not there. */
+function replaceSlotText(
     source: string,
+    id: string,
     from: string,
     to: string,
 ): string | null {
-    const at = source.indexOf(from);
-    if (at === -1 || source.indexOf(from, at + 1) !== -1) {
-        return null;
-    }
-    return source.slice(0, at) + to + source.slice(at + from.length);
+    const start = parseTree(source).byId.get(id)?.span.start;
+    return start !== undefined && source.startsWith(from, start)
+        ? source.slice(0, start) + to + source.slice(start + from.length)
+        : null;
+}
+
+/** A slot a control edit changed. */
+interface CommittedControl {
+    slotId: string;
+    /** Null for a setting the edit added. */
+    previousText: string | null;
+    nextText: string;
 }
 
 /**
  * Commits a control intent into `reg`'s snapshots. A `setting:` slot the
- * baseline lacks is added. Returns `null` when the intent changes nothing,
- * otherwise the slot's previous committed text (`null` for an added setting)
- * and its new text.
+ * baseline lacks is added. Returns `null` when the intent changes nothing.
  */
 export function commitControlToRegistry(
     reg: SlotRegistry,
     intent: SemanticControlIntent,
     options: LiveControlCommitOptions,
-): { previousText: string | null; nextText: string } | null {
+): CommittedControl | null {
     const slotSources = new Map<string, string>();
     for (const [id, snap] of reg.snapshots) {
         slotSources.set(id, snap.sourceText);
@@ -90,35 +101,49 @@ export function commitControlToRegistry(
     return {
         nextText: updated.nextSourceText,
         previousText: existing ? existing.sourceText : null,
+        slotId: updated.slotId,
     };
 }
 
 /**
  * The last run's source with a committed control edit applied, or `null`
- * when it cannot be located unambiguously.
+ * when it does not hold the slot that changed.
  */
 export function patchRunSource(
     source: string,
-    committed: { previousText: string | null; nextText: string },
+    { nextText, previousText, slotId }: CommittedControl,
     intent: SemanticControlIntent,
     options: LiveControlCommitOptions,
 ): string | null {
-    return committed.previousText !== null
-        ? replaceUniqueSlice(source, committed.previousText, committed.nextText)
+    return previousText !== null
+        ? replaceSlotText(source, slotId, previousText, nextText)
         : settingCommitSource(source, intent, options);
 }
 
-/** `playback` of buffer `path` with a committed control edit in its source. */
-export function withControl(
-    playback: SessionPlaybackCommand | null,
-    path: string,
-    committed: { previousText: string | null; nextText: string },
-    intent: SemanticControlIntent,
-    options: LiveControlCommitOptions,
-): SessionPlaybackCommand | null {
-    if (playback?.kind !== 'run' || playback.bufferPath !== path) {
-        return playback;
-    }
-    const source = patchRunSource(playback.source, committed, intent, options);
-    return source === null ? playback : { ...playback, source };
+/**
+ * Commits a control edit into `reg`, and returns `source`, which holds the
+ * same slots, with the edit in it. Null when the edit changes nothing.
+ */
+export function commitControl(
+    reg: SlotRegistry,
+    source: string,
+    { intent, options }: ControlEdit,
+): string | null {
+    const committed = commitControlToRegistry(reg, intent, options);
+    return (
+        committed &&
+        (patchRunSource(source, committed, intent, options) ?? source)
+    );
+}
+
+/** Commits `edits` into `reg` in order, and returns `source` with them. */
+export function commitControls(
+    reg: SlotRegistry,
+    source: string,
+    edits: readonly ControlEdit[],
+): string {
+    return edits.reduce(
+        (text, edit) => commitControl(reg, text, edit) ?? text,
+        source,
+    );
 }

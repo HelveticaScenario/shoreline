@@ -99,7 +99,11 @@ export function LanguageStatusPill() {
     }
 
     return (
-        <div className="language-status" role="status" title={detail}>
+        <div
+            className="ui-status-pill language-status"
+            role="status"
+            title={detail}
+        >
             <span className="language-status-text">{text}</span>
             {retryButton}
         </div>

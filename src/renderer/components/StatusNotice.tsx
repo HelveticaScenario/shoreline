@@ -30,7 +30,7 @@ export function StatusNotice({
         return null;
     }
     return (
-        <div className="status-notice" role="status">
+        <div className="ui-status-pill status-notice" role="status">
             {notice.message}
         </div>
     );

@@ -5,6 +5,12 @@ import {
     type PatchSlotNode,
 } from '@shoreline/lang';
 
+/** A buffer's text and what it parses to. */
+export interface ParsedText {
+    readonly source: string;
+    readonly tree: PatchDocumentTree;
+}
+
 export function parseTree(source: string): PatchDocumentTree {
     return buildPatchDocumentTree(
         parseShoreline(source, { cache: false, recover: true }),

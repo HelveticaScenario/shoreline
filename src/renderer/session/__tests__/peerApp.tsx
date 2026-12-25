@@ -86,10 +86,12 @@ export function PeerApp({ peer }: { peer: Peer }): ReactElement | null {
     const workspaceRoot =
         peer.hostWorkspace ??
         m.bridge.getSessionBridgeState().snapshot.workspaceRoot;
+    const tell = (message: string) => peer.notices.push(message);
     const files = m.useEditorBuffers({
         quotes: 'single',
         refreshFileTree: async () => {},
-        showNotice: (message) => peer.notices.push(message),
+        showError: tell,
+        showNotice: tell,
         workspaceRoot,
     });
     const openFiles = files.buffers.map((b) =>
@@ -129,7 +131,7 @@ export function PeerApp({ peer }: { peer: Peer }): ReactElement | null {
         running: runner.running,
         onGuestSessionEnter: files.enterGuestSession,
         onGuestSessionLeave: files.leaveGuestSession,
-        onNotice: (notice) => peer.notices.push(m.noticeMessage(notice)),
+        onNotice: (notice) => tell(m.noticeMessage(notice)),
         onRemoteBufferClosed: files.closeRemoteBuffer,
         onRemoteControlApply: (event) =>
             m.applyRemoteControl(event, {

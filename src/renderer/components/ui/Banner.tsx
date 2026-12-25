@@ -5,6 +5,7 @@ export type NoticeTone = 'neutral' | 'info' | 'warning' | 'error';
 
 export interface BannerProps extends HTMLAttributes<HTMLDivElement> {
     tone?: NoticeTone;
+    /** A `toast` belongs in the app's one `ui-toast-stack`. */
     placement?: 'bar' | 'bottom' | 'toast';
     actions?: ReactNode;
     children: ReactNode;

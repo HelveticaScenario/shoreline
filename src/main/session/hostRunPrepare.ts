@@ -67,17 +67,12 @@ export class HostRunPrepare {
         return this.deps.assetBarrier.isActive() || this.hostPrepareAc !== null;
     }
 
-    /** Stops the host's own part and discards its staged patch. */
-    abortHost(): void {
+    /** Stops it on every peer. */
+    cancel(): void {
         this.hostPrepareAc?.abort();
         this.hostPrepareAc = null;
         this.deps.bridge.discardPreparedSessionPatch();
-    }
-
-    /** Stops it on every peer; returns whether the guests were preparing. */
-    cancel(): boolean {
-        this.abortHost();
-        return this.deps.assetBarrier.cancel();
+        this.deps.assetBarrier.cancel();
     }
 
     /**

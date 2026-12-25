@@ -4,7 +4,7 @@ import {
     type PatchSlotNode,
 } from '@shoreline/lang';
 import { patchRefusal } from '../dsl/patchRefusal';
-import { isSlotBroken, parseTree } from './hostSlotTree';
+import { isSlotBroken, parseTree, type ParsedText } from './hostSlotTree';
 import type { ViewChar } from './peerEditHistory';
 
 /** Offsets outside every slot. */
@@ -32,7 +32,7 @@ export function ownBuffer(
     source: string,
     liveTree: PatchDocumentTree,
     view: () => readonly ViewChar[] | null,
-): { source: string; tree: PatchDocumentTree } {
+): ParsedText {
     const { slots } = liveTree;
     const brokenLive = slots.filter(isSlotBroken);
     if (brokenLive.length === 0) {
@@ -82,7 +82,7 @@ function withoutDeleted(
     { isLive, text }: Composed,
     tree: PatchDocumentTree,
     liveTree: PatchDocumentTree,
-): { source: string; tree: PatchDocumentTree } {
+): ParsedText {
     const deleted = tree.slots.filter(({ id, span }) => {
         const live = liveTree.byId.get(id);
         return (

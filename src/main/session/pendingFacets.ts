@@ -1,5 +1,4 @@
 import {
-    facetCovers,
     facetsConflict,
     makeFacetId,
     type DirtySlotFacet,
@@ -102,17 +101,21 @@ export function renumberedFacet(
     return undefined;
 }
 
-/** The owner of a pending facet that held `facetId`, or part of it. */
-export function coveringOwner(
+/**
+ * The first owner of a pending facet that held `facetId` or is part of it.
+ * Null when nobody owns them, undefined when there are none.
+ */
+export function overlappingOwner(
     pending: PendingFacets | undefined,
     facetId: string,
 ): string | null | undefined {
-    for (const [id, { owner }] of pending ?? []) {
-        if (facetCovers(id, facetId)) {
-            return owner;
+    let owner: string | null | undefined;
+    for (const [id, facet] of pending ?? []) {
+        if (facetsConflict(id, facetId)) {
+            owner ??= facet.owner;
         }
     }
-    return undefined;
+    return owner;
 }
 
 /** Who made `facet` what it is, given that the edit or a break before it did. */
@@ -142,8 +145,8 @@ export function editorOfFacet(
     if (editor !== undefined) {
         return editor;
     }
-    const covering = coveringOwner(old, facet.facetId);
-    return covering === undefined ? author : covering;
+    const owner = overlappingOwner(old, facet.facetId);
+    return owner === undefined ? author : owner;
 }
 
 /**

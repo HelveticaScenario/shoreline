@@ -83,11 +83,15 @@ export class HostSlotClaims {
         }
     }
 
-    /** Whether `text` of `normalized` parses whole, every slot of it. */
+    /**
+     * Whether `text` of `normalized` parses whole, every slot of it. True in a
+     * buffer nobody hears: it runs whole, so nothing reads its edit history.
+     */
     parsesWhole(normalized: string, text: string): boolean {
-        return !this.facetTracker
-            .treeOf(normalized, text)
-            .slots.some(isSlotBroken);
+        return (
+            !this.deps.playback.isHeard(normalized) ||
+            !this.facetTracker.treeOf(normalized, text).slots.some(isSlotBroken)
+        );
     }
 
     /** The live text of `normalized` parsed, reusing the last edit's tree. */
@@ -182,9 +186,11 @@ export class HostSlotClaims {
      * the edits that play stop being pending.
      */
     settleCommittedRun(normalized: string): void {
+        const { playback } = this.deps;
         this.facetTracker.clearExcept([
             normalized,
-            this.deps.playback.getSoundingPath(),
+            playback.getSoundingPath(),
+            playback.getOwed()?.bufferPath ?? null,
         ]);
         const cleared = this.claims.clearExcept(normalized);
         const settled = this.syncCommitted(normalized);
@@ -203,18 +209,24 @@ export class HostSlotClaims {
 
     /**
      * Settles claims after a queued update is cancelled: its edits are
-     * pending again, in the buffer that goes on playing, for who made them.
+     * pending again for who made them, in the buffer that goes on playing and
+     * the one that others' runs are about to switch to again.
      */
     settleCancelledRun(): void {
-        const normalized = this.deps.playback.getActiveBufferPath();
+        const { docs, playback } = this.deps;
+        const normalized = playback.getActiveBufferPath();
         if (normalized === null) {
             this.clearForStop();
             return;
         }
-        const text = this.deps.docs.getContent(normalized);
-        if (text !== null) {
-            for (const owners of this.ownersBeforeRuns.toReversed()) {
-                this.facetTracker.restoreOwners(normalized, text, owners);
+        const owed = playback.getOwed();
+        const paths = owed ? [normalized, owed.bufferPath] : [normalized];
+        for (const path of paths) {
+            const text = docs.getContent(path);
+            if (text !== null) {
+                for (const owners of this.ownersBeforeRuns.toReversed()) {
+                    this.facetTracker.restoreOwners(path, text, owners);
+                }
             }
         }
         this.settleCommittedRun(normalized);

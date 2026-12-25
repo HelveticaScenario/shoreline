@@ -108,7 +108,8 @@ the last reply has arrived, so slow replies never pile up. Each frame goes to:
   spectra. A scope's buttons and menus are React (`app/ScopeControlsView.tsx`),
   and render only when a value they show changes;
 - the transport store, which renders only the components that read it;
-- the patch runner, which watches for a waiting run to play.
+- the patch runner, which watches for a waiting run to play. When a session
+  cancels one, it watches on a timer too, as a hidden window draws no frames.
 
 `App` does not render for any of this. Step highlights, and panels that show
 moving values, poll the engine's module states on timers of their own.

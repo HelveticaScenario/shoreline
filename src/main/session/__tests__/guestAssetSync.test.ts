@@ -9,6 +9,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssetManifestEntry } from '../../../shared/sessionTypes';
+import { PatchRuns } from '../../dsl/patchRuns';
 import type { AssetBlobWriter } from '../assetBlobWriter';
 import { GuestAssetCache } from '../guestAssetCache';
 import { GuestAssetSync } from '../guestAssetSync';
@@ -141,5 +142,38 @@ describe('a guest downloading a sample for an Update', () => {
         await streams[0].send();
         await fetched;
         expect(sync.getOwnDownload()).toBeNull();
+    });
+
+    it('carries a download of its own on for a newer patch that needs it', async () => {
+        const { streams, sync } = guest();
+        const runs = new PatchRuns(() => null);
+        const run = () =>
+            runs.run(
+                false,
+                (ended) => sync.ensureEntriesWithLocalBanner([KICK], ended),
+                () => 'ran',
+            );
+        const first = run();
+        await vi.waitFor(() => expect(streams).toHaveLength(1));
+        const second = run();
+        expect(await first).toBeNull();
+        expect(sync.getOwnDownload()).toMatchObject({ assetCount: 1 });
+        await streams[0].send();
+        expect(await second).toBe('ran');
+        expect(streams).toHaveLength(1);
+        expect(sync.getOwnDownload()).toBeNull();
+        expect(unhandled).toEqual([]);
+    });
+
+    it('stops a download of its own once what needs it has ended', async () => {
+        const { streams, sync } = guest();
+        const ended = new AbortController();
+        const fetched = sync.ensureEntriesWithLocalBanner([KICK], ended.signal);
+        await vi.waitFor(() => expect(streams).toHaveLength(1));
+        ended.abort();
+        await expect(fetched).rejects.toThrow('cancelled');
+        expect(streams[0].signal.aborted).toBe(true);
+        expect(sync.getOwnDownload()).toBeNull();
+        expect(unhandled).toEqual([]);
     });
 });

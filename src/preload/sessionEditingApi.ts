@@ -13,8 +13,10 @@ type InvokeIPC = <T extends keyof typeof IPC_CHANNELS>(
 export interface SessionEditingAPI {
     openSharedEditor: (relativePath: string) => Promise<void>;
     createUntitled: (content: string) => Promise<{ path: string }>;
-    /** On the host: closes a tab for everyone. */
-    /** Resolves to whether it closed: not with unsaved edits, unless `discard`. */
+    /**
+     * On the host: closes a tab for everyone. Resolves to whether it did, which
+     * it does not with unsaved edits unless `discard`.
+     */
     closeSharedEditor: (
         relativePath: string,
         discard: boolean,

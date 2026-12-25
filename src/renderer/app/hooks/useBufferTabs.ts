@@ -4,9 +4,7 @@ import electronAPI from '../../electronAPI';
 import {
     activeSessionBufferPath,
     currentSessionKey,
-    isInMultiplayerSession,
-    isManagedByHost,
-    toSessionBufferPath,
+    isGuestSession,
 } from '../../session/sessionBridge';
 import { sessionTabName } from '../../session/sessionNotices';
 import type { EditorBuffer } from '../../types/editor';
@@ -45,6 +43,8 @@ interface UseBufferTabsParams {
     /** The content a new untitled buffer starts with. */
     defaultPatch: string;
     saveFile: (targetId?: string) => Promise<string | undefined>;
+    showError: (message: string) => void;
+    /** Tells the user something that is not an error, for a moment. */
     showNotice: (message: string) => void;
 }
 
@@ -56,6 +56,7 @@ export function useBufferTabs({
     workspaceRoot,
     defaultPatch,
     saveFile,
+    showError,
     showNotice,
 }: UseBufferTabsParams) {
     const [readFile] = useState(createFileReader);
@@ -72,9 +73,7 @@ export function useBufferTabs({
     /** Show the buffer open on `absPath`, reading the file if none is. */
     const openPath = async (absPath: string, preview: boolean | undefined) => {
         const keep = preview === false;
-        const sessionRel = isInMultiplayerSession()
-            ? toSessionBufferPath(absPath)
-            : null;
+        const sessionRel = activeSessionBufferPath(absPath);
         const notifyShared = () => {
             if (!sessionRel) {
                 return;
@@ -147,7 +146,7 @@ export function useBufferTabs({
                         type: 'openRemoteUntitled',
                     });
                 } else {
-                    showNotice("Couldn't open a new patch in this session");
+                    showError('Failed to open a new patch in this session');
                 }
                 return;
             }
@@ -165,7 +164,7 @@ export function useBufferTabs({
             return;
         }
         if (asked === null) {
-            showNotice(`Couldn't close ${sessionTabName(rel)}`);
+            showError(`Failed to close ${sessionTabName(rel)}`);
         } else if (asked) {
             showNotice(`Asked the host to close ${sessionTabName(rel)}`);
         } else {
@@ -179,17 +178,20 @@ export function useBufferTabs({
      */
     const finishClose = async (bufferId: string, discard: boolean) => {
         const rel = activeSessionBufferPath(bufferId);
-        if (rel && !isManagedByHost(bufferId)) {
+        if (rel) {
             const session = currentSessionKey();
             const closed = await orNull(
                 electronAPI.session.closeSharedEditor(rel, discard),
             );
             if (!closed) {
-                if (currentSessionKey() === session) {
+                if (currentSessionKey() !== session) {
+                    return;
+                }
+                if (closed === null) {
+                    showError(`Failed to close ${sessionTabName(rel)}`);
+                } else {
                     showNotice(
-                        closed === null
-                            ? `Couldn't close ${sessionTabName(rel)}`
-                            : `Kept ${sessionTabName(rel)} open: it has new edits`,
+                        `Kept ${sessionTabName(rel)} open: it has new edits`,
                     );
                 }
                 return;
@@ -205,10 +207,9 @@ export function useBufferTabs({
         // Saving an untitled buffer changes its id to the chosen file path;
         // close under the post-save id. A failed save or a cancelled save
         // dialog leaves the buffer open, so its content is not lost.
-        const savedId = await saveFile(bufferId).catch((error: unknown) => {
-            console.error('Error saving file:', error);
-            showNotice(getErrorMessage(error, 'Failed to save file'));
-        });
+        const savedId = await saveFile(bufferId).catch((error: unknown) =>
+            showError(getErrorMessage(error, 'Failed to save file')),
+        );
         if (savedId !== undefined && currentSessionKey() === session) {
             await finishClose(savedId, false);
         }
@@ -219,8 +220,8 @@ export function useBufferTabs({
         if (!buffer) {
             return;
         }
-        const rel = toSessionBufferPath(bufferId);
-        if (rel && isManagedByHost(bufferId)) {
+        const rel = activeSessionBufferPath(bufferId);
+        if (rel && isGuestSession()) {
             await requestClose(bufferId, rel);
             return;
         }

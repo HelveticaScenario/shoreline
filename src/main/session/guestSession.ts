@@ -418,7 +418,11 @@ export class GuestSession implements GuestMessageContext {
         return Boolean(res?.ok);
     }
 
-    async ensureAssetsForSource(source: string): Promise<void> {
+    /** Downloads what `source` lacks here, until `ended` aborts. */
+    async ensureAssetsForSource(
+        source: string,
+        ended?: AbortSignal,
+    ): Promise<void> {
         if (!this.manifestReady) {
             await this.waitForManifestReady();
         }
@@ -426,7 +430,7 @@ export class GuestSession implements GuestMessageContext {
         if (needed.length === 0) {
             return;
         }
-        await this.localAssets.ensureEntriesWithLocalBanner(needed);
+        await this.localAssets.ensureEntriesWithLocalBanner(needed, ended);
     }
 
     async ensureAssetPath(relativePath: string): Promise<string | null> {

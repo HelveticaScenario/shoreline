@@ -13,11 +13,11 @@ import type { HostClaimStore } from './hostClaims';
 import { EditLog } from './hostEditLog';
 import { isSlotBroken, isSlotValid, parseTree } from './hostSlotTree';
 import {
-    coveringOwner,
     deletionOf,
     editorOfFacet,
     facetState,
     NO_OWNERS,
+    overlappingOwner,
     ownersOf,
     renumberedFacet,
     type BufferEdits,
@@ -137,7 +137,7 @@ export class HostFacetTracker {
                 const owner =
                     old?.get(id)?.owner ??
                     log.editorOf(facet?.span ?? slot.span) ??
-                    coveringOwner(old, id) ??
+                    overlappingOwner(old, id) ??
                     null;
                 pending.set(id, { owner, state });
             }

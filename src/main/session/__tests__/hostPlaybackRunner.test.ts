@@ -65,8 +65,9 @@ function makeRunner({
             guests: new Map(withGuest ? [['guest', {}]] : []),
         },
         playback: {
+            controlMark: () => 0,
             finalizeRun,
-            forgetPrepared: vi.fn(),
+            forgetControls: vi.fn(),
             getOwed: () => null,
             isPlayingBuffer: () => false,
             prepareRun,
@@ -78,6 +79,8 @@ function makeRunner({
                 await validate();
                 return { accessedAssets: [] };
             },
+            withControlsSince: (_mark: number, _path: string, text: unknown) =>
+                text,
         },
         slotClaims: {
             noteOwnersBeforeRun: vi.fn(),

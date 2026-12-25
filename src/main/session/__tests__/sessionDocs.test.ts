@@ -3,25 +3,18 @@
  * written to the host's disk has an author, a guest changes the text but never
  * the host's files, and a peer waiting to be let in can send nothing large.
  */
+import * as fsp from 'node:fs/promises';
+import * as path from 'node:path';
 import type { Duplex } from 'node:stream';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { InMemorySwarm } from '../../../renderer/session/__tests__/inMemorySwarm';
 import * as controlChunks from '../controlChunks';
 import { GuestTransport } from '../guestTransport';
 import { attachSessionChannels } from '../protocol';
 import { topicFromRoomCode } from '../roomCode';
 import type { SessionManager } from '../sessionManager';
-import {
-    atEnd,
-    hostDisk,
-    hostWorkspace,
-    member,
-    ROOM,
-    session,
-    SONG,
-    typeAtStart,
-    withSessionWorkspace,
-} from './sessionMembers';
+import { startSession, withSessionWorkspace } from './sessionMembers';
+import { session, SONG, typeAtStart } from './songSession';
 
 vi.mock('hyperswarm', async () => ({
     default: (await import('../../../renderer/session/__tests__/inMemorySwarm'))
@@ -29,7 +22,7 @@ vi.mock('hyperswarm', async () => ({
 }));
 vi.mock('../localNetworkPermission', () => ({ askForLocalNetwork: () => {} }));
 
-withSessionWorkspace();
+const workspace = withSessionWorkspace({ 'song.sl': SONG });
 
 describe('an edit a guest sends while the host renames its file', () => {
     it.each([
@@ -120,26 +113,21 @@ describe('an untitled number names one buffer for the whole session', () => {
     );
 
     it('counts on from the buffers the host starts with', async () => {
-        const { manager } = member('host', hostWorkspace());
-        await manager.hostSession({
-            displayName: 'Host',
-            initialBuffers: [
-                { content: SONG, path: 'untitled:3', savedContent: SONG },
-            ],
-            roomCode: ROOM,
-        });
+        const { manager } = await startSession(
+            {},
+            {
+                initialBuffers: [
+                    { content: SONG, path: 'untitled:3', savedContent: SONG },
+                ],
+            },
+        );
         await manager.closeSharedEditor('untitled:3', false);
         const { path: next } = await manager.createUntitledBuffer(SONG);
         expect(next).toBe('untitled:4');
     });
 
     it('counts on from a file the host saved an untitled buffer to', async () => {
-        const { manager } = member('host', hostWorkspace());
-        await manager.hostSession({
-            displayName: 'Host',
-            lastUntitled: 7,
-            roomCode: ROOM,
-        });
+        const { manager } = await startSession({}, { lastUntitled: 7 });
         const { path: next } = await manager.createUntitledBuffer(SONG);
         expect(next).toBe('untitled:8');
     });
@@ -158,6 +146,28 @@ describe('an untitled number names one buffer for the whole session', () => {
 });
 
 describe("a guest and the host's files", () => {
+    /** Every path under the host's workspace, with each file's content. */
+    async function hostDisk(): Promise<Record<string, string | null>> {
+        const root = workspace();
+        const entries = await fsp.readdir(root, {
+            recursive: true,
+            withFileTypes: true,
+        });
+        return Object.fromEntries(
+            await Promise.all(
+                entries.map(async (entry) => {
+                    const full = path.join(entry.parentPath, entry.name);
+                    return [
+                        path.relative(root, full),
+                        entry.isFile()
+                            ? await fsp.readFile(full, 'utf8')
+                            : null,
+                    ] as const;
+                }),
+            ),
+        );
+    }
+
     it.each([
         ['saveFile', { path: 'song.sl' }],
         ['writeFile', { content: 'x', path: 'song.sl' }],
@@ -248,12 +258,11 @@ describe("a guest and the host's files", () => {
 
 describe('a peer the host has not let in', () => {
     it('cannot make the host unpack a large message', async () => {
-        const host = member('host', hostWorkspace());
-        await host.manager.hostSession({ displayName: 'Host', roomCode: ROOM });
+        const { manager } = await startSession({});
         const unpacked = vi.spyOn(controlChunks, 'dispatchControlJson');
 
         const swarm = new InMemorySwarm();
-        atEnd(() => swarm.destroy());
+        onTestFinished(() => swarm.destroy());
         swarm.on('connection', (socket: Duplex) => {
             const channels = attachSessionChannels(socket, {
                 acceptsLargeControl: () => true,
@@ -276,12 +285,13 @@ describe('a peer the host has not let in', () => {
                 type: 'hello',
             });
         });
-        swarm.join(topicFromRoomCode(ROOM), { client: true, server: false });
+        swarm.join(topicFromRoomCode(manager.getSnapshot().roomCode!), {
+            client: true,
+            server: false,
+        });
 
         await vi.waitFor(() =>
-            expect(host.manager.getSnapshot().pendingJoinRequests).toHaveLength(
-                1,
-            ),
+            expect(manager.getSnapshot().pendingJoinRequests).toHaveLength(1),
         );
         const hellos = unpacked.mock.calls.filter(([raw]) =>
             raw.includes('"hello"'),
