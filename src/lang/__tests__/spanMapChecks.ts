@@ -7,6 +7,7 @@ import {
     lowerSlotsForRuntime,
     parseShoreline,
     projectOriginalPosition,
+    validateShorelineAst,
     walkAst,
     type LoweredResult,
     type ParseResult,
@@ -25,8 +26,10 @@ export function lowerParsed(parsed: ParseResult, mode: LowerMode): Lowered {
     if (mode === 'check') {
         return lowerShoreline(parsed);
     }
-    const tree = buildPatchDocumentTree(parsed);
-    return { ...lowerSlotsForRuntime(tree), validation: tree.validation };
+    return {
+        ...lowerSlotsForRuntime(buildPatchDocumentTree(parsed)),
+        validation: validateShorelineAst(parsed),
+    };
 }
 
 export function lower(source: string, mode: LowerMode): Lowered {

@@ -34,7 +34,7 @@ describe('buildPatchDocumentTree', () => {
             ['track:verb', 'bus'],
             ['track:drums', 'group'],
             ['track:kick', 'track'],
-            ['stmt:top', 'statement'],
+            ['stmt:cfg', 'statement'],
         ]);
         expect(tree.byId.get('track:kick')).toBe(tree.slots[5]);
     });
@@ -42,7 +42,9 @@ describe('buildPatchDocumentTree', () => {
     it('declares the `var`s inside a statement', () => {
         const tree = treeOf(
             'if (true) { var note = "c4"; var lfo = $sine(0.5) }',
+            'function f() { var inner = 1 }',
         );
+        expect(tree.slots[1].declaredNames).toEqual(['f']);
         expect(tree.byId.get('stmt:lfo,note')?.declaredNames).toEqual([
             'note',
             'lfo',
@@ -102,6 +104,36 @@ describe('slot IDs', () => {
         expect(treeOf(';', ';').slots.map((s) => s.id)).toEqual([
             'type:EmptyStatement',
             'type:EmptyStatement#1',
+        ]);
+    });
+
+    it.each([
+        ['let level = 1', 'level = 4', 'stmt:level'],
+        ['let bump = () => {}', 'bump()', 'stmt:bump'],
+        ['const $voice = (n) => $saw(n)', '$voice(1)', 'call:$voice'],
+        ['const list = [1]', 'if (list[0]) {}', 'stmt:list'],
+        ['lead: $saw(1)', 'if (lead) {}', 'stmt:lead'],
+        ['let x = 1', 'if (true) { var x = 2 }', 'stmt:x'],
+    ])('names what uses `%s` alike without it: %s', (declared, text, id) => {
+        expect(treeOf(declared, text).slots[1].id).toBe(id);
+        expect(treeOf(text).slots[0].id).toBe(id);
+    });
+
+    it('leaves names of its own and of the library out of a statement ID', () => {
+        const statement =
+            'for (const a of Array.of(1)) { $saw(Math.max(a, base)) }';
+        expect(treeOf(statement).slots[0].id).toBe('stmt:base');
+    });
+
+    it('numbers repeats of a key past a key that is written so', () => {
+        const lines = ['a', 'a#1', 'a', 'a'].map(
+            (n) => `declare module '${n}'`,
+        );
+        expect(treeOf(...lines).slots.map(({ id }) => id)).toEqual([
+            'type:a',
+            'type:a#1',
+            'type:a#2',
+            'type:a#3',
         ]);
     });
 

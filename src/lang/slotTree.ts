@@ -3,7 +3,6 @@ import { oncePer } from './oncePer';
 import { parseShoreline, type ParseResult } from './parser';
 import { patchSlots } from './slots/shapes';
 import type { PatchDocumentTree } from './slots/types';
-import { validateShorelineAst } from './validator';
 
 export * from './slots/types';
 export { slotPieces } from './slots/shapes';
@@ -17,7 +16,6 @@ export const buildPatchDocumentTree = oncePer(
             parsed,
             slots,
             source: parsed.source,
-            validation: validateShorelineAst(parsed),
         };
     },
 );

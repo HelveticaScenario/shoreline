@@ -5,6 +5,7 @@ import {
     isInlineBindingExpression,
     lowerSlotsForRuntime,
     parseShoreline,
+    validateShorelineAst,
     walkAst,
 } from '@shoreline/lang';
 
@@ -153,9 +154,9 @@ describe('`:=` in a top-level destructuring default', () => {
         const parsed = parseShoreline('const { a = $sine(f := 1) } = {}', {
             cache: false,
         });
-        const tree = buildPatchDocumentTree(parsed);
-        expect(tree.validation.diagnostics).toEqual([]);
-        expect(lowerSlotsForRuntime(tree).code).toContain(
+        expect(validateShorelineAst(parsed).diagnostics).toEqual([]);
+        const { code } = lowerSlotsForRuntime(buildPatchDocumentTree(parsed));
+        expect(code).toContain(
             'const { a = (() => { let f; return $sine((f = 1)); })() } = {};',
         );
     });

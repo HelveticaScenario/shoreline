@@ -1,6 +1,5 @@
 import type { SourceSpan, Statement } from '../ast';
 import type { BrokenStatement, ParseResult } from '../parser';
-import type { ValidationResult } from '../validator';
 
 export type PatchSlotKind =
     | 'const'
@@ -19,10 +18,11 @@ export interface PatchSlotNode {
      * Canonical slot ID: `<kind>:<key>` (`const:x`, `track:bass`,
      * `setting:$setTempo`, `call:console.log`, `stmt:cfg`, `type:T`). A key
      * that an earlier slot already has takes `#1`, `#2`, … by how many earlier
-     * slots share it, so an ID changes only when a slot with the same key is
-     * added or removed above it. Text that does not parse keeps the ID it
-     * would have when it does, as far as its text tells; otherwise it is
-     * `broken:<n>`.
+     * slots share it. The key comes from the statement alone, so an edit to
+     * another changes an ID only by adding or removing a slot with the same
+     * key above it. An alias (`import a = b`) is the exception: it is a type
+     * where `b` is one. Text that does not parse keeps the ID it would have
+     * when it does, as far as its text tells; otherwise it is `broken:<n>`.
      */
     readonly id: string;
     readonly kind: PatchSlotKind;
@@ -43,7 +43,6 @@ export interface PatchSlotNode {
 export interface PatchDocumentTree {
     readonly source: string;
     readonly parsed: ParseResult;
-    readonly validation: ValidationResult;
     /** Top-level slots in source order. */
     readonly slots: readonly PatchSlotNode[];
     /** Slots indexed by canonical `id`. */
