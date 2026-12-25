@@ -17,12 +17,12 @@
 .key-chip {
     font-family: inherit;
     font-size: var(--text-sm);
-    line-height: 1;
+    line-height: var(--leading-none);
     min-width: 18px;
-    padding: 3px 5px;
+    padding: var(--space-0-5) var(--space-1-5);
     text-align: center;
     color: var(--text-secondary);
-    background: color-mix(in srgb, var(--color-white) 8%, transparent);
+    background: var(--tint-surface-subtle);
     border: 1px solid var(--border-default);
     border-radius: var(--radius-md);
 }

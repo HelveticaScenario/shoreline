@@ -48,8 +48,9 @@ const NON_TEXT_INPUTS = new Set([
 ]);
 
 /**
- * Whether focus on `target` means typing: a text field, or anywhere in a
- * Monaco editor, whose EditContext input is a plain focusable `div`.
+ * Whether focus on `target` means typing: a text field, a dropdown, whose
+ * options are found by typing, or anywhere in a Monaco editor, whose
+ * EditContext input is a plain focusable `div`.
  */
 function isTextEntry(target: EventTarget | null): target is HTMLElement {
     return (
@@ -59,7 +60,9 @@ function isTextEntry(target: EventTarget | null): target is HTMLElement {
                 !NON_TEXT_INPUTS.has(target.type)) ||
             target instanceof HTMLTextAreaElement ||
             target instanceof HTMLSelectElement ||
-            target.closest('.monaco-editor') !== null)
+            target.closest(
+                '.monaco-editor, [role="combobox"], [role="listbox"]',
+            ) !== null)
     );
 }
 
@@ -180,13 +183,15 @@ export function createKeyboardMidi(sendNote: SendNote): KeyboardMidi {
     // Moving into the editor or any other text field ends the mode. Focus the
     // app moves there by itself, like a closing dialog handing it back, is
     // dropped instead, so the keys keep playing. A text field in a dialog,
-    // like the command palette's, only pauses the mode while it has focus.
+    // like the command palette's, only pauses the mode while it has focus. So
+    // does an open dropdown's list, which sits outside its dialog; a dropdown
+    // elsewhere has ended the mode by taking focus itself.
     const onFocusIn = (event: FocusEvent) => {
         const { target } = event;
         if (
             !state.active ||
             !isTextEntry(target) ||
-            target.closest('[role="dialog"]') !== null
+            target.closest('[role="dialog"], [role="listbox"]') !== null
         ) {
             return;
         }

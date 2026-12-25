@@ -132,10 +132,9 @@ export function useAudioSettings(isActive: boolean) {
 
     // Re-read the device list without touching pending selections. Runs as
     // the pointer or focus reaches a device dropdown, ahead of the click or
-    // key that opens it: a native select's popup lists the options present
-    // when it opens. Re-reads at most every couple of seconds, since some
-    // hosts (ALSA) take far longer to list than a pointer takes to cross the
-    // dropdowns.
+    // key that opens it, so the list is fresh when it shows. Re-reads at most
+    // every couple of seconds, since some hosts (ALSA) take far longer to list
+    // than a pointer takes to cross the dropdowns.
     const refreshDeviceList = async () => {
         if (
             deviceRefreshInFlight.current ||
@@ -180,7 +179,9 @@ export function useAudioSettings(isActive: boolean) {
         }
     };
 
-    const { unlistedOutputDeviceId } = options;
+    /** A selected device's last listed name, when the host does not list it. */
+    const unlistedName = (id: string | null) =>
+        id === null ? null : (state.deviceNames.get(id) ?? 'Chosen device');
 
     return {
         applyConfig,
@@ -200,10 +201,8 @@ export function useAudioSettings(isActive: boolean) {
         select: (patch: Partial<AudioSelection>) =>
             dispatch({ patch, type: 'selected' }),
         selection,
-        /** The selected output's last listed name, when the host does not list it. */
-        unlistedOutputName: unlistedOutputDeviceId
-            ? (state.outputNames.get(unlistedOutputDeviceId) ?? 'Chosen device')
-            : null,
+        unlistedInputName: unlistedName(options.unlistedInputDeviceId),
+        unlistedOutputName: unlistedName(options.unlistedOutputDeviceId),
         warning: state.warning,
     };
 }

@@ -1,3 +1,5 @@
+import { Button } from './ui';
+
 interface AudioControlsProps {
     isRunning: boolean;
     isSyncingAssets?: boolean;
@@ -20,41 +22,25 @@ export function AudioControls({
     return (
         <div className="audio-controls">
             <div className="control-buttons">
-                <button
+                <Button
+                    variant="primary-soft"
+                    size="sm"
                     onClick={onUpdatePatch}
                     disabled={isSyncingAssets}
-                    className="btn btn-primary"
                     title="Ctrl+Enter"
                 >
                     ▶ Update Patch
-                </button>
+                </Button>
 
-                <button
+                <Button
+                    variant="danger"
+                    size="sm"
                     onClick={onStop}
                     disabled={!isRunning && !isSyncingAssets}
-                    className="btn btn-danger"
                     title="Ctrl+."
                 >
                     ⏹ Stop
-                </button>
-                {/* 
-                // Recording is currently disabled pending implementation of multi-track recording and UI for managing recordings
-                {isRecording ? (
-                    <button
-                        onClick={onStopRecording}
-                        className="btn btn-danger recording"
-                    >
-                        ⏺ Stop Recording
-                    </button>
-                ) : (
-                    <button
-                        onClick={onStartRecording}
-                        className="btn btn-secondary"
-                        title="Ctrl+R / Cmd+R"
-                    >
-                        ⏺ Record
-                    </button>
-                )} */}
+                </Button>
             </div>
         </div>
     );

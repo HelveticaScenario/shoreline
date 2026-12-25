@@ -7,7 +7,7 @@
 
 .pianoroll {
     display: grid;
-    grid-template-columns: 34px minmax(0, 1fr) 132px;
+    grid-template-columns: 34px minmax(0, 1fr) 148px;
     grid-template-rows: var(--pianoroll-ruler) var(--pianoroll-chords) minmax(
             0,
             1fr
@@ -15,13 +15,13 @@
     height: 100%;
     box-sizing: border-box;
     border: 1px solid var(--border-subtle);
-    background: color-mix(in srgb, var(--bg-primary) 65%, transparent);
+    background: var(--bg-overlay);
     font-family: var(--font-mono);
     color: var(--text-secondary);
     user-select: none;
 }
 
-@container (max-width: 359px) {
+@container (max-width: 375px) {
     .pianoroll {
         grid-template-columns: 34px minmax(0, 1fr) 0;
     }
@@ -48,13 +48,13 @@
 
 .pianoroll-ruler {
     grid-row: 1;
-    font-size: 10px;
+    font-size: var(--text-sm);
     line-height: calc(var(--pianoroll-ruler) - 1px);
 }
 
 .pianoroll-chords {
     grid-row: 2;
-    font-size: 11px;
+    font-size: var(--text-sm);
     line-height: calc(var(--pianoroll-chords) - 1px);
 }
 
@@ -81,7 +81,7 @@
 }
 
 .pianoroll-chord {
-    color: var(--text-muted);
+    color: var(--text-tertiary);
 }
 
 .pianoroll-label {
@@ -95,7 +95,7 @@
 
 .pianoroll-chord[data-time='now'] {
     border-left-color: var(--accent-primary);
-    color: var(--text-bright);
+    color: var(--text-primary);
     font-weight: 700;
 }
 
@@ -135,10 +135,10 @@
 
 .pianoroll-key-label {
     position: absolute;
-    right: 4px;
+    right: var(--space-1);
     display: flex;
     align-items: center;
-    font-size: 9px;
+    font-size: var(--text-xs);
     line-height: 1;
 }
 
@@ -164,8 +164,8 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    color: var(--text-muted);
-    font-size: 13px;
+    color: var(--text-tertiary);
+    font-size: var(--text-base);
     pointer-events: none;
 }
 
@@ -174,22 +174,22 @@
     grid-row: 1 / 4;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: var(--space-1-5);
     min-width: 0;
-    padding: 10px 12px;
+    padding: var(--space-2-5) var(--space-3);
     box-sizing: border-box;
     border-left: 1px solid var(--border-subtle);
-    font-size: 11px;
+    font-size: var(--text-sm);
     line-height: 1.4;
     overflow: hidden;
 }
 
 /* A long name or note list wraps rather than being cut short. */
 .pianoroll-current {
-    color: var(--text-bright);
-    font-size: 18px;
+    color: var(--text-primary);
+    font-size: var(--text-xl);
     font-weight: 700;
-    line-height: 1.2;
+    line-height: var(--leading-tight);
     overflow-wrap: anywhere;
 }
 
