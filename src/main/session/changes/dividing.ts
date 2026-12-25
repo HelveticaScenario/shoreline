@@ -1,5 +1,6 @@
 import { type Hunk, hunksOf, type SourceSpan } from '@shoreline/lang';
 import type { Patch } from './patches';
+import { isSeparator } from './telling';
 import type { Unit, Units } from './units';
 
 /** Where one piece of code ends and the next one starts. */
@@ -21,9 +22,9 @@ interface Divider {
     readonly unmix: (hunks: readonly Hunk[], limits: Limits) => Hunk[];
 }
 
-/** Where a statement or a new module meets the code before it. */
+/** Where a statement, or a new module or param, meets the code before it. */
 function seamsOf({ source, tree }: Patch, units: readonly Unit[]): Seam[] {
-    const modules = units.flatMap(({ now, played }) =>
+    const parts = units.flatMap(({ now, played }) =>
         now && !played ? [now.start] : [],
     );
     return [
@@ -31,7 +32,10 @@ function seamsOf({ source, tree }: Patch, units: readonly Unit[]): Seam[] {
             end: endOf(source, tree.slots[i].span.end),
             start: span.start,
         })),
-        ...modules.map((start) => ({ end: endOf(source, start), start })),
+        ...parts.map((start) => ({
+            end: source.slice(0, start).replace(/[\s,]+$/, '').length,
+            start,
+        })),
     ];
 }
 
@@ -40,9 +44,9 @@ const endOf = (source: string, at: number) =>
     source.slice(0, at).trimEnd().length;
 
 /**
- * New code cut at the seams in it. The space between two pieces goes with the
- * one it was written with: the later one if the code starts with space, unless
- * it is whole lines written above a line. Blank lines around it are a piece of
+ * New code cut at the seams in it. The space or comma between two pieces goes
+ * with the one it was written with: the later one if the code starts with one,
+ * unless it is whole lines written above a line. Blank lines around it are a piece of
  * their own, for whoever writes on them.
  */
 function cut(
@@ -56,13 +60,13 @@ function cut(
     const was = playing.slice(from, to);
     const isAtLine = from === to && /^$|\n$/.test(playing.slice(0, from));
     const isLines = isAtLine && /\n$/.test(text);
-    const isSpaceFirst = !isLines && /^\s/.test(text);
+    const isApartFirst = !isLines && /^[\s,]/.test(text);
     // A line added where code was deleted is not what replaced that code.
     const isLineFirst = from < to && /^[ \t]*\n/.test(text);
     const places = seams
         .filter(({ start }) => a < start && start < b)
-        .map(({ end, start }) => (isSpaceFirst ? Math.max(a, end) : start))
-        .filter((at) => isLineFirst || source.slice(a, at).trim() !== '');
+        .map(({ end, start }) => (isApartFirst ? Math.max(a, end) : start))
+        .filter((at) => isLineFirst || !isSeparator(source.slice(a, at)));
     const isBlank = text.trim() === '';
     const [above, below] = isLines
         ? [/^\s*\n/, /(?<=\n)\s*\n$/]
@@ -125,6 +129,24 @@ export function dividerOf(
         now.broken.some(({ end, start }) => start <= whole.b && whole.a <= end)
             ? [whole]
             : hunksOf(playing, whole, source);
+    // What is new goes after the code that plays, so what plays after all of it
+    // is left out.
+    const upToNew = (whole: Hunk): Hunk => {
+        const ends = units.flatMap(({ now: part, played }) =>
+            part && !played && whole.a < part.start && part.end < whole.b
+                ? [part.end]
+                : [],
+        );
+        const rest =
+            ends.length > 0
+                ? source
+                      .slice(Math.max(...ends), whole.b)
+                      .replace(/^[\s,]+/, '')
+                : '';
+        return playing.slice(whole.from, whole.to).endsWith(rest)
+            ? { ...whole, b: whole.b - rest.length, to: whole.to - rest.length }
+            : whole;
+    };
     // The last line goes with the newline before it, so lines written above it
     // hold the one before them and leave it that.
     const raised = (each: Hunk, least: number): Hunk =>
@@ -163,7 +185,7 @@ export function dividerOf(
             .map((each) => plainly(each, playing, source))
             .filter((each) => each.a < each.b || each.from < each.to)
             .map((each, i, all) => raised(each, i > 0 ? all[i - 1].to : least))
-            .flatMap((each) => cut(playing, each, news, source))
+            .flatMap((each) => cut(playing, upToNew(each), news, source))
             .flatMap(told)
             .flatMap((each) => cut(playing, each, seams, source));
     };

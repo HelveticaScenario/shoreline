@@ -30,9 +30,9 @@ export function typeIn(
 /** Tells an edit as one change for each thing its author edited. */
 export const tidy = (
     plain: State,
-    { author, start }: Written,
+    made: Written,
     paramResolver: FacetParamResolver | undefined,
-): State => settle(placeBeside(plain, author, start), author, paramResolver);
+): State => settle(placeBeside(plain, made), made.author, paramResolver);
 
 /** Whether a deletion leaves its author's update unreadable where it is. */
 function isUndone(state: State, change: Change): boolean {
@@ -60,8 +60,8 @@ export function habitsOf(
         const isOneWord =
             !isDeletion &&
             (isLeft
-                ? isWord(before) && isWord(text[0] ?? after)
-                : isWord(after) && isWord(text.at(-1) ?? before));
+                ? isWord(before) && isWord(text[0])
+                : isWord(after) && isWord(text.at(-1)));
         const isLine =
             isDeletion &&
             start === end &&

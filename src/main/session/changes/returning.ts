@@ -1,7 +1,8 @@
 import type { Written } from './backlog';
 import { type Change, has, retell, type State, textOf } from './changes';
+import { readPatch } from './patches';
 import { placesOf } from './places';
-import { give, isSeparator, withoutSeparators } from './telling';
+import { give, isSeparator } from './telling';
 
 /**
  * `now`, which an edit to `before` left, with every change that its author took
@@ -12,13 +13,20 @@ export function givenBack(before: State, now: State, made: Written): State {
     const own = new Set(
         before.changes
             .filter(({ owner }) => owner === made.author)
-            .map(({ text }) => withoutSeparators(text)),
+            .map(({ text }) => text),
     );
     const live = textOf(now);
+    // Whoever deletes some of what it takes to parse holds what is left.
+    const isBroken =
+        made.kind !== 'undo' &&
+        made.text === '' &&
+        readPatch(live).broken.some(
+            ({ end, start }) => start <= made.start && made.start <= end,
+        );
     const canBeBack = (text: string) =>
+        !isBroken &&
         live.includes(text) &&
-        (made.kind === 'undo' ||
-            (text.trim() !== '' && !own.has(withoutSeparators(text))));
+        (made.kind === 'undo' || (text.trim() !== '' && !own.has(text)));
     return [...before.taken, ...before.changes]
         .filter(({ owner, text }) => owner !== made.author && canBeBack(text))
         .reduceRight(
@@ -34,35 +42,57 @@ function withBack(
     made: Written,
     old: readonly Change[],
 ): State {
-    const { changes } = state;
+    const { changes, playing } = state;
+    const isDeletion = made.kind !== 'undo' && made.text === '';
+    const isTakenOut = isDeletion && old.some((each) => !has(changes, each));
     for (let i = changes.length - 1; i >= 0; i--) {
+        // Deleting `, 3` before a `, 2` they added is changing `3` to `2`.
+        const prior = playing.slice(changes[i - 1]?.to ?? 0, changes[i].from);
+        const lead = isDeletion ? overlap(prior, was.text) : 0;
         let hasNew = false;
         for (let j = i; changes[j]?.owner === made.author; j++) {
             hasNew ||= !has(old, changes[j]);
-            const told = hasNew ? toldAs(state, [i, j + 1], was, made) : state;
-            if (told !== state) {
-                return told;
+            for (const length of hasNew ? new Set([0, lead]) : []) {
+                const told = toldAs(state, [i, j + 1], was, made, {
+                    isTakenOut,
+                    lead: length,
+                });
+                if (told !== state) {
+                    return told;
+                }
             }
         }
     }
     return state;
 }
 
+/** How much of the end of `text` is the start of `next`. */
+function overlap(text: string, next: string): number {
+    let length = Math.min(text.length, next.length);
+    while (!text.endsWith(next.slice(0, length))) {
+        length--;
+    }
+    return length;
+}
+
 /**
- * `state` with changes `i` up to `j` told as `was`, and what their author added
- * before and after it. Left as it is where any of them is both.
+ * `state` with changes `i` up to `j`, and the `lead` characters before them that
+ * play, told as `was` and what their author added or deleted before and after
+ * it. Left as it is where any of them is more than one of these, or their author
+ * typed what `was` did, unless `isTakenOut`: they deleted what someone added to it.
  */
 function toldAs(
     state: State,
     [i, j]: readonly [number, number],
     was: Change,
     { author, kind, start, text }: Written,
+    { isTakenOut, lead }: { isTakenOut: boolean; lead: number },
 ): State {
     const { playing } = state;
     const live = textOf(state);
     const run = placesOf(state.changes).slice(i, j);
     const [one, other] = [run[0], run.at(-1)!];
-    const from = Math.min(one.change.from, was.from);
+    const from = Math.min(one.change.from - lead, was.from);
     const to = Math.max(other.change.to, was.to);
     const first = one.start - (one.change.from - from);
     const last = other.end + (to - other.change.to);
@@ -91,9 +121,21 @@ function toldAs(
             each.text === playing.slice(each.from, each.to) ? [] : [each],
         );
         const added = [...before, ...after];
-        const isBack =
-            kind === 'undo' || (added.length > 0 && !isTyped(at, end));
-        if (!isBack || added.some((each) => each.from < each.to)) {
+        const hasMore = added.length > 0;
+        let isBack: boolean;
+        if (kind === 'undo') {
+            // With code where it was, a deletion is not what is there.
+            isBack = !hasMore || !isSeparator(was.text);
+        } else if (text === '') {
+            // What deleting left is where it was deleted from.
+            isBack = (isTakenOut || hasMore) && at <= start && start <= end;
+        } else {
+            isBack = hasMore && !isTyped(at, end);
+        }
+        const isMixed = added.some(
+            (each) => each.from < each.to && each.text !== '',
+        );
+        if (!isBack || isMixed) {
             continue;
         }
         const told = retell(

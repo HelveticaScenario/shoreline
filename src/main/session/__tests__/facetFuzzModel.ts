@@ -99,6 +99,8 @@ export interface TrackModel {
                 owner: string;
                 /** Whether the break deleted it, until it is typed back. */
                 isDeleted: boolean;
+                /** Whether it is the breaker's until the break is taken out. */
+                isTaken: boolean;
             }
         >;
     } | null;
@@ -427,7 +429,7 @@ export function commitRun(model: Model, peer: string): void {
         const before = u.track?.broken?.before;
         const then = before?.get(u.key);
         const owner = before
-            ? !then?.isDeleted && then?.owner
+            ? !then?.isDeleted && !then?.isTaken && then?.owner
             : model.owners.get(u.key);
         claimOwner.set(u.key, owner || null);
     }

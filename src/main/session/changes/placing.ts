@@ -4,15 +4,15 @@ import {
     type Change,
     growth,
     type Habits,
-    retell,
     type State,
     type TextEdit,
     textOf,
     updateOf,
 } from './changes';
+import type { Written } from './backlog';
 import { type Patch, readPatch } from './patches';
 import { type Place, placesOf } from './places';
-import { give, isSeparator, swap } from './telling';
+import { give, swap } from './telling';
 
 export const isWord = (char: string | undefined) =>
     char !== undefined && /[\w$]/.test(char);
@@ -22,67 +22,6 @@ export const placesBeside = ({ changes }: State, made: TextEdit): Place[] =>
     placesOf(changes).filter(
         ({ end, start }) => made.start <= end && start <= made.end,
     );
-
-/**
- * `state` with what others added told as beside an edit, not in it, wherever
- * only separators are in the way: `.lpf(1)` before a `.` is `lpf(1).` after it.
- */
-export function clearOf(state: State, made: TextEdit, author: string): State {
-    const { changes, playing } = state;
-    const places = placesOf(changes);
-    let next = state;
-    for (let i = 0, j = 0; i < changes.length; i = j) {
-        const { from, owner, to } = changes[i];
-        const isNext = (change: Change | undefined) =>
-            from === to && change?.to === from && change.owner === owner;
-        j = i + 1;
-        while (isNext(changes[j])) {
-            j++;
-        }
-        const run = changes.slice(i, j);
-        const { start } = places[i];
-        const { end } = places[j - 1];
-        const isIn = start < made.end && made.start < end;
-        if (from < to || owner === author || !isIn) {
-            continue;
-        }
-        for (const by of [made.end - start, made.start - end]) {
-            const [first, last] = [
-                Math.min(from, from + by),
-                Math.max(from, from + by),
-            ];
-            const passed = playing.slice(first, last);
-            if (isSeparator(passed)) {
-                next = retell(
-                    next,
-                    [i, j],
-                    [first, last],
-                    slid(run, by, passed),
-                );
-            }
-        }
-    }
-    return next;
-}
-
-/** Code added in one place, piece by piece, told as `by` further on. */
-const slid = (run: readonly Change[], by: number, passed: string): Change[] =>
-    run
-        .map(({ from, owner, text }, i) => {
-            const isFirst = i === 0;
-            const isLast = i === run.length - 1;
-            return {
-                from: from + by,
-                owner,
-                text:
-                    by > 0
-                        ? text.slice(isFirst ? by : 0) + (isLast ? passed : '')
-                        : (isFirst ? passed : '') +
-                          text.slice(0, isLast ? by : undefined),
-                to: from + by,
-            };
-        })
-        .filter(({ text }) => text !== '');
 
 /** Makes an edit in `run`, changes in a row, if it has any, and what it is within. */
 export function habitsIn(
@@ -147,12 +86,15 @@ export function withWords(
 }
 
 /**
- * Settles where code goes that `author` just wrote at `at`, right beside a
- * change of someone else's. It can go before or after what they deleted, or be
- * part of what they wrote, and the text everyone sees is the same. It goes
- * where the author's own update reads as that text does.
+ * Settles where the code goes that an edit left right beside a change of
+ * someone else's. It can go before or after what they deleted, or be part of
+ * what they wrote if the edit adds to that, and the text everyone sees is the
+ * same. It goes where the author's own update reads as that text does.
  */
-export function placeBeside(state: State, author: string, at: number): State {
+export function placeBeside(
+    state: State,
+    { author, start: at, text }: Written,
+): State {
     let next = state;
     for (const isBefore of [true, false]) {
         const own = changeAt(next, author, at);
@@ -177,8 +119,8 @@ export function placeBeside(state: State, author: string, at: number): State {
             const isPutBack = one.text + other.text === back && !isPart;
             next = isPutBack
                 ? taking
-                : ([next, swap(next, k), taking].find((each) =>
-                      isClear(each, k, author),
+                : ([next, swap(next, k), text === '' ? next : taking].find(
+                      (each) => isClear(each, k, author),
                   ) ?? next);
         }
     }

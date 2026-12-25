@@ -5,9 +5,6 @@ import type { Change, State } from './changes';
 /** What can go before or after code: `lpf(1).` before `hpf` is `.lpf(1)`. */
 export const isSeparator = (text: string) => /^[\s,.]*$/.test(text);
 
-export const withoutSeparators = (text: string) =>
-    text.replace(/^[\s,.]+|[\s,.]+$/g, '');
-
 /** Change `k` given to `owner`. */
 export function give(state: State, k: number, owner: string): State {
     const { changes } = state;

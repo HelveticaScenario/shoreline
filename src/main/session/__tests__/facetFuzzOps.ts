@@ -391,12 +391,14 @@ export class FuzzDriver {
                         dirtyUnits(m)
                             .filter((u) => u.track === t)
                             // Whoever fixes what one performer typed and broke
-                            // takes it over, as they do code that never played.
+                            // takes it over, as does whoever types some of a
+                            // module that never played again.
                             .filter(
                                 ({ key }) =>
                                     key !== unitKey.mod(t, name) ||
-                                    (t.mods.get(name)!.committed !== null &&
-                                        m.owners.get(key) !== p),
+                                    (m.owners.get(key) !== p &&
+                                        (t.mods.get(name)!.committed !== null ||
+                                            !op.unclosed)),
                             )
                             .map((u) => [
                                 u.key,
@@ -404,6 +406,9 @@ export class FuzzDriver {
                                     isDeleted:
                                         op.unclosed &&
                                         u.key === unitKey.mod(t, name),
+                                    isTaken:
+                                        u.key === unitKey.mod(t, name) &&
+                                        t.mods.get(name)!.committed === null,
                                     owner: m.owners.get(u.key)!,
                                     value: unitValue(t, u.key),
                                 },

@@ -9,7 +9,7 @@ import {
     updateOf,
 } from './changes';
 import { withWritten, type Written } from './backlog';
-import { clearOf } from './placing';
+import { clearOf } from './clearing';
 import { turnIn } from './turning';
 import { typeIn } from './typing';
 import { undoIn } from './undoing';
@@ -112,15 +112,10 @@ export class Timeline {
     }
 
     private replay(base: State, edits: readonly Written[]): State {
-        return edits.reduce(
-            (state, written) =>
-                WAYS[written.kind](
-                    clearOf(state, written, written.author),
-                    written,
-                    this.paramResolver(),
-                ),
-            base,
-        );
+        return edits.reduce((before, written) => {
+            const { made, state } = clearOf(before, written);
+            return WAYS[made.kind](state, made, this.paramResolver());
+        }, base);
     }
 }
 

@@ -40,7 +40,8 @@ export function ownersOf(
             continue;
         }
         for (const each of differencesIn(was, slot, paramResolver)) {
-            own(each.facetId, holder(each.now, each.played));
+            const owner = holder(each.now, each.played);
+            each.facetIds.forEach((id) => own(id, owner));
         }
     }
     for (const slot of played.slots) {
@@ -67,12 +68,12 @@ export function ownersOf(
                     continue;
                 }
                 const named = { ...their, id: slot.id };
-                for (const { facetId } of differencesIn(
+                for (const { facetIds } of differencesIn(
                     was,
                     named,
                     paramResolver,
                 )) {
-                    own(facetId, owner);
+                    facetIds.forEach((id) => own(id, owner));
                 }
             }
         }

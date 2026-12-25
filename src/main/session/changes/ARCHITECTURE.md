@@ -57,9 +57,10 @@ steps:
 10. **Telling an edit another way changes nothing** that anyone sees or plays.
 
 An edit that someone else takes from you, by deleting it or typing in it, is
-remembered (`taken`), and is yours again once they undo that, or once what they
-typed against it is code of its own. Only the last few hundred are, and one is
-forgotten once an update plays other code in its place.
+remembered (`taken`), and is yours again once they undo that, delete what they
+added in it, or have what they typed against it stand as code of its own. Only
+the last few hundred are, and one is forgotten once an update plays other code in
+its place.
 Typing the same code again by hand is an edit like any other: it is theirs.
 
 The proof is in [Dafny](https://dafny.org), about its own copy of the functions in
@@ -76,24 +77,26 @@ Run it after any change to `changes.ts` or `proof/`. The unit tests do not.
 Everything that reads the language is outside the proof, so a mistake in it can
 divide edits badly but cannot break the rules above:
 
-- **How an edit is told.** `placing.ts` first tells what others added as beside
-  the edit where it can. `typing.ts` picks which changes an edit joins, and
-  `undoing.ts` which one that puts code back does. Each then
-  offers a tidier way to tell the result: `placing.ts` says which side of a
-  deletion new code goes, `settle.ts` divides an author's changes into one for
-  each thing they edited (`units.ts`, `dividing.ts`, `src/lang/textDiff.ts`), and
-  `returning.ts` gives back what they took and left whole. `type` takes it only if the text
-  is the same and nobody gained or lost a change by it (`isFair`), and keeps the
-  plain change otherwise.
+- **How an edit is told.** `clearing.ts` first tells what others added as beside
+  the edit where it can, and a deletion from the end of the code before it as one
+  of that code alone. `typing.ts` picks which changes an edit joins, and
+  `undoing.ts` which one that puts code back does. Each then offers a tidier way
+  to tell the result: `placing.ts` says which side of a deletion new code goes,
+  `settle.ts` divides an author's changes into one for each thing they edited
+  (`units.ts`, `dividing.ts`, `src/lang/textDiff.ts`), and `returning.ts` gives
+  back what they took and left whole. `type` takes it only if the text is the
+  same and nobody gained or lost a change by it (`isFair`), and keeps the plain
+  change otherwise.
 - **What a control wrote.** Text is typed unless the editor it came from says that
   a control wrote it, as `src/main/session/ARCHITECTURE.md` describes. `turning.ts`
   picks the change that a value is part of, and writes only what is new.
 - **What a claim is.** A track or a module that has never played is one change, so
   whoever types in any of it takes all of it. So are the modules that someone put
   in another order, though not the rest of their chain. In code that plays, each
-  value is its own.
+  value is its own, and so is each entry added to a list, with one comma.
 - **Whether an update can play.** `needs.ts` refuses one whose own code does not
-  parse, and finds the changes of others that it makes no sense without.
+  parse, and finds the changes of others that it makes no sense without: those
+  that declare a name it uses, or that hold the entry its own comes after.
   Nothing of anyone else's plays but what the sender was shown and agreed to.
 - **What is outlined.** `owners.ts` says who holds each part of a statement. It
   tells which statement is which with `pairSlots` (`src/lang/pairing.ts`), as the
@@ -104,7 +107,8 @@ divide edits badly but cannot break the rules above:
   that, with what one performer goes on typing in one place as one edit.
 
 `src/main/session/__tests__/brokenCode.test.ts` checks rule 3 through all of
-this, `src/main/session/__tests__/besideEdits.test.ts` checks code written right
+this, `src/main/session/__tests__/besideEdits.test.ts` and
+`src/main/session/__tests__/besideEntries.test.ts` check code written right
 beside someone else's, and `src/main/session/__tests__/facetFuzz.test.ts` and
 `src/main/session/__tests__/trackFuzz.test.ts` check who ends up holding what.
 `src/main/session/__tests__/controlHolders.test.ts` checks rules 8 and 9.

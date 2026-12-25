@@ -171,6 +171,25 @@ describe('who owns an edit', () => {
         expect(sim.claimOwners()).toEqual({ 'track:lead::sine.freq': 'g2' });
     });
 
+    it('gives a new module back to whoever wrote it once what was typed in it is deleted', async () => {
+        await start(LEAD);
+        edit('g1', LEAD, `${LEAD}.hpf(200)`);
+        edit('g2', '200', '200 +');
+        expect(sim.claimOwners()).toEqual({ 'track:lead': 'g2' });
+        backspace('host', ' +');
+        expect(sim.claimOwners()).toEqual({ 'track:lead::hpf': 'g1' });
+    });
+
+    it('leaves a new module with whoever deletes what finished it', async () => {
+        await start(BASS, LEAD);
+        edit('g1', LEAD, `${LEAD}.hpf(`);
+        edit('g2', '.hpf(', '.hpf(200)');
+        backspace('host', '200)');
+        await expect(sim.run('host')).rejects.toThrow(/not finished/);
+        edit('g1', "'c2'", "'d2'");
+        expect(await plays('g1')).toEqual(["bass: $saw('d2')", LEAD]);
+    });
+
     it('puts back what one performer deleted beside what another did', async () => {
         await start(BASS, LEAD, PAD);
         edit('g1', `\n${PAD}`, '');

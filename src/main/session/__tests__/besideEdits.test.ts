@@ -1,14 +1,7 @@
-import type { ModuleSchema } from '@modular/core';
 import { describe, expect, it } from 'vitest';
-import schemasJson from '../../../../crates/modular/schemas.json';
 import type { TextEdit } from '../changes/changes';
-import { Timeline } from '../changes/moments';
 import { compose } from '../changes/needs';
-import { cachedFacetParamResolver } from '../facetParamResolver';
-
-const paramResolver = cachedFacetParamResolver(
-    () => schemasJson as unknown as ModuleSchema[],
-);
+import { type AuthoredEdit, written } from './writtenEdits';
 
 /** What plays, code Ana adds before some of it, and code Ben replaces in it. */
 interface Buffer {
@@ -59,6 +52,22 @@ const BUFFERS: Record<string, Buffer> = {
             ['b: ', '// b: '],
         ],
     },
+    'lines that each end in a line break': {
+        adds: [
+            ['a:', "pad: $tri('d1')\n"],
+            ['b:', "pad: $tri('d1')\n"],
+            [END, "pad: $tri('d1')\n"],
+            [END, "pad: $tri('d1')"],
+        ],
+        playing: "a: $saw('a1')\nb: $saw('b1')\n",
+        replaces: [
+            ["a: $saw('a1')\n", ''],
+            ["b: $saw('b1')\n", ''],
+            ["\nb: $saw('b1')", ''],
+            ["'b1'", "'g1'"],
+            ['b: ', '// b: '],
+        ],
+    },
     'the elements of an array': {
         adds: [
             ["$saw('a", "$pulse('d'), "],
@@ -96,40 +105,15 @@ const BUFFERS: Record<string, Buffer> = {
     },
 };
 
-interface Edit extends TextEdit {
-    readonly author: string;
-}
-
 const made = (text: string, { end, start, text: added }: TextEdit) =>
     text.slice(0, start) + added + text.slice(end);
-
-/** What two edits leave, each where it is in the text by then. */
-function written(playing: string, edits: readonly Edit[], isTyped: boolean) {
-    const buffer = new Timeline(
-        { changes: [], playing, taken: [] },
-        paramResolver,
-    );
-    for (const { author, end, start, text } of edits) {
-        const pieces = isTyped && text ? text.split('') : [text];
-        for (const [i, piece] of pieces.entries()) {
-            buffer.write({
-                author,
-                end: i === 0 ? end : start + i,
-                kind: 'typing',
-                start: start + i,
-                text: piece,
-            });
-        }
-    }
-    return buffer.state;
-}
 
 const cases = Object.values(BUFFERS).flatMap(({ adds, playing, replaces }) =>
     adds.flatMap(([before, added]) =>
         replaces.map(([code, text]) => {
             const at = before ? playing.indexOf(before) : playing.length;
             const ana = { author: 'ana', end: at, start: at, text: added };
-            const benIn = (seen: string): Edit => {
+            const benIn = (seen: string): AuthoredEdit => {
                 const start = seen.indexOf(code);
                 return { author: 'ben', end: start + code.length, start, text };
             };

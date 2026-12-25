@@ -72,7 +72,10 @@ export function compose(state: State, author: string): Update {
 const read = (state: State, plays: ReadonlySet<Change>): Patch =>
     readPatch(updateOf(state, (change) => plays.has(change)));
 
-/** What cannot play: text that does not parse, and names nothing declares. */
+/**
+ * What cannot play: text that does not parse, names nothing declares, and what
+ * is left of the entries of an array without the one before them.
+ */
 function faultsOf(state: State, plays: ReadonlySet<Change>): Fault[] {
     const patch = read(state, plays);
     if (patch.broken.length > 0) {
@@ -88,7 +91,12 @@ function faultsOf(state: State, plays: ReadonlySet<Change>): Fault[] {
         ].flatMap((text) => declaredIn(readPatch(text))),
     );
     const { byId } = readPatch(state.playing).tree;
+    const isWhole = holesIn(readPatch(textOf(state))).length === 0;
     return [
+        ...(isWhole ? holesIn(patch) : []).map((span) => ({
+            name: null,
+            span,
+        })),
         ...unknownIn(patch).filter(({ name }) => known.has(name)),
         // Two statements of one name, where only one of them plays.
         ...patch.tree.slots.flatMap(({ id, name, span }) =>
@@ -122,6 +130,23 @@ function unknownIn({ tree }: Patch): { name: string; span: SourceSpan }[] {
             !scopes.resolve(node)
         ) {
             found.push({ name: node.name, span: node });
+        }
+    });
+    return found;
+}
+
+/** Where an array has a comma with no entry before it. */
+function holesIn({ tree }: Patch): SourceSpan[] {
+    const found: SourceSpan[] = [];
+    walkAst(tree.parsed.program, (node) => {
+        if (node.type === 'ArrayExpression') {
+            let at = node.start + 1;
+            for (const entry of node.elements) {
+                if (!entry) {
+                    found.push({ end: at, start: at });
+                }
+                at = entry?.end ?? at;
+            }
         }
     });
     return found;
