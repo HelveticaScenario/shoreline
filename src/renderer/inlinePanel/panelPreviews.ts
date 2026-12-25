@@ -46,7 +46,10 @@ export class PanelPreviews<P extends WritablePanel, W extends LiteralWrite> {
         return modelUriToBufferId(model.uri);
     }
 
-    /** The panel's call in its model, which ties its intents to that one call. */
+    /**
+     * The panel's call in its model, which ties its intents to that one call.
+     * It is read before an edit is written, as what plays lacks the edit too.
+     */
     liveAnchor(ctx: PanelContext<P>, panel: P): LiveControlAnchor | undefined {
         const model = ctx.setup?.model;
         if (!model || model.isDisposed()) {
@@ -125,13 +128,16 @@ export class PanelPreviews<P extends WritablePanel, W extends LiteralWrite> {
         };
     }
 
-    /** Record the intent of `writes`, which a solo buffer's code and engine both hold. */
+    /**
+     * Record the intent of `writes`, which a solo buffer's code and engine both
+     * hold, to the call that was at `liveAnchor` before they were written.
+     */
     syncSolo(
         ctx: PanelContext<P>,
         panel: P,
         soloTarget: string | null,
         writes: readonly W[],
-        end: boolean,
+        { end, liveAnchor }: { end: boolean; liveAnchor?: LiveControlAnchor },
     ): void {
         if (!soloTarget) {
             return;
@@ -148,7 +154,7 @@ export class PanelPreviews<P extends WritablePanel, W extends LiteralWrite> {
                 soloTarget,
                 syncIntent,
                 ctx.codeStyle ?? undefined,
-                this.liveAnchor(ctx, panel),
+                liveAnchor,
             );
         }
     }
@@ -172,6 +178,7 @@ export class PanelPreviews<P extends WritablePanel, W extends LiteralWrite> {
             true,
         );
         if (previewIntent) {
+            const liveAnchor = this.liveAnchor(ctx, panel);
             if (this.applyIntent(ctx, panel, activeBuf, previewIntent)) {
                 this.previewing.add(panel);
             }
@@ -180,7 +187,7 @@ export class PanelPreviews<P extends WritablePanel, W extends LiteralWrite> {
                     this.soloBufferId(ctx),
                     previewIntent,
                     ctx.codeStyle ?? undefined,
-                    this.liveAnchor(ctx, panel),
+                    liveAnchor,
                 );
             }
         }

@@ -9,6 +9,7 @@ vi.mock('../../app/moduleSchemasStore', () => ({ useModuleSchemas: () => [] }));
 import { mount, unmount } from '../../__tests__/mount';
 import {
     beginSlotRun,
+    type PendingSlotRun,
     clearSlotRunState,
     recordSlotRun,
     renameSlotRunBuffer,
@@ -35,8 +36,10 @@ afterEach(() => {
 });
 
 const wait = (ms = PASS_MS) => act(() => void vi.advanceTimersByTime(ms));
-const land = (source: string, run = beginSlotRun(SONG)) =>
-    act(() => recordSlotRun(run, { source }));
+const begin = (source: string) =>
+    beginSlotRun({ bufferId: SONG, source, sourceId: SONG });
+const land = (run: string | PendingSlotRun) =>
+    act(() => recordSlotRun(typeof run === 'string' ? begin(run) : run));
 
 /** An editor that shows `live` of a song of which `playing` plays. */
 function songEditor(playing: string, live: string, caretLine = 1) {
@@ -123,8 +126,8 @@ describe('what plays', () => {
             "s: $sine($slider('x', 1, 0, 5))\na: $saw(1)",
             "s: $sine($slider('x', 1, 0, 5))\na: $saw(5)",
         );
-        const run = beginSlotRun(SONG);
         const asked = song.text();
+        const run = begin(asked);
         wait();
         expect(song.shown()).toBe(asked.replace('$saw(5', '$saw([5 ← 1]'));
 
@@ -136,7 +139,7 @@ describe('what plays', () => {
             song.text().replace('$saw(5', '$saw([5 ← 1]'),
         );
 
-        land(asked, run);
+        land(run);
         wait();
         expect(song.shown()).toBe(song.text());
     });
