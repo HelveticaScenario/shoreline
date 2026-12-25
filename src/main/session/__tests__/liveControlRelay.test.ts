@@ -23,6 +23,7 @@ vi.mock('hyperswarm', async () => ({
     default: (await import('../../../renderer/session/__tests__/inMemorySwarm'))
         .InMemorySwarm,
 }));
+vi.mock('../localNetworkPermission', () => ({ askForLocalNetwork: () => {} }));
 
 const STYLE = codeStyleFromPrettier(resolvePrettierOptions());
 const MAIN = "const hit = $btn('hit')\nbass: $saw('c2').mul(hit)\n";
