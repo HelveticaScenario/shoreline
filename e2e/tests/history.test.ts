@@ -165,7 +165,7 @@ test('a patch keeps what played, stars what is saved, and goes back to it', asyn
     await window.keyboard.press('Enter');
     await tab('Starred').click();
     await expect(rows).toHaveCount(2);
-    await window.getByLabel('Labelled only').check();
+    await window.getByRole('checkbox', { name: 'Labelled only' }).check();
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('intro');
     await window.screenshot({ path: testInfo.outputPath('labelled.png') });
@@ -175,7 +175,9 @@ test('a patch keeps what played, stars what is saved, and goes back to it', asyn
     await rows.nth(1).click();
     const preview = window.getByLabel('History preview');
     await expect(preview).toContainText('// opening');
-    await expect(preview.locator('.history-preview-added')).not.toHaveCount(0);
+    await expect(preview.locator('.cdr.shoreline-dirty-span')).not.toHaveCount(
+        0,
+    );
     await window.screenshot({ path: testInfo.outputPath('preview.png') });
     await window.keyboard.press('Escape');
     await expect(preview).toHaveCount(0);
@@ -410,7 +412,9 @@ test('a preview opens a few lines above the first change', async ({
     const lines = window.getByLabel('History preview').locator('.view-line');
     const line = (text: string) => lines.getByText(text, { exact: true });
     await expect(
-        window.getByLabel('History preview').locator('.shoreline-dirty-span'),
+        window
+            .getByLabel('History preview')
+            .locator('.cdr.shoreline-dirty-span'),
     ).toBeInViewport();
     // The change is on line 122.
     await expect(line('// line 119')).toBeInViewport();

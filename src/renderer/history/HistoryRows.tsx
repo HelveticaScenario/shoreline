@@ -127,18 +127,6 @@ function HistoryRowItem({
                             aria-label="Starred"
                         />
                     )}
-                    <IconButton
-                        className="history-row-menu-button"
-                        aria-label="Star or label"
-                        aria-haspopup="menu"
-                        title="Star or label"
-                        onClick={(event) => {
-                            event.stopPropagation();
-                            onMenu();
-                        }}
-                    >
-                        <Ellipsis size={14} aria-hidden />
-                    </IconButton>
                 </div>
                 {(row.labels.length > 0 || labelField) && (
                     <div className="history-row-tags">
@@ -155,6 +143,18 @@ function HistoryRowItem({
                 )}
                 <RowSummary row={row} />
             </div>
+            <IconButton
+                className="history-row-menu-button"
+                aria-label="Star or label"
+                aria-haspopup="menu"
+                title="Star or label"
+                onClick={(event) => {
+                    event.stopPropagation();
+                    onMenu();
+                }}
+            >
+                <Ellipsis size={14} aria-hidden />
+            </IconButton>
         </div>
     );
 }
