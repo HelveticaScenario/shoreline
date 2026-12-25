@@ -1,6 +1,6 @@
 import type { FacetParamResolver } from '@shoreline/lang';
+import type { EditKind } from '../../../shared/sessionTypes';
 import {
-    around,
     type Change,
     growth,
     type Habits,
@@ -12,50 +12,32 @@ import {
     updateOf,
 } from './changes';
 import { readPatch } from './patches';
-import { isWord, placeBeside } from './placing';
+import { isWord, placeBeside, withWords } from './placing';
 import { settle } from './settle';
-import { give } from './telling';
 
-/** An edit, with who made it. */
-export interface Typed extends TextEdit {
+/** An edit, with who made it and how. */
+export interface Written extends TextEdit {
     readonly author: string;
+    readonly kind: EditKind;
 }
 
-/** The state after an edit. */
+/** The state after someone typed an edit. */
 export function typeIn(
     state: State,
-    typed: Typed,
+    made: Written,
     paramResolver: FacetParamResolver | undefined,
 ): State {
-    const { author, start } = typed;
-    return type(state, typed, author, habitsOf(state, typed), (plain) =>
-        giveBack(
-            settle(placeBeside(plain, author, start), author, paramResolver),
-            typed,
-        ),
+    return type(state, made, made.author, habitsOf(state, made), (plain) =>
+        tidy(plain, made, paramResolver),
     );
 }
 
-/**
- * Code put back with a change of someone else's in it, as undoing its deletion
- * does, gives them that change back.
- */
-function giveBack(state: State, { author, text }: Typed): State {
-    return state.changes.reduce((now, change, k) => {
-        const was =
-            change.owner === author &&
-            text.length > change.text.length &&
-            text.includes(change.text)
-                ? state.taken.findLast(
-                      (each) =>
-                          each.from === change.from &&
-                          each.to === change.to &&
-                          each.text === change.text,
-                  )
-                : undefined;
-        return was ? give(now, k, was.owner) : now;
-    }, state);
-}
+/** Tells an edit as one change for each thing its author edited. */
+export const tidy = (
+    plain: State,
+    { author, start }: Written,
+    paramResolver: FacetParamResolver | undefined,
+): State => settle(placeBeside(plain, author, start), author, paramResolver);
 
 /** Whether a deletion leaves its author's update unreadable where it is. */
 function isUndone(state: State, change: Change): boolean {
@@ -69,7 +51,10 @@ function isUndone(state: State, change: Change): boolean {
     );
 }
 
-function habitsOf(state: State, { author, end, start, text }: Typed): Habits {
+export function habitsOf(
+    state: State,
+    { author, end, kind, start, text }: Written,
+): Habits {
     const { changes, playing } = state;
     const live = textOf(state);
     const before = live[start - 1];
@@ -87,8 +72,11 @@ function habitsOf(state: State, { author, end, start, text }: Typed): Habits {
             start === end &&
             playing.slice(change.from, change.to).includes('\n');
         // Code deleted beside what they changed before is a change of its own,
-        // unless both are parts of a deletion that is not done yet.
-        const isApart = isLine || (text === '' && !isUndone(state, change));
+        // unless both are parts of a deletion that is not done yet. What they
+        // undo goes in the change that they made there.
+        const isApart =
+            kind !== 'undo' &&
+            (isLine || (text === '' && !isUndone(state, change)));
         return (
             isOneWord ||
             change.owner === NOBODY ||
@@ -129,46 +117,4 @@ function habitsOf(state: State, { author, end, start, text }: Typed): Habits {
         precedes: () => isBefore,
     };
     return withWords(state, { end, start, text }, nearby);
-}
-
-/** `nearby`, with a word that the edit is made in changed whole. */
-export function withWords(
-    state: State,
-    { end, start, text }: TextEdit,
-    nearby: Habits,
-): Habits {
-    const { playing } = state;
-    const live = textOf(state);
-    const before = live[start - 1];
-    const after = live[end];
-    const { a, b, from, to } = around(state, { end, start, text }, nearby);
-    const isFromInside =
-        a === start &&
-        isWord(before) &&
-        (isWord(text[0] ?? after) || isWord(playing[from]));
-    const isToInside =
-        b === end &&
-        isWord(after) &&
-        (isWord(text.at(-1) ?? before) || isWord(playing[to - 1]));
-    return {
-        ...nearby,
-        ceiling: (at) => {
-            let last = at;
-            if (isToInside) {
-                while (isWord(playing[last])) {
-                    last++;
-                }
-            }
-            return last;
-        },
-        floor: (at) => {
-            let first = at;
-            if (isFromInside) {
-                while (isWord(playing[first - 1])) {
-                    first--;
-                }
-            }
-            return first;
-        },
-    };
 }

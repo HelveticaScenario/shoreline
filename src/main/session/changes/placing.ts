@@ -1,9 +1,100 @@
-import { type Change, growth, type State, textOf, updateOf } from './changes';
+import {
+    around,
+    type Change,
+    growth,
+    type Habits,
+    type State,
+    type TextEdit,
+    textOf,
+    updateOf,
+} from './changes';
 import { type Patch, readPatch } from './patches';
 import { give, swap } from './telling';
 
 export const isWord = (char: string | undefined) =>
     char !== undefined && /[\w$]/.test(char);
+
+/** A change, with where it is in the text everyone sees. */
+export interface Place {
+    readonly change: Change;
+    readonly k: number;
+    readonly start: number;
+    readonly end: number;
+}
+
+/** The changes that an edit is in or right beside. */
+export function placesBeside({ changes }: State, made: TextEdit): Place[] {
+    let shift = 0;
+    return changes
+        .map((change, k) => {
+            const start = change.from + shift;
+            shift += growth([change]);
+            return { change, end: start + change.text.length, k, start };
+        })
+        .filter(({ end, start }) => made.start <= end && start <= made.end);
+}
+
+/** Makes an edit in `run`, changes in a row, if it has any, and what it is within. */
+export function habitsIn(
+    state: State,
+    made: TextEdit,
+    run: readonly Change[],
+): Habits {
+    const last = run.at(-1);
+    return withWords(state, made, {
+        ceiling: (at) => at,
+        floor: (at) => at,
+        joins: (change) => run.includes(change),
+        // Code added to a statement comes after what was deleted from it there,
+        // and before the statements that were deleted after it.
+        precedes: (change) =>
+            last
+                ? state.changes.indexOf(change) > state.changes.indexOf(last)
+                : state.playing.slice(change.from, change.to).includes('\n'),
+    });
+}
+
+/** `nearby`, with a word that the edit is made in changed whole. */
+export function withWords(
+    state: State,
+    { end, start, text }: TextEdit,
+    nearby: Habits,
+): Habits {
+    const { playing } = state;
+    const live = textOf(state);
+    const before = live[start - 1];
+    const after = live[end];
+    const { a, b, from, to } = around(state, { end, start, text }, nearby);
+    const isFromInside =
+        a === start &&
+        isWord(before) &&
+        (isWord(text[0] ?? after) || isWord(playing[from]));
+    const isToInside =
+        b === end &&
+        isWord(after) &&
+        (isWord(text.at(-1) ?? before) || isWord(playing[to - 1]));
+    return {
+        ...nearby,
+        ceiling: (at) => {
+            let last = at;
+            if (isToInside) {
+                while (isWord(playing[last])) {
+                    last++;
+                }
+            }
+            return last;
+        },
+        floor: (at) => {
+            let first = at;
+            if (isFromInside) {
+                while (isWord(playing[first - 1])) {
+                    first--;
+                }
+            }
+            return first;
+        },
+    };
+}
 
 /**
  * Settles where code goes that `author` just wrote at `at`, right beside a

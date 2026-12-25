@@ -17,29 +17,57 @@ module Landings {
       else [Change(c.from + shift, c.to + shift, c.text, c.owner)] + Rest(cs[1..], pick, shift, c.to, end)
   }
 
-  /** Those of `taken` in code that a change left pending deletes, moved with it. */
-  function RestTaken(
-    cs: seq<Change>, taken: seq<Change>, pick: Change -> bool, shift: int, at: nat, end: nat
-  ): (r: seq<Change>)
-    requires Fits(cs, at, end) && at + shift >= 0 && forall c <- taken :: c.from <= c.to
+  /** Those of `taken` in code that no change that plays is to, moved with it. */
+  function RestTaken(landed: seq<Change>, taken: seq<Change>, end: nat): (r: seq<Change>)
+    requires Fits(landed, 0, end) && forall c <- taken :: c.from <= c.to
     ensures forall c <- r :: c.from <= c.to && exists d <- taken :: d.owner == c.owner && d.text == c.text
   {
-    if cs == [] then []
+    if taken == [] then []
     else
-      var c := cs[0];
-      if pick(c) then RestTaken(cs[1..], taken, pick, shift + |c.text| - (c.to - c.from), c.to, end)
-      else
-        PickIn(taken, (d: Change) => Covers(c, d));
-        Shifted(Pick(taken, (d: Change) => Covers(c, d)), shift)
-          + RestTaken(cs[1..], taken, pick, shift, c.to, end)
+      var c := taken[0];
+      var before := Pick(landed, (d: Change) => d.from < c.to);
+      (if forall d <- before :: d.to <= c.from then
+         BeforeFits(landed, c, end);
+         GrowthLeast(before, 0, c.from);
+         [Change(c.from + Growth(before), c.to + Growth(before), c.text, c.owner)]
+       else []) + RestTaken(landed, taken[1..], end)
+  }
+
+  lemma BeforeFits(landed: seq<Change>, c: Change, end: nat)
+    requires Fits(landed, 0, end)
+    requires forall d <- Pick(landed, (d: Change) => d.from < c.to) :: d.to <= c.from
+    ensures Fits(Pick(landed, (d: Change) => d.from < c.to), 0, c.from)
+  {
+    PickFits(landed, (d: Change) => d.from < c.to, 0, end);
+    FitsUpTo(Pick(landed, (d: Change) => d.from < c.to), 0, end, c.from);
+  }
+
+  lemma FitsUpTo(cs: seq<Change>, at: nat, end: nat, most: nat)
+    requires Fits(cs, at, end) && at <= most && forall c <- cs :: c.to <= most
+    ensures Fits(cs, at, most)
+  {
+    if cs != [] { FitsUpTo(cs[1..], cs[0].to, end, most); }
+  }
+
+  /** Changes take no more out than there is. */
+  lemma GrowthLeast(cs: seq<Change>, at: nat, end: nat)
+    requires Fits(cs, at, end)
+    ensures Growth(cs) >= at - end
+  {
+    if cs != [] {
+      GrowthLeast(cs[1..], cs[0].to, end);
+      assert cs == [cs[0]] + cs[1..];
+      GrowthJoin([cs[0]], cs[1..]);
+    }
   }
 
   /** What `pick` picks of `s` plays. */
   function Play(s: State, pick: Change -> bool): State requires Valid(s) {
+    PickFits(s.changes, pick, 0, |s.playing|);
     State(
       Update(s, pick),
       Rest(s.changes, pick, 0, 0, |s.playing|),
-      RestTaken(s.changes, s.taken, pick, 0, 0, |s.playing|)
+      RestTaken(Pick(s.changes, pick), s.taken, |s.playing|)
     )
   }
 

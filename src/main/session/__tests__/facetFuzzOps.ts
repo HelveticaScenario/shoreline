@@ -13,6 +13,7 @@ import {
     dirtyUnits,
     hasPendingAdd,
     hasPendingRemove,
+    holding,
     isReordered,
     settleFixedTrack,
     unitValue,
@@ -163,7 +164,14 @@ export const opArbitrary: fc.Arbitrary<Op> = fc.oneof(
 );
 
 type UndoEntry =
-    | { kind: 'value'; key: string; version: number; restore: () => void }
+    | {
+          kind: 'value';
+          key: string;
+          version: number;
+          restore: () => void;
+          /** Who held it before, and what of it played. */
+          before: ReturnType<typeof holding>;
+      }
     | { kind: 'opaque' };
 
 /** Drives a `SessionSim` and its model in lockstep. */
@@ -259,10 +267,11 @@ export class FuzzDriver {
                         t.prefix.live = next;
                     });
                 } else {
+                    const was = holding(m, unitKey.state(t));
                     this.edit(p, start, len, next);
                     t.prefix.live = next;
                     touch(m, unitKey.state(t), p);
-                    this.pushValueUndo(p, unitKey.state(t), () => {
+                    this.pushValueUndo(p, unitKey.state(t), was, () => {
                         t.prefix.live = before;
                     });
                 }
@@ -533,6 +542,7 @@ export class FuzzDriver {
             touchByControl(m, target.key, p, () => target.set(next));
             return did;
         }
+        const was = holding(m, target.key);
         if (op.how === 'retypes') {
             this.edit(p, start, len, '');
             this.edit(p, start, 0, next);
@@ -541,12 +551,18 @@ export class FuzzDriver {
         }
         target.set(next);
         touch(m, target.key, p);
-        this.pushValueUndo(p, target.key, () => target.set(before));
+        this.pushValueUndo(p, target.key, was, () => target.set(before));
         return did;
     }
 
-    private pushValueUndo(p: string, key: string, restore: () => void) {
+    private pushValueUndo(
+        p: string,
+        key: string,
+        before: ReturnType<typeof holding>,
+        restore: () => void,
+    ) {
         this.endLocalOp(p, {
+            before,
             key,
             kind: 'value',
             restore,
@@ -581,6 +597,10 @@ export class FuzzDriver {
         this.sim.peer(p).undo.stopCapturing();
         top.restore();
         touch(this.model, top.key, p);
+        const { holder, played } = top.before;
+        if (holder && holding(this.model, top.key).played === played) {
+            this.model.owners.set(top.key, holder);
+        }
         return `${p} undoes ${top.key}`;
     }
 }

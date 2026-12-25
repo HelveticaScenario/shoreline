@@ -50,6 +50,14 @@ export interface RemoteCursorState {
     selectionEndRelPos?: number[];
 }
 
+/**
+ * What made an edit: typing, a control that wrote its value in the text, or
+ * undoing or redoing what was typed.
+ */
+export const EDIT_KINDS = ['typing', 'control', 'undo'] as const;
+
+export type EditKind = (typeof EDIT_KINDS)[number];
+
 export interface SessionPeer {
     id: string;
     name: string;

@@ -112,10 +112,11 @@ export function createPeerDocs(options: {
             if (disconnected.has(peerId)) {
                 return;
             }
+            const kind = origin === undo ? 'undo' : 'typing';
             if (peerId === hostPeerId) {
-                docs.applyLocalRendererUpdate(filePath, update);
+                docs.applyLocalRendererUpdate(filePath, update, kind);
             } else {
-                docs.applyRemoteUpdate(filePath, update, false, peerId);
+                docs.applyRemoteUpdate(filePath, update, false, peerId, kind);
             }
         });
         const peer = { doc, id: peerId, text, undo };

@@ -15,6 +15,7 @@ import type {
     SessionControlApplyEvent,
     SessionPlaybackCommand,
     SessionSnapshot,
+    EditKind,
 } from '../../../shared/sessionTypes';
 import { SessionManager } from '../../../main/session/sessionManager';
 import { makeBridge } from '../../../main/session/__tests__/sessionPeerDocs';
@@ -129,13 +130,9 @@ export class Peer {
         },
         languageServer: { patchClosed: async () => {} },
         session: {
-            applyYjsUpdate: (
-                rel: string,
-                update: Uint8Array,
-                isControl: boolean,
-            ) =>
+            applyYjsUpdate: (rel: string, update: Uint8Array, kind: EditKind) =>
                 this.invoke(() =>
-                    this.manager.applyLocalYjsUpdate(rel, update, isControl),
+                    this.manager.applyLocalYjsUpdate(rel, update, kind),
                 ),
             approveJoin: (id: string) =>
                 this.invoke(() => this.manager.approveJoinRequest(id)),

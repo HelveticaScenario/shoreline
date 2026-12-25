@@ -114,6 +114,56 @@ describe('who owns an edit', () => {
         expect(await plays('g1')).toEqual([BASS, "lead: $sine('g4')"]);
     });
 
+    it('gives a track that never played back when its deletion is undone', async () => {
+        await start(BASS, LEAD);
+        edit('g1', LEAD, `${LEAD}\n${PAD}`);
+        backspace('host', `\n${PAD}`);
+        expect(sim.claimOwners()).toEqual({});
+        for (let i = 0; i <= PAD.length; i++) {
+            sim.peer('host').undo.undo();
+        }
+        expect(sim.claimOwners()).toEqual({ 'track:pad': 'g1' });
+        expect(await plays('host')).toEqual([BASS, LEAD]);
+        expect(await plays('g1')).toEqual([BASS, LEAD, PAD]);
+    });
+
+    it("gives another performer's value back when typing over it is undone", async () => {
+        await start(BASS, LEAD);
+        edit('g1', "'e4'", "'g4'");
+        edit('g2', "'g4'", "'a4'");
+        const holder = (peer: string) => ({ 'track:lead::sine.freq': peer });
+        expect(sim.claimOwners()).toEqual(holder('g2'));
+        // An update of someone else's in between changes nothing.
+        edit('host', "'c2'", "'d2'");
+        await plays('host');
+        sim.peer('g2').undo.undo();
+        expect(sim.claimOwners()).toEqual(holder('g1'));
+        sim.peer('g2').undo.redo();
+        expect(sim.claimOwners()).toEqual(holder('g2'));
+    });
+
+    it('leaves a value with whoever deleted it and typed it again', async () => {
+        await start(BASS, LEAD);
+        edit('g1', "'e4'", "'g4'");
+        edit('g2', "'g4'", '');
+        edit('g2', '$sine()', "$sine('g4')");
+        expect(sim.claimOwners()).toEqual({ 'track:lead::sine.freq': 'g2' });
+        edit('g2', "'g4'", "'a4'");
+        sim.peer('g2').undo.undo();
+        expect(sim.claimOwners()).toEqual({ 'track:lead::sine.freq': 'g2' });
+    });
+
+    it('puts back what one performer deleted beside what another did', async () => {
+        await start(BASS, LEAD, PAD);
+        edit('g1', `\n${PAD}`, '');
+        edit('g2', `\n${LEAD}`, '');
+        sim.peer('g1').undo.undo();
+        expect(sim.docText()).toBe(`${BASS}\n${PAD}`);
+        expect(sim.claimOwners()).toEqual({ 'track:lead::delete': 'g2' });
+        expect(await plays('g1')).toEqual([BASS, LEAD, PAD]);
+        expect(await plays('g2')).toEqual([BASS, PAD]);
+    });
+
     it("plays the sender's edits in a track another performer left broken", async () => {
         await start("bass: $saw('c2').lpf(800)", LEAD);
         edit('g1', '(800)', '(800 +)');

@@ -3,13 +3,9 @@ import { type Change, move, NOBODY, play, read, type State } from './changes';
 import { hunksOf } from './hunks';
 import { readPatch } from './patches';
 import { turnIn } from './turning';
-import { type Typed, typeIn } from './typing';
+import { typeIn, type Written } from './typing';
+import { undoIn } from './undoing';
 import { compose } from './needs';
-
-/** An edit that someone typed, or that a control they moved wrote. */
-export interface Written extends Typed {
-    readonly isControl: boolean;
-}
 
 /** The buffer as it was when someone asked for an update, until it lands. */
 export class Moment {
@@ -18,6 +14,8 @@ export class Moment {
 
     constructor(public state: State) {}
 }
+
+const WAYS = { control: turnIn, typing: typeIn, undo: undoIn };
 
 /** What plays, statement by statement, in the order it ran. */
 export type Statements = ReadonlyMap<string, string>;
@@ -82,9 +80,7 @@ export class Timeline {
     private replay(base: State, edits: readonly Written[]): State {
         return edits.reduce(
             (state, written) =>
-                written.isControl
-                    ? turnIn(state, written, this.paramResolver())
-                    : typeIn(state, written, this.paramResolver()),
+                WAYS[written.kind](state, written, this.paramResolver()),
             base,
         );
     }

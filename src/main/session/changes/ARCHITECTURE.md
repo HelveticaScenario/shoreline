@@ -18,8 +18,9 @@ for one to be worked out.
 
 `changes.ts` holds this and nothing else. It has four ways to a new state:
 
-- **`type`**: someone edits the text. The edit becomes their change. If it is in
-  or right beside a change of someone else's, it can take that one over.
+- **`type`**: someone edits the text, or undoes an edit. It becomes their change.
+  If it is in or right beside a change of someone else's, it can take that one
+  over, and undoing it gives that one back.
 - **`turn`**: a control writes its new value in the text. The value goes in the
   change it is written in, which stays with whoever holds it. Where nobody holds
   one, it is a change of whoever moved the control.
@@ -40,7 +41,8 @@ steps:
    or right beside them, or land updates. Each still replaces the same code with
    the same.
 3. **What others write elsewhere never reaches your update.** It plays the same,
-   to the character.
+   to the character. The one thing it can gain is an edit of yours that they took
+   and give back.
 4. **Writing in the text never changes what plays.**
 5. **Updates add up.** After someone else's lands, yours plays both.
 6. **An update can land late.** It plays what it was asked to, and what was typed
@@ -51,10 +53,10 @@ steps:
 9. **A control never changes who holds the code.** What it writes in stays with
    someone who held it, and everyone else holds what they held.
 
-An edit of yours in code that plays goes with that code when someone else deletes
-it. The buffer remembers it (`taken`), and it is yours again if they put the code
-back. Code of yours that has never played and is deleted by itself is not
-remembered: whoever puts it back holds it.
+An edit that someone else takes from you, by deleting it or typing over it, is
+remembered (`taken`), and is yours again once they undo that. Only the last few
+hundred are, and one is forgotten once an update plays other code in its place.
+Typing the same code again by hand is an edit like any other: it is theirs.
 
 The proof is in [Dafny](https://dafny.org), about its own copy of the functions in
 `changes.ts`. `pnpm prove` checks the proof, checks that it assumes nothing,
@@ -70,7 +72,8 @@ Run it after any change to `changes.ts` or `proof/`. The unit tests do not.
 Everything that reads the language is outside the proof, so a mistake in it can
 divide edits badly but cannot break the rules above:
 
-- **How an edit is told.** `typing.ts` picks which changes an edit joins, then
+- **How an edit is told.** `typing.ts` picks which changes an edit joins, and
+  `undoing.ts` which one that puts code back does. Each then
   offers a tidier way to tell the result: `placing.ts` says which side of a
   deletion new code goes, `settle.ts` divides an author's changes into one for
   each thing they edited (`units.ts`, `dividing.ts`, `hunks.ts`), and

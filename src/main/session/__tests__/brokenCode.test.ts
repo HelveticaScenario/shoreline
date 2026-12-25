@@ -3,6 +3,7 @@ import { createFacetParamResolver } from '@shoreline/lang';
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import schemasJson from '../../../../crates/modular/schemas.json';
+import type { EditKind } from '../../../shared/sessionTypes';
 import { apart, textOf, updateOf } from '../changes/changes';
 import { Timeline } from '../changes/moments';
 import { compose } from '../changes/needs';
@@ -30,8 +31,14 @@ class Shared {
         return textOf(this.timeline.state);
     }
 
-    type(author: string, start: number, end: number, text: string): void {
-        this.timeline.write({ author, end, isControl: false, start, text });
+    type(
+        author: string,
+        start: number,
+        end: number,
+        text: string,
+        kind: EditKind = 'typing',
+    ): void {
+        this.timeline.write({ author, end, kind, start, text });
     }
 
     replace(author: string, search: string, text: string): void {
@@ -103,6 +110,7 @@ const edits = fc.array(
     fc.record({
         at: fc.nat(),
         author: fc.constantFrom('ana', 'cat'),
+        kind: fc.constantFrom<EditKind[]>('typing', 'undo'),
         size: fc.constantFrom(0, 0, 0, 1, 1, 6, 30),
         text: fc.oneof(
             fc.constantFrom(...KEYS),
@@ -135,7 +143,7 @@ describe('whatever others type', () => {
                     }
                     const update = shared.playedBy('ben');
                     expect(update).not.toBeNull();
-                    for (const { at, author, size, text } of typed) {
+                    for (const { at, author, kind, size, text } of typed) {
                         const { state } = shared.timeline;
                         const was = shared.text;
                         const start = at % (was.length + 1);
@@ -148,7 +156,7 @@ describe('whatever others type', () => {
                         if (!isClear) {
                             continue;
                         }
-                        shared.type(author, start, end, text);
+                        shared.type(author, start, end, text, kind);
                         expect(shared.text).toBe(
                             was.slice(0, start) + text + was.slice(end),
                         );

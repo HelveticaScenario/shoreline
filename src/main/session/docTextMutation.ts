@@ -1,4 +1,5 @@
 import type * as Y from 'yjs';
+import type { EditKind } from '../../shared/sessionTypes';
 
 export interface DocTextMutation {
     filePath: string;
@@ -7,52 +8,41 @@ export interface DocTextMutation {
     delta: Y.YTextEvent['delta'];
     /** Who made it, or null for a change no performer made. */
     author: string | null;
-    /** Whether a control that `author` moved wrote it, rather than typing. */
-    isControl: boolean;
+    kind: EditKind;
 }
 
-export interface HostControlOrigin {
-    kind: 'host-control';
-    peerId?: string;
-    isControl: boolean;
+/** Where an edit to a tracked doc came from, as its transaction's origin. */
+export class EditOrigin {
+    constructor(
+        /** The editor here, another performer's, or this process itself. */
+        readonly from: 'renderer' | 'peer' | 'host',
+        readonly kind: EditKind,
+        /** Who made it, if it is known. */
+        readonly author?: string,
+    ) {}
 }
 
-export function isHostControlOrigin(
-    origin: unknown,
-): origin is HostControlOrigin {
-    return (
-        typeof origin === 'object' &&
-        origin !== null &&
-        (origin as HostControlOrigin).kind === 'host-control'
-    );
-}
-
-/** Reports every later text change of `entry`'s doc, except those made by `initOrigin`. */
+/** Reports every later text change of `entry`'s doc, except its first content. */
 export function observeTextMutations(
     text: Y.Text,
     entry: { readonly path: string },
-    options: {
-        initOrigin: string;
-        authorOf: (origin: unknown) => string | null;
-        isControl: (origin: unknown) => boolean;
-        onMutation: (mutation: DocTextMutation) => void;
-    },
+    onMutation: (mutation: DocTextMutation) => void,
 ): void {
     let lastText = text.toJSON();
     text.observe(({ delta }, { origin }) => {
         const beforeText = lastText;
         const afterText = text.toJSON();
         lastText = afterText;
-        if (origin === options.initOrigin || beforeText === afterText) {
+        if (!(origin instanceof EditOrigin) || beforeText === afterText) {
             return;
         }
-        options.onMutation({
+        onMutation({
             afterText,
-            author: options.authorOf(origin),
+            author: origin.author ?? null,
             beforeText,
             delta,
             filePath: entry.path,
-            isControl: options.isControl(origin),
+            kind: origin.kind,
         });
     });
 }

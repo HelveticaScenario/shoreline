@@ -3086,16 +3086,13 @@ registerIPCHandler('SESSION_CLOSE_FILE', (relativePath) => {
 registerIPCHandler('SESSION_GET_DOC_STATE', (relativePath) =>
     sessionManager.getDocState(relativePath),
 );
-registerIPCHandler(
-    'SESSION_APPLY_YJS_UPDATE',
-    (relativePath, update, isControl) => {
-        sessionManager.applyLocalYjsUpdate(
-            relativePath,
-            update instanceof Uint8Array ? update : new Uint8Array(update),
-            isControl,
-        );
-    },
-);
+registerIPCHandler('SESSION_APPLY_YJS_UPDATE', (relativePath, update, kind) => {
+    sessionManager.applyLocalYjsUpdate(
+        relativePath,
+        update instanceof Uint8Array ? update : new Uint8Array(update),
+        kind,
+    );
+});
 registerIPCHandler('SESSION_UPDATE_CURSOR', (cursor) => {
     sessionManager.updateLocalCursor(cursor);
 });

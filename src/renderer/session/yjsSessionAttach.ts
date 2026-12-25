@@ -61,7 +61,7 @@ export class YjsSessionAttach {
                 this.host.sendUpdate(
                     entry.path,
                     Y.encodeStateAsUpdate(entry.doc),
-                    false,
+                    'typing',
                 );
             }
         }

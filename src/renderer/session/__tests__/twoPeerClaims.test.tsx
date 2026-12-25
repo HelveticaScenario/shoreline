@@ -4,7 +4,7 @@
  * A control changes a value and never who holds the code around it, through
  * two real renderers: a slider or fader dragged by one peer in code the other
  * has not played yet leaves that code theirs, as does undoing the drag.
- * Typing the same value there takes the code.
+ * Typing the same value there takes the code, until that is undone.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -165,6 +165,27 @@ describe('a control moved by one peer', () => {
         const { guest, host } = await playing(BASS);
         await typeOver([host, guest], 'lpf', 'hpf');
         await typeOver([guest, host], '800', '1200');
+        expect(holders(host)).toEqual({ 'track:bass::hpf': 'guest' });
+    });
+});
+
+describe('typing over what another peer holds', () => {
+    it('gives it back when undone', async () => {
+        const { guest, host } = await playing(BASS);
+        await typeOver([host, guest], 'lpf', 'hpf');
+        await typeOver([guest, host], '800', '1200');
+        expect(holders(host)).toEqual({ 'track:bass::hpf': 'guest' });
+        guest.run(() => guest.modules.bridge.runSessionUndoRedo('undo'));
+        await waitFor(
+            () => host.text(FILE)!.includes("'cutoff', 800,"),
+            'the undo on the host',
+        );
+        expect(holders(host)).toEqual({ 'track:bass::hpf': 'host' });
+        guest.run(() => guest.modules.bridge.runSessionUndoRedo('redo'));
+        await waitFor(
+            () => host.text(FILE)!.includes("'cutoff', 1200,"),
+            'the redo on the host',
+        );
         expect(holders(host)).toEqual({ 'track:bass::hpf': 'guest' });
     });
 });

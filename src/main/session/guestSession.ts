@@ -17,6 +17,7 @@ import type {
     SessionSlotClaims,
     SessionSnapshot,
     SessionStatus,
+    EditKind,
 } from '../../shared/sessionTypes';
 import { isLiveControlApplyEvent } from '../../shared/liveControlSlotSync';
 import { defaultClock, sanitizeCursor, sanitizeDisplayName } from './clockSync';
@@ -94,11 +95,11 @@ export class GuestSession implements GuestMessageContext {
             this.selfId,
         );
         this.docs = new WorkspaceDocStore({
-            onNetworkUpdate: (filePath, update, { isControl }) => {
+            onNetworkUpdate: (filePath, update, { kind }) => {
                 const ch = this.connection.channels;
                 if (ch) {
                     const payload = this.docs.encodeUpdateWire(update);
-                    ch.sendYjs({ filePath, isControl, payload });
+                    ch.sendYjs({ filePath, kind, payload });
                 }
             },
             onRendererUpdate: (filePath, update) => {
@@ -277,7 +278,7 @@ export class GuestSession implements GuestMessageContext {
     applyLocalYjsUpdate(
         relativePath: string,
         update: Uint8Array,
-        isControl: boolean,
+        kind: EditKind,
     ): void {
         if (!this.isConnected()) {
             return;
@@ -286,7 +287,7 @@ export class GuestSession implements GuestMessageContext {
         if (this.files.isOpening(normalized) || !this.docs.has(normalized)) {
             return;
         }
-        this.docs.applyLocalRendererUpdate(normalized, update, isControl);
+        this.docs.applyLocalRendererUpdate(normalized, update, kind);
     }
 
     updateDisplayName(rawName: string): void {

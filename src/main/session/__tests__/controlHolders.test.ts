@@ -111,7 +111,7 @@ class Session {
                 start,
                 text: value ?? text,
             }));
-        this.shared.edit(edits, author, true);
+        this.shared.edit(edits, author, 'control');
     }
 
     updateOf(author: string): string {
@@ -179,7 +179,7 @@ describe('a control moved in code that someone has not played', () => {
         session.shared.edit(
             [{ end, start: end, text: '.track({ gain: 3 })' }],
             'fred',
-            true,
+            'control',
         );
         expect(session.owners()).toEqual(held);
         expect(session.updateOf('ana')).toContain(
@@ -197,7 +197,7 @@ describe('a control moved in code that someone has not played', () => {
         session.shared.edit(
             [{ end, start, text: '1200, 50, 6000' }],
             'fred',
-            true,
+            'control',
         );
         expect(session.owners()).toMatchObject(held);
         expect(session.updateOf('ana')).toContain('800, 50, 5000');

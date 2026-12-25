@@ -283,29 +283,51 @@ export function coveringClaim(
     return covering[0] ?? null;
 }
 
-/** The live value of a track unit. */
-export function unitValue(t: TrackModel, key: string): string | null {
+/** The value of a track unit, as it is or as it plays. */
+export function unitValue(
+    t: TrackModel,
+    key: string,
+    side: 'committed' | 'live' = 'live',
+): string | null {
     if (key === unitKey.state(t)) {
-        return t.prefix.live;
+        return t.prefix[side];
     }
     if (key === unitKey.src(t)) {
-        return t.src.live;
+        return t.src[side];
     }
     const name = key.slice(`${t.spec.name}:mod:`.length);
-    return t.mods.get(name)?.live ?? null;
+    return t.mods.get(name)?.[side] ?? null;
+}
+
+/** What of a unit plays, and who holds an edit of its own to it. */
+export function holding(model: Model, key: string) {
+    const unit = dirtyUnits(model).find((each) => each.key === key);
+    const t = model.tracks.find((each) => key.startsWith(`${each.spec.name}:`));
+    return {
+        holder:
+            unit && !(t && isReordered(t) && key !== unitKey.state(t))
+                ? (model.owners.get(key) ?? null)
+                : null,
+        played: t ? unitValue(t, key, 'committed') : model.constVal.committed,
+    };
 }
 
 /**
  * Settles ownership once a broken track parses again: a unit left as it was
- * when the track broke keeps its owner from then; the rest go to whoever
- * edited them last.
+ * when the track broke keeps its owner from then; the rest, and one typed
+ * again, go to whoever edited them last.
  */
 export function settleFixedTrack(model: Model, t: TrackModel): void {
     const { before } = t.broken!;
     t.broken = null;
     for (const u of dirtyUnits(model)) {
         const then = before.get(u.key);
-        if (u.track === t && then && then.value === unitValue(t, u.key)) {
+        if (
+            u.track === t &&
+            then &&
+            !then.isDeleted &&
+            then.value === unitValue(t, u.key)
+        ) {
             model.owners.set(u.key, then.owner);
         }
     }

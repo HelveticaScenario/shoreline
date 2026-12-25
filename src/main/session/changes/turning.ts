@@ -1,38 +1,25 @@
 import type { FacetParamResolver } from '@shoreline/lang';
-import {
-    type Change,
-    growth,
-    type Habits,
-    NOBODY,
-    type State,
-    type TextEdit,
-    textOf,
-    turn,
-} from './changes';
+import { NOBODY, type State, type TextEdit, textOf, turn } from './changes';
 import { hunksOf } from './hunks';
 import { readPatch } from './patches';
-import { isWord } from './placing';
+import { habitsIn, isWord, type Place, placesBeside } from './placing';
 import { settle } from './settle';
-import { type Typed, withWords } from './typing';
-
-/** A change, with where it is in the text everyone sees. */
-interface Place {
-    readonly change: Change;
-    readonly k: number;
-    readonly start: number;
-    readonly end: number;
-}
+import type { Written } from './typing';
 
 /** The state after a control that `author` moved wrote its value. */
 export function turnIn(
     state: State,
-    { author, end, start, text }: Typed,
+    { author, end, start, text }: Written,
     paramResolver: FacetParamResolver | undefined,
 ): State {
     const made = { end, start, text };
     const write = (next: State, each: TextEdit, place = placeOf(next, each)) =>
-        turn(next, each, author, habitsOf(next, each, place), (plain) =>
-            settle(plain, author, paramResolver),
+        turn(
+            next,
+            each,
+            author,
+            habitsIn(next, each, place ? [place.change] : []),
+            (plain) => settle(plain, author, paramResolver),
         );
     if (!heldBeside(state, made).some((place) => isWithin(place, made))) {
         return write(state, made);
@@ -50,18 +37,6 @@ export function turnIn(
         },
         state,
     );
-}
-
-/** The changes that an edit is in or right beside. */
-function placesBeside({ changes }: State, made: TextEdit): Place[] {
-    let shift = 0;
-    return changes
-        .map((change, k) => {
-            const start = change.from + shift;
-            shift += growth([change]);
-            return { change, end: start + change.text.length, k, start };
-        })
-        .filter(({ end, start }) => made.start <= end && start <= made.end);
 }
 
 const heldBeside = (state: State, made: TextEdit) =>
@@ -120,19 +95,4 @@ function placeOf(state: State, made: TextEdit): Place | undefined {
             made.start <= start + sourceText.trimEnd().length,
     );
     return isNew ? held.find(({ change }) => change.text !== '') : undefined;
-}
-
-/** Makes an edit in the change at `place`, if there is one, and what it is within. */
-function habitsOf(state: State, made: TextEdit, place?: Place): Habits {
-    return withWords(state, made, {
-        ceiling: (at) => at,
-        floor: (at) => at,
-        joins: (change) => change === place?.change,
-        // Code added to a statement comes after what was deleted from it there,
-        // and before the statements that were deleted after it.
-        precedes: (change) =>
-            place
-                ? state.changes.indexOf(change) > place.k
-                : state.playing.slice(change.from, change.to).includes('\n'),
-    });
 }

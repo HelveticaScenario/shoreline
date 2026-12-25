@@ -1,4 +1,5 @@
-import type { FacetParamResolver } from '@shoreline/lang';
+import { diffEdit, type FacetParamResolver } from '@shoreline/lang';
+import type { EditKind } from '../../shared/sessionTypes';
 import type { TextEdit } from './changes/changes';
 import { textOf } from './changes/changes';
 import { type Moment, playAs, Timeline } from './changes/moments';
@@ -41,44 +42,31 @@ export class SharedBuffer {
     }
 
     /**
-     * Makes `edits`, each to the text that those before it left. `isControl` if
-     * a control that `author` moved wrote them, which takes no one's code.
+     * Makes `edits`, each to the text that those before it left. Those that a
+     * control wrote take no one's code.
      */
-    edit(edits: readonly TextEdit[], author: string, isControl = false): void {
+    edit(
+        edits: readonly TextEdit[],
+        author: string,
+        kind: EditKind = 'typing',
+    ): void {
         const others = this.lately.filter((each) => each !== author);
-        if (!isControl) {
+        if (kind !== 'control') {
             this.lately = [...others, author];
         } else if (others.length === this.lately.length) {
             this.lately = [author, ...others];
         }
         for (const each of edits) {
-            this.timeline.write({ ...each, author, isControl });
+            this.timeline.write({ ...each, author, kind });
         }
     }
 
     /** Takes `text` as what `author` made of it. */
     become(text: string, author: string): void {
-        const was = this.text;
-        if (was === text) {
-            return;
+        const made = diffEdit(this.text, text);
+        if (made) {
+            this.edit([made], author);
         }
-        const most = Math.min(was.length, text.length);
-        let start = 0;
-        while (start < most && was[start] === text[start]) {
-            start++;
-        }
-        let tail = 0;
-        while (
-            tail < most - start &&
-            was.at(-1 - tail) === text.at(-1 - tail)
-        ) {
-            tail++;
-        }
-        const end = was.length - tail;
-        this.edit(
-            [{ end, start, text: text.slice(start, text.length - tail) }],
-            author,
-        );
     }
 
     /** Takes `playing` as what plays. */

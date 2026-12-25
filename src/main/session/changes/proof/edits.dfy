@@ -229,8 +229,10 @@ module Edits {
    * `author` left. The text is the same, others keep every change that the edit
    * is not beside, and nobody holds one that was not theirs.
    */
-  predicate IsFair(s: State, start: nat, end: nat, author: string, plain: State, told: State)
-    requires Valid(s) && Valid(plain)
+  predicate IsFair(
+    s: State, start: nat, end: nat, author: string, h: Habits, plain: State, told: State
+  )
+    requires Valid(s) && Valid(plain) && start <= end <= |Text(s)|
   {
     var theirs := Pick(told.changes, IsNotBy(author));
     var kept := Pick(Apart(s.changes, 0, start, end), IsNotBy(author));
@@ -243,9 +245,18 @@ module Edits {
 
   function IsNotBy(who: string): Change -> bool { (c: Change) => c.owner != who }
 
-  /** Whether `c` deletes the code that `d` is in. */
-  predicate Covers(c: Change, d: Change) {
-    c.text == [] && c.from <= d.from && d.to <= c.to
+  /** Whether one of `cs`, whoever holds it, makes the same change as `c`. */
+  predicate IsMadeIn(c: Change, cs: seq<Change>) {
+    exists d <- cs :: d.from == c.from && d.to == c.to && d.text == c.text
+  }
+
+  /** How many changes that others took are remembered. */
+  const Remembered: nat := 256
+
+  function Latest(cs: seq<Change>): (r: seq<Change>)
+    ensures forall c <- r :: c in cs
+  {
+    if |cs| > Remembered then cs[|cs| - Remembered..] else cs
   }
 
   /**
@@ -259,11 +270,11 @@ module Edits {
   {
     EditIsValid(s, start, end, text, author, h);
     var plain := Edit(s, start, end, text, author, h);
-    var changes := if IsFair(s, start, end, author, plain, told) then told.changes else plain.changes;
-    State(s.playing, changes, Pick(
+    var changes := if IsFair(s, start, end, author, h, plain, told) then told.changes else plain.changes;
+    State(s.playing, changes, Latest(Pick(
       s.taken + Pick(s.changes, IsNotBy(author)),
-      (c: Change) => c !in changes && exists e <- changes :: Covers(e, c)
-    ))
+      (c: Change) => !IsMadeIn(c, changes)
+    )))
   }
 
   lemma TypeIsToldOrPlain(
@@ -287,8 +298,7 @@ module Edits {
     ChangesInOrder(s.changes, 0, |s.playing|);
     PickIn(s.changes, IsNotBy(author));
     var changes := Type(s, start, end, text, author, h, told).changes;
-    PickIn(s.taken + Pick(s.changes, IsNotBy(author)),
-      (c: Change) => c !in changes && exists e <- changes :: Covers(e, c));
+    PickIn(s.taken + Pick(s.changes, IsNotBy(author)), (c: Change) => !IsMadeIn(c, changes));
   }
 
   lemma ApartHas(cs: seq<Change>, shift: int, start: nat, end: nat, you: string)
@@ -314,20 +324,25 @@ module Edits {
     }
   }
 
+  /** Whether going from `s` to `t` gives `you` back a change that someone took. */
+  predicate GivesBack(s: State, t: State, you: string) {
+    exists c <- t.changes :: c.owner == you && c !in s.changes && c in s.taken
+  }
+
   // Whatever anyone types, and however it is told, you hold every change you
-  // held, unless they type in or right beside one, and no other.
+  // held, unless they type in or right beside one, and no other, unless they put
+  // back one that was taken.
   lemma TypeElsewhere(
     s: State, start: nat, end: nat, text: string, author: string, h: Habits, told: State, you: string
   )
     requires Valid(s) && start <= end <= |Text(s)| && author != you
-    requires Elsewhere(s, start, end, you) && forall c <- s.taken :: c.owner != you
-    ensures var t := Type(s, start, end, text, author, h, told);
-      Pick(t.changes, IsBy(you)) == Pick(s.changes, IsBy(you)) && forall c <- t.taken :: c.owner != you
+    requires Elsewhere(s, start, end, you) && !GivesBack(s, Type(s, start, end, text, author, h, told), you)
+    ensures Pick(Type(s, start, end, text, author, h, told).changes, IsBy(you)) == Pick(s.changes, IsBy(you))
   {
     EditIsValid(s, start, end, text, author, h);
     var (plain, mine, others) := (Edit(s, start, end, text, author, h), IsBy(you), IsNotBy(author));
     var t := Type(s, start, end, text, author, h, told);
-    if IsFair(s, start, end, author, plain, told) {
+    if IsFair(s, start, end, author, h, plain, told) {
       var theirs := Pick(told.changes, others);
       var apart := Apart(s.changes, 0, start, end);
       var kept := Pick(apart, others);
@@ -356,11 +371,35 @@ module Edits {
     } else {
       EditElsewhere(s, start, end, text, author, h, you);
     }
+  }
+
+  // An edit that gives you back a change takes none from you, unless it is in or
+  // right beside it.
+  lemma TypeTakesNothing(
+    s: State, start: nat, end: nat, text: string, author: string, h: Habits, told: State, c: Change
+  )
+    requires Valid(s) && start <= end <= |Text(s)| && author != c.owner
+    requires Elsewhere(s, start, end, c.owner) && c in s.changes
+    ensures c in Type(s, start, end, text, author, h, told).changes
+  {
+    EditIsValid(s, start, end, text, author, h);
+    var (plain, mine, others) := (Edit(s, start, end, text, author, h), IsBy(c.owner), IsNotBy(author));
     PickIn(s.changes, mine);
-    PickIn(t.changes, mine);
-    PickIn(s.changes, others);
-    PickIn(s.taken + Pick(s.changes, others),
-      (c: Change) => c !in t.changes && exists e <- t.changes :: Covers(e, c));
+    assert c in Pick(s.changes, mine);
+    if IsFair(s, start, end, author, h, plain, told) {
+      var theirs := Pick(told.changes, others);
+      var apart := Apart(s.changes, 0, start, end);
+      var kept := Pick(apart, others);
+      ApartHas(s.changes, 0, start, end, c.owner);
+      PickIn(apart, mine);
+      PickIn(apart, others);
+      assert c in kept;
+      PickIn(theirs, (d: Change) => d in kept);
+      PickIn(told.changes, others);
+    } else {
+      EditElsewhere(s, start, end, text, author, h, c.owner);
+      PickIn(plain.changes, mine);
+    }
   }
 
   // Nobody's typing puts code in your name: you hold only changes you held.
@@ -375,10 +414,9 @@ module Edits {
     var (plain, others) := (Edit(s, start, end, text, author, h), IsNotBy(author));
     var t := Type(s, start, end, text, author, h, told);
     if c !in t.changes {
-      PickIn(s.taken + Pick(s.changes, others),
-        (d: Change) => d !in t.changes && exists e <- t.changes :: Covers(e, d));
+      PickIn(s.taken + Pick(s.changes, others), (d: Change) => !IsMadeIn(d, t.changes));
       PickIn(s.changes, others);
-    } else if IsFair(s, start, end, author, plain, told) {
+    } else if IsFair(s, start, end, author, h, plain, told) {
       PickIn(told.changes, others);
       assert c in Pick(told.changes, others);
     } else {

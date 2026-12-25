@@ -141,9 +141,8 @@ module Turns {
     s: State, start: nat, end: nat, text: string, author: string, h: Habits, told: State, you: string
   )
     requires Valid(s) && start <= end <= |Text(s)| && author != you
-    requires Elsewhere(s, start, end, you) && forall c <- s.taken :: c.owner != you
-    ensures var t := Turn(s, start, end, text, author, h, told);
-      Pick(t.changes, IsBy(you)) == Pick(s.changes, IsBy(you)) && forall c <- t.taken :: c.owner != you
+    requires Elsewhere(s, start, end, you)
+    ensures Pick(Turn(s, start, end, text, author, h, told).changes, IsBy(you)) == Pick(s.changes, IsBy(you))
   {
     var r := Around(s, start, end, h);
     var i := Left(s.changes, 0, start, end, h);
@@ -153,7 +152,13 @@ module Turns {
       EditIsNear(s, start, end, h, i + n);
     }
     var who := Turner(r.mid, author);
-    TypeElsewhere(s, start, end, text, who, h,
-      Retold(Edit(s, start, end, text, who, h), author, told, IsHeld(r.mid)), you);
+    var plain := Edit(s, start, end, text, who, h);
+    var cs := Turn(s, start, end, text, author, h, told).changes;
+    EditElsewhere(s, start, end, text, who, h, you);
+    TypeIsToldOrPlain(s, start, end, text, who, h, Retold(plain, author, told, IsHeld(r.mid)));
+    if !IsHeld(r.mid) {
+      RetoldKeeps(plain, author, told, cs);
+      SameOfOne(cs, plain.changes, IsNotBy(author), IsBy(you));
+    }
   }
 }

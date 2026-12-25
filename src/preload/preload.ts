@@ -48,6 +48,7 @@ import type {
     SessionPlaybackRunResult,
     SessionSnapshot,
     SessionYjsUpdateEvent,
+    EditKind,
 } from '../shared/sessionTypes';
 import { historyApi, type HistoryAPI } from './historyApi';
 import { rethrowInvokeError } from './invokeError';
@@ -370,11 +371,11 @@ export interface ElectronAPI {
         }>;
         closeFile: (relativePath: string) => Promise<void>;
         getDocState: (relativePath: string) => Promise<Uint8Array | null>;
-        /** Sends an edit to the session, `isControl` if a control wrote it. */
+        /** Sends an edit, made the `kind` way, to the session. */
         applyYjsUpdate: (
             relativePath: string,
             update: Uint8Array,
-            isControl: boolean,
+            kind: EditKind,
         ) => Promise<void>;
         updateCursor: (cursor: RemoteCursorState | null) => Promise<void>;
         updateName: (name: string) => Promise<void>;
@@ -715,13 +716,8 @@ const electronAPI: ElectronAPI = {
             invokeIPC('SESSION_CLOSE_FILE', relativePath),
         getDocState: (relativePath) =>
             invokeIPC('SESSION_GET_DOC_STATE', relativePath),
-        applyYjsUpdate: (relativePath, update, isControl) =>
-            invokeIPC(
-                'SESSION_APPLY_YJS_UPDATE',
-                relativePath,
-                update,
-                isControl,
-            ),
+        applyYjsUpdate: (relativePath, update, kind) =>
+            invokeIPC('SESSION_APPLY_YJS_UPDATE', relativePath, update, kind),
         updateCursor: (cursor) => invokeIPC('SESSION_UPDATE_CURSOR', cursor),
         updateName: (name) => invokeIPC('SESSION_UPDATE_NAME', name),
         commitControl: (intent) => invokeIPC('SESSION_COMMIT_CONTROL', intent),

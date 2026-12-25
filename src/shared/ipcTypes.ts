@@ -34,6 +34,7 @@ import type {
     SessionPlaybackRunResult,
     SessionSnapshot,
     SessionYjsUpdateEvent,
+    EditKind,
 } from './sessionTypes';
 import type {
     ApplyPatchError,
@@ -867,7 +868,7 @@ export interface IPCHandlers
     [IPC_CHANNELS.SESSION_APPLY_YJS_UPDATE]: (
         relativePath: string,
         update: Uint8Array,
-        isControl: boolean,
+        kind: EditKind,
     ) => void;
     [IPC_CHANNELS.SESSION_UPDATE_CURSOR]: (
         cursor: RemoteCursorState | null,

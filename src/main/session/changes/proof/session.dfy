@@ -123,14 +123,15 @@ module Session {
   /**
    * Whether a step is none of yours: someone else types, or a control they moved
    * writes, neither in nor right beside an edit of yours that does not play yet,
-   * or an update plays that has none of your edits, or a control moves that no
-   * edit of yours is to.
+   * and what they type gives you back none that someone took; or an update plays
+   * that has none of your edits; or a control moves that no edit of yours is to.
    */
   predicate IsOfOthers(s: State, step: Step, you: string)
     requires Valid(s) && Can(s, step)
   {
     match step
-    case Typing(start, end, _, author, _, _) => author != you && Elsewhere(s, start, end, you)
+    case Typing(start, end, _, author, _, _) =>
+      author != you && Elsewhere(s, start, end, you) && !GivesBack(s, Next(s, step), you)
     case Turning(start, end, _, author, _, _) => author != you && Elsewhere(s, start, end, you)
     case Landing(pick) => forall c <- s.changes :: c.owner == you ==> !pick(c)
     case Control(from, to, _, owner, follows) => owner != you && forall c <- Under(s, from, to, follows).1 :: c.owner != you
@@ -143,28 +144,11 @@ module Session {
     steps == [] || (IsOfOthers(s, steps[0], you) && AreOfOthers(Next(s, steps[0]), steps[1..], you))
   }
 
-  /** Nothing of yours is in code that someone else deleted. */
-  predicate NoneTaken(s: State, you: string) { forall c <- s.taken :: c.owner != you }
-
-  lemma NoneIsTaken(s: State, step: Step, you: string)
-    requires Valid(s) && Can(s, step) && IsOfOthers(s, step, you) && NoneTaken(s, you)
-    ensures NoneTaken(Next(s, step), you)
-  {
-    match step {
-      case Typing(start, end, text, author, habits, told) =>
-        TypeElsewhere(s, start, end, text, author, habits, told, you);
-      case Turning(start, end, text, author, habits, told) =>
-        TurnElsewhere(s, start, end, text, author, habits, told, you);
-      case Landing(pick) =>
-      case Control(_, _, _, _, _) =>
-    }
-  }
-
   // 2. Your edits stay yours: whatever others do, you still hold each of your
   // edits, it still replaces the same code with the same, and you hold no other.
   lemma YoursStay(s: State, steps: seq<Step>, you: string)
-    requires Valid(s) && CanAll(s, steps) && AreOfOthers(s, steps, you) && NoneTaken(s, you)
-    ensures Pending(After(s, steps), you) == Pending(s, you) && NoneTaken(After(s, steps), you)
+    requires Valid(s) && CanAll(s, steps) && AreOfOthers(s, steps, you)
+    ensures Pending(After(s, steps), you) == Pending(s, you)
     decreases |steps|
   {
     if steps != [] {
@@ -176,15 +160,13 @@ module Session {
         case Landing(pick) => PlayKeepsPending(s, pick, you);
         case Control(from, to, value, owner, follows) => MoveKeepsPending(s, from, to, value, owner, follows, you);
       }
-      NoneIsTaken(s, steps[0], you);
       YoursStay(Next(s, steps[0]), steps[1..], you);
     }
   }
 
   lemma YoursStayBy(s: State, step: Step, you: string)
-    requires Valid(s) && Can(s, step) && IsOfOthers(s, step, you) && NoneTaken(s, you) && IsWriting(step)
+    requires Valid(s) && Can(s, step) && IsOfOthers(s, step, you) && IsWriting(step)
     ensures Pick(Next(s, step).changes, IsBy(you)) == Pick(s.changes, IsBy(you))
-    ensures NoneTaken(Next(s, step), you)
   {
     if step.Typing? {
       TypeElsewhere(s, step.start, step.end, step.text, step.author, step.habits, step.told, you);
@@ -193,11 +175,27 @@ module Session {
     }
   }
 
+  // When they give you back an edit, you still hold all you held, and nothing but
+  // that was not yours.
+  lemma GivingBackTakesNothing(s: State, step: Step, you: string, c: Change)
+    requires Valid(s) && Can(s, step) && step.Typing? && step.author != you && c.owner == you
+    requires Elsewhere(s, step.start, step.end, you)
+    ensures c in s.changes ==> c in Next(s, step).changes
+    ensures c in Next(s, step).changes ==> c in s.changes || c in s.taken
+  {
+    if c in s.changes {
+      TypeTakesNothing(s, step.start, step.end, step.text, step.author, step.habits, step.told, c);
+    }
+    if c in Next(s, step).changes {
+      TypeGivesNothing(s, step.start, step.end, step.text, step.author, step.habits, step.told, c);
+    }
+  }
+
   // 3. What others type does not reach your update: it plays the same, to the
   // character, however much they type and however broken it is. Nor does what
   // their controls write, other than in your edits.
   lemma TypingNeverReachesYou(s: State, steps: seq<Step>, you: string)
-    requires Valid(s) && CanAll(s, steps) && AreOfOthers(s, steps, you) && NoneTaken(s, you)
+    requires Valid(s) && CanAll(s, steps) && AreOfOthers(s, steps, you)
     requires forall step <- steps :: IsWriting(step)
     ensures After(s, steps).playing == s.playing
     ensures UpdateOf(After(s, steps), you) == UpdateOf(s, you)
@@ -300,7 +298,7 @@ module Session {
   }
 
   // 7. Nobody can put code in your update: whatever others type, even in your
-  // edits, every change you hold, or that waits in code they deleted, you made.
+  // edits, every change you hold, or that is remembered as yours, you made.
   lemma NobodyGivesYouCode(s: State, steps: seq<Step>, you: string, c: Change)
     requires Valid(s) && CanAll(s, steps) && c.owner == you
     requires forall step <- steps :: step.Typing? && step.author != you

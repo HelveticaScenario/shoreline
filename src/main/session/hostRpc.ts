@@ -45,7 +45,7 @@ export function handleGuestYjsSync(
         msg.filePath,
         msg.payload,
         peerId,
-        msg.isControl,
+        msg.kind,
     );
     if (result?.reply) {
         guest.channels.sendYjs({

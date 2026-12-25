@@ -25,7 +25,10 @@ export interface State {
     readonly playing: string;
     /** In order and apart, though several can start at one place. */
     readonly changes: readonly Change[];
-    /** As they were, those in code that someone else deleted. */
+    /**
+     * As they were, those that someone else's edits took, the latest last,
+     * until anyone makes the same change.
+     */
     readonly taken: readonly Change[];
 }
 
@@ -188,11 +191,12 @@ export function edit(
     };
 }
 
+/** Whether both make the same change, whoever holds them. */
+const isAlike = (one: Change, other: Change): boolean =>
+    one.from === other.from && one.to === other.to && one.text === other.text;
+
 const isSame = (one: Change, other: Change): boolean =>
-    one.from === other.from &&
-    one.to === other.to &&
-    one.text === other.text &&
-    one.owner === other.owner;
+    isAlike(one, other) && one.owner === other.owner;
 
 const has = (cs: readonly Change[], change: Change): boolean =>
     cs.some((each) => isSame(each, change));
@@ -238,9 +242,8 @@ export function isFair(
     );
 }
 
-/** Whether `change` deletes the code that `other` is in. */
-const covers = (change: Change, other: Change): boolean =>
-    change.text === '' && change.from <= other.from && other.to <= change.to;
+/** How many changes that others took are remembered. */
+const REMEMBERED = 256;
 
 /** An edit by `author`, told as `arrange` tells it if that is fair. */
 export function type(
@@ -259,11 +262,9 @@ export function type(
         taken: [
             ...state.taken,
             ...state.changes.filter(({ owner }) => owner !== author),
-        ].filter(
-            (change) =>
-                !has(changes, change) &&
-                changes.some((each) => covers(each, change)),
-        ),
+        ]
+            .filter((change) => !changes.some((each) => isAlike(each, change)))
+            .slice(-REMEMBERED),
     };
 }
 
@@ -304,18 +305,25 @@ export function turn(
 /** The changes `pick` picks play. */
 export function play(state: State, pick: Pick): State {
     const rest: Change[] = [];
-    const taken: Change[] = [];
     let shift = 0;
     for (const change of state.changes) {
         if (pick(change)) {
             shift += growth([change]);
         } else {
-            const inside = state.taken.filter((each) => covers(change, each));
             rest.push(moved(change, shift));
-            taken.push(...inside.map((each) => moved(each, shift)));
         }
     }
-    return { changes: rest, playing: updateOf(state, pick), taken };
+    const landed = state.changes.filter(pick);
+    return {
+        changes: rest,
+        playing: updateOf(state, pick),
+        taken: state.taken.flatMap((each) => {
+            const before = landed.filter(({ from }) => from < each.to);
+            return before.every(({ to }) => to <= each.from)
+                ? [moved(each, growth(before))]
+                : [];
+        }),
+    };
 }
 
 const moved = (change: Change, shift: number): Change =>

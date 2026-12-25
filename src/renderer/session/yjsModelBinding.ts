@@ -372,7 +372,7 @@ export class YjsModelBinding {
             entry.hydrating = false;
             entry.sessionBound = true;
             if (localDiffToPush && this.host.isConnected()) {
-                this.host.sendUpdate(entry.path, localDiffToPush, false);
+                this.host.sendUpdate(entry.path, localDiffToPush, 'typing');
             }
 
             const hydratedText = entry.text.toJSON();
@@ -479,8 +479,8 @@ export class YjsModelBinding {
         wireEntryObservers(entry, {
             onRemoteDelta: (relPath, delta, fullText) =>
                 this.handleObservedDelta(relPath, delta, fullText),
-            sendUpdate: (relPath, update, isControl) =>
-                this.host.sendUpdate(relPath, update, isControl),
+            sendUpdate: (relPath, update, kind) =>
+                this.host.sendUpdate(relPath, update, kind),
             shouldSend: () => this.host.isConnected() && entry.sessionBound,
         });
     }

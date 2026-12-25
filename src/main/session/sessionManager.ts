@@ -11,6 +11,7 @@ import type {
     SessionPlaybackRunResult,
     SessionRole,
     SessionSnapshot,
+    EditKind,
 } from '../../shared/sessionTypes';
 import { GuestSession } from './guestSession';
 import { HostSession } from './hostSession';
@@ -328,13 +329,13 @@ export class SessionManager {
         );
     }
 
-    /** Takes an edit from the renderer, `isControl` if a control wrote it. */
+    /** Takes an edit, made the `kind` way, from the renderer. */
     applyLocalYjsUpdate(
         relativePath: string,
         update: Uint8Array,
-        isControl: boolean,
+        kind: EditKind,
     ): void {
-        this.active?.applyLocalYjsUpdate(relativePath, update, isControl);
+        this.active?.applyLocalYjsUpdate(relativePath, update, kind);
     }
 
     syncHostFileFromDisk(relativePath: string, diskContent: string): void {

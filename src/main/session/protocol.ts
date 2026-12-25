@@ -2,6 +2,7 @@ import type { Duplex } from 'node:stream';
 import c, { type Encoder } from 'compact-encoding';
 import Protomux, { type ProtomuxChannel } from 'protomux';
 import ProtomuxRPC from 'protomux-rpc';
+import { EDIT_KINDS, type EditKind } from '../../shared/sessionTypes';
 import { MAX_CONTROL_MESSAGE_BYTES } from './protocolControlSchemas';
 import {
     CONTROL_CHUNK_THRESHOLD_BYTES,
@@ -30,8 +31,8 @@ const MAX_REQ_ID_BYTES = 256;
 export interface YjsWireMessage {
     filePath: string;
     payload: Uint8Array;
-    /** Whether a control wrote the edit; left out, it was typed. */
-    isControl?: boolean;
+    /** What made the edit; left out, it was typed. */
+    kind?: EditKind;
 }
 
 export interface AssetChunkMessage {
@@ -60,6 +61,9 @@ function decodeBoundedString(
     );
 }
 
+const kindOf = ({ kind = 'typing' }: YjsWireMessage) =>
+    EDIT_KINDS.indexOf(kind);
+
 const yjsWireEncoding: Encoder<YjsWireMessage> = {
     decode(state): YjsWireMessage {
         const filePath = decodeBoundedString(
@@ -71,22 +75,22 @@ const yjsWireEncoding: Encoder<YjsWireMessage> = {
         if (payload.byteLength > MAX_YJS_MESSAGE_BYTES) {
             throw new Error('Yjs message exceeds size limit');
         }
-        // Only an edit that a control wrote has anything after its payload.
-        const isControl = state.start < state.end && c.bool.decode(state);
-        return { filePath, isControl, payload };
+        // Only an edit that was not typed has anything after its payload.
+        const kind = state.start < state.end ? c.uint.decode(state) : 0;
+        return { filePath, kind: EDIT_KINDS[kind] ?? 'typing', payload };
     },
     encode(state, m): void {
         c.string.encode(state, m.filePath);
         c.uint8array.encode(state, m.payload);
-        if (m.isControl) {
-            c.bool.encode(state, true);
+        if (kindOf(m) > 0) {
+            c.uint.encode(state, kindOf(m));
         }
     },
     preencode(state, m): void {
         c.string.preencode(state, m.filePath);
         c.uint8array.preencode(state, m.payload);
-        if (m.isControl) {
-            c.bool.preencode(state, true);
+        if (kindOf(m) > 0) {
+            c.uint.preencode(state, kindOf(m));
         }
     },
 };

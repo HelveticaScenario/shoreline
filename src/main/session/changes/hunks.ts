@@ -12,7 +12,8 @@ export interface Hunk {
 const MOST_COMPARISONS = 1_000_000;
 
 const LINES = /[^\n]*\n|[^\n]+$/g;
-const TOKENS = /[\w$]+|\s+|[^\w$\s]/g;
+/** A number with a point is one, so its point is not a module's. */
+const TOKENS = /\d+\.\w*|[\w$]+|\s+|[^\w$\s]/g;
 
 /** Where `whole` differs from what plays, as closely as can be told. */
 export function hunksOf(playing: string, whole: Hunk, now: string): Hunk[] {

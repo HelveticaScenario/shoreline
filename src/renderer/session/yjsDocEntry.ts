@@ -1,5 +1,6 @@
 import * as Y from 'yjs';
 import { normalizeLf } from '../../shared/sessionPaths';
+import type { EditKind } from '../../shared/sessionTypes';
 import type { LocalContentChange } from './yjsModelOps';
 import type { PreviewRegion } from './yjsPreviewRegions';
 
@@ -30,11 +31,14 @@ export interface RendererDocEntry {
     disposed: boolean;
 }
 
-/** Whether a change from `origin` is a control's, or undoes or redoes one. */
-const isFromControl = (undoManager: Y.UndoManager, origin: unknown) =>
-    origin === CONTROL_ORIGIN ||
-    (origin === undoManager &&
-        undoManager.currStackItem?.meta.has(CONTROL_ORIGIN) === true);
+/** What made a change from `origin`: undoing a control's is a control's too. */
+function kindOf(undoManager: Y.UndoManager, origin: unknown): EditKind {
+    const isUndo = origin === undoManager;
+    const isControl = isUndo
+        ? undoManager.currStackItem?.meta.has(CONTROL_ORIGIN)
+        : origin === CONTROL_ORIGIN;
+    return isControl ? 'control' : isUndo ? 'undo' : 'typing';
+}
 
 /** A fresh `Y.Doc`, its content text, and an undo manager tracking only local edits. */
 export function createDocParts(): Pick<
@@ -48,13 +52,13 @@ export function createDocParts(): Pick<
         trackedOrigins: new Set([LOCAL_ORIGIN, CONTROL_ORIGIN]),
     });
     undoManager.on('stack-item-added', ({ origin, stackItem }) => {
-        if (isFromControl(undoManager, origin)) {
+        if (kindOf(undoManager, origin) === 'control') {
             stackItem.meta.set(CONTROL_ORIGIN, true);
         }
     });
     undoManager.on('stack-item-updated', ({ origin, stackItem }) => {
         // Undoing a step that has any typing in it is typing.
-        if (!isFromControl(undoManager, origin)) {
+        if (kindOf(undoManager, origin) !== 'control') {
             stackItem.meta.delete(CONTROL_ORIGIN);
         }
     });
@@ -91,11 +95,7 @@ export function replaceDocParts(entry: RendererDocEntry): void {
 export interface EntryObservers {
     /** Whether a local update should go to the session. */
     shouldSend: () => boolean;
-    sendUpdate: (
-        relPath: string,
-        update: Uint8Array,
-        isControl: boolean,
-    ) => void;
+    sendUpdate: (relPath: string, update: Uint8Array, kind: EditKind) => void;
     onRemoteDelta: (
         relPath: string,
         delta: Y.YTextEvent['delta'],
@@ -118,7 +118,7 @@ export function wireEntryObservers(
             observers.sendUpdate(
                 entry.path,
                 update,
-                isFromControl(undoManager, origin),
+                kindOf(undoManager, origin),
             );
         }
     });

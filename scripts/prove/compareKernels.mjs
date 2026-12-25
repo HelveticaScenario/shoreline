@@ -155,11 +155,9 @@ function randomState({ below, pick, text }) {
             return { from, owner: pick(OWNERS), text: text(3), to: at };
         });
     };
-    return {
-        changes: changesOf(below(5)),
-        playing,
-        taken: changesOf(below(3)),
-    };
+    // Now and then, about as many as are remembered.
+    const taken = below(40) > 0 ? below(4) : 250 + below(10);
+    return { changes: changesOf(below(5)), playing, taken: changesOf(taken) };
 }
 
 /** Whether both kernels do the same, and what they were run on. */

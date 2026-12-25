@@ -13,6 +13,7 @@ import type {
     SessionPlaybackRunResult,
     SessionSnapshot,
     SessionStatus,
+    EditKind,
 } from '../../shared/sessionTypes';
 import { sanitizeCursor } from './clockSync';
 import { adoptedRun } from './hostAdoptPlaying';
@@ -397,7 +398,7 @@ export class HostSession implements HostRpcTarget {
     applyLocalYjsUpdate(
         relativePath: string,
         update: Uint8Array,
-        isControl: boolean,
+        kind: EditKind,
     ): void {
         if (!this.isConnected()) {
             return;
@@ -406,7 +407,7 @@ export class HostSession implements HostRpcTarget {
         if (!this.docs.has(normalized)) {
             return;
         }
-        this.docs.applyLocalRendererUpdate(normalized, update, isControl);
+        this.docs.applyLocalRendererUpdate(normalized, update, kind);
     }
 
     syncHostFileFromDisk(relativePath: string, diskContent: string): void {
