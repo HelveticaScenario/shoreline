@@ -1,12 +1,12 @@
 // See the Electron documentation for details on how to use preload scripts:
 // https://www.electronjs.org/docs/latest/tutorial/process-model#preload-scripts
-import type { SignalSiteTables } from '../shared/dsl/signalSites';
 import { contextBridge, ipcRenderer } from 'electron/renderer';
 import {
     AppConfig,
     ContextMenuAction,
     ContextMenuOptions,
     DSLExecuteResult,
+    DslExecuteRequest,
     IPCHandlers,
     IPCRequest,
     IPCResponse,
@@ -20,6 +20,8 @@ import {
     SyphonToggleResult,
     UpdateAvailableInfo,
 } from '../shared/ipcTypes';
+import type { LanguageStatus } from '../shared/languageTooling';
+import type { RunActivity } from '../shared/runActivity';
 import type {
     AudioDeviceNotice,
     FileChange,
@@ -32,6 +34,23 @@ import type {
     VideoShaderUpdate,
     VideoUniformUpdate,
 } from '../shared/video/videoGraph';
+import type {
+    ControlCommitResult,
+    HostSessionOptions,
+    JoinSessionOptions,
+    RemoteCursorState,
+    SemanticControlIntent,
+    SessionControlApplyEvent,
+    SessionCursorEvent,
+    SessionPathDeletedEvent,
+    SessionPathRenamedEvent,
+    SessionPlaybackCommand,
+    SessionPlaybackRunResult,
+    SessionSnapshot,
+    SessionYjsUpdateEvent,
+} from '../shared/sessionTypes';
+import { rethrowInvokeError } from './invokeError';
+import { sessionEditingApi, type SessionEditingAPI } from './sessionEditingApi';
 
 /**
  * Type-safe wrapper for IPC invoke calls
@@ -41,7 +60,9 @@ function invokeIPC<T extends keyof typeof IPC_CHANNELS>(
     ...args: IPCRequest<(typeof IPC_CHANNELS)[T]>
 ): IPCResponse<(typeof IPC_CHANNELS)[T]> {
     // @ts-expect-error - TypeScript is having trouble inferring the return type here
-    return ipcRenderer.invoke(IPC_CHANNELS[channel], ...args);
+    return ipcRenderer
+        .invoke(IPC_CHANNELS[channel], ...args)
+        .catch(rethrowInvokeError);
 }
 
 /**
@@ -57,30 +78,25 @@ export interface ElectronAPI {
     getSchemas: Promisify<IPCHandlers[typeof IPC_CHANNELS.GET_SCHEMAS]>;
 
     // DSL operations
-    executeDSL: (
-        source: string,
-        sourceId?: string,
-        trigger?: QueuedTrigger,
-    ) => Promise<DSLExecuteResult>;
-    getDslLibSource: () => Promise<string>;
-    getSignalSiteTables: () => Promise<SignalSiteTables>;
+    executeDSL: (request: DslExecuteRequest) => Promise<DSLExecuteResult>;
+    /** The run the engine plays, then the one waiting for its bar. */
+    getStandingRuns: Promisify<
+        IPCHandlers[typeof IPC_CHANNELS.DSL_STANDING_RUNS]
+    >;
+    /** Calls back with each stage of the patch run in flight. */
+    onRunActivity: (callback: (activity: RunActivity) => void) => () => void;
     languageServer: {
-        refactors: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.LANGUAGE_SERVICE_REFACTORS]
-        >;
-        refactorEdits: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.LANGUAGE_SERVICE_REFACTOR_EDITS]
-        >;
-        trackKinds: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.LANGUAGE_SERVICE_TRACK_KINDS]
-        >;
-        signalSites: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.LANGUAGE_SERVICE_SIGNAL_SITES]
-        >;
-        /** Starts a server for the renderer's own language client. Its
+        /** Connects the renderer's language client to `shoreline-lsp`. Its
          *  message port arrives as a window message carrying `id`, since
          *  ports cannot cross the context bridge. */
         connect: (id: string) => void;
+        patchClosed: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.LANGUAGE_PATCH_CLOSED]
+        >;
+        /** Starts the server or its type checker after either stopped. */
+        retry: Promisify<IPCHandlers[typeof IPC_CHANNELS.LANGUAGE_RETRY]>;
+        /** Calls back with every status, starting with the latest so far. */
+        onStatus: (callback: (status: LanguageStatus) => void) => () => void;
     };
 
     // Synthesizer operations
@@ -92,14 +108,20 @@ export interface ElectronAPI {
             IPCHandlers[typeof IPC_CHANNELS.SYNTH_GET_CHANNELS]
         >;
         getScopes: Promisify<IPCHandlers[typeof IPC_CHANNELS.SYNTH_GET_SCOPES]>;
+        updateScope: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.SYNTH_UPDATE_SCOPE]
+        >;
+        autoScaleScope: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.SYNTH_AUTO_SCALE_SCOPE]
+        >;
         getVuMeters: Promisify<
             IPCHandlers[typeof IPC_CHANNELS.SYNTH_GET_VU_METERS]
         >;
         getModuleStates: Promisify<
             IPCHandlers[typeof IPC_CHANNELS.SYNTH_GET_MODULE_STATES]
         >;
-        updatePatch: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.SYNTH_UPDATE_PATCH]
+        getModuleParams: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.SYNTH_GET_MODULE_PARAMS]
         >;
         startRecording: Promisify<
             IPCHandlers[typeof IPC_CHANNELS.SYNTH_START_RECORDING]
@@ -127,6 +149,12 @@ export interface ElectronAPI {
         isStopped: Promisify<IPCHandlers[typeof IPC_CHANNELS.SYNTH_IS_STOPPED]>;
         setModuleParam: Promisify<
             IPCHandlers[typeof IPC_CHANNELS.SYNTH_SET_MODULE_PARAM]
+        >;
+        setMixerMuteSolo: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.SYNTH_SET_MIXER_MUTE_SOLO]
+        >;
+        commitLiveControl: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.SYNTH_COMMIT_LIVE_CONTROL]
         >;
         getTransportState: Promisify<
             IPCHandlers[typeof IPC_CHANNELS.SYNTH_GET_TRANSPORT_STATE]
@@ -169,14 +197,17 @@ export interface ElectronAPI {
     };
     // MIDI device operations
     midi: {
-        listInputs: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.MIDI_LIST_INPUTS]
-        >;
         getInput: Promisify<IPCHandlers[typeof IPC_CHANNELS.MIDI_GET_INPUT]>;
         setInput: Promisify<IPCHandlers[typeof IPC_CHANNELS.MIDI_SET_INPUT]>;
-        tryReconnect: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.MIDI_TRY_RECONNECT]
+        keyboardNote: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.MIDI_KEYBOARD_NOTE]
         >;
+    };
+    trace: {
+        open: Promisify<IPCHandlers[typeof IPC_CHANNELS.TRACE_OPEN]>;
+        render: Promisify<IPCHandlers[typeof IPC_CHANNELS.TRACE_RENDER]>;
+        close: Promisify<IPCHandlers[typeof IPC_CHANNELS.TRACE_CLOSE]>;
+        frame: Promisify<IPCHandlers[typeof IPC_CHANNELS.TRACE_FRAME]>;
     };
     // Filesystem operations
     filesystem: {
@@ -187,9 +218,6 @@ export interface ElectronAPI {
             IPCHandlers[typeof IPC_CHANNELS.FS_GET_WORKSPACE]
         >;
         listFiles: Promisify<IPCHandlers[typeof IPC_CHANNELS.FS_LIST_FILES]>;
-        listSyxVoices: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.FS_LIST_SYX_VOICES]
-        >;
         /** Calls `callback` when files in the workspace folder change. */
         onTreeChange: (callback: () => void) => () => void;
         readFile: Promisify<IPCHandlers[typeof IPC_CHANNELS.FS_READ_FILE]>;
@@ -249,12 +277,15 @@ export interface ElectronAPI {
         /** Reads the taps that `restart` names from the engine's newest samples, the rest from where the last pull left off. */
         pull: (restart: VideoRestart) => Promise<VideoPull>;
         /** Asks the system for camera access when it has not been asked; whether it is allowed. */
-        requestCameraAccess: () => Promise<boolean>;
+        requestCameraAccess: () => Promise<string | null>;
         /** The capture source of display number `display`, counting from 1, or why there is none. */
         getScreenSource: (
             display: number,
         ) => Promise<{ id: string } | { error: string }>;
-        sendCvValues: (values: VideoCvValue[]) => Promise<void>;
+        sendCvValues: (
+            values: VideoCvValue[],
+            updateId: number,
+        ) => Promise<void>;
     };
 
     // Config operations
@@ -306,7 +337,7 @@ export interface ElectronAPI {
         onAvailable: (
             callback: (info: UpdateAvailableInfo) => void,
         ) => () => void;
-        onDownloading: (callback: () => void) => () => void;
+        onDownloading: (callback: (version: string) => void) => () => void;
         onPreparing: (callback: () => void) => () => void;
         onDownloaded: (callback: () => void) => () => void;
         onError: (callback: (message: string) => void) => () => void;
@@ -321,7 +352,68 @@ export interface ElectronAPI {
         >;
         onMenuShow: (callback: () => void) => () => void;
     };
+
+    session: SessionEditingAPI & {
+        host: (options: HostSessionOptions) => Promise<SessionSnapshot>;
+        join: (options: JoinSessionOptions) => Promise<SessionSnapshot>;
+        leave: () => Promise<void>;
+        approveJoin: (requestId: string) => Promise<void>;
+        denyJoin: (requestId: string) => Promise<void>;
+        getState: () => Promise<SessionSnapshot>;
+        openFile: (relativePath: string) => Promise<{
+            content: string;
+            savedContent: string;
+            state: Uint8Array;
+        }>;
+        closeFile: (relativePath: string) => Promise<void>;
+        getDocState: (relativePath: string) => Promise<Uint8Array | null>;
+        applyYjsUpdate: (
+            relativePath: string,
+            update: Uint8Array,
+        ) => Promise<void>;
+        updateCursor: (cursor: RemoteCursorState | null) => Promise<void>;
+        updateName: (name: string) => Promise<void>;
+        commitControl: (
+            intent: SemanticControlIntent,
+        ) => Promise<ControlCommitResult>;
+        sendLiveControl: (event: SessionControlApplyEvent) => Promise<void>;
+        playbackRun: (
+            bufferPath: string,
+            trigger: QueuedTrigger,
+        ) => Promise<SessionPlaybackRunResult>;
+        playbackStop: () => Promise<SessionPlaybackCommand>;
+        onState: (callback: (snapshot: SessionSnapshot) => void) => () => void;
+        onYjsUpdate: (
+            callback: (event: SessionYjsUpdateEvent) => void,
+        ) => () => void;
+        onCursor: (callback: (event: SessionCursorEvent) => void) => () => void;
+        onControlApply: (
+            callback: (event: SessionControlApplyEvent) => void,
+        ) => () => void;
+        onPlayback: (
+            callback: (command: SessionPlaybackCommand) => void,
+        ) => () => void;
+        onFileSaved: (
+            callback: (event: { filePath: string; content: string }) => void,
+        ) => () => void;
+        onPathRenamed: (
+            callback: (event: SessionPathRenamedEvent) => void,
+        ) => () => void;
+        onPathDeleted: (
+            callback: (event: SessionPathDeletedEvent) => void,
+        ) => () => void;
+    };
 }
+
+const onLanguageStatus = menuEventHandler<[LanguageStatus]>(
+    IPC_CHANNELS.LANGUAGE_STATUS,
+);
+// Main sends the status once the page loads, which can be before the page
+// subscribes.
+let languageStatus: LanguageStatus | null = null;
+onLanguageStatus((status) => {
+    languageStatus = status;
+});
 
 const electronAPI: ElectronAPI = {
     // Platform info
@@ -331,20 +423,17 @@ const electronAPI: ElectronAPI = {
     getSchemas: (...args) => invokeIPC('GET_SCHEMAS', ...args),
 
     // DSL operations
-    executeDSL: (source, sourceId, trigger) =>
-        invokeIPC('DSL_EXECUTE', source, sourceId, trigger),
-    getDslLibSource: () => invokeIPC('GET_DSL_LIB_SOURCE'),
-    getSignalSiteTables: () => invokeIPC('GET_SIGNAL_SITE_TABLES'),
+    executeDSL: (request) => invokeIPC('DSL_EXECUTE', request),
+    getStandingRuns: (request) => invokeIPC('DSL_STANDING_RUNS', request),
+    onRunActivity: menuEventHandler<[RunActivity]>(IPC_CHANNELS.RUN_ACTIVITY),
     languageServer: {
-        refactors: (...args) =>
-            invokeIPC('LANGUAGE_SERVICE_REFACTORS', ...args),
-        refactorEdits: (...args) =>
-            invokeIPC('LANGUAGE_SERVICE_REFACTOR_EDITS', ...args),
-        trackKinds: (...args) =>
-            invokeIPC('LANGUAGE_SERVICE_TRACK_KINDS', ...args),
-        signalSites: (...args) =>
-            invokeIPC('LANGUAGE_SERVICE_SIGNAL_SITES', ...args),
         connect: (id) => ipcRenderer.send(LANGUAGE_SERVER_CONNECT_CHANNEL, id),
+        onStatus: (callback) => {
+            if (languageStatus) callback(languageStatus);
+            return onLanguageStatus(callback);
+        },
+        patchClosed: (uri) => invokeIPC('LANGUAGE_PATCH_CLOSED', uri),
+        retry: () => invokeIPC('LANGUAGE_RETRY'),
     },
 
     // Synthesizer operations
@@ -365,9 +454,17 @@ const electronAPI: ElectronAPI = {
         getModuleStates: (...args) =>
             invokeIPC('SYNTH_GET_MODULE_STATES', ...args),
 
+        getModuleParams: (...args) =>
+            invokeIPC('SYNTH_GET_MODULE_PARAMS', ...args),
+
         getSampleRate: (...args) => invokeIPC('SYNTH_GET_SAMPLE_RATE', ...args),
 
         getScopes: (...args) => invokeIPC('SYNTH_GET_SCOPES', ...args),
+
+        updateScope: (...args) => invokeIPC('SYNTH_UPDATE_SCOPE', ...args),
+
+        autoScaleScope: (...args) =>
+            invokeIPC('SYNTH_AUTO_SCALE_SCOPE', ...args),
 
         getVuMeters: (...args) => invokeIPC('SYNTH_GET_VU_METERS', ...args),
 
@@ -390,6 +487,12 @@ const electronAPI: ElectronAPI = {
         setModuleParam: (...args) =>
             invokeIPC('SYNTH_SET_MODULE_PARAM', ...args),
 
+        setMixerMuteSolo: (...args) =>
+            invokeIPC('SYNTH_SET_MIXER_MUTE_SOLO', ...args),
+
+        commitLiveControl: (...args) =>
+            invokeIPC('SYNTH_COMMIT_LIVE_CONTROL', ...args),
+
         startRecording: (...args) =>
             invokeIPC('SYNTH_START_RECORDING', ...args),
 
@@ -399,8 +502,6 @@ const electronAPI: ElectronAPI = {
             invokeIPC('SYNTH_CANCEL_QUEUED_UPDATE', ...args),
 
         stopRecording: (...args) => invokeIPC('SYNTH_STOP_RECORDING', ...args),
-
-        updatePatch: (...args) => invokeIPC('SYNTH_UPDATE_PATCH', ...args),
     },
 
     // Audio device operations
@@ -432,11 +533,9 @@ const electronAPI: ElectronAPI = {
     midi: {
         getInput: (...args) => invokeIPC('MIDI_GET_INPUT', ...args),
 
-        listInputs: (...args) => invokeIPC('MIDI_LIST_INPUTS', ...args),
-
         setInput: (...args) => invokeIPC('MIDI_SET_INPUT', ...args),
 
-        tryReconnect: (...args) => invokeIPC('MIDI_TRY_RECONNECT', ...args),
+        keyboardNote: (...args) => invokeIPC('MIDI_KEYBOARD_NOTE', ...args),
     },
 
     // Filesystem operations
@@ -448,8 +547,6 @@ const electronAPI: ElectronAPI = {
         getWorkspace: (...args) => invokeIPC('FS_GET_WORKSPACE', ...args),
 
         listFiles: (...args) => invokeIPC('FS_LIST_FILES', ...args),
-
-        listSyxVoices: (...args) => invokeIPC('FS_LIST_SYX_VOICES', ...args),
 
         onTreeChange: menuEventHandler(IPC_CHANNELS.FS_TREE_ON_CHANGE),
 
@@ -497,6 +594,13 @@ const electronAPI: ElectronAPI = {
         MENU_CHANNELS.OPEN_MODULE_PROFILE,
     ),
 
+    trace: {
+        open: (...args) => invokeIPC('TRACE_OPEN', ...args),
+        render: (...args) => invokeIPC('TRACE_RENDER', ...args),
+        close: (...args) => invokeIPC('TRACE_CLOSE', ...args),
+        frame: (...args) => invokeIPC('TRACE_FRAME', ...args),
+    },
+
     // UI operations
     showContextMenu: (options) => invokeIPC('SHOW_CONTEXT_MENU', options),
     onContextMenuCommand: menuEventHandler(
@@ -520,7 +624,8 @@ const electronAPI: ElectronAPI = {
         pull: (restart) => invokeIPC('VIDEO_PULL', restart),
         requestCameraAccess: () => invokeIPC('VIDEO_REQUEST_CAMERA'),
         getScreenSource: (display) => invokeIPC('VIDEO_SCREEN_SOURCE', display),
-        sendCvValues: (values) => invokeIPC('VIDEO_CV_VALUES', values),
+        sendCvValues: (values, updateId) =>
+            invokeIPC('VIDEO_CV_VALUES', values, updateId),
     },
 
     // Config operations
@@ -564,14 +669,16 @@ const electronAPI: ElectronAPI = {
 
     // Update operations
     update: {
-        check: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_CHECK),
-        download: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_DOWNLOAD),
-        install: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_INSTALL),
+        check: () => invokeIPC('UPDATE_CHECK'),
+        download: () => invokeIPC('UPDATE_DOWNLOAD'),
+        install: () => invokeIPC('UPDATE_INSTALL'),
         onAvailable: menuEventHandler<[UpdateAvailableInfo]>(
             IPC_CHANNELS.UPDATE_AVAILABLE,
         ),
         onDownloaded: menuEventHandler(IPC_CHANNELS.UPDATE_DOWNLOADED),
-        onDownloading: menuEventHandler(IPC_CHANNELS.UPDATE_DOWNLOADING),
+        onDownloading: menuEventHandler<[string]>(
+            IPC_CHANNELS.UPDATE_DOWNLOADING,
+        ),
         onPreparing: menuEventHandler(IPC_CHANNELS.UPDATE_PREPARING),
         onError: menuEventHandler<[string]>(IPC_CHANNELS.UPDATE_ERROR),
     },
@@ -581,15 +688,66 @@ const electronAPI: ElectronAPI = {
         getAll: () => invokeIPC('RELEASE_NOTES_GET_ALL'),
         onMenuShow: menuEventHandler(MENU_CHANNELS.SHOW_RELEASE_NOTES),
     },
+
+    session: {
+        ...sessionEditingApi(invokeIPC),
+        host: (options) => invokeIPC('SESSION_HOST', options),
+        join: (options) => invokeIPC('SESSION_JOIN', options),
+        leave: () => invokeIPC('SESSION_LEAVE'),
+        approveJoin: (requestId) =>
+            invokeIPC('SESSION_APPROVE_JOIN', requestId),
+        denyJoin: (requestId) => invokeIPC('SESSION_DENY_JOIN', requestId),
+        getState: () => invokeIPC('SESSION_GET_STATE'),
+        openFile: (relativePath) =>
+            invokeIPC('SESSION_OPEN_FILE', relativePath),
+        closeFile: (relativePath) =>
+            invokeIPC('SESSION_CLOSE_FILE', relativePath),
+        getDocState: (relativePath) =>
+            invokeIPC('SESSION_GET_DOC_STATE', relativePath),
+        applyYjsUpdate: (relativePath, update) =>
+            invokeIPC('SESSION_APPLY_YJS_UPDATE', relativePath, update),
+        updateCursor: (cursor) => invokeIPC('SESSION_UPDATE_CURSOR', cursor),
+        updateName: (name) => invokeIPC('SESSION_UPDATE_NAME', name),
+        commitControl: (intent) => invokeIPC('SESSION_COMMIT_CONTROL', intent),
+        sendLiveControl: (event) =>
+            invokeIPC('SESSION_SEND_LIVE_CONTROL', event),
+        playbackRun: (bufferPath, trigger) =>
+            invokeIPC('SESSION_PLAYBACK_RUN', bufferPath, trigger),
+        playbackStop: () => invokeIPC('SESSION_PLAYBACK_STOP'),
+        onState: menuEventHandler<[SessionSnapshot]>(
+            IPC_CHANNELS.SESSION_ON_STATE,
+        ),
+        onYjsUpdate: menuEventHandler<[SessionYjsUpdateEvent]>(
+            IPC_CHANNELS.SESSION_ON_YJS_UPDATE,
+        ),
+        onCursor: menuEventHandler<[SessionCursorEvent]>(
+            IPC_CHANNELS.SESSION_ON_CURSOR,
+        ),
+        onControlApply: menuEventHandler<[SessionControlApplyEvent]>(
+            IPC_CHANNELS.SESSION_ON_CONTROL_APPLY,
+        ),
+        onPlayback: menuEventHandler<[SessionPlaybackCommand]>(
+            IPC_CHANNELS.SESSION_ON_PLAYBACK,
+        ),
+        onFileSaved: menuEventHandler<[{ filePath: string; content: string }]>(
+            IPC_CHANNELS.SESSION_ON_FILE_SAVED,
+        ),
+        onPathRenamed: menuEventHandler<[SessionPathRenamedEvent]>(
+            IPC_CHANNELS.SESSION_ON_PATH_RENAMED,
+        ),
+        onPathDeleted: menuEventHandler<[SessionPathDeletedEvent]>(
+            IPC_CHANNELS.SESSION_ON_PATH_DELETED,
+        ),
+    },
 };
 
 // Expose the API to the renderer process
 contextBridge.exposeInMainWorld('electronAPI', electronAPI);
 
 // Each reply carries a fresh port, which only a window message can hand over.
-ipcRenderer.on(LANGUAGE_SERVER_CONNECT_CHANNEL, (event, { id, info }) =>
+ipcRenderer.on(LANGUAGE_SERVER_CONNECT_CHANNEL, (event, { id }) =>
     window.postMessage(
-        { id, info, type: LANGUAGE_SERVER_PORT_MESSAGE },
+        { id, type: LANGUAGE_SERVER_PORT_MESSAGE },
         '*',
         event.ports,
     ),

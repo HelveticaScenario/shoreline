@@ -2,6 +2,7 @@
  * Definitions of button controls created by the `$btn()` and `$toggleBtn()`
  * DSL functions.
  */
+import type { PatchLocation } from '@shoreline/lang';
 
 /** Voltage a pressed/latched button drives into its backing signal module;
  *  matches the engine's GATE_HIGH_VOLTAGE (crates/modular_core). */
@@ -20,7 +21,7 @@ export interface ButtonDefinition {
     mode: ButtonMode;
     /** Toggle state; always false for gate */
     value: boolean;
-    /** Call site of the `$btn(...)` / `$toggleBtn(...)` call, as captured by
-     *  V8: 1-based, with line-1 columns shifted by FIRST_LINE_COLUMN_OFFSET. */
-    sourceLocation?: { line: number; column: number };
+    /** Call site of the `$btn(...)` / `$toggleBtn(...)` call in the
+     *  patch. */
+    sourceLocation?: PatchLocation;
 }

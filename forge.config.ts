@@ -3,8 +3,7 @@ import { MakerSquirrel } from '@electron-forge/maker-squirrel';
 import { MakerZIP } from '@electron-forge/maker-zip';
 import { MakerDeb } from '@electron-forge/maker-deb';
 import { MakerRpm } from '@electron-forge/maker-rpm';
-// import { MakerFlatpak } from '@electron-forge/maker-flatpak';
-import { PublisherGithub } from '@electron-forge/publisher-github';
+import { PublisherGitHub } from '@electron-forge/publisher-github';
 import { AutoUnpackNativesPlugin } from '@electron-forge/plugin-auto-unpack-natives';
 import { VitePlugin } from '@electron-forge/plugin-vite';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
@@ -12,43 +11,201 @@ import { FuseV1Options, FuseVersion } from '@electron/fuses';
 import * as fs from 'fs';
 import * as path from 'path';
 import { execFileSync } from 'child_process';
+import packageJson from './package.json' with { type: 'json' };
+import { setMachoUuid } from './scripts/release/machoUuid.mjs';
+
+const { productName } = packageJson;
+
+/**
+ * The canary's icon, without its extension. A canary build is the one
+ * `scripts/release/prepare.mjs --canary` gave a canary version.
+ */
+const CANARY_ICON = packageJson.version.includes('-canary')
+    ? path.resolve('assets', 'icons', 'canary')
+    : undefined;
+const LINUX_ICON = CANARY_ICON && { icon: `${CANARY_ICON}.png` };
 
 // if (process.env.APPLE_ID && process.env.APPLE_PASSWORD && process.env.APPLE_TEAM_ID) {
 
-/**
- * What the patch language server needs at run time, which the Vite plugin
- * leaves out of the package: the TypeScript 7 server binary for the target,
- * and TypeScript's declaration files, which the refactors in main read.
- */
-function copyLanguageServer(
-    buildPath: string,
-    platform: string,
-    arch: string,
-): void {
-    const binary = path.join(
+/** The TypeScript 7 package for a platform, from the app's folder. */
+function tscPackageDir(platform: string, arch: string): string {
+    return path.join(
         'node_modules',
         '@typescript',
         `typescript-${platform}-${arch}`,
     );
-    if (fs.existsSync(path.join(__dirname, binary))) {
-        fs.cpSync(path.join(__dirname, binary), path.join(buildPath, binary), {
-            dereference: true,
-            recursive: true,
-        });
-    } else {
-        console.warn(
-            `[forge] ${binary} is not installed; the patch language server will not run in this build.`,
+}
+
+/** The path of `tsc` inside a TypeScript 7 platform package. */
+function tscBinary(platform: string): string {
+    return path.join('lib', platform === 'win32' ? 'tsc.exe' : 'tsc');
+}
+
+/**
+ * Copies the target platform's `tsc` and its type libraries into the packaged
+ * app, where `unpackDir` keeps them outside the archive. Throws when they are
+ * not installed, since patches cannot be checked without them.
+ */
+function copyTypeScript(
+    buildPath: string,
+    platform: string,
+    arch: string,
+): void {
+    const tscDir = tscPackageDir(platform, arch);
+    const source = path.join(__dirname, tscDir);
+    if (!fs.existsSync(path.join(source, tscBinary(platform)))) {
+        throw new Error(
+            `[forge] ${path.join(tscDir, tscBinary(platform))} is not installed. Run \`pnpm install\` on ${platform} ${arch} before packaging.`,
         );
     }
-    const libs = path.join('node_modules', 'typescript', 'lib');
-    fs.mkdirSync(path.join(buildPath, libs), { recursive: true });
-    for (const file of fs.readdirSync(path.join(__dirname, libs))) {
-        if (/^lib\..*\.d\.ts$|^lib\.d\.ts$/.test(file)) {
-            fs.copyFileSync(
-                path.join(__dirname, libs, file),
-                path.join(buildPath, libs, file),
-            );
+    fs.cpSync(source, path.join(buildPath, tscDir), {
+        dereference: true,
+        recursive: true,
+    });
+}
+
+/**
+ * Copies external Node packages (such as `hyperswarm` and its native prebuild
+ * dependencies) and their transitive dependency closure into `buildPath`.
+ *
+ * Filters `prebuilds/` directories to keep ONLY the target `${platform}-${arch}`
+ * `.node` binaries — stripping foreign-OS binaries and unused `.bare` Mach-O
+ * libraries that break macOS codesigning/notarization.
+ */
+function copyExternalNodeDeps(
+    buildPath: string,
+    roots: readonly string[],
+    platform: string,
+    arch: string,
+): void {
+    const nodeModulesRoot = path.join(__dirname, 'node_modules');
+    const targetPrebuildDirs = new Set(
+        platform === 'darwin' && arch === 'universal'
+            ? ['darwin-arm64', 'darwin-x64']
+            : [`${platform}-${arch}`],
+    );
+    const seen = new Set<string>();
+    const queue = [...roots];
+
+    const copyPackageDir = (src: string, dest: string) => {
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.cpSync(src, dest, {
+            dereference: true,
+            filter: (entryPath) => {
+                const rel = path.relative(src, entryPath);
+                if (!rel) {
+                    return true;
+                }
+                const parts = rel.split(path.sep);
+                const prebuildIdx = parts.indexOf('prebuilds');
+                if (prebuildIdx !== -1) {
+                    if (parts.length === prebuildIdx + 1) {
+                        return true;
+                    }
+                    if (!targetPrebuildDirs.has(parts[prebuildIdx + 1])) {
+                        return false;
+                    }
+                    if (
+                        parts.length > prebuildIdx + 2 &&
+                        entryPath.endsWith('.bare')
+                    ) {
+                        return false;
+                    }
+                }
+                return true;
+            },
+            recursive: true,
+        });
+    };
+
+    const collectDeps = (pkgDir: string) => {
+        const pkgJsonPath = path.join(pkgDir, 'package.json');
+        if (!fs.existsSync(pkgJsonPath)) {
+            return;
         }
+        try {
+            const pkg = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8')) as {
+                dependencies?: Record<string, string>;
+                optionalDependencies?: Record<string, string>;
+            };
+            for (const dep of [
+                ...Object.keys(pkg.dependencies ?? {}),
+                ...Object.keys(pkg.optionalDependencies ?? {}),
+            ]) {
+                if (!seen.has(dep)) {
+                    queue.push(dep);
+                }
+            }
+        } catch {
+            // Ignore malformed package.json in transitive deps.
+        }
+    };
+
+    while (queue.length > 0) {
+        const pkgName = queue.shift()!;
+        if (seen.has(pkgName)) {
+            continue;
+        }
+        seen.add(pkgName);
+        const src = path.join(nodeModulesRoot, pkgName);
+        if (!fs.existsSync(src)) {
+            continue;
+        }
+        const dest = path.join(buildPath, 'node_modules', pkgName);
+        copyPackageDir(src, dest);
+        collectDeps(src);
+        // Also collect transitive deps of any nested node_modules inside `src`.
+        const nestedRoot = path.join(src, 'node_modules');
+        if (fs.existsSync(nestedRoot)) {
+            for (const entry of fs.readdirSync(nestedRoot)) {
+                const nestedPath = path.join(nestedRoot, entry);
+                if (
+                    entry.startsWith('@') &&
+                    fs.statSync(nestedPath).isDirectory()
+                ) {
+                    for (const sub of fs.readdirSync(nestedPath)) {
+                        collectDeps(path.join(nestedPath, sub));
+                    }
+                } else {
+                    collectDeps(nestedPath);
+                }
+            }
+        }
+    }
+}
+
+/** The resources folder of a packaged app. */
+function resourcesDir(outputPath: string, platform: string): string {
+    if (platform !== 'darwin') {
+        return path.join(outputPath, 'resources');
+    }
+    const bundle = fs
+        .readdirSync(outputPath)
+        .find((name) => name.endsWith('.app'));
+    if (!bundle) {
+        throw new Error(`[forge] no app bundle in ${outputPath}`);
+    }
+    return path.join(outputPath, bundle, 'Contents', 'Resources');
+}
+
+/** Throws when a packaged app's `tsc` is missing or, when signed, invalid. */
+function verifyPackagedTsc(
+    outputPath: string,
+    platform: string,
+    arch: string,
+    signed: boolean,
+): void {
+    const tsc = path.join(
+        resourcesDir(outputPath, platform),
+        'app.asar.unpacked',
+        tscPackageDir(platform, arch),
+        tscBinary(platform),
+    );
+    if (!fs.existsSync(tsc)) {
+        throw new Error(`[forge] the packaged app has no ${tsc}`);
+    }
+    if (signed) {
+        execFileSync('codesign', ['--verify', '--deep', '--strict', tsc]);
     }
 }
 
@@ -66,15 +223,14 @@ const config: ForgeConfig = {
             // run from inside the archive.
             unpackDir: 'node_modules/@typescript',
         },
-        executableName: 'Shoreline',
+        executableName: productName,
+        icon: CANARY_ICON,
         // Copied to Resources/builtin, where `builtin/` paths resolve.
         extraResource: ['assets/builtin'],
         extendInfo: {
-            NSLocalNetworkUsageDescription:
-                'Shoreline uses the local network to sync tempo with other music apps via Ableton Link.',
+            NSLocalNetworkUsageDescription: `${productName} uses the local network to sync tempo via Ableton Link and connect peers in multiplayer live sessions.`,
             NSBonjourServices: ['_SessionStatus._tcp'],
-            NSCameraUsageDescription:
-                'Shoreline shows the camera in video patches that use $v.camera.',
+            NSCameraUsageDescription: `${productName} shows the camera in video patches that use $v.camera.`,
         },
         osxSign: {
             identity: 'Developer ID Application: Daniel Lewis (HA98TTLCR7)',
@@ -99,7 +255,6 @@ const config: ForgeConfig = {
                 return {
                     hardenedRuntime: true,
                     entitlements,
-                    'entitlements-inherit': entitlements,
                     signatureFlags: 'library',
                 };
             },
@@ -121,7 +276,7 @@ const config: ForgeConfig = {
     rebuildConfig: {},
     hooks: {
         // Copy @modular/core workspace package to node_modules before packaging
-        // This is needed because yarn workspaces use symlinks which don't survive packaging
+        // This is needed because workspace packages are symlinks which don't survive packaging
         packageAfterCopy: async (
             _config,
             buildPath,
@@ -129,6 +284,14 @@ const config: ForgeConfig = {
             platform,
             arch,
         ) => {
+            copyTypeScript(buildPath, platform, arch);
+            copyExternalNodeDeps(
+                buildPath,
+                ['hyperswarm', 'protomux', 'protomux-rpc', 'compact-encoding'],
+                platform,
+                arch,
+            );
+
             const sourceDir = path.join(__dirname, 'crates', 'modular');
             const targetDir = path.join(
                 buildPath,
@@ -184,6 +347,15 @@ const config: ForgeConfig = {
                 }
             }
 
+            // buildPath is Contents/Resources/app, and the executable is still
+            // named Electron at this hook.
+            if (platform === 'darwin') {
+                setMachoUuid(
+                    path.resolve(buildPath, '../../MacOS/Electron'),
+                    productName,
+                );
+            }
+
             // macOS: stage the headless Syphon companion into the app bundle.
             // buildPath is Contents/Resources/app, so Contents is two levels up.
             // The helper goes in Contents/Resources (NOT Contents/MacOS): a second
@@ -200,8 +372,6 @@ const config: ForgeConfig = {
             // @electron/osx-sign runs after this hook and signs the helper +
             // Syphon.framework (inside-out, hardened runtime, our Developer ID),
             // so library validation passes without extra entitlements.
-            copyLanguageServer(buildPath, platform, arch);
-
             if (platform === 'darwin') {
                 const bridgeDist = path.join(
                     __dirname,
@@ -241,7 +411,7 @@ const config: ForgeConfig = {
                     // that arch. The main app binary is still named "Electron" at
                     // this hook (renamed to Shoreline later), so derive the target
                     // archs from the `arch` argument instead of reading it. Fix:
-                    // build universal (yarn build-syphon-bridge --require --universal).
+                    // build universal (pnpm build-syphon-bridge --require --universal).
                     const requiredArchs =
                         arch === 'universal'
                             ? ['arm64', 'x86_64']
@@ -260,7 +430,7 @@ const config: ForgeConfig = {
                     );
                     if (missing.length > 0) {
                         throw new Error(
-                            `[forge] Syphon helper is missing arch(es) ${missing.join(', ')} for a ${arch} build (helper=[${helperArchs.join(', ')}]). Rebuild universal: yarn build-syphon-bridge --require --universal`,
+                            `[forge] Syphon helper is missing arch(es) ${missing.join(', ')} for a ${arch} build (helper=[${helperArchs.join(', ')}]). Rebuild universal: pnpm build-syphon-bridge --require --universal`,
                         );
                     }
                     console.log(
@@ -273,41 +443,46 @@ const config: ForgeConfig = {
                 } else {
                     // Don't silently ship a release whose Syphon menu item is dead.
                     throw new Error(
-                        '[forge] native/syphon-bridge/dist not found — run `yarn build-syphon-bridge` (needs the Xcode Metal Toolchain) before packaging, or set SYPHON_SKIP=1 to ship without Syphon.',
+                        '[forge] native/syphon-bridge/dist not found — run `pnpm build-syphon-bridge` (needs the Xcode Metal Toolchain) before packaging, or set SYPHON_SKIP=1 to ship without Syphon.',
                     );
                 }
+            }
+        },
+        postPackage: async (_config, { arch, outputPaths, platform }) => {
+            const signed =
+                platform === 'darwin' &&
+                config.packagerConfig?.osxSign !== undefined;
+            for (const outputPath of outputPaths) {
+                verifyPackagedTsc(outputPath, platform, arch, signed);
             }
         },
     },
     makers: [
         new MakerSquirrel({
-            name: 'Shoreline',
+            // Names the install folder and the .nupkg, and takes no spaces.
+            name: productName.replaceAll(' ', ''),
+            setupIcon: CANARY_ICON && `${CANARY_ICON}.ico`,
         }),
         new MakerZIP({}, ['darwin']),
         // The native module links libpipewire for cpal's PipeWire host, so
         // it does not load without it.
         new MakerRpm({
             options: {
-                bin: 'Shoreline',
+                bin: productName,
+                ...LINUX_ICON,
                 requires: ['libpipewire-0.3.so.0()(64bit)'],
             },
         }),
         new MakerDeb({
             options: {
-                bin: 'Shoreline',
+                bin: productName,
+                ...LINUX_ICON,
                 depends: ['libpipewire-0.3-0t64 | libpipewire-0.3-0'],
             },
         }),
-        // new MakerFlatpak({
-        //   // @ts-ignore
-        //   options: {
-        //     bin: 'Shoreline',
-        //     id: 'com.helveticascenario.shoreline',
-        //   },
-        // }),
     ],
     publishers: [
-        new PublisherGithub({
+        new PublisherGitHub({
             repository: {
                 owner: 'HelveticaScenario',
                 name: 'shoreline',
@@ -316,6 +491,10 @@ const config: ForgeConfig = {
             // The release workflow creates the draft and publishes it once
             // every platform has uploaded.
             draft: true,
+            // A rerun replaces what an earlier run uploaded, so a release never
+            // mixes files from two builds (Squirrel's RELEASES names the hash
+            // of the .nupkg beside it) or keeps an upload that broke off.
+            force: true,
         }),
     ],
     plugins: [
@@ -325,19 +504,24 @@ const config: ForgeConfig = {
             build: [
                 {
                     entry: 'src/main/main.ts',
-                    config: 'vite.main.config.ts',
+                    config: 'vite.main.config.mts',
+                    target: 'main',
+                },
+                {
+                    entry: 'src/lsp/entry.ts',
+                    config: 'vite.lsp.config.mts',
                     target: 'main',
                 },
                 {
                     entry: 'src/preload/preload.ts',
-                    config: 'vite.preload.config.ts',
+                    config: 'vite.preload.config.mts',
                     target: 'preload',
                 },
             ],
             renderer: [
                 {
                     name: 'main_window',
-                    config: 'vite.renderer.config.ts',
+                    config: 'vite.renderer.config.mts',
                 },
             ],
         }),

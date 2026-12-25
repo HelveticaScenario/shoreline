@@ -66,12 +66,10 @@ test.describe('keyframes panel', () => {
         await expect.poll(code).toContain('$keyframes([0, 3, 2, 0])');
 
         await window.evaluate(() => {
-            const ed = (window as any).monaco.editor
+            window.monaco.editor
                 .getEditors()
-                .find(
-                    (e: any) => e.getModel()?.getLanguageId() === 'javascript',
-                );
-            ed.trigger('test', 'undo', null);
+                .find((e) => e.getModel()?.getLanguageId() === 'typescript')!
+                .trigger('test', 'undo', null);
         });
         await expect.poll(code).toBe(PATCH);
     });

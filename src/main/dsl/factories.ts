@@ -6,50 +6,32 @@ import {
     Collection,
     CollectionWithRange,
 } from './GraphBuilder';
-import type { SourceSpan } from '../../shared/dsl/spanTypes';
 import type { Channels } from '../../shared/dsl/channels';
-import type { CallSiteKey, SpanRegistry } from './analyzeSource';
-import type { CallSiteSpans } from './sourceAnalysisTypes';
+import type { PatchLocation, RunTableCall, SourceSpan } from '@shoreline/lang';
 import {
     chooseOutput,
     elementSlot,
     type OutputClass,
 } from '../../shared/dsl/outputResolutionRule';
 import './chainMethods';
+import { sourceGates } from './gateFrom';
+import { ModuleTree, moduleTree } from './moduleTree';
 import { outputName } from './outputNames';
-import { markRoot, resolvableOutputs, type CallSite } from './outputResolution';
+import { markRoot, resolvableOutputs } from './outputResolution';
 import { processModuleSchema } from './paramsSchema';
 import { cycleSettings, isPatternPayload, patternPayload } from './patterns';
+import type { PatternPayload } from './miniNotation';
+import { attachKitLanes, kitSymbols } from './miniNotation/kit';
 import { isSignalGroupLike } from './signalGroups';
 import { signalParamsOf } from './signalParams';
 import { isDx7VoiceRef } from '../../shared/dx7Voice';
-import {
-    captureSourceLocation,
-    setDSLWrapperLineOffset,
-} from './captureSourceLocation';
-
-// Re-export so existing call sites (e.g. executor.ts) keep working.
-export { captureSourceLocation, setDSLWrapperLineOffset };
+import { captureSourceLocation, runningCallAt } from './captureSourceLocation';
 
 /**
  * Key used for internal metadata field storing argument source spans.
  * Must match modular_core::types::ARGUMENT_SPANS_KEY in Rust.
  */
 export const ARGUMENT_SPANS_KEY = '__argument_spans';
-
-/**
- * Active span registry for the current DSL execution.
- * Set by executor.ts before running user code, cleared after.
- */
-let activeSpanRegistry: SpanRegistry | null = null;
-
-/**
- * Set the active span registry for argument span capture.
- * Called by executor.ts before and after DSL execution.
- */
-export function setActiveSpanRegistry(registry: SpanRegistry | null): void {
-    activeSpanRegistry = registry;
-}
 
 /**
  * Type for argument spans attached to module params
@@ -114,28 +96,24 @@ function patternArgumentSpans(
 }
 
 /**
- * The spans the analyzer recorded for the `kind` of call at `sourceLocation`.
+ * The spans of the literals given to the `kind` of call at `sourceLocation`.
  * A pattern's `$cycle` runs at the call that built the pattern, so one call
  * site can be asked for either kind.
  */
 function callSiteSpans(
-    sourceLocation: { line: number; column: number } | undefined,
-    kind: CallSiteSpans['kind'],
-): CallSiteSpans['args'] | undefined {
-    if (!activeSpanRegistry || !sourceLocation) {
-        return undefined;
-    }
-    const key: CallSiteKey = `${sourceLocation.line}:${sourceLocation.column}`;
-    const entry = activeSpanRegistry.get(key);
-    return entry?.kind === kind ? entry.args : undefined;
+    sourceLocation: PatchLocation | undefined,
+    kind: RunTableCall['kind'],
+): RunTableCall['args'] | undefined {
+    const call = runningCallAt(sourceLocation);
+    return call?.kind === kind ? call.args : undefined;
 }
 
 /** The span of argument `argName` of the pattern-building call at `sourceLocation`. */
 export function lookupArgumentSpan(
-    sourceLocation: { line: number; column: number } | undefined,
+    sourceLocation: PatchLocation | undefined,
     argName: string,
 ): SourceSpan | undefined {
-    return callSiteSpans(sourceLocation, 'pattern')?.get(argName);
+    return callSiteSpans(sourceLocation, 'pattern')?.[argName];
 }
 
 /**
@@ -147,7 +125,7 @@ export function lookupArgumentSpan(
 function assertFiniteNumericParams(
     moduleName: string,
     params: unknown,
-    sourceLocation: { line: number; column: number } | undefined,
+    sourceLocation: PatchLocation | undefined,
 ): void {
     const walk = (value: unknown, path: string): void => {
         if (typeof value === 'number') {
@@ -185,7 +163,7 @@ function assertFiniteNumericParams(
 export function deriveLaneCountChecked(
     moduleName: string,
     params: unknown,
-    sourceLocation: { line: number; column: number } | undefined,
+    sourceLocation: PatchLocation | undefined,
 ): number | undefined {
     assertFiniteNumericParams(moduleName, params, sourceLocation);
     const deriveResult = deriveLaneCount(moduleName, params);
@@ -197,6 +175,12 @@ export function deriveLaneCountChecked(
         throw new Error(`${moduleName}${loc}: ${messages}`);
     }
     return deriveResult.laneCount;
+}
+
+/** Resolved SVG drawing: the wire `drawing_ref` plus optional viewBox aspect. */
+interface ResolvedDrawing {
+    ref: { type: 'drawing_ref'; path: string; mtime: number };
+    aspect?: number;
 }
 
 // Return type for module factories: one output is a collection; several are
@@ -232,80 +216,33 @@ export function spreadNoteLiterals(value: unknown): unknown {
     return literalNotes(value) ?? value;
 }
 
-function sanitizeIdentifier(name: string): string {
-    let id = name.replace(
-        /[^a-zA-Z0-9_$]+(.)?/g,
-        (_match, chr: string | undefined) => (chr ? chr.toUpperCase() : ''),
+/** `tree` as the object a patch reads its names from. */
+function namespaceObject(tree: ModuleTree<FactoryFunction>): NamespaceTree {
+    return Object.fromEntries(
+        [...tree].map(([name, value]) => [
+            name,
+            value instanceof ModuleTree ? namespaceObject(value) : value,
+        ]),
     );
-    if (!/^[A-Za-z_$]/.test(id)) {
-        id = `_${id}`;
-    }
-    return id || '_';
-}
-
-/**
- * Build a nested namespace tree from module schemas
- * Mirrors the logic in typescriptLibGen.ts buildTreeFromSchemas()
- */
-function buildNamespaceTree(
-    schemas: ModuleSchema[],
-    factoryMap: Record<string, FactoryFunction>,
-): NamespaceTree {
-    const tree: NamespaceTree = {};
-
-    for (const schema of schemas) {
-        const fullName = schema.name.trim();
-        const parts = fullName.split('.').filter((p) => p.length > 0);
-
-        const factoryName = sanitizeIdentifier(fullName);
-        const factory = factoryMap[factoryName];
-
-        if (parts.length === 1) {
-            // No namespace, add to root
-            tree[parts[0]] = factory;
-        } else {
-            // Navigate/create namespace hierarchy
-            const className = parts[parts.length - 1];
-            const namespacePath = parts.slice(0, -1);
-
-            let current: NamespaceTree = tree;
-            for (const ns of namespacePath) {
-                if (!current[ns]) {
-                    current[ns] = {};
-                } else if (typeof current[ns] === 'function') {
-                    throw new Error(
-                        `Namespace collision: ${ns} is both a module and a namespace`,
-                    );
-                }
-                current = current[ns];
-            }
-
-            if (
-                current[className] &&
-                typeof current[className] !== 'function'
-            ) {
-                throw new Error(
-                    `Module name collision: ${className} already exists as a namespace`,
-                );
-            }
-            current[className] = factory;
-        }
-    }
-
-    return tree;
 }
 
 /**
  * DSL Context holds the builder and provides factory functions
  */
 export class DSLContext {
-    factories: Record<string, FactoryFunction> = {};
-    namespaceTree: NamespaceTree = {};
+    readonly namespaceTree: NamespaceTree;
     private builder: GraphBuilder;
     private resolveWav: (module: string, path: unknown) => unknown = (
         module,
     ) => {
         throw new Error(`${module}: WAV loading is not available`);
+    };
+    private resolveDrawing: (
+        module: string,
+        path: unknown,
+        blend?: boolean,
+    ) => ResolvedDrawing = (module) => {
+        throw new Error(`${module}: drawing loading is not available`);
     };
     private resolveDx7Voice: (module: string, value: unknown) => unknown = (
         module,
@@ -316,25 +253,12 @@ export class DSLContext {
     constructor(schemas: ModuleSchema[]) {
         this.builder = new GraphBuilder(schemas);
 
-        // Build flat factory map (internal use for tree building)
-        for (const schema of schemas) {
-            const factoryName = sanitizeIdentifier(schema.name);
-            this.factories[factoryName] = this.createFactory(schema);
-        }
-
-        // Register factories with the builder for internal use (late binding)
-        // This allows GraphBuilder methods like .range() to use factories
-        const factoryMap = new Map<string, FactoryFunction>();
-        for (const schema of schemas) {
-            factoryMap.set(
-                schema.name,
-                this.factories[sanitizeIdentifier(schema.name)],
-            );
-        }
-        this.builder.setFactoryRegistry(factoryMap);
-
-        // Build namespace tree (only way to access modules)
-        this.namespaceTree = buildNamespaceTree(schemas, this.factories);
+        const factories = new Map(
+            schemas.map((schema) => [schema.name, this.createFactory(schema)]),
+        );
+        // GraphBuilder methods like `.range()` call factories.
+        this.builder.setFactoryRegistry(factories);
+        this.namespaceTree = namespaceObject(moduleTree(factories));
     }
 
     /**
@@ -343,6 +267,21 @@ export class DSLContext {
      */
     setWavResolver(resolve: (module: string, path: unknown) => unknown): void {
         this.resolveWav = resolve;
+    }
+
+    /**
+     * Sets how a drawing param's path becomes the engine's reference;
+     * `module` names the module in errors. `blend` is true when the module
+     * needs pairwise morph tables built for blended playback.
+     */
+    setDrawingResolver(
+        resolve: (
+            module: string,
+            path: unknown,
+            blend?: boolean,
+        ) => ResolvedDrawing,
+    ): void {
+        this.resolveDrawing = resolve;
     }
 
     /**
@@ -366,7 +305,7 @@ export class DSLContext {
         value: unknown,
         inputClass: OutputClass,
         slot: string,
-        sourceLocation: CallSite | undefined,
+        sourceLocation: PatchLocation | undefined,
     ): unknown {
         if (isSignalGroupLike(value)) {
             return {
@@ -410,14 +349,20 @@ export class DSLContext {
         const rootOutputs = resolvableOutputs(schema);
         const processed = processModuleSchema(schema);
         const wavParamNames = processed.params
-            .filter((p) => p.isWavInput)
+            .filter((p) => p.def === 'Wav')
+            .map((p) => p.name);
+        const drawingParamNames = processed.params
+            .filter((p) => p.def === 'Drawing')
             .map((p) => p.name);
         const dx7VoiceParamNames = processed.params
-            .filter((p) => p.isDx7VoiceInput)
+            .filter((p) => p.def === 'Dx7Voice')
             .map((p) => p.name);
         const signalParams = signalParamsOf(schema, processed);
         const signalParamNames = new Set(
             [...signalParams.flat, ...signalParams.nested].map((p) => p.name),
+        );
+        const gateParams = (schema.signalParams ?? []).flatMap(
+            ({ name, gateFrom }) => (gateFrom ? [{ name, gateFrom }] : []),
         );
 
         return (...args: any[]): ModuleReturn => {
@@ -458,12 +403,25 @@ export class DSLContext {
             }
             if (config) {
                 const { id: configId, ...restConfig } = config;
+                if (configId !== undefined && !this.builder.allowsInternalId) {
+                    throw new Error(
+                        `${schema.name}: explicit \`id\` is not allowed; module IDs are derived from their binding`,
+                    );
+                }
                 id = configId;
                 // Merge other config params
                 for (const key of Object.keys(restConfig)) {
                     params[key] = restConfig[key];
                 }
             }
+
+            // A gate the patch leaves out follows its source's `_gate`; one
+            // it sets to `undefined` stays unpatched.
+            const unsetGates = new Set(
+                gateParams
+                    .filter(({ name }) => !Object.hasOwn(params, name))
+                    .map(({ name }) => name),
+            );
 
             for (const { inputClass, name } of signalParams.flat) {
                 params[name] = this.signalParam(
@@ -473,10 +431,26 @@ export class DSLContext {
                     sourceLocation,
                 );
             }
+            for (const { gateFrom, name } of gateParams) {
+                if (unsetGates.has(name)) {
+                    const gates = sourceGates(this.builder, params[gateFrom]);
+                    if (gates) {
+                        params[name] = gates;
+                    }
+                }
+            }
             for (const { mapper, name } of signalParams.nested) {
                 if (params[name] !== undefined) {
-                    params[name] = mapper(params[name], name, (value, path) =>
-                        this.signalParam(value, 'cv', path, sourceLocation),
+                    params[name] = mapper(
+                        params[name],
+                        name,
+                        (value, path, inputClass) =>
+                            this.signalParam(
+                                value,
+                                inputClass,
+                                path,
+                                sourceLocation,
+                            ),
                     );
                 }
             }
@@ -496,6 +470,22 @@ export class DSLContext {
                     params[name] = this.resolveWav(schema.name, params[name]);
                 }
             }
+            let drawingAspect: number | undefined;
+            for (const name of drawingParamNames) {
+                const { ref, aspect } = this.resolveDrawing(
+                    schema.name,
+                    params[name],
+                    params.blend === true,
+                );
+                if (
+                    typeof aspect === 'number' &&
+                    Number.isFinite(aspect) &&
+                    aspect > 0
+                ) {
+                    drawingAspect = aspect;
+                }
+                params[name] = ref;
+            }
             for (const name of dx7VoiceParamNames) {
                 if (!isDx7VoiceRef(params[name])) {
                     params[name] = this.resolveDx7Voice(
@@ -507,9 +497,7 @@ export class DSLContext {
 
             // A pattern carries the spans of its own source literals, so
             // highlighting follows it through a `const`.
-            const mergedArgumentSpans: ArgumentSpans = Object.fromEntries(
-                argumentSpans ?? [],
-            );
+            const mergedArgumentSpans: ArgumentSpans = { ...argumentSpans };
             for (const [paramName, value] of Object.entries(params)) {
                 Object.assign(
                     mergedArgumentSpans,
@@ -535,8 +523,7 @@ export class DSLContext {
                         }
                     }
 
-                    this.builder.setModuleChannels(
-                        node.id,
+                    const channels =
                         schema.stereo === 'mono'
                             ? 'mono'
                             : schema.stereo === 'stereo'
@@ -547,8 +534,23 @@ export class DSLContext {
                                   )
                                 : this.builder.liftedChannelsOf(
                                       Object.values(params),
-                                  ),
-                    );
+                                  );
+                    this.builder.setModuleChannels(node.id, channels);
+                    if (drawingParamNames.length > 0) {
+                        this.builder.setDrawingAspect(
+                            node.id,
+                            drawingAspect ?? 1,
+                        );
+                    }
+                    // The editor reads the channels of a module its file
+                    // decides from these, as only a run can tell them.
+                    if (sourceLocation && schema.stereo === 'derived') {
+                        this.builder.moduleChannelRecords.push({
+                            callAnchor: sourceLocation.offset,
+                            channels,
+                            module: schema.name,
+                        });
+                    }
 
                     // Derive lane count from params using Rust-side derivation (backed by LRU cache)
                     // This handles modules with custom derivation logic (like mix, seq)
@@ -589,6 +591,14 @@ export class DSLContext {
                         outputs: rootOutputs,
                         values: named,
                     });
+                    const kit =
+                        schema.name === '$cycle' &&
+                        isPatternPayload(params.pattern)
+                            ? kitSymbols(params.pattern as PatternPayload)
+                            : undefined;
+                    if (kit) {
+                        attachKitLanes(root!, kit);
+                    }
                     return root! as MultiOutput;
                 },
             );

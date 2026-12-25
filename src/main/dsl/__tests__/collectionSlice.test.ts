@@ -138,9 +138,25 @@ describe('BaseCollection indexing and iteration', () => {
         expect(second._voices).toBe(voices);
     });
 
-    test('a collection serializes to JSON', () => {
-        const col = new Collection(...makeOutputs(1));
-        expect(() => JSON.stringify(col)).not.toThrow();
+    test('a collection serializes to JSON as its outputs, not its lane views', () => {
+        const col = new Collection(...makeOutputs(2));
+        // Reading the lanes caches views, which serializing must not follow.
+        void col[0][0];
+        void col[1];
+        const json = JSON.parse(JSON.stringify(col));
+        expect(Object.keys(json)).not.toContain('0');
+        expect(
+            json.items.map(
+                ({ moduleId, portName, lane }: Record<string, unknown>) => ({
+                    lane,
+                    moduleId,
+                    portName,
+                }),
+            ),
+        ).toEqual([
+            { lane: 0, moduleId: 'test-1', portName: 'out' },
+            { lane: 1, moduleId: 'test-1', portName: 'out' },
+        ]);
     });
 
     test('iteration and spreading give the index views', () => {
@@ -184,11 +200,6 @@ describe('BaseCollection.chunk', () => {
         for (const c of chunks) {
             expect(c).toBeInstanceOf(Collection);
         }
-    });
-
-    test('returns a plain array', () => {
-        const chunks = new Collection(...makeOutputs(4)).chunk(2);
-        expect(Array.isArray(chunks)).toBe(true);
     });
 
     test('a size at least the length yields one chunk of everything', () => {

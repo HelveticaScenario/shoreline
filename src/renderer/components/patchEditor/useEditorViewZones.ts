@@ -1,7 +1,9 @@
 import { useEffect, useRef } from 'react';
 import type { editor } from 'monaco-editor';
 import type { ModelRanges } from '../../app/modelAnchors';
+import type { CodeStyle } from '@shoreline/lang';
 import type { Monaco } from '../../hooks/useCustomMonaco';
+import type { ScopeCanvasRegistration } from '../../app/scopeCanvases';
 import type { ScopeView, VideoPreviewZone } from '../../types/editor';
 import {
     type ScopeViewZoneHandle,
@@ -15,11 +17,16 @@ import {
 interface EditorViewZonesParams {
     editor: editor.IStandaloneCodeEditor | null;
     monaco: Monaco | null;
+    /** Prettier layout for source edits written back by interactive zones. */
+    codeStyle?: CodeStyle;
     /** The buffer the editor shows; zones of other buffers are left out. */
     currentFile: string | undefined;
     scopeViews: ScopeView[];
     scopeDecorations: ModelRanges | null;
-    onRegisterScopeCanvas?: (key: string, canvas: HTMLCanvasElement) => void;
+    onRegisterScopeCanvas?: (
+        key: string,
+        registration: ScopeCanvasRegistration,
+    ) => void;
     onUnregisterScopeCanvas?: (key: string) => void;
     videoPreviewZones: VideoPreviewZone[];
     videoPreviewDecorations: ModelRanges | null;
@@ -33,6 +40,7 @@ interface EditorViewZonesParams {
 export function useEditorViewZones({
     editor,
     monaco,
+    codeStyle,
     currentFile,
     scopeViews,
     scopeDecorations,
@@ -43,6 +51,11 @@ export function useEditorViewZones({
 }: EditorViewZonesParams) {
     const scopeZonesRef = useRef<ScopeViewZoneHandle | null>(null);
     const previewZonesRef = useRef<VideoPreviewViewZoneHandle | null>(null);
+    const codeStyleRef = useRef(codeStyle);
+
+    useEffect(() => {
+        codeStyleRef.current = codeStyle;
+    }, [codeStyle]);
 
     useEffect(() => {
         if (!editor || !monaco) {
@@ -50,7 +63,7 @@ export function useEditorViewZones({
         }
         const handle = createScopeViewZones({
             editor,
-            monaco,
+            getCodeStyle: () => codeStyleRef.current,
             onRegisterScopeCanvas,
             onUnregisterScopeCanvas,
             scopeDecorations,

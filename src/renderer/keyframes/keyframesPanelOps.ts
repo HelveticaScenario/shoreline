@@ -4,9 +4,15 @@
  * splitting a keyframe changes the engine only once the code holds the
  * change too, so code and panel indices stay aligned.
  */
-import { KEYFRAMES_MODULE_TYPE } from '../../shared/dsl/keyframesPanelTypes';
-import * as writer from '../inlinePanel/codeWriter';
-import { editable } from '../inlinePanel/codeWriter';
+import {
+    computeKeyframesSourceEdit,
+    type KeyframesSourceOp,
+} from '@shoreline/lang';
+import {
+    type ComputeEdit,
+    editable,
+    indexAfterRemoval,
+} from '../inlinePanel/codeWriter';
 import type { ChangePhase } from '../inlinePanel/gestures';
 import { type Curve, isStraight } from './keyframesCurve';
 import { resolvePositions, valueAt } from './keyframesMath';
@@ -25,10 +31,15 @@ import {
     wraps,
 } from './keyframesModel';
 import {
-    type KeyframeMove,
-    type KeyframesPanel,
-    type KeyframesPanelContext,
-    NOTICES,
+    isInMultiplayerSession,
+    modelUriToSessionBufferPath,
+    sendSessionLiveControl,
+} from '../session/sessionBridge';
+import { keyframesWriter } from './keyframesCodeWriter';
+import type {
+    KeyframeMove,
+    KeyframesPanel,
+    KeyframesPanelContext,
 } from './keyframesPanelRuntime';
 import {
     cellAt,
@@ -37,88 +48,10 @@ import {
     penGrid,
     strokeKeyframes,
 } from './keyframesPen';
-import {
-    type KeyframesSourceOp,
-    computeKeyframesSourceEdit,
-} from './keyframesSourceEdit';
 
-function sendEngine(ctx: KeyframesPanelContext, panel: KeyframesPanel): void {
-    ctx.setModuleParam(
-        panel.def.moduleId,
-        KEYFRAMES_MODULE_TYPE,
-        panel.params,
-    ).catch((err) => {
-        console.error('Keyframes panel update failed:', err);
-    });
-}
-
-function applySourceOp(
-    ctx: KeyframesPanelContext,
-    panel: KeyframesPanel,
-    op: KeyframesSourceOp,
-    closeUndo = true,
-    count = panel.params.keyframes.length,
-): boolean {
-    return writer.applyEdit(
-        ctx,
-        panel,
-        NOTICES,
-        (source, anchor, layout) =>
-            computeKeyframesSourceEdit(source, anchor, count, op, layout),
-        closeUndo,
-    );
-}
-
-/** Write pending literals now; `endGesture` closes the undo step. */
-export function flushCode(
-    ctx: KeyframesPanelContext,
-    panel: KeyframesPanel,
-    endGesture: boolean,
-): void {
-    writer.cancelCodeTimer(panel);
-    if (panel.pendingCode.size > 0) {
-        panel.lastCodeWrite = performance.now();
-        const pending = [...panel.pendingCode];
-        panel.pendingCode.clear();
-        for (const [index, code] of pending) {
-            if (code.value) {
-                applySourceOp(
-                    ctx,
-                    panel,
-                    {
-                        index,
-                        kind: 'value',
-                        lane: code.value.lane,
-                        value: code.value.text,
-                    },
-                    false,
-                );
-            }
-            if (code.position !== undefined) {
-                applySourceOp(
-                    ctx,
-                    panel,
-                    { index, kind: 'position', position: code.position },
-                    false,
-                );
-            }
-            if (code.curve !== undefined) {
-                applySourceOp(
-                    ctx,
-                    panel,
-                    { curve: code.curve, index, kind: 'curve' },
-                    false,
-                );
-            }
-        }
-    }
-    if (endGesture) {
-        ctx.setup?.model?.pushStackElement();
-    }
-}
-
-function edit(ctx: KeyframesPanelContext, panel: KeyframesPanel): void {
-    panel.lastEditSeq = ctx.nextEditSeq();
+function sourceEdit(op: KeyframesSourceOp, count: number): ComputeEdit {
+    return (source, anchor, layout) =>
+        computeKeyframesSourceEdit(source, anchor, count, op, layout);
 }
 
 function keyframeAt(panel: KeyframesPanel, index: number): RawKeyframe | null {
@@ -179,28 +112,31 @@ export function moveKeyframe(
             panel.pendingCode.set(index, pending);
         }
     }
-    gestureEdited(ctx, panel, phase, changed);
+    keyframesWriter.gestureEdited(ctx, panel, phase, changed);
 }
 
-/**
- * Apply a structural op to the code first when the panel can edit it; the
- * engine follows only once the code holds the change.
- */
+/** Apply `op` to the code, then `apply` to the params. */
 function structural(
     ctx: KeyframesPanelContext,
     panel: KeyframesPanel,
     op: KeyframesSourceOp,
     apply: () => void,
 ): void {
-    flushCode(ctx, panel, false);
-    if (editable(ctx, panel) && !applySourceOp(ctx, panel, op)) {
-        ctx.render(panel);
-        return;
-    }
-    apply();
-    edit(ctx, panel);
-    writer.sendEngineNow(panel, () => sendEngine(ctx, panel));
-    ctx.render(panel);
+    const { length } = panel.params.keyframes;
+    keyframesWriter.structural(
+        ctx,
+        panel,
+        sourceEdit(op, length),
+        apply,
+        (anchor) => ({
+            anchorOffset: anchor.anchorOffset,
+            anchorRelPos: anchor.anchorRelPos,
+            bufferPath: anchor.bufferPath,
+            expectedCount: length,
+            kind: 'keyframes',
+            ops: [{ kind: 'structural', op }],
+        }),
+    );
 }
 
 export function addKeyframe(
@@ -247,39 +183,8 @@ export function removeKeyframe(
     }
     structural(ctx, panel, { index, kind: 'remove' }, () => {
         panel.params.keyframes.splice(index, 1);
-        if (panel.selected !== null) {
-            panel.selected =
-                panel.selected === index
-                    ? null
-                    : panel.selected > index
-                      ? panel.selected - 1
-                      : panel.selected;
-        }
+        panel.selected = indexAfterRemoval(panel.selected, index);
     });
-}
-
-/**
- * After a drag's change: the engine on a throttle when it changed something,
- * and the code on a throttle, or now on `commit`.
- */
-function gestureEdited(
-    ctx: KeyframesPanelContext,
-    panel: KeyframesPanel,
-    phase: ChangePhase,
-    changed = true,
-): void {
-    if (changed) {
-        edit(ctx, panel);
-        writer.scheduleEngine(panel, () => sendEngine(ctx, panel));
-    }
-    if (editable(ctx, panel)) {
-        if (phase === 'commit') {
-            flushCode(ctx, panel, true);
-        } else {
-            writer.scheduleCode(panel, () => flushCode(ctx, panel, false));
-        }
-    }
-    ctx.render(panel);
 }
 
 export function setCurve(
@@ -293,17 +198,19 @@ export function setCurve(
     if (!kf) {
         return;
     }
-    // A straight curve is written as no curve at all.
     const q = quantizeCurve(curve);
-    const c = isStraight(q) ? null : q;
-    store(panel, index, { ...kf, curve: c && encodeCurve(c) });
+    store(panel, index, {
+        ...kf,
+        curve: isStraight(q) ? null : encodeCurve(q),
+    });
     if (editable(ctx, panel)) {
+        panel.curved.add(index);
         panel.pendingCode.set(index, {
             ...panel.pendingCode.get(index),
-            curve: c,
+            curve: q,
         });
     }
-    gestureEdited(ctx, panel, phase);
+    keyframesWriter.gestureEdited(ctx, panel, phase, true);
 }
 
 export function setWrap(
@@ -328,7 +235,7 @@ export function drawStroke(
     phase: ChangePhase,
 ): void {
     if (!panel.stroke) {
-        flushCode(ctx, panel, false);
+        keyframesWriter.flush(ctx, panel, true);
         const base = [...panel.params.keyframes];
         panel.stroke = {
             base,
@@ -363,33 +270,59 @@ export function drawStroke(
                   position: e.position,
               }),
     );
-    edit(ctx, panel);
+    const sessionBuf =
+        isInMultiplayerSession() &&
+        ctx.setup?.model != null &&
+        !ctx.setup.model.isDisposed()
+            ? modelUriToSessionBufferPath(ctx.setup.model.uri)
+            : null;
     if (phase === 'commit') {
         panel.stroke = null;
         if (editable(ctx, panel)) {
-            applySourceOp(
+            const op: KeyframesSourceOp = {
+                entries: entries.map((e) =>
+                    e.keep === undefined
+                        ? {
+                              text: `[${formatNumber(e.value)}, ${formatNumber(e.position)}]`,
+                          }
+                        : { keep: e.keep, position: formatNumber(e.position) },
+                ),
+                kind: 'rewrite',
+            };
+            const { length } = stroke.base;
+            keyframesWriter.applyEdit(
                 ctx,
                 panel,
-                {
-                    entries: entries.map((e) =>
-                        e.keep === undefined
-                            ? {
-                                  text: `[${formatNumber(e.value)}, ${formatNumber(e.position)}]`,
-                              }
-                            : {
-                                  keep: e.keep,
-                                  position: formatNumber(e.position),
-                              },
-                    ),
-                    kind: 'rewrite',
-                },
-                true,
-                stroke.base.length,
+                sourceEdit(op, length),
+                false,
+                (anchor) => ({
+                    anchorOffset: anchor.anchorOffset,
+                    anchorRelPos: anchor.anchorRelPos,
+                    bufferPath: anchor.bufferPath,
+                    expectedCount: length,
+                    kind: 'keyframes',
+                    ops: [{ kind: 'structural', op }],
+                }),
             );
         }
-        writer.sendEngineNow(panel, () => sendEngine(ctx, panel));
+        keyframesWriter.sendEngineNow(ctx, panel);
+        if (sessionBuf !== null) {
+            const params: Record<string, unknown> = {
+                keyframes: structuredClone(panel.params.keyframes),
+            };
+            if (typeof panel.params.wrap === 'boolean') {
+                params.wrap = panel.params.wrap;
+            }
+            sendSessionLiveControl({
+                bufferPath: sessionBuf,
+                kind: 'inlinePanel',
+                panelIndex: panel.index,
+                panelKind: 'keyframes',
+                params,
+            });
+        }
     } else {
-        writer.scheduleEngine(panel, () => sendEngine(ctx, panel));
+        keyframesWriter.scheduleEngine(ctx, panel);
     }
     ctx.render(panel);
 }
@@ -418,7 +351,7 @@ export function selectLane(
     panel: KeyframesPanel,
     lane: number,
 ): void {
-    flushCode(ctx, panel, true);
+    keyframesWriter.flush(ctx, panel, true);
     panel.lane = lane;
     ctx.render(panel);
 }

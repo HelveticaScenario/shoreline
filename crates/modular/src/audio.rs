@@ -7,14 +7,16 @@ use cpal::traits::{DeviceTrait, HostTrait};
 
 use modular_core::PORT_MAX_LANES;
 use modular_core::PatchGraph;
-use modular_core::dsp::schema;
-use modular_core::dsp::utils::{OUTPUT_FULL_SCALE_VOLTS, SchmittTrigger};
+use modular_core::dsp::utilities::video_tap;
+use modular_core::dsp::utils::OUTPUT_FULL_SCALE_VOLTS;
 use modular_core::profiling::{ModuleProfileAccum, ModuleProfileCollection};
 
 use modular_core::types::ClockMessages;
 use modular_core::types::Message;
+use modular_core::types::OutputType;
+use modular_core::types::PreviousIds;
+#[cfg(test)]
 use modular_core::types::ScopeMode;
-use modular_core::types::{PreviousIds, SameIds};
 use napi::Result;
 use napi::bindgen_prelude::Float32Array;
 use napi_derive::napi;
@@ -37,7 +39,7 @@ use modular_core::module_state::{ModuleLiveState, ModuleStateMeta};
 use modular_core::patch::Patch;
 
 use crate::stream_health::StreamHealth;
-use modular_core::types::{ROOT_OUTPUT_PORT, ScopeBufferKey};
+use modular_core::types::{ROOT_OUTPUT_PORT, SameIds, ScopeBufferKey};
 use std::time::Instant;
 
 /// Shared map of live per-module editor state, keyed by module id. Each value is
@@ -99,6 +101,7 @@ use crate::commands::{
     TransferSourceIds, TransportMeta,
 };
 use crate::midi::MidiInputManager;
+use crate::patch_edits::{PatchEditState, SettledPatch};
 use crate::recording::{RecordingFeed, RecordingSession};
 use crate::tap::Tap;
 
@@ -109,7 +112,7 @@ use crate::tap::Tap;
 /// Information about an audio host
 #[derive(Debug, Clone)]
 #[napi(object)]
-pub struct HostInfo {
+pub(crate) struct HostInfo {
     /// Host identifier (e.g., "CoreAudio", "WASAPI", "ALSA")
     pub id: String,
     /// Human-readable host name
@@ -171,7 +174,7 @@ pub(crate) const PREFERRED_DEFAULT_BUFFER_SIZE: u32 = 256;
 /// otherwise the device's own default (`device_default`) if it is lower,
 /// otherwise the highest supported rate below it. A device that supports
 /// none of those runs at its own default.
-pub fn preferred_default_sample_rate(device_default: u32, supported_rates: &[u32]) -> u32 {
+pub(crate) fn preferred_default_sample_rate(device_default: u32, supported_rates: &[u32]) -> u32 {
     if supported_rates.contains(&PREFERRED_DEFAULT_SAMPLE_RATE) {
         return PREFERRED_DEFAULT_SAMPLE_RATE;
     }
@@ -192,7 +195,7 @@ pub fn preferred_default_sample_rate(device_default: u32, supported_rates: &[u32
 
 /// Cache of all available audio hosts and devices
 #[derive(Default)]
-pub struct AudioDeviceCache {
+pub(crate) struct AudioDeviceCache {
     /// All available hosts
     pub hosts: Vec<HostInfo>,
     /// Output devices keyed by host_id
@@ -202,7 +205,7 @@ pub struct AudioDeviceCache {
 }
 
 impl AudioDeviceCache {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let mut cache = Self::default();
         cache.refresh(&[], true);
         cache
@@ -214,7 +217,7 @@ impl AudioDeviceCache {
     /// `hw:` device (it answers busy), so a kept ALSA device keeps its previous
     /// entry. JACK is re-read only with `rescan_jack`, since listing it
     /// registers two JACK clients that patchbays show appearing and vanishing.
-    pub fn refresh(&mut self, keep: &[&str], rescan_jack: bool) {
+    pub(crate) fn refresh(&mut self, keep: &[&str], rescan_jack: bool) {
         let previous_outputs = std::mem::take(&mut self.output_devices);
         let previous_inputs = std::mem::take(&mut self.input_devices);
         self.hosts.clear();
@@ -284,7 +287,7 @@ impl AudioDeviceCache {
     }
 
     /// Find an output device by ID
-    pub fn find_output_device(&self, device_id: &str) -> Option<&AudioDeviceInfo> {
+    pub(crate) fn find_output_device(&self, device_id: &str) -> Option<&AudioDeviceInfo> {
         self.output_devices
             .values()
             .flatten()
@@ -292,7 +295,7 @@ impl AudioDeviceCache {
     }
 
     /// Find an input device by ID
-    pub fn find_input_device(&self, device_id: &str) -> Option<&AudioDeviceInfo> {
+    pub(crate) fn find_input_device(&self, device_id: &str) -> Option<&AudioDeviceInfo> {
         self.input_devices
             .values()
             .flatten()
@@ -300,17 +303,17 @@ impl AudioDeviceCache {
     }
 
     /// The name of the listed output device `device_id`.
-    pub fn output_name(&self, device_id: &str) -> Option<String> {
+    pub(crate) fn output_name(&self, device_id: &str) -> Option<String> {
         self.find_output_device(device_id).map(|d| d.name.clone())
     }
 
     /// The name of the listed input device `device_id`.
-    pub fn input_name(&self, device_id: &str) -> Option<String> {
+    pub(crate) fn input_name(&self, device_id: &str) -> Option<String> {
         self.find_input_device(device_id).map(|d| d.name.clone())
     }
 
     /// Get output devices for a specific host
-    pub fn output_devices_for_host(&self, host_id: &str) -> Vec<AudioDeviceInfo> {
+    pub(crate) fn output_devices_for_host(&self, host_id: &str) -> Vec<AudioDeviceInfo> {
         self.output_devices
             .get(host_id)
             .cloned()
@@ -318,7 +321,7 @@ impl AudioDeviceCache {
     }
 
     /// Get input devices for a specific host
-    pub fn input_devices_for_host(&self, host_id: &str) -> Vec<AudioDeviceInfo> {
+    pub(crate) fn input_devices_for_host(&self, host_id: &str) -> Vec<AudioDeviceInfo> {
         self.input_devices.get(host_id).cloned().unwrap_or_default()
     }
 }
@@ -567,11 +570,11 @@ fn find_device_in_host(host: &Host, id: &str, direction: Direction) -> Option<cp
         .filter(|d| direction.default_config(d, &target).is_some())
 }
 
-pub fn find_output_device_in_host(host: &Host, id: &str) -> Option<cpal::Device> {
+pub(crate) fn find_output_device_in_host(host: &Host, id: &str) -> Option<cpal::Device> {
     find_device_in_host(host, id, Direction::Output)
 }
 
-pub fn find_input_device_in_host(host: &Host, id: &str) -> Option<cpal::Device> {
+pub(crate) fn find_input_device_in_host(host: &Host, id: &str) -> Option<cpal::Device> {
     find_device_in_host(host, id, Direction::Input)
 }
 
@@ -586,19 +589,19 @@ const INPUT_RING_BUFFER_FRAMES: usize = 4096;
 const INPUT_RING_BUFFER_SIZE: usize = INPUT_RING_BUFFER_FRAMES * PORT_MAX_LANES;
 
 /// Producer half of the input ring buffer (used by input stream callback)
-pub type InputBufferProducer = ringbuf::HeapProd<f32>;
+pub(crate) type InputBufferProducer = ringbuf::HeapProd<f32>;
 
 /// Consumer half of the input ring buffer (used by output stream callback)
-pub type InputBufferConsumer = ringbuf::HeapCons<f32>;
+pub(crate) type InputBufferConsumer = ringbuf::HeapCons<f32>;
 
 /// Writer for input audio - owns the producer, moved into input stream closure
-pub struct InputBufferWriter {
+pub(crate) struct InputBufferWriter {
     producer: InputBufferProducer,
 }
 
 impl InputBufferWriter {
     /// Write interleaved samples to the ring buffer
-    pub fn write(&mut self, data: &[f32]) {
+    pub(crate) fn write(&mut self, data: &[f32]) {
         for &sample in data {
             // Drop samples if buffer is full (better than blocking)
             let _ = self.producer.try_push(sample);
@@ -607,14 +610,14 @@ impl InputBufferWriter {
 }
 
 /// Reader for input audio - owns the consumer + channel count, moved into output stream closure
-pub struct InputBufferReader {
+pub(crate) struct InputBufferReader {
     consumer: InputBufferConsumer,
     channels: usize,
 }
 
 impl InputBufferReader {
     /// Read one frame of input audio (up to PORT_MAX_LANES samples)
-    pub fn read_frame(&mut self) -> [f32; PORT_MAX_LANES] {
+    pub(crate) fn read_frame(&mut self) -> [f32; PORT_MAX_LANES] {
         let mut result = [0.0f32; PORT_MAX_LANES];
 
         if self.channels == 0 {
@@ -640,7 +643,7 @@ impl InputBufferReader {
 
 /// Create input ring buffer writer and reader
 /// Pass writer to input stream, reader to output stream
-pub fn create_input_ring_buffer(channels: usize) -> (InputBufferWriter, InputBufferReader) {
+pub(crate) fn create_input_ring_buffer(channels: usize) -> (InputBufferWriter, InputBufferReader) {
     let rb = HeapRb::<f32>::new(INPUT_RING_BUFFER_SIZE);
     let (producer, consumer) = rb.split();
     (
@@ -651,14 +654,13 @@ pub fn create_input_ring_buffer(channels: usize) -> (InputBufferWriter, InputBuf
 
 /// A patch graph to build on the main thread, with how and when the audio
 /// thread applies it.
-pub struct PatchSubmission {
+pub(crate) struct PatchSubmission {
     pub graph: PatchGraph,
     pub sample_rate: f32,
-    pub trigger: QueuedTrigger,
     pub update_id: u64,
     pub wav_data: HashMap<String, Arc<modular_core::types::WavData>>,
+    pub drawing_data: HashMap<String, Arc<modular_core::drawing::DrawingTable>>,
     pub transport_meta: Option<TransportMeta>,
-    pub reset_clock: bool,
 }
 
 #[napi(object)]
@@ -686,7 +688,6 @@ impl From<napi::Error> for ApplyPatchError {
 }
 
 use crate::validation::ValidationError;
-use crate::validation::validate_patch;
 
 /// Volts-to-full-scale factor for audio output.
 const AUDIO_OUTPUT_ATTENUATION: f32 = 1.0 / OUTPUT_FULL_SCALE_VOLTS;
@@ -705,213 +706,212 @@ fn safety_clip(x: f32) -> f32 {
     }
 }
 
-const SCOPE_CAPACITY: u32 = 1024;
+pub(crate) use crate::scope_buffer::ScopeBuffer;
+use crate::scope_buffer::{
+    DEFAULT_CV_TIMEBASE_MS, MasterStep, SCOPE_RING_CAPACITY, ScanJob, ScopeMirrors,
+    ScopeSnapshotPlan, align_group_followers, apply_auto_scale_group, prepare_auto_scale_group,
+    scan_for_trigger,
+};
+use crate::scope_swap::{PendingScopeSwap, install_scope_membership};
+use modular_core::types::{ScopeAutoScaleResult, ScopeStats};
 
-use modular_core::types::ScopeStats;
-
-// Adapted from https://github.com/VCVRack/Fundamental/blob/e819498fd388755efcb876b37d1e33fddf4a29ac/src/Scope.cpp
-pub struct ScopeBuffer {
-    sample_counter: u32,
-    skip_rate: u32,
-    trigger_threshold: Option<(f32, ScopeMode)>,
-    trigger: SchmittTrigger,
-    buffer: [[f32; SCOPE_CAPACITY as usize]; 2],
-    buffer_select: bool,
-    recording: bool,
-    buffer_idx: usize,
-    read_idx: usize,
-    /// Set when there is no previous sample to compare against (a new buffer,
-    /// or after a gap): the next sample only seeds the trigger state, since an
-    /// edge against missing history is not a crossing.
-    awaiting_seed: bool,
-    /// The sample pushed before the current one, to locate trigger crossings
-    /// between samples.
-    prev_value: f32,
-    /// Per buffer: how far, in captured samples, the trigger crossing lies
-    /// before the buffer's first sample (0 to 1).
-    trigger_offset: [f32; 2],
+/// Shared live scope buffers and multi-lane groups, protected by one mutex.
+#[derive(Default)]
+pub(crate) struct ScopeState {
+    pub(crate) buffers: HashMap<ScopeBufferKey, ScopeBuffer>,
+    pub(crate) groups: Vec<ScopeGroup>,
 }
 
-fn ms_to_samples(ms: u32, sample_rate: f32) -> u32 {
-    ((ms as f32 / 1000.0) * sample_rate) as u32
+/// Interactive scope control update applied atomically to a scope group.
+#[napi(object)]
+#[derive(Default, Clone, Debug)]
+pub struct ScopeControlUpdate {
+    pub trigger_mode: Option<String>,
+    pub trigger_threshold: Option<f64>,
+    pub timebase_ms: Option<f64>,
+    pub timebase_division: Option<String>,
+    pub trigger_source: Option<ScopeBufferKey>,
+    pub clear_trigger_source: Option<bool>,
 }
 
-// A function that calculates the skip rate needed to capture target samples over total samples
-fn calculate_skip_rate(total_samples: u32) -> u32 {
-    total_samples / SCOPE_CAPACITY
+/// All buffer keys belonging to a single multi-lane `.scope()` call, used on
+/// the audio thread to lock every trace to one master lane's trigger crossings.
+#[derive(Debug, Clone)]
+pub(crate) struct ScopeGroup {
+    pub keys: Vec<ScopeBufferKey>,
+    /// Index into `keys` of the shared trigger master, or `None` for per-lane triggering.
+    pub master_idx: Option<usize>,
 }
 
-impl ScopeBuffer {
-    pub fn new(
-        ms_per_frame: u32,
-        trigger_threshold: Option<(i32, ScopeMode)>,
-        sample_rate: f32,
-    ) -> Self {
-        let trigger_f = trigger_threshold.map(|(t, mode)| ((t as f32) / 1000.0, mode));
-        let thresh_val = trigger_f.map(|(t, _)| t).unwrap_or(0.0);
-        Self {
-            buffer: [[0.0; SCOPE_CAPACITY as usize]; 2],
-            sample_counter: 0,
-            skip_rate: calculate_skip_rate(ms_to_samples(ms_per_frame, sample_rate)),
-            trigger_threshold: trigger_f,
-            trigger: SchmittTrigger::new(thresh_val, thresh_val + 0.001),
-            buffer_select: false,
-            recording: false,
-            buffer_idx: 0,
-            read_idx: 0,
-            awaiting_seed: true,
-            prev_value: 0.0,
-            trigger_offset: [0.0; 2],
-        }
+impl ScopeGroup {
+    pub(crate) fn master_key(&self) -> Option<&ScopeBufferKey> {
+        self.master_idx.and_then(|i| self.keys.get(i))
     }
 
-    /// Called when samples were dropped since the last push. A triggered scope
-    /// abandons its capture in progress so the gap never splices two stretches
-    /// of signal into one trace; it re-arms on the next real crossing.
-    pub fn resync(&mut self) {
-        if self.trigger_threshold.is_some() {
-            self.recording = false;
-            self.trigger.reset();
-            self.awaiting_seed = true;
-        }
+    fn matches(&self, keys: &[ScopeBufferKey]) -> bool {
+        keys.len() == self.keys.len() && self.keys.iter().all(|k| keys.contains(k))
     }
 
-    pub fn push(&mut self, value: f32) {
-        let write_buf = if self.buffer_select { 1 } else { 0 };
-        match self.trigger_threshold {
-            None => {
-                self.trigger.reset();
-                self.recording = true;
-                self.read_idx = self.buffer_idx;
+    fn shares_key(&self, keys: &[ScopeBufferKey]) -> bool {
+        keys.iter().any(|k| self.keys.contains(k))
+    }
+}
+
+/// How [`push_scopes_grouped`] asks its caller to feed one buffer over a sub-range.
+enum ScopePushMode<'a> {
+    Master(&'a mut [MasterStep]),
+    Follower(&'a [MasterStep]),
+    Standalone,
+}
+
+fn push_with_mode(
+    buf: &mut ScopeBuffer,
+    sub: std::ops::Range<usize>,
+    mode: ScopePushMode<'_>,
+    sample: impl Fn(usize) -> f32,
+) {
+    match mode {
+        ScopePushMode::Master(steps) => {
+            for (j, i) in sub.enumerate() {
+                steps[j] = buf.push_as_master(sample(i));
             }
-            Some((threshold, _)) => {
-                let edge = self.trigger.process(value);
-                let seeding = std::mem::take(&mut self.awaiting_seed);
-                if edge && !seeding && !self.recording {
-                    self.trigger.reset();
-                    self.recording = true;
-                    self.buffer_idx = 0;
-                    self.read_idx = 0;
-                    self.sample_counter = 0;
-                    // The crossing lies `frac` of the way from the previous
-                    // sample to this one, which becomes the capture's first.
-                    let rise = value - self.prev_value;
-                    let frac = if rise > 0.0 {
-                        ((threshold - self.prev_value) / rise).clamp(0.0, 1.0)
-                    } else {
-                        1.0
-                    };
-                    self.trigger_offset[write_buf] = (1.0 - frac) / (self.skip_rate + 1) as f32;
+        }
+        ScopePushMode::Follower(steps) => {
+            for (j, i) in sub.enumerate() {
+                buf.push_as_follower(sample(i), steps[j]);
+            }
+        }
+        ScopePushMode::Standalone => {
+            buf.push_block(sub, sample);
+        }
+    }
+}
+
+/// Push slots `range` into every scope buffer in `scopes`, driving grouped
+/// master/follower lanes in sample-exact lockstep in 256-sample chunks and
+/// falling back to standalone pushing if a group's master cannot be resolved.
+/// A key shared by overlapping groups is pushed once per chunk, by the first
+/// group that drives it. Zero heap allocation (audio-thread safe).
+fn push_scopes_grouped(
+    scopes: &mut HashMap<ScopeBufferKey, ScopeBuffer>,
+    groups: &[ScopeGroup],
+    range: std::ops::Range<usize>,
+    mut drive: impl FnMut(
+        &ScopeBufferKey,
+        &mut ScopeBuffer,
+        std::ops::Range<usize>,
+        ScopePushMode<'_>,
+    ) -> bool,
+) {
+    static PASS: AtomicU64 = AtomicU64::new(1);
+    if range.is_empty() {
+        return;
+    }
+    let mut steps = [MasterStep::Waiting; 256];
+    let mut pos = range.start;
+    while pos < range.end {
+        let chunk_end = range.end.min(pos + steps.len());
+        let chunk_len = chunk_end - pos;
+        let pass = PASS.fetch_add(1, Ordering::Relaxed);
+
+        for group in groups {
+            let Some(master_key) = group.master_key() else {
+                continue;
+            };
+            let chunk_ok = scopes
+                .get_mut(master_key)
+                .filter(|b| b.push_mark != pass)
+                .is_some_and(|master_buf| {
+                    let ok = drive(
+                        master_key,
+                        master_buf,
+                        pos..chunk_end,
+                        ScopePushMode::Master(&mut steps[..chunk_len]),
+                    );
+                    if ok {
+                        master_buf.push_mark = pass;
+                    }
+                    ok
+                });
+            if !chunk_ok {
+                continue;
+            }
+            for key in &group.keys {
+                if key == master_key {
+                    continue;
+                }
+                if let Some(buf) = scopes.get_mut(key)
+                    && buf.push_mark != pass
+                {
+                    drive(
+                        key,
+                        buf,
+                        pos..chunk_end,
+                        ScopePushMode::Follower(&steps[..chunk_len]),
+                    );
+                    buf.push_mark = pass;
                 }
             }
         }
-        self.prev_value = value;
 
-        self.buffer_idx %= SCOPE_CAPACITY as usize;
-        self.read_idx %= SCOPE_CAPACITY as usize;
+        for (key, buffer) in scopes.iter_mut() {
+            if buffer.push_mark == pass {
+                continue;
+            }
+            drive(key, buffer, pos..chunk_end, ScopePushMode::Standalone);
+            buffer.push_mark = pass;
+        }
+        pos = chunk_end;
+    }
+}
 
-        if self.recording {
-            if self.sample_counter == 0 {
-                self.buffer[write_buf][self.buffer_idx] = value;
-                self.buffer_idx += 1;
-                if self.buffer_idx >= SCOPE_CAPACITY as usize {
-                    match self.trigger_threshold {
-                        Some((_, ScopeMode::Wait)) => {
-                            self.recording = false;
-                            self.buffer_select = !self.buffer_select;
-                        }
-                        Some((_, ScopeMode::Roll)) => {
-                            self.recording = false;
-                        }
-                        None => { /* keep recording continuously */ }
+/// Convert a detected audio frequency (Hz) to the nearest MIDI note number
+/// (A4 = 440 Hz = MIDI 69, C4 = MIDI 60).
+fn hz_to_midi(hz: f64) -> i32 {
+    (69.0 + 12.0 * (hz / 440.0).log2()).round() as i32
+}
+
+/// Populate `chord_name` on every lane of each multi-lane scope group when 2+
+/// distinct pitches sound across the group, using the same mini-notation chord
+/// namer as `.pianoroll()`.
+fn populate_scope_group_chords(
+    entries: &mut [(ScopeBufferKey, Float32Array, ScopeStats)],
+    group_keys: &[Vec<ScopeBufferKey>],
+) {
+    if group_keys.is_empty() || entries.is_empty() {
+        return;
+    }
+    let index_by_key: HashMap<ScopeBufferKey, usize> = entries
+        .iter()
+        .enumerate()
+        .map(|(i, (k, _, _))| (k.clone(), i))
+        .collect();
+
+    let mut midis: Vec<i32> = Vec::new();
+    let mut indices: Vec<usize> = Vec::new();
+    for keys in group_keys {
+        midis.clear();
+        indices.clear();
+        for key in keys {
+            if let Some(&idx) = index_by_key.get(key) {
+                indices.push(idx);
+                if let Some(hz) = entries[idx].2.detected_hz
+                    && hz >= 20.0
+                    && hz.is_finite()
+                {
+                    let midi = hz_to_midi(hz);
+                    if !midis.contains(&midi) {
+                        midis.push(midi);
                     }
                 }
             }
-            self.sample_counter += 1;
-            if self.sample_counter > self.skip_rate {
-                self.sample_counter = 0;
+        }
+        if midis.len() >= 2
+            && let Some(name) = modular_core::dsp::chord_naming::name_notes(&midis)
+        {
+            for &idx in &indices {
+                entries[idx].2.chord_name = Some(name.clone());
             }
-        }
-    }
-
-    /// Push slots `range` of a tap in order; equivalent to calling `push` on
-    /// each. A free-running scope keeps its cursor in locals across the block;
-    /// a triggered one goes through `push` because the trigger sees every
-    /// sample.
-    pub fn push_block(&mut self, range: std::ops::Range<usize>, sample: impl Fn(usize) -> f32) {
-        if self.trigger_threshold.is_some() {
-            for i in range {
-                self.push(sample(i));
-            }
-            return;
-        }
-        if range.is_empty() {
-            return;
-        }
-        self.trigger.reset();
-        self.recording = true;
-        let skip = self.skip_rate;
-        let mut idx = self.buffer_idx;
-        let mut last_start = idx;
-        let mut counter = self.sample_counter;
-        let range_end = range.end;
-        let buf = &mut self.buffer[if self.buffer_select { 1 } else { 0 }];
-        for i in range {
-            last_start = idx;
-            idx %= SCOPE_CAPACITY as usize;
-            if counter == 0 {
-                buf[idx] = sample(i);
-                idx += 1;
-            }
-            counter += 1;
-            if counter > skip {
-                counter = 0;
-            }
-        }
-        self.buffer_idx = idx;
-        self.read_idx = last_start % SCOPE_CAPACITY as usize;
-        self.sample_counter = counter;
-        self.prev_value = sample(range_end - 1);
-    }
-
-    fn read_buffer_idx(&self) -> usize {
-        let write_buf = if self.buffer_select { 1 } else { 0 };
-        let other_buf = if write_buf == 0 { 1 } else { 0 };
-        match self.trigger_threshold {
-            Some((_, ScopeMode::Wait)) => other_buf,
-            Some((_, ScopeMode::Roll)) => write_buf,
-            None => write_buf,
-        }
-    }
-
-    pub fn get_buffer(&self) -> Float32Array {
-        Float32Array::new(self.buffer[self.read_buffer_idx()].to_vec())
-    }
-
-    pub fn compute_stats(&self) -> ScopeStats {
-        let buf = &self.buffer[self.read_buffer_idx()];
-        let mut min = f32::MAX;
-        let mut max = f32::MIN;
-        for &val in buf.iter() {
-            if val < min {
-                min = val;
-            }
-            if val > max {
-                max = val;
-            }
-        }
-        if min == f32::MAX {
-            min = 0.0;
-        }
-        if max == f32::MIN {
-            max = 0.0;
-        }
-        ScopeStats {
-            min: min as f64,
-            max: max as f64,
-            peak_to_peak: (max - min) as f64,
-            read_offset: self.read_idx as u32,
-            trigger_offset: self.trigger_offset[self.read_buffer_idx()] as f64,
         }
     }
 }
@@ -921,7 +921,7 @@ impl ScopeBuffer {
 /// instead of leaving a gap. Built on the main thread with room for one block
 /// per tap; the audio thread only writes into it.
 #[derive(Default)]
-pub struct ScopeStash {
+pub(crate) struct ScopeStash {
     /// Scope keys in a fixed order: `samples` holds one block per key, in turn.
     taps: Vec<ScopeBufferKey>,
     samples: Vec<f32>,
@@ -933,7 +933,7 @@ pub struct ScopeStash {
 }
 
 impl ScopeStash {
-    pub fn new(taps: Vec<ScopeBufferKey>, block_size: usize) -> Self {
+    pub(crate) fn new(taps: Vec<ScopeBufferKey>, block_size: usize) -> Self {
         Self {
             samples: vec![0.0; taps.len() * block_size],
             taps,
@@ -943,18 +943,18 @@ impl ScopeStash {
         }
     }
 
-    /// Record block slots `range` while the collection is locked elsewhere.
-    /// `value` reads a tap at a block slot, or `None` if its module is gone.
-    pub fn stash(
+    /// Record `len` block slots while the collection is locked elsewhere.
+    /// `fill` resolves one tap once and writes `len` samples into `dst`,
+    /// returning `false` if its module is gone.
+    pub(crate) fn stash(
         &mut self,
-        range: std::ops::Range<usize>,
-        mut value: impl FnMut(&ScopeBufferKey, usize) -> Option<f32>,
+        len: usize,
+        mut fill: impl FnMut(&ScopeBufferKey, &mut [f32]) -> bool,
     ) {
         if self.taps.is_empty() {
             return;
         }
-        let n = range.len();
-        if self.len > 0 || n > self.block_size {
+        if self.len > 0 || len > self.block_size {
             self.overflowed = true;
             return;
         }
@@ -963,38 +963,39 @@ impl ScopeStash {
             .iter()
             .zip(self.samples.chunks_exact_mut(self.block_size))
         {
-            for (d, i) in dst.iter_mut().zip(range.clone()) {
-                match value(key, i) {
-                    Some(v) => *d = v,
-                    None => {
-                        self.overflowed = true;
-                        return;
-                    }
-                }
+            if !fill(key, &mut dst[..len]) {
+                self.overflowed = true;
+                return;
             }
         }
-        self.len = n;
+        self.len = len;
     }
 
-    /// Push whatever was stashed into `scopes`, which the caller holds locked.
-    /// If samples were lost outright, every buffer resyncs instead.
-    pub fn settle(&mut self, scopes: &mut HashMap<ScopeBufferKey, ScopeBuffer>) {
+    /// Push whatever was stashed into `scopes`, which the caller holds locked,
+    /// preserving master/follower lockstep across `groups`. If samples were
+    /// lost outright, every buffer resyncs instead.
+    pub(crate) fn settle(
+        &mut self,
+        scopes: &mut HashMap<ScopeBufferKey, ScopeBuffer>,
+        groups: &[ScopeGroup],
+    ) {
         if std::mem::take(&mut self.overflowed) {
             for buffer in scopes.values_mut() {
                 buffer.resync();
             }
         } else if self.len > 0 {
-            for (key, stashed) in self
-                .taps
-                .iter()
-                .zip(self.samples.chunks_exact(self.block_size))
-            {
-                if let Some(buffer) = scopes.get_mut(key) {
-                    for &v in &stashed[..self.len] {
-                        buffer.push(v);
-                    }
-                }
-            }
+            let taps = &self.taps;
+            let samples = &self.samples;
+            let block_size = self.block_size;
+            push_scopes_grouped(scopes, groups, 0..self.len, |key, buf, sub, mode| {
+                let Some(idx) = taps.iter().position(|k| k == key) else {
+                    return false;
+                };
+                let base = idx * block_size;
+                let slice = &samples[base + sub.start..base + sub.end];
+                push_with_mode(buf, 0..slice.len(), mode, |i| slice[i]);
+                true
+            });
         }
         self.len = 0;
     }
@@ -1003,7 +1004,7 @@ impl ScopeStash {
 /// Per-out-group loudness accumulator. Constructed on the main thread (the
 /// strings allocate there); `accumulate` runs on the audio thread and must
 /// not allocate.
-pub struct VuMeterState {
+pub(crate) struct VuMeterState {
     pub module_id: String,
     pub port_name: String,
     /// 1 (mono) or 2 (stereo).
@@ -1052,7 +1053,7 @@ impl VuLevels {
 }
 
 impl VuMeterState {
-    pub fn new(spec: &modular_core::types::VuMeterSpec, sample_rate: f32) -> Self {
+    pub(crate) fn new(spec: &modular_core::types::VuMeterSpec, sample_rate: f32) -> Self {
         Self {
             module_id: spec.module_id.clone(),
             port_name: spec.port_name.clone(),
@@ -1069,13 +1070,13 @@ impl VuMeterState {
 
     /// Carry running levels over from this meter's predecessor so a patch
     /// update doesn't blink the display.
-    pub fn transfer_levels_from(&mut self, prev: &VuMeterState) {
+    pub(crate) fn transfer_levels_from(&mut self, prev: &VuMeterState) {
         self.levels.rms_sq = prev.levels.rms_sq;
         self.levels.window_peak = prev.levels.window_peak;
     }
 
     /// Snapshot the current levels and reset the peak window. Main thread only.
-    pub fn take_frame(&mut self) -> modular_core::types::VuMeterFrame {
+    pub(crate) fn take_frame(&mut self) -> modular_core::types::VuMeterFrame {
         let frame = modular_core::types::VuMeterFrame {
             module_id: self.module_id.clone(),
             rms: (0..self.channels)
@@ -1222,19 +1223,14 @@ mod scope_buffer_tests {
     use super::{ScopeBuffer, ScopeMode};
 
     fn assert_same(a: &ScopeBuffer, b: &ScopeBuffer) {
-        assert_eq!(a.buffer[0].map(f32::to_bits), b.buffer[0].map(f32::to_bits));
-        assert_eq!(a.buffer[1].map(f32::to_bits), b.buffer[1].map(f32::to_bits));
-        assert_eq!(a.buffer_idx, b.buffer_idx);
-        assert_eq!(a.read_idx, b.read_idx);
-        assert_eq!(a.sample_counter, b.sample_counter);
-        assert_eq!(a.recording, b.recording);
-        assert_eq!(a.buffer_select, b.buffer_select);
+        assert_eq!(a.total_written, b.total_written);
+        assert_eq!(a.continuous_start, b.continuous_start);
+        assert_eq!(a.pending_trigger, b.pending_trigger);
+        assert_eq!(a.completed_capture, b.completed_capture);
         assert_eq!(a.awaiting_seed, b.awaiting_seed);
+        assert_eq!(a.frozen, b.frozen);
         assert_eq!(a.prev_value.to_bits(), b.prev_value.to_bits());
-        assert_eq!(
-            a.trigger_offset.map(f32::to_bits),
-            b.trigger_offset.map(f32::to_bits)
-        );
+        assert_eq!(a.get_buffer().to_vec(), b.get_buffer().to_vec());
     }
 
     #[test]
@@ -1243,14 +1239,25 @@ mod scope_buffer_tests {
         let signal = |n: usize| 3.0 * (n as f32 * 0.013).sin();
         for trigger in [
             None,
-            Some((500, ScopeMode::Wait)),
-            Some((500, ScopeMode::Roll)),
+            Some((500, ScopeMode::Trig)),
+            Some((500, ScopeMode::Single)),
         ] {
             for ms_per_frame in [10, 100] {
-                let mut per_sample = ScopeBuffer::new(ms_per_frame, trigger, sample_rate);
-                let mut per_block = ScopeBuffer::new(ms_per_frame, trigger, sample_rate);
-                // Uneven block lengths so blocks straddle the buffer wrap
-                // and the skip counter's period.
+                let mut per_sample = ScopeBuffer::new_with_options(
+                    ms_per_frame,
+                    trigger,
+                    None,
+                    modular_core::types::OutputType::Cv,
+                    sample_rate,
+                );
+                let mut per_block = ScopeBuffer::new_with_options(
+                    ms_per_frame,
+                    trigger,
+                    None,
+                    modular_core::types::OutputType::Cv,
+                    sample_rate,
+                );
+                // Uneven block lengths so blocks straddle the ring wraparound.
                 let mut start = 0;
                 for len in [1, 256, 77, 1024, 513, 3, 2048]
                     .into_iter()
@@ -1267,6 +1274,78 @@ mod scope_buffer_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod grouped_push_tests {
+    use super::{ScopeBuffer, ScopeGroup, ScopePushMode, push_scopes_grouped};
+    use modular_core::types::{OutputType, ScopeBufferKey};
+    use std::collections::HashMap;
+
+    fn key(id: &str) -> ScopeBufferKey {
+        super::tests::scope_key(id)
+    }
+
+    /// Push one block, the master tap of `missing` unresolvable, and return
+    /// each key's (master, follower, standalone) push counts.
+    fn push_once(groups: &[ScopeGroup], missing: &str) -> HashMap<String, (usize, usize, usize)> {
+        let mut scopes: HashMap<ScopeBufferKey, ScopeBuffer> = groups
+            .iter()
+            .flat_map(|g| g.keys.iter())
+            .map(|k| {
+                let buf = ScopeBuffer::new_with_options(100, None, None, OutputType::Cv, 48_000.0);
+                (k.clone(), buf)
+            })
+            .collect();
+        let mut counts: HashMap<String, (usize, usize, usize)> = HashMap::new();
+        push_scopes_grouped(&mut scopes, groups, 0..64, |k, _, _, mode| {
+            if k.module_id == missing {
+                return false;
+            }
+            let entry = counts.entry(k.module_id.clone()).or_default();
+            match mode {
+                ScopePushMode::Master(_) => entry.0 += 1,
+                ScopePushMode::Follower(_) => entry.1 += 1,
+                ScopePushMode::Standalone => entry.2 += 1,
+            }
+            true
+        });
+        counts
+    }
+
+    fn pair(master: &str, follower: &str) -> ScopeGroup {
+        ScopeGroup {
+            keys: vec![key(master), key(follower)],
+            master_idx: Some(0),
+        }
+    }
+
+    #[test]
+    fn every_key_is_pushed_once_however_many_groups() {
+        let groups: Vec<ScopeGroup> = (0..200)
+            .map(|i| pair(&format!("m{i}"), &format!("f{i}")))
+            .collect();
+        let counts = push_once(&groups, "m150");
+        for i in 0..200 {
+            let (m, f) = (&counts.get(&format!("m{i}")), &counts[&format!("f{i}")]);
+            if i == 150 {
+                assert_eq!(*m, None, "an unresolved master is never pushed");
+                assert_eq!(*f, (0, 0, 1), "its follower falls back to standalone");
+            } else {
+                assert_eq!(*m, Some(&(1, 0, 0)), "m{i}");
+                assert_eq!(*f, (0, 1, 0), "f{i}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_key_shared_by_two_groups_follows_the_first() {
+        let groups = vec![pair("a", "shared"), pair("b", "shared")];
+        let counts = push_once(&groups, "");
+        assert_eq!(counts["shared"], (0, 1, 0));
+        assert_eq!(counts["a"], (1, 0, 0));
+        assert_eq!(counts["b"], (1, 0, 0));
     }
 }
 
@@ -1320,22 +1399,22 @@ mod vu_meter_state_tests {
 // ============================================================================
 
 /// Producer end of the command queue (main thread → audio thread)
-pub type CommandProducer = RtrbProducer<GraphCommand>;
+pub(crate) type CommandProducer = RtrbProducer<GraphCommand>;
 /// Consumer end of the command queue (audio thread ← main thread)
-pub type CommandConsumer = RtrbConsumer<GraphCommand>;
+pub(crate) type CommandConsumer = RtrbConsumer<GraphCommand>;
 
 /// Producer end of the error queue (audio thread → main thread)
-pub type ErrorProducer = RtrbProducer<AudioError>;
+pub(crate) type ErrorProducer = RtrbProducer<AudioError>;
 /// Consumer end of the error queue (main thread ← audio thread)
-pub type ErrorConsumer = RtrbConsumer<AudioError>;
+pub(crate) type ErrorConsumer = RtrbConsumer<AudioError>;
 
 /// Producer end of the garbage queue (audio thread → main thread)
-pub type GarbageProducer = RtrbProducer<GarbageItem>;
+pub(crate) type GarbageProducer = RtrbProducer<GarbageItem>;
 /// Consumer end of the garbage queue (main thread ← audio thread)
-pub type GarbageConsumer = RtrbConsumer<GarbageItem>;
+pub(crate) type GarbageConsumer = RtrbConsumer<GarbageItem>;
 
 /// Create the command, error, and garbage queues for audio thread communication
-pub fn create_audio_channels() -> (
+pub(crate) fn create_audio_channels() -> (
     CommandProducer,
     CommandConsumer,
     ErrorProducer,
@@ -1361,7 +1440,7 @@ pub fn create_audio_channels() -> (
 // ============================================================================
 
 /// Main thread handle for audio state. Sends commands to audio thread.
-pub struct AudioState {
+pub(crate) struct AudioState {
     commands: Mutex<CommandSender>,
     /// Error queue consumer (main thread ← audio thread)
     error_rx: Mutex<ErrorConsumer>,
@@ -1369,8 +1448,12 @@ pub struct AudioState {
     garbage_rx: Mutex<GarbageConsumer>,
     /// Stopped flag - shared with audio thread for quick reads
     stopped: Arc<AtomicBool>,
-    /// Scope collection - shared with audio thread for UI reads
-    scope_collection: Arc<Mutex<HashMap<ScopeBufferKey, ScopeBuffer>>>,
+    /// Live scope buffers and multi-lane groups - shared with audio thread
+    scopes: Arc<Mutex<ScopeState>>,
+    /// Main-thread copies of the scope rings that display snapshots render from.
+    scope_mirrors: Mutex<ScopeMirrors>,
+    /// Recycled 1 MiB scope rings reclaimed from displaced patch updates.
+    scope_ring_pool: Mutex<Vec<Box<[f32]>>>,
     /// VU meter collection - shared with audio thread for UI reads. Replaced
     /// wholesale on patch updates; entries are in the patch's display order.
     vu_collection: Arc<Mutex<Vec<VuMeterState>>>,
@@ -1394,10 +1477,10 @@ pub struct AudioState {
     /// build the editor JSON in `get_module_states`. Single lock for `&self`
     /// mutation; the audio thread never touches it. See [`ModuleStateMetaCache`].
     module_state_meta: Mutex<ModuleStateMetaCache>,
-    /// What each built patch not yet superseded settled, by update id and
-    /// whether it applies at once, so a module rebuilt on its own settles as
-    /// the patch it lands in did.
-    patch_settlements: Mutex<Vec<(u64, bool, modular_core::patch::Settlement)>>,
+    /// The built patches an edit can still reach (the playing one first, then
+    /// any queued), and the edits a patch update still compiling must apply
+    /// again. Main thread only.
+    patch_edits: Mutex<PatchEditState>,
     /// The last successfully built editor-state JSON, served when a poll loses
     /// the `module_states` try_lock race with the audio thread — so contention
     /// reads as an unchanged poll, never as "all modules removed". Shared via
@@ -1428,13 +1511,23 @@ pub struct AudioState {
     module_profiling_enable_count: Arc<AtomicU32>,
 }
 
-/// A module rebuilt on its own, with the update id of the patch it was
-/// settled for.
-pub type RebuiltModule = (Box<dyn modular_core::types::Sampleable>, u64);
+/// A module rebuilt on its own for one patch.
+pub(crate) struct RebuiltModule {
+    /// Its id in that patch.
+    pub(crate) id: String,
+    pub(crate) module: Box<dyn modular_core::types::Sampleable>,
+    /// That patch's update id.
+    pub(crate) update_id: u64,
+    /// True when the patch is still waiting for a bar or beat rather than
+    /// playing now.
+    pub(crate) queued: bool,
+    /// The params it was built from.
+    pub(crate) params: serde_json::Value,
+}
 
 impl AudioState {
     /// Create a new AudioState with command queue channels
-    pub fn new_with_channels(
+    pub(crate) fn new_with_channels(
         command_tx: CommandProducer,
         error_rx: ErrorConsumer,
         garbage_rx: GarbageConsumer,
@@ -1448,7 +1541,9 @@ impl AudioState {
             error_rx: Mutex::new(error_rx),
             garbage_rx: Mutex::new(garbage_rx),
             stopped: Arc::new(AtomicBool::new(true)),
-            scope_collection: Arc::new(Mutex::new(HashMap::new())),
+            scopes: Arc::new(Mutex::new(ScopeState::default())),
+            scope_mirrors: Mutex::new(ScopeMirrors::default()),
+            scope_ring_pool: Mutex::new(Vec::new()),
             vu_collection: Arc::new(Mutex::new(Vec::new())),
             recording_feed: Arc::new(Mutex::new(None)),
             recording_session: Mutex::new(None),
@@ -1457,7 +1552,7 @@ impl AudioState {
             audio_budget_meter: Arc::new(AudioBudgetMeter::default()),
             module_states: Arc::new(Mutex::new(HashMap::new())),
             module_state_meta: Mutex::new(ModuleStateMetaCache::default()),
-            patch_settlements: Mutex::new(Vec::new()),
+            patch_edits: Mutex::default(),
             module_states_snapshot: Mutex::new(Arc::new(HashMap::new())),
             midi_manager,
             transport_meter: Arc::new(TransportMeter::default()),
@@ -1468,79 +1563,174 @@ impl AudioState {
         }
     }
 
-    /// Drop the settlements no module can land in any more, leaving first the
-    /// one a module rebuilt now lands in, if any. The command queue delivers
-    /// a rebuilt module after every update sent before it, so it lands in the
-    /// newest update that applies at once, or else in the last applied one;
-    /// one waiting for a bar or beat has not taken over yet.
-    fn prune_settlements(
-        &self,
-        patches: &mut Vec<(u64, bool, modular_core::patch::Settlement)>,
-    ) -> bool {
-        let applied = self.transport_meter.read_applied_update_id();
-        let lands_in = patches
-            .iter()
-            .rposition(|(update_id, immediate, _)| *immediate || *update_id <= applied);
-        if let Some(lands_in) = lands_in {
-            patches.drain(..lands_in);
-        }
-        lands_in.is_some()
+    /// Prune `state` against the updates the audio thread has applied or
+    /// cancelled (see [`PatchEditState::prune`]). Returns false when no patch
+    /// has taken over yet.
+    fn prune_patches(&self, state: &mut PatchEditState) -> bool {
+        state.prune(
+            self.transport_meter.read_applied_update_id(),
+            self.transport_meter.read_cancelled_update_id(),
+        )
     }
 
-    /// Build module `id` on its own from `params`, once for each patch the
-    /// edit belongs in, each settled as that patch settled its predecessor and
-    /// paired with its update id: the one a module sent now lands in, and the
-    /// newest still waiting for its bar or beat, so the edit outlives that
-    /// swap. Empty before any patch is built. Main thread.
-    pub fn rebuild_module(
+    /// Mark any queued patch as cancelled, so no edit sent from now on
+    /// reaches it.
+    pub(crate) fn mark_queued_cancel(&self) {
+        let mut state = self.patch_edits.lock();
+        if self.prune_patches(&mut state) {
+            state.cancel_queued();
+        }
+    }
+
+    /// Rebuild module `id` (an id in the playing patch, or in an immediate
+    /// update about to play) with `ops` applied, once for each patch the edit
+    /// reaches (see [`PatchEditState::targets`]). Each copy starts from that
+    /// patch's params for the module and is connected as that patch settled.
+    /// A patch is skipped when it has no module of `module_type` at that id
+    /// or `ops` change nothing in it. Empty before any patch has taken over.
+    /// Main thread.
+    fn rebuild_module_in(
         &self,
+        state: &mut PatchEditState,
         id: &str,
         module_type: &str,
-        params: serde_json::Value,
+        ops: &[crate::param_edits::ParamOp],
         sample_rate: f32,
     ) -> std::result::Result<Vec<RebuiltModule>, String> {
         let constructors = modular_core::dsp::get_constructors();
         let constructor = constructors
             .get(module_type)
             .ok_or_else(|| format!("Unknown module type: {module_type}"))?;
-        let mut patches = self.patch_settlements.lock();
-        if !self.prune_settlements(&mut patches) {
+        if !self.prune_patches(state) {
             return Ok(Vec::new());
         }
-        let last = patches.len() - 1;
-        let targets = if last == 0 { vec![0] } else { vec![0, last] };
-        // A patch that leaves an output this module reads disconnected cannot
-        // take it; the edit still lands in any other patch it belongs in.
-        let mut disconnected = None;
-        let mut rebuilt = Vec::with_capacity(targets.len());
-        for index in targets {
-            let (update_id, _, settlement) = &patches[index];
-            let mut deserialized =
-                crate::params_cache::deserialize_params(module_type, params.clone(), false)
-                    .map_err(|e| format!("Failed to deserialize params for {module_type}: {e}"))?;
-            let mode = settlement.prepare_rebuilt(id, &mut deserialized)?;
-            let module = constructor(id, sample_rate, deserialized, self.block_size, mode)
-                .map_err(|e| format!("Failed to create module {id}: {e}"))?;
-            if let Some(cable) = settlement.disconnected_read(module.as_ref()) {
-                disconnected.get_or_insert(cable);
-                continue;
-            }
-            settlement.settle_rebuilt(id, module.as_ref());
-            rebuilt.push((module, *update_id));
+        let mut rebuilt = Vec::new();
+        for target in state.targets(id) {
+            rebuilt.extend(self.rebuild_in(constructor, target, module_type, ops, sample_rate)?);
         }
-        match disconnected {
-            Some(cable) if rebuilt.is_empty() => Err(format!(
-                "{id} reads {}.{}, which the patch leaves disconnected; \
-                 run the patch to connect it",
-                cable.module, cable.port
-            )),
-            _ => Ok(rebuilt),
+        state.commit(&rebuilt);
+        Ok(rebuilt)
+    }
+
+    /// Rebuild a module with `ops` applied to its params in one patch, given
+    /// as the patch, the module's id there and whether the patch is queued.
+    /// `None` when the patch has no module of `module_type` at that id, when
+    /// `ops` change nothing in it, or when a queued patch cannot build the
+    /// edited module and so keeps the one it has. The caller stores the
+    /// params with [`PatchEditState::commit`]. Main thread.
+    fn rebuild_in(
+        &self,
+        constructor: &modular_core::types::SampleableConstructor,
+        (patch, id, queued): (&SettledPatch, &str, bool),
+        module_type: &str,
+        ops: &[crate::param_edits::ParamOp],
+        sample_rate: f32,
+    ) -> std::result::Result<Option<RebuiltModule>, String> {
+        let Some((id, params)) = patch.edited(id, module_type, ops) else {
+            return Ok(None);
+        };
+        let module = match self.build_rebuilt(
+            constructor,
+            &patch.settlement,
+            id,
+            module_type,
+            params.clone(),
+            sample_rate,
+        ) {
+            Ok(module) => module,
+            Err(_) if queued => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        patch.settlement.settle_rebuilt(id, module.as_ref());
+        Ok(Some(RebuiltModule {
+            id: id.to_string(),
+            module,
+            update_id: patch.update_id,
+            queued,
+            params,
+        }))
+    }
+
+    /// Build module `id` of `module_type` from `params`, prepared as
+    /// `settlement` prepared the module it replaces. Main thread.
+    fn build_rebuilt(
+        &self,
+        constructor: &modular_core::types::SampleableConstructor,
+        settlement: &modular_core::patch::Settlement,
+        id: &str,
+        module_type: &str,
+        params: serde_json::Value,
+        sample_rate: f32,
+    ) -> std::result::Result<Box<dyn modular_core::types::Sampleable>, String> {
+        let mut deserialized = crate::params_cache::deserialize_params(module_type, params, false)
+            .map_err(|e| format!("Failed to deserialize params for {module_type}: {e}"))?;
+        let mode = modular_core::prepare_rebuilt(settlement, id, &mut deserialized)?;
+        constructor(id, sample_rate, deserialized, self.block_size, mode)
+            .map_err(|e| format!("Failed to create module {id}: {e}"))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn rebuild_module(
+        &self,
+        id: &str,
+        module_type: &str,
+        ops: &[crate::param_edits::ParamOp],
+        sample_rate: f32,
+    ) -> std::result::Result<Vec<RebuiltModule>, String> {
+        let mut state = self.patch_edits.lock();
+        self.rebuild_module_in(&mut state, id, module_type, ops, sample_rate)
+    }
+
+    /// Rebuild module `id` with `ops` applied, and store the edit so a patch
+    /// update still compiling (stamped earlier) applies it again when it
+    /// arrives. Main thread.
+    pub(crate) fn edit_module(
+        &self,
+        id: String,
+        module_type: String,
+        ops: Vec<crate::param_edits::ParamOp>,
+        sample_rate: f32,
+    ) -> std::result::Result<Vec<RebuiltModule>, String> {
+        let mut state = self.patch_edits.lock();
+        let rebuilt = self.rebuild_module_in(&mut state, &id, &module_type, &ops, sample_rate)?;
+        state.edits.record(id, module_type, ops);
+        Ok(rebuilt)
+    }
+
+    /// The current params, edits included, of each of `ids` in the patch that
+    /// is playing, or that an immediate update is about to play. Ids with no
+    /// module there are left out. Main thread.
+    pub(crate) fn module_params(&self, ids: &[String]) -> HashMap<String, serde_json::Value> {
+        let mut state = self.patch_edits.lock();
+        if !self.prune_patches(&mut state) {
+            return HashMap::new();
         }
+        state.module_params(ids)
+    }
+
+    /// Take the next stamp for a patch update whose source is being read now;
+    /// edits stamped later are applied over it when it arrives.
+    pub(crate) fn begin_patch_update(&self) -> u64 {
+        self.patch_edits.lock().edits.begin_update()
+    }
+
+    /// Apply to `graph` every stored edit stamped after `stamp`, where the
+    /// edited params still deserialize for the module's type; elsewhere the
+    /// module keeps `graph`'s params. `graph`'s id renames must be relative to
+    /// the patch playing now. Main thread.
+    pub(crate) fn apply_param_edits(&self, graph: &mut PatchGraph, stamp: u64) {
+        let mut state = self.patch_edits.lock();
+        self.prune_patches(&mut state);
+        state
+            .edits
+            .apply_newer(graph, stamp, |module_type, params| {
+                crate::params_cache::deserialize_params(module_type, params.clone(), true).is_ok()
+            });
     }
 
     /// True if the audio callback has caught a panic and is now emitting silence.
     /// Recovery requires recreating the Synthesizer.
-    pub fn is_audio_thread_panicked(&self) -> bool {
+    pub(crate) fn is_audio_thread_panicked(&self) -> bool {
         self.audio_thread_panicked.load(Ordering::SeqCst)
     }
 
@@ -1570,14 +1760,16 @@ impl AudioState {
     }
 
     /// Drain deferred deallocations from the audio thread.
-    /// Items are simply dropped on the main thread where allocation/deallocation is safe.
+    /// Items are simply dropped off the audio thread, where deallocation is safe.
     /// Also drains the error queue: an error's payload can carry a garbage item
     /// that overflowed the garbage queue, so dropping it here (with a log line)
     /// is part of the same off-audio-thread deallocation contract.
-    pub fn drain_garbage(&self) {
+    pub(crate) fn drain_garbage(&self) {
         let mut rx = self.garbage_rx.lock();
-        while let Ok(_item) = rx.pop() {
-            // Item is dropped here on the main thread - this is the whole point
+        while let Ok(item) = rx.pop() {
+            if let GarbageItem::PatchUpdate(update) = item {
+                self.pool_scope_rings(*update);
+            }
         }
         drop(rx);
         let mut errors = self.error_rx.lock();
@@ -1586,7 +1778,18 @@ impl AudioState {
         }
     }
 
-    pub fn take_audio_thread_budget_snapshot_and_reset(&self) -> AudioBudgetSnapshot {
+    /// Keep `update`'s scope rings for later prepares to reuse, and free the rest of it.
+    fn pool_scope_rings(&self, update: PatchUpdate) {
+        const MAX_POOLED_SCOPE_RINGS: usize = 32;
+        let mut pool = self.scope_ring_pool.lock();
+        for buf in update.scope_next.buffers.into_values() {
+            if pool.len() < MAX_POOLED_SCOPE_RINGS && buf.ring.len() == SCOPE_RING_CAPACITY {
+                pool.push(buf.ring);
+            }
+        }
+    }
+
+    pub(crate) fn take_audio_thread_budget_snapshot_and_reset(&self) -> AudioBudgetSnapshot {
         self.audio_budget_meter.take_snapshot(
             self.sample_rate as f64,
             self.channels.load(Ordering::Relaxed) as f64,
@@ -1596,37 +1799,36 @@ impl AudioState {
     /// Stop transport. Flips the atomic immediately (stop is synchronous by
     /// design — no quantize) and notifies the audio thread so it can tear down
     /// pending_start and propagate to Link.
-    pub fn request_stop(&self) {
+    pub(crate) fn request_stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
         let _ = self.send_command(GraphCommand::Stop);
+        self.patch_edits.lock().patches.clear();
     }
 
     /// Request transport start. Does NOT flip the atomic — the audio thread's
     /// Start handler owns that, immediately in free-run and at the next bar
-    /// boundary when Link is enabled. This avoids a one-buffer leak window
-    /// where the main thread's flip could be observed before the Start handler
-    /// re-armed the quantize.
-    pub fn request_start(&self) {
-        let _ = self.send_command(GraphCommand::Start);
+    /// boundary when Link or the session clock is active.
+    pub(crate) fn request_start(&self, at_bar: Option<f64>) {
+        let _ = self.send_command(GraphCommand::Start { at_bar });
     }
 
-    pub fn is_stopped(&self) -> bool {
+    pub(crate) fn is_stopped(&self) -> bool {
         self.stopped.load(Ordering::SeqCst)
     }
 
     /// Read the current transport state snapshot (lock-free)
-    pub fn get_transport_state(&self) -> TransportSnapshot {
+    pub(crate) fn get_transport_state(&self) -> TransportSnapshot {
         self.transport_meter.snapshot()
     }
 
     /// The output channel count of the stream the engine plays on.
-    pub fn set_channels(&self, channels: u16) {
+    pub(crate) fn set_channels(&self, channels: u16) {
         self.channels.store(channels, Ordering::Relaxed);
     }
 
     /// What a new output stream's callback needs to play `engine`, which
     /// this state's queues and meters belong to.
-    pub fn stream_endpoints(
+    pub(crate) fn stream_endpoints(
         &self,
         engine: EngineSlot,
         input_reader: InputBufferReader,
@@ -1644,10 +1846,10 @@ impl AudioState {
 
     /// The engine's shared state that the main thread reads, beside the
     /// per-stream endpoints of `stream_endpoints`.
-    pub fn get_shared_state(&self) -> AudioSharedState {
+    pub(crate) fn get_shared_state(&self) -> AudioSharedState {
         AudioSharedState {
             stopped: self.stopped.clone(),
-            scope_collection: self.scope_collection.clone(),
+            scopes: self.scopes.clone(),
             vu_collection: self.vu_collection.clone(),
             module_states: self.module_states.clone(),
             midi_manager: self.midi_manager.clone(),
@@ -1660,7 +1862,7 @@ impl AudioState {
     /// be balanced by a `false`. The underlying profiling global is on iff
     /// the refcount is > 0, so multiple consumers (UI panel + future
     /// telemetry, etc.) can coexist without one clobbering another's state.
-    pub fn set_module_profiling_enabled(&self, on: bool) {
+    pub(crate) fn set_module_profiling_enabled(&self, on: bool) {
         if on {
             let prev = self
                 .module_profiling_enable_count
@@ -1684,17 +1886,17 @@ impl AudioState {
     }
 
     /// Profile 1-of-N audio callbacks. 1 = every callback.
-    pub fn set_module_profiling_sample_rate(&self, rate: u32) {
+    pub(crate) fn set_module_profiling_sample_rate(&self, rate: u32) {
         modular_core::profiling::set_sample_rate(rate);
     }
 
     /// Drain the accumulated per-module profile data. Returns one entry per
     /// module that had activity since the last drain.
-    pub fn get_module_profile(&self) -> Vec<(String, ModuleProfileAccum)> {
+    pub(crate) fn get_module_profile(&self) -> Vec<(String, ModuleProfileAccum)> {
         modular_core::profiling::drain_collection(&self.module_profile_collection)
     }
 
-    pub fn start_recording(&self, filename: Option<String>) -> Result<String> {
+    pub(crate) fn start_recording(&self, filename: Option<String>) -> Result<String> {
         let filename =
             filename.unwrap_or_else(|| format!("recording_{}.wav", chrono_simple_timestamp()));
         let path = PathBuf::from(&filename);
@@ -1707,7 +1909,7 @@ impl AudioState {
         Ok(filename)
     }
 
-    pub fn stop_recording(&self) -> Result<Option<crate::recording::FinishedRecording>> {
+    pub(crate) fn stop_recording(&self) -> Result<Option<crate::recording::FinishedRecording>> {
         // Remove the callback's feed first: dropping it closes the ring's write
         // side, so the writer thread's final drain sees every pushed sample.
         drop(self.recording_feed.lock().take());
@@ -1724,30 +1926,229 @@ impl AudioState {
         }
     }
 
-    pub fn get_audio_buffers(&self) -> Vec<(ScopeBufferKey, Float32Array, ScopeStats)> {
-        // Skip emitting audio buffers entirely when stopped
-        if self.is_stopped() {
-            return Vec::new();
-        }
-
-        let scope_collection = match self.scope_collection.try_lock() {
-            Some(sc) => sc,
-            None => return Vec::new(),
+    pub(crate) fn get_audio_buffers(&self) -> Vec<(ScopeBufferKey, Float32Array, ScopeStats)> {
+        // Under the lock, plan each snapshot and copy only the samples written
+        // since the last poll into the main-thread ring mirrors; the envelopes,
+        // stats and pitch then render from the mirrors off-lock, so the audio
+        // thread's `try_lock` is never held off for a window-sized scan.
+        // Served while stopped too so Auto, timebase zoom, and trigger
+        // controls keep working on the frozen ring.
+        let mut mirrors = self.scope_mirrors.lock();
+        let (plans, group_keys): (
+            Vec<(ScopeBufferKey, ScopeSnapshotPlan)>,
+            Vec<Vec<ScopeBufferKey>>,
+        ) = {
+            let scopes = match self.scopes.try_lock() {
+                Some(sc) => sc,
+                None => return Vec::new(),
+            };
+            if scopes.buffers.is_empty() {
+                drop(scopes);
+                mirrors.prune();
+                return Vec::new();
+            }
+            let plans = scopes
+                .buffers
+                .iter()
+                .map(|(key, buffer)| {
+                    mirrors.sync(buffer);
+                    (key.clone(), buffer.snapshot_plan())
+                })
+                .collect();
+            let group_keys = scopes.groups.iter().map(|g| g.keys.clone()).collect();
+            (plans, group_keys)
         };
-        scope_collection
-            .iter()
-            .map(|(key, buffer)| {
-                let data = buffer.get_buffer();
-                let stats = buffer.compute_stats();
-                (key.clone(), data, stats)
+        mirrors.prune();
+
+        let mut entries: Vec<(ScopeBufferKey, Float32Array, ScopeStats)> = plans
+            .into_iter()
+            .filter_map(|(key, plan)| {
+                let ring = mirrors.ring(plan.ring_id)?;
+                let (data, stats) = plan.render(ring);
+                Some((key, data, stats))
             })
-            .collect()
+            .collect();
+        drop(mirrors);
+
+        populate_scope_group_chords(&mut entries, &group_keys);
+        entries
+    }
+
+    /// Resolve `keys` to the full group they belong to (or `keys` standalone).
+    /// The renderer may name only the lanes it has drawn, so any shared key
+    /// picks the group.
+    fn resolve_group_in_state(
+        scopes: &ScopeState,
+        keys: &[ScopeBufferKey],
+    ) -> (Vec<ScopeBufferKey>, Option<ScopeBufferKey>) {
+        scopes
+            .groups
+            .iter()
+            .find(|g| g.shares_key(keys))
+            .map_or_else(
+                || (keys.to_vec(), None),
+                |g| (g.keys.clone(), g.master_key().cloned()),
+            )
+    }
+
+    /// Align `keys`' followers to `master`, read under an earlier hold of the
+    /// scope lock, unless the audio thread has since installed a membership
+    /// that changed the group; that install sets the follower roles itself.
+    fn align_unless_regrouped(
+        scopes: &mut ScopeState,
+        keys: &[ScopeBufferKey],
+        master: Option<&ScopeBufferKey>,
+    ) {
+        let unchanged = match master {
+            Some(_) => scopes
+                .groups
+                .iter()
+                .any(|g| g.keys == keys && g.master_key() == master),
+            None => !scopes
+                .groups
+                .iter()
+                .any(|g| g.shares_key(keys) && g.master_key().is_some()),
+        };
+        if unchanged {
+            align_group_followers(keys, master, &mut scopes.buffers);
+        }
+    }
+
+    /// Scan ring mirrors off-lock for every job, then apply the results and
+    /// align followers under one brief lock.
+    fn finish_trigger_scans(
+        &self,
+        jobs: Vec<(ScopeBufferKey, ScanJob)>,
+        mirrors: parking_lot::MutexGuard<'_, ScopeMirrors>,
+        keys: &[ScopeBufferKey],
+        master: Option<&ScopeBufferKey>,
+    ) {
+        let results: Vec<_> = jobs
+            .iter()
+            .map(|(_, job)| {
+                mirrors
+                    .ring(job.ring_id)
+                    .and_then(|ring| scan_for_trigger(ring, job))
+            })
+            .collect();
+        drop(mirrors);
+        let mut scopes = self.scopes.lock();
+        for ((key, job), found) in jobs.iter().zip(results) {
+            if let Some(buffer) = scopes.buffers.get_mut(key) {
+                buffer.finish_scan(job, found);
+            }
+        }
+        Self::align_unless_regrouped(&mut scopes, keys, master);
+    }
+
+    pub(crate) fn update_scope(&self, keys: &[ScopeBufferKey], update: &ScopeControlUpdate) {
+        let mut mirrors = self.scope_mirrors.lock();
+        let (group_keys, master, jobs) = {
+            let mut scopes = self.scopes.lock();
+            let source_changed =
+                update.trigger_source.is_some() || update.clear_trigger_source == Some(true);
+            let (group_keys, master) = if source_changed {
+                let desired = if update.clear_trigger_source == Some(true) {
+                    None
+                } else {
+                    update.trigger_source.as_ref()
+                };
+                match scopes.groups.iter_mut().find(|g| g.shares_key(keys)) {
+                    Some(group) => {
+                        group.master_idx =
+                            desired.and_then(|m| group.keys.iter().position(|k| k == m));
+                        (group.keys.clone(), group.master_key().cloned())
+                    }
+                    None => (keys.to_vec(), None),
+                }
+            } else {
+                Self::resolve_group_in_state(&scopes, keys)
+            };
+
+            let mut jobs: Vec<(ScopeBufferKey, ScanJob)> = Vec::new();
+            for key in &group_keys {
+                let Some(buf) = scopes.buffers.get_mut(key) else {
+                    continue;
+                };
+                let promoted = source_changed
+                    && buf.set_trigger_follower(master.as_ref().is_some_and(|mk| mk != key));
+                let mut job: Option<ScanJob> = None;
+                let mut record = |next: Option<ScanJob>| {
+                    if let Some(mut n) = next {
+                        if let Some(prev) = job
+                            && !prev.widen
+                        {
+                            n.widen = false;
+                        }
+                        job = Some(n);
+                    }
+                };
+                if update.timebase_ms.is_some() || update.timebase_division.is_some() {
+                    record(buf.set_timebase_override(
+                        update.timebase_ms.map(|v| v as f32),
+                        update.timebase_division.as_deref(),
+                    ));
+                }
+                if let Some(threshold) = update.trigger_threshold {
+                    record(buf.set_trigger_threshold(threshold as f32));
+                }
+                if let Some(mode) = update.trigger_mode.as_deref() {
+                    job = buf.set_trigger_mode(mode);
+                }
+                if source_changed && job.is_none() {
+                    job = buf.scan_job_for_role_change(master.is_none(), promoted);
+                }
+                if let Some(j) = job {
+                    mirrors.sync(buf);
+                    jobs.push((key.clone(), j));
+                }
+            }
+
+            if jobs.is_empty() {
+                align_group_followers(&group_keys, master.as_ref(), &mut scopes.buffers);
+                return;
+            }
+            (group_keys, master, jobs)
+        };
+        self.finish_trigger_scans(jobs, mirrors, &group_keys, master.as_ref());
+    }
+
+    pub(crate) fn auto_scale_scope(&self, keys: &[ScopeBufferKey]) -> ScopeAutoScaleResult {
+        let mut mirrors = self.scope_mirrors.lock();
+        let (group_keys, master, work) = {
+            let scopes = self.scopes.lock();
+            let (group_keys, master) = Self::resolve_group_in_state(&scopes, keys);
+            let work = prepare_auto_scale_group(
+                &group_keys,
+                master.as_ref(),
+                &scopes.buffers,
+                &mut mirrors,
+            );
+            (group_keys, master, work)
+        };
+        let plan = work.compute(&mirrors);
+        let (result, jobs) = {
+            let mut scopes = self.scopes.lock();
+            let (result, jobs) = apply_auto_scale_group(
+                &group_keys,
+                master.as_ref(),
+                plan,
+                &mut scopes.buffers,
+                &mut mirrors,
+            );
+            if jobs.is_empty() {
+                Self::align_unless_regrouped(&mut scopes, &group_keys, master.as_ref());
+                return result;
+            }
+            (result, jobs)
+        };
+        self.finish_trigger_scans(jobs, mirrors, &group_keys, master.as_ref());
+        result
     }
 
     /// Snapshot every VU meter's current levels, resetting each peak window.
-    /// Mirrors `get_audio_buffers` — skipped while stopped, never blocks on
-    /// the audio-thread mutex.
-    pub fn get_vu_meter_frames(&self) -> Vec<modular_core::types::VuMeterFrame> {
+    /// Skipped while stopped and never blocks on the audio-thread mutex.
+    pub(crate) fn get_vu_meter_frames(&self) -> Vec<modular_core::types::VuMeterFrame> {
         if self.is_stopped() {
             return Vec::new();
         }
@@ -1758,7 +2159,7 @@ impl AudioState {
         vu_collection.iter_mut().map(|m| m.take_frame()).collect()
     }
 
-    pub fn get_module_states(&self) -> Arc<HashMap<String, serde_json::Value>> {
+    pub(crate) fn get_module_states(&self) -> Arc<HashMap<String, serde_json::Value>> {
         // Snapshot under the lock, then build JSON after releasing it, so the audio
         // thread's `try_lock` never fails across JSON construction.
         let mut states_guard = match self.module_states.try_lock() {
@@ -1823,27 +2224,28 @@ impl AudioState {
         }
     }
 
-    /// Build a PatchUpdate from desired graph and send to audio thread.
-    /// This computes the diff using the shadow state and constructs new modules on the main thread.
-    pub fn apply_patch(
+    /// Build a `PreparedPatch` off the audio thread (module construction, bounds
+    /// and connection settlement, resource preparation such as FFT mipmaps and
+    /// impulse responses) without mutating live audio state or sending any
+    /// commands to the audio thread.
+    pub(crate) fn build_prepared_patch(
         &self,
         submission: PatchSubmission,
-    ) -> std::result::Result<(), ApplyPatchError> {
+    ) -> std::result::Result<PreparedPatch, ApplyPatchError> {
         let PatchSubmission {
             graph: desired_graph,
             sample_rate,
-            trigger,
             update_id,
             wav_data,
+            drawing_data,
             transport_meta,
-            reset_clock,
         } = submission;
         let PatchGraph {
-            modules,
+            mut modules,
             module_id_remaps,
             scopes,
             vu_meters,
-            ..
+            mixer,
         } = desired_graph;
 
         // Build PatchUpdate with all the info needed
@@ -1854,7 +2256,18 @@ impl AudioState {
 
         // Resolve id renames into the per-module transfer-source map the audio
         // thread reads during the swap.
-        update.set_remaps(&module_id_remaps.unwrap_or_default());
+        let remaps = module_id_remaps.unwrap_or_default();
+        update.set_remaps(&remaps);
+
+        // Each strip's mute module starts at the gate its mute and solo give
+        // it, so the patch's first block already plays the mix.
+        if let Some(ref mixer) = mixer {
+            crate::mixer_gates::set_mute_values(
+                &crate::mixer_gates::mute_values(mixer),
+                &mut modules,
+            );
+        }
+        update.closing_gates = crate::track_gates::gates_closed_by(&modules);
 
         // Runs after `set_remaps` so the forced `None` wins over any remap
         // pairing the flagged module with a predecessor.
@@ -1864,60 +2277,123 @@ impl AudioState {
             }
         }
 
+        let settled_modules: HashMap<String, (String, serde_json::Value)> = modules
+            .iter()
+            .map(|m| (m.id.clone(), (m.module_type.clone(), m.params.clone())))
+            .collect();
+
         // Build maps for efficient lookup
         let desired_modules: HashMap<String, _> =
             modules.into_iter().map(|m| (m.id.clone(), m)).collect();
 
-        // Build the complete next scope membership: one fresh buffer per
-        // desired per-lane key (a key includes the scope's config, so a
-        // config change is a new key). At apply time the audio thread moves
-        // each carried-over key's live buffer state into this map and swaps it
-        // in wholesale, so the resulting membership is exactly this update's
-        // desired set no matter which other updates apply in between.
-        update.scope_next = scopes
-            .iter()
-            .flat_map(|scope| {
-                scope.lanes.iter().map(move |lane| ScopeBufferKey {
+        // Build the complete next scope membership: one buffer per desired
+        // per-lane key (a key includes the scope's config, so a config change
+        // is a new key), reusing recycled 1 MiB rings from displaced updates.
+        // At apply time the audio thread moves each carried-over key's live
+        // buffer state into this state and swaps it in wholesale.
+        self.drain_garbage();
+        let output_types = modular_core::dsp::output_types();
+        let mut ring_pool = self.scope_ring_pool.lock();
+        for scope in &scopes {
+            let is_headless = scope.headless.unwrap_or(false);
+            let mut group_keys: Vec<ScopeBufferKey> = Vec::with_capacity(scope.lanes.len());
+            for lane in &scope.lanes {
+                let key = ScopeBufferKey {
                     module_id: lane.module_id.clone(),
                     port_name: lane.port_name.clone(),
                     lane: lane.lane,
                     side: lane.side,
                     ms_per_frame: scope.ms_per_frame,
                     trigger_threshold: scope.trigger_threshold,
-                })
-            })
-            .map(|key| {
-                let buffer = ScopeBuffer::new(key.ms_per_frame, key.trigger_threshold, sample_rate);
-                (key, buffer)
-            })
-            .collect();
-        update.scope_stash_next =
-            ScopeStash::new(update.scope_next.keys().cloned().collect(), self.block_size);
-
-        // Build the complete next VU meter membership. Running levels carry
-        // over from any current entry metering the same tap so a patch update
-        // doesn't blink the display. The lookup goes through the same remap
-        // table module state transfer uses, so a tap whose id shifted keeps
-        // its levels. Briefly
-        // locking here is safe — the audio thread only ever try_locks this
-        // mutex.
-        {
-            update.vu_next = vu_meters
-                .iter()
-                .map(|spec| VuMeterState::new(spec, sample_rate))
-                .collect();
-            let vu_collection = self.vu_collection.lock();
-            let previous_ids = TransferSourceIds(&update.transfer_sources);
-            for meter in update.vu_next.iter_mut() {
-                if let Some(source_id) = previous_ids.previous(&meter.module_id)
-                    && let Some(prev) = vu_collection
-                        .iter()
-                        .find(|p| p.module_id == source_id && p.port_name == meter.port_name)
-                {
-                    meter.transfer_levels_from(prev);
+                    timebase_division: scope.timebase_division.clone(),
+                    trigger_source: scope.trigger_source.clone(),
+                    headless: is_headless.then_some(true),
+                };
+                if !group_keys.contains(&key) {
+                    group_keys.push(key);
                 }
             }
+            let master_idx = if group_keys.len() >= 2 {
+                scope.trigger_source.as_ref().and_then(|src| {
+                    group_keys.iter().position(|k| {
+                        k.module_id == src.module_id
+                            && k.port_name == src.port_name
+                            && k.lane == src.lane
+                            && k.side.unwrap_or(0) == src.side.unwrap_or(0)
+                    })
+                })
+            } else {
+                None
+            };
+            if group_keys.len() >= 2
+                && !update
+                    .scope_next
+                    .groups
+                    .iter()
+                    .any(|g| g.matches(&group_keys))
+            {
+                update.scope_next.groups.push(ScopeGroup {
+                    keys: group_keys.clone(),
+                    master_idx,
+                });
+            }
+            // Keep all lanes of a single scope on the same initial window even
+            // when mixing CV and Gate/Trig outputs with no explicit timebase.
+            let lane_types: Vec<OutputType> = group_keys
+                .iter()
+                .map(|key| {
+                    desired_modules
+                        .get(&key.module_id)
+                        .and_then(|m| output_types.get(&m.module_type))
+                        .and_then(|ports| ports.get(&key.port_name))
+                        .copied()
+                        .unwrap_or(OutputType::Cv)
+                })
+                .collect();
+            let all_gate_or_trig = lane_types
+                .iter()
+                .all(|t| matches!(t, OutputType::Gate | OutputType::Trig));
+
+            for (key, output_type) in group_keys.into_iter().zip(lane_types) {
+                if update.scope_next.buffers.contains_key(&key) {
+                    continue;
+                }
+                let init_ms = if key.ms_per_frame == 0
+                    && key.timebase_division.is_none()
+                    && !all_gate_or_trig
+                {
+                    DEFAULT_CV_TIMEBASE_MS as u32
+                } else {
+                    key.ms_per_frame
+                };
+                let ring = ring_pool
+                    .pop()
+                    .unwrap_or_else(|| vec![0.0; SCOPE_RING_CAPACITY].into_boxed_slice());
+                let mut buffer = ScopeBuffer::new_with_ring(
+                    init_ms,
+                    key.trigger_threshold,
+                    key.timebase_division.as_deref(),
+                    output_type,
+                    sample_rate,
+                    ring,
+                );
+                buffer.set_raw_full_rate(is_headless);
+                update.scope_next.buffers.insert(key, buffer);
+            }
         }
+        drop(ring_pool);
+        update.scope_stash_next = ScopeStash::new(
+            update.scope_next.buffers.keys().cloned().collect(),
+            self.block_size,
+        );
+
+        // Build the complete next VU meter membership. Running levels are
+        // transferred at commit time (`commit_prepared_patch_with_start`) so
+        // they stay fresh even when a patch is prepared ahead of commit.
+        update.vu_next = vu_meters
+            .iter()
+            .map(|spec| VuMeterState::new(spec, sample_rate))
+            .collect();
 
         // Pass 1 — deserialize every module's params and collect the cable
         // adjacency. Keep the deserialized params alongside the module type so
@@ -2019,14 +2495,19 @@ impl AudioState {
             }
             to_construct.push((id, module_type, deserialized, mode));
         }
-        let mut settlement = update
-            .new_patch
-            .insert_modules(to_construct, sample_rate, self.block_size)
-            .map_err(napi::Error::from_reason)?;
-        let scope_taps = update
+        let mut settlement = modular_core::insert_modules(
+            &mut update.new_patch,
+            to_construct,
+            sample_rate,
+            self.block_size,
+        )
+        .map_err(napi::Error::from_reason)?;
+        let scope_taps: Vec<(&str, &str)> = update
             .scope_next
+            .buffers
             .keys()
-            .map(|key| (key.module_id.as_str(), key.port_name.as_str()));
+            .map(|key| (key.module_id.as_str(), key.port_name.as_str()))
+            .collect();
         let meter_taps = update.vu_next.iter().flat_map(|meter| {
             std::iter::once((meter.module_id.as_str(), meter.port_name.as_str())).chain(
                 meter
@@ -2035,16 +2516,13 @@ impl AudioState {
                     .map(|src| (src.module_id.as_str(), src.port_name.as_str())),
             )
         });
+        update.new_patch.settle_connections(
+            &mut settlement,
+            scope_taps.iter().copied().chain(meter_taps),
+        );
         update
             .new_patch
-            .settle_connections(&mut settlement, scope_taps.chain(meter_taps));
-        // Recorded before the update is sent, so a module rebuilt from here
-        // on settles as this patch did, and taken back if the send fails.
-        self.patch_settlements.lock().push((
-            update.update_id,
-            matches!(trigger, QueuedTrigger::Immediate),
-            settlement,
-        ));
+            .store_bounds_for_taps(&mut settlement, scope_taps);
         block_ids.sort();
         sample_ids.sort();
         println!(
@@ -2074,76 +2552,44 @@ impl AudioState {
 
         // Populate wav_data from the cache snapshot
         update.new_patch.wav_data = wav_data;
+        update.new_patch.drawing_data = drawing_data;
 
         // Carry tempo/time-sig to apply time: the meter write and (when $setTempo
         // was called) the Link tempo push happen in apply_patch_update, atomically
         // with the module swap.
         update.transport_meta = transport_meta;
 
-        // Restart the transport when applying this update (set on a buffer switch)
-        update.reset_clock = reset_clock;
-
-        // Add-only: the audio thread must write only into pre-existing slots, so a
-        // dropped module's removal is deferred until its swap lands. Promote any
-        // prior applied update first (bounds slots if the editor isn't polling).
-        {
-            let mut states = self.module_states.lock();
-            let mut meta = self.module_state_meta.lock();
-            meta.promote_if_applied(&mut states, self.transport_meter.read_applied_update_id());
-            for (id, live) in state_live {
-                states.entry(id).or_insert(live);
-            }
-            meta.pending.push((update_id, state_metas));
-        }
-
-        // Send the update to audio thread
-        let sent = self.send_command(GraphCommand::QueuedPatchUpdate {
-            update: Box::new(update),
-            trigger,
-        });
-        let mut patches = self.patch_settlements.lock();
-        if sent.is_err() {
-            patches.pop();
-        } else {
-            self.prune_settlements(&mut patches);
-        }
-        Ok(sent?)
+        Ok(PreparedPatch {
+            update,
+            settlement,
+            modules: settled_modules,
+            remaps,
+            mixer,
+            state_metas,
+            state_live,
+        })
     }
 
-    pub fn handle_set_patch(&self, submission: PatchSubmission) -> Vec<ApplyPatchError> {
-        // Validate patch
-        let schemas = schema();
-        if let Err(errors) = validate_patch(&submission.graph, &schemas) {
-            return vec![ApplyPatchError::validation(errors)];
-        }
-
-        // If stopped, clear audio-thread state and request a start. The audio
-        // thread's Start handler flips `stopped`: immediately when free-running,
-        // at the next bar boundary when Link is enabled (the quantize also
-        // surfaces in the UI via `link_pending_start`).
-        if self.is_stopped() {
-            let _ = self.send_command(GraphCommand::ClearPatch {
-                fresh_patch: Patch::new(),
-            });
-            self.scope_collection.lock().clear();
-            self.vu_collection.lock().clear();
-            self.request_start();
-        }
-
-        // Apply patch
-        if let Err(e) = self.apply_patch(submission) {
+    pub(crate) fn handle_set_patch(
+        &self,
+        submission: PatchSubmission,
+        timing: CommitTiming,
+    ) -> Vec<ApplyPatchError> {
+        let prepared = match self.prepare_patch(submission) {
+            Ok(p) => p,
+            Err(e) => return vec![e],
+        };
+        if let Err(e) = self.commit_prepared_patch(prepared, timing) {
             return vec![e];
         }
-
-        // No errors
         vec![]
     }
 }
 
 /// Shared state that both AudioState (main thread) and AudioProcessor (audio thread) can access
-pub struct AudioSharedState {
+pub(crate) struct AudioSharedState {
     pub stopped: Arc<AtomicBool>,
-    pub scope_collection: Arc<Mutex<HashMap<ScopeBufferKey, ScopeBuffer>>>,
+    pub scopes: Arc<Mutex<ScopeState>>,
     pub vu_collection: Arc<Mutex<Vec<VuMeterState>>>,
     /// Live per-module editor state - written by audio thread, read by main thread
     pub module_states: Arc<Mutex<ModuleStateMap>>,
@@ -2163,12 +2609,137 @@ fn chrono_simple_timestamp() -> String {
 }
 
 // ============================================================================
+// ExternalClock - Coordinates multiplayer session clock & Ableton Link
+// ============================================================================
+
+/// Audio-thread coordinator for external transport clocks.
+///
+/// The multiplayer session clock always takes precedence over Ableton Link when
+/// both are configured; all capture, release, meter, and timing-reset operations
+/// flow through this single wrapper so precedence cannot drift across sites.
+struct ExternalClock {
+    link: crate::link::LinkState,
+    session: crate::session_clock::SessionClockState,
+}
+
+impl ExternalClock {
+    fn new() -> Self {
+        Self {
+            link: crate::link::LinkState::new(),
+            session: crate::session_clock::SessionClockState::new(),
+        }
+    }
+
+    #[inline]
+    fn is_active(&self) -> bool {
+        self.session.is_active() || self.link.is_active()
+    }
+
+    #[inline]
+    fn is_session_active(&self) -> bool {
+        self.session.is_active()
+    }
+
+    fn install_link(
+        &mut self,
+        resources: Option<Box<crate::link::LinkResources>>,
+    ) -> Option<Box<crate::link::LinkResources>> {
+        self.link.install(resources)
+    }
+
+    fn install_session_clock(&mut self, config: Option<crate::session_clock::SessionClockConfig>) {
+        self.session.install(config);
+    }
+
+    fn set_link_tempo_now(&mut self, bpm: f64) {
+        self.link.set_tempo_now(bpm);
+    }
+
+    fn reset_timing(&mut self) {
+        self.link.reset_timing();
+        self.session.reset_timing();
+    }
+
+    /// Arm a quantized start if an external clock should delay playback.
+    /// Returns `true` when playback stays stopped until `check_pending_start_release`.
+    fn request_start(&mut self, at_bar: Option<f64>) -> bool {
+        self.session.clear_pending_start();
+        self.link.clear_pending_start();
+        if let Some(target_bar) = at_bar.filter(|b| b.is_finite())
+            && self.session.is_active()
+        {
+            self.session.request_start_at_bar(target_bar);
+            true
+        } else if self.link.is_active() && !self.session.is_active() {
+            self.link.request_quantized_start();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn on_stop(&mut self) {
+        self.link.clear_pending_start();
+        self.link.signal_stop();
+        self.session.clear_pending_start();
+    }
+
+    fn capture_buffer_state(&mut self, sample_rate: f32, num_frames: usize, is_playing: bool) {
+        self.session
+            .capture_buffer_state(sample_rate, num_frames, is_playing);
+        if !self.session.is_active() {
+            self.link.capture_buffer_state(sample_rate);
+        }
+    }
+
+    fn check_pending_start_release(&mut self) -> bool {
+        let released = if self.session.is_active() {
+            self.session.check_pending_start_release()
+        } else {
+            self.link.check_pending_start_release()
+        };
+        if released {
+            self.session.clear_pending_start();
+            self.link.clear_pending_start();
+        }
+        released
+    }
+
+    #[inline]
+    fn external_clock_at_frame(
+        &self,
+        cb_frame: usize,
+    ) -> Option<modular_core::types::ExternalClockState> {
+        self.session
+            .external_clock_at_frame(cb_frame)
+            .or_else(|| self.link.external_clock_at_frame(cb_frame))
+    }
+
+    #[inline]
+    fn session_bar_at_frame(&self, cb_frame: usize) -> Option<f64> {
+        self.session.bar_at_frame(cb_frame)
+    }
+
+    #[inline]
+    fn slots_until_session_bar(&self, target_bar: f64, cb_frame: usize) -> Option<usize> {
+        self.session.slots_until_bar(target_bar, cb_frame)
+    }
+
+    fn write_meter(&self, meter: &TransportMeter) {
+        // Write Link first so an active session clock owns the meter tempo/time-sig.
+        self.link.write_meter(meter);
+        self.session.write_meter(meter);
+    }
+
+    #[inline]
+    fn add_samples(&mut self, n: u64) {
+        self.link.add_samples(n);
+    }
+}
+
+// ============================================================================
 // AudioProcessor - Audio thread side
 // ============================================================================
-//
-// Ableton Link integration lives in `crate::link`. The audio thread holds a
-// `LinkState` that owns the live `rusty_link` resources and exposes only
-// realtime-safe operations.
 
 /// Audio processor that runs on the audio thread.
 /// Owns the Patch directly and processes commands from the main thread.
@@ -2209,10 +2780,12 @@ struct AudioProcessor {
     garbage_tx: GarbageProducer,
     /// Shared stopped flag
     stopped: Arc<AtomicBool>,
-    /// Shared scope collection
-    scope_collection: Arc<Mutex<HashMap<ScopeBufferKey, ScopeBuffer>>>,
+    /// Shared scope buffers and multi-lane groups
+    scopes: Arc<Mutex<ScopeState>>,
     /// Scope samples from a block whose `try_lock` lost to the renderer.
     scope_stash: ScopeStash,
+    /// Scope membership of the playing patch, waiting for the scope lock.
+    pending_scope_swap: Option<PendingScopeSwap>,
     /// Shared VU meter collection. Membership is swapped in wholesale on patch
     /// updates (built on the main thread); the per-sample path only mutates
     /// entries in place under a per-block `try_lock`.
@@ -2241,9 +2814,9 @@ struct AudioProcessor {
     /// injected into `HiddenAudioIn` via `inject_audio_in`. Sized to
     /// `block_size` once in `new()` so the audio thread never allocates.
     input_block_scratch: Vec<[f32; PORT_MAX_LANES]>,
-    /// Ableton Link integration (audio-thread side). Owns the live
-    /// `rusty_link` resources when active and exposes only RT-safe operations.
-    link: crate::link::LinkState,
+    /// Coordinates external transport clocks (multiplayer session clock and
+    /// Ableton Link) on the audio thread with single-point precedence.
+    external_clock: ExternalClock,
     /// Shared per-module profile snapshot — flushed at end of each callback.
     module_profile_collection: ModuleProfileCollection,
     /// Profiler shared-map seed whose swap lost the `try_lock` race with the
@@ -2251,6 +2824,9 @@ struct AudioProcessor {
     /// `retry_pending_profile_seed`) so the audio thread never blocks on the
     /// profiler mutex. Normally `None`.
     pending_profile_shared_seed: Option<HashMap<String, ModuleProfileAccum>>,
+    /// The playing patch's meters while they wait for the meter lock, which
+    /// the main thread holds to read levels.
+    pending_meters: Option<Vec<VuMeterState>>,
     /// Profiler records for the playing patch, built on the main thread when
     /// the engine moves to another stream. The profiler keeps its records per
     /// audio thread, so the new stream's thread installs these on its first
@@ -2287,8 +2863,9 @@ impl AudioProcessor {
             error_tx,
             garbage_tx,
             stopped: shared.stopped,
-            scope_collection: shared.scope_collection,
+            scopes: shared.scopes,
             scope_stash: ScopeStash::default(),
+            pending_scope_swap: None,
             vu_collection: shared.vu_collection,
             module_states: shared.module_states,
             midi_manager: shared.midi_manager,
@@ -2298,9 +2875,10 @@ impl AudioProcessor {
             block_size,
             block_pos: block_size,
             input_block_scratch: vec![[0.0f32; PORT_MAX_LANES]; block_size],
-            link: crate::link::LinkState::new(),
+            external_clock: ExternalClock::new(),
             module_profile_collection: shared.module_profile_collection,
             pending_profile_shared_seed: None,
+            pending_meters: None,
             pending_profile_records_seed: None,
             midi_scratch: Vec::with_capacity(crate::midi::MIDI_BUFFER_SIZE),
         }
@@ -2386,22 +2964,37 @@ impl AudioProcessor {
                     // tempo while the update is only queued would advance the
                     // still-playing patch's phase at the new tempo before its swap.
 
-                    // If there's already a queued update, discard it and apply the new one
-                    // immediately. This is intentional: when the user triggers a second
-                    // update before the first one fires (e.g. pressing Ctrl+Enter twice),
-                    // we treat it as "apply now" rather than re-queuing for the next
-                    // bar/beat.
+                    // Discard any previous queued update. Under an active
+                    // session clock with an explicit `at_bar`, keep the new
+                    // target bar (cancelling the old update's closing gates);
+                    // otherwise apply the superseding update immediately.
                     if let Some((old_update, _)) = self.queued_update.take() {
-                        // The superseding update's `reset_clock` is already relative to the
-                        // patch that is playing, so the discarded update's flag is dropped.
+                        let next_trigger =
+                            if update.at_bar.is_some() && self.external_clock.is_session_active() {
+                                message_closing_gates(
+                                    &self.patch,
+                                    &old_update,
+                                    |_| true,
+                                    &Message::CloseGate(None),
+                                );
+                                trigger
+                            } else {
+                                QueuedTrigger::Immediate
+                            };
                         self.try_push_garbage_item(GarbageItem::PatchUpdate(old_update));
-                        self.queued_update = Some((update, QueuedTrigger::Immediate));
+                        self.queued_update = Some((update, next_trigger));
                     } else {
                         self.queued_update = Some((update, trigger));
                     }
                 }
                 GraphCommand::CancelQueuedUpdate => {
                     if let Some((update, _)) = self.queued_update.take() {
+                        message_closing_gates(
+                            &self.patch,
+                            &update,
+                            |_| true,
+                            &Message::CloseGate(None),
+                        );
                         self.transport_meter
                             .write_cancelled_update_id(update.update_id);
                         self.try_push_garbage_item(GarbageItem::PatchUpdate(update));
@@ -2419,6 +3012,21 @@ impl AudioProcessor {
                         .as_mut()
                         .filter(|(queued, _)| queued.update_id == update_id)
                     {
+                        // A mixer mute or solo toggle lands in both patches, so
+                        // a gate whose mute `$signal` it rebuilt no longer
+                        // waits on this update to close.
+                        let rebuilt = |gate: &crate::track_gates::ClosingGate| {
+                            gate.held_by.as_deref() == Some(module_id.as_str())
+                        };
+                        message_closing_gates(
+                            &self.patch,
+                            queued,
+                            rebuilt,
+                            &Message::CloseGate(None),
+                        );
+                        for gate in queued.closing_gates.iter_mut().filter(|gate| rebuilt(gate)) {
+                            gate.released = true;
+                        }
                         let replaced = match queued.new_patch.sampleables.remove_entry(&module_id) {
                             Some((key, old_module)) => {
                                 queued.new_patch.sampleables.insert(key, new_module);
@@ -2464,16 +3072,11 @@ impl AudioProcessor {
                         self.try_push_garbage_item(GarbageItem::Module((module_id, new_module)));
                     }
                 }
-                GraphCommand::Start => {
-                    if self.link.is_active() {
-                        // With Link: keep `stopped=true` and arm a pending start.
-                        // The buffer-level phase check releases `stopped` when the
-                        // shared Link timeline reaches a bar boundary.
+                GraphCommand::Start { at_bar } => {
+                    if self.external_clock.request_start(at_bar) {
                         self.stopped
                             .store(true, std::sync::atomic::Ordering::SeqCst);
-                        self.link.request_quantized_start();
                     } else {
-                        // Free-run: flip immediately and reset the clock.
                         self.stopped
                             .store(false, std::sync::atomic::Ordering::SeqCst);
                         let _ = self
@@ -2482,16 +3085,35 @@ impl AudioProcessor {
                     }
                 }
                 GraphCommand::Stop => {
-                    // Stop is handled via the stopped flag.
-                    // Also clear any pending start so a later peer-start does not
-                    // resurrect a cancelled patch, and propagate stop to peers.
-                    self.link.clear_pending_start();
-                    self.link.signal_stop();
+                    // Store stopped on the audio thread too so a Start + Stop
+                    // drained in the same callback always ends stopped.
+                    self.stopped
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                    self.external_clock.on_stop();
+                    if let Some((update, _)) = self.queued_update.take() {
+                        message_closing_gates(
+                            &self.patch,
+                            &update,
+                            |_| true,
+                            &Message::CloseGate(None),
+                        );
+                        self.transport_meter
+                            .write_cancelled_update_id(update.update_id);
+                        self.try_push_garbage_item(GarbageItem::PatchUpdate(update));
+                    }
                 }
                 GraphCommand::ClearPatch { mut fresh_patch } => {
-                    // Discard any pending queued update
+                    // Discard any pending queued update, and any scope
+                    // membership and meters still waiting for the cleared
+                    // patch.
                     if let Some((old_update, _)) = self.queued_update.take() {
                         self.try_push_garbage_item(GarbageItem::PatchUpdate(old_update));
+                    }
+                    if let Some(pending) = self.pending_scope_swap.take() {
+                        self.try_push_garbage_item(GarbageItem::PatchUpdate(pending.update));
+                    }
+                    if let Some(meters) = self.pending_meters.take() {
+                        self.try_push_garbage_item(GarbageItem::Meters(meters));
                     }
                     // Swap in the main-thread-built empty patch (hidden audio-in
                     // and message listeners already registered) and ship the
@@ -2508,19 +3130,21 @@ impl AudioProcessor {
                     self.try_push_garbage_item(GarbageItem::OrderIds(order_ids));
                 }
                 GraphCommand::SetLink(new_resources) => {
-                    // Construction/destruction of `AblLink` (and `enable()`) are
-                    // realtime-unsafe per Ableton's documentation. They run on the
-                    // main thread; the audio thread only swaps the prepared resources
-                    // in/out and ships any old set off to the garbage queue for
-                    // main-thread drop.
-                    let was_active = self.link.is_active();
-                    if let Some(old) = self.link.install(new_resources) {
+                    let was_active = self.external_clock.is_active();
+                    if let Some(old) = self.external_clock.install_link(new_resources) {
                         self.try_push_garbage_item(GarbageItem::Link(old));
                     }
-
-                    // When the live instance changes, clear any external clock sync
-                    // on ROOT_CLOCK so the patch's own clock takes over.
-                    if was_active {
+                    if was_active && !self.external_clock.is_active() {
+                        use modular_core::types::ROOT_CLOCK_ID;
+                        if let Some(root_clock) = self.patch.sampleables.get(&*ROOT_CLOCK_ID) {
+                            root_clock.clear_external_sync();
+                        }
+                    }
+                }
+                GraphCommand::SetSessionClock(config) => {
+                    let was_active = self.external_clock.is_active();
+                    self.external_clock.install_session_clock(config);
+                    if was_active && !self.external_clock.is_active() {
                         use modular_core::types::ROOT_CLOCK_ID;
                         if let Some(root_clock) = self.patch.sampleables.get(&*ROOT_CLOCK_ID) {
                             root_clock.clear_external_sync();
@@ -2538,10 +3162,10 @@ impl AudioProcessor {
     /// Slots `[0, swap_pos)` were already emitted by the pre-swap modules.
     ///
     /// Everything the update displaces — the old patch, processing order and
-    /// pointer capacity, scope map, XY scope map and list, evicted profiler
-    /// maps — is stowed back into the consumed `update` (the "husk") and
-    /// shipped to the garbage queue in a single push at the end, so applying a
-    /// patch neither allocates nor deallocates on the audio thread.
+    /// pointer capacity, scope map and groups, evicted profiler maps — is
+    /// stowed back into the consumed `update` (the "husk") and shipped to the
+    /// garbage queue in a single push once its scope membership installs, so
+    /// applying a patch neither allocates nor deallocates on the audio thread.
     fn apply_patch_update(&mut self, mut update: Box<PatchUpdate>, swap_pos: usize) {
         // The new patch arrives fully constructed but unconnected. Bring it to liveness
         // without ever touching the live patch's map, then swap.
@@ -2574,25 +3198,6 @@ impl AudioProcessor {
         // run after every structural change above so no pointer dangles
         self.rebuild_process_order_ptrs();
 
-        // Swap in the complete new scope membership built on the main thread.
-        // A key also present in the live map first takes over that buffer's
-        // state (`mem::swap` in place — no allocation), so an unchanged
-        // scope's display stays continuous across the swap. The displaced map
-        // — removed keys' buffers plus the unused fresh ones — rides the husk
-        // back for main-thread drop.
-        {
-            let mut scope_collection = self.scope_collection.lock();
-            // Samples stashed against the outgoing membership land first.
-            self.scope_stash.settle(&mut scope_collection);
-            for (key, buffer) in update.scope_next.iter_mut() {
-                if let Some(live) = scope_collection.get_mut(key) {
-                    std::mem::swap(buffer, live);
-                }
-            }
-            std::mem::swap(&mut *scope_collection, &mut update.scope_next);
-        }
-        std::mem::swap(&mut self.scope_stash, &mut update.scope_stash_next);
-
         // Profiler-map swap: `swap_records` updates the audio thread's TLS
         // records, `try_swap_shared` updates the cross-thread snapshot. Both
         // operands were allocated on the main thread; the evicted maps ride
@@ -2620,26 +3225,22 @@ impl AudioProcessor {
             }
         }
 
-        // Swap in the complete new VU meter membership built on the main
-        // thread (running levels already carried over there); the displaced
-        // Vec rides the husk back for a main-thread drop.
-        {
-            let mut vu = self.vu_collection.lock();
-            std::mem::swap(&mut *vu, &mut update.vu_next);
-        }
+        // The complete new VU meter membership was built on the main thread,
+        // with running levels already carried over there.
+        self.queue_meter_swap(std::mem::take(&mut update.vu_next));
 
         // Restart the transport when this update switches playback to a different
         // buffer (song). Runs after the inserts/transfer/connect above so
         // ROOT_CLOCK's message listener is registered; the swap-site eager-fill
         // then refills the block.
         if update.reset_clock {
-            if self.link.is_active() {
-                // Under Ableton Link the shared session timeline owns the bar phase —
-                // a full Clock::Start would be re-overridden by the next synced sample
-                // and would spuriously re-fire the bar/beat triggers. The swap is
-                // quantized to a bar boundary (NextBar; see `update_patch`), so reset
-                // only the local bar (loop) index: the incoming song's bar count
-                // restarts at zero while the phase stays locked to the peer timeline.
+            if self.external_clock.is_session_active() {
+                // Under a multiplayer session clock, the shared timeline owns
+                // both bar phase and bar index — no local reset needed.
+            } else if self.external_clock.is_active() {
+                // Under Ableton Link the shared timeline owns the bar phase —
+                // reset only the local bar index so the incoming song restarts
+                // its bar count cleanly.
                 use modular_core::types::ROOT_CLOCK_ID;
                 if let Some(root_clock) = self.patch.sampleables.get(&*ROOT_CLOCK_ID) {
                     root_clock.reset_loop_index();
@@ -2653,22 +3254,87 @@ impl AudioProcessor {
             }
         }
 
-        // Apply tempo/time-sig now, atomically with the swap. The meter readout
-        // always reflects the patch that just applied; the Link push only happens
-        // when the DSL explicitly set the tempo, so a plain live-coding edit never
-        // overrides a peer-driven Link tempo.
-        if let Some(t) = &update.transport_meta {
+        // Apply tempo/time-sig now, atomically with the swap (unless an active
+        // session clock owns the meter tempo/time-sig).
+        if let Some(t) = &update.transport_meta
+            && !self.external_clock.is_session_active()
+        {
             self.transport_meter
                 .write_tempo(t.tempo, t.numerator, t.denominator);
             if t.tempo_set {
-                self.link.set_tempo_now(t.tempo);
+                self.external_clock.set_link_tempo_now(t.tempo);
             }
         }
 
-        // Ship the husk — old patch, old order ids and pointer capacity, the
-        // displaced scope map, old XY map/list, evicted profiler maps — in a
-        // single push for main-thread deallocation.
-        self.try_push_garbage_item(GarbageItem::PatchUpdate(update));
+        // The scope membership installs last: the husk — old patch, old order
+        // ids and pointer capacity, the displaced scope map and groups,
+        // evicted profiler maps — ships for main-thread deallocation in a
+        // single push once it has.
+        self.queue_scope_swap(update);
+    }
+
+    /// Install `update`'s scope membership now if both scope locks are free,
+    /// else leave it pending. An update superseding one still pending ships
+    /// the older one and installs without carrying history.
+    fn queue_scope_swap(&mut self, update: Box<PatchUpdate>) {
+        let carry_history = self.try_install_pending_scope_swap()
+            || match self.pending_scope_swap.take() {
+                Some(superseded) => {
+                    self.try_push_garbage_item(GarbageItem::PatchUpdate(superseded.update));
+                    false
+                }
+                None => true,
+            };
+        self.pending_scope_swap = Some(PendingScopeSwap {
+            update,
+            carry_history,
+        });
+        self.try_install_pending_scope_swap();
+    }
+
+    /// Meter the playing patch with `next`, at once if the meter lock is free
+    /// and as soon as it is otherwise.
+    fn queue_meter_swap(&mut self, next: Vec<VuMeterState>) {
+        if let Some(superseded) = self.pending_meters.replace(next) {
+            self.try_push_garbage_item(GarbageItem::Meters(superseded));
+        }
+        self.try_install_pending_meters();
+    }
+
+    /// Install the pending meters if the meter lock is free, never blocking.
+    fn try_install_pending_meters(&mut self) {
+        let Some(mut meters) = self.pending_meters.take() else {
+            return;
+        };
+        let Some(mut live) = self.vu_collection.try_lock() else {
+            self.pending_meters = Some(meters);
+            return;
+        };
+        std::mem::swap(&mut *live, &mut meters);
+        drop(live);
+        self.try_push_garbage_item(GarbageItem::Meters(meters));
+    }
+
+    /// Install the pending scope membership if the scope lock is free,
+    /// never blocking. Returns whether nothing is left pending.
+    fn try_install_pending_scope_swap(&mut self) -> bool {
+        let Some(pending) = self.pending_scope_swap.as_mut() else {
+            return true;
+        };
+        let Some(mut scopes) = self.scopes.try_lock() else {
+            return false;
+        };
+        install_scope_membership(
+            &mut pending.update,
+            pending.carry_history,
+            &mut scopes,
+            &mut self.scope_stash,
+        );
+        drop(scopes);
+        if let Some(done) = self.pending_scope_swap.take() {
+            self.try_push_garbage_item(GarbageItem::PatchUpdate(done.update));
+        }
+        true
     }
 
     /// Pull one frame of host audio input per slot in `slots` from
@@ -2754,34 +3420,69 @@ impl AudioProcessor {
         if range.is_empty() {
             return;
         }
+        let membership_ready = self.try_install_pending_scope_swap();
+        self.try_install_pending_meters();
         let sampleables = &self.patch.sampleables;
-        match self.scope_collection.try_lock() {
-            Some(mut scopes) => {
-                self.scope_stash.settle(&mut scopes);
-                for (key, buffer) in scopes.iter_mut() {
-                    if let Some(tap) = Tap::resolve(
-                        sampleables,
-                        &key.module_id,
-                        &key.port_name,
-                        key.lane as usize,
-                        key.side.unwrap_or(0) as usize,
-                    ) {
-                        buffer.push_block(range.clone(), |i| tap.get(i));
-                    }
-                }
-            }
-            None => self.scope_stash.stash(range.clone(), |key, i| {
-                Tap::resolve(
+        let bpm = self.transport_meter.read_bpm() as f32;
+        let beats_per_bar = self.transport_meter.snapshot().time_sig_numerator;
+        let last_slot = range.end - 1;
+
+        let mut drained = false;
+        if membership_ready && let Some(mut scopes) = self.scopes.try_lock() {
+            let ScopeState { buffers, groups } = &mut *scopes;
+            self.scope_stash.settle(buffers, groups);
+            push_scopes_grouped(buffers, groups, range.clone(), |key, buf, sub, mode| {
+                let Some((tap, bounds)) = Tap::resolve_with_bounds(
                     sampleables,
                     &key.module_id,
                     &key.port_name,
                     key.lane as usize,
                     key.side.unwrap_or(0) as usize,
-                )
-                .map(|tap| tap.get(i))
-            }),
+                    last_slot,
+                ) else {
+                    return false;
+                };
+                buf.set_transport(bpm, beats_per_bar);
+                buf.set_bounds(bounds);
+                push_with_mode(buf, sub, mode, |i| tap.get(i));
+                true
+            });
+            drained = true;
         }
-        if let Some(mut meters) = self.vu_collection.try_lock() {
+        if !drained {
+            // A pending membership belongs to the patch now playing, so its
+            // stash takes the samples the live membership cannot.
+            let stash = match self.pending_scope_swap.as_mut() {
+                Some(pending) => &mut pending.update.scope_stash_next,
+                None => &mut self.scope_stash,
+            };
+            stash.stash(range.len(), |key, dst| {
+                let Some(tap) = Tap::resolve(
+                    sampleables,
+                    &key.module_id,
+                    &key.port_name,
+                    key.lane as usize,
+                    key.side.unwrap_or(0) as usize,
+                ) else {
+                    return false;
+                };
+                for (d, i) in dst.iter_mut().zip(range.clone()) {
+                    *d = tap.get(i);
+                }
+                true
+            });
+        }
+        // Meters still waiting for the lock belong to the patch now playing, so
+        // they take its samples themselves.
+        let mut live_meters;
+        let meters = match self.pending_meters.as_mut() {
+            Some(pending) => Some(pending),
+            None => {
+                live_meters = self.vu_collection.try_lock();
+                live_meters.as_deref_mut()
+            }
+        };
+        if let Some(meters) = meters {
             for meter in meters.iter_mut() {
                 for ch in 0..meter.channels {
                     if let Some(tap) =
@@ -2814,69 +3515,164 @@ impl AudioProcessor {
         }
     }
 
+    /// Sync and process `ROOT_CLOCK` for a single in-block slot `slot` at callback
+    /// frame `cb_frame`.
+    #[inline]
+    fn step_root_clock(
+        &self,
+        clock: &dyn modular_core::types::Sampleable,
+        slot: usize,
+        cb_frame: usize,
+    ) {
+        if let Some(state) = self.external_clock.external_clock_at_frame(cb_frame) {
+            clock.sync_external_clock(state);
+        }
+        clock.ensure_processed_to(slot + 1);
+    }
+
     /// Eager-fill ROOT_CLOCK from per-block slot `from` (inclusive) to `end`
-    /// (exclusive). Each slot is synced under this callback's Link host-time
-    /// anchor — the cpal-frame index for in-block slot `i` is
-    /// `written_at_call + (i - from)`. Subsequent `get_value_at(port, ch, i)`
-    /// reads on ROOT_CLOCK are pure cache hits.
+    /// (exclusive) under the active external clock (if any).
     fn eager_fill_clock(&self, from: usize, end: usize, written_at_call: usize) {
         use modular_core::types::ROOT_CLOCK_ID;
         let Some(root_clock) = self.patch.sampleables.get(&*ROOT_CLOCK_ID) else {
             return;
         };
         for i in from..end {
-            let cb_frame = written_at_call + (i - from);
-            if let Some((bar_phase, tempo)) = self.link.phase_at_frame(cb_frame) {
-                root_clock.sync_external_clock(modular_core::types::ExternalClockState {
-                    bar_phase,
-                    bpm: tempo,
-                });
-            }
-            root_clock.ensure_processed_to(i + 1);
+            self.step_root_clock(root_clock.as_ref(), i, written_at_call + (i - from));
         }
     }
 
-    /// Advance ROOT_CLOCK one slot at a time through `[from, end)`, watching
-    /// its `port` trigger output for the first slot that goes `>= 1.0`, and
-    /// stop filling the moment it fires. Runs only while a queued update is
-    /// armed: the swap transfers the clock's state to the new patch, so the
-    /// clock must not run past the swap point — any slot filled beyond the
-    /// trigger would be integrated a second time when the post-swap refill
-    /// re-renders the block tail. The trigger slot itself is necessarily
-    /// processed (detecting the edge computes it) and is recomputed under the
-    /// new patch's params by the refill.
-    ///
-    /// `written_at_call` anchors Link sync: the cpal-frame index for in-block
-    /// slot `i` is `written_at_call + (i - from)`.
-    ///
-    /// Fallback: when ROOT_CLOCK is absent (e.g. immediately after a clear
-    /// patch leaves only `HiddenAudioIn`), returns `Some(from)` so queued
-    /// patches still apply rather than sticking around forever.
-    fn fill_and_scan_trigger(
+    /// The first slot in `[from, end)` at which a swap waiting on `trigger`
+    /// fires, or, under an active session clock, on reaching `at_bar`. An
+    /// `Immediate` swap, a target already passed and a patch without
+    /// ROOT_CLOCK fire at `from`. ROOT_CLOCK is stepped through each slot the
+    /// scan passes, and the scan stops filling the moment the swap fires.
+    fn scan_for_swap(
         &self,
-        port: &str,
+        trigger: &QueuedTrigger,
+        at_bar: Option<f64>,
         from: usize,
         end: usize,
         written_at_call: usize,
     ) -> Option<usize> {
         use modular_core::types::ROOT_CLOCK_ID;
-        let Some(root_clock) = self.patch.sampleables.get(&*ROOT_CLOCK_ID) else {
+        let root_clock = self.patch.sampleables.get(&*ROOT_CLOCK_ID);
+        let step = |i: usize| {
+            if let Some(clock) = root_clock {
+                self.step_root_clock(clock.as_ref(), i, written_at_call + (i - from));
+            }
+        };
+        if let Some(target_bar) = at_bar
+            && self.external_clock.is_session_active()
+        {
+            if !target_bar.is_finite() {
+                return Some(from);
+            }
+            for i in from..end {
+                let reached = self
+                    .external_clock
+                    .session_bar_at_frame(written_at_call + (i - from))
+                    .is_none_or(|bar| bar >= target_bar);
+                // Return BEFORE stepping ROOT_CLOCK at the swap slot so the
+                // incoming patch's post-swap eager-fill steps slot `i` once.
+                if reached {
+                    return Some(i);
+                }
+                step(i);
+            }
+            return None;
+        }
+        let port = match trigger {
+            QueuedTrigger::Immediate => return Some(from),
+            QueuedTrigger::NextBar => "barTrigger",
+            QueuedTrigger::NextBeat => "beatTrigger",
+        };
+        let Some(root_clock) = root_clock else {
             return Some(from);
         };
         for i in from..end {
-            let cb_frame = written_at_call + (i - from);
-            if let Some((bar_phase, tempo)) = self.link.phase_at_frame(cb_frame) {
-                root_clock.sync_external_clock(modular_core::types::ExternalClockState {
-                    bar_phase,
-                    bpm: tempo,
-                });
-            }
-            root_clock.ensure_processed_to(i + 1);
+            step(i);
             if root_clock.get_value_at(port, 0, i) >= 1.0 {
                 return Some(i);
             }
         }
         None
+    }
+
+    /// Tells the gates the queued update closes how many samples of the
+    /// playing patch remain from slot `from`, so they fade to land shut on
+    /// the swap: exactly when the scan found its slot (`trigger`), else as
+    /// the active session clock or ROOT_CLOCK predicts from `scanned_to - 1`.
+    fn announce_closing_gates(
+        &self,
+        from: usize,
+        trigger: Option<usize>,
+        scanned_to: usize,
+        written_at_call: usize,
+    ) {
+        debug_assert!(scanned_to > from);
+        let Some((update, trigger_kind)) = self.queued_update.as_ref() else {
+            return;
+        };
+        if update.closing_gates.is_empty() || self.is_stopped() {
+            return;
+        }
+        let samples = match trigger {
+            Some(slot) => slot - from,
+            None => {
+                let last = scanned_to - 1;
+                if let Some(target_bar) = update.at_bar
+                    && self.external_clock.is_session_active()
+                {
+                    let cb_frame = written_at_call + (last - from);
+                    let Some(ahead) = self
+                        .external_clock
+                        .slots_until_session_bar(target_bar, cb_frame)
+                    else {
+                        return;
+                    };
+                    (last - from).saturating_add(ahead)
+                } else {
+                    let period = match trigger_kind {
+                        QueuedTrigger::Immediate => return,
+                        QueuedTrigger::NextBar => 1.0,
+                        QueuedTrigger::NextBeat => {
+                            1.0 / self.transport_meter.snapshot().time_sig_numerator.max(1) as f64
+                        }
+                    };
+                    let Some(ahead) = self.slots_to_next_boundary(period, last) else {
+                        return;
+                    };
+                    (last - from).saturating_add(ahead)
+                }
+            }
+        };
+        if samples == 0 || samples as f32 > CLOSING_GATE_NOTICE_SECONDS * self.sample_rate {
+            return;
+        }
+        message_closing_gates(
+            &self.patch,
+            update,
+            |gate| !gate.released,
+            &Message::CloseGate(Some(samples as u32)),
+        );
+    }
+
+    /// Slots after `slot` until ROOT_CLOCK next crosses a multiple of
+    /// `period` bars, from its phase and tempo at `slot`: the slot its bar
+    /// (period 1) or beat trigger fires on, give or take a sample.
+    fn slots_to_next_boundary(&self, period: f64, slot: usize) -> Option<usize> {
+        use modular_core::types::ROOT_CLOCK_ID;
+        let clock = self.patch.sampleables.get(&*ROOT_CLOCK_ID)?;
+        let phase = clock.get_value_at_f64("playhead", 0, slot).fract();
+        let tempo = clock.get_value_at("tempo", 0, slot) as f64;
+        let quarters_per_bar = clock.get_value_at("barLength", 0, slot) as f64;
+        let bars_per_sample = tempo / 60.0 / quarters_per_bar / self.sample_rate as f64;
+        if !(bars_per_sample > 0.0 && bars_per_sample.is_finite()) {
+            return None;
+        }
+        let left = period - phase % period;
+        Some((left / bars_per_sample).ceil().max(1.0) as usize)
     }
 
     fn collect_module_states(&self) {
@@ -2898,13 +3694,13 @@ impl AudioProcessor {
 /// The part of the audio callback that plays the patch. It outlives any one
 /// output stream, so moving to another device at the same sample rate and
 /// buffer size keeps the patch, its state and anything recording it.
-pub struct Engine {
+pub(crate) struct Engine {
     processor: AudioProcessor,
     final_state: FinalStateProcessor,
 }
 
 impl Engine {
-    pub fn new(
+    pub(crate) fn new(
         command_rx: CommandConsumer,
         error_tx: ErrorProducer,
         garbage_tx: GarbageProducer,
@@ -2928,16 +3724,35 @@ impl Engine {
     /// Ready the engine for a new output stream, whose first sample follows
     /// the last one the old stream played after a gap. Main thread only: it
     /// allocates.
-    pub fn resume_on_new_stream(&mut self) {
-        self.processor.link.reset_timing();
+    pub(crate) fn resume_on_new_stream(&mut self) {
+        self.processor.external_clock.reset_timing();
         self.processor.seed_profile_records_for_new_thread();
         self.final_state.resume_gain = 0.0;
     }
 }
 
+/// Sends `message` to the playing patch's gate for each of `update`'s
+/// closing gates that `pick` selects, found through the update's remaps.
+fn message_closing_gates(
+    patch: &Patch,
+    update: &PatchUpdate,
+    pick: impl Fn(&crate::track_gates::ClosingGate) -> bool,
+    message: &Message,
+) {
+    let previous_ids = TransferSourceIds(&update.transfer_sources);
+    for closing in update.closing_gates.iter().filter(|gate| pick(gate)) {
+        if let Some(gate) = previous_ids
+            .previous(&closing.gate)
+            .and_then(|live| patch.sampleables.get(live))
+        {
+            let _ = gate.handle_message(message);
+        }
+    }
+}
+
 /// Where an output stream's callback finds its [`Engine`], and where the
 /// engine goes back when the stream is dropped.
-pub type EngineSlot = Arc<Mutex<Option<Box<Engine>>>>;
+pub(crate) type EngineSlot = Arc<Mutex<Option<Box<Engine>>>>;
 
 /// The callback's hold on its [`Engine`]. The callback takes the engine from
 /// the slot without blocking, so a stream can start before its engine is
@@ -2969,7 +3784,7 @@ impl Drop for EngineLease {
 /// What an output stream's callback shares with the main thread besides its
 /// engine: the input ring buffer it reads, the recording feed it writes, its
 /// load meter and its panic flag.
-pub struct AudioThreadEndpoints {
+pub(crate) struct AudioThreadEndpoints {
     pub engine: EngineSlot,
     pub input_reader: InputBufferReader,
     pub recording_feed: Arc<Mutex<Option<RecordingFeed>>>,
@@ -2978,7 +3793,7 @@ pub struct AudioThreadEndpoints {
     pub health: Arc<StreamHealth>,
 }
 
-pub fn make_stream<T>(
+pub(crate) fn make_stream<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
     endpoints: AudioThreadEndpoints,
@@ -3053,31 +3868,28 @@ where
                         audio_processor.process_commands();
                     }
 
-                    // Capture Link session state once per buffer (before frame loop).
-                    audio_processor
-                        .link
-                        .capture_buffer_state(audio_processor.sample_rate);
+                    let num_frames = output.len() / num_channels;
 
-                    // Shoreline transport is decoupled from Link peer transport:
-                    // peers never start or stop Shoreline. The only Link-driven transport
-                    // action is releasing a locally-initiated quantized start when the
-                    // shared timeline reaches a bar boundary.
-                    if audio_processor.link.check_pending_start_release() {
+                    let is_playing = !audio_processor.is_stopped();
+                    audio_processor.external_clock.capture_buffer_state(
+                        audio_processor.sample_rate,
+                        num_frames,
+                        is_playing,
+                    );
+
+                    if audio_processor.external_clock.check_pending_start_release() {
                         audio_processor
                             .stopped
                             .store(false, std::sync::atomic::Ordering::SeqCst);
+                        audio_processor.block_pos = audio_processor.block_size;
                         let msg = modular_core::types::Message::Clock(ClockMessages::Start);
                         let _ = audio_processor.patch.dispatch_message(&msg);
                     }
 
-                    // Write Link state to transport meter for UI visibility. Done
-                    // BEFORE the is_stopped() guard so the UI always shows the
-                    // free-running Link phase, even when Shoreline is stopped.
                     audio_processor
-                        .link
+                        .external_clock
                         .write_meter(&audio_processor.transport_meter);
 
-                    let num_frames = output.len() / num_channels;
                     let block_size = audio_processor.block_size;
 
                     // Initial block-boundary entry: either fresh callback at a clean
@@ -3085,6 +3897,7 @@ where
                     // Either way, eager-fill ROOT_CLOCK under THIS callback's
                     // host-time anchor for the samples we will emit.
                     if audio_processor.block_pos >= block_size {
+                        video_tap::finish_video_block(block_size);
                         for module in audio_processor.patch.sampleables.values() {
                             module.start_block();
                         }
@@ -3110,6 +3923,7 @@ where
                         while written < num_frames {
                             // Cross internal block boundary mid-callback.
                             if audio_processor.block_pos >= block_size {
+                                video_tap::finish_video_block(block_size);
                                 for module in audio_processor.patch.sampleables.values() {
                                     module.start_block();
                                 }
@@ -3128,29 +3942,27 @@ where
                             // stop at the trigger slot; an armed Immediate
                             // update leaves the clock untouched (the post-swap
                             // refill fills it under the new patch).
-                            let trigger_sample: Option<usize> =
-                                match audio_processor.queued_update.as_ref().map(|(_, t)| t) {
-                                    Some(QueuedTrigger::Immediate) => {
-                                        Some(audio_processor.block_pos)
-                                    }
-                                    Some(QueuedTrigger::NextBar) => audio_processor
-                                        .fill_and_scan_trigger(
-                                            "barTrigger",
-                                            audio_processor.block_pos,
-                                            scan_end,
-                                            written,
-                                        ),
-                                    Some(QueuedTrigger::NextBeat) => audio_processor
-                                        .fill_and_scan_trigger(
-                                            "beatTrigger",
-                                            audio_processor.block_pos,
-                                            scan_end,
-                                            written,
-                                        ),
-                                    None => None,
-                                };
+                            let trigger_sample: Option<usize> = audio_processor
+                                .queued_update
+                                .as_ref()
+                                .and_then(|(update, trigger)| {
+                                    audio_processor.scan_for_swap(
+                                        trigger,
+                                        update.at_bar,
+                                        audio_processor.block_pos,
+                                        scan_end,
+                                        written,
+                                    )
+                                });
 
                             let end = trigger_sample.map(|n| n.min(scan_end)).unwrap_or(scan_end);
+
+                            audio_processor.announce_closing_gates(
+                                audio_processor.block_pos,
+                                trigger_sample,
+                                scan_end,
+                                written,
+                            );
 
                             // Nothing may render past the emit boundary: a
                             // queued update command can arrive between
@@ -3366,7 +4178,9 @@ where
                     }
 
                     // Increment Link sample count for HostTimeFilter
-                    audio_processor.link.add_samples(num_frames as u64);
+                    audio_processor
+                        .external_clock
+                        .add_samples(num_frames as u64);
 
                     // Collect module states for UI (e.g., seq step highlighting)
                     // Done once per buffer, not per frame, to minimize overhead
@@ -3381,6 +4195,8 @@ where
                     // is disabled (early-out inside the calls).
                     audio_processor.install_pending_profile_records();
                     audio_processor.retry_pending_profile_seed();
+                    audio_processor.try_install_pending_scope_swap();
+                    audio_processor.try_install_pending_meters();
                     modular_core::profiling::flush_into(&audio_processor.module_profile_collection);
 
                     let elapsed_ns = callback_start.elapsed().as_nanos() as u64;
@@ -3406,7 +4222,7 @@ where
 }
 
 /// Build an input stream that writes to the input buffer
-pub fn make_input_stream<T>(
+pub(crate) fn make_input_stream<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
     mut input_writer: InputBufferWriter,
@@ -3439,7 +4255,7 @@ where
 /// The host a synthesizer opens on when none is asked for: JACK where a
 /// server answers on Linux, so a session's patchbay sees Shoreline, and
 /// otherwise cpal's default (PipeWire, then PulseAudio, then ALSA on Linux).
-pub fn get_host_by_preference() -> Host {
+pub(crate) fn get_host_by_preference() -> Host {
     #[cfg(target_os = "linux")]
     if let Ok(jack_host) = cpal::host_from_id(HostId::Jack)
         && jack_host.default_output_device().is_some()
@@ -3457,6 +4273,10 @@ enum VolumeChange {
     Decrease,
     None,
 }
+
+/// Seconds before a quantized swap that the gates it closes start hearing
+/// its countdown. Must exceed a gate's fade plus one callback's range.
+const CLOSING_GATE_NOTICE_SECONDS: f32 = 0.05;
 
 /// Patch-swap output declick time constant. The first sample emitted after a
 /// swap measures, per channel, the step between the last emitted sample and
@@ -3574,7 +4394,7 @@ pub struct AudioBudgetSnapshot {
 }
 
 #[derive(Debug, Default)]
-pub struct AudioBudgetMeter {
+pub(crate) struct AudioBudgetMeter {
     total_samples: AtomicU64,
     total_time_ns: AtomicU64,
 
@@ -3585,7 +4405,7 @@ pub struct AudioBudgetMeter {
 impl AudioBudgetMeter {
     /// Call from audio callback
     #[inline(always)]
-    pub fn record_chunk(&self, samples: u64, time_ns: u64) {
+    pub(crate) fn record_chunk(&self, samples: u64, time_ns: u64) {
         if samples == 0 {
             return;
         }
@@ -3611,7 +4431,7 @@ impl AudioBudgetMeter {
     }
 
     /// Call from non-audio thread
-    pub fn take_snapshot(&self, sample_rate: f64, channels: f64) -> AudioBudgetSnapshot {
+    pub(crate) fn take_snapshot(&self, sample_rate: f64, channels: f64) -> AudioBudgetSnapshot {
         let total_samples = self.total_samples.swap(0, Ordering::Relaxed);
         let total_time_ns = self.total_time_ns.swap(0, Ordering::Relaxed);
         let max_q32 = self.max_ns_per_sample_q32.swap(0, Ordering::Relaxed);
@@ -3646,7 +4466,7 @@ impl AudioBudgetMeter {
 /// Lock-free transport state shared between audio thread and main thread.
 /// Audio thread writes each frame, main thread reads for UI display.
 #[derive(Debug)]
-pub struct TransportMeter {
+pub(crate) struct TransportMeter {
     /// Current bar phase (0..1), stored as f64 bits
     bar_phase_bits: AtomicU64,
     /// Completed bar count (0-indexed)
@@ -3676,6 +4496,12 @@ pub struct TransportMeter {
     /// Armed for a quantized start — waiting for a Link bar boundary before
     /// playback actually begins. While true, `is_playing` is still false.
     link_pending_start: AtomicBool,
+    /// Whether the networked multiplayer session clock is active
+    session_clock_active: AtomicBool,
+    /// Current session bar position (f64 bits), updated while session clock is active
+    session_bar_bits: AtomicU64,
+    /// Armed for a session-clock quantized start
+    session_pending_start: AtomicBool,
 }
 
 impl Default for TransportMeter {
@@ -3695,6 +4521,9 @@ impl Default for TransportMeter {
             link_peers: AtomicU32::new(0),
             link_phase_bits: AtomicU64::new(0f64.to_bits()),
             link_pending_start: AtomicBool::new(false),
+            session_clock_active: AtomicBool::new(false),
+            session_bar_bits: AtomicU64::new(0f64.to_bits()),
+            session_pending_start: AtomicBool::new(false),
         }
     }
 }
@@ -3703,7 +4532,7 @@ impl TransportMeter {
     /// Write transport state from the audio thread.
     /// Called once per frame after ROOT_CLOCK update.
     #[inline]
-    pub fn write_from_audio(
+    pub(crate) fn write_from_audio(
         &self,
         bar_phase: f64,
         bar_count: u64,
@@ -3723,7 +4552,7 @@ impl TransportMeter {
 
     /// Write tempo and time signature. Called when params change (less frequently).
     #[inline]
-    pub fn write_tempo(&self, bpm: f64, numerator: u32, denominator: u32) {
+    pub(crate) fn write_tempo(&self, bpm: f64, numerator: u32, denominator: u32) {
         self.bpm_bits.store(bpm.to_bits(), Ordering::Relaxed);
         self.time_sig_numerator
             .store(numerator as u64, Ordering::Relaxed);
@@ -3733,14 +4562,14 @@ impl TransportMeter {
 
     /// Record that the audio thread applied a patch update with this ID.
     #[inline]
-    pub fn write_applied_update_id(&self, update_id: u64) {
+    pub(crate) fn write_applied_update_id(&self, update_id: u64) {
         self.last_applied_update_id
             .store(update_id, Ordering::Relaxed);
     }
 
     /// Record that the audio thread discarded a queued patch update with this ID.
     #[inline]
-    pub fn write_cancelled_update_id(&self, update_id: u64) {
+    pub(crate) fn write_cancelled_update_id(&self, update_id: u64) {
         self.last_cancelled_update_id
             .store(update_id, Ordering::Relaxed);
     }
@@ -3748,53 +4577,61 @@ impl TransportMeter {
     /// Read the ID of the most recently applied patch update (used by the main
     /// thread to prune deferred MIDI disconnects once their update has applied).
     #[inline]
-    pub fn read_applied_update_id(&self) -> u64 {
+    pub(crate) fn read_applied_update_id(&self) -> u64 {
         self.last_applied_update_id.load(Ordering::Relaxed)
+    }
+
+    /// Read the ID of the most recently cancelled queued patch update.
+    #[inline]
+    pub(crate) fn read_cancelled_update_id(&self) -> u64 {
+        self.last_cancelled_update_id.load(Ordering::Relaxed)
     }
 
     /// Write just the BPM (e.g. when Link tempo changes externally).
     #[inline]
-    pub fn write_bpm(&self, bpm: f64) {
+    pub(crate) fn write_bpm(&self, bpm: f64) {
         self.bpm_bits.store(bpm.to_bits(), Ordering::Relaxed);
     }
 
     /// Write Link enabled state and peer count (called from audio thread or main thread).
     #[inline]
-    pub fn write_link_state(&self, enabled: bool, peers: u32) {
+    pub(crate) fn write_link_state(&self, enabled: bool, peers: u32) {
         self.link_enabled.store(enabled, Ordering::Relaxed);
         self.link_peers.store(peers, Ordering::Relaxed);
     }
 
     /// Write the free-running Link bar phase (0..1), always updated when Link is enabled.
     #[inline]
-    pub fn write_link_phase(&self, phase: f64) {
+    pub(crate) fn write_link_phase(&self, phase: f64) {
         self.link_phase_bits
             .store(phase.to_bits(), Ordering::Relaxed);
     }
 
     /// Write the pending-start flag (armed, waiting for bar boundary).
     #[inline]
-    pub fn write_link_pending_start(&self, armed: bool) {
+    pub(crate) fn write_link_pending_start(&self, armed: bool) {
         self.link_pending_start.store(armed, Ordering::Relaxed);
     }
 
-    /// Read the current Link enabled flag (used by the main thread for
-    /// idempotency checks before constructing/destroying Link resources).
     #[inline]
-    pub fn read_link_enabled(&self) -> bool {
-        self.link_enabled.load(Ordering::Relaxed)
+    pub(crate) fn write_session_clock(&self, active: bool, bar: f64, pending_start: bool) {
+        self.session_clock_active.store(active, Ordering::Relaxed);
+        self.session_bar_bits
+            .store(bar.to_bits(), Ordering::Relaxed);
+        self.session_pending_start
+            .store(pending_start, Ordering::Relaxed);
     }
 
     /// Read the current BPM (used by the main thread when constructing a new
     /// `AblLink` so we initialise the session at the user's last known tempo
     /// rather than always 120).
     #[inline]
-    pub fn read_bpm(&self) -> f64 {
+    pub(crate) fn read_bpm(&self) -> f64 {
         f64::from_bits(self.bpm_bits.load(Ordering::Relaxed))
     }
 
     /// Read transport snapshot from the main thread.
-    pub fn snapshot(&self) -> TransportSnapshot {
+    pub(crate) fn snapshot(&self) -> TransportSnapshot {
         TransportSnapshot {
             bar_phase: f64::from_bits(self.bar_phase_bits.load(Ordering::Relaxed)),
             bar: self.bar_count.load(Ordering::Relaxed) as i64,
@@ -3810,6 +4647,9 @@ impl TransportMeter {
             link_peers: self.link_peers.load(Ordering::Relaxed),
             link_phase: f64::from_bits(self.link_phase_bits.load(Ordering::Relaxed)),
             link_pending_start: self.link_pending_start.load(Ordering::Relaxed),
+            session_clock_active: self.session_clock_active.load(Ordering::Relaxed),
+            session_bar: f64::from_bits(self.session_bar_bits.load(Ordering::Relaxed)),
+            session_pending_start: self.session_pending_start.load(Ordering::Relaxed),
         }
     }
 }
@@ -3848,7 +4688,38 @@ pub struct TransportSnapshot {
     /// thread is waiting for the next Link bar boundary before actually
     /// flipping `is_playing`. Only meaningful when `link_enabled` is true.
     pub link_pending_start: bool,
+    /// Whether the networked multiplayer session clock is active
+    pub session_clock_active: bool,
+    /// Free-running session bar position while `session_clock_active` is true
+    pub session_bar: f64,
+    /// Armed for a quantized start on the session clock
+    pub session_pending_start: bool,
 }
+
+#[path = "edit_replay.rs"]
+mod edit_replay;
+
+#[path = "mixer_mute_solo.rs"]
+mod mixer_mute_solo;
+
+#[path = "prepared_patch.rs"]
+mod prepared_patch;
+pub(crate) use prepared_patch::{CommitTiming, PreparedPatch};
+
+#[cfg(test)]
+#[path = "meter_swap_tests.rs"]
+mod meter_swap_tests;
+#[cfg(test)]
+#[path = "scope_swap_tests.rs"]
+mod scope_swap_tests;
+
+#[cfg(test)]
+#[path = "closing_gate_tests.rs"]
+mod closing_gate_tests;
+
+#[cfg(test)]
+#[path = "patch_edits_tests.rs"]
+mod patch_edits_tests;
 
 #[cfg(test)]
 mod tests {
@@ -3861,57 +4732,6 @@ mod tests {
     // ============================================================================
     // AudioProcessor + command queue tests
     // ============================================================================
-
-    #[test]
-    fn test_stopped_state_via_shared_state() {
-        // Test the shared stopped atomic directly
-        let stopped = Arc::new(AtomicBool::new(true));
-
-        // Initially stopped
-        assert!(stopped.load(Ordering::Acquire));
-        stopped.store(false, Ordering::Release);
-        assert!(!stopped.load(Ordering::Acquire));
-        stopped.store(true, Ordering::Release);
-        assert!(stopped.load(Ordering::Acquire));
-    }
-
-    #[test]
-    fn test_audio_processor_owns_patch() {
-        // Verify AudioProcessor can be created and owns patch exclusively
-        let (
-            cmd_producer,
-            cmd_consumer,
-            err_producer,
-            _err_consumer,
-            garbage_producer,
-            _garbage_consumer,
-        ) = create_audio_channels();
-
-        // Drop the command producer since we won't use it in this test
-        drop(cmd_producer);
-
-        let shared = AudioSharedState {
-            stopped: Arc::new(AtomicBool::new(true)),
-            scope_collection: Arc::new(Mutex::new(HashMap::new())),
-            vu_collection: Arc::new(Mutex::new(Vec::new())),
-            module_states: Arc::new(Mutex::new(HashMap::new())),
-            midi_manager: Arc::new(MidiInputManager::new()),
-            transport_meter: Arc::new(TransportMeter::default()),
-            module_profile_collection: modular_core::profiling::new_collection(),
-        };
-
-        let processor = AudioProcessor::new(
-            cmd_consumer,
-            err_producer,
-            garbage_producer,
-            shared,
-            44100.0,
-            1,
-        );
-
-        // Processor starts with empty patch (may have hidden audio_in)
-        assert!(processor.patch.sampleables.is_empty() || processor.patch.sampleables.len() == 1);
-    }
 
     /// Test double for the whole-patch swap.
     struct MockModule {
@@ -3967,14 +4787,17 @@ mod tests {
         }
     }
 
-    struct CountingMessageModule {
+    pub(super) struct CountingMessageModule {
         current_id: String,
         label: String,
         hits: Arc<AtomicUsize>,
     }
 
     impl CountingMessageModule {
-        fn boxed(label: &str, hits: Arc<AtomicUsize>) -> Box<dyn modular_core::types::Sampleable> {
+        pub(super) fn boxed(
+            label: &str,
+            hits: Arc<AtomicUsize>,
+        ) -> Box<dyn modular_core::types::Sampleable> {
             Box::new(Self {
                 current_id: label.to_string(),
                 label: label.to_string(),
@@ -4135,11 +4958,38 @@ mod tests {
         }
     }
 
+    /// One module for `modular_core::insert_modules`, its params deserialized
+    /// as the main thread would.
+    pub(super) fn test_module(
+        id: &str,
+        module_type: &str,
+        params: serde_json::Value,
+        mode: modular_core::types::ProcessingMode,
+    ) -> (
+        String,
+        String,
+        modular_core::params::DeserializedParams,
+        modular_core::types::ProcessingMode,
+    ) {
+        let cached = modular_core::dsp::get_params_deserializers()[module_type](params).unwrap();
+        (
+            id.to_string(),
+            module_type.to_string(),
+            modular_core::params::DeserializedParams {
+                params: cached.params,
+                lane_count: cached.lane_count,
+                f64_inputs: false,
+                channels: 1,
+            },
+            mode,
+        )
+    }
+
     fn create_test_processor() -> (CommandProducer, AudioProcessor) {
         create_test_processor_with_block_size(1)
     }
 
-    fn create_test_processor_with_block_size(
+    pub(super) fn create_test_processor_with_block_size(
         block_size: usize,
     ) -> (CommandProducer, AudioProcessor) {
         let (
@@ -4153,7 +5003,7 @@ mod tests {
 
         let shared = AudioSharedState {
             stopped: Arc::new(AtomicBool::new(true)),
-            scope_collection: Arc::new(Mutex::new(HashMap::new())),
+            scopes: Arc::new(Mutex::new(ScopeState::default())),
             vu_collection: Arc::new(Mutex::new(Vec::new())),
             module_states: Arc::new(Mutex::new(HashMap::new())),
             midi_manager: Arc::new(MidiInputManager::new()),
@@ -5194,15 +6044,23 @@ mod tests {
     // Scope buffer tests
     // ============================================================================
 
+    pub(super) fn test_scope(
+        ms_per_frame: u32,
+        trigger: Option<(i32, ScopeMode)>,
+        sample_rate: f32,
+    ) -> ScopeBuffer {
+        ScopeBuffer::new_with_options(ms_per_frame, trigger, None, OutputType::Cv, sample_rate)
+    }
+
     #[test]
     fn triggered_scope_capture_never_spans_a_sample_gap() {
         // 523 Hz at 48 kHz moves at most ~0.35 V per sample at 5 V amplitude.
         let sample_rate = 48_000.0;
         let freq = 523.25;
         let max_step = 0.5;
-        let mut scope = ScopeBuffer::new(0, Some((0, ScopeMode::Wait)), sample_rate);
+        let mut scope = test_scope(21, Some((0, ScopeMode::Trig)), sample_rate);
         let mut checked = 0;
-        let mut last_read: Option<usize> = None;
+        let mut last_capture = None;
         let mut n: u64 = 0;
         for round in 0..200 {
             for _ in 0..256 {
@@ -5215,11 +6073,10 @@ mod tests {
                 n += 256;
                 scope.resync();
             }
-            let read = scope.read_buffer_idx();
-            if last_read != Some(read) {
-                last_read = Some(read);
-                if round > 0 {
-                    let buf = &scope.buffer[read];
+            if scope.completed_capture != last_capture {
+                last_capture = scope.completed_capture;
+                if last_capture.is_some() {
+                    let buf: Vec<f32> = scope.get_buffer().to_vec();
                     assert!(
                         buf[0] >= 0.0 && buf[1] > buf[0],
                         "capture starts on a rising crossing"
@@ -5241,11 +6098,11 @@ mod tests {
     #[test]
     fn a_stashed_block_leaves_the_capture_as_if_never_missed() {
         let key = scope_key("osc");
-        let mut reference = ScopeBuffer::new(500, Some((0, ScopeMode::Wait)), 48_000.0);
+        let mut reference = test_scope(500, Some((0, ScopeMode::Trig)), 48_000.0);
         let mut scopes = HashMap::new();
         scopes.insert(
             key.clone(),
-            ScopeBuffer::new(500, Some((0, ScopeMode::Wait)), 48_000.0),
+            test_scope(500, Some((0, ScopeMode::Trig)), 48_000.0),
         );
         let mut stash = ScopeStash::new(vec![key.clone()], 128);
         let mut n: u64 = 0;
@@ -5256,9 +6113,14 @@ mod tests {
             }
             // Every fifth block loses the lock; the next one settles it.
             if block % 5 == 2 {
-                stash.stash(0..128, |_, i| Some(sine_at(start + i as u64, 261.6)));
+                stash.stash(128, |_, dst| {
+                    for (i, d) in dst.iter_mut().enumerate() {
+                        *d = sine_at(start + i as u64, 261.6);
+                    }
+                    true
+                });
             } else {
-                stash.settle(&mut scopes);
+                stash.settle(&mut scopes, &[]);
                 let buffer = scopes.get_mut(&key).unwrap();
                 for i in 0..128 {
                     buffer.push(sine_at(start + i, 261.6));
@@ -5266,11 +6128,15 @@ mod tests {
             }
             n += 128;
         }
-        stash.settle(&mut scopes);
+        stash.settle(&mut scopes, &[]);
         let buffer = &scopes[&key];
-        assert_eq!(buffer.buffer, reference.buffer);
-        assert_eq!(buffer.buffer_select, reference.buffer_select);
-        assert_eq!(buffer.trigger_offset, reference.trigger_offset);
+        assert_eq!(buffer.total_written, reference.total_written);
+        assert_eq!(buffer.completed_capture, reference.completed_capture);
+        assert_eq!(buffer.pending_trigger, reference.pending_trigger);
+        assert_eq!(
+            buffer.get_buffer().to_vec(),
+            reference.get_buffer().to_vec()
+        );
     }
 
     #[test]
@@ -5279,44 +6145,53 @@ mod tests {
         let mut scopes = HashMap::new();
         scopes.insert(
             key.clone(),
-            ScopeBuffer::new(500, Some((0, ScopeMode::Wait)), 48_000.0),
+            test_scope(500, Some((0, ScopeMode::Trig)), 48_000.0),
         );
         for n in 0..1_000 {
             scopes.get_mut(&key).unwrap().push(sine_at(n, 261.6));
         }
-        assert!(scopes[&key].recording);
+        assert!(scopes[&key].is_recording());
         let mut stash = ScopeStash::new(vec![key.clone()], 128);
-        stash.stash(0..128, |_, _| Some(0.0));
-        stash.stash(0..128, |_, _| Some(0.0));
-        stash.settle(&mut scopes);
+        stash.stash(128, |_, dst| {
+            dst.fill(0.0);
+            true
+        });
+        stash.stash(128, |_, dst| {
+            dst.fill(0.0);
+            true
+        });
+        stash.settle(&mut scopes, &[]);
         assert!(
-            !scopes[&key].recording,
+            !scopes[&key].is_recording(),
             "the capture spanning the gap is abandoned"
         );
     }
 
     #[test]
     fn resync_rearms_on_the_first_real_crossing() {
-        let mut scope = ScopeBuffer::new(500, Some((0, ScopeMode::Wait)), 48_000.0);
+        let mut scope = test_scope(500, Some((0, ScopeMode::Trig)), 48_000.0);
         scope.resync();
         // The first sample after the gap is below the threshold: it only seeds.
         scope.push(-1.0);
-        assert!(!scope.recording);
+        assert!(!scope.is_recording());
         scope.push(1.0);
         assert!(
-            scope.recording,
+            scope.is_recording(),
             "the first rising crossing after a gap triggers"
         );
     }
 
     #[test]
     fn a_new_buffer_waits_for_a_crossing() {
-        let mut scope = ScopeBuffer::new(500, Some((0, ScopeMode::Wait)), 48_000.0);
+        let mut scope = test_scope(500, Some((0, ScopeMode::Trig)), 48_000.0);
         scope.push(3.0);
-        assert!(!scope.recording, "a signal already high is not a crossing");
+        assert!(
+            !scope.is_recording(),
+            "a signal already high is not a crossing"
+        );
         scope.push(-1.0);
         scope.push(1.0);
-        assert!(scope.recording);
+        assert!(scope.is_recording());
     }
 
     #[test]
@@ -5325,25 +6200,26 @@ mod tests {
         // capture's first sample lands at a different phase after the crossing.
         let sample_rate = 48_000.0;
         let freq = 4186.0;
-        let mut scope = ScopeBuffer::new(0, Some((0, ScopeMode::Wait)), sample_rate);
-        let mut last_read = scope.read_buffer_idx();
+        let mut scope = test_scope(21, Some((0, ScopeMode::Trig)), sample_rate);
+        let mut last_capture = scope.completed_capture;
         let mut offsets = Vec::new();
         for n in 0..200_000u32 {
             let t = n as f64 / sample_rate as f64;
             scope.push((5.0 * (std::f64::consts::TAU * freq * t).sin()) as f32);
-            let read = scope.read_buffer_idx();
-            if read != last_read {
-                last_read = read;
-                let offset = scope.trigger_offset[read];
-                // Sample 0 sits `offset` samples after a rising zero crossing.
-                let phase = std::f32::consts::TAU * freq as f32 * offset / sample_rate;
-                let expected = 5.0 * phase.sin();
-                assert!(
-                    (scope.buffer[read][0] - expected).abs() < 0.1,
-                    "first sample {} vs {expected} at offset {offset}",
-                    scope.buffer[read][0]
-                );
-                offsets.push(offset);
+            if scope.completed_capture != last_capture {
+                last_capture = scope.completed_capture;
+                if let Some(cap) = last_capture {
+                    let offset = cap.offset;
+                    let first = scope.get_buffer()[0];
+                    // Sample 0 sits `offset` samples after a rising zero crossing.
+                    let phase = std::f32::consts::TAU * freq as f32 * offset / sample_rate;
+                    let expected = 5.0 * phase.sin();
+                    assert!(
+                        (first - expected).abs() < 0.1,
+                        "first sample {first} vs {expected} at offset {offset}",
+                    );
+                    offsets.push(offset);
+                }
             }
         }
         assert!(offsets.len() > 20);
@@ -5356,7 +6232,7 @@ mod tests {
     // Scope collection swap tests
     // ============================================================================
 
-    fn scope_key(module_id: &str) -> ScopeBufferKey {
+    pub(super) fn scope_key(module_id: &str) -> ScopeBufferKey {
         ScopeBufferKey {
             module_id: module_id.into(),
             port_name: "output".into(),
@@ -5364,7 +6240,70 @@ mod tests {
             side: None,
             ms_per_frame: 100,
             trigger_threshold: None,
+            timebase_division: None,
+            trigger_source: None,
+            headless: None,
         }
+    }
+
+    #[test]
+    fn scope_group_chords_match_pianoroll_naming() {
+        let make_entry = |lane: u32, detected_hz: Option<f64>| {
+            let mut key = scope_key("osc");
+            key.lane = lane;
+            let stats = ScopeStats {
+                min: -5.0,
+                max: 5.0,
+                peak_to_peak: 10.0,
+                written_samples: 960.0,
+                trigger_offset: 0.0,
+                ms_per_frame: 20.0,
+                display_samples: 960,
+                valid_start: 0,
+                valid_end: 960,
+                active_mode: modular_core::types::ScopeActiveMode::Trig,
+                trigger_level: Some(0.0),
+                detected_hz,
+                chord_name: None,
+                bounds: None,
+                output_type: OutputType::Cv,
+                timebase_label: None,
+                envelope_min: None,
+                envelope_max: None,
+            };
+            (key, Float32Array::new(Vec::new()), stats)
+        };
+
+        // c3:M7 (C3, E3, G3, B3)
+        let mut entries = vec![
+            make_entry(0, Some(130.81)),
+            make_entry(1, Some(164.81)),
+            make_entry(2, Some(196.00)),
+            make_entry(3, Some(246.94)),
+        ];
+        let groups = vec![entries.iter().map(|(k, _, _)| k.clone()).collect()];
+        populate_scope_group_chords(&mut entries, &groups);
+        for (_, _, stats) in &entries {
+            assert_eq!(stats.chord_name.as_deref(), Some("c3:M7"));
+        }
+
+        // Unison (all same note) leaves chord_name as None
+        let mut unison = vec![make_entry(0, Some(261.63)), make_entry(1, Some(261.63))];
+        let unison_groups = vec![unison.iter().map(|(k, _, _)| k.clone()).collect()];
+        populate_scope_group_chords(&mut unison, &unison_groups);
+        for (_, _, stats) in &unison {
+            assert_eq!(stats.chord_name, None);
+        }
+
+        // Non-chord stack lists notes in mini-notation
+        let mut stack = vec![
+            make_entry(0, Some(130.81)),
+            make_entry(1, Some(146.83)),
+            make_entry(2, Some(185.00)),
+        ];
+        let stack_groups = vec![stack.iter().map(|(k, _, _)| k.clone()).collect()];
+        populate_scope_group_chords(&mut stack, &stack_groups);
+        assert_eq!(stack[0].2.chord_name.as_deref(), Some("c3,d3,f#3"));
     }
 
     #[test]
@@ -5379,15 +6318,17 @@ mod tests {
 
         let mut u1 = PatchUpdate::default();
         u1.scope_next
-            .insert(key1.clone(), ScopeBuffer::new(100, None, 44_100.0));
+            .buffers
+            .insert(key1.clone(), test_scope(100, None, 44_100.0));
         let mut u2 = PatchUpdate::default();
         u2.scope_next
-            .insert(key2.clone(), ScopeBuffer::new(100, None, 44_100.0));
+            .buffers
+            .insert(key2.clone(), test_scope(100, None, 44_100.0));
 
         processor.apply_patch_update(Box::new(u1), 0);
         processor.apply_patch_update(Box::new(u2), 0);
 
-        let collection = processor.scope_collection.lock();
+        let collection = &processor.scopes.lock().buffers;
         assert!(collection.contains_key(&key2));
         assert!(
             !collection.contains_key(&key1),
@@ -5407,29 +6348,94 @@ mod tests {
 
         let mut u1 = PatchUpdate::default();
         u1.scope_next
-            .insert(kept.clone(), ScopeBuffer::new(100, None, 44_100.0));
+            .buffers
+            .insert(kept.clone(), test_scope(100, None, 44_100.0));
         processor.apply_patch_update(Box::new(u1), 0);
         processor
-            .scope_collection
+            .scopes
             .lock()
+            .buffers
             .get_mut(&kept)
             .unwrap()
             .push(0.75);
 
         let mut u2 = PatchUpdate::default();
         u2.scope_next
-            .insert(kept.clone(), ScopeBuffer::new(100, None, 44_100.0));
+            .buffers
+            .insert(kept.clone(), test_scope(100, None, 44_100.0));
         u2.scope_next
-            .insert(added.clone(), ScopeBuffer::new(100, None, 44_100.0));
+            .buffers
+            .insert(added.clone(), test_scope(100, None, 44_100.0));
         processor.apply_patch_update(Box::new(u2), 0);
 
-        let collection = processor.scope_collection.lock();
+        let scopes = processor.scopes.lock();
+        let (buf, stats) = scopes.buffers.get(&kept).unwrap().snapshot();
+        assert_eq!(stats.written_samples, 1.0);
         assert_eq!(
-            collection.get(&kept).unwrap().get_buffer()[0],
+            buf[buf.len() - 1],
             0.75,
             "a kept scope's buffer state survives the swap"
         );
-        assert!(collection.contains_key(&added));
+        assert!(scopes.buffers.contains_key(&added));
+    }
+
+    #[test]
+    fn scope_swap_transfers_full_rate_history_and_held_single_on_timebase_change() {
+        let (_cmd_producer, mut processor) = create_test_processor();
+        let mut wide = scope_key("osc");
+        wide.ms_per_frame = 500;
+        wide.trigger_threshold = Some((0, ScopeMode::Single));
+
+        let mut u1 = PatchUpdate::default();
+        u1.scope_next.buffers.insert(
+            wide.clone(),
+            ScopeBuffer::new_with_options(
+                500,
+                Some((0, ScopeMode::Single)),
+                None,
+                modular_core::types::OutputType::Cv,
+                48_000.0,
+            ),
+        );
+        processor.apply_patch_update(Box::new(u1), 0);
+        {
+            let mut scopes = processor.scopes.lock();
+            let buf = scopes.buffers.get_mut(&wide).unwrap();
+            for n in 0..30_000usize {
+                let t = n as f32 / 48_000.0;
+                buf.push(4.0 * (std::f32::consts::TAU * 261.63 * t).sin());
+            }
+            assert_eq!(
+                buf.compute_stats().active_mode,
+                modular_core::types::ScopeActiveMode::Single
+            );
+        }
+
+        // Now swap to a zoomed 10 ms key on the same tap & trigger mode.
+        let mut zoomed = wide.clone();
+        zoomed.ms_per_frame = 10;
+        let mut u2 = PatchUpdate::default();
+        u2.scope_next.buffers.insert(
+            zoomed.clone(),
+            ScopeBuffer::new_with_options(
+                10,
+                Some((0, ScopeMode::Single)),
+                None,
+                modular_core::types::OutputType::Cv,
+                48_000.0,
+            ),
+        );
+        processor.apply_patch_update(Box::new(u2), 0);
+
+        let scopes = processor.scopes.lock();
+        let stats = scopes.buffers.get(&zoomed).unwrap().compute_stats();
+        assert_eq!(
+            stats.active_mode,
+            modular_core::types::ScopeActiveMode::Single
+        );
+        assert!((stats.ms_per_frame - 10.0).abs() < 0.1);
+        assert!(stats.envelope_max.is_none());
+        assert!((stats.max - 4.0).abs() < 0.1);
     }
 
     #[test]
@@ -5441,43 +6447,27 @@ mod tests {
         const BLOCK: usize = 64;
         const SR: f32 = 44_100.0;
         let (_cmd_producer, mut processor) = create_test_processor_with_block_size(BLOCK);
-        let deserializers = modular_core::dsp::get_params_deserializers();
-        let module = |id: &str, ty: &str, params: serde_json::Value, mode| {
-            let cached = deserializers[ty](params).unwrap();
-            (
-                id.to_string(),
-                ty.to_string(),
-                modular_core::params::DeserializedParams {
-                    params: cached.params,
-                    lane_count: cached.lane_count,
-                    f64_inputs: false,
-                    channels: 1,
-                },
-                mode,
-            )
-        };
         let mut update = PatchUpdate::default();
-        update
-            .new_patch
-            .insert_modules(
-                [
-                    module(
-                        "blk",
-                        "$sine",
-                        serde_json::json!({ "freq": [0.0, 1.0] }),
-                        modular_core::types::ProcessingMode::Block,
-                    ),
-                    module(
-                        "smp",
-                        "$saw",
-                        serde_json::json!({ "freq": -2.0 }),
-                        modular_core::types::ProcessingMode::Sample,
-                    ),
-                ],
-                SR,
-                BLOCK,
-            )
-            .unwrap();
+        modular_core::insert_modules(
+            &mut update.new_patch,
+            [
+                test_module(
+                    "blk",
+                    "$sine",
+                    serde_json::json!({ "freq": [0.0, 1.0] }),
+                    modular_core::types::ProcessingMode::Block,
+                ),
+                test_module(
+                    "smp",
+                    "$saw",
+                    serde_json::json!({ "freq": -2.0 }),
+                    modular_core::types::ProcessingMode::Sample,
+                ),
+            ],
+            SR,
+            BLOCK,
+        )
+        .unwrap();
         update.process_order_ids = vec!["blk".into(), "smp".into()];
         processor.apply_patch_update(Box::new(update), 0);
 
@@ -5488,23 +6478,26 @@ mod tests {
             side: None,
             ms_per_frame: 10,
             trigger_threshold: trigger,
+            timebase_division: None,
+            trigger_source: None,
+            headless: None,
         };
         let keys = [
             key("blk", 1, None),
             key("smp", 0, None),
-            key("blk", 0, Some((0, ScopeMode::Wait))),
+            key("blk", 0, Some((0, ScopeMode::Trig))),
         ];
         let new_scopes = || -> HashMap<ScopeBufferKey, ScopeBuffer> {
             keys.iter()
                 .map(|k| {
                     (
                         k.clone(),
-                        ScopeBuffer::new(k.ms_per_frame, k.trigger_threshold, SR),
+                        test_scope(k.ms_per_frame, k.trigger_threshold, SR),
                     )
                 })
                 .collect()
         };
-        *processor.scope_collection.lock() = new_scopes();
+        processor.scopes.lock().buffers = new_scopes();
         processor.scope_stash = ScopeStash::new(keys.to_vec(), BLOCK);
         let spec = modular_core::types::VuMeterSpec {
             key: "meter".into(),
@@ -5546,7 +6539,7 @@ mod tests {
                 }
                 ref_meter.control_values[0] = read("smp", 0, range.end - 1);
                 if block == 7 && range.start == 10 {
-                    let held = Arc::clone(&processor.scope_collection);
+                    let held = Arc::clone(&processor.scopes);
                     let _guard = held.lock();
                     processor.drain_taps(range);
                 } else {
@@ -5555,15 +6548,15 @@ mod tests {
             }
         }
 
-        let scopes = processor.scope_collection.lock();
+        let scopes = processor.scopes.lock();
         for (k, expected) in &ref_scopes {
-            let got = &scopes[k];
+            let got = &scopes.buffers[k];
             assert_eq!(
                 got.get_buffer().to_vec(),
                 expected.get_buffer().to_vec(),
                 "{k:?} buffer"
             );
-            assert_eq!(got.read_idx, expected.read_idx, "{k:?} cursor");
+            assert_eq!(got.total_written, expected.total_written, "{k:?} cursor");
         }
         let got = processor.vu_collection.lock()[0].take_frame();
         let expected = ref_meter.take_frame();
@@ -5653,7 +6646,7 @@ mod tests {
         assert!(cache.pending.is_empty());
     }
 
-    fn create_test_audio_state() -> AudioState {
+    pub(super) fn create_test_audio_state() -> AudioState {
         let (
             cmd_producer,
             _cmd_consumer,
@@ -5671,6 +6664,124 @@ mod tests {
             Arc::new(MidiInputManager::new()),
             1,
         )
+    }
+
+    /// A two-lane triggered scope group (`osc` and `osc2`) with no master.
+    fn two_lane_scope_group(state: &AudioState) -> [ScopeBufferKey; 2] {
+        let keys = [scope_key("osc"), scope_key("osc2")];
+        let mut scopes = state.scopes.lock();
+        for key in &keys {
+            let mut buffer = ScopeBuffer::new_with_options(
+                100,
+                Some((0, ScopeMode::Trig)),
+                None,
+                OutputType::Cv,
+                44_100.0,
+            );
+            for n in 0..20_000 {
+                buffer.push(3.0 * (n as f32 * 0.03).sin());
+            }
+            scopes.buffers.insert(key.clone(), buffer);
+        }
+        scopes.groups.push(ScopeGroup {
+            keys: keys.to_vec(),
+            master_idx: None,
+        });
+        keys
+    }
+
+    #[test]
+    fn a_control_naming_one_lane_acts_on_its_whole_scope() {
+        let state = create_test_audio_state();
+        let [a, b] = two_lane_scope_group(&state);
+
+        state.update_scope(
+            std::slice::from_ref(&b),
+            &ScopeControlUpdate {
+                trigger_source: Some(a.clone()),
+                ..Default::default()
+            },
+        );
+        {
+            let scopes = state.scopes.lock();
+            assert_eq!(scopes.groups[0].master_key(), Some(&a));
+            let master = scopes.buffers[&a]
+                .completed_capture
+                .expect("the master holds a capture");
+            let follower = scopes.buffers[&b]
+                .completed_capture
+                .expect("the follower is aligned");
+            assert_eq!(follower.start_seq, master.start_seq);
+        }
+
+        state.update_scope(
+            std::slice::from_ref(&a),
+            &ScopeControlUpdate {
+                trigger_mode: Some("roll".into()),
+                ..Default::default()
+            },
+        );
+        let scopes = state.scopes.lock();
+        assert!(
+            scopes
+                .buffers
+                .values()
+                .all(|s| s.completed_capture.is_none())
+        );
+    }
+
+    #[test]
+    fn a_follower_chosen_as_trigger_source_locks_on_its_own_crossing() {
+        let state = create_test_audio_state();
+        let [a, b] = [scope_key("osc"), scope_key("osc2")];
+        {
+            let mut scopes = state.scopes.lock();
+            for (key, phase) in [(&a, 0.0), (&b, std::f32::consts::FRAC_PI_2)] {
+                let mut buffer = ScopeBuffer::new_with_options(
+                    100,
+                    Some((0, ScopeMode::Trig)),
+                    None,
+                    OutputType::Cv,
+                    44_100.0,
+                );
+                for n in 0..20_000 {
+                    buffer.push(3.0 * (n as f32 * 0.03 + phase).sin());
+                }
+                scopes.buffers.insert(key.clone(), buffer);
+            }
+            scopes.groups.push(ScopeGroup {
+                keys: vec![a.clone(), b.clone()],
+                master_idx: None,
+            });
+        }
+        let lead = |source: &ScopeBufferKey| {
+            state.update_scope(
+                std::slice::from_ref(source),
+                &ScopeControlUpdate {
+                    trigger_source: Some(source.clone()),
+                    ..Default::default()
+                },
+            );
+        };
+
+        lead(&a);
+        lead(&b);
+        let scopes = state.scopes.lock();
+        let master = &scopes.buffers[&b];
+        let start = master
+            .completed_capture
+            .expect("the new master holds a capture")
+            .start_seq;
+        let at = |s: u64| master.ring[s as usize & (crate::scope_buffer::SCOPE_RING_CAPACITY - 1)];
+        assert!(
+            at(start - 1) <= 0.0 && at(start) > 0.0,
+            "the capture starts on the new master's own rising crossing"
+        );
+        assert_eq!(
+            scopes.buffers[&a].completed_capture.map(|c| c.start_seq),
+            Some(start),
+            "the former master follows the new one"
+        );
     }
 
     #[test]
@@ -5696,31 +6807,39 @@ mod tests {
             skip_state_transfer: None,
             params: signal(0.0),
         };
-        let errors = state.handle_set_patch(PatchSubmission {
-            graph: PatchGraph {
-                modules: vec![module("a"), module("b")],
-                module_id_remaps: None,
-                scopes: vec![],
-                vu_meters: vec![],
+        let errors = state.handle_set_patch(
+            PatchSubmission {
+                graph: PatchGraph {
+                    modules: vec![module("a"), module("b")],
+                    module_id_remaps: None,
+                    scopes: vec![],
+                    vu_meters: vec![],
+                    ..Default::default()
+                },
+                sample_rate: 44_100.0,
+                update_id: 1,
+                wav_data: HashMap::new(),
+                drawing_data: HashMap::new(),
+                transport_meta: None,
             },
-            sample_rate: 44_100.0,
-            trigger: QueuedTrigger::Immediate,
-            update_id: 1,
-            wav_data: HashMap::new(),
-            transport_meta: None,
-            reset_clock: false,
-        });
+            CommitTiming::on(QueuedTrigger::Immediate),
+        );
         assert!(errors.is_empty());
         while cmd_consumer.pop().is_ok() {}
 
         // Nothing drains the queue, as while the output device is gone.
         for i in 0..COMMAND_QUEUE_CAPACITY {
             for id in ["a", "b"] {
-                for (rebuilt, update_id) in state
-                    .rebuild_module(id, "$signal", signal(i as f64), 44_100.0)
+                for edited in state
+                    .rebuild_module(
+                        id,
+                        "$signal",
+                        &crate::param_edits::tests::sets(signal(i as f64)),
+                        44_100.0,
+                    )
                     .unwrap()
                 {
-                    state.send_module_update(id.into(), rebuilt, update_id);
+                    state.send_module_update(edited.id, edited.module, edited.update_id);
                 }
             }
         }
@@ -5747,26 +6866,29 @@ mod tests {
     #[test]
     fn params_that_fail_to_deserialize_name_their_module() {
         let state = create_test_audio_state();
-        let errors = state.handle_set_patch(PatchSubmission {
-            graph: PatchGraph {
-                modules: vec![modular_core::types::ModuleSpec {
-                    id: "$noise-2".into(),
-                    module_type: "$noise".into(),
-                    id_is_explicit: None,
-                    skip_state_transfer: None,
-                    params: serde_json::json!({ "unknown_param": 1.0 }),
-                }],
-                module_id_remaps: None,
-                scopes: vec![],
-                vu_meters: vec![],
+        let errors = state.handle_set_patch(
+            PatchSubmission {
+                graph: PatchGraph {
+                    modules: vec![modular_core::types::ModuleSpec {
+                        id: "$noise-2".into(),
+                        module_type: "$noise".into(),
+                        id_is_explicit: None,
+                        skip_state_transfer: None,
+                        params: serde_json::json!({ "unknown_param": 1.0 }),
+                    }],
+                    module_id_remaps: None,
+                    scopes: vec![],
+                    vu_meters: vec![],
+                    ..Default::default()
+                },
+                sample_rate: 44_100.0,
+                update_id: 1,
+                wav_data: HashMap::new(),
+                drawing_data: HashMap::new(),
+                transport_meta: None,
             },
-            sample_rate: 44_100.0,
-            trigger: QueuedTrigger::Immediate,
-            update_id: 1,
-            wav_data: HashMap::new(),
-            transport_meta: None,
-            reset_clock: false,
-        });
+            CommitTiming::on(QueuedTrigger::Immediate),
+        );
         let [error] = errors.as_slice() else {
             panic!("expected one error");
         };
@@ -5777,11 +6899,11 @@ mod tests {
         assert!(details[0].message.contains("unknown parameter"));
     }
 
-    fn cable_to(module: &str, port: &str) -> serde_json::Value {
+    pub(super) fn cable_to(module: &str, port: &str) -> serde_json::Value {
         serde_json::json!({ "type": "cable", "module": module, "port": port, "lane": 0 })
     }
 
-    fn module_spec(
+    pub(super) fn module_spec(
         id: &str,
         module_type: &str,
         params: serde_json::Value,
@@ -5804,10 +6926,49 @@ mod tests {
         }
     }
 
+    /// A `$signal` at `id` holding `value`.
+    pub(super) fn signal_spec(id: &str, value: f64) -> modular_core::types::ModuleSpec {
+        module_spec(
+            id,
+            "$signal",
+            serde_json::json!({ "min": 0, "max": 5, "value": value }),
+        )
+    }
+
+    /// Submit `modules` with id renames `remaps` as update `update_id` with
+    /// `trigger`, asserting it applies without errors.
+    pub(super) fn submit_graph(
+        state: &AudioState,
+        modules: Vec<modular_core::types::ModuleSpec>,
+        remaps: Vec<ModuleIdRemap>,
+        update_id: u64,
+        trigger: QueuedTrigger,
+    ) {
+        let errors = state.handle_set_patch(
+            PatchSubmission {
+                graph: PatchGraph {
+                    modules,
+                    module_id_remaps: Some(remaps),
+                    scopes: vec![],
+                    vu_meters: vec![],
+                    ..Default::default()
+                },
+                sample_rate: 44_100.0,
+                update_id,
+                wav_data: HashMap::new(),
+                drawing_data: HashMap::new(),
+                transport_meta: None,
+            },
+            CommitTiming::on(trigger),
+        );
+        let messages: Vec<_> = errors.iter().map(|error| &error.message).collect();
+        assert!(messages.is_empty(), "{messages:?}");
+    }
+
     /// `src` into a `$multimode` `filter`, plus `extra`, submitted as update
     /// `update_id` with `trigger`, its taps a scope on `filter.hp` and a VU
     /// meter on `filter.bp` whose control follows `filter.morph`.
-    fn submit_filter_patch(
+    pub(super) fn submit_filter_patch(
         state: &AudioState,
         extra: Vec<modular_core::types::ModuleSpec>,
         update_id: u64,
@@ -5819,33 +6980,39 @@ mod tests {
             module_spec("filter", "$multimode", filter),
         ];
         modules.extend(extra);
-        let errors = state.handle_set_patch(PatchSubmission {
-            graph: PatchGraph {
-                modules,
-                module_id_remaps: None,
-                scopes: vec![modular_core::types::Scope {
-                    lanes: vec![tap("filter", "hp")],
-                    ms_per_frame: 10,
-                    trigger_threshold: None,
-                    range: (-5.0, 5.0),
-                    split: None,
-                }],
-                vu_meters: vec![modular_core::types::VuMeterSpec {
-                    key: "track".into(),
-                    module_id: "filter".into(),
-                    port_name: "bp".into(),
-                    channels: 1,
-                    mute_module_id: None,
-                    control_sources: Some(vec![tap("filter", "morph")]),
-                }],
+        let errors = state.handle_set_patch(
+            PatchSubmission {
+                graph: PatchGraph {
+                    modules,
+                    module_id_remaps: None,
+                    scopes: vec![modular_core::types::Scope {
+                        lanes: vec![tap("filter", "hp")],
+                        ms_per_frame: 10,
+                        trigger_threshold: None,
+                        range: (-5.0, 5.0),
+                        split: None,
+                        timebase_division: None,
+                        trigger_source: None,
+                        headless: None,
+                    }],
+                    vu_meters: vec![modular_core::types::VuMeterSpec {
+                        key: "track".into(),
+                        module_id: "filter".into(),
+                        port_name: "bp".into(),
+                        channels: 1,
+                        mute_module_id: None,
+                        control_sources: Some(vec![tap("filter", "morph")]),
+                    }],
+                    ..Default::default()
+                },
+                sample_rate: 44_100.0,
+                update_id,
+                wav_data: HashMap::new(),
+                drawing_data: HashMap::new(),
+                transport_meta: None,
             },
-            sample_rate: 44_100.0,
-            trigger,
-            update_id,
-            wav_data: HashMap::new(),
-            transport_meta: None,
-            reset_clock: false,
-        });
+            CommitTiming::on(trigger),
+        );
         assert!(errors.is_empty());
     }
 
@@ -5855,38 +7022,21 @@ mod tests {
         submit_filter_patch(&state, vec![], 1, QueuedTrigger::Immediate);
         let params = serde_json::json!({ "input": cable_to("src", "output"), "cutoff": 2.0 });
         let filter = state
-            .rebuild_module("filter", "$multimode", params, 44_100.0)
+            .rebuild_module(
+                "filter",
+                "$multimode",
+                &crate::param_edits::tests::sets(params),
+                44_100.0,
+            )
             .unwrap()
             .remove(0)
-            .0;
+            .module;
         let bits = |ports: &[&str]| {
             ports
                 .iter()
                 .fold(0, |mask, port| mask | 1 << filter.port_index(port).unwrap())
         };
         assert_eq!(filter.connected_outputs(), bits(&["hp", "bp", "morph"]));
-        // A rebuilt module cannot connect an output the patch left unread.
-        let reader = serde_json::json!({ "input": cable_to("filter", "lp"), "offset": 1.0 });
-        assert!(state.rebuild_module("y", "$add", reader, 44_100.0).is_err());
-    }
-
-    #[test]
-    fn an_edit_lands_in_the_queued_patch_that_connects_what_it_reads() {
-        let state = create_test_audio_state();
-        submit_filter_patch(&state, vec![], 1, QueuedTrigger::Immediate);
-        let reader = |offset: f64| serde_json::json!({ "input": cable_to("filter", "lp"), "offset": offset });
-        let queued = vec![module_spec("y", "$add", reader(1.0))];
-        submit_filter_patch(&state, queued, 2, QueuedTrigger::NextBar);
-        let rebuilt = state
-            .rebuild_module("y", "$add", reader(2.0), 44_100.0)
-            .unwrap();
-        assert_eq!(
-            rebuilt
-                .iter()
-                .map(|(_, update_id)| *update_id)
-                .collect::<Vec<_>>(),
-            [2]
-        );
     }
 
     #[test]
@@ -5902,44 +7052,49 @@ mod tests {
             skip_state_transfer: None,
             params,
         };
-        let errors = state.handle_set_patch(PatchSubmission {
-            graph: PatchGraph {
-                modules: vec![
-                    module("l", "$signal", serde_json::json!({ "value": 1.0 })),
-                    module("r", "$signal", serde_json::json!({ "value": 2.0 })),
-                    module(
-                        "st",
-                        "$stereo",
-                        serde_json::json!({ "left": cable("l"), "right": cable("r") }),
-                    ),
-                    module(
-                        "sum",
-                        "$add",
-                        serde_json::json!({ "input": cable("st"), "offset": 1.0 }),
-                    ),
-                ],
-                module_id_remaps: None,
-                scopes: vec![],
-                vu_meters: vec![],
+        let errors = state.handle_set_patch(
+            PatchSubmission {
+                graph: PatchGraph {
+                    modules: vec![
+                        module("l", "$signal", serde_json::json!({ "value": 1.0 })),
+                        module("r", "$signal", serde_json::json!({ "value": 2.0 })),
+                        module(
+                            "st",
+                            "$stereo",
+                            serde_json::json!({ "left": cable("l"), "right": cable("r") }),
+                        ),
+                        module(
+                            "sum",
+                            "$add",
+                            serde_json::json!({ "input": cable("st"), "offset": 1.0 }),
+                        ),
+                    ],
+                    module_id_remaps: None,
+                    scopes: vec![],
+                    vu_meters: vec![],
+                    ..Default::default()
+                },
+                sample_rate: 44_100.0,
+                update_id: 1,
+                wav_data: HashMap::new(),
+                drawing_data: HashMap::new(),
+                transport_meta: None,
             },
-            sample_rate: 44_100.0,
-            trigger: QueuedTrigger::Immediate,
-            update_id: 1,
-            wav_data: HashMap::new(),
-            transport_meta: None,
-            reset_clock: false,
-        });
+            CommitTiming::on(QueuedTrigger::Immediate),
+        );
         assert!(errors.is_empty());
         let rebuilt = state
             .rebuild_module(
                 "sum",
                 "$add",
-                serde_json::json!({ "input": cable("st"), "offset": 2.0 }),
+                &crate::param_edits::tests::sets(
+                    serde_json::json!({ "input": cable("st"), "offset": 2.0 }),
+                ),
                 44_100.0,
             )
             .unwrap()
             .remove(0)
-            .0;
+            .module;
         assert_eq!(rebuilt.port_channels("output"), 2);
         assert_eq!(rebuilt.port_lanes("output"), 2);
     }
@@ -5955,33 +7110,36 @@ mod tests {
             skip_state_transfer: None,
             params,
         };
-        let errors = state.handle_set_patch(PatchSubmission {
-            graph: PatchGraph {
-                modules: vec![
-                    module(
-                        "a",
-                        serde_json::json!({ "input": cable("b"), "offset": 1.0 }),
-                    ),
-                    module(
-                        "b",
-                        serde_json::json!({ "input": cable("a"), "offset": 1.0 }),
-                    ),
-                    module(
-                        "tail",
-                        serde_json::json!({ "input": cable("a"), "offset": 1.0 }),
-                    ),
-                ],
-                module_id_remaps: None,
-                scopes: vec![],
-                vu_meters: vec![],
+        let errors = state.handle_set_patch(
+            PatchSubmission {
+                graph: PatchGraph {
+                    modules: vec![
+                        module(
+                            "a",
+                            serde_json::json!({ "input": cable("b"), "offset": 1.0 }),
+                        ),
+                        module(
+                            "b",
+                            serde_json::json!({ "input": cable("a"), "offset": 1.0 }),
+                        ),
+                        module(
+                            "tail",
+                            serde_json::json!({ "input": cable("a"), "offset": 1.0 }),
+                        ),
+                    ],
+                    module_id_remaps: None,
+                    scopes: vec![],
+                    vu_meters: vec![],
+                    ..Default::default()
+                },
+                sample_rate: 44_100.0,
+                update_id: 1,
+                wav_data: HashMap::new(),
+                drawing_data: HashMap::new(),
+                transport_meta: None,
             },
-            sample_rate: 44_100.0,
-            trigger: QueuedTrigger::Immediate,
-            update_id: 1,
-            wav_data: HashMap::new(),
-            transport_meta: None,
-            reset_clock: false,
-        });
+            CommitTiming::on(QueuedTrigger::Immediate),
+        );
         assert!(errors.is_empty());
         let mode = |id: &str| {
             let mut deserialized = crate::params_cache::deserialize_params(
@@ -5990,45 +7148,13 @@ mod tests {
                 false,
             )
             .unwrap();
-            let mut patches = state.patch_settlements.lock();
-            assert!(state.prune_settlements(&mut patches));
-            patches[0].2.prepare_rebuilt(id, &mut deserialized).unwrap()
+            let mut edit_state = state.patch_edits.lock();
+            assert!(state.prune_patches(&mut edit_state));
+            modular_core::prepare_rebuilt(&edit_state.patches[0].settlement, id, &mut deserialized)
+                .unwrap()
         };
         assert_eq!(mode("a"), modular_core::types::ProcessingMode::Sample);
         assert_eq!(mode("tail"), modular_core::types::ProcessingMode::Block);
-    }
-
-    #[test]
-    fn settlements_no_module_can_land_in_are_dropped() {
-        let state = create_test_audio_state();
-        let submit = |update_id, trigger| {
-            let errors = state.handle_set_patch(PatchSubmission {
-                graph: PatchGraph {
-                    modules: vec![],
-                    module_id_remaps: None,
-                    scopes: vec![],
-                    vu_meters: vec![],
-                },
-                sample_rate: 44_100.0,
-                trigger,
-                update_id,
-                wav_data: HashMap::new(),
-                transport_meta: None,
-                reset_clock: false,
-            });
-            assert!(errors.is_empty());
-        };
-        for update_id in 1..=5 {
-            submit(update_id, QueuedTrigger::Immediate);
-        }
-        submit(6, QueuedTrigger::NextBar);
-        let ids: Vec<u64> = state
-            .patch_settlements
-            .lock()
-            .iter()
-            .map(|(update_id, ..)| *update_id)
-            .collect();
-        assert_eq!(ids, [5, 6]);
     }
 
     #[test]
@@ -6077,16 +7203,19 @@ mod tests {
             module_id_remaps: None,
             scopes: vec![],
             vu_meters: vec![],
+            ..Default::default()
         };
-        let errors = state.handle_set_patch(PatchSubmission {
-            graph,
-            sample_rate: 44_100.0,
-            trigger: QueuedTrigger::Immediate,
-            update_id: 1,
-            wav_data: HashMap::new(),
-            transport_meta: None,
-            reset_clock: false,
-        });
+        let errors = state.handle_set_patch(
+            PatchSubmission {
+                graph,
+                sample_rate: 44_100.0,
+                update_id: 1,
+                wav_data: HashMap::new(),
+                drawing_data: HashMap::new(),
+                transport_meta: None,
+            },
+            CommitTiming::on(QueuedTrigger::Immediate),
+        );
         assert!(
             errors.is_empty(),
             "{:?}",
@@ -6100,12 +7229,14 @@ mod tests {
                 .rebuild_module(
                     id,
                     "$add",
-                    serde_json::json!({ "input": cable("saw"), "offset": 2.0 }),
+                    &crate::param_edits::tests::sets(
+                        serde_json::json!({ "input": cable("saw"), "offset": 2.0 }),
+                    ),
                     44_100.0,
                 )
                 .unwrap()
                 .remove(0)
-                .0;
+                .module;
             module.ensure_processed_to(1);
             module.get_bounds_at("output", 0, 0)
         };
@@ -6118,12 +7249,14 @@ mod tests {
             .rebuild_module(
                 "wander",
                 "$erratic",
-                serde_json::json!({ "input": cable("saw"), "amount": 2.0 }),
+                &crate::param_edits::tests::sets(
+                    serde_json::json!({ "input": cable("saw"), "amount": 2.0 }),
+                ),
                 44_100.0,
             )
             .unwrap()
             .remove(0)
-            .0;
+            .module;
         wander.ensure_processed_to(1);
         assert_eq!(
             wander.get_bounds_at("output", 0, 0),
@@ -6134,20 +7267,23 @@ mod tests {
         // module lands in the patch that is playing.
         let mut unread = graph_modules.clone();
         unread.retain(|module| module.id != "reader");
-        let errors = state.handle_set_patch(PatchSubmission {
-            graph: PatchGraph {
-                modules: unread,
-                module_id_remaps: None,
-                scopes: vec![],
-                vu_meters: vec![],
+        let errors = state.handle_set_patch(
+            PatchSubmission {
+                graph: PatchGraph {
+                    modules: unread,
+                    module_id_remaps: None,
+                    scopes: vec![],
+                    vu_meters: vec![],
+                    ..Default::default()
+                },
+                sample_rate: 44_100.0,
+                update_id: 2,
+                wav_data: HashMap::new(),
+                drawing_data: HashMap::new(),
+                transport_meta: None,
             },
-            sample_rate: 44_100.0,
-            trigger: QueuedTrigger::NextBar,
-            update_id: 2,
-            wav_data: HashMap::new(),
-            transport_meta: None,
-            reset_clock: false,
-        });
+            CommitTiming::on(QueuedTrigger::NextBar),
+        );
         assert!(errors.is_empty());
         assert_eq!(rebuilt("read"), modular_core::bounds::Bounds::point(2.0));
         // The edit is built for the waiting patch too, so it outlives the swap.
@@ -6155,12 +7291,14 @@ mod tests {
             .rebuild_module(
                 "read",
                 "$add",
-                serde_json::json!({ "input": cable("saw"), "offset": 2.0 }),
+                &crate::param_edits::tests::sets(
+                    serde_json::json!({ "input": cable("saw"), "offset": 2.0 }),
+                ),
                 44_100.0,
             )
             .unwrap()
             .into_iter()
-            .map(|(_, update_id)| update_id)
+            .map(|edited| edited.update_id)
             .collect();
         assert_eq!(targets, [1, 2]);
         state.transport_meter.write_applied_update_id(2);
@@ -6168,20 +7306,23 @@ mod tests {
 
         // One that applies at once is where the rebuilt module lands, even
         // before the audio thread reports it applied.
-        let errors = state.handle_set_patch(PatchSubmission {
-            graph: PatchGraph {
-                modules: graph_modules,
-                module_id_remaps: None,
-                scopes: vec![],
-                vu_meters: vec![],
+        let errors = state.handle_set_patch(
+            PatchSubmission {
+                graph: PatchGraph {
+                    modules: graph_modules,
+                    module_id_remaps: None,
+                    scopes: vec![],
+                    vu_meters: vec![],
+                    ..Default::default()
+                },
+                sample_rate: 44_100.0,
+                update_id: 3,
+                wav_data: HashMap::new(),
+                drawing_data: HashMap::new(),
+                transport_meta: None,
             },
-            sample_rate: 44_100.0,
-            trigger: QueuedTrigger::Immediate,
-            update_id: 3,
-            wav_data: HashMap::new(),
-            transport_meta: None,
-            reset_clock: false,
-        });
+            CommitTiming::on(QueuedTrigger::Immediate),
+        );
         assert!(errors.is_empty());
         assert_eq!(rebuilt("read"), modular_core::bounds::Bounds::point(2.0));
     }
@@ -6238,5 +7379,169 @@ mod tests {
         assert_eq!(safety_clip(f32::NAN), 0.0);
         assert_eq!(safety_clip(f32::INFINITY), 0.0);
         assert_eq!(safety_clip(f32::NEG_INFINITY), 0.0);
+    }
+
+    // ============================================================================
+    // Session clock & ExternalClock audio-thread tests
+    // ============================================================================
+
+    fn now_wall_ms() -> f64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64()
+            * 1000.0
+    }
+
+    #[test]
+    fn session_clock_set_and_clear_updates_meter_and_suppresses_link() {
+        let (mut cmd_tx, mut processor) = create_test_processor();
+        let now_ms = now_wall_ms();
+
+        let _ = cmd_tx.push(GraphCommand::SetSessionClock(Some(
+            crate::session_clock::SessionClockConfig {
+                origin_ms: now_ms,
+                origin_bar: 1.0,
+                tempo: 120.0,
+                numerator: 4,
+                denominator: 4,
+                next_origin_bar: None,
+                next_tempo: None,
+                next_numerator: None,
+                next_denominator: None,
+                next_reset_bar: None,
+                restart_epoch: None,
+            },
+        )));
+        processor.process_commands();
+        processor
+            .external_clock
+            .capture_buffer_state(44_100.0, 128, false);
+        processor
+            .external_clock
+            .write_meter(&processor.transport_meter);
+
+        let snap = processor.transport_meter.snapshot();
+        assert!(snap.session_clock_active);
+        assert!(!snap.link_enabled);
+
+        let _ = cmd_tx.push(GraphCommand::SetSessionClock(None));
+        processor.process_commands();
+        processor
+            .external_clock
+            .capture_buffer_state(44_100.0, 128, false);
+        processor
+            .external_clock
+            .write_meter(&processor.transport_meter);
+
+        let snap_after = processor.transport_meter.snapshot();
+        assert!(!snap_after.session_clock_active);
+    }
+
+    #[test]
+    fn session_clock_stop_clears_queued_at_bar_update() {
+        let (mut cmd_tx, mut processor) = create_test_processor();
+        let now_ms = now_wall_ms();
+
+        let _ = cmd_tx.push(GraphCommand::SetSessionClock(Some(
+            crate::session_clock::SessionClockConfig {
+                origin_ms: now_ms,
+                origin_bar: 0.0,
+                tempo: 120.0,
+                numerator: 4,
+                denominator: 4,
+                next_origin_bar: None,
+                next_tempo: None,
+                next_numerator: None,
+                next_denominator: None,
+                next_reset_bar: None,
+                restart_epoch: None,
+            },
+        )));
+        let _ = cmd_tx.push(GraphCommand::Start { at_bar: None });
+        processor.process_commands();
+
+        let update = PatchUpdate {
+            update_id: 42,
+            at_bar: Some(100.0),
+            ..Default::default()
+        };
+        let _ = cmd_tx.push(GraphCommand::QueuedPatchUpdate {
+            update: Box::new(update),
+            trigger: QueuedTrigger::NextBar,
+        });
+        processor.process_commands();
+        assert!(processor.queued_update.is_some());
+
+        // Stop must cancel and drop the pending queued update immediately.
+        let _ = cmd_tx.push(GraphCommand::Stop);
+        processor.process_commands();
+        let snap = processor.transport_meter.snapshot();
+        assert!(!snap.has_queued_update);
+        assert_eq!(snap.last_cancelled_update_id as u64, 42);
+        assert!(processor.queued_update.is_none());
+    }
+
+    #[test]
+    fn session_clock_start_at_bar_arms_before_target_and_releases_on_crossing() {
+        let (mut cmd_tx, mut processor) = create_test_processor();
+        let now_ms = now_wall_ms();
+
+        // Origin is 5 seconds in the future -> currently at bar -2.5 (120 BPM 4/4).
+        let _ = cmd_tx.push(GraphCommand::SetSessionClock(Some(
+            crate::session_clock::SessionClockConfig {
+                origin_ms: now_ms + 5_000.0,
+                origin_bar: 0.0,
+                tempo: 120.0,
+                numerator: 4,
+                denominator: 4,
+                next_origin_bar: None,
+                next_tempo: None,
+                next_numerator: None,
+                next_denominator: None,
+                next_reset_bar: None,
+                restart_epoch: None,
+            },
+        )));
+        let _ = cmd_tx.push(GraphCommand::Start { at_bar: Some(0.0) });
+        processor.process_commands();
+
+        processor
+            .external_clock
+            .capture_buffer_state(44_100.0, 128, !processor.is_stopped());
+        assert!(!processor.external_clock.check_pending_start_release());
+        processor
+            .external_clock
+            .write_meter(&processor.transport_meter);
+        let armed = processor.transport_meter.snapshot();
+        assert!(armed.session_pending_start);
+
+        // Move origin into the past -> session clock has crossed bar 0 and releases.
+        let _ = cmd_tx.push(GraphCommand::SetSessionClock(Some(
+            crate::session_clock::SessionClockConfig {
+                origin_ms: now_ms - 500.0,
+                origin_bar: 0.0,
+                tempo: 120.0,
+                numerator: 4,
+                denominator: 4,
+                next_origin_bar: None,
+                next_tempo: None,
+                next_numerator: None,
+                next_denominator: None,
+                next_reset_bar: None,
+                restart_epoch: None,
+            },
+        )));
+        processor.process_commands();
+
+        processor
+            .external_clock
+            .capture_buffer_state(44_100.0, 128, !processor.is_stopped());
+        assert!(processor.external_clock.check_pending_start_release());
+        processor
+            .external_clock
+            .write_meter(&processor.transport_meter);
+        let released = processor.transport_meter.snapshot();
+        assert!(!released.session_pending_start);
     }
 }

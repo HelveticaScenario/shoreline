@@ -6,10 +6,9 @@ import { pickCamera } from './pickCamera';
 const CAMERA_SIZE = { height: { ideal: 1080 }, width: { ideal: 1920 } };
 
 async function openCamera(device: string | undefined): Promise<MediaStream> {
-    if (!(await electronAPI.video.requestCameraAccess())) {
-        throw new Error(
-            'camera access is not allowed; allow Shoreline under System Settings, Privacy & Security, Camera, then restart it',
-        );
+    const refusal = await electronAPI.video.requestCameraAccess();
+    if (refusal !== null) {
+        throw new Error(refusal);
     }
     if (device === undefined) {
         return navigator.mediaDevices.getUserMedia({

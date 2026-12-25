@@ -11,9 +11,18 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const MODULE_SRC = join(ROOT, 'crates/modular_core/src');
+const CRATES_DIR = join(ROOT, 'crates');
 const OVERDUE_DAYS = 60;
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+function moduleSrcDirs() {
+    return readdirSync(CRATES_DIR, { withFileTypes: true })
+        .filter(
+            (entry) =>
+                entry.isDirectory() && entry.name.startsWith('modular_mod_'),
+        )
+        .map((entry) => join(CRATES_DIR, entry.name, 'src'));
+}
 
 function rustFiles(dir) {
     return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -58,7 +67,7 @@ function moduleAttributes(source) {
 
 function experimentalModules() {
     const modules = [];
-    for (const file of rustFiles(MODULE_SRC)) {
+    for (const file of moduleSrcDirs().flatMap(rustFiles)) {
         for (const attr of moduleAttributes(readFileSync(file, 'utf8'))) {
             // Drop string literals and nested argument lists, leaving the
             // top-level flags and `key = value` pairs.

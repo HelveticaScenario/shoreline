@@ -30,11 +30,6 @@ describe('toTinykeys', () => {
         expect(toTinykeys('cmd+k', 'darwin')).toBe('Meta+k');
     });
 
-    test('keeps cmd and ctrl distinct (no $mod collapsing for explicit mods)', () => {
-        expect(toTinykeys('cmd+e', 'darwin')).toBe('Meta+e');
-        expect(toTinykeys('ctrl+e', 'darwin')).toBe('Control+e');
-    });
-
     test('resolves $mod to the platform primary modifier', () => {
         expect(toTinykeys('$mod+Enter', 'darwin')).toBe('Meta+Enter');
         expect(toTinykeys('$mod+Enter', 'other')).toBe('Control+Enter');

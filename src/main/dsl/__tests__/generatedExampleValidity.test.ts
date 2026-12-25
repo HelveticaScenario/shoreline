@@ -1,63 +1,41 @@
 /**
- * Validates that every documented code example evaluates to a valid patch.
- *
- * Examples come from three sources:
- *   1. The structured docs (`docs.examples` and section examples) of each
- *      module, declared in its Rust `ModuleDocs` const and carried by
- *      `schemas.json`, of each global, in `GLOBALS`, and of each module the
- *      DSL builds, in `dslModules`.
- *   2. `@example` JSDoc tags hand-written in `typescriptLibGen.ts`.
- *   3. ```js fenced blocks in hand-written JSDoc there.
- *   4. ```js fenced blocks in the Docs panel's guide.
- *   5. The examples of the Types page's mixer, value and video entries.
- *
- * Each one must run through `executePatchScript` without error and produce a
- * graph that passes the engine's own `validatePatchGraph`. A failure here
- * means an example a user could copy out of the editor does not work — fix
- * it at its source.
+ * Every documented code example (modules, globals, types, video, and guide
+ * chapters) is a valid patch a user can copy out of the app:
+ *  1. it parses strictly and validates with zero diagnostics;
+ *  2. Format Document keeps its program the same;
+ *  3. it runs through `runPatch` without error and gives a graph that passes
+ *     the engine's own `validatePatchGraph`;
+ *  4. every module it creates carries its top-level binding's prefix.
+ * A failure here means an example does not work. Fix it at its source.
+ * docsExamples.test.ts checks the types of the same examples.
  */
 
 import { describe, expect, test } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseSyx, validatePatchGraph } from '@modular/core';
 import schemas from '@modular/core/schemas.json';
-import { GLOBAL_ENTRIES } from '../../../shared/dsl/globalDocs';
-import { MIXER_TYPE_DOCS } from '../../../shared/dsl/mixerTypeDocs';
-import { VALUE_TYPE_DOCS } from '../../../shared/dsl/valueTypeDocs';
-import { VIDEO_TYPE_DOCS } from '../../../shared/dsl/videoTypeDocs';
-import { dslModules } from '../../../shared/dsl/dslModuleDocs';
-import { functionToReferenceEntry } from '../../../shared/dsl/referenceDocs';
+import { parseSyx, validatePatchGraph } from '@modular/core';
+import { parseShoreline, validateShorelineAst } from '@shoreline/lang';
+import { sameProgram } from '../../../lang/sameProgram';
+import { formatShorelineText } from '../../../lsp/formatting';
+import { compilePatch } from '../../../lsp/__tests__/tscCompiler';
 import {
-    allExamples,
-    type DocContent,
-} from '../../../shared/dsl/referenceDocs';
-import { GUIDE_SOURCES } from '../../../renderer/docs/guide/guideSources';
-import { buildLibSource } from '../typescriptLibGen';
+    DEFAULT_PRETTIER_OPTIONS,
+    resolvePrettierOptions,
+} from '../../../shared/dsl/prettierOptions';
 import { type DSLExecutionOptions, executePatchScript } from '../executor';
+import { compiledPatch, loadWav } from './runPatch';
+import { PATCH_EXAMPLES } from './patchExamples';
 
-// ─── Execution environment ──────────────────────────────────────────────────
-//
-// A stub WAV loader so examples that play samples can build a graph without
-// real audio files on disk. Every path loads as the same two-second stereo
-// file. DX7 voices load from the bundled files.
-
-const stubLoadWav: NonNullable<DSLExecutionOptions['loadWav']> = (path) => ({
-    channels: 2,
-    frameCount: 96_000,
-    path,
-    sampleRate: 48_000,
-    duration: 2,
-    bitDepth: 16,
-    loops: [],
-    cuePoints: [],
-    mtime: 0,
-});
+// Examples run with stub audio files and the bundled DX7 voices.
 
 const stubLoadMediaAudio: NonNullable<DSLExecutionOptions['loadMediaAudio']> = (
     path,
-) => ({ ...stubLoadWav(`media:${path}`), bitDepth: 32 });
+) => ({ ...loadWav(`media:${path}`), bitDepth: 32 });
 
+const stubLoadDrawing: NonNullable<DSLExecutionOptions['loadDrawing']> = (
+    path,
+) => ({ mtime: 0, path });
 /** Reads the bundled `.syx` files, which is all examples play. */
 const loadBuiltinSyx: NonNullable<DSLExecutionOptions['loadSyx']> = (path) =>
     parseSyx(readFileSync(join(__dirname, '../../../../assets', path)));
@@ -65,180 +43,62 @@ const loadBuiltinSyx: NonNullable<DSLExecutionOptions['loadSyx']> = (path) =>
 const EXECUTION_OPTIONS: DSLExecutionOptions = {
     loadSyx: loadBuiltinSyx,
     loadMediaAudio: stubLoadMediaAudio,
+    loadDrawing: stubLoadDrawing,
     sampleRate: 48_000,
     workspaceRoot: '/workspace',
-    loadWav: stubLoadWav,
+    loadWav,
 };
 
-// ─── Example extraction ─────────────────────────────────────────────────────
-
-interface DocExample {
-    /** Where the example came from: a module's or global's docs, an
-     *  `@example` tag, a ```js fence in hand-written JSDoc, or the
-     *  guide. */
-    kind: 'module' | 'global' | 'tag' | 'fence' | 'guide' | 'type';
-    /** Ordinal within the generated source, for stable test labels. */
-    ordinal: number;
-    /** The example source code. */
-    code: string;
-    /** A short, human-readable label for the test name. */
-    label: string;
-}
-
-/** Strip the leading ` * ` JSDoc gutter from every line of a comment block. */
-function stripJsDocGutter(block: string): string {
-    return block
-        .split('\n')
-        .map((line) => line.replace(/^[ \t]*\*?[ \t]?/, ''))
-        .join('\n');
-}
-
-const FENCE_RE = /```(?:js|javascript|ts|typescript)?[ \t]*\r?\n([\s\S]*?)```/g;
-
-/** Collapse an example into a one-line label (first non-comment line). */
-function makeLabel(code: string): string {
-    const firstCode =
-        code
-            .split('\n')
-            .map((l) => l.trim())
-            .find((l) => l.length > 0 && !l.startsWith('//')) ?? code.trim();
-    return firstCode.length > 72 ? `${firstCode.slice(0, 69)}...` : firstCode;
-}
-
 /**
- * Extract every code example from a generated `dsl.d.ts` string: `@example`
- * tags and ```js fenced blocks living inside JSDoc comments.
+ * Module types the host builds without a binding prefix: clock, mixer and
+ * track stages, control smoothing and video plumbing.
  */
-export function extractDocExamples(generated: string): DocExample[] {
-    const examples: DocExample[] = [];
-    let ordinal = 0;
+const HOST_PLUMBING_TYPES = new Set([
+    '$amp',
+    '$clock',
+    '$gain',
+    '$left',
+    '$mix',
+    '$mono',
+    '$pan',
+    '$right',
+    '$setLanes',
+    '$signal',
+    '_smoothControl',
+    '_trackGate',
+    '_videoPlayhead',
+    '_videoTap',
+]);
 
-    const jsDocBlocks = generated.matchAll(/\/\*\*([\s\S]*?)\*\//g);
-    for (const blockMatch of jsDocBlocks) {
-        const clean = stripJsDocGutter(blockMatch[1]);
-
-        // Fenced code blocks (module documentation carried from Rust).
-        let withoutFences = clean;
-        for (const fence of clean.matchAll(FENCE_RE)) {
-            const code = fence[1].replace(/\s+$/, '');
-            if (code.trim().length > 0) {
-                examples.push({
-                    kind: 'fence',
-                    ordinal: ordinal++,
-                    code,
-                    label: makeLabel(code),
-                });
-            }
-        }
-        // Remove fences so `@example` parsing below can't see code inside them.
-        withoutFences = clean.replace(FENCE_RE, '');
-
-        // `@example` tags. An example body is the text on the tag line plus any
-        // following lines up to the next block tag (`@param`, `@see`, …) or EOF.
-        const lines = withoutFences.split('\n');
-        for (let i = 0; i < lines.length; i++) {
-            // Tolerate leftover indentation after the gutter strip so an
-            // extra-indented `@example` is never silently dropped.
-            const tag = lines[i].match(/^[ \t]*@example[ \t]?(.*)$/);
-            if (!tag) continue;
-            const body: string[] = [];
-            if (tag[1].trim().length > 0) body.push(tag[1]);
-            for (let j = i + 1; j < lines.length; j++) {
-                if (/^[ \t]*@\w+/.test(lines[j])) break;
-                body.push(lines[j]);
-                i = j;
-            }
-            const code = body.join('\n').replace(/\s+$/, '');
-            if (code.trim().length > 0) {
-                examples.push({
-                    kind: 'tag',
-                    ordinal: ordinal++,
-                    code,
-                    label: makeLabel(code),
-                });
-            }
-        }
-    }
-
-    return examples;
-}
-
-/**
- * Some examples document TypeScript *types*, not patches (e.g.
- * `type T = ElementsOf<[number[], string[]]>`). They can never be a patch, so
- * they are excluded from patch validation.
- */
-function isTypeLevelExample(code: string): boolean {
-    return /^\s*(export\s+)?(type|interface|declare)\b/.test(code);
-}
-
-// ─── The check ──────────────────────────────────────────────────────────────
-
-/** Every example in one entry's structured docs, sections included. */
-function structuredExamples(
-    kind: 'module' | 'global',
-    name: string,
-    docs: DocContent,
-): DocExample[] {
-    return allExamples(docs).map((e, ordinal) => ({
-        code: e.code,
-        kind,
-        label: `${name}: ${e.title}`,
-        ordinal,
-    }));
-}
-
-const generated = buildLibSource(schemas);
-const fromDocs = [
-    ...schemas.flatMap((m) => structuredExamples('module', m.name, m.docs)),
-    ...GLOBAL_ENTRIES.flatMap((g) =>
-        structuredExamples('global', g.name, g.docs),
-    ),
-    ...dslModules(schemas)
-        .map(functionToReferenceEntry)
-        .flatMap((m) => structuredExamples('module', m.name, m.docs)),
-    ...[MIXER_TYPE_DOCS, VALUE_TYPE_DOCS, VIDEO_TYPE_DOCS]
-        .flatMap((docs) => Object.values(docs))
-        .flatMap((doc) =>
-            doc.examples.map((code, ordinal) => ({
-                code,
-                kind: 'type' as const,
-                label: `${doc.name}: ${makeLabel(code)}`,
-                ordinal,
-            })),
-        ),
-    ...Object.entries(GUIDE_SOURCES).flatMap(([file, source]) =>
-        [...source.matchAll(FENCE_RE)].map((fence, ordinal) => ({
-            code: fence[1].replace(/\s+$/, ''),
-            kind: 'guide' as const,
-            label: `${file}: ${makeLabel(fence[1])}`,
-            ordinal,
-        })),
-    ),
-];
-const docsCode = new Set(fromDocs.map((e) => e.code));
-// The generated JSDoc repeats each entry's first example; count it once.
-const everyExample = [
-    ...fromDocs,
-    ...extractDocExamples(generated).filter(
-        (e) => !docsCode.has(e.code.replace(/^\/\/.*\n/, '')),
-    ),
-];
-const patchExamples = everyExample.filter((e) => !isTypeLevelExample(e.code));
-
-describe('generated DSL example extraction', () => {
-    test('finds a substantial number of examples', () => {
-        // Guards against the extractor silently matching nothing.
-        expect(everyExample.length).toBeGreaterThan(80);
-        expect(patchExamples.length).toBeGreaterThan(80);
+describe('every code example evaluates to a valid patch', () => {
+    test('the examples are found', () => {
+        expect(PATCH_EXAMPLES.length).toBeGreaterThan(500);
     });
-});
 
-describe('every generated code example evaluates to a valid patch', () => {
-    test.each(patchExamples)('[$kind #$ordinal] $label', ({ code }) => {
+    test.each(PATCH_EXAMPLES)('$title', async ({ code }) => {
+        const parsed = parseShoreline(code, { cache: false, recover: false });
+        expect(parsed.recovered).toBe(false);
+        expect(parsed.diagnostics).toEqual([]);
+        expect(validateShorelineAst(parsed).diagnostics).toEqual([]);
+
+        const formatted = await formatShorelineText(
+            code,
+            resolvePrettierOptions(DEFAULT_PRETTIER_OPTIONS),
+        );
+        const reparsed = parseShoreline(formatted, {
+            cache: false,
+            recover: false,
+        });
+        expect(reparsed.diagnostics).toEqual([]);
+        expect(sameProgram(parsed, reparsed)).toBe(true);
+
         let result: ReturnType<typeof executePatchScript>;
         try {
-            result = executePatchScript(code, schemas, EXECUTION_OPTIONS);
+            result = executePatchScript(
+                compiledPatch(code, compilePatch(code)),
+                schemas,
+                EXECUTION_OPTIONS,
+            );
         } catch (error) {
             throw new Error(
                 `Example failed to execute:\n\n${code}\n\n→ ${
@@ -257,5 +117,16 @@ describe('every generated code example evaluates to a valid patch', () => {
                 `Example built an invalid patch:\n\n${code}\n\n${detail}`,
             );
         }
+
+        const unprefixedUserModules = result.patch.modules.filter(
+            (m) =>
+                !m.id.includes('/') &&
+                !m.id.startsWith('ROOT_') &&
+                !m.id.startsWith('__') &&
+                !HOST_PLUMBING_TYPES.has(m.moduleType),
+        );
+        expect(
+            unprefixedUserModules.map((m) => `${m.id} (${m.moduleType})`),
+        ).toEqual([]);
     });
 });

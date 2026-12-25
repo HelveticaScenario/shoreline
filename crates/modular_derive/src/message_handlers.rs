@@ -58,7 +58,7 @@ impl syn::parse::Parse for Input {
     }
 }
 
-pub fn message_handlers_impl(input: TokenStream) -> TokenStream {
+pub(crate) fn message_handlers_impl(input: TokenStream) -> TokenStream {
     let parsed: Input = match syn::parse(input) {
         Ok(v) => v,
         Err(e) => return e.to_compile_error().into(),
@@ -69,7 +69,7 @@ pub fn message_handlers_impl(input: TokenStream) -> TokenStream {
 
     if parsed.arms.is_empty() {
         return quote! {
-            impl crate::types::MessageHandler for #wrapper {}
+            impl ::modular_runtime::types::MessageHandler for #wrapper {}
         }
         .into();
     }
@@ -85,7 +85,7 @@ pub fn message_handlers_impl(input: TokenStream) -> TokenStream {
 
     let tag_exprs: Vec<TokenStream2> = tag_variants
         .iter()
-        .map(|v| quote!(crate::types::MessageTag::#v))
+        .map(|v| quote!(::modular_runtime::types::MessageTag::#v))
         .collect();
 
     let mut match_arms: Vec<TokenStream2> = Vec::new();
@@ -98,26 +98,26 @@ pub fn message_handlers_impl(input: TokenStream) -> TokenStream {
         if bindings.is_empty() {
             // Unit variant - no bindings, handler takes only &mut self
             match_arms.push(quote! {
-                crate::types::Message::#variant => #handler(&mut *module)
+                ::modular_runtime::types::Message::#variant => #handler(&mut *module)
             });
         } else {
             // Tuple variant - destructure and pass bindings to handler
             match_arms.push(quote! {
-                crate::types::Message::#variant( #( #bindings ),* ) => #handler(&mut *module, #( #bindings ),* )
+                ::modular_runtime::types::Message::#variant( #( #bindings ),* ) => #handler(&mut *module, #( #bindings ),* )
             });
         }
     }
 
     quote! {
-        impl crate::types::MessageHandler for #wrapper {
-            fn handled_message_tags(&self) -> &'static [crate::types::MessageTag] {
+        impl ::modular_runtime::types::MessageHandler for #wrapper {
+            fn handled_message_tags(&self) -> &'static [::modular_runtime::types::MessageTag] {
                 &[ #( #tag_exprs ),* ]
             }
 
-            fn handle_message(&self, message: &crate::types::Message) -> napi::Result<()> {
+            fn handle_message(&self, message: &::modular_runtime::types::Message) -> ::modular_runtime::napi::Result<()> {
                 // SAFETY: Audio thread has exclusive access during message dispatch.
                 // Messages are only dispatched from AudioProcessor::process_commands().
-                // See crate::types module documentation for full safety invariants.
+                // See ::modular_runtime::types module documentation for full safety invariants.
                 let module = unsafe { &mut *self.module.get() };
                 match message {
                     #( #match_arms, )*

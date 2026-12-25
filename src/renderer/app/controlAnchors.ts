@@ -1,135 +1,58 @@
-import { FIRST_LINE_COLUMN_OFFSET } from '../../shared/dsl/spanTypes';
-
-interface AnchorRange {
-    startLineNumber: number;
-    startColumn: number;
-    endLineNumber: number;
-    endColumn: number;
-}
-
-/** Minimal Monaco text-model surface needed to anchor control calls. */
-export interface AnchorModel {
-    getLineCount(): number;
-    getLineContent(lineNumber: number): string;
-    getOffsetAt(position: { lineNumber: number; column: number }): number;
-    getDecorationRange(id: string): AnchorRange | null;
-    deltaDecorations(
-        oldDecorations: string[],
-        newDecorations: {
-            range: AnchorRange;
-            options: { stickiness?: number };
-        }[],
-    ): string[];
-    isDisposed(): boolean;
-}
+import type { editor } from 'monaco-editor';
+import {
+    type ModelRanges,
+    createModelRanges,
+    rangeOnLine,
+} from './modelAnchors';
 
 /** A running control whose call site should be anchored. */
-export interface AnchoredControl {
+interface AnchoredControl {
     moduleId: string;
     /** The factory's name, e.g. `$slider`, as written at the call site. */
     fnName: string;
     sourceLocation?: { line: number; column: number };
 }
 
-/** Monaco's TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges. */
-const NEVER_GROWS_WHEN_TYPING_AT_EDGES = 1;
-
-/**
- * Tracked anchors on the callee names of a running patch's control calls, in
- * the model the patch was evaluated from. Monaco moves the anchors as that
- * buffer is edited, so a running control stays bound to its call however the
- * code around it — including the call's own label — changes.
- */
-export class ControlAnchors {
-    constructor(
-        private readonly model: AnchorModel,
-        /** moduleId → decoration id and the callee name's length */
-        private readonly anchors: Map<string, { id: string; length: number }>,
-    ) {}
-
+/** Tracked anchors on a running patch's control calls. */
+export interface ControlAnchors extends Pick<ModelRanges, 'clear'> {
     /**
      * Offset of the running control's call in its model, or null when the
      * control has no anchor or its callee name has been edited or deleted.
      */
-    offsetOf(moduleId: string): number | null {
-        const anchor = this.anchors.get(moduleId);
-        if (!anchor || this.model.isDisposed()) {
-            return null;
-        }
-        const range = this.model.getDecorationRange(anchor.id);
-        if (!range) {
-            return null;
-        }
-        const start = this.model.getOffsetAt({
-            column: range.startColumn,
-            lineNumber: range.startLineNumber,
-        });
-        const end = this.model.getOffsetAt({
-            column: range.endColumn,
-            lineNumber: range.endLineNumber,
-        });
-        return end - start === anchor.length ? start : null;
-    }
-
-    dispose(): void {
-        if (!this.model.isDisposed()) {
-            this.model.deltaDecorations(
-                [...this.anchors.values()].map((a) => a.id),
-                [],
-            );
-        }
-    }
+    offsetOf(moduleId: string): number | null;
 }
 
 /**
- * Anchor each control's call site in `model`. Locations come from the
- * submit-time source; a call site the live document no longer has at that
+ * Anchor each control's callee name in `model`, the one the patch was
+ * evaluated from, so a running control stays bound to its call however the
+ * code around it, including the call's own label, changes. Locations come from
+ * the submit-time source; a call site the live document no longer has at that
  * position (edited during the async round-trip) gets no anchor.
  */
 export function createControlAnchors(
-    model: AnchorModel,
-    controls: AnchoredControl[],
+    model: editor.ITextModel,
+    controls: readonly AnchoredControl[],
 ): ControlAnchors {
-    const placed: { moduleId: string; range: AnchorRange; length: number }[] =
-        [];
-    for (const { moduleId, fnName, sourceLocation: loc } of controls) {
-        if (!loc || loc.line > model.getLineCount()) {
-            continue;
-        }
-        const column =
-            loc.line === 1 ? loc.column - FIRST_LINE_COLUMN_OFFSET : loc.column;
-        const lineContent = model.getLineContent(loc.line);
-        if (
-            lineContent.slice(column - 1, column - 1 + fnName.length) !== fnName
-        ) {
-            continue;
-        }
-        placed.push({
-            length: fnName.length,
-            moduleId,
-            range: {
-                endColumn: column + fnName.length,
-                endLineNumber: loc.line,
-                startColumn: column,
-                startLineNumber: loc.line,
-            },
-        });
-    }
-
-    const ids = model.deltaDecorations(
-        [],
-        placed.map((p) => ({
-            options: { stickiness: NEVER_GROWS_WHEN_TYPING_AT_EDGES },
-            range: p.range,
-        })),
-    );
-    return new ControlAnchors(
+    const ranges = createModelRanges(
         model,
-        new Map(
-            placed.map((p, i) => [
-                p.moduleId,
-                { id: ids[i], length: p.length },
-            ]),
+        controls.map(({ fnName, sourceLocation: loc }) =>
+            loc &&
+            loc.line <= model.getLineCount() &&
+            model.getLineContent(loc.line).startsWith(fnName, loc.column - 1)
+                ? rangeOnLine(loc, fnName.length)
+                : null,
         ),
     );
+    return {
+        clear: ranges.clear,
+        offsetOf(moduleId) {
+            const index = controls.findIndex((c) => c.moduleId === moduleId);
+            const range = ranges.getRange(index);
+            return range &&
+                model.getValueLengthInRange(range) ===
+                    controls[index].fnName.length
+                ? model.getOffsetAt(range.getStartPosition())
+                : null;
+        },
+    };
 }

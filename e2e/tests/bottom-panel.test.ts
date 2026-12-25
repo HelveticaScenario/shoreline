@@ -2,7 +2,13 @@
  * E2E tests for the bottom bar and the panel it opens under the editor.
  */
 
-import { test, expect } from '../fixtures';
+import {
+    chooseSelectOption,
+    dragBy,
+    test,
+    expect,
+    readAppConfig,
+} from '../fixtures';
 
 const OPEN_SETTINGS = process.platform === 'darwin' ? 'Meta+,' : 'Control+,';
 
@@ -14,16 +20,16 @@ test.describe('bottom panel', () => {
         const panel = window.locator('#app-bottom-panel');
         const editor = window.locator('.editor-panel');
         const windowWidth = await window.evaluate(() => window.innerWidth);
-        const sideSelect = window
-            .locator('.settings-section', { hasText: 'Sidebar Side' })
-            .locator('select');
+        const sideSelect = window.getByRole('combobox', {
+            name: 'Sidebar Side',
+        });
 
         await window.getByRole('button', { name: 'Mixer' }).click();
         await expect(panel).toBeVisible();
 
         await window.keyboard.press(OPEN_SETTINGS);
         for (const side of ['left', 'right']) {
-            await sideSelect.selectOption(side);
+            await chooseSelectOption(window, sideSelect, side);
             await expect(window.locator('.app-sidebar')).toHaveClass(
                 new RegExp(`\\b${side}\\b`),
             );
@@ -78,6 +84,7 @@ test.describe('bottom panel', () => {
     });
 
     test('the open panel and its height survive a reload', async ({
+        electronApp,
         window,
     }) => {
         await window.getByRole('button', { name: 'Docs' }).click();
@@ -88,14 +95,17 @@ test.describe('bottom panel', () => {
         const measure = async () =>
             Math.round((await panel.boundingBox())!.height);
         const before = await measure();
-        await sash.focus();
-        await window.keyboard.press('ArrowUp');
-        await window.keyboard.press('ArrowUp');
+        await dragBy(window, sash, { x: 0, y: -32 });
         await expect.poll(measure).toBe(before + 32);
         const height = await measure();
 
         // The height is written once the drag settles.
-        await window.waitForTimeout(600);
+        await expect
+            .poll(async () => {
+                const config = await readAppConfig(electronApp);
+                return Math.round(Number(config?.bottomPanelHeight));
+            })
+            .toBe(height);
         await window.reload();
         await window.waitForLoadState('domcontentloaded');
 
@@ -109,10 +119,11 @@ test.describe('bottom panel', () => {
         const bottomBar = window.locator('.app-bottom-bar');
         const activityBar = window.locator('.app-activity-bar');
         await window.keyboard.press(OPEN_SETTINGS);
-        await window
-            .locator('.settings-section', { hasText: 'Docs Location' })
-            .locator('select')
-            .selectOption('sidebar');
+        await chooseSelectOption(
+            window,
+            window.getByRole('combobox', { name: 'Docs Location' }),
+            'sidebar',
+        );
 
         await expect(
             bottomBar.getByRole('button', { name: 'Docs' }),

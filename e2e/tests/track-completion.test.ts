@@ -7,9 +7,6 @@ import { test, expect, openUntitledBuffer } from '../fixtures';
 
 test.describe('completion with track labels', () => {
     test.beforeEach(async ({ window }) => {
-        await window.waitForTimeout(3000);
-        const hasTestAPI = await window.evaluate(() => !!window.__TEST_API__);
-        test.skip(!hasTestAPI, '__TEST_API__ not available');
         await openUntitledBuffer(window);
     });
 

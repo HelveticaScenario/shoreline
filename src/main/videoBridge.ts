@@ -15,10 +15,12 @@ let target: (() => WebContents | null) | null = null;
 let latest: VideoShaderUpdate = { shader: null, updateId: 0 };
 /** The shader of the latest update the engine reported applying: the one the renderer draws. */
 let live: CompiledVideoShader | null = null;
+/** The update id of `live`. */
+let liveUpdateId = 0;
 /** The latest update id the engine reported applying. */
 let lastApplied = 0;
 let tapSource: TapSource | null = null;
-/** How many samples of each tap earlier polls have already taken. */
+/** The engine position each tap's last poll read up to. */
 const tapHeads = new Map<number, number>();
 
 /** Where the engine's audio-signal taps are read from. */
@@ -77,8 +79,15 @@ function neededTaps(...shaders: (CompiledVideoShader | null)[]): Set<number> {
 function track(applied: number): void {
     if (applied >= latest.updateId || applied < lastApplied) {
         live = latest.shader;
+        liveUpdateId = latest.updateId;
     }
     lastApplied = applied;
+}
+
+/** Whether `updateId` belongs to the video shader currently live on the engine. */
+export function isLiveVideoUpdate(updateId: number, applied: number): boolean {
+    track(applied);
+    return updateId === liveUpdateId;
 }
 
 /**
@@ -109,6 +118,7 @@ export function pullVideo(restart: VideoRestart = []): VideoPull {
             chunks.push({
                 sampleRate,
                 samples,
+                head,
                 tap,
             });
         }
@@ -127,16 +137,6 @@ export function updateVideoShader(
 ): void {
     latest = { shader, updateId };
     send(IPC_CHANNELS.VIDEO_ON_SHADER, latest);
-}
-
-/**
- * The value a single-module param update sets on a control: the constant
- * `value` of a slider's `_smoothControl` or a button's `$signal`. Undefined
- * for any other update.
- */
-export function controlParamValue(params: unknown): number | undefined {
-    const { value } = (params ?? {}) as { value?: unknown };
-    return typeof value === 'number' ? value : undefined;
 }
 
 /**

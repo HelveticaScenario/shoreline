@@ -10,8 +10,8 @@ const ROOT = join(__dirname, '..');
 const CRATES_DIR = join(ROOT, 'crates');
 const DEBOUNCE_MS = 500;
 
-// `yarn watch-native-alloc` passes --features=alloc-detector so rebuilds keep the
-// dev-only allocation detector compiled in; `yarn start:release` passes
+// `pnpm watch-native-alloc` passes --features=alloc-detector so rebuilds keep the
+// dev-only allocation detector compiled in; `pnpm start:release` passes
 // --release so rebuilds stay shipping builds. Plain `watch-native` rebuilds
 // with the dev profile.
 const allocMode = process.argv.includes('--features=alloc-detector');
@@ -53,10 +53,10 @@ function startBuild() {
     }
     console.log('[watch] Rebuilding native module...');
 
-    // `yarn` is a `.cmd` shim on Windows, which only runs through a shell. On
+    // `pnpm` is a `.cmd` shim on Windows, which only runs through a shell. On
     // Windows a detached child gets its own console, so builds stay attached
     // and killBuild ends their tree with taskkill instead.
-    const child = spawn(`yarn ${buildScript}`, {
+    const child = spawn(`pnpm ${buildScript}`, {
         stdio: 'inherit',
         detached: process.platform !== 'win32',
         shell: true,

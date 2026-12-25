@@ -6,30 +6,12 @@ mod common;
 
 use std::collections::HashMap;
 
-use common::from_graph;
+use common::{from_graph, make_graph, process_frame};
 use modular_core::patch::Patch;
-use modular_core::types::{ModuleSpec, PatchGraph, PreviousIds, SameIds};
+use modular_core::types::{PatchGraph, PreviousIds, SameIds};
 use serde_json::{Value, json};
 
 const SAMPLE_RATE: f32 = 48000.0;
-
-fn graph(modules: Vec<(&str, &str, Value)>) -> PatchGraph {
-    PatchGraph {
-        modules: modules
-            .into_iter()
-            .map(|(id, module_type, params)| ModuleSpec {
-                id: id.to_string(),
-                module_type: module_type.to_string(),
-                id_is_explicit: None,
-                skip_state_transfer: None,
-                params,
-            })
-            .collect(),
-        module_id_remaps: None,
-        scopes: vec![],
-        vu_meters: vec![],
-    }
-}
 
 /// The default output of `module`: the `$sine`s here are all named `lfo…`.
 fn port(module: &str) -> &'static str {
@@ -60,15 +42,6 @@ fn build(g: &PatchGraph) -> Patch {
     from_graph(g, SAMPLE_RATE, 1, &HashMap::new()).expect("from_graph failed")
 }
 
-fn step(patch: &Patch) {
-    for module in patch.sampleables.values() {
-        module.start_block();
-    }
-    for module in patch.sampleables.values() {
-        module.ensure_processed();
-    }
-}
-
 fn out(patch: &Patch, id: &str) -> f32 {
     patch.sampleables[id].get_value_at(port(id), 0, 0)
 }
@@ -89,7 +62,7 @@ fn swap(old: &Patch, g: &PatchGraph, ids: &dyn PreviousIds) -> Patch {
 /// within `tolerance` on every one.
 fn assert_tracks(patch: &Patch, sine_id: &str, frames: usize, tolerance: f32) {
     for frame in 0..frames {
-        step(patch);
+        process_frame(patch);
         let (s, r) = (out(patch, sine_id), out(patch, "remap"));
         assert!(
             (s - r).abs() <= tolerance,
@@ -100,7 +73,7 @@ fn assert_tracks(patch: &Patch, sine_id: &str, frames: usize, tolerance: f32) {
 
 #[test]
 fn unchanged_cable_passes_through_every_swap() {
-    let g = graph(vec![
+    let g = make_graph(vec![
         ("lfo", "$sine", sine()),
         ("remap", "$remap", remap(0.0, cable("lfo"))),
     ]);
@@ -115,11 +88,11 @@ fn unchanged_cable_passes_through_every_swap() {
 
 #[test]
 fn editing_another_param_leaves_a_cable_unsmoothed() {
-    let before = graph(vec![
+    let before = make_graph(vec![
         ("lfo", "$sine", sine()),
         ("remap", "$remap", remap(0.0, cable("lfo"))),
     ]);
-    let after = graph(vec![
+    let after = make_graph(vec![
         ("lfo", "$sine", sine()),
         ("remap", "$remap", remap(2.0, cable("lfo"))),
     ]);
@@ -141,11 +114,11 @@ impl PreviousIds for Renamed {
 
 #[test]
 fn renamed_upstream_counts_as_the_same_source() {
-    let before = graph(vec![
+    let before = make_graph(vec![
         ("lfo", "$sine", sine()),
         ("remap", "$remap", remap(0.0, cable("lfo"))),
     ]);
-    let after = graph(vec![
+    let after = make_graph(vec![
         ("lfo2", "$sine", sine()),
         ("remap", "$remap", remap(0.0, cable("lfo2"))),
     ]);
@@ -158,12 +131,12 @@ fn renamed_upstream_counts_as_the_same_source() {
 
 #[test]
 fn rewiring_to_another_source_glides() {
-    let before = graph(vec![
+    let before = make_graph(vec![
         ("lfo", "$sine", sine()),
         ("other", "$signal", json!({ "value": 3.0 })),
         ("remap", "$remap", remap(0.0, cable("lfo"))),
     ]);
-    let after = graph(vec![
+    let after = make_graph(vec![
         ("lfo", "$sine", sine()),
         ("other", "$signal", json!({ "value": 3.0 })),
         ("remap", "$remap", remap(0.0, cable("other"))),
@@ -171,18 +144,18 @@ fn rewiring_to_another_source_glides() {
     let patch = build(&before);
     patch.connect_all();
     for _ in 0..100 {
-        step(&patch);
+        process_frame(&patch);
     }
     let last = out(&patch, "remap");
     let patch = swap(&patch, &after, &SameIds);
-    step(&patch);
+    process_frame(&patch);
     assert_eq!(
         out(&patch, "remap"),
         last,
         "the swap sample holds the old value"
     );
     for _ in 0..4800 {
-        step(&patch);
+        process_frame(&patch);
     }
     assert!(
         (out(&patch, "remap") - 3.0).abs() < 1e-4,
@@ -192,15 +165,15 @@ fn rewiring_to_another_source_glides() {
 
 #[test]
 fn edited_constant_glides_from_the_old_value() {
-    let before = graph(vec![("remap", "$remap", remap(0.0, json!(0.0)))]);
-    let after = graph(vec![("remap", "$remap", remap(0.0, json!(4.0)))]);
+    let before = make_graph(vec![("remap", "$remap", remap(0.0, json!(0.0)))]);
+    let after = make_graph(vec![("remap", "$remap", remap(0.0, json!(4.0)))]);
     let patch = build(&before);
     patch.connect_all();
-    step(&patch);
+    process_frame(&patch);
     let patch = swap(&patch, &after, &SameIds);
     let mut prev = 0.0;
     for frame in 0..4800 {
-        step(&patch);
+        process_frame(&patch);
         let y = out(&patch, "remap");
         assert!(
             y >= prev && y - prev < 0.1,
@@ -213,17 +186,17 @@ fn edited_constant_glides_from_the_old_value() {
 
 #[test]
 fn block_path_hands_an_edit_to_the_glide() {
-    let before = graph(vec![("sig", "$signal", json!({ "value": 0.0 }))]);
-    let after = graph(vec![("sig", "$signal", json!({ "value": 4.0 }))]);
+    let before = make_graph(vec![("sig", "$signal", json!({ "value": 0.0 }))]);
+    let after = make_graph(vec![("sig", "$signal", json!({ "value": 4.0 }))]);
     let patch = build(&before);
     patch.connect_all();
     for _ in 0..100 {
-        step(&patch);
+        process_frame(&patch);
     }
     let patch = swap(&patch, &after, &SameIds);
     let mut prev = 0.0;
     for frame in 0..4800 {
-        step(&patch);
+        process_frame(&patch);
         let y = out(&patch, "sig");
         assert!(
             y >= prev && y - prev < 0.1,
@@ -237,7 +210,7 @@ fn block_path_hands_an_edit_to_the_glide() {
 /// A `$pWarp` reading phase 0.3 through a mirror of `amount`: its output is
 /// `0.3 · (1 + amount / 5)`, so it shows the amount the warp reads.
 fn mirrored(amount: f32) -> PatchGraph {
-    graph(vec![(
+    make_graph(vec![(
         "warp",
         "$pWarp",
         json!({ "input": 0.3, "phase": { "type": "mirror", "amount": amount } }),
@@ -248,11 +221,11 @@ fn mirrored(amount: f32) -> PatchGraph {
 fn edited_phase_warp_amount_glides() {
     let patch = build(&mirrored(0.0));
     patch.connect_all();
-    step(&patch);
+    process_frame(&patch);
     let patch = swap(&patch, &mirrored(5.0), &SameIds);
     let mut prev = 0.3;
     for frame in 0..4800 {
-        step(&patch);
+        process_frame(&patch);
         let y = out(&patch, "warp");
         assert!(
             y >= prev && y - prev < 0.01,
@@ -267,16 +240,16 @@ fn edited_phase_warp_amount_glides() {
 fn unchanged_phase_warp_amount_does_not_glide() {
     let patch = build(&mirrored(5.0));
     patch.connect_all();
-    step(&patch);
+    process_frame(&patch);
     let patch = swap(&patch, &mirrored(5.0), &SameIds);
-    step(&patch);
+    process_frame(&patch);
     assert!((out(&patch, "warp") - 0.6).abs() < 1e-6);
 }
 
 #[test]
 fn block_mix_glides_an_edited_gain() {
     let mix = |gain: f32| {
-        graph(vec![(
+        make_graph(vec![(
             "mix",
             "$mix",
             json!({ "inputs": [1.0], "gain": gain }),
@@ -285,12 +258,12 @@ fn block_mix_glides_an_edited_gain() {
     let patch = build(&mix(0.0));
     patch.connect_all();
     for _ in 0..100 {
-        step(&patch);
+        process_frame(&patch);
     }
     let patch = swap(&patch, &mix(5.0), &SameIds);
     let mut prev = 0.0;
     for frame in 0..4800 {
-        step(&patch);
+        process_frame(&patch);
         let y = patch.sampleables["mix"].get_value_at("output", 0, 0);
         assert!(
             y >= prev && y - prev < 0.1,

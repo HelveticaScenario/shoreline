@@ -1,18 +1,19 @@
 import type { editor, IRange } from 'monaco-editor';
+import type { PatchLocation } from '@shoreline/lang';
 import type { DSLExecuteResult } from '../../shared/ipcTypes';
 import type { ButtonDefinition } from '../../shared/dsl/buttonTypes';
-import type { SliderDefinition } from '../../shared/dsl/sliderTypes';
 import {
-    FIRST_LINE_COLUMN_OFFSET,
-    setActiveInterpolationResolutions,
-} from '../../shared/dsl/spanTypes';
+    type ScopeTriggerMode,
+    groupScopeLanes,
+} from '../../shared/dsl/scopeConstants';
+import type { SliderDefinition } from '../../shared/dsl/sliderTypes';
 import type { VuMeterDef } from '../../shared/dsl/vuMeterTypes';
 import type { EqPanelController } from '../eq/eqPanelController';
-import type { EqPanelSetup } from '../eq/eqPanelSetup';
-import { disposeAnchors } from '../inlinePanel/panelSetup';
+import type { PanelRuntime } from '../eq/eqPanelRuntime';
+import { disposeAnchors, type PanelSetup } from '../inlinePanel/panelSetup';
 import type { KeyframesPanelController } from '../keyframes/keyframesPanelController';
-import type { KeyframesPanelSetup } from '../keyframes/keyframesPanelRuntime';
-import type { ScopeView } from '../types/editor';
+import type { KeyframesPanel } from '../keyframes/keyframesPanelRuntime';
+import type { ScopeStereoCell, ScopeView } from '../types/editor';
 import { type ControlAnchors, createControlAnchors } from './controlAnchors';
 import {
     type ModelAnchors,
@@ -20,7 +21,7 @@ import {
     createModelAnchors,
     createModelRanges,
 } from './modelAnchors';
-import { scopeBufferKeyFromLane } from './oscilloscope';
+import { scopeBufferKeyFromLane } from './scopeFrames';
 import { resolveScopeCallRange } from './scopeCallRange';
 import {
     type VideoPreviewAnchors,
@@ -28,7 +29,6 @@ import {
 } from './videoPreviewAnchors';
 
 type CodeEditor = editor.IStandaloneCodeEditor;
-type CallSiteSpans = DSLExecuteResult['callSiteSpans'];
 
 /** What the editor and control panel show of the running patch. */
 export interface RunningPatchUi {
@@ -49,13 +49,17 @@ export interface RunningPatchUi {
 /** Everything one patch run puts on screen, built when the patch is
  *  submitted and shown once the audio thread applies it. */
 export interface PatchUi extends RunningPatchUi {
+    /** Path identity (`getBufferId`) of the buffer this patch ran from. */
+    bufferId: string;
     vuOutputs: VuMeterDef[];
     /** One anchor per meter on its label's first character, index-aligned
      *  with `vuOutputs`; the main meter has none. */
     vuAnchors: ModelAnchors | null;
-    eqPanels: EqPanelSetup;
-    keyframesPanels: KeyframesPanelSetup;
-    interpolationResolutions: ReturnType<typeof interpolationMap>;
+    /** Whether each track is heard, by key, as the engine gates the patch. */
+    mixerGates: Readonly<Record<string, boolean>>;
+    eqPanels: PanelSetup<PanelRuntime>;
+    keyframesPanels: PanelSetup<KeyframesPanel>;
+    interpolationResolutions: DSLExecuteResult['interpolationResolutions'];
 }
 
 export const NO_PATCH_UI: RunningPatchUi = {
@@ -68,26 +72,10 @@ export const NO_PATCH_UI: RunningPatchUi = {
     videoPreviews: { decorations: null, zones: [] },
 };
 
-function interpolationMap(result: DSLExecuteResult) {
-    return result.interpolationResolutions
-        ? new Map(Object.entries(result.interpolationResolutions))
-        : undefined;
-}
-
-/** Highlight template-literal interpolations from `result`'s analysis,
- *  which succeeds even when the patch fails to apply. */
-export function applyInterpolationResolutions(result: DSLExecuteResult): void {
-    const map = interpolationMap(result);
-    if (map) {
-        setActiveInterpolationResolutions(map);
-    }
-}
-
 function buildScopes(
     result: DSLExecuteResult,
     editorInstance: CodeEditor | null,
     file: string,
-    callSiteSpans: CallSiteSpans,
 ): Pick<RunningPatchUi, 'scopeViews' | 'scopeDecorations'> {
     const model = editorInstance?.getModel();
     const scopeViews: ScopeView[] = [];
@@ -96,42 +84,93 @@ function buildScopes(
     // async round-trip) gets no decoration and a null decorationIndex: its
     // zone is hidden.
     const decorationIndexAt = (
-        loc: { line: number; column: number } | undefined,
+        loc: PatchLocation | undefined,
     ): number | null => {
         const range =
             model && loc
                 ? resolveScopeCallRange(
                       model,
                       loc,
-                      callSiteSpans?.[`${loc.line}:${loc.column}`],
+                      result.callEndLines?.[loc.offset],
                   )
                 : null;
         return range ? ranges.push(range) - 1 : null;
     };
     (result.appliedPatch?.scopes ?? []).forEach((scope, i) => {
         // Panel feeds (the EQ spectrum) have no view of their own.
-        if ((scope as { headless?: boolean }).headless) {
+        if (scope.headless) {
             return;
         }
-        const laneKeys = scope.lanes.map((lane: any) =>
+        const rangeExplicit = Boolean(scope.rangeExplicit);
+        const triggerMode: ScopeTriggerMode =
+            scope.triggerThreshold === undefined
+                ? 'roll'
+                : scope.triggerThreshold[1] === 'Single'
+                  ? 'single'
+                  : 'trig';
+        const triggerThresholdVolts = scope.triggerThreshold
+            ? scope.triggerThreshold[0] / 1000
+            : 0;
+        const triggerSource = scope.triggerSource;
+        const timebaseDivision = scope.timebaseDivision;
+        const laneKeys = scope.lanes.map((lane) =>
             scopeBufferKeyFromLane(
                 lane,
                 scope.msPerFrame,
                 scope.triggerThreshold,
+                triggerSource,
+                timebaseDivision,
             ),
         );
-        const loc = (scope as any).sourceLocation as
-            { line: number; column: number } | undefined;
+        const triggerSourceKey = triggerSource
+            ? scopeBufferKeyFromLane(
+                  triggerSource,
+                  scope.msPerFrame,
+                  scope.triggerThreshold,
+                  triggerSource,
+                  timebaseDivision,
+              )
+            : undefined;
+        const grouped = groupScopeLanes(scope.lanes);
+        const singleRow = grouped.length === 1;
+        const laneRows: ScopeStereoCell[][] = grouped.map((pair, rowIdx) =>
+            pair.right !== undefined
+                ? [
+                      {
+                          laneKey: laneKeys[pair.left],
+                          sideLabel: 'L',
+                          triggerSpec: singleRow ? 'L' : [rowIdx, 'L'],
+                      },
+                      {
+                          laneKey: laneKeys[pair.right],
+                          sideLabel: 'R',
+                          triggerSpec: singleRow ? 'R' : [rowIdx, 'R'],
+                      },
+                  ]
+                : [{ laneKey: laneKeys[pair.left], triggerSpec: rowIdx }],
+        );
         scopeViews.push({
-            decorationIndex: decorationIndexAt(loc),
+            decorationIndex: decorationIndexAt(scope.sourceLocation),
             file,
+            height: scope.height,
             key:
                 laneKeys.length > 0
                     ? `scope:${i}:${laneKeys.join('+')}`
                     : `scope:${i}:empty`,
             laneKeys,
+            laneRows,
             range: scope.range ?? [-5, 5],
+            rangeExplicit,
             split: scope.split ?? null,
+            timebase:
+                timebaseDivision === 'beat' || timebaseDivision === 'bar'
+                    ? timebaseDivision
+                    : scope.msPerFrame > 0
+                      ? scope.msPerFrame
+                      : undefined,
+            triggerMode,
+            triggerSourceKey,
+            triggerThresholdVolts,
         });
     });
     (result.pianorolls ?? []).forEach((pianoroll, i) => {
@@ -162,13 +201,9 @@ function buildVuAnchors(
         model,
         vuOutputs.map((vu) => {
             const loc = vu.sourceLocation;
-            // Captured columns are V8 columns, shifted by the executor's
-            // indent on line 1 only.
             return loc
                 ? {
-                      column:
-                          loc.column -
-                          (loc.line === 1 ? FIRST_LINE_COLUMN_OFFSET : 0),
+                      column: loc.column,
                       line: Math.min(loc.line, model.getLineCount()),
                   }
                 : null;
@@ -190,12 +225,12 @@ export function buildPatchUi(
     sourceId: string | null,
 ): PatchUi {
     const model = editorInstance?.getModel();
-    const { callSiteSpans } = result;
     const vuOutputs = (result.appliedPatch?.vuMeters ?? []) as VuMeterDef[];
     const sliderDefs = result.sliders ?? [];
     const buttonDefs = result.buttons ?? [];
     return {
-        ...buildScopes(result, editorInstance, file, callSiteSpans),
+        ...buildScopes(result, editorInstance, file),
+        bufferId: file,
         buttonDefs,
         controlAnchors: model
             ? createControlAnchors(model, [
@@ -212,15 +247,16 @@ export function buildPatchUi(
               ])
             : null,
         eqPanels: eqController.stage(result, editorInstance),
-        interpolationResolutions: interpolationMap(result),
+        interpolationResolutions: result.interpolationResolutions,
         keyframesPanels: keyframesController.stage(result, editorInstance),
+        mixerGates: result.mixerGates ?? {},
         sliderDefs,
         sourceId,
         videoPreviews: editorInstance
             ? createVideoPreviewAnchors(
                   editorInstance,
                   result.videoPreviews ?? [],
-                  callSiteSpans,
+                  result.callEndLines,
                   file,
               )
             : { decorations: null, zones: [] },
@@ -232,7 +268,7 @@ export function buildPatchUi(
 /** Drop the editor decorations of a patch UI that is leaving the screen. */
 export function releaseRunningPatchUi(ui: RunningPatchUi): void {
     ui.scopeDecorations?.clear();
-    ui.controlAnchors?.dispose();
+    ui.controlAnchors?.clear();
     ui.videoPreviews.decorations?.clear();
 }
 

@@ -22,7 +22,7 @@ import {
     type DocContent,
     type ReferenceEntry,
 } from '../src/shared/dsl/referenceDocs';
-import { requote } from '../src/renderer/dsl/requote';
+import { requote } from '../src/lang/requote';
 import {
     processSchemas,
     qualifiesForChain,
@@ -53,7 +53,8 @@ const LEAKS: [string, RegExp][] = [
     ['bold marker', /\*\*/],
     ['backtick outside code', /`/],
     ['raw link tag', /\{@link/],
-    ['undefined', /\bundefined\b/],
+    // A gate input's docs tell the reader to write `undefined` to unpatch it.
+    ['undefined', /\bundefined\b(?! leaves it unpatched)/],
     ['NaN', /\bNaN\b/],
     ['object', /\[object /],
 ];
@@ -178,12 +179,31 @@ function expectedMetas(module: Schema): string[] {
     return metas;
 }
 
+/** Whether a module takes a `config`: only one with non-positional params does. */
+function hasConfig(module: Schema): boolean {
+    const positional = new Set(module.positionalArgs.map(({ name }) => name));
+    return Object.keys(module.paramsSchema.properties ?? {}).some(
+        (name) => !positional.has(name),
+    );
+}
+
 /** Globals with type params, e.g. `$cartesian<A extends unknown[][]>`. */
 const GENERIC = new Set(
-    GLOBAL_ENTRIES.filter((_, i) =>
-        /^[^(]*</.test(GLOBALS[i].declarations[0]),
-    ).map((g) => g.name),
+    GLOBALS.filter((fn) => /^[^(]*</.test(fn.declarations[0])).map(
+        (fn) => functionToReferenceEntry(fn).name,
+    ),
 );
+
+/** Globals that are values, which a card names without a call. */
+const VALUES = new Set(
+    GLOBAL_ENTRIES.filter((g) => g.signature === g.name).map((g) => g.name),
+);
+
+/** The text of `name`'s card heading, from its start. */
+function headingOf(name: string): RegExp {
+    const escaped = name.replace(/[.$]/g, '\\$&');
+    return new RegExp(VALUES.has(name) ? `^${escaped}$` : `^${escaped}\\(`);
+}
 
 /** Each `meta` among `docs`, as `(meta)`. */
 const metasOf = (docs: { meta?: string }[]): string[] =>
@@ -206,6 +226,12 @@ interface EditorSpec {
     signatures: { param: string; meta?: string }[];
 }
 
+/**
+ * Arguments a hover needs to show a module's main form: `$cycle` also has one
+ * for kits, which takes no `lanes`.
+ */
+const HOVER_ARGS: Record<string, string> = { $cycle: '$`c4 e4`' };
+
 const EDITOR_SPECS: EditorSpec[] = [
     ...MODULES.map((module): EditorSpec => {
         const main = module.outputs.find((o) => o.default) ?? module.outputs[0];
@@ -223,7 +249,7 @@ const EDITOR_SPECS: EditorSpec[] = [
                     meta: paramMeta(module, name),
                     param: name,
                 })),
-                { param: 'config' },
+                ...(hasConfig(module) ? [{ param: 'config' }] : []),
             ],
         };
     }),
@@ -299,7 +325,11 @@ test.describe('docs render', () => {
             const shotName = safe(name);
 
             // Hover on the factory.
-            await setCode(window, `${name}()`, name.length);
+            await setCode(
+                window,
+                `${name}(${HOVER_ARGS[name] ?? ''})`,
+                name.length,
+            );
             await triggerUntilVisible(window, 'editor.action.showHover', HOVER);
             const hover = await captureWidget(
                 window,
@@ -441,7 +471,7 @@ test.describe('docs render', () => {
 
             const failures: string[] = [];
             for (const { tab, cards } of TABS) {
-                await docs.getByRole('button', { name: tab }).click();
+                await docs.getByRole('tab', { name: tab }).click();
                 for (const spec of cards) {
                     await search.fill('');
                     await search.fill(spec.name);
@@ -449,7 +479,7 @@ test.describe('docs render', () => {
                         .locator('.module-card')
                         .filter({
                             has: window.locator('h3 code', {
-                                hasText: `${spec.name}(`,
+                                hasText: headingOf(spec.name),
                             }),
                         })
                         .first();

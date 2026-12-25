@@ -47,7 +47,7 @@ fn is_signal_vec(ty: &syn::Type) -> bool {
             if is_poly_signal_type(inner) || is_mono_signal_type(inner))
 }
 
-pub fn impl_block_inputs_macro(ast: &DeriveInput) -> TokenStream {
+pub(crate) fn impl_block_inputs_macro(ast: &DeriveInput) -> TokenStream {
     match block_inputs(ast) {
         Ok(tokens) => tokens.into(),
         Err(e) => e.to_compile_error().into(),
@@ -83,11 +83,13 @@ fn block_inputs(ast: &DeriveInput) -> syn::Result<TokenStream2> {
         let ident = field.ident.as_ref().expect("named field");
         let scratch = format_ident!("scratch_{}", scratches.len());
         let resolution = if is_poly_signal_type(&field.ty) {
-            field_decls.push(quote! { pub #ident: crate::block_input::BlockInput<'a> });
+            field_decls.push(quote! { pub #ident: ::modular_runtime::block_input::BlockInput<'a> });
             quote! { self.#ident.block_input(range.clone(), lanes, #scratch)? }
         } else if is_option_poly_signal_type(&field.ty) {
             if is_optional(field)? {
-                field_decls.push(quote! { pub #ident: Option<crate::block_input::BlockInput<'a>> });
+                field_decls.push(
+                    quote! { pub #ident: Option<::modular_runtime::block_input::BlockInput<'a>> },
+                );
                 quote! {
                     match &self.#ident {
                         Some(signal) => Some(signal.block_input(range.clone(), lanes, #scratch)?),
@@ -98,9 +100,10 @@ fn block_inputs(ast: &DeriveInput) -> syn::Result<TokenStream2> {
                 // `#[params]` emits the constant from the field's `#[input(default)]`.
                 let default_name =
                     format_ident!("{}_DEFAULT", ident.to_string().to_case(Case::UpperSnake));
-                field_decls.push(quote! { pub #ident: crate::block_input::BlockInput<'a> });
+                field_decls
+                    .push(quote! { pub #ident: ::modular_runtime::block_input::BlockInput<'a> });
                 quote! {
-                    crate::block_input::OptionBlockInput::block_input_or(
+                    ::modular_runtime::block_input::OptionBlockInput::block_input_or(
                         &self.#ident, range.clone(), lanes, Self::#default_name, #scratch,
                     )?
                 }
@@ -130,7 +133,7 @@ fn block_inputs(ast: &DeriveInput) -> syn::Result<TokenStream2> {
 
     Ok(quote! {
         /// Every signal input resolved for one range of slots; see
-        /// `crate::block_input`.
+        /// `::modular_runtime::block_input`.
         #vis struct #inputs_name<'a> {
             #(#field_decls,)*
         }
@@ -146,7 +149,7 @@ fn block_inputs(ast: &DeriveInput) -> syn::Result<TokenStream2> {
                 &'a self,
                 range: ::std::ops::Range<usize>,
                 lanes: usize,
-                scratch: &'a mut [crate::block_input::InputScratch; #count],
+                scratch: &'a mut [::modular_runtime::block_input::InputScratch; #count],
             ) -> Option<#inputs_name<'a>> {
                 let [#(#scratches,)*] = scratch;
                 Some(#inputs_name {

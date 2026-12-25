@@ -24,12 +24,16 @@ export const VIDEO_TYPE_DOCS: Record<VideoTypeName, CheckedTypeDocumentation> =
             seeAlso: ['VideoSignal'],
         },
         VideoFile: {
-            definition: 'VideoSignal & { audio: Collection }',
+            definition:
+                'VideoSignal & { audio: Collection; _playhead: Collection }',
             description:
-                "A video file's picture from `$v.video()`: a `VideoSignal` that also has the file's sound as `audio`. Chaining from it gives a plain `VideoSignal`.",
-            examples: ["soundtrack: $v.video('/clips/loop.mp4').audio"],
+                "A video file's picture from `$v.video()`: a `VideoSignal` that also has the file's sound as `audio` and its playback position in seconds as `_playhead`. Chaining from it gives a plain `VideoSignal`; `out` and `preview` return the file itself.",
+            examples: [
+                "soundtrack: $v.video('/clips/loop.mp4').audio",
+                "const clip = $v.video('/clips/loop.mp4')\nclip.out()\nclip._playhead.scope()",
+            ],
             name: 'VideoFile',
-            seeAlso: ['VideoSignal'],
+            seeAlso: ['VideoSignal', 'Collection'],
         },
         VideoSignal: {
             definition: 'interface { out(); preview(); hsv(); … }',

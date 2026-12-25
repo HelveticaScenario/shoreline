@@ -1,18 +1,3 @@
-import type { editor } from 'monaco-editor';
-import type { Monaco } from '../../hooks/useCustomMonaco';
-
-/** The DSL's declarations as a model, which definitions and docs open. */
-export function createDslLibModel(
-    monaco: Monaco,
-    libSource: string,
-): editor.ITextModel {
-    return monaco.editor.createModel(
-        libSource,
-        'typescript',
-        monaco.Uri.parse('file:///modular/dsl-lib.d.ts'),
-    );
-}
-
 export function formatPath(currentFile: string) {
     if (!currentFile.startsWith('/')) {
         currentFile = '/' + currentFile;
@@ -25,7 +10,23 @@ export function formatPath(currentFile: string) {
     return `file://${currentFile}`;
 }
 
-/** Whether a model is a patch: a buffer or docs example, never the DSL lib. */
-export function isPatchModel(model: { uri: { path: string } }): boolean {
-    return model.uri.path.endsWith('.mts');
+/**
+ * Inverse of `formatPath` for Monaco model URIs: strips `file://` and the
+ * synthetic `.mts` suffix appended to non-`.json` buffers (while keeping real
+ * `.mts` files untouched if they already ended in `.mts.mts`).
+ */
+export function unformatPath(raw: string): string {
+    let p = raw.startsWith('file://') ? raw.slice('file://'.length) : raw;
+    if (p.endsWith('.mts')) {
+        p = p.slice(0, -'.mts'.length);
+    }
+    return p;
+}
+
+/** Whether `model` is the one `formatPath` names for buffer `bufferId`. */
+export function modelShowsBuffer(
+    model: { uri: { path: string } } | null | undefined,
+    bufferId: string,
+): boolean {
+    return `file://${model?.uri.path}` === formatPath(bufferId);
 }

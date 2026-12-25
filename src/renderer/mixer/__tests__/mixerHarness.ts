@@ -1,15 +1,24 @@
-import type { IRange, editor } from 'monaco-editor';
-import ts from 'typescript';
+import type { editor } from 'monaco-editor';
 import { vi } from 'vitest';
 
-import { parseDsl } from '../../../shared/dsl/ast/parse';
-import { parseTrackLabel } from '../../../shared/dsl/trackLabels';
+import '../../app/__tests__/realTextModel';
+import { boundTextModel } from '../../session/__tests__/boundTextModel';
+import {
+    isTrackStatement,
+    parseShoreline,
+    type TrackStatement,
+} from '@shoreline/lang';
 import type { VuMeterDef } from '../../../shared/dsl/vuMeterTypes';
-import type { ModelAnchors } from '../../app/modelAnchors';
+import { CODE_STYLE } from '../../../lang/edits/__tests__/codeStyle';
+import { createModelAnchors } from '../../app/modelAnchors';
 import { MixerController } from '../MixerController';
 
 /** The buffer the harness's tracks are built from. */
 export const SOURCE_ID = 'buffer-1';
+
+/** The code of the other buffer the editor can show, whose track shares a
+ *  name with one of the tests' own. */
+export const OTHER_SOURCE = "lead: $tri('c5')\n";
 
 /** A track's meter with every control editable; `over` replaces fields. */
 export function track(key: string, over: Partial<VuMeterDef> = {}): VuMeterDef {
@@ -25,73 +34,67 @@ export function track(key: string, over: Partial<VuMeterDef> = {}): VuMeterDef {
         pan: { locked: false, moduleId: `pan-${key}`, value: 0 },
         portName: 'output',
         solo: false,
-        sourceLocation: { column: 1, line: 1 },
+        sourceLocation: { column: 1, line: 1, offset: 0 },
         ...over,
     };
 }
 
-/** The offset of the label in `source` naming track `name`, or null. */
-function labelOffset(source: string, name: string): number | null {
-    const file = parseDsl(source);
-    const label = file.statements
-        .filter(ts.isLabeledStatement)
-        .map((st) => st.label)
-        .find((l) => {
-            const parsed = parseTrackLabel(l.text);
-            return !('error' in parsed) && parsed.name === name;
-        });
-    return label ? label.getStart(file) : null;
+/** Where the label naming track `name` starts in `model`, or null. */
+function labelPosition(model: editor.ITextModel, name: string) {
+    const stmt = parseShoreline(model.getValue()).program.body.find(
+        (st): st is TrackStatement =>
+            isTrackStatement(st) && st.name.value === name,
+    );
+    if (!stmt) {
+        return null;
+    }
+    const { column, lineNumber } = model.getPositionAt(stmt.label.start);
+    return { column, line: lineNumber };
 }
 
 /**
  * A mixer showing `outputs`, built from `source` in an editor that shows
- * that buffer. `calls` records the engine's `setModuleParam` calls and
- * `text()` reads the editor's document.
+ * that buffer. `calls` records the engine's `setModuleParam` calls,
+ * `muteSoloCalls` its `setMixerMuteSolo` calls, which resolve to
+ * `engine.gates`, and `text()` reads the tracks' buffer. `showOther` switches
+ * the editor to the buffer `other`.
  */
 export function mixerOn(source: string, outputs: VuMeterDef[]) {
-    let text = source;
-    const positionAt = (offset: number) => {
-        const before = text.slice(0, offset).split('\n');
-        return { column: before.at(-1)!.length + 1, lineNumber: before.length };
-    };
-    const offsetAt = (lineNumber: number, column: number) =>
-        text
-            .split('\n')
-            .slice(0, lineNumber - 1)
-            .reduce((sum, line) => sum + line.length + 1, 0) +
-        column -
-        1;
-    const model = {
-        getPositionAt: positionAt,
-        getValue: () => text,
-        pushEditOperations: (
-            _selections: unknown,
-            edits: { range: IRange; text: string }[],
-        ) => {
-            for (const { range, text: inserted } of edits) {
-                const start = offsetAt(
-                    range.startLineNumber,
-                    range.startColumn,
-                );
-                const end = offsetAt(range.endLineNumber, range.endColumn);
-                text = text.slice(0, start) + inserted + text.slice(end);
-            }
-        },
-    };
-    const anchors: ModelAnchors = {
-        clear: () => {},
-        offsetOf: (index) => labelOffset(text, outputs[index].key),
-    };
+    const document = boundTextModel(source);
+    const { model } = document;
+    const other = boundTextModel(OTHER_SOURCE, 'file:///other.sl');
+    let shown = model;
+    const anchors = createModelAnchors(
+        model,
+        outputs.map(({ key }) => labelPosition(model, key)),
+    );
     const setModuleParam = vi.fn(
         (_moduleId: string, _moduleType: string, _params: object) =>
             Promise.resolve(),
     );
-    const mixer = new MixerController({ setModuleParam });
+    const engine = { gates: {} as Record<string, boolean> };
+    const setMixerMuteSolo = vi.fn(
+        (_key: string, _mute?: boolean, _solo?: boolean) =>
+            Promise.resolve(engine.gates),
+    );
+    const mixer = new MixerController({ setMixerMuteSolo, setModuleParam });
     mixer.edits.attachEditor({
-        getModel: () => model,
+        getModel: () => shown,
         getSelections: () => null,
     } as unknown as editor.IStandaloneCodeEditor);
+    mixer.edits.setCodeStyle(CODE_STYLE);
     mixer.edits.setVisibleBuffer(SOURCE_ID);
     mixer.commit(outputs, anchors, SOURCE_ID);
-    return { calls: setModuleParam.mock.calls, mixer, text: () => text };
+    return {
+        ...document,
+        calls: setModuleParam.mock.calls,
+        engine,
+        mixer,
+        muteSoloCalls: setMixerMuteSolo.mock.calls,
+        other,
+        showOther: () => {
+            shown = other.model;
+            mixer.edits.setVisibleBuffer('buffer-2');
+        },
+    };
 }

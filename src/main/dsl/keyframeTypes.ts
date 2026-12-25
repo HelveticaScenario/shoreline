@@ -18,8 +18,7 @@ export const KEYFRAME_TYPE = `
   | [value: Poly<Signal>, position: null | undefined, curve: KeyframeCurve]
   | Signal`;
 
-export const KEYFRAME_DECLARATIONS = `
-/**
+export const KEYFRAME_CURVE_DECLARATION = `/**
  * The curve a \`$keyframes\` segment takes to the next keyframe. A number
  * from -5 to 5 bends it (positive starts slowly, negative starts fast), and
  * \`[bend]\` takes a bend per lane. \`[length1, angle1, length2, angle2]\`
@@ -31,12 +30,11 @@ export const KEYFRAME_DECLARATIONS = `
  * Any number can be a signal. Two keyframes at one position jump from one
  * value to the other.
  */
-type KeyframeCurve =${KEYFRAME_CURVE_TYPE};
+type KeyframeCurve =${KEYFRAME_CURVE_TYPE};`;
 
-/**
+export const KEYFRAME_DECLARATION = `/**
  * One \`$keyframes\` keyframe: a bare value, spaced evenly between its timed
  * neighbours, or \`[value, position?, curve?]\` with a position from 0 to 1
  * (\`null\` to space it evenly) and the curve of the segment after it.
  */
-type Keyframe =${KEYFRAME_TYPE};
-`;
+type Keyframe =${KEYFRAME_TYPE};`;

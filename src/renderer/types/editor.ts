@@ -1,4 +1,9 @@
 import type { ScopeSplit } from '@modular/core';
+import type {
+    ScopeTimebase,
+    ScopeTriggerMode,
+    ScopeTriggerSource,
+} from '../../shared/dsl/scopeConstants';
 import type { PianorollDef } from '../../shared/dsl/pianorollTypes';
 import type { VideoPreviewView } from '../../shared/video/videoGraph';
 export type EditorBuffer =
@@ -54,12 +59,34 @@ export type ScopeView = {
     decorationIndex: number | null;
 } & (OscilloscopeView | PianorollView);
 
+/** One cell in a `split: 'stereo'` row: a single lane side with an optional `L`/`R` label. */
+export interface ScopeStereoCell {
+    laneKey: string;
+    sideLabel?: 'L' | 'R';
+    /** Typed `triggerSource` selector for this cell (e.g. `'L'`, `0`, `[1, 'R']`). */
+    triggerSpec?: ScopeTriggerSource;
+}
+
 /** A `.scope()`. */
-interface OscilloscopeView {
+export interface OscilloscopeView {
     range: [number, number];
     laneKeys: string[];
+    /** Logical lane rows: stereo lanes pair `[L, R]`, mono lanes hold one cell. */
+    laneRows?: ScopeStereoCell[][];
     /** Draw each lane on its own canvas, arranged this way; null overlays them on one. */
     split: ScopeSplit | null;
+    /** True when the user explicitly passed `range` in `.scope({ range })`. */
+    rangeExplicit?: boolean;
+    /** Acquisition mode: `'roll'`, `'trig'`, or single-shot `'single'`. */
+    triggerMode?: ScopeTriggerMode;
+    /** Configured trigger threshold in volts (default 0). */
+    triggerThresholdVolts?: number;
+    /** Buffer key string of the configured master trigger source, if any. */
+    triggerSourceKey?: string;
+    /** Total zone height in CSS px (default 128 for single-pane). */
+    height?: number;
+    /** Configured `timebase` (`ms`, `'beat'`, or `'bar'`) when specified in code. */
+    timebase?: ScopeTimebase;
     pianoroll?: undefined;
 }
 

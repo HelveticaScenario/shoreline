@@ -39,3 +39,14 @@ export function collectionChannels(lanes: Iterable<Channels>): Channels {
     }
     return channels ?? 'mono';
 }
+
+/**
+ * The channels of a module a patch built while it ran, by the call at
+ * `callAnchor` in the patch. `module` is the module's name; a call that runs more than once records each
+ * module it builds.
+ */
+export interface ModuleChannelsRecord {
+    callAnchor: number;
+    module: string;
+    channels: Channels;
+}

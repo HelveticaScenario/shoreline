@@ -28,8 +28,11 @@ import {
 } from './keyframesHandles';
 import type { Curve } from './keyframesCurve';
 import type { KeyframeView } from './keyframesModel';
-import type { KeyframeMove } from './keyframesPanelRuntime';
-import type { ChangePhase } from '../inlinePanel/gestures';
+import type {
+    KeyframeMove,
+    KeyframesPanelCallbacks,
+} from './keyframesPanelRuntime';
+import { pointOn } from '../inlinePanel/canvas';
 
 /** Pixels a pointer moves along an axis before the drag moves that axis. */
 const AXIS_DEADBAND = 3;
@@ -56,7 +59,10 @@ interface Drag {
     lock: 'x' | 'y' | null;
 }
 
-export interface KeyframesGestureProps {
+export interface KeyframesGestureProps extends Pick<
+    KeyframesPanelCallbacks,
+    'onAdd' | 'onCurve' | 'onDraw' | 'onMove' | 'onRemove' | 'onSelect'
+> {
     canvasRef: React.RefObject<HTMLCanvasElement | null>;
     rootRef: React.RefObject<HTMLDivElement | null>;
     geometry: KeyframesGeometry | null;
@@ -66,14 +72,8 @@ export interface KeyframesGestureProps {
     wrap: boolean;
     /** Drags paint the grid. */
     pen: boolean;
-    onDraw: (position: number, volts: number, phase: ChangePhase) => void;
     setHovered: (index: number | null) => void;
     setActiveHandle: (key: string | null) => void;
-    onSelect: (index: number | null) => void;
-    onMove: (index: number, move: KeyframeMove, phase: ChangePhase) => void;
-    onCurve: (index: number, curve: Curve, phase: ChangePhase) => void;
-    onAdd: (position: number, value: number) => void;
-    onRemove: (index: number) => void;
 }
 
 export function snapPosition(p: number, grid: number, free: boolean): number {
@@ -86,18 +86,13 @@ export function useKeyframesGestures(props: KeyframesGestureProps) {
     /** The pointer painting a pen stroke. */
     const drawing = useRef<number | null>(null);
 
-    const local = (e: React.PointerEvent | React.MouseEvent) => {
-        const rect = props.canvasRef.current!.getBoundingClientRect();
-        return { x: e.clientX - rect.left, y: e.clientY - rect.top };
-    };
-
     const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
         const g = props.geometry;
         if (!g || e.button !== 0) {
             return;
         }
         props.rootRef.current?.focus({ preventScroll: true });
-        const { x, y } = local(e);
+        const { x, y } = pointOn(props.canvasRef, e);
         if (props.pen) {
             e.currentTarget.setPointerCapture(e.pointerId);
             drawing.current = e.pointerId;
@@ -144,7 +139,7 @@ export function useKeyframesGestures(props: KeyframesGestureProps) {
         if (!g) {
             return;
         }
-        const { x, y } = local(e);
+        const { x, y } = pointOn(props.canvasRef, e);
         if (drawing.current === e.pointerId) {
             props.onDraw(xToPosition(g, x), yToVolts(g, y), 'move');
             return;
@@ -220,7 +215,7 @@ export function useKeyframesGestures(props: KeyframesGestureProps) {
         if (drawing.current === e.pointerId) {
             drawing.current = null;
             if (g) {
-                const { x, y } = local(e);
+                const { x, y } = pointOn(props.canvasRef, e);
                 props.onDraw(xToPosition(g, x), yToVolts(g, y), 'commit');
             }
             return;
@@ -246,7 +241,7 @@ export function useKeyframesGestures(props: KeyframesGestureProps) {
         if (!g || props.pen) {
             return;
         }
-        const { x, y } = local(e);
+        const { x, y } = pointOn(props.canvasRef, e);
         const hit = hitPoint(g, props.points, x, y);
         if (hit !== null) {
             props.onRemove(hit);

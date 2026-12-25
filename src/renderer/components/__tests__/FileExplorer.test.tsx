@@ -9,8 +9,8 @@
  */
 
 import { act, createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { mount } from '../../__tests__/mount';
 
 vi.mock('../FileExplorer.css', () => ({}));
 vi.mock('../../electronAPI', () => ({
@@ -29,51 +29,35 @@ const FILE_TREE: FileTreeEntry[] = [
     { fileType: 'patch', name: 'song.mjs', path: 'song.mjs', type: 'file' },
 ];
 
-let root: Root | null = null;
 let container: HTMLElement | null = null;
 
 function renderExplorer(props: {
     renamingPath: string | null;
     onRenameCommit?: (path: string, newName: string) => void;
 }) {
-    container = document.createElement('div');
-    document.body.appendChild(container);
-    root = createRoot(container);
-    act(() => {
-        root!.render(
-            createElement(FileExplorer, {
-                activeBufferId: undefined,
-                buffers: [],
-                fileTree: FILE_TREE,
-                formatLabel: () => '',
-                onCloseBuffer: () => {},
-                onCreateFile: () => {},
-                onKeepBuffer: () => {},
-                onOpenFile: () => {},
-                onRefreshTree: () => {},
-                onRenameCancel: () => {},
-                onRenameCommit: props.onRenameCommit ?? (() => {}),
-                onSelectBuffer: () => {},
-                renamingPath: props.renamingPath,
-                runningBufferId: null,
-                workspaceRoot: WORKSPACE,
-            }),
-        );
-    });
+    container = mount(
+        createElement(FileExplorer, {
+            activeBufferId: undefined,
+            buffers: [],
+            fileTree: FILE_TREE,
+            formatLabel: () => '',
+            onCloseBuffer: () => {},
+            onCreateFile: () => {},
+            onKeepBuffer: () => {},
+            onOpenFile: () => {},
+            onRefreshTree: () => {},
+            onRenameCancel: () => {},
+            onRenameCommit: props.onRenameCommit ?? (() => {}),
+            onSelectBuffer: () => {},
+            renamingPath: props.renamingPath,
+            runningBufferId: null,
+            workspaceRoot: WORKSPACE,
+        }),
+    );
 }
 
 beforeEach(() => {
-    (
-        globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-    ).IS_REACT_ACT_ENVIRONMENT = true;
     window.localStorage.clear();
-});
-
-afterEach(() => {
-    act(() => root?.unmount());
-    root = null;
-    container?.remove();
-    container = null;
 });
 
 describe('workspace-tree rename', () => {

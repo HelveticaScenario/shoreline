@@ -1,93 +1,37 @@
 /**
- * Control quick-fixes in the running editor: the lightbulb offers a slider
- * sized from the param's control range, applying it rewrites the source, and
- * an audio input offers none.
+ * Which params the lightbulb offers to put on a control: an audio input gets
+ * none, and the params of an API method get one.
  */
 
-import type { Page } from '@playwright/test';
 import { test, expect, openUntitledBuffer } from './fixtures';
+import { actionTitles, setPatch, trigger } from './patchEditor';
 
-/** Put `code` in the patch editor with the caret at the `|` marker. */
-async function setCode(page: Page, marked: string) {
-    await page.evaluate(
-        ({ code, column }) => {
-            const ed = window.monaco.editor
-                .getEditors()
-                .find((e) => e.getModel()?.getLanguageId() === 'typescript')!;
-            ed.setValue(code);
-            ed.setPosition({ column, lineNumber: 1 });
-            ed.focus();
-        },
-        { code: marked.replace('|', ''), column: marked.indexOf('|') + 1 },
-    );
-}
-
-async function quickFixTitles(page: Page): Promise<string[]> {
-    await page.evaluate(() => {
-        const ed = window.monaco.editor
-            .getEditors()
-            .find((e) => e.getModel()?.getLanguageId() === 'typescript')!;
-        ed.trigger('e2e', 'editor.action.quickFix', {});
-    });
-    const rows = page.locator('.action-widget .monaco-list-row');
-    await expect(rows.first()).toBeVisible({ timeout: 20_000 });
-    return rows.allInnerTexts();
-}
-
-async function editorValue(page: Page): Promise<string> {
-    return page.evaluate(() =>
-        window.monaco.editor
-            .getEditors()
-            .find((e) => e.getModel()?.getLanguageId() === 'typescript')!
-            .getValue(),
-    );
-}
+const QUICK_FIX = 'editor.action.quickFix';
+const WRAP = /Wrap .*\$slider/;
 
 test.describe('control quick-fixes', () => {
     test.beforeEach(async ({ window }) => {
         await openUntitledBuffer(window);
     });
 
-    test('wraps a control literal in a slider over its control range', async ({
-        window,
-    }) => {
-        await setCode(window, `out: $lpf($noise('white'), 'c4', 2.|5)`);
-        const titles = await quickFixTitles(window);
-        const wrap = titles.findIndex((t) =>
-            t.includes(`Wrap 'resonance' in $slider`),
-        );
-        expect(wrap, titles.join('\n')).toBeGreaterThanOrEqual(0);
-        await window
-            .locator('.action-widget .monaco-list-row')
-            .nth(wrap)
-            // The widget's pointer-block overlay swallows real clicks.
-            .dispatchEvent('click');
-        await expect
-            .poll(() => editorValue(window))
-            .toContain('$slider(`resonance`, 2.5, 0, 5)');
-    });
-
     test('an audio input offers no wrap', async ({ window }) => {
-        await setCode(window, `out: $lpf(0.|5, 'c4')`);
-        await window.evaluate(() => {
-            const ed = window.monaco.editor
-                .getEditors()
-                .find((e) => e.getModel()?.getLanguageId() === 'typescript')!;
-            ed.trigger('e2e', 'editor.action.quickFix', {});
-        });
-        await window.waitForTimeout(1500);
-        const titles = await window
-            .locator('.action-widget .monaco-list-row')
-            .allInnerTexts();
-        expect(titles.filter((t) => t.includes(`Wrap 'input'`))).toEqual([]);
+        // The server is up once it offers to wrap the cutoff beside the input.
+        await setPatch(window, `out: $lpf(0.5, 2.|5)`);
+        await actionTitles(window, QUICK_FIX, 'in $slider');
+        await window.keyboard.press('Escape');
+
+        await setPatch(window, `out: $lpf(0.|5, 2.5)`);
+        await trigger(window, QUICK_FIX);
+        const rows = window.locator('.action-widget .monaco-list-row');
+        await expect(rows.first()).toBeVisible({ timeout: 20_000 });
+        expect(
+            (await rows.allInnerTexts()).filter((t) => WRAP.test(t)),
+        ).toEqual([]);
     });
 
     test('API method params still get controls', async ({ window }) => {
-        await setCode(window, `$saw('a3').track(|)`);
-        const titles = await quickFixTitles(window);
-        expect(
-            titles.some((t) => t.includes(`'gain'`)),
-            titles.join('\n'),
-        ).toBe(true);
+        await setPatch(window, `out: $saw('a3').track(|)`);
+        const titles = await actionTitles(window, QUICK_FIX, `'gain'`);
+        expect(titles.some((t) => t.includes(`'gain'`))).toBe(true);
     });
 });

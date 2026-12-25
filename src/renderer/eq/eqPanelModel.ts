@@ -5,6 +5,7 @@
  * encoders emit the same quantized value, so after a plain gesture code and
  * audio agree exactly.
  */
+import { type EqField, numberText, quoteText } from '@shoreline/lang';
 import {
     formatHzLiteral,
     hzToVolts,
@@ -128,29 +129,22 @@ export interface EncodedValue {
     code: (quote: string) => string;
 }
 
-function formatNumber(v: number): string {
-    return String(Number(v.toPrecision(6)));
-}
-
 export function encodeFreq(hz: number, style: 'hz' | 'volts'): EncodedValue {
     if (style === 'volts') {
         const volts = Number(hzToVolts(hz).toFixed(4));
-        return { code: () => formatNumber(volts), engine: volts };
+        return { code: () => numberText(volts), engine: volts };
     }
     const text = formatHzLiteral(hz);
-    return { code: (quote) => `${quote}${text}${quote}`, engine: text };
+    return { code: (quote) => quoteText(text, quote), engine: text };
 }
 
 export function encodeNumber(v: number): EncodedValue {
-    return { code: () => formatNumber(v), engine: v };
+    return { code: () => numberText(v), engine: v };
 }
 
 export function encodeType(type: EqSectionType): EncodedValue {
-    return { code: (quote) => `${quote}${type}${quote}`, engine: type };
+    return { code: (quote) => quoteText(type, quote), engine: type };
 }
-
-/** Panel-editable fields of a section. */
-export type EqField = 'type' | 'freq' | 'gain' | 'q';
 
 /** A panel change to one section, in panel units. */
 export interface EqSectionChange {

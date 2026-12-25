@@ -1,0 +1,169 @@
+# Interface architecture
+
+The renderer is everything on screen: the code editor, the scopes and panels
+inside it, the mixer, the docs and the settings. It holds the text you are
+editing and shows what the engine plays. It asks the main process to run patches,
+read files and reach the engine.
+
+**Covers:** `src/renderer/`, `src/preload/`
+
+Three parts have pages of their own: [sessions](../main/session/ARCHITECTURE.md),
+[video](video/ARCHITECTURE.md) and [the language server](../lsp/ARCHITECTURE.md),
+with its client in `components/monaco/languageServer/`.
+
+## How it is put together
+
+`renderer.tsx` starts Monaco, the code editor, then mounts `App.tsx`. `App` calls
+a hook for each job (`app/hooks/`) and passes the results to the components. The
+mixer, the EQ and keyframe panels and the scope canvases are plain classes it
+creates once.
+
+State lives in five places:
+
+| Place               | Holds                                                          |
+| ------------------- | -------------------------------------------------------------- |
+| React state         | Open buffers, the running patch's views, errors, layout        |
+| Small stores        | State that changes often or that far-apart parts read          |
+| Controller classes  | Panels, drags and canvases                                     |
+| Monaco models       | The text of each buffer the editor has shown, and places in it |
+| Main and the engine | Files, settings, the session, and what is playing              |
+
+A **store** is a snapshot with subscribers. Only components that read it, through
+`useSyncExternalStore`, render when it changes. Examples are
+`app/transportStore.ts`, `mixer/mixerStore.ts` and `app/slotRunState.ts`.
+
+## Talking to main
+
+`src/preload/preload.ts` puts one object, `window.electronAPI`, in the page; code
+imports it from `electronAPI.ts`. Channel names and their types are in
+`src/shared/ipcTypes.ts`, which main's handlers use too. Most calls wait for a
+reply. The `on…` functions listen for messages from main, and return a function
+that stops listening.
+
+## Buffers and files
+
+A **buffer** is an open file or an untitled patch. `app/bufferState.ts` is the
+reducer that owns the list, and `app/hooks/useEditorBuffers.ts` joins it to
+opening, saving and renaming. A buffer has two names: its path, which a save or
+rename can change, and a stable `id`, which ties it to the patch run from it.
+
+Unsaved buffers are kept in local storage, so they survive a restart. When a file
+changes on disk, a buffer without edits takes the new text. One with edits keeps
+them, and its next save reports a conflict (`components/SaveConflicts.tsx`).
+
+## The editor
+
+`components/MonacoPatchEditor.tsx` holds one editor that moves between models, one
+per buffer, so each keeps its undo history. Typing goes from the model to React.
+Text goes the other way only when the editor did not produce it, such as a reload
+from disk (`components/patchEditor/useBufferModels.ts`).
+
+What a patch shows inside its code has two parts:
+
+- **Anchors.** A run reports where in the text each scope, control and panel is.
+  `app/modelAnchors.ts` marks the place with a Monaco decoration, which moves as
+  you type around it.
+- **View zones.** These gaps between lines hold scopes, piano rolls, video
+  previews and panels (`components/monaco/scopeViewZones.ts`,
+  `inlinePanel/zoneHost.ts`), and follow their anchors.
+
+Playing pattern steps are decorations too
+(`components/monaco/moduleStateTracking.ts`), and so are the marks on code that
+differs from what is playing (`components/patchEditor/useSlotDiffHighlights.ts`).
+
+## Pressing Update
+
+`app/hooks/usePatchRunner.ts` owns a run:
+
+1. Write any panel or mixer drag in progress into the text, then read the text.
+2. Send it to main and wait. [The map](../../ARCHITECTURE.md) says what happens
+   there. In a session, ask the host to run it.
+3. If the run fails, show why in the error banner, and leave the running patch's
+   scopes and panels alone.
+4. If it succeeds, build what the new patch shows and place its anchors at once
+   (`app/patchUi.ts`).
+5. Show it when the patch plays. If the patch waits for a bar, its interface waits
+   until the engine reports the swap, and is dropped if the run is cancelled.
+6. Ask the engine for the controls' values, and show those the user has not moved
+   since (`app/engineSync.ts`). They include moves made while the run compiled,
+   which its text lacks.
+
+The engine plays on when the window reloads, and `app/hooks/usePatchPickup.ts`
+picks the playing patch up again.
+
+## Every frame
+
+While the clock runs, `app/hooks/useEngineFrames.ts` asks main for scope samples
+and the transport, and for meters when the mixer is open. It asks again only once
+the last reply has arrived, so slow replies never pile up. Each frame goes to:
+
+- the scope, piano roll and meter canvases and the scopes' readouts, drawn
+  directly (`app/scopeCanvases.ts`, `mixer/mixerMeters.ts`), and the EQ panels'
+  spectra. A scope's buttons and menus are React (`app/ScopeControlsView.tsx`),
+  and render only when a value they show changes;
+- the transport store, which renders only the components that read it;
+- the patch runner, which watches for a waiting run to play.
+
+`App` does not render for any of this. Step highlights, and panels that show
+moving values, poll the engine's module states on timers of their own.
+`app/moduleStates.ts` shares one reply between everyone who asks at once.
+
+## A control move, there and back
+
+The mixer (`mixer/MixerController.ts`), the control panel
+(`app/hooks/useControls.ts`) and the EQ and keyframe panels
+(`inlinePanel/InlinePanelHost.ts`) work alike. A drag does three things:
+
+1. **Engine.** Send the value to the module that plays it.
+2. **Code.** Replace the value in the model, found through its anchor or its name.
+   `app/editGesture.ts` makes the whole drag one undo step.
+3. **Record.** Tell `app/slotRunState.ts` the engine already plays this edit, so
+   the code is not marked as waiting for an update.
+
+Going back, the control panel reads its sliders and buttons from the visible text
+and pairs them with the running patch's modules (`app/controlBinding.ts`), so
+typing a number moves the slider. The mixer and the inline panels show the patch
+that is playing, and take new values when a run lands.
+
+The mixer writes to the buffer its tracks came from, whichever one the editor
+shows. Once that buffer is closed, a move changes the sound alone.
+
+Ctrl/Cmd in the mixer or an EQ panel changes the code alone, and leaves a
+**ghost**: the code's value, drawn beside the one you hear.
+
+## Docs, settings and commands
+
+- **Docs** (`components/DocsPanel.tsx`): module pages come from the engine's
+  schemas, most others from `src/shared/dsl/`. The guide's chapters are MDX files,
+  ordered by `docs/guide/chapterList.ts`.
+- **Settings** live in a config file main owns. `settings/SettingsContext.tsx`
+  shares those that change how code and the performance view look, and
+  `hooks/useEditableConfig.ts` writes single fields. Main sends changes back, hand
+  edits included.
+- **Commands** are registered by name (`keybindings/commands.ts`), and the menu,
+  command palette and keymap run them from there.
+- **Look.** Colors, type sizes, spacing and corners come from `design/tokens.css`
+  for the page and `design/tokens.ts` for Monaco and canvases. Dialogs, buttons,
+  banners, tabs and form fields come from `components/ui/`, which wraps Base UI
+  where focus and keyboard handling are needed.
+
+## Rules
+
+- **Nothing that changes every frame goes in `App`'s state**, or the whole tree
+  renders each frame. Draw it to a canvas, or put it in a store.
+- **Edit an open buffer through its model.** Setting React's copy replaces the
+  whole text, and can overwrite newer typing.
+- **Never keep an offset across an edit.** Use an anchor, or find the place again;
+  otherwise a control writes over the wrong code.
+- **Release a patch's anchors when it leaves the screen.** Models outlive runs, so
+  forgotten decorations pile up.
+- **End every edit gesture.** That closes its undo step and hands the change to
+  the buffer's shared document.
+- **Syntax stays in `src/lang/`.** Panels ask it where a value is and what edit
+  sets it, so they agree with the compiler.
+- **Every component and hook must compile with React Compiler**, which adds the
+  memoization. It silently skips code it cannot handle, so `pnpm lint` fails on a
+  skip. A function using a library object that changes in place opts out with
+  `'use no memo'`.
+- **No raw colors, type sizes, corners or shadows in component styles, and shared
+  tokens match.** `design/tokens.test.ts` checks both, and text contrast.

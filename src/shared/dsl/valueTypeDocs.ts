@@ -9,7 +9,6 @@ export const VALUE_TYPE_NAMES = [
     'RangedSignal',
     'SignalGroup',
     'DeferredCollection',
-    'ScalePattern',
     'ScaleSpec',
     'GlideCurve',
     'GrooveTemplate',
@@ -97,8 +96,8 @@ export const VALUE_TYPE_DOCS: Record<ValueTypeName, CheckedTypeDocumentation> =
                 'A groove for `$setGroove`: per-step timing offsets and velocities over a grid. Offsets are in grid steps, positive late, and the template repeats every `timing.length` steps. ' +
                 '`$swing()` makes one.',
             examples: [
-                '$setGroove($swing(0.6))\nhats: $tr808.hiHat($`c*16`)',
-                '$setGroove({\n  timing: [0, 0.2, 0, 0.15],\n  velocity: [1, 0.6, 0.8, 0.5],\n})\nhats: $tr808.hiHat($`c*16`)',
+                '$setGroove($swing(0.6))\nhats: $tr808.hiHat($`x*16`)',
+                '$setGroove({\n  timing: [0, 0.2, 0, 0.15],\n  velocity: [1, 0.6, 0.8, 0.5],\n})\nhats: $tr808.hiHat($`x*16`)',
             ],
             name: 'GrooveTemplate',
             seeAlso: ['Pattern'],
@@ -200,34 +199,26 @@ export const VALUE_TYPE_DOCS: Record<ValueTypeName, CheckedTypeDocumentation> =
             name: 'RangedSignal',
             seeAlso: ['ConstantSignal', 'CollectionWithRange', 'Signal'],
         },
-        ScalePattern: {
-            definition: 'Pattern & { trans: Transpose }',
-            description:
-                'A scale-degree pattern, from `.scale(...)`: a `Pattern` whose `.trans` transposes it by scale degrees. Bare `.trans(x)` aligns as `.trans.in(x)`; `.trans.out`, `.mix`, `.squeeze`, `.squeezeout`, `.reset` and `.restart` align the other ways, as in Strudel. ' +
-                'It stays a scale pattern through every pattern method.',
-            examples: ["melody: $`0 1 2`.scale('c(maj)').trans('0 2').saw()"],
-            name: 'ScalePattern',
-            seeAlso: ['Pattern', 'ScaleSpec'],
-        },
         ScaleSpec: {
-            definition: '`root(scale)` | `root[chord]` | "chromatic"',
+            definition: '`root(scale)` | `root:chord`',
             description:
-                "The scale or chord of a pattern's `.scale(...)`: a root note with an optional octave (default 4), then a scale in `()` or a chord in `[]`. " +
-                'A scale is a name (`major`, `dorian`, `pentatonic minor`, …), semitones such as `(0 3 7 10)`, or a tuning such as `(just)`; a chord is a name (`maj7`, `m9`, …) or semitones such as `[0 7 16]`, with `invN` to invert it.',
+                "The scale or chord of a pattern's `.scale(...)`, written as a signal literal is: a root note with an optional octave (default 4), then a scale in `()` or a colon and a chord symbol. " +
+                'A scale is a name (`major`, `dorian`, `pentatonic minor`, …), semitones such as `(0 3 7 10)`, or a tuning such as `(just)`; a chord is a symbol as in a pattern (`M7`, `m9`, `7b9`, …), with `^N` to invert it.',
             examples: [
                 "melody: $`0 2 4 7`.scale('d3(dorian)').saw()",
-                "pad: $`0 1 2 3`.scale('c[maj7 inv1]').saw()",
+                "pad: $`0 1 2 3`.scale('c:M7^1').saw()",
             ],
             name: 'ScaleSpec',
-            seeAlso: ['ScalePattern', 'Scale', 'Chord'],
+            seeAlso: ['Pattern', 'Scale', 'Chord'],
         },
         ScopeConfig: {
             definition:
-                "{ msPerFrame?; triggerThreshold?; triggerWaitToRender?; range?: [number, number]; split?: 'vertical' | 'horizontal' }",
+                "{ timebase?: number | 'beat' | 'bar'; range?: [number, number]; trigger?: number | boolean | 'single' | ['single', number]; triggerSource?: number | 'L' | 'R' | [number, 'L' | 'R']; split?: 'vertical' | 'horizontal' | 'stereo'; height?: number }",
             description:
-                'Options of `.scope()`: how long a frame lasts, when it triggers, the voltage range shown, and whether lanes stack or sit side by side.',
+                "Options of `.scope()`: time window (`ms`, `'beat'`, or `'bar'`; defaults to `500 ms`, or `'bar'` for gates/triggers), voltage range, trigger mode/threshold and optional alignment lane (`triggerSource`), vertical height in pixels, and split layout.",
             examples: [
-                "lfo: $sine('2hz').scope({ range: [-5, 5], msPerFrame: 1000 })",
+                "lfo: $sine('2hz').scope({ range: [-5, 5], timebase: 'bar' })",
+                "osc: $saw('c3').scope({ timebase: 20, trigger: true, height: 140 })",
             ],
             name: 'ScopeConfig',
             seeAlso: ['Collection'],

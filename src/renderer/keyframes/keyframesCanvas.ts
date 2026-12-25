@@ -1,5 +1,6 @@
 /** Geometry and drawing of the keyframe editor's graph. */
-import { readCssColor } from '../inlinePanel/canvas';
+import { tokens } from '../design';
+import { drawGridLines } from '../inlinePanel/canvas';
 import type { CurveHandle } from './keyframesHandles';
 import { valueAt } from './keyframesMath';
 import { type KeyframeView, MAX_VOLTS, MIN_VOLTS } from './keyframesModel';
@@ -109,29 +110,6 @@ export function hitSegment(
     return null;
 }
 
-export interface KeyframesColors {
-    grid: string;
-    text: string;
-    curve: string;
-    accent: string;
-    playhead: string;
-    font: string;
-}
-
-export function readKeyframesColors(): KeyframesColors {
-    const s = getComputedStyle(document.documentElement);
-    const v = (name: string, fallback: string) =>
-        readCssColor(s, name, fallback);
-    return {
-        accent: v('--accent-primary', '#4fc3f7'),
-        curve: v('--text-primary', '#e6e6e6'),
-        font: v('--font-mono', 'monospace'),
-        grid: v('--border-subtle', '#222222'),
-        playhead: v('--color-warning', '#ffb74d'),
-        text: v('--text-muted', '#8a8a8a'),
-    };
-}
-
 export interface KeyframesDrawState {
     /** Every lane's keyframes; `lane` is the edited one. */
     lanes: KeyframeView[][];
@@ -153,39 +131,28 @@ function drawGrid(
     ctx: CanvasRenderingContext2D,
     g: KeyframesGeometry,
     grid: number,
-    colors: KeyframesColors,
 ): void {
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = colors.grid;
-    ctx.beginPath();
     const divisions = grid > 0 ? grid : 4;
-    const top = voltsToY(g, MAX_VOLTS);
-    const bottom = voltsToY(g, MIN_VOLTS);
-    for (let i = 0; i <= divisions; i++) {
-        const x = Math.round(positionToX(g, i / divisions)) + 0.5;
-        ctx.moveTo(x, top);
-        ctx.lineTo(x, bottom);
-    }
+    const columns = Array.from({ length: divisions + 1 }, (_, i) =>
+        positionToX(g, i / divisions),
+    );
     // A line every volt of the keyframes' range; past it lies only the room
     // handles reach into.
+    const rows: number[] = [];
     for (let v = MIN_VOLTS; v <= MAX_VOLTS; v++) {
-        const y = Math.round(voltsToY(g, v)) + 0.5;
-        ctx.moveTo(g.left, y);
-        ctx.lineTo(g.right, y);
+        rows.push(voltsToY(g, v));
     }
-    ctx.stroke();
+    const lines = {
+        bottom: voltsToY(g, MIN_VOLTS),
+        columns,
+        left: g.left,
+        right: g.right,
+        rows,
+        top: voltsToY(g, MAX_VOLTS),
+        zeroY: voltsToY(g, 0),
+    };
+    drawGridLines(ctx, lines);
 
-    ctx.strokeStyle = colors.text;
-    ctx.globalAlpha = 0.5;
-    ctx.beginPath();
-    const zero = Math.round(voltsToY(g, 0)) + 0.5;
-    ctx.moveTo(g.left, zero);
-    ctx.lineTo(g.right, zero);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-
-    ctx.fillStyle = colors.text;
-    ctx.font = `10px ${colors.font}`;
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
     for (const v of [MAX_VOLTS, 0, MIN_VOLTS]) {
@@ -225,11 +192,12 @@ export function handleKey(h: Pick<CurveHandle, 'index' | 'kind'>): string {
 function drawHandles(
     ctx: CanvasRenderingContext2D,
     state: KeyframesDrawState,
-    colors: KeyframesColors,
 ): void {
     for (const h of state.handles) {
         // A handle a cable moves wears the accent, like a driven keyframe.
-        ctx.strokeStyle = h.locked ? colors.accent : colors.curve;
+        ctx.strokeStyle = h.locked
+            ? tokens.color.accent.primary
+            : tokens.color.text.primary;
         const size =
             handleKey(h) === state.activeHandle
                 ? HANDLE_SIZE + 1.5
@@ -263,14 +231,15 @@ function drawPoints(
     ctx: CanvasRenderingContext2D,
     g: KeyframesGeometry,
     state: KeyframesDrawState,
-    colors: KeyframesColors,
 ): void {
     const points = state.lanes[state.lane] ?? [];
     points.forEach((p, i) => {
         const x = positionToX(g, p.position);
         const y = voltsToY(g, p.value);
         const active = i === state.selected || i === state.hovered;
-        const color = p.driven ? colors.accent : colors.curve;
+        const color = p.driven
+            ? tokens.color.accent.primary
+            : tokens.color.text.primary;
         ctx.beginPath();
         ctx.arc(
             x,
@@ -302,7 +271,6 @@ export function drawKeyframes(
     canvas: HTMLCanvasElement,
     g: KeyframesGeometry,
     state: KeyframesDrawState,
-    colors: KeyframesColors,
 ): void {
     const ctx = canvas.getContext('2d');
     if (!ctx) {
@@ -311,10 +279,10 @@ export function drawKeyframes(
     const dpr = canvas.width / Math.max(1, g.width);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, g.width, g.height);
-    drawGrid(ctx, g, state.grid, colors);
+    drawGrid(ctx, g, state.grid);
 
     ctx.lineWidth = 1.5;
-    ctx.strokeStyle = colors.curve;
+    ctx.strokeStyle = tokens.color.text.primary;
     ctx.globalAlpha = 0.25;
     state.lanes.forEach((points, l) => {
         if (l !== state.lane) {
@@ -326,19 +294,19 @@ export function drawKeyframes(
 
     if (state.playhead !== null) {
         const x = Math.round(positionToX(g, state.playhead)) + 0.5;
-        ctx.strokeStyle = colors.playhead;
+        ctx.strokeStyle = tokens.color.status.warning;
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(x, g.top);
         ctx.lineTo(x, g.bottom);
         ctx.stroke();
         if (state.output !== null) {
-            ctx.fillStyle = colors.playhead;
+            ctx.fillStyle = tokens.color.status.warning;
             ctx.beginPath();
             ctx.arc(x, voltsToY(g, state.output), 3, 0, Math.PI * 2);
             ctx.fill();
         }
     }
-    drawHandles(ctx, state, colors);
-    drawPoints(ctx, g, state, colors);
+    drawHandles(ctx, state);
+    drawPoints(ctx, g, state);
 }

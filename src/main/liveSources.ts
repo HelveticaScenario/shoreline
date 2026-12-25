@@ -1,21 +1,24 @@
 import { app, desktopCapturer, screen, systemPreferences } from 'electron';
 
 /**
- * Whether the app may use the camera, asking the system when it has not been
- * asked. Chromium's fake-device mode never reaches the real camera, so it needs
+ * Why the app may not use the camera, or null when it may, asking the system
+ * when it has not been asked. Chromium's fake-device mode never reaches the real camera, so it needs
  * no permission.
  */
-export async function requestCameraAccess(): Promise<boolean> {
+export async function requestCameraAccess(): Promise<string | null> {
     if (
         process.platform !== 'darwin' ||
         app.commandLine.hasSwitch('use-fake-ui-for-media-stream')
     ) {
-        return true;
+        return null;
     }
+    const refusal = `camera access is not allowed; allow ${app.name} under System Settings, Privacy & Security, Camera, then restart it`;
     const status = systemPreferences.getMediaAccessStatus('camera');
-    if (status === 'granted') return true;
-    if (status === 'denied' || status === 'restricted') return false;
-    return systemPreferences.askForMediaAccess('camera');
+    if (status === 'granted') return null;
+    if (status === 'denied' || status === 'restricted') return refusal;
+    return (await systemPreferences.askForMediaAccess('camera'))
+        ? null
+        : refusal;
 }
 
 /** The capture source of display number `display` (from 1), or why there is none. */
@@ -52,7 +55,7 @@ export async function screenSource(
             .getSources({ types: ['screen'] })
             .catch(() => undefined);
         return {
-            error: 'screen recording is not allowed; allow Shoreline under System Settings, Privacy & Security, Screen Recording, then restart it',
+            error: `screen recording is not allowed; allow ${app.name} under System Settings, Privacy & Security, Screen Recording, then restart it`,
         };
     }
     const sources = await desktopCapturer.getSources({

@@ -26,6 +26,15 @@ describe('createModelValueSync', () => {
         expect(sync.shouldWrite('a', 'abc')).toBe(true);
     });
 
+    test('a burst of edits echoed late is never written', () => {
+        const sync = createModelValueSync();
+        const texts = Array.from({ length: 10 }, (_, i) => 'x'.repeat(i + 1));
+        texts.forEach((text) => sync.noteEmitted(text));
+        expect(texts.map((text) => sync.shouldWrite(text, texts[9]))).toEqual(
+            texts.map(() => false),
+        );
+    });
+
     test('an echo of text the model returns to through undo is not written', () => {
         const sync = createModelValueSync();
         sync.noteEmitted('a');

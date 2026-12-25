@@ -4,33 +4,33 @@ use std::path::Path;
 use crate::wav_bpm::{compute_bar_count, estimate_bpm_from_audio, parse_bpm_from_filename};
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum PlaybackMode {
+pub(crate) enum PlaybackMode {
     OneShot,
     Loop,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum LoopType {
+pub(crate) enum LoopType {
     Forward,
     PingPong,
     Backward,
 }
 
 #[derive(Debug, Clone)]
-pub struct LoopInfo {
+pub(crate) struct LoopInfo {
     pub loop_type: LoopType,
     pub start_seconds: f64,
     pub end_seconds: f64,
 }
 
 #[derive(Debug, Clone)]
-pub struct CuePoint {
+pub(crate) struct CuePoint {
     pub position_seconds: f64,
     pub label: String,
 }
 
 #[derive(Debug, Clone)]
-pub struct WavMetadata {
+pub(crate) struct WavMetadata {
     pub sample_rate: u32,
     pub frame_count: u64,
     pub bit_depth: u16,
@@ -66,7 +66,7 @@ fn read_f32_le(data: &[u8], offset: usize) -> f32 {
     ])
 }
 
-pub fn extract<T: Read + Seek>(
+pub(crate) fn extract<T: Read + Seek>(
     stream: &mut T,
     total_data_frames: u64,
     path: Option<&Path>,

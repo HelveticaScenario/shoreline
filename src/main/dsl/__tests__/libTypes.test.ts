@@ -3,136 +3,72 @@
  * language server types patches with it the way the editor shows them.
  */
 
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import ts from 'typescript';
+import { describe, expect, test } from 'vitest';
 import schemas from '@modular/core/schemas.json';
-import { buildLibSource } from '../typescriptLibGen';
-import {
-    isImplicitAnyError,
-    patchCompilerOptions,
-} from '../../../shared/dsl/compilerOptions';
-import {
-    type TrackKind,
-    trackLabelChecks,
-    trackLabelView,
-} from '../../../shared/dsl/trackLabelBindings';
-import {
-    startServer,
-    type TestServer,
-} from '../../languageService/__tests__/languageServerHarness';
+import { buildDeclarations } from '../typescriptLibGen';
+import { libErrors } from './libErrors';
+import { setUpDiagnostics } from '../../../lsp/__tests__/diagnosticsHarness';
 
-const LIB_FILE = '/modular/dsl-lib.d.ts';
-const PATCH_FILE = '/modular/patch.ts';
+const { libSource } = buildDeclarations(schemas);
 
-const libSource = buildLibSource(schemas);
-
-/** Every file but the patch is the same in each program, so each is parsed once. */
-const sharedSourceFiles = new Map<string, ts.SourceFile | undefined>();
-
-/** `patch` compiled with TypeScript 5.9 against the DSL lib. */
-function programFor(patch: string): ts.Program {
-    const options: ts.CompilerOptions = {
-        ...patchCompilerOptions(ts),
-        lib: ['lib.esnext.d.ts'],
-        skipLibCheck: false,
-    };
-    const files = new Map([
-        [LIB_FILE, libSource],
-        [PATCH_FILE, patch],
-    ]);
-    const base = ts.createCompilerHost(options);
-    const host: ts.CompilerHost = {
-        ...base,
-        fileExists: (name) => files.has(name) || base.fileExists(name),
-        getSourceFile: (name, language, ...rest) => {
-            if (name === PATCH_FILE)
-                return ts.createSourceFile(name, patch, language);
-            if (!sharedSourceFiles.has(name)) {
-                const text = files.get(name);
-                sharedSourceFiles.set(
-                    name,
-                    text === undefined
-                        ? base.getSourceFile(name, language, ...rest)
-                        : ts.createSourceFile(name, text, language),
-                );
-            }
-            return sharedSourceFiles.get(name);
-        },
-        readFile: (name) => files.get(name) ?? base.readFile(name),
-    };
-    return ts.createProgram([LIB_FILE, PATCH_FILE], options, host);
-}
-
-/** `found` as `file:line: message`. */
-function format(found: readonly ts.Diagnostic[]): string[] {
-    return found.map((d) => {
-        const line = d.file
-            ? `${d.file.fileName}:${d.file.getLineAndCharacterOfPosition(d.start ?? 0).line + 1}`
-            : '?';
-        return `${line}: ${ts.flattenDiagnosticMessageText(d.messageText, '\n')}`;
-    });
-}
-
-/** Every diagnostic for `patch` against the DSL lib, the lib's own included. */
-function diagnostics(patch: string): string[] {
-    return format(ts.getPreEmitDiagnostics(programFor(patch)));
-}
-
-let server: TestServer;
-beforeAll(async () => {
-    server = await startServer();
-}, 60_000);
-afterAll(() => server.close());
-
-/** The errors the language server reports in `patch`, as `line: message`. */
-async function patchDiagnostics(patch: string): Promise<string[]> {
-    const found = await server.diagnostics(await server.open(patch));
-    return found
-        .filter((d) => d.severity === 1 && !isImplicitAnyError(d.code))
-        .map((d) => `${d.range.start.line + 1}: ${d.message}`);
-}
-
-/** The label checks for `patch`, given the server's answers for it. */
-async function labelChecks(patch: string): Promise<ts.Diagnostic[]> {
-    const uri = await server.open(patch);
-    const view = trackLabelView(ts, patch);
-    const { kinds, taken } = await server.session.trackKinds(
-        uri,
-        view.tracks.map(({ track }) => track.name),
-    );
-    return trackLabelChecks(
-        ts,
-        view,
-        new Map(Object.entries(kinds) as [string, TrackKind][]),
-        (name) => taken.includes(name),
-    );
-}
-
-/** `found` as the patch text each one is on. */
-const flagged = (patch: string, found: readonly ts.Diagnostic[]) =>
-    found.map((d) =>
-        patch.slice(d.start ?? 0, (d.start ?? 0) + (d.length ?? 0)),
-    );
+const { errorsIn } = setUpDiagnostics();
 
 describe('generated DSL lib', () => {
-    test('declares the collection types cleanly', async () => {
-        expect(libSource).not.toMatch(/^(<{7}|\|{7}|={7}|>{7})/m);
-        expect(libSource).not.toMatch(/\bModuleOutput/);
-        const collectionErrors = diagnostics('').filter((d) =>
-            /Collection|TrackTap|Duplicate identifier|Cannot extend/.test(d),
-        );
-        expect(collectionErrors).toEqual([]);
+    test('names only types it declares', () => {
+        expect(libErrors(libSource)).toEqual([]);
+        expect(libErrors('declare const a: Missing;')).toEqual([
+            expect.stringContaining("Cannot find name 'Missing'"),
+        ]);
+    });
+
+    test('lib includes $cycle and .cycle() while omitting explicit id and KitPattern.lanes', () => {
+        expect(libSource).toContain('export function $cycle');
+        expect(libSource).toMatch(/^\s*cycle\s*\(/m);
+        expect(libSource).toContain('export type CycleConfig');
+        expect(libSource).toContain('export type KitCycleConfig');
+        expect(libSource).not.toContain('type DropFirst');
+        expect(libSource).toContain('type KitOutputs');
+        expect(libSource).not.toMatch(/\bid\?:\s*string/);
+        const kitStart = libSource.indexOf('interface KitPattern');
+        expect(kitStart).toBeGreaterThan(-1);
+        const kitEnd = libSource.indexOf('\n}', kitStart);
+        expect(libSource.slice(kitStart, kitEnd)).not.toMatch(/\blanes\s*\(/);
+        expect(libSource.slice(kitStart, kitEnd)).toMatch(/\bcycle\s*\(/);
+    });
+
+    test('kit patterns support $cycle(kit).k and kit.cycle().k while rejecting lanes', async () => {
+        expect(
+            await errorsIn(`
+                const drums = $\`bd sd\`.kit();
+                kick: $tr808.kick($cycle(drums, { groove: 0 }).k.bd);
+                snare: $tr808.snare(drums.cycle({ ribbon: [0, 2] }).k.sd);
+                const custom = $\`hat\`.kit(['hat']);
+                hihat: $tr808.hiHat(custom.cycle().k.hat);
+            `),
+        ).toEqual([]);
+        expect(
+            await errorsIn(`
+                const drums = $\`bd sd\`.kit();
+                const bad = $cycle(drums, { lanes: 3 });
+            `),
+        ).toHaveLength(1);
+        expect(
+            await errorsIn(`
+                const drums = $\`bd sd\`.kit();
+                const bad = drums.cycle({ lanes: 3 });
+            `),
+        ).toHaveLength(1);
     });
 
     test('collections index and iterate as one-lane collections', async () => {
-        const patchErrors = await patchDiagnostics(`
-                const [a, b] = $saw(['c3', 'e3']);
-                out: a.amp(2);
-                out2: b[0][0].add(1);
+        const patchErrors = await errorsIn(`
+                const pair = $saw(['c3', 'e3']);
+                out: pair[0].amp(2);
+                out2: pair[1][0].add(1);
                 for (const voice of $sine(['c3', 'g3'])) voice.scope();
-                out3: $saw([a, b[0]]);
-                $r($sine('1hz'), $sine('2hz')[0]).range(0, 1);
                 $deferred(2)[1].set($sine('c3'));
+                out3: $saw([pair[0], pair[1][0]]);
+                const ranged = $r($sine('1hz'), $sine('2hz')[0]).range(0, 1);
                 out4: $sine($clock._tempo.div(60));
                 const tap = $trackTap('bass');
                 tap[0].level.range(0, 1);
@@ -146,7 +82,7 @@ describe('generated DSL lib', () => {
     });
 
     test('arithmetic chains off collections, ranged collections and patterns', async () => {
-        const patchErrors = await patchDiagnostics(`
+        const patchErrors = await errorsIn(`
                 out: $sine('c3').add(1).sub(0.5).mul(2).div(4).exp(2);
                 out2: $sine('1hz').range(0, 1).mul($('1 2'));
                 out3: $('0 2 4').add(1);
@@ -155,67 +91,138 @@ describe('generated DSL lib', () => {
     });
 
     test('concat joins collections of one type and keeps that type', async () => {
-        const patchErrors = await patchDiagnostics(`
+        const patchErrors = await errorsIn(`
                 out: $sine('c3').concat($saw('e3'));
-                $sine('1hz').range(0, 1).concat($sine('2hz')).range(0, 5);
+                const r = $sine('1hz').range(0, 1).concat($sine('2hz')).range(0, 5);
                 const oscs = $enosc('c3').concat($enosc('g3'));
                 out2: oscs._all;
                 out3: $saw(oscs);
                 const seq = $('c4 e4').concat($('g3 b3'));
                 out4: $perc(seq._trig);
-                seq.concat($('c5'))._gate.scope();
+                const s = seq.concat($('c5'))._gate.scope();
                 const tap = $trackTap('bass').concat($trackTap('lead'));
-                tap.level.range(0, 1);
+                const lvl = tap.level.range(0, 1);
             `);
         expect(patchErrors).toEqual([]);
     });
 
     test('a module with several outputs takes any signal in concat', async () => {
         expect(
-            await patchDiagnostics(`
-                $enosc('c3').concat($sine('c3'))._root.scope();
+            await errorsIn(`
+                const r = $enosc('c3').concat($sine('c3'))._root.scope();
                 out: $saw('c3').lpf('c5').concat($enosc('c3'))._24db;
-                verb: $bus().lpf('c5').concat($sine('c3'));
+                verb: $bus((mix) => mix.lpf('c5').concat($sine('c3')));
             `),
         ).toEqual([]);
     });
 
     test('a pattern rejects a collection of another type in concat', async () => {
         expect(
-            await patchDiagnostics(`$('c4').concat($enosc('c3'));`),
+            await errorsIn(`const bad = $('c4').concat($enosc('c3'));`),
+        ).toHaveLength(1);
+    });
+
+    test('a module with several outputs takes no plain value in concat', async () => {
+        expect(
+            await errorsIn(`const bad = $enosc('c3').concat('g3');`),
+        ).toHaveLength(1);
+    });
+
+    test('$v.video exposes _playhead as an unbounded Collection, preserved by out/preview and dropped by chains', async () => {
+        expect(
+            await errorsIn(`
+                const clip = $v.video('/clips/loop.mp4');
+                out: $sine(clip._playhead.mul(100));
+                clip.out()._playhead.scope();
+                clip.preview()._playhead.scope();
+                $v.out(clip)._playhead.scope();
+                $v.preview(clip)._playhead.scope();
+                clip._playhead.range(0, 1, 0, 10).scope();
+                clip.hue(clip._playhead).out();
+            `),
+        ).toEqual([]);
+        expect(
+            await errorsIn(
+                `const bad = $v.video('/clips/loop.mp4')._playhead.range(0, 1);`,
+            ),
+        ).toHaveLength(1);
+        expect(
+            await errorsIn(
+                `const bad = $v.video('/clips/loop.mp4').invert()._playhead;`,
+            ),
+        ).toHaveLength(1);
+        expect(
+            await errorsIn(
+                `const bad = $v.image('/pictures/a.png')._playhead;`,
+            ),
         ).toHaveLength(1);
     });
 
     test('an arithmetic method needs its operand', async () => {
-        const patchErrors = await patchDiagnostics(`out: $sine('c3').add();`);
+        const patchErrors = await errorsIn(`out: $sine('c3').add();`);
         expect(patchErrors).toHaveLength(1);
     });
 
     test('an empty array takes the type of what it is given, and untyped names are any', async () => {
         expect(
-            await patchDiagnostics(`
+            await errorsIn(`
                 const seqs = [];
                 for (let i = 0; i < 3; i++) seqs.push($('c e g'));
                 out: $sine(seqs).amp($perc(seqs));
-                seqs[0].notAMethod();
-                function voice(s) { return $saw(s); }
+                const bad = seqs[0].notAMethod();
+                const voice = (s) => $saw(s);
                 let later;
                 later = voice('c3');
             `),
-        ).toEqual([expect.stringContaining("'notAMethod' does not exist")]);
+        ).toEqual([
+            [
+                expect.anything(),
+                'notAMethod',
+                expect.stringContaining("'notAMethod' does not exist"),
+            ],
+        ]);
+    });
+});
+
+describe('pipe over an array', () => {
+    test('passes each item with its own type', async () => {
+        expect(
+            await errorsIn(`
+mix: $saw('c3').pipe((sound, cutoff) => sound.lpf(cutoff), ['200hz', '800hz', '3200hz'])
+oct: $saw('c3').pipe((sound, octave) => sound.lpf(octave), [0, 1, 2])
+`),
+        ).toEqual([]);
+    });
+
+    test('passes an item that is a list as a list', async () => {
+        expect(
+            await errorsIn(`
+chord: $saw('c3').pipe((sound, cutoffs) => sound.lpf(cutoffs), [[200, 400], [800, 1600]])
+gains: $saw('c3').pipe((sound, gains) => $amp(sound, gains), [[1, 2], [3]])
+`),
+        ).toEqual([]);
+    });
+
+    test('still refuses an item that is no signal', async () => {
+        expect(
+            (
+                await errorsIn(
+                    "mix: $saw('c3').pipe((sound, cutoff) => sound.lpf(cutoff), ['200hz', 'loud'])",
+                )
+            ).map(([, text]) => text),
+        ).toEqual(['cutoff']);
     });
 });
 
 describe('track labels in the editor', () => {
-    const labelErrors = patchDiagnostics;
+    const labelErrors = errorsIn;
 
     test("a bus track's name takes sends and has the bus's controls", async () => {
         expect(
             await labelErrors(`
-verb: $bus().plate().wet(2).track({ gain: 3 })
-echo: $bus().mi.chorus().delay(0.25)
-const b = $bus()
-room: b.pipe((s) => s.lpf('c5'))
+verb: $bus((mix) => mix.plate().wet(2)).track({ gain: 3 })
+echo: $bus((mix) => mix.mi.chorus().delay(0.25))
+room: $bus((mix) => mix.pipe((s) => s.lpf('c5')))
 kick: $sine('c1')
 bass: $saw('c2').amp(kick.active).track({ sends: [verb, 2] })
 lead: $saw('c3').track({ pan: kick.panning, sends: [verb, [echo, 2], room] }).scope()
@@ -238,41 +245,43 @@ bass: $saw('c2')
 bass = $sine('c3')
 `),
         ).toEqual([
-            expect.stringContaining(
-                "3: Cannot assign to 'bass' because it is a constant",
-            ),
+            [
+                expect.anything(),
+                'bass',
+                expect.stringContaining("Cannot assign to track 'bass'."),
+            ],
         ]);
     });
 
     test("a bus track's name plays no audio", async () => {
         expect(
             await labelErrors(`
-verb: $bus().plate()
+verb: $bus((mix) => mix.plate())
 pad: $sine('c4').amp($motionFollower(verb))
 `),
         ).toHaveLength(1);
     });
 
-    test('ranged chain results and concat keep a bus chain a bus', async () => {
+    test("a bus's function may return any signal", async () => {
         expect(
             await labelErrors(`
-verb: $bus().reverb()
-fold: $bus().fold(2).lpf('c5')
-wide: $bus().concat($sine('c3'))
+verb: $bus((mix) => mix.reverb())
+fold: $bus((mix) => mix.fold(2).lpf('c5'))
+wide: $bus((mix) => mix.concat($sine('c3')))
 lead: $saw('c3').track({ sends: [verb, fold, wide] })
 `),
         ).toEqual([]);
         expect(
             await labelErrors(`
 a: $bus()
-b: $bus().reverb().track({ sends: a })
+b: $bus((mix) => mix.reverb()).track({ sends: a })
 `),
         ).toHaveLength(1);
         expect(
             await labelErrors(`
-low: $bus().xover()._low
-steep: $bus().lpf('c5')._24db.plate()
-ladder: $bus().lpfLadder('c5')._12db
+low: $bus((mix) => mix.xover()._low)
+steep: $bus((mix) => mix.lpf('c5')._24db.plate())
+ladder: $bus((mix) => mix.lpfLadder('c5')._12db)
 lead: $saw('c3').track({ sends: [low, steep, ladder] })
 `),
         ).toEqual([]);
@@ -281,44 +290,34 @@ lead: $saw('c3').track({ sends: [low, steep, ladder] })
     test('a send level is any signal but a track name', async () => {
         expect(
             await labelErrors(`
-verb: $bus().plate()
+verb: $bus((mix) => mix.plate())
 kick: $sine('c1')
 a: $saw('c3').track({ sends: [verb, 2] })
 b: $saw('c3').track({ sends: [verb, $sine('1hz').range(0, 5)] })
 c: $saw('c3').track({ sends: [[verb, $c(kick)], [verb, 'c4'], [verb, [1, 2]]] })
 d: $saw('c3').track({ sends: [verb, kick.level] })
-x: $bus().reverb().concat($sine('c3'))
+x: $bus((mix) => mix.reverb().concat($sine('c3')))
 `),
         ).toEqual([]);
         expect(
             await labelErrors(`
-verb: $bus().plate()
+verb: $bus((mix) => mix.plate())
 kick: $sine('c1')
 a: $saw('c3').track({ sends: [verb, kick] })
 `),
         ).toHaveLength(1);
     });
 
-    test('a signal that only reads a bus is not a send target', async () => {
-        expect(
-            await labelErrors(`
-fx: $lpf($bus(), 'c5')
-lead: $saw('c3').track({ sends: fx })
-`),
-        ).toHaveLength(1);
-        expect(
-            await labelErrors(`
-fx: $bus().lpf('c5').range(0, 1, -5, 5)
-lead: $saw('c3').track({ sends: fx })
-`),
-        ).toHaveLength(1);
+    test('a bus or group is not a signal', async () => {
+        expect(await labelErrors(`fx: $lpf($bus(), 'c5')`)).toHaveLength(1);
+        expect(await labelErrors(`fx: $bus().lpf('c5')`)).toHaveLength(1);
+        expect(await labelErrors(`fx: $group().lpf('c5')`)).toHaveLength(1);
     });
 
-    test('a bus signal itself, and a bus track sending, are errors', async () => {
+    test('a bus itself, and a bus track sending, are errors', async () => {
         expect(
             await labelErrors(`
 const b = $bus()
-verb: b.plate()
 lead: $saw('c3').track({ sends: b })
 `),
         ).toHaveLength(1);
@@ -349,17 +348,24 @@ lead: $saw('c3').track({ sends: kick })
     });
 
     test('a track has no chain methods but scope', async () => {
-        expect(
-            await labelErrors(`lead: $saw('c3').track().lpf('c4')`),
-        ).toHaveLength(1);
+        expect(await labelErrors(`lead: $saw('c3').track().lpf('c4')`)).toEqual(
+            [
+                ['SL1008', 'track', expect.stringContaining('whole value')],
+                [
+                    2339,
+                    'lpf',
+                    "Property 'lpf' does not exist on type 'Track<CollectionWithRange>'.",
+                ],
+            ],
+        );
     });
 
     test('a name bound to an untyped value is a signal', async () => {
         expect(
             await labelErrors(`
-function chain(s) { return s.lpf(1) }
+const chain = (s) => s.lpf(1)
 lead: chain($saw('c3'))
-lead.lpf(2)
+lead2: lead.lpf(2)
 `),
         ).toEqual([]);
     });
@@ -368,7 +374,7 @@ lead.lpf(2)
         expect(
             await labelErrors(`
 lead: $saw('c3').track({ sends: verb })
-verb: $bus().plate()
+verb: $bus((mix) => mix.plate())
 `),
         ).toEqual([]);
     });
@@ -378,8 +384,8 @@ verb: $bus().plate()
             await labelErrors(`
 kick: $sine('c1').amp(bass.active)
 bass: $saw('c2').amp(kick.active)
-kick.nothing
-bass.nothing
+const a = kick.nothing
+const b = bass.nothing
 `),
         ).toHaveLength(2);
     });
@@ -391,27 +397,20 @@ bass.nothing
     test('a group chain is a group, and sends and nesting type-check', async () => {
         expect(
             await labelErrors(`
-verb: $bus().plate()
+verb: $bus((mix) => mix.plate())
 kick$drums: $sine('c1').track({ sends: verb })
-drums$rhythm: $group().reverb().lpf('c5').track({ gain: 3, sends: [verb, 2] })
+drums$rhythm: $group((mix) => mix.reverb().lpf('c5')).track({ gain: 3, sends: [verb, 2] })
 rhythm$2: $group()
 pad: $sine('c4').amp($motionFollower(drums)).amp(drums.active)
 `),
         ).toEqual([]);
     });
 
-    /** The label checks for `patch`, as the flagged text and message. */
-    const suffixErrors = async (patch: string): Promise<string[]> =>
-        (await labelChecks(patch)).map(
-            (d) =>
-                `${patch.slice(d.start ?? 0, (d.start ?? 0) + (d.length ?? 0))}: ${ts.flattenDiagnosticMessageText(d.messageText, ' ')}`,
-        );
-
     test('a suffix naming a group is clean', async () => {
         expect(
-            await suffixErrors(`
+            await labelErrors(`
 kick$drums: $sine('c1')
-drums$rhythm: $group().reverb()
+drums$rhythm: $group((mix) => mix.reverb())
 rhythm: $group()
 `),
         ).toEqual([]);
@@ -419,62 +418,71 @@ rhythm: $group()
 
     test('a suffix naming a group that ends in a module with several outputs is clean', async () => {
         expect(
-            await suffixErrors(`
+            await labelErrors(`
 kick$drums: $sine('c1')
-drums$rhythm: $group().lpf('c7')
+drums$rhythm: $group((mix) => mix.lpf('c7'))
 hat$rhythm: $noise()
-rhythm: $group().lpfLadder('c6')._12db
+rhythm: $group((mix) => mix.lpfLadder('c6')._12db)
 `),
         ).toEqual([]);
     });
 
     test('a suffix naming a track that is not a group is flagged', async () => {
         expect(
-            await suffixErrors(`
+            await labelErrors(`
 kick$bass: $sine('c1')
 bass: $saw('c2')
 hat$fx: $noise()
-fx: $lpf($group(), 'c5')
+fx: $sine('c5')
 `),
         ).toEqual([
-            expect.stringMatching(/^bass: bass is not a group/),
-            expect.stringMatching(/^fx: fx is not a group/),
+            [
+                expect.anything(),
+                'bass',
+                expect.stringMatching(/^bass is not a group/),
+            ],
+            [
+                expect.anything(),
+                'fx',
+                expect.stringMatching(/^fx is not a group/),
+            ],
         ]);
     });
 
     test('a group the editor cannot type is left to the run', async () => {
         expect(
-            await suffixErrors(`
-function fx(s) { return s.lpf('c5') }
+            await labelErrors(`
+const fx = (g) => g
 kick$drums: $sine('c1')
 drums: fx($group())
 hat$perc: $noise().amp(perc.active)
-perc: $group().amp(hat.active)
+perc: $group((mix) => mix.amp(hat.active))
 wide$pads: $sine('c4')
-pads: $group().reverb().concat($sine('c3'))
+pads: $group((mix) => mix.reverb().concat($sine('c3')))
 `),
         ).toEqual([]);
     });
 
     test('a bus track with a group suffix is flagged', async () => {
         expect(
-            await suffixErrors(`
-verb$fx: $bus().plate()
+            await labelErrors(`
+verb$fx: $bus((mix) => mix.plate())
 fx: $group()
 `),
-        ).toEqual([expect.stringMatching(/^fx: verb is a bus/)]);
+        ).toEqual([
+            [expect.anything(), 'fx', expect.stringMatching(/^verb is a bus/)],
+        ]);
     });
 
     test('a label named after a global is flagged on its name', async () => {
         const patch = `Math: $saw('c2')\n_console$2: $sine('c3')\nlead: $saw('c3')`;
-        expect(flagged(patch, await labelChecks(patch))).toEqual([
-            'Math',
-            'console',
-        ]);
+        const found = await errorsIn(patch);
+        expect(found.map(([, text]) => text)).toEqual(['Math', 'console']);
     });
 
     test('a soloed bus track is flagged on its prefix', async () => {
-        const patch = `S_verb: $bus().reverb()\n_S_echo: $bus().delay(0.25).track({ gain: 2 })\n_fx: $bus()\nS_lead: $saw('c3')`;
-        expect(flagged(patch, await labelChecks(patch))).toEqual(['S_', '_S_']);
+        const patch = `S_verb: $bus((mix) => mix.reverb())\n_S_echo: $bus((mix) => mix.delay(0.25)).track({ gain: 2 })\n_fx: $bus()\nS_lead: $saw('c3')`;
+        const found = await errorsIn(patch);
+        expect(found.map(([, text]) => text)).toEqual(['S_', '_S_']);
     });
 });

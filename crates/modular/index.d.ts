@@ -2,6 +2,41 @@
 /* eslint-disable */
 export declare class Synthesizer {
   /**
+   * Decode a WAV file into the cache on a background worker thread so large
+   * files never block the Electron main process event loop or VM timeout.
+   */
+  preloadWav(path: string): Promise<WavLoadInfo>
+  /**
+   * Decode a workspace media file's audio track into the cache on a
+   * background worker thread.
+   */
+  preloadMediaAudio(path: string): Promise<WavLoadInfo | null>
+  /**
+   * Trace an SVG drawing into the cache on a background worker thread, with
+   * the pairwise morph tables between its frames when `blend` is set.
+   */
+  preloadDrawing(path: string, blend: boolean): Promise<DrawingLoadInfo>
+  /**
+   * Phase 1 of 2-phase session patch commit (off-thread): validates,
+   * constructs modules, and runs `prepare_resources` (FFT mipmaps,
+   * convolution IRs) on a background worker thread so the Electron main
+   * process event loop and network keepalives stay responsive.
+   */
+  preparePatchAsync(patch: PatchGraph, stamp: number): Promise<PatchUpdateResult>
+  /**
+   * Phase 2 of 2-phase session patch commit: install the previously staged
+   * patch matching `update_id` onto the audio thread. Returns `true` if the
+   * staged patch was committed, or `false` if no matching staged patch is
+   * available (e.g. superseded, discarded, or sample rate changed), in which
+   * case the caller should fall back to `update_patch`.
+   */
+  commitPreparedPatch(updateId: number, trigger?: QueuedTrigger | undefined | null, resetClock?: boolean | undefined | null, atBar?: number | undefined | null): boolean
+  /**
+   * Drop the patch `prepare_patch_async` staged as update `update_id`, if
+   * it is still staged, without touching the running audio engine.
+   */
+  discardPreparedPatch(updateId: number): void
+  /**
    * Create a new Synthesizer with optional audio configuration.
    * If config is provided but invalid (device not found, sample rate unsupported),
    * falls back to OS-preferred host and default devices.
@@ -35,6 +70,8 @@ export declare class Synthesizer {
    */
   panicLogDir(): string
   getScopes(): Array<[ScopeBufferKey, Float32Array, ScopeStats]>
+  updateScope(keys: Array<ScopeBufferKey>, update: ScopeControlUpdate): void
+  autoScaleScope(keys: Array<ScopeBufferKey>): ScopeAutoScaleResult
   /**
    * Snapshot every VU meter's current levels (per-channel RMS + windowed
    * peak, in volts). Each read resets the peak windows. Returns empty
@@ -63,7 +100,19 @@ export declare class Synthesizer {
    * of statistical smoothing in the UI.
    */
   setModuleProfilingSampleRate(rate: number): void
-  updatePatch(patch: PatchGraph, trigger?: QueuedTrigger | undefined | null, resetClock?: boolean | undefined | null): PatchUpdateResult
+  /**
+   * Take a stamp for a patch update from the same counter
+   * `set_module_param` edits use. Take it when the update's source is read,
+   * and pass it to `update_patch`, which applies every edit made after it
+   * over the patch.
+   */
+  beginPatchUpdate(): number
+  /**
+   * `stamp` comes from `begin_patch_update`: every `set_module_param` edit
+   * made after it is applied on top of `patch`'s params, except where the
+   * edited params are no longer valid for the patch.
+   */
+  updatePatch(patch: PatchGraph, trigger: QueuedTrigger | undefined | null, resetClock: boolean | undefined | null, stamp: number, atBar?: number | undefined | null): PatchUpdateResult
   /**
    * Load a WAV file into the cache, returning metadata about the loaded
    * sample. `path` starts with `/`, the workspace root.
@@ -76,11 +125,18 @@ export declare class Synthesizer {
    */
   loadMediaAudio(path: string): WavLoadInfo | null
   /**
+   * Traces the SVG drawing at `path`, a workspace (`/...`) or bundled
+   * (`builtin/...`) path, into the cache unless it is there unchanged.
+   * Pairwise morph tables are only built when `blend` is `true` (defaulting
+   * to `true` when omitted). The returned reference names it in a patch.
+   */
+  loadDrawing(path: string, blend?: boolean | undefined | null): DrawingLoadInfo
+  /**
    * The DX7 voices of a `.syx` file, in file order. `path` is a workspace
    * (`/...`) or bundled (`builtin/...`) path.
    */
   loadSyx(path: string): Array<SyxVoiceInfo>
-  /** Set the workspace root directory for WAV file loading. */
+  /** Set the workspace root directory that WAV files and drawings load from. */
   setWavWorkspace(workspacePath: string): void
   /**
    * Set the folder holding the assets bundled with the app, which
@@ -90,10 +146,37 @@ export declare class Synthesizer {
   /** Get the list of currently cached WAV file paths. */
   getWavCacheSnapshot(): Array<string>
   /**
-   * Lightweight single-module param update. Constructs a new module on the main
-   * thread and sends it to the audio thread for state-transfer + replacement.
+   * Change one module's params without a patch update, keeping its running
+   * state. Each op is `{ op: 'set' | 'insert' | 'remove', path, value }`.
+   * An edit cannot connect a cable, but removing an item can drop one.
    */
-  setModuleParam(moduleId: string, moduleType: string, params: any): void
+  setModuleParam(moduleId: string, moduleType: string, ops: any): void
+  /**
+   * The params of each of `module_ids` in the patch that is playing, or
+   * that an update applying at once is about to play, with every edit
+   * made since. Ids the patch has no module for are left out.
+   */
+  getModuleParams(moduleIds: Array<string>): Record<string, any>
+  /**
+   * Set mixer strip `key`'s mute and solo (each left out keeps its value)
+   * in the playing patch and any queued one, and in a patch update still
+   * compiling once it arrives, and send the mute modules whose gates
+   * change. Returns whether each strip of the playing patch is heard, by
+   * key.
+   */
+  setMixerMuteSolo(key: string, mute?: boolean | undefined | null, solo?: boolean | undefined | null): Record<string, boolean>
+  /**
+   * Whether each mixer strip of update `update_id`'s patch is heard, by
+   * key, with every mute and solo click it has taken. `null` when that
+   * patch has no mixer or has been replaced.
+   */
+  mixerGates(updateId: number): Record<string, boolean> | null
+  /**
+   * The mute and solo of each mixer strip of update `update_id`'s patch,
+   * by key, with every click it has taken. `null` when that patch has no
+   * mixer or has been replaced.
+   */
+  mixerFlags(updateId: number): Record<string, MixerFlags> | null
   startRecording(path?: string | undefined | null): string
   stopRecording(): RecordingResult | null
   isRecording(): boolean
@@ -111,6 +194,8 @@ export declare class Synthesizer {
   getModuleStates(): Record<string, any>
   getTransportState(): TransportSnapshot
   enableLink(enabled: boolean): void
+  /** Install or clear the networked session clock on the audio thread. */
+  setSessionClock(config?: SessionClockConfig | undefined | null): void
   /**
    * Re-enumerate audio devices. The devices this synthesizer's running
    * streams have open stay listed even where ALSA cannot report them while
@@ -159,11 +244,14 @@ export declare class Synthesizer {
   /** Connect to a MIDI input port by name (for manual/backward-compatible use) */
   setMidiInput(portName?: string | undefined | null): void
   /**
-   * Attempt to reconnect to any MIDI devices that were configured but disconnected.
-   * Call this periodically if you want hot-plug support.
-   * Note: MIDI messages are polled automatically in the audio thread.
+   * Open MIDI inputs the patch wants that aren't open: the devices it
+   * names, or every input while a MIDI module names none (except on
+   * Windows). Call it periodically to pick up controllers as they are
+   * plugged in.
    */
   tryReconnectMidi(): void
+  /** Play a note on the computer keyboard device; velocity 0 ends it. */
+  sendKeyboardNote(note: number, velocity: number): void
   /**
    * Close any MIDI devices whose deferred disconnect is now safe (their patch
    * update has been applied on the audio thread). Called periodically from the
@@ -171,6 +259,21 @@ export declare class Synthesizer {
    * patch updates arrive. Idempotent.
    */
   pruneDisconnectedMidi(): void
+}
+
+/**
+ * One picture being traced. Renders run one at a time; starting one cancels
+ * the render before it.
+ */
+export declare class TraceSession {
+  /** `rgba` holds `width × height` pixels, four bytes each. */
+  constructor(width: number, height: number, rgba: Uint8Array)
+  /**
+   * Traces the picture with `options`. Rejects with `"cancelled"` when a
+   * later render or `cancel` supersedes it.
+   */
+  render(options: TraceOptions): Promise<TraceResult>
+  cancel(): void
 }
 
 export interface ApplyPatchError {
@@ -373,6 +476,18 @@ export interface DeviceReport {
   outputLost: boolean
 }
 
+/** A traced drawing's reference for the patch. */
+export interface DrawingLoadInfo {
+  path: string
+  /** File modification time, epoch milliseconds. */
+  mtime: number
+  /**
+   * Width divided by height of the drawing's fitted bounds (`viewBox`, or
+   * stroke bounds when no `viewBox` is declared).
+   */
+  aspect: number
+}
+
 /**
  * The member names of collections and patterns, which the first segment of a
  * module's name cannot take.
@@ -395,6 +510,9 @@ export interface HostInfo {
   name: string
 }
 
+/** The MIDI device name notes played on the computer keyboard arrive from. */
+export const KEYBOARD_MIDI_DEVICE: string
+
 /** Voices a piano roll records. */
 export const MAX_PIANOROLL_LANES: number
 
@@ -412,6 +530,12 @@ export interface MidiInputInfo {
 
 /** Shortest history a piano roll takes, in bars. */
 export const MIN_PIANOROLL_HISTORY: number
+
+/** Whether a mixer strip is muted and whether it is soloed. */
+export interface MixerFlags {
+  mute: boolean
+  solo: boolean
+}
 
 /**
  * Per-module audio-thread profile sample. `self_ns` excludes time spent
@@ -529,6 +653,50 @@ export declare function referenceCategoriesJson(): string
  */
 export declare function schemasJson(): string
 
+/** Interactive scope control update applied atomically to a scope group. */
+export interface ScopeControlUpdate {
+  triggerMode?: string
+  triggerThreshold?: number
+  timebaseMs?: number
+  timebaseDivision?: string
+  triggerSource?: ScopeBufferKey
+  clearTriggerSource?: boolean
+}
+
+/**
+ * Linear bar-timeline parameters for a live multiplayer session.
+ *
+ * `origin_ms` is the local wall-clock timestamp (ms since Unix epoch, already
+ * shifted by the peer's estimated clock offset to the host) at which the
+ * session timeline stood at `origin_bar`.
+ *
+ * Optional `next_*` fields schedule a deferred tempo / time-signature change
+ * that takes effect seamlessly at `next_origin_bar` (e.g. the `at_bar` of a
+ * queued `NextBar` patch update) so tempo never jumps prematurely.
+ */
+export interface SessionClockConfig {
+  originMs: number
+  originBar: number
+  tempo: number
+  numerator: number
+  denominator: number
+  nextOriginBar?: number
+  nextTempo?: number
+  nextNumerator?: number
+  nextDenominator?: number
+  /**
+   * When `Some(true)`, switching onto the deferred segment at `next_origin_bar`
+   * restarts external bar phase and bar index at 0 (used on quantized buffer switches).
+   */
+  nextResetBar?: boolean
+  /**
+   * Changes each time the host restarts the transport, and only then: a
+   * config with another epoch than the installed one starts a fresh
+   * timeline instead of slewing from the old one.
+   */
+  restartEpoch?: number
+}
+
 /** What replacing the streams did to the engine. */
 export interface StreamsChange {
   /** A fresh engine, stopped and empty, replaced the one holding the patch. */
@@ -541,6 +709,84 @@ export interface StreamsChange {
 export interface SyxVoiceInfo {
   name: string
   data: string
+}
+
+/** How each outline is fitted. */
+export type TraceCurves =  'pixel'|
+'polygon'|
+'spline';
+
+/**
+ * Traces one picture once, such as one frame of a video, with no session
+ * kept for later renders.
+ */
+export declare function traceFrame(width: number, height: number, rgba: Uint8Array, options: TraceOptions): Promise<TraceResult>
+
+export interface TraceOptions {
+  regions: TraceRegions
+  /** Lines: pixels darker than this (0–255) are drawn. */
+  threshold: number
+  /** Lines: compare each pixel with its neighbourhood instead of `threshold`. */
+  adaptive: boolean
+  /** Lines, adaptive: the neighbourhood's side in pixels; 0 picks one. */
+  adaptiveWindow: number
+  /** Lines, adaptive: how far below the neighbourhood's mean, in percent. */
+  adaptiveSensitivity: number
+  /** Regions: higher keeps more regions. */
+  detail: number
+  /** Colours: significant bits per channel, 1–8. */
+  colourPrecision: number
+  /** Colours: the colour step between gradient layers. */
+  layerDifference: number
+  /** Regions smaller than this side, in pixels, are dropped. */
+  speckle: number
+  curves: TraceCurves
+  /** Spline: bends sharper than this, in degrees, stay corners. */
+  cornerThreshold: number
+  /** Spline: the shortest segment, in pixels. */
+  lengthThreshold: number
+  /** Spline: turns past this, in degrees, split a curve. */
+  spliceThreshold: number
+  /** Spline: refits runs of curves within this many pixels; off when unset. */
+  simplify?: number
+  /** Strokes shorter than this, in pixels, are dropped. */
+  minStrokeLength: number
+  /** Keeps only this many of the longest strokes; all when unset. */
+  maxStrokes?: number
+  /**
+   * The route a video frame's pen follows: the `entries` of the frame
+   * before, so the pen keeps its path from frame to frame. Unset, the pen
+   * starts at the top left and visits the nearest stroke each time.
+   */
+  follow?: Array<number>
+}
+
+/** How the picture is split into the regions whose outlines are drawn. */
+export type TraceRegions = /** Dark against light at a brightness threshold. */
+'lines'|
+/** Areas of similar brightness grown by watershed. */
+'regions'|
+/** Areas of similar colour. */
+'colours';
+
+export interface TraceResult {
+  /** The drawing as an SVG, its strokes in the order the pen draws them. */
+  svg: string
+  /** The drawing's SVG path data alone, for a frame of a many-frame SVG. */
+  pathData: string
+  /**
+   * Where the pen enters each stroke, in pen order, x then y in picture
+   * pixels.
+   */
+  entries: Array<number>
+  /** The drawing as `$svg` traces it, x then y fitted to ±1 with y up. */
+  points: Float32Array
+  strokes: number
+  /** Length of the drawn lines, in picture pixels. */
+  drawnLength: number
+  /** Length of the jumps between strokes, in picture pixels. */
+  jumpLength: number
+  elapsedMs: number
 }
 
 export interface TransportSnapshot {
@@ -579,6 +825,12 @@ export interface TransportSnapshot {
    * flipping `is_playing`. Only meaningful when `link_enabled` is true.
    */
   linkPendingStart: boolean
+  /** Whether the networked multiplayer session clock is active */
+  sessionClockActive: boolean
+  /** Free-running session bar position while `session_clock_active` is true */
+  sessionBar: number
+  /** Armed for a quantized start on the session clock */
+  sessionPendingStart: boolean
 }
 
 /**
@@ -698,6 +950,18 @@ export interface DocTableSchema {
   rows: Array<Array<string>>
 }
 
+/** One track, group, or bus channel strip in [`PatchMixerSpec`]. */
+export interface MixerStripSpec {
+  key: string
+  kind: string
+  /** The key of the group this strip plays into. */
+  group?: string
+  mute: boolean
+  solo: boolean
+  /** The `$signal` whose value is this strip's gate. */
+  muteModuleId: string
+}
+
 export interface ModuleDocsSchema {
   summary: string
   description: string
@@ -774,8 +1038,8 @@ export interface ModuleSpec {
    * When true, this module never inherits a predecessor's runtime state on
    * a patch swap — it starts from its own params, even if a remap pairs it
    * with an outgoing module. Set on modules whose state must track the new
-   * patch's params exactly at the swap sample (e.g. the per-out mute gate
-   * slew, where a carried-over open gate would leak audio while closing).
+   * patch's params exactly at the swap sample (e.g. a track's mute
+   * `$signal`, which would otherwise glide and switch its gate late).
    */
   skipStateTransfer?: boolean
   params: any
@@ -818,9 +1082,10 @@ export interface OutputSchema {
 
 /**
  * What an output emits, named in `#[output(type = …)]`: a continuous
- * voltage, or a gate or trigger on the 0–5 V convention.
+ * voltage, a V/Oct pitch, or a gate or trigger on the 0–5 V convention.
  */
 export type OutputType =  'cv'|
+'pitch'|
 'gate'|
 'trig';
 
@@ -837,6 +1102,12 @@ export interface PatchGraph {
   moduleIdRemaps?: Array<ModuleIdRemap>
   scopes: Array<Scope>
   vuMeters: Array<VuMeterSpec>
+  mixer?: PatchMixerSpec
+}
+
+/** Every strip of a patch's mixer, in source order. */
+export interface PatchMixerSpec {
+  strips: Array<MixerStripSpec>
 }
 
 export interface PositionalArg {
@@ -895,6 +1166,49 @@ export interface Scope {
   range: [number, number]
   /** Draw each lane in its own scope instead of overlaying them. */
   split?: ScopeSplit
+  /** Pinned tempo-synced musical division (`"beat"` or `"bar"`), when configured. */
+  timebaseDivision?: string
+  /** Optional lane/side whose trigger aligns all traces of this scope. */
+  triggerSource?: ScopeLane
+  /**
+   * Internal non-visual tap (e.g. `$eq` live spectrum) that reads full-rate
+   * samples without display decimation.
+   */
+  headless?: boolean
+}
+
+/** Live acquisition state reported by a scope buffer. */
+export type ScopeActiveMode =  'trig'|
+'roll'|
+'wait'|
+/** Single-shot trigger armed and waiting for a rising crossing. */
+'arm'|
+/** Single-shot trigger captured and frozen until re-armed. */
+'single';
+
+/** Acquisition parameters chosen by a one-shot `auto_scale_scope` request. */
+export interface ScopeAutoScaleResult {
+  /** Fixed timebase in milliseconds when an audio-rate window was chosen. */
+  ms?: number
+  /** Musical division (`"beat"` or `"bar"`) when a tempo-synced window was chosen. */
+  division?: string
+  /**
+   * Trigger mode chosen by `AUTO`: `"trig"` for periodic audio, `"roll"` for
+   * slow/gate/aperiodic signals, or `None` when keeping a `SINGLE` capture.
+   */
+  triggerMode?: string
+  /** Trigger threshold in volts chosen when `trigger_mode` is `"trig"`. */
+  triggerThreshold?: number
+  /**
+   * Observed minimum voltage across the group's recent ring history (or held
+   * `SINGLE` capture) for accurate one-shot auto-range fitting.
+   */
+  rangeMin?: number
+  /**
+   * Observed maximum voltage across the group's recent ring history (or held
+   * `SINGLE` capture) for accurate one-shot auto-range fitting.
+   */
+  rangeMax?: number
 }
 
 export interface ScopeBufferKey {
@@ -905,6 +1219,15 @@ export interface ScopeBufferKey {
   side?: number
   msPerFrame: number
   triggerThreshold?: [number, ScopeMode]
+  /** Pinned tempo-synced musical division (`"beat"` or `"bar"`), when configured. */
+  timebaseDivision?: string
+  /** Optional lane/side whose trigger aligns all traces of this scope. */
+  triggerSource?: ScopeLane
+  /**
+   * True for internal non-visual taps (e.g. `$eq` live spectrum) so they
+   * never collide with a visible `.scope()` on the same output.
+   */
+  headless?: boolean
 }
 
 export interface ScopeLane {
@@ -918,27 +1241,61 @@ export interface ScopeLane {
   side?: number
 }
 
-export type ScopeMode =  'Wait'|
-'Roll';
+export type ScopeMode = /** Continuous rising-edge trigger at the configured threshold. */
+'Trig'|
+/** Single-shot trigger: captures one frame on the next rising crossing| then holds. */
+'Single';
 
 /** How a split scope arranges its per-lane views. */
 export type ScopeSplit = /** Stacked top to bottom at full width. */
 'vertical'|
 /** Side by side in equal shares of the width. */
-'horizontal';
+'horizontal'|
+/** Stereo sides placed side by side (`L` / `R`)| with poly lanes stacked vertically. */
+'stereo';
 
-/** Statistics computed from scope buffer data */
+/** Statistics and live metadata computed from scope buffer data. */
 export interface ScopeStats {
   min: number
   max: number
   peakToPeak: number
-  readOffset: number
+  /** Monotonic count of full-rate samples written to this scope's ring buffer. */
+  writtenSamples: number
   /**
-   * How far, in buffer samples, the trigger crossing lies before the first
-   * sample (0 to 1); 0 for an untriggered scope. Drawing each sample this
-   * much later pins the crossing to the same spot every frame.
+   * How far, in display columns, the trigger crossing lies before sample 0
+   * (in `[0, 1)`); 0 for rolling scopes. Drawing each sample this much later
+   * pins the crossing to the same spot every frame.
    */
   triggerOffset: number
+  /** Effective displayed duration of this frame, in milliseconds. */
+  msPerFrame: number
+  /** Number of display columns (up to 1024) spanning the displayed window. */
+  displaySamples: number
+  /** First display column (`0..=display_samples`) holding real recorded samples. */
+  validStart: number
+  /** Exclusive end display column (`valid_start..=display_samples`) holding real recorded samples. */
+  validEnd: number
+  /** Whether the scope is currently phase-locked, rolling, waiting, armed, or held. */
+  activeMode: ScopeActiveMode
+  /** Active trigger threshold in volts when triggered. */
+  triggerLevel?: number
+  /** Estimated fundamental frequency in Hz when periodic and active. */
+  detectedHz?: number
+  /**
+   * Named chord across lanes of a multi-lane `.scope()` (in mini-notation,
+   * e.g. `"c3:M7"` or `"c3,d3,f#3"`), when 2+ distinct notes sound together.
+   */
+  chordName?: string
+  /** Settled port bounds `[lo, hi]` from the patch graph when finite and swinging. */
+  bounds?: [number, number]
+  /** Port output kind from the module schema. */
+  outputType: OutputType
+  /** Musical division label when the timebase is tempo-synced (e.g. `"1 bar"`). */
+  timebaseLabel?: string
+  /** Per-column minimum values when decimated (`window_samples > display_samples`). */
+  envelopeMin?: Float32Array
+  /** Per-column maximum values when decimated (`window_samples > display_samples`). */
+  envelopeMax?: Float32Array
 }
 
 export interface SignalParamSchema {
@@ -984,6 +1341,13 @@ export interface SignalParamSchema {
    * `PairSignal`).
    */
   readsSides: boolean
+  /**
+   * The param whose source module's `_gate` this gate input takes when a
+   * patch leaves it unset (`#[input(…, gate_from = param)]`). The DSL
+   * patches it only when every lane of that param comes from a module
+   * with a gate output named `gate`.
+   */
+  gateFrom?: string
 }
 
 /** How a module's lanes carry stereo, from `#[module(stereo = …)]`. */
@@ -1004,6 +1368,11 @@ export type StereoMode = /**
  * file's sides and every input folds.
  */
 'derived';
+
+/** Which mixer channel a [`MixerStripSpec`] is. */
+export type StripKind =  'track'|
+'group'|
+'bus';
 
 /** One VU meter's loudness snapshot, joined to its `VuMeterSpec` by `module_id`. */
 export interface VuMeterFrame {

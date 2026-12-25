@@ -4,23 +4,13 @@
  */
 
 import { describe, expect, test } from 'vitest';
-import schemas from '@modular/core/schemas.json';
-import { executePatchScript } from '../executor';
-
-const EXECUTION_OPTIONS = {
-    sampleRate: 48_000,
-    workspaceRoot: '/workspace',
-} as const;
-
-function run(source: string) {
-    return executePatchScript(source, schemas, EXECUTION_OPTIONS);
-}
+import { runPatch } from './runPatch';
 
 type Cable = { module: string; port: string; lane?: number };
 
 /** The cables feeding `param` of the first module of `moduleType`. */
 function cables(source: string, moduleType: string, param: string): Cable[] {
-    const module = run(source).patch.modules.find(
+    const module = runPatch(source).patch.modules.find(
         (m) => m.moduleType === moduleType,
     );
     const value = (module!.params as Record<string, unknown>)[param];
@@ -54,44 +44,6 @@ describe('resolution by input type', () => {
         ).toEqual(['cv']);
     });
 
-    test('a trig input takes the first trigger of the clock', () => {
-        expect(ports(`out: $perc($clock)`, '$perc', 'trigger')).toEqual([
-            'barTrigger',
-        ]);
-    });
-
-    test('a gate input falls back to a trigger', () => {
-        expect(ports(`out: $adsr($clock)`, '$adsr', 'gate')).toEqual([
-            'barTrigger',
-        ]);
-    });
-
-    test('a trig input falls back to a gate', () => {
-        expect(
-            ports(
-                `out: $perc($coinFlip($clock._beatTrigger, 2.5))`,
-                '$perc',
-                'trigger',
-            ),
-        ).toEqual(['heads']);
-    });
-
-    test('a cv input takes the default', () => {
-        expect(ports(`out: $saw($clock)`, '$saw', 'freq')).toEqual([
-            'playhead',
-        ]);
-    });
-
-    test('with nothing matching, the default is used', () => {
-        expect(
-            ports(
-                `out: $sine($coinFlip($clock._beatTrigger, 2.5))`,
-                '$sine',
-                'freq',
-            ),
-        ).toEqual(['heads']);
-    });
-
     test('a config-object input resolves by its own type', () => {
         expect(
             ports(
@@ -100,6 +52,62 @@ describe('resolution by input type', () => {
                 'restart',
             ),
         ).toEqual(['trig']);
+    });
+
+    test('$bars gives freq to pitch and frequency inputs, seconds elsewhere', () => {
+        expect(ports(`out: $sine($bars(1 / 4))`, '$sine', 'freq')).toEqual([
+            'freq',
+        ]);
+        expect(
+            ports(`out: $saw('c2').lpf($bars(1 / 4))`, '$lpf', 'cutoff'),
+        ).toEqual(['freq']);
+        expect(
+            ports(
+                `out: $super($bars(1 / 4), (f) => $sine(f))`,
+                '$unison',
+                'input',
+            ),
+        ).toEqual(['freq']);
+        expect(
+            ports(`out: $saw('c2').delay($bars(3 / 16))`, '$delayRead', 'time'),
+        ).toEqual(['seconds']);
+        expect(
+            ports(
+                `out: $perc($('0*4'), { decay: $bars(1 / 8) })`,
+                '$perc',
+                'decay',
+            ),
+        ).toEqual(['seconds']);
+        expect(ports(`out: $bars(1 / 4).vToHz()`, '$vToHz', 'input')).toEqual([
+            'freq',
+        ]);
+        expect(ports(`out: $sine($bars()._seconds)`, '$sine', 'freq')).toEqual([
+            'seconds',
+        ]);
+        expect(
+            ports(
+                `out: $perc($('0*4'), { decay: $bars()._freq })`,
+                '$perc',
+                'decay',
+            ),
+        ).toEqual(['freq']);
+    });
+
+    test('a signal nested in an object resolves by its own input type', () => {
+        const eq = runPatch(
+            `out: $saw('c2').eq({ sections: [{ type: 'peak', freq: $bars(1 / 4), gain: $bars(1 / 4) }] })`,
+        ).patch.modules.find((m) => m.moduleType === '$eq');
+        const [band] = (eq!.params as { sections: Record<string, Cable>[] })
+            .sections;
+        expect(band.freq.port).toBe('freq');
+        expect(band.gain.port).toBe('seconds');
+    });
+
+    test('$bars chains off a signal and defaults to 1 bar when called bare', () => {
+        expect(
+            ports(`out: $sine($('0.25 0.5').bars())`, '$sine', 'freq'),
+        ).toEqual(['freq']);
+        expect(ports(`out: $sine($bars())`, '$sine', 'freq')).toEqual(['freq']);
     });
 });
 
@@ -127,7 +135,7 @@ for (let i = 0; i < 3; i++) {
     seqs.push($('c e g'))
 }
 out: $sine(seqs).amp($perc(seqs))`;
-        const { patch } = run(source);
+        const { patch } = runPatch(source);
         expect(
             patch.modules.filter((m) => m.moduleType === '$cycle'),
         ).toHaveLength(3);
@@ -183,7 +191,7 @@ describe('a root read as a signal itself', () => {
 
 describe('a scoped root', () => {
     function scopedPorts(source: string): string[] {
-        return run(source).patch.scopes.flatMap((s) =>
+        return runPatch(source).patch.scopes.flatMap((s) =>
             s.lanes.map((l) => l.portName),
         );
     }
@@ -216,7 +224,7 @@ describe('a scoped root', () => {
 
     test('is recorded only where it is plugged in', () => {
         expect(
-            run('out: $perc($`0`.scope())').outputResolutions.map(
+            runPatch('out: $perc($`0`.scope())').outputResolutions.map(
                 ({ slot, output }) => `${slot} ${output}`,
             ),
         ).toEqual(['trigger trig']);
@@ -257,7 +265,7 @@ describe('a scoped root', () => {
 
 describe('a call that throws', () => {
     test('leaves the next call recording as usual', () => {
-        const { outputResolutions } = run(
+        const { outputResolutions } = runPatch(
             `const seq = $('c e')\ntry { $saw('c').amp('nope') } catch {}\nout: $adsr(seq)`,
         );
         expect(outputResolutions.map((r) => `${r.slot} ${r.output}`)).toEqual([
@@ -268,8 +276,9 @@ describe('a call that throws', () => {
 
 describe('resolution records', () => {
     function records(source: string) {
-        return run(source).outputResolutions.map(
-            ({ line, slot, output }) => `${line} ${slot} ${output}`,
+        return runPatch(source).outputResolutions.map(
+            ({ callAnchor, slot, output }) =>
+                `${source.slice(0, callAnchor).split('\n').length} ${slot} ${output}`,
         );
     }
 

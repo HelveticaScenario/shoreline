@@ -6,23 +6,13 @@
  */
 
 import { describe, expect, test } from 'vitest';
-import schemas from '@modular/core/schemas.json';
-import { executePatchScript } from '../executor';
-
-const EXECUTION_OPTIONS = {
-    sampleRate: 48_000,
-    workspaceRoot: '/workspace',
-} as const;
-
-function run(source: string) {
-    return executePatchScript(source, schemas, EXECUTION_OPTIONS);
-}
+import { runPatch } from './runPatch';
 
 type Cable = { module: string; port: string; lane?: number };
 
 /** The cables feeding `param` of the first module of `moduleType`. */
 function cables(source: string, moduleType: string, param: string): Cable[] {
-    const module = run(source).patch.modules.find(
+    const module = runPatch(source).patch.modules.find(
         (m) => m.moduleType === moduleType,
     );
     const value = (module!.params as Record<string, unknown>)[param];
@@ -148,7 +138,7 @@ describe('concat', () => {
     });
 
     test('a $trackTap joins its audio and its controls', () => {
-        const { patch } = run(
+        const { patch } = runPatch(
             `const tap = $trackTap('a').concat($trackTap('b'))
              out: $mix(tap)
              out2$2m: $mix(tap.level)
@@ -164,7 +154,7 @@ describe('concat', () => {
 
     test('a ranged collection does not join one without a range', () => {
         expect(() =>
-            run(`out: $sine('1hz').range(0, 5).concat($c($saw('c')))`),
+            runPatch(`out: $sine('1hz').range(0, 5).concat($c($saw('c')))`),
         ).toThrow(/same type/);
     });
 });

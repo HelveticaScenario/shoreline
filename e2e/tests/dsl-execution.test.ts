@@ -4,16 +4,10 @@
  * Verifies the core workflow: type DSL → execute → audio runs.
  */
 
-import { test, expect, openUntitledBuffer } from '../fixtures';
+import { test, expect, openUntitledBuffer, runInNewBuffer } from '../fixtures';
 
 test.describe('DSL execution', () => {
     test('can set editor value via test API', async ({ window }) => {
-        // Wait for the app to fully load
-        await window.waitForTimeout(3000);
-
-        const hasTestAPI = await window.evaluate(() => !!window.__TEST_API__);
-        test.skip(!hasTestAPI, '__TEST_API__ not available');
-
         await openUntitledBuffer(window);
 
         await window.evaluate(() => {
@@ -23,99 +17,43 @@ test.describe('DSL execution', () => {
         const value = await window.evaluate(() => {
             return window.__TEST_API__!.getEditorValue();
         });
-        expect(value).toContain('test code');
+        expect(value).toBe('// test code');
     });
 
-    test('execute simple sine patch', async ({ window }) => {
-        await window.waitForTimeout(3000);
+    test('a sine patch runs and applies its oscillator', async ({ window }) => {
+        const result = await runInNewBuffer(window, 'out: $sine($hzToV(440))');
 
-        const hasTestAPI = await window.evaluate(() => !!window.__TEST_API__);
-        test.skip(!hasTestAPI, '__TEST_API__ not available');
-
-        await openUntitledBuffer(window);
-
-        // Set a simple sine patch
-        await window.evaluate(() => {
-            window.__TEST_API__!.setEditorValue('out: $sine($hzToV(440))');
-        });
-
-        // Execute the patch
-        await window.evaluate(() => window.__TEST_API__!.executePatch());
-
-        // Wait for execution to complete
-        await window.waitForTimeout(2000);
-
-        // Check that clock is running (audio is active)
-        const running = await window.evaluate(() => {
-            return window.__TEST_API__!.isClockRunning();
-        });
-        expect(running).toBe(true);
+        expect(result.success).toBe(true);
+        expect(
+            result.appliedPatch.modules.map(
+                (m: { moduleType: string }) => m.moduleType,
+            ),
+        ).toContain('$sine');
     });
 
-    test('executed patch produces last result', async ({ window }) => {
-        await window.waitForTimeout(3000);
+    test('a scoped sine fills its scope with the full swing', async ({
+        window,
+    }) => {
+        const result = await runInNewBuffer(
+            window,
+            'out: $sine($hzToV(440)).scope()',
+        );
+        expect(result.success).toBe(true);
 
-        const hasTestAPI = await window.evaluate(() => !!window.__TEST_API__);
-        test.skip(!hasTestAPI, '__TEST_API__ not available');
-
-        await openUntitledBuffer(window);
-
-        await window.evaluate(() => {
-            window.__TEST_API__!.setEditorValue('out: $sine($hzToV(440))');
-        });
-
-        await window.evaluate(() => window.__TEST_API__!.executePatch());
-        await window.waitForTimeout(2000);
-
-        const result = await window.evaluate(() => {
-            return window.__TEST_API__!.getLastPatchResult();
-        });
-
-        // Result should exist and indicate success
-        if (result) {
-            expect(result.success).toBe(true);
-        }
-    });
-
-    test('scope data is available after execution', async ({ window }) => {
-        await window.waitForTimeout(3000);
-
-        const hasTestAPI = await window.evaluate(() => !!window.__TEST_API__);
-        test.skip(!hasTestAPI, '__TEST_API__ not available');
-
-        await openUntitledBuffer(window);
-
-        // Execute a patch with a scope
-        await window.evaluate(() => {
-            window.__TEST_API__!.setEditorValue(
-                'out: $sine($hzToV(440)).scope()',
-            );
-        });
-
-        await window.evaluate(() => window.__TEST_API__!.executePatch());
-        await window.waitForTimeout(2000);
-
-        const scopeData = await window.evaluate(() => {
-            return window.__TEST_API__!.getScopeData();
-        });
-
-        // Scope data should be an array (may be empty if no scopes configured)
-        expect(Array.isArray(scopeData)).toBe(true);
-    });
-
-    test('audio health is available', async ({ window }) => {
-        await window.waitForTimeout(3000);
-
-        const hasTestAPI = await window.evaluate(() => !!window.__TEST_API__);
-        test.skip(!hasTestAPI, '__TEST_API__ not available');
-
-        await openUntitledBuffer(window);
-
-        const health = await window.evaluate(() => {
-            return window.__TEST_API__!.getAudioHealth();
-        });
-
-        // Health should be an object with budget info
-        expect(health).toBeDefined();
+        // A sine swings ±5 V.
+        await expect
+            .poll(() =>
+                window.evaluate(async () => {
+                    const scopes = await window.__TEST_API__!.getScopeData();
+                    return Math.max(
+                        0,
+                        ...scopes.map(
+                            ([, , stats]: [unknown, unknown, any]) =>
+                                stats.peakToPeak,
+                        ),
+                    );
+                }),
+            )
+            .toBeCloseTo(10, 0);
     });
 });

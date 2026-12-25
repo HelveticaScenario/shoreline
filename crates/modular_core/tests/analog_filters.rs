@@ -10,10 +10,12 @@ use serde_json::{Value, json};
 
 mod block_common;
 mod common;
-mod drum_common;
 use block_common::{LANES, check_connections_agree, poly_cable};
 use common::{finite_peak, render_ports};
-use drum_common::voct as hz;
+
+fn hz(hz: f32) -> f32 {
+    (hz / 261.625_58).log2()
+}
 
 const SAMPLE_RATE: f32 = 48_000.0;
 

@@ -3,6 +3,7 @@ import { OUT_PAN_RANGE } from '../../shared/dsl/controlRanges';
 import type { VuMeterDef, VuMeterGhost } from '../../shared/dsl/vuMeterTypes';
 import { METER_PAD_CSS, meterNormToDb } from '../app/vuMeter';
 import type { MixerController } from '../mixer/MixerController';
+import { useMixerRemoteLocks } from './useMixerRemoteLocks';
 import {
     controlTooltip,
     isJumpGesture,
@@ -153,7 +154,12 @@ export function VuMeter({
         };
     }, [mixer, output.key, output.moduleId, output.channels]);
 
-    const faderEnabled = output.gain.moduleId !== null;
+    const { gain: gainRemoteLock, pan: panRemoteLock } = useMixerRemoteLocks(
+        mixer,
+        output.key,
+    );
+
+    const faderEnabled = output.gain.moduleId !== null && !gainRemoteLock;
 
     const handleFaderDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
         // Right presses belong to the contextmenu (reset/revert) gesture.
@@ -164,12 +170,15 @@ export function VuMeter({
         e.currentTarget.setPointerCapture(e.pointerId);
         const codeOnly = isCodeOnly(e);
         faderDragRef.current = { codeOnly };
+        if (!codeOnly) {
+            mixer.edits.setControlLock(output.key, 'gain', true);
+        }
         mixer.gain.change(output.key, eventToDb(e), codeOnly);
     };
 
     const handleFaderMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
         const drag = faderDragRef.current;
-        if (drag) {
+        if (drag && !gainRemoteLock) {
             mixer.gain.change(output.key, eventToDb(e), drag.codeOnly);
         }
     };
@@ -180,9 +189,17 @@ export function VuMeter({
     // a normal pointerup is a no-op (the drag ref is already null).
     const handleFaderUp = () => {
         const drag = faderDragRef.current;
-        if (drag) {
-            faderDragRef.current = null;
-            mixer.gain.commit(output.key, drag.codeOnly);
+        if (!drag) {
+            return;
+        }
+        faderDragRef.current = null;
+        if (gainRemoteLock) {
+            mixer.edits.cancelDrag(output.key, 'gain');
+            return;
+        }
+        mixer.gain.commit(output.key, drag.codeOnly);
+        if (!drag.codeOnly) {
+            mixer.edits.setControlLock(output.key, 'gain', false);
         }
     };
 
@@ -269,11 +286,14 @@ export function VuMeter({
                             step={0.1}
                             resetValue={0}
                             locked={output.pan.locked}
+                            remoteLock={panRemoteLock}
                             detent
                             title={
-                                output.pan.locked
-                                    ? 'Pan (signal-controlled)'
-                                    : `Pan ${output.pan.value} (drag; ⌃/⌘ drag: edit code only; right-click: center; ⌃/⌘ right-click: revert)`
+                                panRemoteLock
+                                    ? `Pan — being controlled by ${panRemoteLock.name}`
+                                    : output.pan.locked
+                                      ? 'Pan (signal-controlled)'
+                                      : `Pan ${output.pan.value} (drag; ⌃/⌘ drag: edit code only; right-click: center; ⌃/⌘ right-click: revert)`
                             }
                         />
                     )}
@@ -318,13 +338,26 @@ export function VuMeter({
                         ref={canvasRef}
                         className={`vu-meter-canvas${
                             faderEnabled ? ' vu-meter-canvas--fader' : ''
-                        }${output.gain.locked ? ' vu-meter-canvas--locked' : ''}`}
+                        }${output.gain.locked ? ' vu-meter-canvas--locked' : ''}${
+                            gainRemoteLock
+                                ? ' vu-meter-canvas--peer-locked'
+                                : ''
+                        }`}
+                        style={
+                            gainRemoteLock
+                                ? ({
+                                      '--lock-color': gainRemoteLock.color,
+                                  } as React.CSSProperties)
+                                : undefined
+                        }
                         title={
-                            output.gain.locked
-                                ? 'Gain (signal-controlled)'
-                                : faderEnabled
-                                  ? 'Gain (drag; ⌃/⌘ drag: edit code only; right-click: reset; ⌃/⌘ right-click: revert)'
-                                  : undefined
+                            gainRemoteLock
+                                ? `Gain — being controlled by ${gainRemoteLock.name}`
+                                : output.gain.locked
+                                  ? 'Gain (signal-controlled)'
+                                  : faderEnabled
+                                    ? 'Gain (drag; ⌃/⌘ drag: edit code only; right-click: reset; ⌃/⌘ right-click: revert)'
+                                    : undefined
                         }
                         onPointerDown={handleFaderDown}
                         onPointerMove={handleFaderMove}
