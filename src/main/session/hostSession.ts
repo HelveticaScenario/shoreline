@@ -161,7 +161,6 @@ export class HostSession implements HostRpcTarget {
             },
             onPathRenamed: (oldNorm, newNorm) => {
                 this.runner.cancelRunOn(oldNorm);
-                this.peerRegistry.remapPaths(oldNorm, newNorm);
                 this.playback.remapPath(oldNorm, newNorm);
                 this.slotClaims.remapFacets(oldNorm, newNorm);
                 this.controlQueue.remapPaths(oldNorm, newNorm);
@@ -175,6 +174,9 @@ export class HostSession implements HostRpcTarget {
                     oldPath: oldNorm,
                     type: 'pathRenamed',
                 });
+                // Last, as it sends cursors in files the guests must already
+                // know under their new paths.
+                this.peerRegistry.remapPaths(oldNorm, newNorm);
             },
             onWorkspaceRefreshed: (tree, manifest) => {
                 this.fileTree = tree;
@@ -223,6 +225,7 @@ export class HostSession implements HostRpcTarget {
                     ...this.editors.getState(),
                 }),
                 isDisposed: () => this.disposed,
+                onCursor: (event) => this.bridge.onCursor?.(event),
                 onGuestAdmitted: (peerId, guest) =>
                     registerHostRpcResponders(this, peerId, guest),
                 onGuestControl: (peerId, msg) =>
@@ -231,7 +234,6 @@ export class HostSession implements HostRpcTarget {
                     handleGuestYjsSync(this.docs, peerId, guest, msg);
                 },
                 onPeerDisconnected: (peerId) => {
-                    this.bridge.onCursor?.({ cursor: null, peerId });
                     this.assetBarrier.handlePeerDisconnected(peerId);
                     this.slotClaims.releaseLocksOf(peerId);
                     for (const release of this.heldGates.releaseAll(peerId)) {
@@ -438,19 +440,7 @@ export class HostSession implements HostRpcTarget {
         if (normalized?.filePath) {
             this.editors.setActiveEditor(normalized.filePath);
         }
-        this.peerRegistry.updatePeerActiveFile(
-            this.peerRegistry.selfId,
-            normalized?.filePath,
-        );
-        this.bridge.onCursor?.({
-            cursor: normalized,
-            peerId: this.peerRegistry.selfId,
-        });
-        this.peerRegistry.broadcastControlBestEffort({
-            cursor: normalized,
-            peerId: this.peerRegistry.selfId,
-            type: 'cursor',
-        });
+        this.peerRegistry.setCursor(this.peerRegistry.selfId, normalized);
     }
 
     sendLiveControl(event: SessionControlApplyEvent): void {
@@ -511,6 +501,7 @@ export class HostSession implements HostRpcTarget {
     closeSharedEditor(relativePath: string): void {
         const normalized = normalizeRelativePath(relativePath);
         this.editors.close(normalized, () => {
+            this.peerRegistry.dropCursorsIn(normalized);
             if (!isSessionUntitledPath(normalized)) {
                 return;
             }
@@ -623,10 +614,6 @@ export class HostSession implements HostRpcTarget {
             event,
             senderId,
         );
-    }
-
-    onCursor(peerId: string, cursor: RemoteCursorState | null): void {
-        this.bridge.onCursor?.({ cursor, peerId });
     }
 
     refreshWorkspace(): Promise<void> {

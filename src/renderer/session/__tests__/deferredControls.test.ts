@@ -73,10 +73,10 @@ describe('sessionBridge path normalization', () => {
     it('strips virtual .mts suffix from Monaco URIs while preserving .json and rejecting untitled buffers', () => {
         connectSession('/tmp/session-ws');
 
-        expect(unformatPath(formatPath('/tmp/session-ws/main.sl'))).toBe(
+        expect(unformatPath('/tmp/session-ws/main.sl.mts')).toBe(
             '/tmp/session-ws/main.sl',
         );
-        expect(unformatPath(formatPath('/tmp/session-ws/config.json'))).toBe(
+        expect(unformatPath('/tmp/session-ws/config.json')).toBe(
             '/tmp/session-ws/config.json',
         );
 

@@ -1,6 +1,10 @@
+import type { editor, IPosition } from 'monaco-editor';
 import type { CodeStyle } from '@shoreline/lang';
 import { computeSemanticControlCommit } from '../../shared/controlCommit';
-import type { SemanticControlIntent } from '../../shared/sessionTypes';
+import type {
+    RemoteCursorState,
+    SemanticControlIntent,
+} from '../../shared/sessionTypes';
 import { unformatPath } from '../components/monaco/monacoHelpers';
 import { fromSessionBufferPath } from './sessionBridge';
 import type { PreviewOptions } from './yjsPreviewOps';
@@ -46,6 +50,22 @@ export function setSessionEditorBinding(
     binding: SessionEditorBinding | null,
 ): void {
     editorBinding = binding;
+}
+
+const docListeners = new Set<() => void>();
+
+/** Hear of every change to a buffer's `Y.Doc`, and of its text first loading. */
+export function subscribeSessionDocs(listener: () => void): () => void {
+    docListeners.add(listener);
+    return () => {
+        docListeners.delete(listener);
+    };
+}
+
+export function notifySessionDocChanged(): void {
+    for (const listener of docListeners) {
+        listener();
+    }
 }
 
 function bufferIdOf(pathOrBufferId: string): string {
@@ -129,4 +149,17 @@ export function resolveSessionRelPos(
     bytes: readonly number[] | undefined,
 ): number | null {
     return editorBinding?.resolveRelPos(bufferIdOf(bufferPath), bytes) ?? null;
+}
+
+/** Where `cursor` is in `model`, its file's model. Null while the shared text
+ *  has yet to load or to reach the cursor. */
+export function cursorPosition(
+    model: editor.ITextModel,
+    cursor: RemoteCursorState,
+): IPosition | null {
+    if (!cursor.relPos) {
+        return model.validatePosition(cursor);
+    }
+    const offset = resolveSessionRelPos(cursor.filePath, cursor.relPos);
+    return offset === null ? null : model.getPositionAt(offset);
 }

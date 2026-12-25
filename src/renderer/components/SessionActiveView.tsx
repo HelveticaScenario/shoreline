@@ -1,5 +1,6 @@
 import { Check, Copy, Dices, LogOut, Radio, UserCheck, X } from 'lucide-react';
 import type { SessionSnapshot } from '../../shared/sessionTypes';
+import { SessionPeerRow } from './SessionPeerRow';
 import { Button, IconButton, TextInput } from './ui';
 import './SessionActiveView.css';
 
@@ -147,38 +148,13 @@ export function SessionActiveView({
                     </span>
                 </div>
                 <ul className="session-peer-list">
-                    {snapshot.peers.map((peer) => {
-                        const isSelf = peer.id === snapshot.selfId;
-                        return (
-                            <li key={peer.id} className="session-peer-row">
-                                <span
-                                    className="session-peer-dot"
-                                    style={{
-                                        backgroundColor: peer.color,
-                                    }}
-                                />
-                                <div className="session-peer-info">
-                                    <span className="session-peer-name">
-                                        {peer.name}
-                                        {isSelf && (
-                                            <span className="session-peer-self">
-                                                {' '}
-                                                (you)
-                                            </span>
-                                        )}
-                                    </span>
-                                    {peer.activeFile && (
-                                        <span className="session-peer-file">
-                                            {peer.activeFile}
-                                        </span>
-                                    )}
-                                </div>
-                                <span className="session-peer-role">
-                                    {peer.role === 'host' ? 'Host' : 'Guest'}
-                                </span>
-                            </li>
-                        );
-                    })}
+                    {snapshot.peers.map((peer) => (
+                        <SessionPeerRow
+                            key={peer.id}
+                            peer={peer}
+                            isSelf={peer.id === snapshot.selfId}
+                        />
+                    ))}
                 </ul>
             </div>
 

@@ -1,0 +1,20 @@
+.follow-indicator {
+    position: absolute;
+    bottom: var(--space-4);
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 5;
+    max-width: 40%;
+    border-radius: var(--radius-pill);
+}
+
+.follow-indicator svg {
+    flex-shrink: 0;
+}
+
+.follow-indicator-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    /* Room for descenders, which `overflow` would clip. */
+    line-height: var(--leading-tight);
+}

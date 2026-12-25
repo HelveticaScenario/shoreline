@@ -185,7 +185,8 @@ export interface SessionChannels {
     readonly assetsChannel: ProtomuxChannel;
     readonly rpc: ProtomuxRPC;
     sendControl: (msg: ControlMessage) => boolean;
-    /** Drop non-critical frames (like cursor telemetry) when the transport is backpressured. */
+    /** Drop a message a later one makes up for, such as a control's value
+     *  during a drag, when the transport is backpressured. */
     sendControlBestEffort: (msg: ControlMessage) => boolean;
     sendYjs: (msg: YjsWireMessage) => boolean;
     sendAssetChunk: (msg: AssetChunkMessage) => boolean;

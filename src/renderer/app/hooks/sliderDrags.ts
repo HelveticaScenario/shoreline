@@ -83,8 +83,8 @@ function sendLiveSlider({ bufferPath, group, label, value }: LiveSliderValue) {
  * until it lands in the shared doc.
  */
 export class SliderDrags {
-    /** The originating session slider during a drag, so an unmount commit
-     *  triggered by switching tabs still targets the right buffer. */
+    /** The session slider being dragged, for a run or another slider's
+     *  gesture to land early and a peer that wins its lock to cancel. */
     private session: SessionSliderDrag | null = null;
     /** Active control lock currently held by this user in a session. */
     private lock: { bufferPath: string; controlId: string } | null = null;

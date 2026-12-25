@@ -9,7 +9,7 @@ import {
     subscribeSessionBridge,
     subscribeSessionCursors,
 } from './sessionBridge';
-import type { YjsModelBinding } from './yjsModelBinding';
+import { cursorPosition, resolveSessionRelPos } from './sessionEditorBinding';
 
 const STYLE_ELEMENT_ID = 'shoreline-remote-cursors-style';
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -109,7 +109,6 @@ export class RemoteCursorOverlay {
     constructor(
         private readonly editorInstance: editor.IStandaloneCodeEditor,
         private readonly monaco: Monaco,
-        private readonly binding: Pick<YjsModelBinding, 'resolveRelPos'>,
     ) {
         RemoteCursorOverlay.activeInstances += 1;
         this.decorations = editorInstance.createDecorationsCollection([]);
@@ -164,32 +163,16 @@ export class RemoteCursorOverlay {
         styleEl.textContent = rules.join('\n');
     }
 
-    private resolvePosition(
-        model: editor.ITextModel,
-        relPath: string,
-        cursor: RemoteCursorState,
-    ): { lineNumber: number; column: number } {
-        const offset = this.binding.resolveRelPos(relPath, cursor.relPos);
-        if (offset !== null) {
-            return model.getPositionAt(offset);
-        }
-        return model.validatePosition({
-            column: cursor.column,
-            lineNumber: cursor.lineNumber,
-        });
-    }
-
     private resolveSelectionRange(
         model: editor.ITextModel,
-        relPath: string,
         cursor: RemoteCursorState,
     ): IRange | null {
-        const startOffset = this.binding.resolveRelPos(
-            relPath,
+        const startOffset = resolveSessionRelPos(
+            cursor.filePath,
             cursor.selectionStartRelPos,
         );
-        const endOffset = this.binding.resolveRelPos(
-            relPath,
+        const endOffset = resolveSessionRelPos(
+            cursor.filePath,
             cursor.selectionEndRelPos,
         );
         if (startOffset !== null && endOffset !== null) {
@@ -249,7 +232,8 @@ export class RemoteCursorOverlay {
                 continue;
             }
             const id = safeCssId(peer.id);
-            const pos = this.resolvePosition(model, relPath, cursor);
+            const pos =
+                cursorPosition(model, cursor) ?? model.validatePosition(cursor);
             decorations.push({
                 options: {
                     afterContentClassName: `remote-caret-${id}`,
@@ -265,7 +249,7 @@ export class RemoteCursorOverlay {
                 ),
             });
 
-            const selRange = this.resolveSelectionRange(model, relPath, cursor);
+            const selRange = this.resolveSelectionRange(model, cursor);
             if (selRange) {
                 decorations.push({
                     options: {

@@ -38,7 +38,7 @@ import {
     sliderControlLockId,
 } from '../../../shared/controlLockIds';
 import { startSession } from './sessionFixture';
-import { waitFor, type Peer } from './sessionPeers';
+import { settle, waitFor, type Peer } from './sessionPeers';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
 
@@ -53,9 +53,6 @@ const THIRD = "pad: $tri('e3')\n";
 const CUTOFF_GROUP = ['cutoff'];
 const CUTOFF_LOCK = sliderControlLockId(CUTOFF_GROUP, 'cutoff');
 const BASS_GAIN_LOCK = mixerControlLockId('bass', 'gain');
-
-/** Long enough for any message in flight to cross both IPC hops and the swarm. */
-const settle = () => new Promise((r) => setTimeout(r, 20));
 
 let cleanup: (() => Promise<void>) | null = null;
 afterEach(async () => {
@@ -331,6 +328,15 @@ describe('two renderers in one session', () => {
             "the guest's preview leaves the host",
         );
         expect(host.manager.getDocContent('main.sl')).toBe(MAIN);
+    });
+
+    it('opens no tab for a file unwanted by the time it has loaded', async () => {
+        const { guest } = await inSession();
+        await guest.run(() =>
+            guest.ui.session.openSessionPath('third.sl', false, () => false),
+        );
+        await settle();
+        expect(guest.ui.files.buffers).toHaveLength(1);
     });
 
     it('keeps the tabs both peers open at once through the snapshots racing them', async () => {
