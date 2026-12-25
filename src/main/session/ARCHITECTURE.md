@@ -60,6 +60,10 @@ editor → renderer's document → main → host → every other guest with the 
 that counts, and only the host writes files to disk (`hostFileStore.ts`). A file
 that changes on the host's disk during a session counts as the host's edit.
 
+The renderer changes only the parts of its text that a peer's edit changes, and
+goes on tracking places in the rest, so everyone's playing steps stay highlighted
+when one person formats the patch (`src/renderer/session/yjsModelOps.ts`).
+
 The editor uses a Yjs document outside a session too, so undo works the same
 alone and together: it takes back only your own edits.
 

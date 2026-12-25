@@ -15,7 +15,7 @@ export function findModules(patch: PatchGraph, moduleType: string) {
     );
 }
 
-/** The params of the first module of `moduleType`, without argument spans. */
+/** The params of the first module of `moduleType`. */
 export function params(
     patch: PatchGraph,
     moduleType: string,
@@ -24,30 +24,12 @@ export function params(
     if (!module) {
         throw new Error(`the patch builds no ${moduleType}`);
     }
-    return stripSpans(module.params) as Record<string, unknown>;
+    return module.params;
 }
 
 /** A cable from lane `lane` of `module`'s `port`, as a param holds it. */
 export function cable(module: string, port = 'output', lane = 0) {
     return { lane, module, port, type: 'cable' };
-}
-
-/** `value` without its `__argument_spans`, which depend on the source text
- *  rather than the graph. */
-export function stripSpans(value: unknown): unknown {
-    if (Array.isArray(value)) {
-        return value.map(stripSpans);
-    }
-    if (value && typeof value === 'object') {
-        const out: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(value)) {
-            if (k !== '__argument_spans') {
-                out[k] = stripSpans(v);
-            }
-        }
-        return out;
-    }
-    return value;
 }
 
 /** $signal modules the DSL lifted from plain values, without the built-in

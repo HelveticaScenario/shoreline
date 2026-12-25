@@ -44,6 +44,23 @@ describe('buildPatchDocumentTree', () => {
         ]);
     });
 
+    it('gives each slot of a key its own ID', () => {
+        const { slots } = treeOf(
+            '$sine(1)',
+            '$sine(2)',
+            ')',
+            'a: $saw(1)',
+            ')',
+        );
+        expect(slots.map(({ id, key }) => [id, key])).toEqual([
+            ['call:$sine', 'call:$sine'],
+            ['call:$sine#1', 'call:$sine'],
+            ['broken:0', 'broken'],
+            ['track:a', 'track:a'],
+            ['broken:1', 'broken'],
+        ]);
+    });
+
     it('declares the `var`s inside a statement', () => {
         const tree = treeOf(
             'if (true) { var note = "c4"; var lfo = $sine(0.5) }',

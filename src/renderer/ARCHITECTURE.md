@@ -68,8 +68,22 @@ What a patch shows inside its code has two parts:
   `inlinePanel/zoneHost.ts`), and follow their anchors.
 
 Playing pattern steps are decorations too
-(`components/monaco/moduleStateTracking.ts`), and so are the marks on code that
-differs from what is playing (`components/patchEditor/useSlotDiffHighlights.ts`).
+(`components/monaco/moduleStateTracking.ts`). A run's result says where its patterns
+are in the text that ran. Once the patch plays, each step's place is carried over the
+edits made since, and follows later edits as anchors do
+(`components/monaco/stepAnchors.ts`). A step that no longer reads as it did when it
+ran has no highlight until an undo puts it back: it is then looked for from the text
+before it was lost, and from the text that ran. Places go from statement to statement
+(`components/monaco/statementCarry.ts`), and only where it is sure which one a
+statement is: no highlight is better than one on a statement that isn't playing. After
+an edit that reaches past one line, such as sorting lines or a session's text put in
+place of the model's, where Monaco moved a step is not enough: it must be in the
+statement it was in. Only text that does not parse, such as a line commented out, has
+no statements to go by. There a step goes where Monaco moved it, when the text around it
+moved the same way.
+
+The marks on code that differs from what is playing
+(`components/patchEditor/useSlotDiffHighlights.ts`) are decorations as well.
 
 ## Pressing Update
 

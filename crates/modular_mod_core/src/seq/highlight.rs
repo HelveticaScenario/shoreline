@@ -5,9 +5,9 @@
 //! state. The audio thread writes only the live part — the active span ranges
 //! per pattern source — into a pre-allocated [`SeqHighlightState`] (the module's
 //! [`ModuleLiveState`]). The main thread holds the parts that don't change while
-//! playing ([`SeqHighlightMeta`]: `argument_spans` and each source's `source`
-//! and `all_spans`, the module's [`ModuleStateMeta`]) and builds the editor JSON
-//! on poll. [`seq_state_builder`] wires both halves into the registry.
+//! playing ([`SeqHighlightMeta`]: each source's `source` and `all_spans`, the
+//! module's [`ModuleStateMeta`]) and builds the editor JSON on poll.
+//! [`seq_state_builder`] wires both halves into the registry.
 
 use std::any::Any;
 
@@ -33,7 +33,7 @@ pub struct SeqHighlightState {
     /// Active span count per source (`<= MAX_SEQ_HIGHLIGHT_SPANS`). A source with
     /// no active spans this callback has count `0`.
     pub span_counts: [u32; MAX_SEQ_SOURCES],
-    /// `[start, end)` document offsets of active spans, per source.
+    /// `[start, end)` offsets of active spans in each source's text.
     pub spans: [[(u32, u32); MAX_SEQ_HIGHLIGHT_SPANS]; MAX_SEQ_SOURCES],
 }
 
@@ -94,9 +94,6 @@ impl ModuleLiveState for SeqHighlightState {
 /// patch params (see [`seq_state_builder`]) and paired with the live
 /// [`SeqHighlightState`] on poll.
 pub struct SeqHighlightMeta {
-    /// The module's `__argument_spans` (document offsets from the editor), or
-    /// `Null` if the patch carried none.
-    pub argument_spans: Value,
     /// One entry per pattern source, in order.
     pub sources: Vec<SeqSourceHighlight>,
 }
@@ -113,9 +110,9 @@ pub struct SeqSourceHighlight {
 
 impl ModuleStateMeta for SeqHighlightMeta {
     /// Pair this metadata with a live span snapshot to produce the editor JSON.
-    /// Shape: `{ "argument_spans": {...}, "param_spans": { <key>: { spans,
-    /// source, all_spans } } }`. Returns `Null` if `live` is not a
-    /// [`SeqHighlightState`] (cannot happen — the builder pairs the two halves).
+    /// Shape: `{ "param_spans": { <key>: { spans, source, all_spans } } }`.
+    /// Returns `Null` if `live` is not a [`SeqHighlightState`] (cannot happen —
+    /// the builder pairs the two halves).
     fn build_json(&self, live: &dyn ModuleLiveState) -> Value {
         let Some(pod) = live.as_any().downcast_ref::<SeqHighlightState>() else {
             return Value::Null;
@@ -136,10 +133,7 @@ impl ModuleStateMeta for SeqHighlightMeta {
                 }),
             );
         }
-        json!({
-            "argument_spans": self.argument_spans,
-            "param_spans": Value::Object(param_spans),
-        })
+        json!({ "param_spans": param_spans })
     }
 }
 
@@ -155,11 +149,6 @@ impl ModuleStateMeta for SeqHighlightMeta {
 pub fn seq_state_builder(
     params: &Value,
 ) -> Option<(Box<dyn ModuleLiveState>, Box<dyn ModuleStateMeta>)> {
-    let argument_spans = params
-        .get("__argument_spans")
-        .cloned()
-        .unwrap_or(Value::Null);
-
     let pattern_json = params.get("pattern")?.clone();
     let pattern: super::seq_value::SeqPatternParam =
         deserr::deserialize::<_, _, modular_runtime::param_errors::ModuleParamErrors>(pattern_json)
@@ -175,7 +164,7 @@ pub fn seq_state_builder(
     };
 
     // A single non-chained source is keyed `"pattern"`; chained sources are
-    // keyed `"pattern.{i}"` to match the argument-span analyzer's per-link keys.
+    // keyed `"pattern.{i}"`, as the DSL keys where each is written in the patch.
     // The single-source case has exactly one element in `per_source`.
     let single = !pattern.is_multi_source() && num_sources == 1;
     let mut sources = Vec::with_capacity(num_sources);
@@ -187,9 +176,6 @@ pub fn seq_state_builder(
         };
         sources.push(make_source(key, meta));
     }
-    let meta = SeqHighlightMeta {
-        argument_spans,
-        sources,
-    };
+    let meta = SeqHighlightMeta { sources };
     Some((Box::new(SeqHighlightState::default()), Box::new(meta)))
 }

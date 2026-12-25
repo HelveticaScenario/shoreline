@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'The steps a pattern is playing stay highlighted in the right place when anyone formats or edits the patch, alone or in a session, even while an update waits for its bar. A step you change stops lighting up until you press Update or undo the change.'
+time: 2026-12-21T22:29:00.000000-05:00

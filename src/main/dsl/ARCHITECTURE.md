@@ -74,11 +74,14 @@ The engine gives each new module the state of the old one with the same ID, such
 its phase, unless told that the ID changed. `src/main/patchSimilarityRemap.ts`
 works out those changes:
 
-1. It compares modules of the same name and type by their parameters and by what
+1. A name that is gone was renamed to a new one whose modules are alike as a whole,
+   so a renamed track keeps its state. Two that are equally alike go in the order
+   they are written.
+2. It compares modules of the same name and type by their parameters and by what
    reads them, and picks the best set of pairs.
-2. Named modules left over are compared across names, so a renamed track keeps
-   its state. State never moves between two names that both patches have.
-3. A weak match, or one barely better than the next, is dropped.
+3. Named modules left over are compared across names, so a module moved into a new
+   const keeps its state. State never moves between two names that both patches have.
+4. A weak match, or in steps 2 and 3 one barely better than the next, is dropped.
 
 The graph keeps its new IDs and carries the old-to-new pairs beside them. Matching
 happens only within one buffer. Playing a different buffer skips it and restarts
@@ -90,11 +93,13 @@ Each factory call reads the JavaScript stack to find the patch's own frame
 (`captureSourceLocation.ts`). `PatchPositions` in `src/lang/sourceMap.ts` turns that
 into an offset in the patch. The offset gives an error its line, and places scopes
 and panels beside their code. It also finds the call's literals in the run table.
-Their spans travel in the module's parameters, so that notes can light up as they
-play.
+The run's result gives the spans of its patterns' literals to the editor, so that
+notes can light up as they play.
 
 A session run plays merged text that may differ from the text in the editor, so
-`slots/locationRemap.ts` moves every location onto what the editor holds.
+`slots/locationRemap.ts` moves every other location onto what the editor holds. The
+pattern spans stay in the text that ran and come with it, and the editor carries each
+step onto its own text (`src/renderer/components/monaco/stepAnchors.ts`).
 
 ## Tracks, buses and groups
 

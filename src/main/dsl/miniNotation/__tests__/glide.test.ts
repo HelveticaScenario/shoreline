@@ -2,7 +2,7 @@ import { isKind } from './kinds';
 import { describe, expect, test } from 'vitest';
 
 import { $, $arrange, MiniParseError } from '../index';
-import { patternPayload } from '../../patterns';
+import { patternPayload, patternSpans } from '../../patterns';
 
 describe('.glide builder', () => {
     test('$(...).glide(g) builds a GlidePattern wrapping the inner pattern', () => {
@@ -24,16 +24,12 @@ describe('.glide builder', () => {
     });
 
     test('only a string glide appends an argument span', () => {
-        expect(
-            patternPayload($('c4 e4').glide(0.1)).argument_spans,
-        ).toHaveLength(1);
-        expect(
-            patternPayload($('c4 e4').glide('0 0.1')).argument_spans,
-        ).toHaveLength(2);
+        expect(patternSpans($('c4 e4').glide(0.1))).toHaveLength(1);
+        expect(patternSpans($('c4 e4').glide('0 0.1'))).toHaveLength(2);
         const chained = patternPayload(
             $('0 2 4').scale('c(maj)').trans('0 5').glide('0.1'),
         );
-        expect(chained.argument_spans).toHaveLength(3);
+        expect(patternSpans(chained)).toHaveLength(3);
     });
 
     test('curve and mode default to linear, in', () => {
@@ -47,7 +43,7 @@ describe('.glide builder', () => {
         expect(r.curve).toBe('expo');
         expect(r.mode).toBe('inOut');
         // Curve and mode are plain strings, never highlightable sources.
-        expect(r.argument_spans).toHaveLength(2);
+        expect(patternSpans(r)).toHaveLength(2);
     });
 
     test('rejects unknown curves and modes', () => {
@@ -69,7 +65,6 @@ describe('.glide builder', () => {
         const r = patternPayload($('c4').glide('0 0.1'));
         expect(Object.keys(r).sort()).toEqual([
             '__kind',
-            'argument_spans',
             'curve',
             'length',
             'mode',
@@ -92,7 +87,7 @@ describe('.glide composition', () => {
         expect(r2.__kind).toBe('FastPattern');
         expect(isKind(r2.pattern, 'GlidePattern')).toBe(true);
         // Inner pattern span + glide span carry through the outer wrapper.
-        expect(r2.argument_spans).toHaveLength(2);
+        expect(patternSpans(r2)).toHaveLength(2);
     });
 
     test('works on scale patterns and $arrange patterns, and as arrange sections', () => {
@@ -110,6 +105,6 @@ describe('.glide composition', () => {
         );
         expect(r.sections[0].pattern.__kind).toBe('GlidePattern');
         // (c4 + glide) + e4 = 3 flat spans.
-        expect(r.argument_spans).toHaveLength(3);
+        expect(patternSpans(r)).toHaveLength(3);
     });
 });

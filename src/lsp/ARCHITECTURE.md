@@ -113,7 +113,9 @@ How much is proven depends on the edit:
   quotes, or put a control in place of a value. One that adds a syntax error is
   not offered; the result is not type-checked.
 - **Formatting** (`formatting.ts`) runs Prettier and keeps the output only if it
-  parses as the same program with the same comments.
+  parses as the same program with the same comments. Its edits change only what
+  is between the words and symbols that stay (`src/lang/edits/tokenEdits.ts`), so
+  whatever the editor tracks in the code, such as a playing step, keeps its place.
 
 ## Compiling a run
 

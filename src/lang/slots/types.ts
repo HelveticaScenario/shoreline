@@ -21,13 +21,16 @@ export interface SlotDependencies {
 /** A top-level statement of the patch, or a stretch of text that does not parse. */
 export interface PatchSlotNode {
     /**
-     * Canonical slot ID: `<kind>:<key>` (`const:x`, `track:bass`,
-     * `setting:$setTempo`, `call:console.log`, `stmt:cfg`, `type:T`). A key
-     * that an earlier slot already has takes `#1`, `#2`, … by how many earlier
-     * slots share it, so an ID changes only when a slot with the same key is
-     * added or removed above it. Text that does not parse keeps the ID it
-     * would have when it does, as far as its text tells; otherwise it is
-     * `broken:<n>`.
+     * What the slot declares or does: `const:x`, `track:bass`,
+     * `setting:$setTempo`, `call:console.log`, `stmt:cfg`, `type:T`. Text that
+     * does not parse has the key it would have when it does, as far as its text
+     * tells; otherwise `broken`.
+     */
+    readonly key: string;
+    /**
+     * Canonical slot ID: the key, with `#1`, `#2`, … by how many earlier slots
+     * share it, so an ID changes only when a slot with the same key is added or
+     * removed above it. Broken text without a key of its own is `broken:<n>`.
      */
     readonly id: string;
     readonly kind: PatchSlotKind;

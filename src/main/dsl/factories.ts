@@ -7,7 +7,7 @@ import {
     CollectionWithRange,
 } from './GraphBuilder';
 import type { Channels } from '../../shared/dsl/channels';
-import type { PatchLocation, RunTableCall, SourceSpan } from '@shoreline/lang';
+import type { PatchLocation, SourceSpan } from '@shoreline/lang';
 import {
     chooseOutput,
     elementSlot,
@@ -19,24 +19,18 @@ import { ModuleTree, moduleTree } from './moduleTree';
 import { outputName } from './outputNames';
 import { markRoot, resolvableOutputs } from './outputResolution';
 import { processModuleSchema } from './paramsSchema';
-import { cycleSettings, isPatternPayload, patternPayload } from './patterns';
+import {
+    cycleSettings,
+    isPatternPayload,
+    patternPayload,
+    patternSpans,
+} from './patterns';
 import type { PatternPayload } from './miniNotation';
 import { attachKitLanes, kitSymbols } from './miniNotation/kit';
 import { isSignalGroupLike } from './signalGroups';
 import { signalParamsOf } from './signalParams';
 import { isDx7VoiceRef } from '../../shared/dx7Voice';
 import { captureSourceLocation, runningCallAt } from './captureSourceLocation';
-
-/**
- * Key used for internal metadata field storing argument source spans.
- * Must match modular_core::types::ARGUMENT_SPANS_KEY in Rust.
- */
-export const ARGUMENT_SPANS_KEY = '__argument_spans';
-
-/**
- * Type for argument spans attached to module params
- */
-export type ArgumentSpans = Record<string, SourceSpan>;
 
 /** A `wav` param value already resolved to the engine's reference. */
 function isWavRef(value: unknown): boolean {
@@ -67,45 +61,20 @@ function fileChannels(files: unknown[]): Channels {
 }
 
 /**
- * The editor spans of the sources of a pattern in param `paramName`, under
- * the keys the engine reports its highlights by: the param's name for a
- * `$(...)`, and `<param>.<i>` for source `i` of any other pattern, whose
- * flat `argument_spans` follow the engine's per-source order.
+ * The spans of the sources of a pattern in param `paramName`, under the keys
+ * the engine reports its highlights by: the param's name for a `$(...)`, and
+ * `<param>.<i>` for source `i` of any other pattern.
  */
-function patternArgumentSpans(
+function patternLiterals(
     paramName: string,
-    value: unknown,
-): ArgumentSpans {
-    if (!isPatternPayload(value)) {
-        return {};
-    }
-    const { argument_span: single, argument_spans: perSource } = value as {
-        argument_span?: SourceSpan;
-        argument_spans?: readonly SourceSpan[];
-    };
-    if (!perSource) {
-        return single ? { [paramName]: single } : {};
-    }
+    pattern: PatternPayload,
+): Record<string, SourceSpan> {
+    const isSingle = pattern.__kind === 'ParsedPattern';
     return Object.fromEntries(
-        perSource.flatMap((span, i) =>
-            span.start !== 0 || span.end !== 0
-                ? [[`${paramName}.${i}`, span]]
-                : [],
+        patternSpans(pattern).flatMap((span, i) =>
+            span ? [[isSingle ? paramName : `${paramName}.${i}`, span]] : [],
         ),
     );
-}
-
-/**
- * The spans of the literals given to the `kind` of call at `sourceLocation`.
- * A pattern's `$cycle` runs at the call that built the pattern, so one call
- * site can be asked for either kind.
- */
-function callSiteSpans(
-    sourceLocation: PatchLocation | undefined,
-    kind: RunTableCall['kind'],
-): RunTableCall['args'] | undefined {
-    const call = runningCallAt(sourceLocation);
-    return call?.kind === kind ? call.args : undefined;
 }
 
 /** The span of argument `argName` of the pattern-building call at `sourceLocation`. */
@@ -113,7 +82,8 @@ export function lookupArgumentSpan(
     sourceLocation: PatchLocation | undefined,
     argName: string,
 ): SourceSpan | undefined {
-    return callSiteSpans(sourceLocation, 'pattern')?.[argName];
+    const call = runningCallAt(sourceLocation);
+    return call?.kind === 'pattern' ? call.args[argName] : undefined;
 }
 
 /**
@@ -367,7 +337,6 @@ export class DSLContext {
 
         return (...args: any[]): ModuleReturn => {
             const sourceLocation = captureSourceLocation();
-            const argumentSpans = callSiteSpans(sourceLocation, 'module');
             const positionalArgs = schema.positionalArgs || [];
             const params: Record<string, any> = {};
             let config: any = {};
@@ -495,22 +464,6 @@ export class DSLContext {
                 }
             }
 
-            // A pattern carries the spans of its own source literals, so
-            // highlighting follows it through a `const`.
-            const mergedArgumentSpans: ArgumentSpans = { ...argumentSpans };
-            for (const [paramName, value] of Object.entries(params)) {
-                Object.assign(
-                    mergedArgumentSpans,
-                    patternArgumentSpans(paramName, value),
-                );
-            }
-
-            // Attach argument spans to params if available
-            // This allows Rust-side modules to access source locations for highlighting
-            if (Object.keys(mergedArgumentSpans).length > 0) {
-                params[ARGUMENT_SPANS_KEY] = mergedArgumentSpans;
-            }
-
             return this.builder.buildModule(
                 schema.name,
                 id,
@@ -520,6 +473,14 @@ export class DSLContext {
                     for (const [key, value] of Object.entries(params)) {
                         if (value !== undefined) {
                             node._setParam(key, value);
+                        }
+                        // A pattern carries the spans of its own sources, so
+                        // highlighting follows it through a `const`.
+                        if (isPatternPayload(value)) {
+                            this.builder.setPatternLiterals(
+                                node.id,
+                                patternLiterals(key, value),
+                            );
                         }
                     }
 

@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use modular_core::dsp::{get_constructors, get_params_deserializers};
-use modular_core::params::{DeserializedParams, strip_argument_spans};
+use modular_core::params::DeserializedParams;
 use modular_core::patch::{Patch, Settlement};
 use modular_core::types::{ModuleSpec, PatchGraph, ProcessingMode, Sampleable};
 use serde_json::Value;
@@ -79,7 +79,7 @@ pub(crate) fn from_graph(
         .modules
         .iter()
         .map(|m| {
-            let params = try_deserialize(&m.module_type, strip_argument_spans(m.params.clone()))
+            let params = try_deserialize(&m.module_type, m.params.clone())
                 .map_err(|e| format!("Failed to deserialize params for {}: {e}", m.id))?;
             let mode = mode_map
                 .get(&m.id)
@@ -176,7 +176,6 @@ pub(crate) fn sp_payload(sources: &[&str], scale: &str, modes: Vec<&str>) -> Val
         "__kind": "ScalePattern",
         "pattern": mini_payload(sources[0]),
         "scale": scale,
-        "argument_spans": [],
     });
     for (rhs, mode) in sources[1..].iter().zip(modes) {
         pattern = serde_json::json!({
@@ -184,7 +183,6 @@ pub(crate) fn sp_payload(sources: &[&str], scale: &str, modes: Vec<&str>) -> Val
             "pattern": pattern,
             "rhs": mini_payload(rhs),
             "mode": mode,
-            "argument_spans": [],
         });
     }
     pattern

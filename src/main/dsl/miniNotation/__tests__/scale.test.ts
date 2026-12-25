@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 
 import { $, $arrange, MiniParseError, type PatternPayload } from '../index';
 import { ALIGNMENT_MODES } from '../../alignmentModes';
-import { patternPayload } from '../../patterns';
+import { patternPayload, patternSpans } from '../../patterns';
 
 /** The `__kind` of each payload from the root inward. */
 function kinds(payload: PatternPayload): string[] {
@@ -21,7 +21,7 @@ describe('.scale', () => {
         expect(r.__kind).toBe('ScalePattern');
         expect(r.scale).toBe('c(major)');
         expect(r.pattern.__kind).toBe('ParsedPattern');
-        expect(r.argument_spans.length).toBe(1);
+        expect(patternSpans(r)).toHaveLength(1);
     });
 
     test('non-string scale throws', () => {
@@ -57,7 +57,7 @@ describe('.trans', () => {
         expect(r.__kind).toBe('TransPattern');
         expect(r.mode).toBe('in');
         expect(r.rhs.source).toBe('0 2');
-        expect(r.argument_spans.length).toBe(2);
+        expect(patternSpans(r)).toHaveLength(2);
     });
 
     test('bare .trans(x) is deep-equal to .trans.in(x)', () => {
@@ -100,7 +100,7 @@ describe('.trans', () => {
             'ParsedPattern',
         ]);
         // Degrees, first rhs, factor, last rhs: the engine's source order.
-        expect(r.argument_spans.length).toBe(4);
+        expect(patternSpans(r)).toHaveLength(4);
     });
 
     test('an arrangement of scale patterns takes .trans', () => {
@@ -149,7 +149,7 @@ describe('.trans', () => {
 
     test('on a plain pattern it spans the pattern and the RHS', () => {
         const r = patternPayload($('c4 e4').trans('0 7'));
-        expect(r.argument_spans.length).toBe(2);
+        expect(patternSpans(r)).toHaveLength(2);
     });
 
     test('on a plain pattern after .fast it wraps the FastPattern', () => {
@@ -184,7 +184,7 @@ describe('.trans', () => {
 
     test('.trans before .scale spans the degrees and the RHS', () => {
         const r = patternPayload($('0 2').trans('1').scale('c(maj)'));
-        expect(r.argument_spans.length).toBe(2);
+        expect(patternSpans(r)).toHaveLength(2);
     });
 
     test('chain is immutable', () => {

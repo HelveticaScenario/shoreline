@@ -6,7 +6,6 @@ import {
     type DSLExecutionResult,
     executePatchScript,
 } from '../executor';
-import { ARGUMENT_SPANS_KEY } from '../factories';
 import { patchRefusal } from '../patchRefusal';
 
 /** A WAV file of two channels when its name says stereo, else of one. */
@@ -83,13 +82,23 @@ export function wordAt(source: string, offset: number): string {
     return /^\.?([\w$]+)|^(.)/.exec(source.slice(offset))!.slice(1).join('');
 }
 
-/** The text of each argument of the modules `source` runs, in order. */
-export function argumentTexts(source: string): string[] {
-    return runPatch(source).patch.modules.flatMap(({ params }) =>
-        Object.values(
-            (params as Record<string, object>)[ARGUMENT_SPANS_KEY] ?? {},
-        ).map(({ end, start }: { end: number; start: number }) =>
-            source.slice(start, end),
-        ),
+/**
+ * The text of each literal the patterns of `source` come from, by the id of
+ * the module that plays it and then by the param or source it is for.
+ */
+export function literalTexts(
+    source: string,
+): Record<string, Record<string, string>> {
+    const { literals } = runPatch(source).stepLocations;
+    return Object.fromEntries(
+        Object.entries(literals).map(([id, spans]) => [
+            id,
+            Object.fromEntries(
+                Object.entries(spans).map(([param, { end, start }]) => [
+                    param,
+                    source.slice(start, end),
+                ]),
+            ),
+        ]),
     );
 }

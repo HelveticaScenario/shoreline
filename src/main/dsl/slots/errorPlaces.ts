@@ -16,7 +16,7 @@ const NAMED_LINE = / at line (\d+)| ?\(line (\d+)\)/g;
  * in. An error in a statement the editor lacks names no line.
  */
 export function errorPlaces(frame: LocationFrame, editor: PatchDocumentTree) {
-    const { mapOffset } = buildOffsetMapper(frame, editor);
+    const mapOffset = buildOffsetMapper(frame, editor);
     const frameLines = new LineIndex(frame.text);
     const editorLines = new LineIndex(editor.source);
 

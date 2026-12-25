@@ -1,8 +1,4 @@
 //! LRU-cached params deserialization for the main thread.
-//!
-//! Provides two entry points:
-//! - [`deserialize_params`] — for `apply_patch` / `derive_lane_count`
-//!   (optionally cache-aware, strips argument spans before lookup).
 
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
@@ -11,9 +7,7 @@ use std::sync::OnceLock;
 use lru::LruCache;
 use parking_lot::Mutex;
 
-use modular_core::params::{
-    CachedParams, DeserializedParams, ParamsDeserializer, strip_argument_spans,
-};
+use modular_core::params::{CachedParams, DeserializedParams, ParamsDeserializer};
 
 // ---------------------------------------------------------------------------
 // Static registries
@@ -38,9 +32,6 @@ fn get_params_cache() -> &'static Mutex<LruCache<(String, serde_json::Value), Ca
 
 /// Deserialize params with optional LRU cache (for apply_patch / derive_lane_count).
 ///
-/// Strips argument spans before cache lookup so identical param values at
-/// different source positions share the same cache entry.
-///
 /// If `with_cache` is false, skips the cache and always deserializes fresh for set_module_param / slider path.
 /// Slider interactions produce many intermediate values that would pollute
 /// the cache.
@@ -49,8 +40,7 @@ pub(crate) fn deserialize_params(
     params: serde_json::Value,
     with_cache: bool,
 ) -> Result<DeserializedParams, modular_core::param_errors::ModuleParamErrors> {
-    let stripped = strip_argument_spans(params);
-    let key = (module_type.to_string(), stripped.clone());
+    let key = (module_type.to_string(), params.clone());
 
     // Check cache
     if with_cache {
@@ -74,7 +64,7 @@ pub(crate) fn deserialize_params(
         );
         errors
     })?;
-    let cached = deserializer(stripped)?;
+    let cached = deserializer(params)?;
 
     // Store in cache
     if with_cache {

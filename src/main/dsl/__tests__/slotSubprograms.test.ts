@@ -14,7 +14,7 @@ import {
     SlotRegistry,
     type CommittedSlot,
 } from '../slotRegistry';
-import { loadWav } from './runPatch';
+import { loadWav, runPatch } from './runPatch';
 
 function runSubprograms(
     source: string,
@@ -80,12 +80,6 @@ describe('slot sub-program execution & SlotRegistry', () => {
         // The committed `bass` has no matching editor text to point at.
         expect(
             scoped.execution.sourceLocationMap.get('bass/$saw-1'),
-        ).toBeUndefined();
-        const bassSaw = scoped.execution.patch.modules.find(
-            (m) => m.id === 'bass/$saw-1',
-        );
-        expect(
-            (bassSaw?.params as Record<string, unknown>)?.__argument_spans,
         ).toBeUndefined();
     });
     it('refuses a const edit whose syntax or runtime error reaches its dependents', async () => {
@@ -474,6 +468,45 @@ describe('slot sub-program execution & SlotRegistry', () => {
         ).toMatchObject({ 'pad/$saw-1': 's/$saw-1' });
     });
 
+    it('keeps the state of two tracks renamed at once', () => {
+        const tracks = (...names: string[]) =>
+            runPatch(
+                ['c2 e2', 'c3 e3']
+                    .map((notes, i) => {
+                        const seq = `$('${notes}')`;
+                        return `${names[i]}: $saw(${seq}).amp($perc(${seq})).plate()`;
+                    })
+                    .join('\n'),
+            ).patch;
+        const renamed = tracks('bass', 'lead');
+        const { moduleIdRemap } = reconcilePatchBySimilarity(
+            renamed,
+            tracks('a', 'b'),
+        );
+        const ids = renamed.modules
+            .map(({ id }) => id)
+            .filter((id) => /^(bass|lead)\//.test(id));
+        expect(ids).toHaveLength(12);
+        expect(moduleIdRemap).toEqual(
+            Object.fromEntries(
+                ids.map((id) => [
+                    id.replace('bass/', 'a/').replace('lead/', 'b/'),
+                    id,
+                ]),
+            ),
+        );
+    });
+
+    it('keeps the module of an unnamed line when a like one is written above it', () => {
+        const playing = '$sine("c2").scope()\n$sine("c3").scope()';
+        expect(
+            reconcilePatchBySimilarity(
+                runPatch(`$sine("g4").scope()\n${playing}`).patch,
+                runPatch(playing).patch,
+            ).moduleIdRemap,
+        ).toEqual({ 'stmt:top#1/$sine-1': 'stmt:top#2/$sine-1' });
+    });
+
     it('clears every track when the buffer becomes empty', async () => {
         const registry = new SlotRegistry();
         await runSubprograms('bass: $saw("c2")', registry);
@@ -611,7 +644,7 @@ describe('slot sub-program execution & SlotRegistry', () => {
         },
     );
 
-    it('remaps __argument_spans on scoped runs and keeps inline UI aligned on valid partially-spliced slots', async () => {
+    it('keeps the steps of a run in its own text, and inline UI aligned on partially spliced slots', async () => {
         const registry = new SlotRegistry();
 
         const v1 = [
@@ -622,8 +655,7 @@ describe('slot sub-program execution & SlotRegistry', () => {
         expect(init.status).toBe('ok');
 
         // Scoped run: the untargeted `bass` is broken and shorter in the editor
-        // than committed, shifting `lead`'s pattern offsets; `__argument_spans`
-        // must remap to live offsets.
+        // than in the text that runs.
         const v2 = ['bass: $saw("c2").', 'lead: $saw($`c4 e4 b4`)'].join('\n');
         const scoped = await runSubprograms(
             v2,
@@ -633,24 +665,16 @@ describe('slot sub-program execution & SlotRegistry', () => {
         expect(scoped.status).toBe('ok');
         if (scoped.status !== 'ok') return;
 
-        const cycleMod = scoped.execution.patch.modules.find(
-            (m) => m.id.startsWith('lead/') && m.moduleType === '$cycle',
+        const { literals, source } = scoped.execution.stepLocations;
+        const [cycleId] = Object.keys(literals).filter((id) =>
+            id.startsWith('lead/$cycle'),
         );
-        const spans = (
-            cycleMod?.params as {
-                __argument_spans?: Record<
-                    string,
-                    { start: number; end: number }
-                >;
-            }
-        )?.__argument_spans;
-        expect(spans).toBeDefined();
-        const firstSpan = Object.values(spans!)[0];
-        expect(v2.slice(firstSpan.start, firstSpan.end)).toContain('c4 e4 b4');
+        const [{ end, start }] = Object.values(literals[cycleId]);
+        expect(source.slice(start, end)).toBe('`c4 e4 b4`');
 
         // Partially-spliced valid slot via `editorSource` (Peer A applied pattern,
         // Peer B has uncommitted `tone` + mute `_kick` on the same track):
-        // VU meter, slider, scope, and unchanged pattern spans all survive aligned!
+        // VU meter, slider and scope all stay aligned.
         const committedSnap =
             'kick: $tr808.kick($`x ~ x x`, { tone: 0.5, decay: 0.4 }).lpf($slider("cutoff", 1200, 100, 5000)).scope()';
         const editorLive =
@@ -686,25 +710,7 @@ describe('slot sub-program execution & SlotRegistry', () => {
             { sourceLocation?: { offset: number } } | undefined;
         expect(scope?.sourceLocation?.offset).toBeDefined();
 
-        const kickCycle = splicedRes.execution.patch.modules.find(
-            (m) => m.id.startsWith('kick/') && m.moduleType === '$cycle',
-        );
-        const kickSpans = (
-            kickCycle?.params as {
-                __argument_spans?: Record<
-                    string,
-                    { start: number; end: number }
-                >;
-            }
-        )?.__argument_spans;
-        expect(kickSpans).toBeDefined();
-        const kickSpan = Object.values(kickSpans!)[0];
-        expect(editorLive.slice(kickSpan.start, kickSpan.end)).toContain(
-            'x ~ x x',
-        );
-
-        // When the pattern literal itself is uncommitted in `editorSource`, its
-        // `__argument_spans` are dropped while slider/VU/scope stay visible.
+        // So do they when the pattern itself is edited in `editorSource`.
         const editorChangedPat =
             'kick: $tr808.kick($`x x x x`, { tone: 0.5, decay: 0.4 }).lpf($slider("cutoff", 1200, 100, 5000)).scope()';
         const patDiffRes = await executeSlotSubprograms(
@@ -720,12 +726,6 @@ describe('slot sub-program execution & SlotRegistry', () => {
         );
         expect(patDiffRes.status).toBe('ok');
         if (patDiffRes.status !== 'ok') return;
-        const patCycle = patDiffRes.execution.patch.modules.find(
-            (m) => m.id.startsWith('kick/') && m.moduleType === '$cycle',
-        );
-        expect(
-            (patCycle?.params as Record<string, unknown>)?.__argument_spans,
-        ).toBeUndefined();
         expect(patDiffRes.execution.sliders[0]?.sourceLocation?.offset).toBe(
             editorChangedPat.indexOf('$slider'),
         );
@@ -990,29 +990,38 @@ describe('slot sub-program execution & SlotRegistry', () => {
         expect(scopeOffset()).toBe(inSource! + header.length);
     });
 
-    it('moves a call end line with lines inserted inside the call on an aligned slot', async () => {
-        const committed = [
-            'kick: $tr808.kick($`x ~ x x`, {',
-            '  tone: 0.5,',
-            '}).scope()',
-        ].join('\n');
-        const editor = [
-            'kick: $tr808.kick($`x ~ x x`, {',
-            '  tone: 0.5,',
-            '  decay: 0.4,',
-            '}).scope()',
-        ].join('\n');
-        const res = await executeSlotSubprograms(
-            committed,
-            schemas,
-            new SlotRegistry(),
-            slotTranspiler,
-            { editorSource: editor, sampleRate: 48_000 },
-        );
-        expect(res.status).toBe('ok');
-        if (res.status !== 'ok') return;
-        expect(Math.max(...Object.values(res.execution.callEndLines))).toBe(4);
-    });
+    it.each([
+        ['', '\n'],
+        [' with another statement on its last line', '; '],
+    ])(
+        'moves a call end line with lines inserted inside the call%s',
+        async (_where, separator) => {
+            const committed = [
+                'kick: $tr808.kick($`x ~ x x`, {',
+                '  tone: 0.5,',
+                `}).scope()${separator}hat: 1`,
+            ].join('\n');
+            const editor = [
+                'kick: $tr808.kick($`x ~ x x`, {',
+                '  tone: 0.5,',
+                '  decay: 0.4,',
+                '}).scope()',
+                'hat: 1',
+            ].join('\n');
+            const res = await executeSlotSubprograms(
+                committed,
+                schemas,
+                new SlotRegistry(),
+                slotTranspiler,
+                { editorSource: editor, sampleRate: 48_000 },
+            );
+            expect(res.status).toBe('ok');
+            if (res.status !== 'ok') return;
+            expect(Math.max(...Object.values(res.execution.callEndLines))).toBe(
+                4,
+            );
+        },
+    );
 
     it('refuses an update whose emitted program has an error, unless it falls in an untargeted slot', async () => {
         const registry = new SlotRegistry();

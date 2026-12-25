@@ -73,6 +73,7 @@ import { mixerSpecOf } from './mixerSpec';
 import { isPlainObject } from './plainObject';
 import {
     type PatchLocation,
+    type SourceSpan,
     type TrackLabel,
     trackNameKey,
 } from '@shoreline/lang';
@@ -1072,6 +1073,8 @@ export class GraphBuilder implements ChainHost {
     private outGroupOrdinal = 0;
     private factoryRegistry = new Map<string, FactoryFunction>();
     private sourceLocationMap = new Map<string, SourceLocationInfo>();
+    /** Where the literals of each module's pattern are (`StepLocations`). */
+    private patternLiterals = new Map<string, Record<string, SourceSpan>>();
     /** Track all deferred outputs for string replacement during toPatch */
     private deferredOutputs = new Map<string, DeferredModuleOutput>();
     /** `$trackTap` taps, resolved against their track by name in toPatch */
@@ -1261,6 +1264,7 @@ export class GraphBuilder implements ChainHost {
             const { id } = node;
             this.modules.delete(id);
             this.sourceLocationMap.delete(id);
+            this.patternLiterals.delete(id);
             this.moduleChannels.delete(id);
             this.moduleDrawingAspect.delete(id);
             for (const port of [...this.rangedPorts]) {
@@ -1295,6 +1299,11 @@ export class GraphBuilder implements ChainHost {
     /** Set the channels module `id`'s lane-following outputs carry. */
     setModuleChannels(id: string, channels: Channels): void {
         this.moduleChannels.set(id, channels);
+    }
+
+    /** Record where the literals of module `id`'s pattern are. */
+    setPatternLiterals(id: string, literals: Record<string, SourceSpan>): void {
+        this.patternLiterals.set(id, literals);
     }
 
     /** Record the finite, positive aspect ratio (width / height) of a drawing module (`$svg`). */
@@ -2485,6 +2494,7 @@ export class GraphBuilder implements ChainHost {
         this.pendingSends = [];
         this.outGroupOrdinal = 0;
         this.sourceLocationMap.clear();
+        this.patternLiterals.clear();
         this.deferredOutputs.clear();
         this.trackTaps = [];
         this.tempo = 120;
@@ -2505,6 +2515,11 @@ export class GraphBuilder implements ChainHost {
      */
     getSourceLocationMap(): Map<string, SourceLocationInfo> {
         return this.sourceLocationMap;
+    }
+
+    /** Where the literals of each module's pattern are, by the module's id. */
+    getPatternLiterals(): Map<string, Record<string, SourceSpan>> {
+        return this.patternLiterals;
     }
 
     /**

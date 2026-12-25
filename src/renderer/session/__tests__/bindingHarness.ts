@@ -33,16 +33,6 @@ export class FakeTextModel implements BindableTextModel {
         return this.text;
     }
 
-    getFullModelRange() {
-        const end = this.getPositionAt(this.text.length);
-        return {
-            endColumn: end.column,
-            endLineNumber: end.lineNumber,
-            startColumn: 1,
-            startLineNumber: 1,
-        };
-    }
-
     getPositionAt(offset: number): { lineNumber: number; column: number } {
         const clamped = Math.max(0, Math.min(offset, this.text.length));
         let lineNumber = 1;

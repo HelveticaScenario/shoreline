@@ -2,7 +2,7 @@ import { isKind } from './kinds';
 import { describe, expect, test } from 'vitest';
 
 import { $, $arrange, MiniParseError } from '../index';
-import { patternPayload } from '../../patterns';
+import { patternPayload, patternSpans } from '../../patterns';
 
 describe('.struct builder', () => {
     test('$(...).struct(s) builds a StructPattern wrapping the inner pattern', () => {
@@ -38,20 +38,17 @@ describe('.struct builder', () => {
     });
 
     test('the bool pattern always appends an argument span', () => {
-        expect(
-            patternPayload($('c4 e4').struct('x ~')).argument_spans,
-        ).toHaveLength(2);
+        expect(patternSpans($('c4 e4').struct('x ~'))).toHaveLength(2);
         const chained = patternPayload(
             $('0 2 4').scale('c(maj)').trans('0 5').struct('x ~'),
         );
-        expect(chained.argument_spans).toHaveLength(3);
+        expect(patternSpans(chained)).toHaveLength(3);
     });
 
     test('the wire payload is plain data', () => {
         const r = patternPayload($('c4').struct('x ~'));
         expect(Object.keys(r).sort()).toEqual([
             '__kind',
-            'argument_spans',
             'bool_pattern',
             'pattern',
         ]);
@@ -89,17 +86,11 @@ describe('.beat builder', () => {
 
     test('string args append argument spans in t-then-div order', () => {
         // Both numbers: only the wrapped pattern's span.
-        expect(patternPayload($('c2').beat(0, 16)).argument_spans).toHaveLength(
-            1,
-        );
+        expect(patternSpans($('c2').beat(0, 16))).toHaveLength(1);
         // String t only.
-        expect(
-            patternPayload($('c2').beat('0,7', 16)).argument_spans,
-        ).toHaveLength(2);
+        expect(patternSpans($('c2').beat('0,7', 16))).toHaveLength(2);
         // String t and div.
-        expect(
-            patternPayload($('c2').beat('0,7', '<16 8>')).argument_spans,
-        ).toHaveLength(3);
+        expect(patternSpans($('c2').beat('0,7', '<16 8>'))).toHaveLength(3);
     });
 
     test('rejects non-finite number args', () => {
@@ -111,7 +102,6 @@ describe('.beat builder', () => {
         const r = patternPayload($('c2').beat('0,7', 16));
         expect(Object.keys(r).sort()).toEqual([
             '__kind',
-            'argument_spans',
             'div',
             'pattern',
             't',
@@ -155,6 +145,6 @@ describe('.struct / .beat composition', () => {
         expect(r.sections[0].pattern.__kind).toBe('StructPattern');
         expect(r.sections[1].pattern.__kind).toBe('BeatPattern');
         // (c4 + bool) + (e4 + t) = 4 flat spans.
-        expect(r.argument_spans).toHaveLength(4);
+        expect(patternSpans(r)).toHaveLength(4);
     });
 });

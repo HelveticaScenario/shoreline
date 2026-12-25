@@ -1,0 +1,3 @@
+kind: Fixed
+body: Tracks you rename keep their envelopes, filters and reverb tails on Update, even when you also add, delete or reorder tracks in the same edit.
+time: 2026-12-25T12:41:34.244953-06:00

@@ -76,9 +76,23 @@ test.each<
         [11, 'g'],
     ],
     [
-        "a span reaching past a value's text has no place",
-        "const n = 'g'\n$cycle(`${n} c e`)",
-        'g c e',
+        "a span starting inside a value's text and reaching past it has no place",
+        "const n = 'ga'\n$cycle(`${n} c e`)",
+        'ga c e',
+        [
+            {
+                constLiteralSpan: { end: 14, start: 10 },
+                evaluatedLength: 2,
+                evaluatedStart: 0,
+            },
+        ],
+        [1, 4],
+        null,
+    ],
+    [
+        'a span starting where a value does takes in the value',
+        "const n = 'g'\n$cycle(`${n}4 c`)",
+        'g4 c',
         [
             {
                 constLiteralSpan: { end: 13, start: 10 },
@@ -86,7 +100,23 @@ test.each<
                 evaluatedStart: 0,
             },
         ],
-        [0, 3],
+        [0, 2],
+        [22, '${n}4'],
+    ],
+    [
+        'a span ending where a value starts leaves it out',
+        '$cycle(`c4${n}`)',
+        'c4 e4',
+        [],
+        [0, 2],
+        [8, 'c4'],
+    ],
+    [
+        'a span ending inside a computed value has no place',
+        '$cycle(`c4${n}`)',
+        'c4 e4',
+        [],
+        [0, 4],
         null,
     ],
     [

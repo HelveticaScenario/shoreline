@@ -4,14 +4,6 @@
 //! and applying them cheaply on the audio thread.
 
 // ---------------------------------------------------------------------------
-// Argument spans
-// ---------------------------------------------------------------------------
-
-/// Key used for internal metadata field storing argument source spans.
-/// This constant is shared across Rust validation, derive macros, and TypeScript.
-pub const ARGUMENT_SPANS_KEY: &str = "__argument_spans";
-
-// ---------------------------------------------------------------------------
 // CloneableParams trait
 // ---------------------------------------------------------------------------
 
@@ -95,12 +87,8 @@ pub struct DeserializedParams {
     pub channels: usize,
 }
 
-/// Cached portion of deserialized params (excludes argument spans).
-///
-/// Stored in the LRU cache keyed by `(module_type, stripped_params_json)`.
-/// Argument spans are excluded because they depend on source positions,
-/// not param values — identical params at different source locations must
-/// share the same cache entry.
+/// Cached portion of deserialized params, stored in the LRU cache keyed by
+/// `(module_type, params_json)`.
 #[derive(Clone)]
 pub struct CachedParams {
     /// Type-erased concrete params.
@@ -109,23 +97,6 @@ pub struct CachedParams {
     pub lane_count: usize,
 }
 
-/// Function that deserializes a JSON value (with `__argument_spans` already
-/// stripped) into a `CachedParams`.
+/// Function that deserializes a module's JSON params into a `CachedParams`.
 pub type ParamsDeserializer =
     fn(serde_json::Value) -> Result<CachedParams, crate::param_errors::ModuleParamErrors>;
-
-// ---------------------------------------------------------------------------
-// Utilities
-// ---------------------------------------------------------------------------
-
-/// Remove `__argument_spans` (the deserializers reject it). The spans are read
-/// from the raw params elsewhere, so they aren't returned here.
-pub fn strip_argument_spans(params: serde_json::Value) -> serde_json::Value {
-    match params {
-        serde_json::Value::Object(mut obj) => {
-            obj.remove(ARGUMENT_SPANS_KEY);
-            serde_json::Value::Object(obj)
-        }
-        other => other,
-    }
-}

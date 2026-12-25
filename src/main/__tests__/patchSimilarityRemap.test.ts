@@ -561,5 +561,86 @@ describe('reconcilePatchBySimilarity', () => {
                 'bass/$saw-1': 'lead/$saw-1',
             });
         });
+
+        test.each([
+            ['alike', chain('x', 1), chain('y', 1), 1],
+            ['nearly alike', chain('x', 1), chain('y', 1.05), 1.05],
+            ['swapped', chain('y', 1.05), chain('x', 1), 1.05],
+        ])(
+            'two bindings renamed at once keep their modules: %s',
+            (_, first, second, freq) => {
+                const { moduleIdRemap } = reconcilePatchBySimilarity(
+                    graph({ modules: [...first, ...second] }),
+                    graph({ modules: [...chain('a', 1), ...chain('b', freq)] }),
+                );
+
+                expect(moduleIdRemap).toEqual({
+                    'a/$lpf-1': 'x/$lpf-1',
+                    'a/$saw-1': 'x/$saw-1',
+                    'b/$lpf-1': 'y/$lpf-1',
+                    'b/$saw-1': 'y/$saw-1',
+                });
+            },
+        );
+
+        test.each([
+            [
+                'gone',
+                [...chain('bass', 1), ...chain('lead', 1.05)],
+                chain('lead', 1),
+            ],
+            [
+                'new',
+                chain('bass', 1),
+                [...chain('bass', 1.05), ...chain('pad', 1)],
+            ],
+        ])(
+            'a binding that stays keeps its modules when one more like it is %s',
+            (_, current, desired) => {
+                const { moduleIdRemap } = reconcilePatchBySimilarity(
+                    graph({ modules: desired }),
+                    graph({ modules: current }),
+                );
+
+                expect(moduleIdRemap).toEqual({});
+            },
+        );
+
+        test('a renamed binding is the one alike as a whole', () => {
+            const longer = [
+                ...chain('b', 1),
+                { id: 'b/$hpf-1', moduleType: '$hpf', params: {} },
+            ];
+
+            const { moduleIdRemap } = reconcilePatchBySimilarity(
+                graph({ modules: chain('x', 1) }),
+                graph({ modules: [...longer, ...chain('a', 1)] }),
+            );
+
+            expect(moduleIdRemap).toEqual({
+                'a/$lpf-1': 'x/$lpf-1',
+                'a/$saw-1': 'x/$saw-1',
+            });
+        });
+
+        test('a new binding unlike the one that is gone takes no state', () => {
+            const added = graph({
+                modules: [
+                    {
+                        id: 'pad/$saw-1',
+                        moduleType: '$saw',
+                        params: { freq: 9 },
+                    },
+                    { id: 'pad/$hpf-1', moduleType: '$hpf', params: {} },
+                ],
+            });
+
+            const { moduleIdRemap } = reconcilePatchBySimilarity(
+                added,
+                graph({ modules: chain('bass', 1) }),
+            );
+
+            expect(moduleIdRemap).toEqual({});
+        });
     });
 });

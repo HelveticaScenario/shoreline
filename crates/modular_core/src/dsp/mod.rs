@@ -42,8 +42,8 @@ pub fn get_module_state_builders() -> HashMap<String, ModuleStateBuilder> {
 
 /// Returns a map of `module_type` -> params deserializer function.
 ///
-/// A params deserializer takes a JSON value (with `__argument_spans` already stripped)
-/// and returns a `CachedParams` containing the typed params and derived lane count.
+/// A params deserializer takes a module's JSON params and returns a `CachedParams`
+/// containing the typed params and derived lane count.
 pub fn get_params_deserializers() -> HashMap<String, ParamsDeserializer> {
     let mut map = HashMap::new();
     modular_mod_core::install_params_deserializers(&mut map);

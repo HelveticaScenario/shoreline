@@ -7,7 +7,6 @@ import {
     findModules,
     liftedSignals,
     params,
-    stripSpans,
     userModules,
 } from './patchQueries';
 
@@ -294,8 +293,7 @@ describe('chaining methods', () => {
 
 describe('pipe vs direct call', () => {
     test('piping into $lpf builds the same graph as calling it', () => {
-        const graph = (source: string) =>
-            stripSpans(userModules(execPatch(source)));
+        const graph = (source: string) => userModules(execPatch(source));
         expect(graph('out: $saw("c").pipe(e => $lpf(e, "1000hz"))')).toEqual(
             graph('out: $lpf($saw("c"), "1000hz")'),
         );

@@ -11,7 +11,9 @@ const BASS = { key: 'bass', mute: false, solo: false };
 function reader({ applied = 0, cancelled = 0, stopped = false }) {
     const slots = new CommittedSlots();
     const runs = [FIRST, SECOND].map((source, i) => {
-        const run = submittedRun(source, { patch: { vuMeters: [BASS] } });
+        const run = submittedRun(source, {
+            patch: { modules: [], vuMeters: [BASS] },
+        });
         slots.record('song', source, run, i + 1);
         return run;
     });

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { argumentTexts, runPatch } from './runPatch';
+import { literalTexts, runPatch } from './runPatch';
 
 // V8 counts a line at U+2028 and U+2029, and the editor does not.
 const HEADS: [string, string][] = [
@@ -17,8 +17,10 @@ test.each(HEADS)('a control is placed after %s', (_where, head) => {
     ]);
 });
 
-test.each(HEADS)('argument spans are found after %s', (_where, head) => {
-    expect(argumentTexts(`${head}\nkick: $sine(3.5)`)).toEqual(['3.5']);
+test.each(HEADS)('a pattern is found after %s', (_where, head) => {
+    expect(literalTexts(`${head}\nkick: $sine($('c e'))`)).toEqual({
+        'kick/$cycle-1': { pattern: "'c e'" },
+    });
 });
 
 test.each(HEADS)('an error names its line after %s', (_where, head) => {

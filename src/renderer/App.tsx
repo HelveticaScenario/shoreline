@@ -479,7 +479,8 @@ function App() {
                             />
                             <PatchEditor
                                 value={patchCode}
-                                runningBufferId={patch.runningBufferId}
+                                highlightedBufferId={patch.highlightedBufferId}
+                                stepLocations={patchUi.stepLocations}
                                 currentFile={activeBufferId}
                                 viewStates={files.viewStates}
                                 openFiles={buffers.map(getBufferId)}

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { VuMeterDef } from '../../../shared/dsl/vuMeterTypes';
 import type { DSLExecutionResult } from '../executor';
-import { argumentTexts, runPatch, wordAt } from './runPatch';
+import { literalTexts, runPatch, wordAt } from './runPatch';
 import type { ScopeWithLocation } from '../GraphBuilder';
 
 describe('a patch with inline bindings', () => {
@@ -16,12 +16,7 @@ describe('a patch with inline bindings', () => {
     test('runs as the TypeScript it means', () => {
         const strip = (result: DSLExecutionResult) =>
             JSON.stringify(result.patch, (key, value) =>
-                key === '__argument_spans' ||
-                key === 'argument_span' ||
-                key === 'argument_spans' ||
-                key === 'sourceLocation'
-                    ? undefined
-                    : value,
+                key === 'sourceLocation' ? undefined : value,
             );
         expect(strip(runPatch(bound))).toBe(strip(runPatch(written)));
     });
@@ -56,7 +51,9 @@ describe('a patch with inline bindings', () => {
             '1 lead',
             'none',
         ]);
-        expect(argumentTexts(bound)).toEqual(['`c e g`']);
+        expect(literalTexts(bound)).toEqual({
+            'lead/$cycle-1': { pattern: '`c e g`' },
+        });
     });
 
     test('a refused binding stops the run at its line', () => {

@@ -35,6 +35,7 @@ import type { VuMeterDef } from '../../../../shared/dsl/vuMeterTypes';
 import type { EqPanelController } from '../../../eq/eqPanelController';
 import type { KeyframesPanelController } from '../../../keyframes/keyframesPanelController';
 import { MixerController } from '../../../mixer/MixerController';
+import type { EditorBuffer } from '../../../types/editor';
 import {
     clearSlotRunState,
     getSlotRunState,
@@ -77,20 +78,25 @@ const panel = {
 /** The mixer of the runner `mountRunner` last mounted. */
 let mixer: MixerController;
 
-/** A mounted runner, whose fields follow each render. */
+/**
+ * A mounted runner, whose fields follow each render. `open` replaces the
+ * buffers that are open.
+ */
 function mountRunner(getCode = () => 'kick: $saw(1)') {
-    const runner = {} as ReturnType<typeof usePatchRunner>;
+    const runner = {} as ReturnType<typeof usePatchRunner> & {
+        open: (buffers: EditorBuffer[]) => void;
+    };
     mixer = new MixerController({
         setMixerMuteSolo: () => Promise.resolve({}),
         setModuleParam: () => Promise.resolve(),
     });
-    function Runner() {
+    function Runner({ buffers }: { buffers: EditorBuffer[] }) {
         Object.assign(
             runner,
             usePatchRunner({
                 activeBufferId: 'song.sl',
                 activeSourceId: 'song',
-                buffers: [],
+                buffers,
                 eqController: panel as unknown as EqPanelController,
                 errors,
                 getCode,
@@ -101,7 +107,10 @@ function mountRunner(getCode = () => 'kick: $saw(1)') {
         );
         return null;
     }
-    mount(createElement(Runner));
+    runner.open = (buffers) => {
+        mount(createElement(Runner, { buffers }));
+    };
+    runner.open([]);
     return runner;
 }
 
@@ -262,6 +271,31 @@ describe('a run queued for the next bar', () => {
         expect(runner.patchUi.sliderDefs).toEqual([]);
         await act(async () => runner.settleQueuedUpdate(transport(QUEUED)));
         expect(runner.patchUi.sliderDefs).toEqual([SLIDER]);
+    });
+
+    test('leaves the steps of the patch that plays in place until it applies', async () => {
+        const runner = mountRunner();
+        const steps = (source: string) => ({
+            interpolations: {},
+            literals: {},
+            source,
+        });
+        electronAPI.executeDSL.mockResolvedValue({
+            ...PLAYED,
+            stepLocations: steps('playing'),
+        });
+        await act(() => runner.submit());
+        electronAPI.executeDSL.mockResolvedValue({ success: false });
+        await act(() => runner.submit());
+        electronAPI.executeDSL.mockResolvedValue({
+            ...PLAYED,
+            stepLocations: steps('waiting'),
+            updateId: QUEUED + 1,
+        });
+        await act(() => runner.submit('NextBar'));
+        expect(runner.patchUi.stepLocations?.source).toBe('playing');
+        await act(async () => runner.settleQueuedUpdate(transport(QUEUED + 1)));
+        expect(runner.patchUi.stepLocations?.source).toBe('waiting');
     });
 
     test('waits for apply when the engine queues an immediate run (e.g. Link buffer switch)', async () => {
@@ -496,6 +530,25 @@ describe('a patch playing before the window loaded', () => {
         expect(readRunBuffers()).toEqual([SONG, SONG]);
     });
 
+    test('highlights no buffer once its untitled one closes, though another takes its name', async () => {
+        const { runner } = opened();
+        const id = 'untitled-1';
+        const untitled = {
+            content: '',
+            dirty: false,
+            id,
+            kind: 'untitled',
+        } as const;
+        runner.open([untitled]);
+        electronAPI.getStandingRuns.mockResolvedValue([standing(PLAYED, id)]);
+        await act(() => runner.pickUp([{ bufferId: id, sourceId: id }]));
+        expect(runner.highlightedBufferId).toBe(id);
+        runner.open([]);
+        expect(runner.highlightedBufferId).toBeNull();
+        runner.open([{ ...untitled }]);
+        expect(runner.highlightedBufferId).toBeNull();
+    });
+
     test('gives way at its bar to the update that was waiting', async () => {
         const { runner } = opened();
         electronAPI.getStandingRuns.mockResolvedValue([
@@ -504,6 +557,7 @@ describe('a patch playing before the window loaded', () => {
         ]);
         await act(() => runner.pickUp([SONG, OTHER]));
         expect(runner.shownBufferId).toBe('song.sl');
+        expect(runner.highlightedBufferId).toBe('song.sl');
         expect(readRunBuffers()).toEqual([SONG, OTHER]);
         act(() => runner.settleQueuedUpdate(transport(QUEUED)));
         expect(runner.shownBufferId).toBe('other.sl');

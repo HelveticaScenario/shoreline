@@ -1330,8 +1330,8 @@ fn resolve_hap_index(storage: &SeqCycleStorage, cached: &CachedHap) -> Option<us
 impl modular_runtime::types::StatefulModule for Seq {
     /// Write the currently-highlighted step spans into `out` on the audio thread,
     /// without allocating. The parts that don't change while playing (`source`,
-    /// `all_spans`, `argument_spans`) live on the main thread and are merged with
-    /// this snapshot on poll (see [`crate::seq::highlight`]).
+    /// `all_spans`) live on the main thread and are merged with this snapshot on
+    /// poll (see [`crate::seq::highlight`]).
     ///
     /// Spans are stored by source index; the main thread maps index `i` to the
     /// editor key `"pattern"` or `"pattern.{i}"` from the same params.
