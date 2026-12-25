@@ -33,6 +33,10 @@ export function useHistoryPreview(): HistoryPreviewState | null {
     return useSyncExternalStore(subscribe, () => current);
 }
 
+/** Whether `preview` is still what shows over the editor. */
+export const isPreviewOpen = (preview: HistoryPreviewState): boolean =>
+    current === preview;
+
 /**
  * Shows update `row` of `filePath`'s history once its text arrives. Rejects
  * when the history has no such update.

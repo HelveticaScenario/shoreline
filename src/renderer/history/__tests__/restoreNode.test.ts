@@ -18,13 +18,16 @@ function history(during: () => void = () => {}) {
     };
 }
 
+/** Restores an update of `FILE`, which stays wanted. */
+const restore = (
+    options: Omit<Parameters<typeof restoreNode>[0], 'filePath' | 'isWanted'>,
+) => restoreNode({ filePath: FILE, isWanted: () => true, ...options });
+
 describe('restoreNode', () => {
     test('brings back text typed while the restore was on its way with one undo', async () => {
         const { model, text, type, undo } = realTextModel(PLAYING);
         const api = history(() => type(0, '// typed\n'));
-        await expect(
-            restoreNode({ api, filePath: FILE, id: 'n', model }),
-        ).resolves.toBe(true);
+        await expect(restore({ api, id: 'n', model })).resolves.toBe(true);
         expect(api.restore.mock.calls).toEqual([[FILE, 'n']]);
         expect(text()).toBe(NODE);
         undo();
@@ -36,9 +39,8 @@ describe('restoreNode', () => {
         const { model, text, type, undo, redo } = realTextModel(PLAYING);
         type(0, '// edit\n');
         const edited = text();
-        await restoreNode({
+        await restore({
             api: history(),
-            filePath: FILE,
             id: 'n',
             model,
         });
@@ -59,14 +61,14 @@ describe('restoreNode', () => {
                 written[was] = text;
             }
         });
-        await restoreNode({ api: history(), filePath: FILE, id: 'n', model });
+        await restore({ api: history(), id: 'n', model });
         expect(written).toEqual({ c2: 'c1', e4: 'c4' });
     });
 
     test('takes the restore back when its step is undone, and restores again when it is redone', async () => {
         const api = history();
         const { model, redo, type, undo } = realTextModel(PLAYING);
-        await restoreNode({ api, filePath: FILE, id: 'n', model });
+        await restore({ api, id: 'n', model });
         type(0, '// edit\n');
         expect(api.undoRestore).not.toHaveBeenCalled();
         undo();
@@ -93,8 +95,8 @@ describe('restoreNode', () => {
             },
         };
         const { model, redo, text, undo } = realTextModel(PLAYING);
-        await restoreNode({ api, filePath: FILE, id: 'a', model });
-        await restoreNode({ api, filePath: FILE, id: 'b', model });
+        await restore({ api, id: 'a', model });
+        await restore({ api, id: 'b', model });
         undo();
         undo();
         expect(text()).toBe(PLAYING);
@@ -114,9 +116,9 @@ describe('restoreNode', () => {
     test('forgets an undone restore once another is made', async () => {
         const api = history();
         const { model, undo } = realTextModel(PLAYING);
-        await restoreNode({ api, filePath: FILE, id: 'n', model });
+        await restore({ api, id: 'n', model });
         undo();
-        await restoreNode({ api, filePath: FILE, id: 'n', model });
+        await restore({ api, id: 'n', model });
         undo();
         expect(model.getValue()).toBe(PLAYING);
         expect(api.undoRestore).toHaveBeenCalledTimes(2);
@@ -134,9 +136,8 @@ describe('restoreNode', () => {
         });
         try {
             type(0, '// edit\n');
-            await restoreNode({
+            await restore({
                 api: history(),
-                filePath: FILE,
                 id: 'n',
                 model,
             });
@@ -149,13 +150,28 @@ describe('restoreNode', () => {
     test('leaves the buffer alone when the history has no such update', async () => {
         const { model, text } = realTextModel(PLAYING);
         await expect(
-            restoreNode({
+            restore({
                 api: history(),
-                filePath: FILE,
                 id: 'gone',
                 model,
             }),
         ).resolves.toBe(false);
         expect(text()).toBe(PLAYING);
+    });
+
+    test('takes back a restore that is not wanted by the time it is answered', async () => {
+        const { model, text } = realTextModel(PLAYING);
+        const api = history();
+        await expect(
+            restoreNode({
+                api,
+                filePath: FILE,
+                id: 'n',
+                isWanted: () => false,
+                model,
+            }),
+        ).resolves.toBe(false);
+        expect(text()).toBe(PLAYING);
+        expect(api.undoRestore.mock.calls).toEqual([[FILE, 'n']]);
     });
 });

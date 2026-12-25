@@ -228,6 +228,40 @@ describe('HistoryPreview', () => {
         expect(banner()).toBeNull();
     });
 
+    test('stays closed when the live editor takes the focus before the update arrives', async () => {
+        const { editor: ed, takeFocus } = liveEditor();
+        mount(<HistoryPreview liveEditor={ed} shared={false} guest={false} />);
+        let arrive: (text: string) => void = () => {};
+        fakes.api.history.source.mockReturnValueOnce(
+            new Promise<string>((resolve) => {
+                arrive = resolve;
+            }),
+        );
+        const opening = openHistoryPreview(FILE, ROW);
+        act(takeFocus);
+        await act(async () => {
+            arrive(NODE);
+            await opening;
+        });
+        expect(banner()).toBeNull();
+        expect(fakes.created).toHaveLength(0);
+    });
+
+    test('closes as the window joins or leaves a session as a guest', async () => {
+        const { editor: ed } = liveEditor();
+        const show = (guest: boolean) =>
+            mount(
+                <HistoryPreview liveEditor={ed} shared={false} guest={guest} />,
+            );
+        show(false);
+        for (const guest of [true, false]) {
+            await open();
+            expect(banner()).not.toBeNull();
+            show(guest);
+            expect(banner()).toBeNull();
+        }
+    });
+
     test('offers no Restore to a session guest', async () => {
         const { editor: ed } = liveEditor();
         mount(<HistoryPreview liveEditor={ed} shared={false} guest />);
@@ -248,6 +282,52 @@ describe('HistoryPreview', () => {
         expect(live.text()).toBe(NODE);
         expect(banner()).toBeNull();
     });
+
+    test('says so when a Restore finds no such update, and lets it be tried again', async () => {
+        const { editor: ed, live } = liveEditor();
+        fakes.api.history.holds.mockResolvedValue(true);
+        fakes.api.history.restore.mockResolvedValue(null);
+        mount(<HistoryPreview liveEditor={ed} shared={false} guest={false} />);
+        await open();
+        await act(async () => button('Restore')!.click());
+        expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+            "Couldn't restore",
+        );
+        expect(live.text()).toBe(LIVE);
+
+        fakes.api.history.restore.mockResolvedValue(NODE);
+        await act(async () => button('Restore')!.click());
+        expect(live.text()).toBe(NODE);
+        expect(banner()).toBeNull();
+    });
+
+    test.each(['holds', 'restore'] as const)(
+        'restores nothing once closed while %s is on its way',
+        async (request) => {
+            const { editor: ed, live } = liveEditor();
+            const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+            fakes.api.history.holds.mockResolvedValue(true);
+            let answer: (value: unknown) => void = () => {};
+            fakes.api.history[request].mockReturnValueOnce(
+                new Promise((resolve) => {
+                    answer = resolve;
+                }),
+            );
+            mount(
+                <HistoryPreview liveEditor={ed} shared={false} guest={false} />,
+            );
+            await open();
+            await act(async () => button('Restore')!.click());
+            act(closeHistoryPreview);
+            await act(async () => answer(request === 'holds' ? false : NODE));
+            expect(live.text()).toBe(LIVE);
+            expect(confirm).not.toHaveBeenCalled();
+            expect(fakes.api.history.undoRestore).toHaveBeenCalledTimes(
+                fakes.api.history.restore.mock.calls.length,
+            );
+            confirm.mockRestore();
+        },
+    );
 
     test('asks before a Restore replaces code that never played', async () => {
         const { editor: ed, live } = liveEditor();

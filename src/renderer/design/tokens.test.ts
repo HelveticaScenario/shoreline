@@ -106,6 +106,7 @@ const SHARED_CSS_TOKENS: Readonly<Record<string, string>> = {
     '--shadow-popover': tokens.elevation.shadowPopover,
     '--shadow-dialog': tokens.elevation.shadowDialog,
 
+    '--z-editor-cover': tokens.z.editorCover,
     '--z-sash': tokens.z.sash,
     '--z-popover': tokens.z.popover,
     '--z-modal': tokens.z.modal,

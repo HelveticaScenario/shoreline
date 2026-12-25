@@ -79,7 +79,7 @@ takes the restore back too, unless another player has edited the buffer since: t
 undo is recognised by the text it brings back. A run follows the restore that stood
 when it was submitted, whatever is restored or undone while it waits for its bar.
 History holds only what played, so the user is asked first when the buffer's code
-never did.
+never did. Closing the preview before the restore is answered takes it back.
 
 ## In a session
 

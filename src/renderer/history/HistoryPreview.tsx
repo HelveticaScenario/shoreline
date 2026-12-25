@@ -8,6 +8,7 @@ import {
 } from 'react';
 import type { editor } from 'monaco-editor';
 import { useModuleSchemas } from '../app/moduleSchemasStore';
+import { KeyChips } from '../components/KeyChips';
 import { createDirtyMarks } from '../components/monaco/dirtyMarks';
 import {
     acquireExampleModel,
@@ -20,11 +21,13 @@ import { Banner, Button, IconButton } from '../components/ui';
 import electronAPI from '../electronAPI';
 import { type Monaco, useCustomMonaco } from '../hooks/useCustomMonaco';
 import { useClosePanel } from '../keybindings/surfaceCommands';
+import { useCommandBinding } from '../keybindings/useCommandBinding';
 import { useSettings } from '../settings/SettingsContext';
 import { formatTime } from './historyFormat';
 import {
     closeHistoryPreview,
     type HistoryPreviewState,
+    isPreviewOpen,
     useHistoryPreview,
 } from './historyPreviewStore';
 import { firstChangedLine, previewHighlights } from './previewHighlights';
@@ -65,18 +68,14 @@ function PreviewOverlay({
     const { cursorStyle, font, fontLigatures, fontSize } = useSettings();
     const schemas = useModuleSchemas();
     const [restoring, setRestoring] = useState(false);
+    const [failed, setFailed] = useState(false);
 
     const close = () => {
         closeHistoryPreview();
         liveEditor.focus();
     };
     useClosePanel(true, close);
-    // Whatever takes the focus to the live editor, such as a jump to a
-    // control's code, is about code the preview covers.
-    useEffect(() => {
-        const focused = liveEditor.onDidFocusEditorText(closeHistoryPreview);
-        return () => focused.dispose();
-    }, [liveEditor]);
+    const closeKey = useCommandBinding('shoreline.closePanel');
 
     const { text } = preview;
     const appearance = patchEditorOptions({
@@ -147,35 +146,41 @@ function PreviewOverlay({
         }
         return (
             (await electronAPI.history.holds(preview.filePath, replaced)) ||
-            window.confirm(UNPLAYED_RESTORE_WARNING)
+            (isPreviewOpen(preview) && window.confirm(UNPLAYED_RESTORE_WARNING))
         );
     };
 
     const restore = async () => {
         setRestoring(true);
+        setFailed(false);
         try {
             if (await mayReplace()) {
-                await restoreNode({
+                const restored = await restoreNode({
                     api: electronAPI.history,
                     filePath: preview.filePath,
                     id: preview.row.id,
+                    isWanted: () => isPreviewOpen(preview),
                     model: liveModel,
                 });
-                close();
-                return;
+                if (restored) {
+                    close();
+                    return;
+                }
+                setFailed(true);
             }
         } catch (error) {
             console.error('Failed to restore the history update:', error);
+            setFailed(true);
         }
         setRestoring(false);
     };
 
     const { row } = preview;
     return (
-        <div className="history-preview" aria-label="History preview">
+        <section className="history-preview" aria-label="History preview">
             <Banner
                 className="history-preview-banner"
-                tone="info"
+                tone={failed ? 'error' : 'info'}
                 actions={
                     <>
                         {!guest && (
@@ -199,14 +204,27 @@ function PreviewOverlay({
                     <span className="history-preview-kind">Update</span>
                     <span>{formatTime(row.ts)}</span>
                     {row.by !== undefined && <span>{row.by}</span>}
-                    <span className="history-preview-hint">
-                        Read-only · Esc returns to the buffer
-                    </span>
+                    {failed ? (
+                        <span role="alert">
+                            Couldn&apos;t restore this update.
+                        </span>
+                    ) : (
+                        <span className="history-preview-hint">
+                            Read-only
+                            {closeKey !== undefined && (
+                                <>
+                                    {' · '}
+                                    <KeyChips binding={closeKey} /> returns to
+                                    the buffer
+                                </>
+                            )}
+                        </span>
+                    )}
                 </div>
                 <RowSummary row={row} />
             </Banner>
             <div className="history-preview-editor" ref={hostRef} />
-        </div>
+        </section>
     );
 }
 
@@ -236,6 +254,15 @@ export function HistoryPreview({
         },
         () => liveEditor?.getModel() ?? null,
     );
+    // Whatever takes the focus to the live editor, such as a jump to a
+    // control's code or typing, is about code the preview covers.
+    useEffect(() => {
+        const focused = liveEditor?.onDidFocusEditorText(closeHistoryPreview);
+        return () => focused?.dispose();
+    }, [liveEditor]);
+    // On joining or leaving a session, an untitled buffer's id names another
+    // buffer.
+    useEffect(() => closeHistoryPreview, [guest]);
 
     const shownUri =
         preview && monaco

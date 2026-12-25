@@ -49,22 +49,29 @@ function followRestores(
  * `model`'s text the update's, as one undo step. Only what differs is written,
  * so in a session everyone still holds what the two have in common. Undoing the
  * step takes the restore back, and redoing it restores again. False when the
- * history has no such update or the model went away meanwhile.
+ * history has no such update, or when `isWanted` no longer holds as it answers:
+ * then nothing is restored.
  */
 export async function restoreNode({
     api,
     filePath,
     id,
     model,
+    isWanted,
 }: {
     api: Pick<HistoryAPI, 'restore' | 'undoRestore'>;
     filePath: string;
     id: string;
     /** The live buffer's model. */
     model: editor.ITextModel;
+    isWanted: () => boolean;
 }): Promise<boolean> {
     const text = await api.restore(filePath, id);
-    if (text === null || model.isDisposed()) {
+    if (text === null) {
+        return false;
+    }
+    if (!isWanted() || model.isDisposed()) {
+        await api.undoRestore(filePath, id);
         return false;
     }
     const replaced = model.getValue();

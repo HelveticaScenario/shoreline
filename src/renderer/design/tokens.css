@@ -267,6 +267,7 @@
     --shadow-glow-accent: 0 0 4px var(--accent-primary);
 
     /* Z-index layers */
+    --z-editor-cover: 10;
     --z-sash: 20;
     --z-popover: 1000;
     --z-toast: 1500;

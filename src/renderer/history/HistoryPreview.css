@@ -2,7 +2,7 @@
 .history-preview {
     position: absolute;
     inset: 0;
-    z-index: 20;
+    z-index: var(--z-editor-cover);
     display: flex;
     flex-direction: column;
     background: var(--bg-primary);
@@ -19,6 +19,7 @@
 
 .history-preview-title {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     gap: var(--space-2);
 }

@@ -230,6 +230,7 @@ export const tokens = {
         shadowDialog: '0 12px 40px rgba(0, 0, 0, 0.55)',
     },
     z: {
+        editorCover: '10',
         sash: '20',
         popover: '1000',
         toast: '1500',
