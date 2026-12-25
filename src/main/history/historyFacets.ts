@@ -17,7 +17,7 @@ function changedEntries(
     const name = slotNameOf(slot);
     if (
         facets.length === 0 ||
-        facets.some(({ kind }) => kind === 'structural')
+        facets.some(({ facetKey }) => facetKey === null || facetKey === 'body')
     ) {
         return [name];
     }

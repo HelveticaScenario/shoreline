@@ -84,8 +84,9 @@ divide edits badly but cannot break the rules above:
   a control wrote it, as `src/main/session/ARCHITECTURE.md` describes. `turning.ts`
   picks the change that a value is part of, and writes only what is new.
 - **What a claim is.** A track or a module that has never played is one change, so
-  whoever types in any of it takes all of it. So is a chain whose modules someone
-  put in another order. In code that plays, each value is its own.
+  whoever types in any of it takes all of it. So are the modules that someone put
+  in another order, though not the rest of their chain. In code that plays, each
+  value is its own.
 - **Whether an update can play.** `needs.ts` refuses one whose own code does not
   parse, and finds the changes of others that it makes no sense without.
   Nothing of anyone else's plays unless the sender asks to bring it in.

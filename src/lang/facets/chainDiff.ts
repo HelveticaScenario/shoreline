@@ -10,22 +10,50 @@ import {
 import { reportFacet, type DiffContext } from './context';
 import { canonicalEqual, skipTrivia } from './syntax';
 
+/** Steps in a row of the committed chain, and those of the live chain there. */
+interface Stretch {
+    readonly ci: number;
+    readonly cEnd: number;
+    readonly li: number;
+    readonly lEnd: number;
+}
+
 /** How the steps of a committed chain line up with the live chain's. */
 interface ChainPlan {
     readonly headAligned: boolean;
     /** Tail steps of one kind and name, in order on both sides. */
-    readonly paired: ReadonlyArray<{ ci: number; li: number }>;
-    /** Tail steps that took another's place. */
-    readonly swapped: ReadonlyArray<{ ci: number; li: number; key: string }>;
+    readonly paired: readonly Stretch[];
+    /** Steps that took others' place: another step, or the same reordered. */
+    readonly replaced: ReadonlyArray<Stretch & { key: string; label: string }>;
     /** Live tail steps with no committed partner. */
     readonly added: ReadonlyArray<{ li: number; key: string }>;
 }
 
 /**
- * Lines up two chains, or returns null when they do not line up: steps that
- * changed order change the signal's routing, so the whole expression changes
- * as one facet.
+ * Pairs of steps, told as the shortest stretches that are in order on both
+ * sides. One with several pairs has steps in another order.
  */
+function stretchesOf(pairs: ReturnType<typeof pairChainTails>): Stretch[] {
+    const inOrder = pairs.map(({ ci }) => ci).sort((a, b) => a - b);
+    const stretches: Stretch[] = [];
+    let first = 0;
+    let last = -1;
+    pairs.forEach(({ ci, li }, i) => {
+        last = Math.max(last, ci);
+        if (last === inOrder[i]) {
+            stretches.push({
+                cEnd: last + 1,
+                ci: inOrder[first],
+                lEnd: li + 1,
+                li: pairs[first].li,
+            });
+            first = i + 1;
+        }
+    });
+    return stretches;
+}
+
+/** Lines up two chains, or returns null when they have nothing in common. */
 function planChain(c: Chain, l: Chain): ChainPlan | null {
     if (
         c.tail.length === 0 &&
@@ -37,17 +65,14 @@ function planChain(c: Chain, l: Chain): ChainPlan | null {
     }
     const headAligned =
         c.head.kind === l.head.kind && c.head.name === l.head.name;
-    const paired = pairChainTails(c.tail, l.tail);
-    const isMonotonic = paired.every(
-        (p, idx) => idx === 0 || p.ci > paired[idx - 1].ci,
-    );
-    if (!isMonotonic || (!headAligned && paired.length === 0)) {
+    const pairs = pairChainTails(c.tail, l.tail);
+    if (!headAligned && pairs.length === 0) {
         return null;
     }
 
-    const usedKeys = new Set(paired.map(({ ci }) => c.tail[ci].key));
+    const usedKeys = new Set(pairs.map(({ ci }) => c.tail[ci].key));
     /** The key of a live step, numbered past those other steps have. */
-    const freeKeyOf = ({ key, name }: TailStep): string => {
+    const freeKeyOf = (name: string, key = name): string => {
         let free = key;
         for (let n = 2; usedKeys.has(free); n++) {
             free = `${name}@${n}`;
@@ -56,41 +81,54 @@ function planChain(c: Chain, l: Chain): ChainPlan | null {
         return free;
     };
 
-    // A step alone between the same two pairs on both sides is replaced in
-    // place: an output tap swap (`._wet` -> `._dry`) or a method swap
-    // (`.lpf(400)` -> `.hpf(800)`).
-    const swapped: { ci: number; li: number; key: string }[] = [];
-    let taps = 0;
+    // Steps in another order change the signal's routing, so the stretch they
+    // are in changes as one. A step alone between the same two stretches on
+    // both sides is replaced in place: an output tap swap (`._wet` -> `._dry`)
+    // or a method swap (`.lpf(400)` -> `.hpf(800)`).
+    const paired: Stretch[] = [];
+    const replaced: (Stretch & { key: string; label: string })[] = [];
     let [ci, li] = [0, 0];
-    for (const next of [...paired, { ci: c.tail.length, li: l.tail.length }]) {
+    const end = {
+        cEnd: c.tail.length,
+        ci: c.tail.length,
+        lEnd: l.tail.length,
+        li: l.tail.length,
+    };
+    for (const next of [...stretchesOf(pairs), end]) {
         const isAlone = next.ci === ci + 1 && next.li === li + 1;
         if (isAlone && c.tail[ci].kind === l.tail[li].kind) {
-            if (l.tail[li].kind === 'method') {
-                swapped.push({ ci, key: freeKeyOf(l.tail[li]), li });
-            } else {
-                taps += 1;
-                swapped.push({
-                    ci,
-                    key: taps === 1 ? 'tap' : `tap@${taps}`,
-                    li,
-                });
-            }
+            const { key, kind, name } = l.tail[li];
+            const isMethod = kind === 'method';
+            replaced.push({
+                cEnd: next.ci,
+                ci,
+                key: isMethod ? freeKeyOf(name, key) : freeKeyOf('tap'),
+                lEnd: next.li,
+                li,
+                label: isMethod ? name : `.${name}`,
+            });
         }
-        [ci, li] = [next.ci + 1, next.li + 1];
+        if (next.cEnd > next.ci + 1) {
+            const key = freeKeyOf('order');
+            replaced.push({ ...next, key, label: 'order' });
+        } else if (next !== end) {
+            paired.push(next);
+        }
+        [ci, li] = [next.cEnd, next.lEnd];
     }
 
-    const kept = [...paired, ...swapped];
-    const keptC = new Set(kept.map((pair) => pair.ci));
-    const keptL = new Set(kept.map((pair) => pair.li));
+    const kept = [...paired, ...replaced];
     c.tail.forEach((step, i) => {
-        if (!keptC.has(i)) {
+        if (!kept.some((each) => each.ci <= i && i < each.cEnd)) {
             usedKeys.add(step.key);
         }
     });
-    const added = l.tail.flatMap((step, i) =>
-        keptL.has(i) ? [] : [{ key: freeKeyOf(step), li: i }],
+    const added = l.tail.flatMap(({ key, name }, i) =>
+        kept.some((each) => each.li <= i && i < each.lEnd)
+            ? []
+            : [{ key: freeKeyOf(name, key), li: i }],
     );
-    return { added, headAligned, paired, swapped };
+    return { added, headAligned, paired, replaced };
 }
 
 /** The span of a tail step from its `.`, past any comment before it. */
@@ -147,11 +185,16 @@ export function diffChain(
             diffCallArgs(cStep, lStep, keyAt(cStep.key), ctx);
         }
     }
-    for (const { ci, key, li } of plan.swapped) {
-        const step = l.tail[li];
-        const label = step.kind === 'member' ? `.${step.name}` : step.name;
-        const committed = cSpan(c.tail[ci]);
-        reportFacet(ctx, keyAt(key), 'modified', label, lSpan(step), committed);
+    for (const { cEnd, ci, key, label, lEnd, li } of plan.replaced) {
+        const isOrder = cEnd > ci + 1;
+        reportFacet(
+            ctx,
+            keyAt(key),
+            isOrder ? 'structural' : 'modified',
+            label,
+            { end: l.tail[lEnd - 1].node.end, start: lSpan(l.tail[li]).start },
+            { end: c.tail[cEnd - 1].node.end, start: cSpan(c.tail[ci]).start },
+        );
     }
     for (const { key, li } of plan.added) {
         const step = l.tail[li];
@@ -160,16 +203,14 @@ export function diffChain(
 
     // A removed step spans the gap in the live text where it was, from the
     // nearest step before it that is left to the next live step's `.`.
-    const liveOf = new Map(
-        [...plan.paired, ...plan.swapped].map(({ ci, li }) => [ci, li]),
-    );
+    const kept = [...plan.paired, ...plan.replaced];
     let next = 0;
     let start = l.head.outer.end;
-    c.tail.forEach((step, ci) => {
-        const li = liveOf.get(ci);
-        if (li !== undefined) {
-            next = li + 1;
-            start = l.tail[li].node.end;
+    c.tail.forEach((step, i) => {
+        const stretch = kept.find(({ cEnd, ci }) => ci <= i && i < cEnd);
+        if (stretch) {
+            next = stretch.lEnd;
+            start = l.tail[next - 1].node.end;
             return;
         }
         const end = next < l.tail.length ? lSpan(l.tail[next]).start : start;

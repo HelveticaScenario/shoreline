@@ -361,7 +361,7 @@ export class FuzzDriver {
                     const key = unitKey.mod(t, x);
                     m.versions.set(key, (m.versions.get(key) ?? 0) + 1);
                 }
-                touch(m, unitKey.body(t), p);
+                touch(m, unitKey.order(t), p);
                 this.endLocalOp(p, { kind: 'opaque' });
                 return `${p} swaps .${a} and .${b} in ${t.spec.name}`;
             }

@@ -84,10 +84,8 @@ export interface TrackModel {
     mods: Map<string, ModModel>;
     committedOrder: string[];
     liveOrder: string[];
-    /** The modules last retyped in another order. */
+    /** The modules last retyped in another order, which are one edit. */
     swapped: readonly string[];
-    /** Units, in the order of the chain, whose edits are one edit. */
-    groups: readonly (readonly string[])[];
     broken: {
         mod: string;
         style: 'unclosed' | 'dangling';
@@ -124,7 +122,6 @@ export function createModel(): Model {
         tracks: TRACK_SPECS.map((spec) => ({
             broken: null,
             committedOrder: spec.mods.map(([n]) => n),
-            groups: [],
             liveOrder: spec.mods.map(([n]) => n),
             mods: new Map(
                 spec.mods.map(([n, v]) => [
@@ -142,9 +139,9 @@ export function createModel(): Model {
 }
 
 export const unitKey = {
-    body: (t: TrackModel) => `${t.spec.name}:body`,
     const: 'const',
     mod: (t: TrackModel, name: string) => `${t.spec.name}:mod:${name}`,
+    order: (t: TrackModel) => `${t.spec.name}:order`,
     src: (t: TrackModel) => `${t.spec.name}:src`,
     state: (t: TrackModel) => `${t.spec.name}:state`,
 };
@@ -158,6 +155,10 @@ export function isReordered(t: TrackModel): boolean {
         });
     return common(t.committedOrder).join(',') !== common(t.liveOrder).join(',');
 }
+
+/** Whether a module is one that changed places. */
+const isSwapped = (t: TrackModel, name: string) =>
+    isReordered(t) && t.swapped.includes(name);
 
 export function hasPendingAdd(t: TrackModel): boolean {
     return [...t.mods.values()].some(
@@ -194,8 +195,8 @@ export function dirtyUnits(model: Model): DirtyUnit[] {
         }
         if (isReordered(t)) {
             out.push({
-                facetId: `${slot}::body`,
-                key: unitKey.body(t),
+                facetId: `${slot}::order`,
+                key: unitKey.order(t),
                 track: t,
             });
         }
@@ -212,9 +213,11 @@ export function dirtyUnits(model: Model): DirtyUnit[] {
             }
             const both = m.committed !== null && m.live !== null;
             out.push({
-                facetId: both
-                    ? `${slot}::${name}.${MOD_PARAM[name]}`
-                    : `${slot}::${name}`,
+                facetId: isSwapped(t, name)
+                    ? `${slot}::order`
+                    : both
+                      ? `${slot}::${name}.${MOD_PARAM[name]}`
+                      : `${slot}::${name}`,
                 key: unitKey.mod(t, name),
                 track: t,
             });
@@ -227,8 +230,7 @@ export function dirtyUnits(model: Model): DirtyUnit[] {
  * Where the host's claims disagree with the model: each dirty unit outside a
  * broken track must sit under a claim of its owner (the most specific claim
  * covering it), whether or not that owner is still there, and every claim
- * must cover a dirty unit. The one claim on a reordered chain is of someone who
- * edited something in it.
+ * must cover a dirty unit.
  */
 export function ownershipProblems(
     model: Model,
@@ -240,19 +242,6 @@ export function ownershipProblems(
     const dirty = dirtyUnits(model).filter((u) => !inBroken(u.facetId));
     const problems: string[] = [];
     for (const u of dirty) {
-        const isInReordered =
-            u.track && isReordered(u.track) && u.key !== unitKey.state(u.track);
-        if (isInReordered) {
-            const owner = claims[`track:${u.track!.spec.name}::body`];
-            const prefix = `${u.track!.spec.name}:`;
-            const owners = dirty
-                .filter(({ key }) => key.startsWith(prefix))
-                .map(({ key }) => model.owners.get(key));
-            if (!owners.includes(owner)) {
-                problems.push(`${u.facetId} is owned by ${owner}`);
-            }
-            continue;
-        }
         const expected = model.owners.get(u.key) ?? null;
         const claimId = coveringClaim(claims, u.facetId);
         const actual = claimId === null ? null : claims[claimId];
@@ -303,11 +292,9 @@ export function unitValue(
 export function holding(model: Model, key: string) {
     const unit = dirtyUnits(model).find((each) => each.key === key);
     const t = model.tracks.find((each) => key.startsWith(`${each.spec.name}:`));
+    const isOwnEdit = unit && !unit.facetId.endsWith('::order');
     return {
-        holder:
-            unit && !(t && isReordered(t) && key !== unitKey.state(t))
-                ? (model.owners.get(key) ?? null)
-                : null,
+        holder: isOwnEdit ? (model.owners.get(key) ?? null) : null,
         played: t ? unitValue(t, key, 'committed') : model.constVal.committed,
     };
 }
@@ -365,8 +352,15 @@ export function touch(model: Model, key: string, peer: string): void {
     model.versions.set(key, (model.versions.get(key) ?? 0) + 1);
     model.owners.set(key, peer);
     for (const t of model.tracks) {
-        takeOver(model, t, key, peer);
-        regroup(model, t, peer);
+        const order = [
+            unitKey.order(t),
+            ...t.swapped.map((name) => unitKey.mod(t, name)),
+        ];
+        if (isReordered(t) && order.includes(key)) {
+            for (const each of order) {
+                model.owners.set(each, peer);
+            }
+        }
     }
 }
 
@@ -382,8 +376,10 @@ export function touchByControl(
 ): void {
     const isHeld =
         dirtyUnits(model).some((unit) => unit.key === key) ||
-        model.tracks.some(
-            (t) => isReordered(t) && groupsWith(t, [key]).length > 0,
+        model.tracks.some((t) =>
+            [...t.mods.keys()].some(
+                (name) => isSwapped(t, name) && unitKey.mod(t, name) === key,
+            ),
         );
     write();
     if (isHeld) {
@@ -391,77 +387,6 @@ export function touchByControl(
     } else {
         touch(model, key, peer);
     }
-}
-
-const swappedKeys = (t: TrackModel) =>
-    t.swapped.map((name) => unitKey.mod(t, name));
-
-const chainKeys = (t: TrackModel) => [
-    unitKey.src(t),
-    ...t.liveOrder.map((name) => unitKey.mod(t, name)),
-];
-
-/** The parts of `t` that are one edit each and have any of `keys` in them. */
-function groupsWith(t: TrackModel, keys: readonly string[]) {
-    const chain = chainKeys(t);
-    return t.groups.filter((group) => {
-        const places = group.map((each) => chain.indexOf(each));
-        return keys.some((each) => {
-            const at = chain.indexOf(each);
-            return Math.min(...places) <= at && at <= Math.max(...places);
-        });
-    });
-}
-
-/** An edit inside what is one edit takes over all of it. */
-function takeOver(
-    model: Model,
-    t: TrackModel,
-    key: string,
-    peer: string,
-): void {
-    const chain = chainKeys(t);
-    const edited = key === unitKey.body(t) ? swappedKeys(t) : [key];
-    const taken = groupsWith(t, edited);
-    const keys = [...edited, ...taken.flat()].filter((each) =>
-        chain.includes(each),
-    );
-    for (const each of keys) {
-        model.owners.set(each, peer);
-    }
-    if (keys.some((each) => swappedKeys(t).includes(each))) {
-        model.owners.set(unitKey.body(t), peer);
-    }
-}
-
-/**
- * Whoever reordered a chain changed all of it, up to what others have changed
- * in it: the units on either side of those are one edit each.
- */
-function regroup(model: Model, t: TrackModel, peer: string): void {
-    const isTheirs = (key: string) => model.owners.get(key) === peer;
-    const groups = t.groups.filter(([first]) => !isTheirs(first));
-    if (isReordered(t) && isTheirs(unitKey.body(t))) {
-        const dirty = new Set([
-            ...dirtyUnits(model).map(({ key }) => key),
-            ...swappedKeys(t),
-        ]);
-        let run: string[] = [];
-        for (const key of [...chainKeys(t), null]) {
-            if (key !== null && (!dirty.has(key) || isTheirs(key))) {
-                run.push(key);
-                continue;
-            }
-            if (run.some((each) => dirty.has(each))) {
-                groups.push(run);
-                for (const each of run) {
-                    model.owners.set(each, peer);
-                }
-            }
-            run = [];
-        }
-    }
-    t.groups = groups;
 }
 
 function commitTrackUnit(t: TrackModel, key: string): void {
@@ -473,7 +398,7 @@ function commitTrackUnit(t: TrackModel, key: string): void {
         t.src.committed = t.src.live;
         return;
     }
-    const isInLiveOrder = key === unitKey.body(t) || !isReordered(t);
+    const isInLiveOrder = key === unitKey.order(t) || !isReordered(t);
     for (const [name, m] of t.mods) {
         if (key === unitKey.mod(t, name)) {
             m.committed = m.live;

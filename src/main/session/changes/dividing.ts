@@ -53,6 +53,7 @@ function cut(
 ): Hunk[] {
     const { a, b, from, to } = hunk;
     const text = source.slice(a, b);
+    const was = playing.slice(from, to);
     const isLines =
         from === to &&
         /^$|\n$/.test(playing.slice(0, from)) &&
@@ -68,13 +69,14 @@ function cut(
     const [above, below] = isLines
         ? [/^\s*\n/, /(?<=\n)\s*\n$/]
         : [/^\s*\n(?=[ \t]*\n)/, /\n\s*$/];
-    const lead = isBlank ? null : above.exec(text);
-    const tail = isBlank ? null : below.exec(text);
+    const lead = isBlank ? '' : (above.exec(text)?.[0] ?? '');
+    const tail = isBlank ? '' : (below.exec(text)?.[0] ?? '');
     const cuts = [
         ...new Set([
             ...places,
-            ...(lead ? [a + lead[0].length] : []),
-            ...(tail ? [b - tail[0].length] : []),
+            // Those that play already were not added.
+            ...(was.startsWith(lead) ? [] : [a + lead.length]),
+            ...(was.endsWith(tail) ? [] : [b - tail.length]),
         ]),
     ].sort((x, y) => x - y);
     return [...cuts, b].map((end, i) => ({

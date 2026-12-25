@@ -195,7 +195,7 @@ describe('semanticFacets', () => {
         ]);
 
         // 3. Reordering chain steps (`.lpf(800).reverb(2)` -> `.reverb(4).lpf(800)`)
-        //    is a structural routing change and falls back cleanly to `::body`.
+        //    changes the routing of that stretch of the chain.
         const swapped = [
             "keys: $enosc('c', $enosc.scale.fifthsMinor, {",
             '  crossFm:2,',
@@ -203,7 +203,50 @@ describe('semanticFacets', () => {
             '}).reverb(4).lpf(800)',
         ].join('\n');
         const swapDiff = diffSlotFacets(committed, swapped, 'track:keys');
-        expect(swapDiff.map((f) => f.facetId)).toEqual(['track:keys::body']);
+        expect(swapDiff.map((f) => f.facetId)).toEqual(['track:keys::order']);
+    });
+
+    it.each([
+        [
+            'only the modules that a move passes',
+            '.a(1).b(2).c(3).d(4)',
+            '.a(9).c(3).b(2).d(8)',
+            [
+                ['x::a.0', '1', '9'],
+                ['x::d.0', '4', '8'],
+                ['x::order', '.b(2).c(3)', '.c(3).b(2)'],
+            ],
+        ],
+        [
+            'what is added, removed and changed in between',
+            '.a(1).b(2).c(3)',
+            '.c(9).e(5).a(1).b(2)',
+            [['x::order', '.a(1).b(2).c(3)', '.c(9).e(5).a(1).b(2)']],
+        ],
+        [
+            'two moves apart',
+            '.a(1).b(2).c(3).d(4).e(5)',
+            '.b(2).a(1).c(3).e(5).d(4)',
+            [
+                ['x::order', '.a(1).b(2)', '.b(2).a(1)'],
+                ['x::order@2', '.d(4).e(5)', '.e(5).d(4)'],
+            ],
+        ],
+        [
+            'modules taken out and put in beside it',
+            '.a(1).b(2).c(3)',
+            '.b(2).a(1).d(4)._out',
+            [
+                ['x::order', '.a(1).b(2)', '.b(2).a(1)'],
+                ['x::d', null, '.d(4)'],
+                ['x::_out', null, '._out'],
+                ['x::c', '.c(3)', ''],
+            ],
+        ],
+    ])('tells a new order of modules by %s', (_, from, to, changes) => {
+        expect(changesOf(`x: $f(0)${from}`, `x: $f(0)${to}`, 'x')).toEqual(
+            changes,
+        );
     });
 
     it('granularly handles source swaps, member tap swaps, duplicate modules, arrays, and binary routing', () => {
@@ -277,9 +320,9 @@ describe('semanticFacets', () => {
         const parenL = "bass: ($saw('c2') + $sine('g2')).reverb(0.3).lpf(800)";
         expect(changesOf(parenC, parenL, 'track:bass')).toEqual([
             [
-                'track:bass::body',
-                "($saw('c2') + $sine('g2')).lpf(800).reverb(0.3)",
-                "($saw('c2') + $sine('g2')).reverb(0.3).lpf(800)",
+                'track:bass::order',
+                '.lpf(800).reverb(0.3)',
+                '.reverb(0.3).lpf(800)',
             ],
         ]);
 
