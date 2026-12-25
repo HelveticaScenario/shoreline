@@ -101,6 +101,13 @@ outside leads it:
   position in the session's bar count. It corrects small drift by running
   slightly fast or slow, and jumps only when far off.
 
+Its bar, beat and PPQ triggers come from the same position it gives sequencers,
+so a trigger and a pattern step on one beat land on one sample.
+
+An update from another buffer restarts the transport. Under Link, which keeps its
+place in the bar, only the bar count starts over. In a session the transport
+restarts where the host's timeline does, whichever buffer each peer was playing.
+
 Setting the session clock turns Link off. Alongside other Link apps, playback
 starts at a bar line; in a session, at the bar the host gave.
 [Sessions](../../src/main/session/ARCHITECTURE.md) covers how peers agree on that

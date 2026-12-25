@@ -1,0 +1,16 @@
+kind: Breaking
+body: |-
+  `$arp`'s `_gate` now restarts each time `index` moves to another note. A pattern played as the `index` restarts it on repeated steps too and brings its rests, so an envelope on `arp._gate` plays every step. While a step rests the pitch holds. The new `indexGate` option takes any other gate for the steps. For a gate that stays high while any note is held, take it from an `$arp` whose `index` never moves:
+
+  ```js
+  // before
+  const midi = $midiCV({ lanes: 4 })
+  const arp = $arp(midi, $`0 1 2 1`)
+  keys: $saw(arp).amp($adsr(arp._gate))
+
+  // after
+  const midi = $midiCV({ lanes: 4 })
+  const arp = $arp(midi, $`0 1 2 1`, { indexGate: undefined })
+  keys: $saw(arp).amp($adsr($arp(midi, 0)._gate))
+  ```
+time: 2026-12-21T22:30:00.000000-05:00

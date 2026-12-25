@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`$arp` with a `trigger` plays a pattern''s notes when they start with the trigger, as in `$arp($`<c3:m7 f3:M7>`, order, { trigger: $clock._beatTrigger })`. It could stay silent or play the chord before.'
+time: 2026-12-22T00:15:00.000000-05:00
