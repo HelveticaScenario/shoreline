@@ -78,11 +78,11 @@ impl SessionClockConfig {
 
 impl SessionBufferSnapshot {
     /// Timeline bar `raw` as the transport counts it: from `reset_at_bar`
-    /// once past it.
+    /// once landed on it.
     #[inline]
     pub(super) fn transport_bar(&self, raw: f64) -> f64 {
         match self.reset_at_bar {
-            Some(reset_bar) if raw >= reset_bar => raw - reset_bar,
+            Some(reset_bar) if raw >= self.landing(reset_bar) => (raw - reset_bar).max(0.0),
             _ => raw,
         }
     }

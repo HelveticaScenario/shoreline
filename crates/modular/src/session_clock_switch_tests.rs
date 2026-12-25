@@ -102,9 +102,7 @@ fn queued_update_after_reset_switch_lands_on_its_reset_relative_bar() {
         if installed {
             let predicted = clock.slots_until_bar(at_bar, 0).unwrap();
             // The scan `scan_for_swap` makes over this callback.
-            if let Some(frame) =
-                (0..FRAMES).find(|&f| clock.bar_at_frame(f).is_none_or(|bar| bar >= at_bar))
-            {
+            if let Some(frame) = (0..FRAMES).find(|&f| clock.has_landed(at_bar, f)) {
                 assert_eq!(predicted, frame);
                 swap = Some((now_ms, frame));
             }

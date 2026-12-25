@@ -212,6 +212,24 @@ fn slots_until_bar_estimates_samples_and_rejects_overflow_and_nan() {
 }
 
 #[test]
+fn the_countdown_to_an_update_ends_where_it_lands() {
+    for at_bar in [1.0, 1.25] {
+        // Samples the timeline is short of `at_bar` at frame 100.
+        for short in [0.4, 1e-3, 5e-5, -5e-5, -0.4] {
+            let mut clock = SessionClockState::new();
+            clock.install(Some(cfg_120_4_4(0.0, 0.0)));
+            let start = at_bar * 96_000.0 - 100.0 - short;
+            clock.capture_buffer_state_at(start / 48.0, 48_000.0, 256, true);
+            assert_eq!(
+                clock.slots_until_bar(at_bar, 0),
+                (0..256).find(|&frame| clock.has_landed(at_bar, frame)),
+                "{short} samples short of bar {at_bar}"
+            );
+        }
+    }
+}
+
+#[test]
 fn release_seeds_pll_so_second_callback_never_rewinds() {
     let mut clock = SessionClockState::new();
     clock.install(Some(cfg_120_4_4(0.0, 0.0)));

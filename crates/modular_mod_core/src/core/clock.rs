@@ -5,7 +5,6 @@ use schemars::JsonSchema;
 use crate::seq::groove::{GrooveFollower, GrooveTemplate};
 use modular_dsp_common::utils::{TempGate, TempGateState, min_gate_samples};
 use modular_runtime::PolyOutput;
-use modular_runtime::block_port::{join_f64, split_f64};
 use modular_runtime::module_docs::ModuleDocs;
 use modular_runtime::param_errors::ModuleParamErrors;
 use modular_runtime::reference_category::ReferenceCategory;
@@ -49,7 +48,7 @@ struct ExternalClockSync {
 }
 
 /// How near a beat or PPQ step, in samples, the bar phase counts as on it.
-const SETTLE_SAMPLES: f64 = 1e-4;
+pub const SETTLE_SAMPLES: f64 = 1e-4;
 
 /// `phase`, or the start of the nearest of a bar's `steps` equal steps when
 /// that is within [`SETTLE_SAMPLES`]. Rounding in an accumulated phase then
@@ -64,8 +63,10 @@ fn settle(phase: f64, steps: f64, phase_increment: f64) -> f64 {
     }
 }
 
-/// How much rounding may take off a position counted in steps, as a share of
-/// it. Far finer than [`SETTLE_SAMPLES`], so no step starts early.
+/// How much rounding may take off a position, counted in steps or in bars, as
+/// a share of it. Coarser than the port that carries the playhead, which
+/// keeps 48 bits, and far finer than [`SETTLE_SAMPLES`], so no step starts
+/// early.
 const STEP_ROUNDING: f64 = 1e-14;
 
 /// The step of a bar's `steps` equal steps, the last cut short when `steps`
@@ -243,23 +244,15 @@ impl Clock {
     }
 
     /// Publish the song position: completed bars plus the phase within the
-    /// current bar. Rounding for the f64 sum and for the port that carries it
-    /// goes up, but never into the next bar, so no reader sees a phase that
-    /// has reached a step as just short of it.
+    /// current bar. [`STEP_ROUNDING`] goes on top, so no reader sees a phase
+    /// that has reached a step as just short of it, but never into the next
+    /// bar.
     fn publish_playhead(&mut self) {
         let bar = self.state.loop_index as f64;
-        let mut bars = bar + self.state.phase;
-        if bars - bar < self.state.phase {
-            bars = bars.next_up();
-        }
-        let (hi, lo) = split_f64(bars);
-        if join_f64(hi, lo) < bars {
-            bars = join_f64(hi, lo.next_up());
-        }
-        if bars >= bar + 1.0 {
-            bars = (bar + 1.0).next_down();
-        }
-        self.outputs.playhead.set_f64(0, bars);
+        let bars = (bar + self.state.phase) * (1.0 + STEP_ROUNDING);
+        self.outputs
+            .playhead
+            .set_f64(0, bars.min((bar + 1.0).next_down()));
     }
 
     /// Groove outputs for a transport parked at zero.
@@ -280,14 +273,18 @@ impl Clock {
         self.outputs.groove_trigger = frame.trigger;
     }
 
-    /// Raise the triggers named true and output all three.
-    fn fire_triggers(&mut self, bar: bool, beat: bool, ppq: bool, sample_rate: f32) {
-        let hold = min_gate_samples(sample_rate);
+    /// Output the position `state` holds, reached from the bar phase `from`.
+    /// A beat or PPQ step entered on the way fires its trigger, and a
+    /// `new_bar` fires those and the bar's.
+    fn arrive(&mut self, meter: Meter, from: f64, new_bar: bool, sample_rate: f32) {
         let state = &mut self.state;
+        let phase = state.phase;
+        let enters = |steps: f64| new_bar || step_at(phase, steps) != step_at(from, steps);
+        let hold = min_gate_samples(sample_rate);
         for (gate, fires) in [
-            (&mut state.bar_gate, bar),
-            (&mut state.beat_gate, beat),
-            (&mut state.ppq_gate, ppq),
+            (&mut state.bar_gate, new_bar),
+            (&mut state.beat_gate, enters(meter.beats)),
+            (&mut state.ppq_gate, enters(meter.ppq_steps())),
         ] {
             if fires {
                 gate.set_state(TempGateState::High, TempGateState::Low, hold);
@@ -296,13 +293,11 @@ impl Clock {
         self.outputs.bar_trigger = state.bar_gate.process();
         self.outputs.beat_trigger = state.beat_gate.process();
         self.outputs.ppq_trigger = state.ppq_gate.process();
-    }
 
-    /// Output the position `state` holds.
-    fn publish_position(&mut self, meter: Meter) {
-        self.outputs.beat_in_bar = step_at(self.state.phase, meter.beats) as f32;
-        self.outputs.ramp = self.state.phase as f32 * 5.0;
+        self.outputs.beat_in_bar = step_at(phase, meter.beats) as f32;
+        self.outputs.ramp = phase as f32 * 5.0;
         self.publish_playhead();
+        self.update_groove(sample_rate);
     }
 
     fn update(&mut self, sample_rate: f32) {
@@ -334,32 +329,19 @@ impl Clock {
                 sync.bar_phase
             };
             self.state.phase = phase;
-            let bar_wrapped = !first_sync_frame && (old_phase - phase > 0.5);
-            let near_downbeat = phase < 0.1;
-            let fire_bar_gate =
-                bar_wrapped || (sync.bar_index.is_some() && first_sync_frame && near_downbeat);
-            self.state.loop_index = match sync.bar_index {
-                Some(idx) => idx,
-                None if bar_wrapped => self.state.loop_index + 1,
-                None => self.state.loop_index,
-            };
+            let bar_wrapped = !first_sync_frame && old_phase - phase > 0.5;
+            self.state.loop_index = sync
+                .bar_index
+                .unwrap_or(self.state.loop_index + bar_wrapped as u64);
 
-            // A late join to a playing session is mid-bar, and fires nothing.
-            let enters = |steps: f64| {
-                if first_sync_frame {
-                    near_downbeat
-                } else {
-                    bar_wrapped || step_at(phase, steps) != step_at(old_phase, steps)
-                }
+            // Joining the timeline just after a downbeat starts the bar. A
+            // join later in the bar fires nothing.
+            let (from, new_bar) = if first_sync_frame {
+                (phase, phase < 0.1)
+            } else {
+                (old_phase, bar_wrapped)
             };
-            self.fire_triggers(
-                fire_bar_gate,
-                enters(meter.beats),
-                enters(meter.ppq_steps()),
-                sample_rate,
-            );
-            self.publish_position(meter);
-            self.update_groove(sample_rate);
+            self.arrive(meter, from, new_bar, sample_rate);
             return;
         }
 
@@ -385,16 +367,7 @@ impl Clock {
 
         // The first sample after a start is the first beat of the first bar.
         let new_bar = std::mem::take(&mut self.state.starting) || bar_wrapped;
-        let enters = |steps: f64| new_bar || step_at(phase, steps) != step_at(old_phase, steps);
-        self.fire_triggers(
-            new_bar,
-            enters(meter.beats),
-            enters(meter.ppq_steps()),
-            sample_rate,
-        );
-        self.publish_position(meter);
-
-        self.update_groove(sample_rate);
+        self.arrive(meter, old_phase, new_bar, sample_rate);
     }
 
     fn on_clock_message(&mut self, m: &ClockMessages) -> Result<()> {
@@ -478,6 +451,20 @@ mod tests {
         for (steps, last) in [(1.0, 0.0), (7.0, 6.0), (48.0, 47.0), (67.2, 67.0)] {
             assert_eq!(step_at(end, steps), last, "{steps} steps");
         }
+    }
+
+    #[test]
+    fn a_timeline_just_short_of_the_bar_stays_in_it() {
+        let mut c = Clock::default();
+        c.sync_external_clock_impl(ExternalClockState {
+            bar_phase: 1.0_f64.next_down(),
+            bpm: 120.0,
+            bar_index: Some(3),
+            time_signature: Some((4, 4)),
+        });
+        c.update(48_000.0);
+        assert_eq!(c.outputs.playhead.get_f64(0).floor(), 3.0);
+        assert_eq!(c.outputs.beat_in_bar, 3.0);
     }
 
     #[test]
@@ -1022,6 +1009,8 @@ mod tests {
             c.state.phase > phase_before,
             "Clock should free-run after clearing external sync"
         );
+        let triggers = [c.outputs.bar_trigger, c.outputs.beat_trigger];
+        assert_eq!(triggers, [0.0; 2], "no beat starts mid-bar");
     }
 
     #[test]
@@ -1142,22 +1131,30 @@ mod tests {
     }
 
     #[test]
-    fn clock_session_downbeat_fires_bar_trigger_at_first_callback_jitter() {
-        let mut c = Clock::default();
-        let sr = 48_000.0;
-        let _ = c.on_clock_message(&ClockMessages::Start);
-
-        // First callback after scheduled Start lands slightly past 0.0 (e.g. 0.025).
-        c.sync_external_clock_impl(ExternalClockState {
-            bar_phase: 0.025,
-            bpm: 120.0,
-            bar_index: Some(0),
-            time_signature: Some((4, 4)),
-        });
-        c.update(sr);
-        assert_eq!(
-            c.outputs.bar_trigger, 5.0,
-            "bar 0 start near downbeat (< 0.1) must fire initial bar trigger"
-        );
+    fn the_first_synced_sample_after_a_start_fires_every_trigger() {
+        // The callback that releases a start lands just past the bar line, in
+        // a session, which counts the bars, as under Link, which doesn't.
+        for bar_index in [Some(0), None] {
+            let mut c = Clock::default();
+            let _ = c.on_clock_message(&ClockMessages::Start);
+            c.sync_external_clock_impl(ExternalClockState {
+                bar_phase: 0.025,
+                bpm: 120.0,
+                bar_index,
+                time_signature: Some((4, 4)),
+            });
+            c.update(48_000.0);
+            let ClockOutputs {
+                bar_trigger,
+                beat_trigger,
+                ppq_trigger,
+                ..
+            } = c.outputs;
+            assert_eq!(
+                [bar_trigger, beat_trigger, ppq_trigger],
+                [5.0; 3],
+                "{bar_index:?}"
+            );
+        }
     }
 }

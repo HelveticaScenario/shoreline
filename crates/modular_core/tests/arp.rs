@@ -1,6 +1,11 @@
 //! `$arp` stepped by a `$cycle` or playing the notes of one, whose `gate` also
 //! drives `indexGate` or `gate` as the DSL patches it.
 
+use std::collections::HashMap;
+
+use modular_core::dsp::utils::min_gate_samples;
+use modular_core::patch::Patch;
+use modular_core::types::SameIds;
 use serde_json::{Value, json};
 
 mod common;
@@ -127,10 +132,17 @@ impl Case {
 #[test]
 fn a_pattern_index_gates_each_step() {
     for case in &CASES {
+        // The pattern holds its gate low this long as a step starts.
+        let low = min_gate_samples(case.sample_rate) as f64;
         let rises: Vec<_> = case
             .rises(None)
             .into_iter()
-            .map(|(i, pitch)| ((i as f64 / case.samples_per_beat()) as usize, pitch))
+            .map(|(i, pitch)| {
+                let beats = i as f64 / case.samples_per_beat();
+                let late = beats.fract() * case.samples_per_beat();
+                assert!(late <= low, "{late} samples late, {}", case.name());
+                (beats as usize, pitch)
+            })
             .collect();
         assert_eq!(rises, case.notes(), "{}", case.name());
     }
@@ -312,4 +324,40 @@ fn a_trigger_finds_released_notes_released() {
             );
         }
     }
+}
+
+#[test]
+fn a_lane_dropped_after_an_edge_waits_for_a_trigger_when_it_returns() {
+    let mut playing: Option<Patch> = None;
+    // Updates the arp and plays `samples` samples, returning each lane's gate.
+    let mut update = |index: &[u32], trigger: f64, samples: usize| -> Vec<bool> {
+        let params = json!({
+            "input": [0.0, E],
+            "gate": [5.0, 0.0],
+            "index": index,
+            "trigger": trigger,
+        });
+        let graph = make_graph(vec![("arp", "$arp", params)]);
+        let next = from_graph(&graph, SAMPLE_RATE, 1, &HashMap::new()).unwrap();
+        let arp = &next.sampleables["arp"];
+        if let Some(old) = &playing {
+            arp.transfer_state_from(old.sampleables["arp"].as_ref(), &SameIds);
+            next.connect_all();
+        }
+        for _ in 0..samples {
+            process_frame(&next);
+        }
+        let gates = (0..index.len())
+            .map(|lane| arp.get_value_at("gate", lane, 0) > 2.5)
+            .collect();
+        playing = Some(next);
+        gates
+    };
+    update(&[0, 1], 0.0, 1);
+    // With one of the two notes held, an edge leaves both lanes waiting for
+    // the other for longer than this.
+    assert_eq!(update(&[0, 1], 5.0, 3), [false, false]);
+    assert_eq!(update(&[0], 0.0, 5000), [true]);
+    assert_eq!(update(&[0, 1], 0.0, 5000), [true, false]);
+    assert_eq!(update(&[0, 1], 5.0, 20), [true, true]);
 }

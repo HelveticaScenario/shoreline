@@ -13,7 +13,12 @@ use common::*;
 /// A clock beside patterns of one step per beat, per PPQ step and per bar,
 /// the last two repeating every three bars.
 fn build(tempo: f64, (n, d): (u32, u32), rate: f32, block: usize, mode: ProcessingMode) -> Patch {
-    let ppq = 48 * n / d;
+    let mut ppq = format!("0!{}", 48 * n / d);
+    // A bar can cut its last PPQ step short.
+    let short = (48 * n % d) as f64 / d as f64;
+    if short > 0.0 {
+        ppq += &format!(" 0@{short}");
+    }
     let ids = ["ROOT_CLOCK", "beat", "ppq", "bar"];
     let mode_map: HashMap<_, _> = ids.iter().map(|id| (id.to_string(), mode)).collect();
     let graph = make_graph(vec![
@@ -30,7 +35,7 @@ fn build(tempo: f64, (n, d): (u32, u32), rate: f32, block: usize, mode: Processi
         (
             "ppq",
             "$cycle",
-            json!({ "pattern": mini_payload(&format!("0*{ppq}")), "ribbon": [0.0, 3.0] }),
+            json!({ "pattern": mini_payload(&ppq), "ribbon": [0.0, 3.0] }),
         ),
         (
             "bar",
@@ -47,12 +52,14 @@ const PAIRS: [(&str, &str); 3] = [
     ("barTrigger", "bar"),
 ];
 
-/// Watches each clock trigger beside the pattern it should match.
+/// Watches each clock trigger beside the pattern it should match, and the
+/// outputs that say where in the bar the clock is.
 #[derive(Default)]
 struct Watch {
     frame: usize,
     high: [[bool; 2]; 3],
     rises: [usize; 3],
+    beat: Option<f32>,
 }
 
 impl Watch {
@@ -61,6 +68,7 @@ impl Watch {
         for _ in 0..blocks {
             process_frame(patch);
             for slot in 0..block {
+                let beats = self.rises[0];
                 for (k, (port, pattern)) in PAIRS.iter().enumerate() {
                     let high = [
                         clock.get_value_at(port, 0, slot) > 2.5,
@@ -71,13 +79,30 @@ impl Watch {
                     self.rises[k] += rose[0] as usize;
                     self.high[k] = high;
                 }
+
+                let at = self.frame;
+                let beat = Some(clock.get_value_at("beatInBar", 0, slot));
+                let moved = beat != self.beat;
+                assert_eq!(moved, self.rises[0] > beats, "beatInBar at {at}, {name}");
+                self.beat = beat;
+
+                let ramp = clock.get_value_at("ramp", 0, slot) as f64;
+                let in_bar = clock.get_value_at_f64("playhead", 0, slot).fract();
+                assert!((ramp - in_bar * 5.0).abs() < 1e-6, "ramp at {at}, {name}");
                 self.frame += 1;
             }
         }
     }
 }
 
-const METERS: [(u32, u32); 6] = [(4, 4), (3, 4), (5, 4), (6, 8), (7, 8), (11, 8)];
+/// In 22/16 the phase of a beat can round to just short of it. In 5/32 the
+/// beats fall between PPQ steps.
+const METERS: [(u32, u32); 7] = [(4, 4), (3, 4), (5, 4), (6, 8), (7, 8), (22, 16), (5, 32)];
+
+/// How often each of [`PAIRS`] fires in a bar.
+fn rises_per_bar((n, d): (u32, u32)) -> [usize; 3] {
+    [n, (48 * n).div_ceil(d), 1].map(|steps| steps as usize)
+}
 
 fn samples_per_bar(tempo: f64, (n, d): (u32, u32), rate: f32) -> f64 {
     rate as f64 * 60.0 / tempo * n as f64 * 4.0 / d as f64
@@ -97,9 +122,8 @@ fn check(
     let frames = (samples_per_bar(tempo, meter, rate) * bars as f64) as usize - 200;
     let mut watch = Watch::default();
     watch.run(&patch, block, frames / block, &name);
-    let (n, d) = meter;
-    let per_bar = [n, 48 * n / d, 1].map(|steps| steps as usize * bars);
-    assert_eq!(watch.rises, per_bar, "{name}");
+    let rises = rises_per_bar(meter).map(|rises| rises * bars);
+    assert_eq!(watch.rises, rises, "{name}");
 }
 
 #[test]
@@ -139,7 +163,15 @@ fn triggers_stay_on_pattern_steps_through_tempo_edits() {
 fn triggers_follow_an_external_timeline_onto_pattern_steps() {
     let rate = 48_000.0;
     for meter in METERS {
-        for tempo in [90.0, 120.0, 125.0, 128.0] {
+        // Link says only where in the bar the timeline is.
+        for (tempo, link) in [
+            (90.0, false),
+            (120.0, false),
+            (125.0, false),
+            (128.0, false),
+            (128.0, true),
+        ] {
+            let name = format!("{tempo} BPM, {meter:?}, Link {link}");
             let patch = build(tempo, meter, rate, 1, ProcessingMode::Block);
             let bar = samples_per_bar(tempo, meter, rate);
             let mut watch = Watch::default();
@@ -148,13 +180,13 @@ fn triggers_follow_an_external_timeline_onto_pattern_steps() {
                 patch.sampleables["ROOT_CLOCK"].sync_external_clock(ExternalClockState {
                     bar_phase: bars.fract(),
                     bpm: tempo,
-                    bar_index: Some(bars as u64),
-                    time_signature: Some(meter),
+                    bar_index: (!link).then_some(bars as u64),
+                    time_signature: (!link).then_some(meter),
                 });
-                watch.run(&patch, 1, 1, &format!("{tempo} BPM, {meter:?}"));
+                watch.run(&patch, 1, 1, &name);
             }
-            let (n, d) = meter;
-            assert_eq!(watch.rises, [n, 48 * n / d, 1].map(|s| s as usize * 5));
+            let rises = rises_per_bar(meter).map(|rises| rises * 5);
+            assert_eq!(watch.rises, rises, "{name}");
         }
     }
 }

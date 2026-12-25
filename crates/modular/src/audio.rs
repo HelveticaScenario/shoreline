@@ -2716,8 +2716,14 @@ impl ExternalClock {
     }
 
     #[inline]
-    fn session_bar_at_frame(&self, cb_frame: usize) -> Option<f64> {
-        self.session.bar_at_frame(cb_frame)
+    fn has_landed_on_session_bar(&self, target_bar: f64, cb_frame: usize) -> bool {
+        self.session.has_landed(target_bar, cb_frame)
+    }
+
+    /// Whether an update landing on session bar `target_bar` finds the
+    /// transport starting over from bar 0 there.
+    fn session_restarts_at(&self, target_bar: f64) -> bool {
+        self.session.restarts_at(target_bar)
     }
 
     #[inline]
@@ -3230,14 +3236,20 @@ impl AudioProcessor {
         self.queue_meter_swap(std::mem::take(&mut update.vu_next));
 
         // Restart the transport when this update switches playback to a different
-        // buffer (song). Runs after the inserts/transfer/connect above so
-        // ROOT_CLOCK's message listener is registered; the swap-site eager-fill
-        // then refills the block.
-        if update.reset_clock {
-            if self.external_clock.is_session_active() {
-                // Under a multiplayer session clock, the shared timeline owns
-                // both bar phase and bar index — no local reset needed.
-            } else if self.external_clock.is_active() {
+        // buffer (song). In a session the shared timeline says when that is, so
+        // every peer restarts at the same bar. Runs after the
+        // inserts/transfer/connect above so ROOT_CLOCK's message listener is
+        // registered; the swap-site eager-fill then refills the block.
+        let in_session = self.external_clock.is_session_active();
+        let restarts = if in_session {
+            update
+                .at_bar
+                .is_some_and(|bar| self.external_clock.session_restarts_at(bar))
+        } else {
+            update.reset_clock
+        };
+        if restarts {
+            if self.external_clock.is_active() && !in_session {
                 // Under Ableton Link the shared timeline owns the bar phase —
                 // reset only the local bar index so the incoming song restarts
                 // its bar count cleanly.
@@ -3246,8 +3258,9 @@ impl AudioProcessor {
                     root_clock.reset_loop_index();
                 }
             } else {
-                // Free-run: restart the whole transport (phase, beat, bar count) from
-                // zero. The swap-site eager-fill then refills the block from phase 0.
+                // Restart the whole transport (phase, beat, bar count) from zero.
+                // The swap-site eager-fill then refills the block from phase 0, or
+                // in a session from the position the timeline gives.
                 let _ = self
                     .patch
                     .dispatch_message(&Message::Clock(ClockMessages::Start));
@@ -3257,7 +3270,7 @@ impl AudioProcessor {
         // Apply tempo/time-sig now, atomically with the swap (unless an active
         // session clock owns the meter tempo/time-sig).
         if let Some(t) = &update.transport_meta
-            && !self.external_clock.is_session_active()
+            && !in_session
         {
             self.transport_meter
                 .write_tempo(t.tempo, t.numerator, t.denominator);
@@ -3569,13 +3582,12 @@ impl AudioProcessor {
                 return Some(from);
             }
             for i in from..end {
-                let reached = self
-                    .external_clock
-                    .session_bar_at_frame(written_at_call + (i - from))
-                    .is_none_or(|bar| bar >= target_bar);
                 // Return BEFORE stepping ROOT_CLOCK at the swap slot so the
                 // incoming patch's post-swap eager-fill steps slot `i` once.
-                if reached {
+                if self
+                    .external_clock
+                    .has_landed_on_session_bar(target_bar, written_at_call + (i - from))
+                {
                     return Some(i);
                 }
                 step(i);
@@ -4718,6 +4730,10 @@ mod scope_swap_tests;
 mod closing_gate_tests;
 
 #[cfg(test)]
+#[path = "session_swap_tests.rs"]
+mod session_swap_tests;
+
+#[cfg(test)]
 #[path = "patch_edits_tests.rs"]
 mod patch_edits_tests;
 
@@ -5496,6 +5512,33 @@ mod tests {
         assert!(
             phase_after < 0.001,
             "transport should restart at ~0 after reset, got {phase_after}"
+        );
+    }
+
+    #[test]
+    fn apply_patch_update_with_reset_clock_under_link_restarts_only_the_bar_count() {
+        let (_cmd_producer, mut processor) = create_test_processor();
+        let id = insert_running_root_clock(&mut processor);
+        processor
+            .external_clock
+            .install_link(Some(Box::new(crate::link::LinkResources {
+                link: rusty_link::AblLink::new(120.0),
+                host_time_filter: rusty_link::HostTimeFilter::new(),
+                session_state: rusty_link::SessionState::new(),
+            })));
+
+        // Into the second bar, which is 88_200 samples long.
+        let phase_before = advance_clock(&processor, &id, 88_200 + 20_000);
+        let mut update = update_with(vec![(id.as_str(), build_root_clock(processor.block_size))]);
+        update.reset_clock = true;
+        processor.apply_patch_update(Box::new(update), 0);
+
+        let clock = &processor.patch.sampleables[&id];
+        clock.start_block();
+        let playhead = clock.get_value_at_f64("playhead", 0, 0);
+        assert!(
+            (playhead - phase_before as f64).abs() < 1e-4,
+            "expected bar 0 at phase {phase_before}, got {playhead}"
         );
     }
 

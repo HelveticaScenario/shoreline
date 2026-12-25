@@ -7,6 +7,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use modular_core::dsp::core::clock::SETTLE_SAMPLES;
 use modular_core::types::ExternalClockState;
 use napi_derive::napi;
 
@@ -70,9 +71,30 @@ struct SessionBufferSnapshot {
     tempo: f64,
     numerator: u32,
     denominator: u32,
-    /// When `Some(origin)`, external bar phase & bar index subtract `origin`
-    /// once `bar >= origin`, restarting transport at bar 0 on quantized buffer switches.
+    /// The timeline bar the transport counts from as bar 0 once it lands there
+    /// ([`landing`](Self::landing)), for a quantized buffer switch.
     reset_at_bar: Option<f64>,
+}
+
+impl SessionBufferSnapshot {
+    /// Session bar position at callback frame `cb_frame`.
+    #[inline]
+    fn bar_at(&self, cb_frame: usize) -> f64 {
+        self.start_bar + cb_frame as f64 * self.bars_per_sample
+    }
+
+    /// The bar position from which the timeline counts as at `target`.
+    /// `ROOT_CLOCK` settles onto a beat inside a bar from just short of it, so
+    /// an update landing on one swaps in from the same point, before the
+    /// playing patch can play the beat.
+    #[inline]
+    fn landing(&self, target: f64) -> f64 {
+        if target.fract() == 0.0 {
+            target
+        } else {
+            target - SETTLE_SAMPLES * self.bars_per_sample
+        }
+    }
 }
 
 /// Maximum fractional rate slew applied per callback to track wall-clock drift
@@ -227,17 +249,31 @@ impl SessionClockState {
     }
 
     /// Session bar position at callback frame `cb_frame`.
-    #[inline]
+    #[cfg(test)]
     pub(crate) fn bar_at_frame(&self, cb_frame: usize) -> Option<f64> {
-        let buf = self.buffer?;
-        Some(buf.start_bar + cb_frame as f64 * buf.bars_per_sample)
+        Some(self.buffer?.bar_at(cb_frame))
+    }
+
+    /// Whether an update for `target_bar` lands by callback frame `cb_frame`,
+    /// as it does at once when no position is known.
+    #[inline]
+    pub(crate) fn has_landed(&self, target_bar: f64, cb_frame: usize) -> bool {
+        self.buffer
+            .is_none_or(|buf| buf.bar_at(cb_frame) >= buf.landing(target_bar))
+    }
+
+    /// Whether the transport starts from bar 0 at timeline bar `at_bar`: at the
+    /// timeline's own start, or where a buffer switch resets it.
+    pub(crate) fn restarts_at(&self, at_bar: f64) -> bool {
+        self.buffer
+            .is_some_and(|buf| buf.transport_bar(at_bar) == 0.0)
     }
 
     /// External clock state for `ROOT_CLOCK` at callback frame `cb_frame`.
     #[inline]
     pub(crate) fn external_clock_at_frame(&self, cb_frame: usize) -> Option<ExternalClockState> {
         let buf = self.buffer?;
-        let bar = buf.transport_bar(buf.start_bar + cb_frame as f64 * buf.bars_per_sample);
+        let bar = buf.transport_bar(buf.bar_at(cb_frame));
         let (bar_phase, bar_index) = if !bar.is_finite() || bar < 0.0 {
             // Park at 0.0 during pre-origin lead-in so ROOT_CLOCK never
             // sawtooths through 0.89..0.99 before snapping back to bar 0.
@@ -259,17 +295,17 @@ impl SessionClockState {
         })
     }
 
-    /// Estimated samples after `cb_frame` until the timeline reaches `target_bar`.
+    /// Estimated samples after `cb_frame` until an update for `target_bar` lands.
     pub(crate) fn slots_until_bar(&self, target_bar: f64, cb_frame: usize) -> Option<usize> {
         if !target_bar.is_finite() {
             return None;
         }
         let buf = self.buffer?;
-        let now_bar = buf.start_bar + cb_frame as f64 * buf.bars_per_sample;
-        if now_bar >= target_bar {
+        let bars_left = buf.landing(target_bar) - buf.bar_at(cb_frame);
+        if bars_left <= 0.0 {
             return Some(0);
         }
-        let samples = ((target_bar - now_bar) / buf.bars_per_sample).ceil();
+        let samples = (bars_left / buf.bars_per_sample).ceil();
         if !samples.is_finite() || samples >= (usize::MAX as f64) {
             return None;
         }
@@ -305,7 +341,7 @@ impl SessionClockState {
             self.pending_start_bar = None;
             // Seed `last_end_bar` for this releasing callback so callback #2
             // PLL-slews continuously from its end instead of snapping backwards.
-            self.last_end_bar = Some(buf.start_bar + buf.num_frames as f64 * buf.bars_per_sample);
+            self.last_end_bar = Some(buf.bar_at(buf.num_frames));
             true
         } else {
             false
