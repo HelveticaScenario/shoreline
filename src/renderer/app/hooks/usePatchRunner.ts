@@ -129,6 +129,10 @@ export function usePatchRunner({
         previousRunning: RunningBuffer;
         slotRun: PendingSlotRun;
     } | null>(null);
+    const buffersRef = useRef(buffers);
+    useEffect(() => {
+        buffersRef.current = buffers;
+    }, [buffers]);
     const lastResultRef = useRef<DSLExecuteResult | null>(null);
     /** Bumped by each show and stop, so a `getModuleParams` reply for an
      *  earlier show is ignored. */
@@ -271,6 +275,13 @@ export function usePatchRunner({
             wasPlaying?: boolean;
         },
     ) => {
+        // Its buffer may have been saved under another path as it compiled.
+        const buffer = buffersRef.current.find(
+            (b) => b.id === slotRun.sourceId,
+        );
+        if (buffer) {
+            renameSlotRunBuffer(slotRun.bufferId, getBufferId(buffer));
+        }
         const { bufferId, sourceId } = slotRun;
         settledRef.current = true;
         lastResultRef.current = result;

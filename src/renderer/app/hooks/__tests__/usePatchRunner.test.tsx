@@ -79,23 +79,42 @@ const panel = {
 /** The mixer of the runner `mountRunner` last mounted. */
 let mixer: MixerController;
 
-/** A mounted runner over `buffers`, whose fields follow each render. */
+/** The buffer `song`, saved at `filePath`. */
+const savedAt = (filePath: string): EditorBuffer => ({
+    content: 'kick: $saw(1)',
+    dirty: false,
+    filePath,
+    id: 'song',
+    kind: 'file',
+    savedContent: 'kick: $saw(1)',
+});
+
+/**
+ * A mounted runner over `buffers`, whose fields follow each render.
+ * `setBuffers` renders it over others.
+ */
 function mountRunner(
     getCode = () => 'kick: $saw(1)',
     buffers: EditorBuffer[] = [],
 ) {
-    const runner = {} as ReturnType<typeof usePatchRunner>;
+    const runner = {
+        setBuffers: (next: EditorBuffer[]) => {
+            mount(createElement(Runner, { open: next }));
+        },
+    } as ReturnType<typeof usePatchRunner> & {
+        setBuffers: (next: EditorBuffer[]) => void;
+    };
     mixer = new MixerController({
         setMixerMuteSolo: () => Promise.resolve({}),
         setModuleParam: () => Promise.resolve(),
     });
-    function Runner() {
+    function Runner({ open }: { open: EditorBuffer[] }) {
         Object.assign(
             runner,
             usePatchRunner({
                 activeBufferId: 'song.sl',
                 activeSourceId: 'song',
-                buffers,
+                buffers: open,
                 eqController: panel as unknown as EqPanelController,
                 errors,
                 getCode,
@@ -106,7 +125,7 @@ function mountRunner(
         );
         return null;
     }
-    mount(createElement(Runner));
+    runner.setBuffers(buffers);
     return runner;
 }
 
@@ -166,16 +185,7 @@ describe('a run', () => {
     test('names the patch file it runs, for its history', async () => {
         const song = realTextModel('kick: $saw(1)', PATCH);
         editorNow.current = { getModel: () => song.model };
-        const runner = mountRunner(undefined, [
-            {
-                content: 'kick: $saw(1)',
-                dirty: false,
-                filePath: 'song.sl',
-                id: 'song',
-                kind: 'file',
-                savedContent: 'kick: $saw(1)',
-            },
-        ]);
+        const runner = mountRunner(undefined, [savedAt('song.sl')]);
         electronAPI.executeDSL.mockResolvedValue({
             cancelled: true,
             success: false,
@@ -185,6 +195,33 @@ describe('a run', () => {
             expect.objectContaining({ filePath: 'song.sl', sourceId: 'song' }),
         );
     });
+
+    test.each(['Immediate', 'NextBar'] as const)(
+        'plays from the path its buffer was saved to while it compiled (%s)',
+        async (trigger) => {
+            clearSlotRunState();
+            let played!: (result: DSLExecuteResult) => void;
+            electronAPI.executeDSL.mockReturnValue(
+                new Promise((resolve) => {
+                    played = resolve;
+                }),
+            );
+            const runner = mountRunner(undefined, [savedAt('song.sl')]);
+            let submitted!: Promise<void>;
+            act(() => {
+                submitted = runner.submit(trigger);
+            });
+            runner.setBuffers([savedAt('album/song.sl')]);
+            await act(async () => {
+                played(PLAYED);
+                await submitted;
+            });
+            await act(async () => runner.settleQueuedUpdate(transport(QUEUED)));
+            expect(getSlotRunState().bufferId).toBe('album/song.sl');
+            expect(runner.runningBufferId).toBe('album/song.sl');
+            expect(runner.shownBufferId).toBe('album/song.sl');
+        },
+    );
 
     test('tells Main once when its model closes, however often it ran', async () => {
         const { runner, song } = opened();
