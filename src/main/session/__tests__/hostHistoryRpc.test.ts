@@ -276,6 +276,22 @@ describe('host history over a session', () => {
         expect(await guestMarker.source(file, starred[0].id)).toBe(next);
     });
 
+    it('stars at once beside a run that settles without playing', async () => {
+        const { guestFile, guestMarker, hooks, play, recorder } = setup();
+        await play('song.sl', SOURCE);
+        const wait = vi.spyOn(recorder, 'nextSubmission');
+        for (const result of [
+            { kind: 'cancelled' },
+            { edits: [], isUnfinished: false, kind: 'needs' },
+        ] satisfies SessionPlaybackRunResult[]) {
+            hooks.onRunStarting('song.sl', Promise.resolve(result));
+            expect(
+                await guestMarker.star(guestFile('song.sl'), SOURCE),
+            ).toEqual({ star: 'set', unplayed: false });
+        }
+        expect(wait).not.toHaveBeenCalled();
+    });
+
     it('waits as long as the host does for a star, and not for a read', async () => {
         const send = vi.fn(async (method: string) =>
             method === 'historyStar' ? { star: 'none', unplayed: false } : null,

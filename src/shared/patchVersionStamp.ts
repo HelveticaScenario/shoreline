@@ -70,8 +70,9 @@ export function stripPatchVersionStamp(content: string): string {
 
 /**
  * Return `content` with a fresh metadata block for `version`, and history `id`
- * when it has one, at the top. Any existing block is replaced first, so re-stamping is idempotent and always
- * reflects the version that wrote the file last.
+ * when it has one, at the top. Any existing block is replaced first, so
+ * re-stamping is idempotent and always reflects the version that wrote the file
+ * last.
  */
 export function stampPatchVersionSource(
     content: string,

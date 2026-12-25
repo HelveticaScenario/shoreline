@@ -108,9 +108,9 @@ export function hostHistoryHooks(
                     file,
                     run.then((result) =>
                         // The host's window then hands it to the engine.
-                        result.kind === 'cancelled'
-                            ? undefined
-                            : recorder.nextSubmission(SUBMIT_WAIT_MS),
+                        result.kind === 'run'
+                            ? recorder.nextSubmission(SUBMIT_WAIT_MS)
+                            : undefined,
                     ),
                 );
             }
