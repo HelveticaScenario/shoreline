@@ -28,6 +28,8 @@ hold everywhere. Each area has a page of its own, beside its code:
 - [Sessions](src/main/session/ARCHITECTURE.md): playing one patch together.
 - [Whose edit is whose](src/main/session/changes/ARCHITECTURE.md): why one
   performer's code never affects another's update, and the proof of it.
+- [History](src/main/history/ARCHITECTURE.md): what each patch played,
+  and going back to it.
 
 ## Processes and threads
 
@@ -135,6 +137,7 @@ cross the network, never audio. See
 | `src/main/`         | Main process: windows, files, runs, devices                                     |
 | `src/main/dsl/`     | What patch code calls: `$saw`, `.lpf()`, patterns, the graph they build         |
 | `src/main/session/` | Multiplayer sessions                                                            |
+| `src/main/history/` | What each patch played                                                          |
 | `src/preload/`      | The bridge between renderer and main                                            |
 | `src/renderer/`     | The interface: editor, mixer, panels, docs, video                               |
 | `src/shared/`       | Types and pure functions more than one process uses                             |
@@ -165,7 +168,9 @@ in the editor are all generated from that one definition
 - **An update lands whole or not at all.**
 - **One place knows the syntax.** New syntax goes in `src/lang/`.
 - **The code is the truth.** Panels, faders and sliders edit the patch's text;
-  nothing about a patch is saved anywhere else.
+  nothing it plays from is saved anywhere else.
+- **History watches, and never decides.** Playing and saving do not wait for it
+  or read it.
 
 `AGENTS.md` has the working rules: commands, module lifecycle, conventions and
 releases.

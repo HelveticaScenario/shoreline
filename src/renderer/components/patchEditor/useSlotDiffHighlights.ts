@@ -13,16 +13,10 @@ import {
     subscribeSessionBridge,
 } from '../../session/sessionBridge';
 import { computeLiveBufferVisuals } from '../monaco/liveSlotStatus';
-import {
-    dirtyHighlights,
-    type DirtyHighlight,
-    type DirtyHighlightGroup,
-} from '../monaco/dirtyHighlights';
-import { createRemovedSlotZones } from '../monaco/removedSlotZones';
-import { tokens } from '../../design/tokens';
+import { dirtyHighlights } from '../monaco/dirtyHighlights';
+import { createDirtyMarks } from '../monaco/dirtyMarks';
 import { formatPath } from '../monaco/monacoHelpers';
 import { rangeOfSpan } from '../monaco/positions';
-import './slotDiffHighlights.css';
 
 const CHANGE_FLASH_MS = 1800;
 const LIVE_REPARSE_DEBOUNCE_MS = 100;
@@ -30,29 +24,6 @@ const LIVE_REPARSE_DEBOUNCE_MS = 100;
 interface UseSlotDiffHighlightsParams {
     editor: editor.IStandaloneCodeEditor | null;
     monaco: Monaco | null;
-}
-
-/** The highlight of a statement not in the text, whose ghost has its own line. */
-const withoutGhost = (highlight: DirtyHighlight): DirtyHighlight =>
-    highlight.afterLine === null ? highlight : { ...highlight, ghost: null };
-
-type Ghosted = Pick<DirtyHighlight, 'ghost' | 'range'>;
-
-/** Whether an edit's outline goes on around its ghost, as on one line it can. */
-const isJoined = ({ ghost, range }: Ghosted) =>
-    ghost !== null && range.startLineNumber === range.endLineNumber;
-
-function ghostClass({
-    group,
-    isRemoved,
-    ...ghosted
-}: Omit<DirtyHighlight, 'afterLine' | 'hover' | 'title'>): string {
-    const base = `shoreline-playing-ghost shoreline-playing-ghost--${group}`;
-    if (isRemoved) {
-        return `${base} shoreline-playing-ghost--removed`;
-    }
-    const joined = isJoined(ghosted) ? ' shoreline-playing-ghost--joined' : '';
-    return `${base} shoreline-playing-ghost--replaced shoreline-dirty-span shoreline-dirty-span--${group}${joined}`;
 }
 
 /**
@@ -148,14 +119,12 @@ export function useSlotDiffHighlights({
             scheduleLiveRef.current = null;
             return;
         }
-        const liveDecorations = editor.createDecorationsCollection([]);
-        const removedZones = createRemovedSlotZones(editor);
+        const marks = createDirtyMarks(editor, monaco);
 
         const applyLive = () => {
             const model = editor.getModel();
             if (!model || model.isDisposed()) {
-                liveDecorations.clear();
-                removedZones.show([]);
+                marks.clear();
                 return;
             }
             const state = runStateRef.current;
@@ -171,74 +140,19 @@ export function useSlotDiffHighlights({
                 : null;
             const bufferClaims = relPath ? sess.claims?.[relPath] : undefined;
 
+            if (!isRunningBuffer || state.committedSources.size === 0) {
+                marks.clear();
+                return;
+            }
             const { dirtyFacets } = computeLiveBufferVisuals(model.getValue(), {
                 caretLine: editor.getPosition()?.lineNumber,
                 claims: bufferClaims,
-                committedSources: isRunningBuffer
-                    ? state.committedSources
-                    : new Map(),
-                isRunningBuffer,
+                committedSources: state.committedSources,
                 peers: connected ? sess.peers : undefined,
                 schemas: schemasRef.current,
                 selfId: connected ? sess.selfId : null,
             });
-
-            // In-code dirty facet highlight + continuous outline (one color per owner group)
-            const overviewColorFor = (group: DirtyHighlightGroup): string =>
-                group === 'other'
-                    ? tokens.color.session.warning
-                    : group === 'orphaned'
-                      ? tokens.color.session.orphaned
-                      : group === 'unclaimed'
-                        ? tokens.color.text.secondary
-                        : tokens.color.session.accent;
-
-            const highlights = dirtyHighlights(dirtyFacets, connected);
-            removedZones.show(
-                highlights.filter(({ afterLine }) => afterLine !== null),
-            );
-            liveDecorations.set(
-                highlights
-                    .map(withoutGhost)
-                    .map(({ ghost, group, hover, isRemoved, range }) => ({
-                        options: {
-                            hoverMessage: { value: hover },
-                            overviewRuler: {
-                                color: overviewColorFor(group),
-                                position: monaco.editor.OverviewRulerLane.Left,
-                            },
-                            // Typing at the end of an edit stays before its ghost.
-                            stickiness:
-                                ghost === null || isRemoved
-                                    ? monaco.editor.TrackedRangeStickiness
-                                          .NeverGrowsWhenTypingAtEdges
-                                    : monaco.editor.TrackedRangeStickiness
-                                          .GrowsOnlyWhenTypingAfter,
-                            ...(isRemoved
-                                ? { showIfCollapsed: true }
-                                : {
-                                      className: `shoreline-dirty-span shoreline-dirty-span--${group}${isJoined({ ghost, range }) ? ' shoreline-dirty-span--joined' : ''}`,
-                                  }),
-                            ...(ghost !== null && {
-                                after: {
-                                    // A space rather than padding, which would shift the caret.
-                                    content: isRemoved ? ghost : ` ← ${ghost}`,
-                                    cursorStops:
-                                        monaco.editor.InjectedTextCursorStops
-                                            .Left,
-                                    inlineClassName: ghostClass({
-                                        ghost,
-                                        group,
-                                        isRemoved,
-                                        range,
-                                    }),
-                                    inlineClassNameAffectsLetterSpacing: true,
-                                },
-                            }),
-                        },
-                        range,
-                    })),
-            );
+            marks.show(dirtyHighlights(dirtyFacets, connected));
         };
 
         let modelSub: { dispose: () => void } | null = null;
@@ -262,7 +176,7 @@ export function useSlotDiffHighlights({
             }
             modelSub?.dispose();
             modelSub = null;
-            removedZones.reset();
+            marks.reset();
             applyLive();
             const model = editor.getModel();
             if (!model || model.isDisposed()) {
@@ -281,8 +195,7 @@ export function useSlotDiffHighlights({
             }
             modelSub?.dispose();
             swapSub.dispose();
-            liveDecorations.clear();
-            removedZones.show([]);
+            marks.clear();
         };
     }, [editor, monaco]);
 }

@@ -51,6 +51,10 @@ import { SessionAssetSyncBanner } from './components/SessionAssetSyncBanner';
 import { SessionControls } from './components/SessionControls';
 import { Sidebar } from './components/Sidebar';
 import { TransportDisplay } from './components/TransportDisplay';
+import { HistoryPreview } from './history/HistoryPreview';
+import { HistoryContent } from './history/HistoryContent';
+import { StarNotice } from './history/StarNotice';
+import { starPatch } from './history/starPatch';
 import { useKeyboardMidi } from './keyboardMidi/useKeyboardMidi';
 import { VuMeterPanel } from './components/VuMeterPanel';
 import { Button } from './components/ui';
@@ -296,6 +300,13 @@ function App() {
         scopeCanvases.setViews(patchUi.scopeViews);
     }, [scopeCanvases, patchUi.scopeViews]);
     const recording = useRecording();
+    const historyContent = (
+        <HistoryContent
+            activeBufferId={activeBufferId}
+            buffers={buffers}
+            session={session.snapshot}
+        />
+    );
 
     const controls = useControlViews(activeSourceId, patchCode, patchUi);
     const revealInPerformance = usePerformanceWindow({
@@ -388,6 +399,11 @@ function App() {
         openWorkspace: () => void switchWorkspace(),
         save: () => void fileActions.save(),
         showCommandPalette: () => setIsPaletteOpen(true),
+        star: () => {
+            if (activeBufferId) {
+                void starPatch(activeBufferId, getCode());
+            }
+        },
         stop: () => void patch.stop(),
         submit: (trigger) => void patch.submit(trigger),
         toggleRecording: recording.toggle,
@@ -416,6 +432,7 @@ function App() {
         <div className="app">
             <header className="app-header">
                 <RunActivityStatus />
+                <StarNotice />
                 <TransportDisplay
                     linkDisabled={inSession}
                     onToggleLink={(enabled) => {
@@ -499,6 +516,13 @@ function App() {
                                 onRemoteBufferContent={files.applyRemoteContent}
                             />
                             <PerformancePreview />
+                            <HistoryPreview
+                                liveEditor={editorInstance}
+                                shared={session.snapshot.peers.some(
+                                    ({ id }) => id !== session.snapshot.selfId,
+                                )}
+                                guest={session.snapshot.role === 'guest'}
+                            />
                         </div>
                     )}
                     <BottomPanel
@@ -555,6 +579,7 @@ function App() {
                             onKeepBuffer={files.keepBuffer}
                         />
                     }
+                    historyContent={historyContent}
                     performContent={<PerformancePanel />}
                     controlContent={
                         <ControlPanel

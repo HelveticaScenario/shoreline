@@ -72,6 +72,7 @@ export class HostSession implements HostRpcTarget {
     private readonly heldGates = new HostHeldGates();
     private readonly initialPlaying: HostSessionOptions['initialPlaying'];
 
+    readonly history: SessionHostBridge['history'];
     private disposed = false;
     private disposePromise: Promise<void> | null = null;
 
@@ -82,6 +83,7 @@ export class HostSession implements HostRpcTarget {
         options: HostSessionOptions,
     ) {
         this.workspaceRoot = workspaceRoot;
+        this.history = bridge.history;
         this.roomCode = options.roomCode
             ? normalizeRoomCode(options.roomCode)
             : generateRoomCode();
@@ -489,6 +491,14 @@ export class HostSession implements HostRpcTarget {
         senderId = this.peerRegistry.selfId,
     ): Promise<{ path: string; savedContent: string }> {
         return this.files.writeFileContent(relativePath, rawContent, senderId);
+    }
+
+    /** Tells every guest the history of the file at `relativePath` gained records. */
+    historyChanged(relativePath: string): void {
+        this.peerRegistry.broadcastControl({
+            path: normalizeRelativePath(relativePath),
+            type: 'historyChanged',
+        });
     }
 
     getOpenEditorsState(): { openEditors: string[]; openEditorsRev: number } {

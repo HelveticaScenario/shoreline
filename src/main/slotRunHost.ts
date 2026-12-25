@@ -2,7 +2,9 @@ import type { Synthesizer } from '@modular/core';
 import type { AppliedPatchState } from './appliedPatchState';
 import type { CommittedSlots } from './committedSlots';
 import type { DSLExecutionOptions } from './dsl/executor';
+import type { HistoryRecorder } from './history/historyRecorder';
 import type { LspSupervisor } from './languageService/supervisor';
+import type { PlayedRuns } from './playedRuns';
 import type { ReconcileOptions } from './patchSimilarityRemap';
 import type { VideoTapSlots } from './videoTapSlots';
 
@@ -27,9 +29,11 @@ export interface SlotRunHost {
     appliedPatch: AppliedPatchState;
     buildExecutionOptions: () => SlotRunExecutionOptions;
     committedSlots: CommittedSlots;
+    history: Pick<HistoryRecorder, 'noteSubmitted'>;
     lspSupervisor: LspSupervisor;
     /** Rebuilds of a patch update whose baseline went stale while it was prepared. */
     maxBaselineRetries: number;
+    playedRuns: Pick<PlayedRuns, 'submitted'>;
     remapOptions: ReconcileOptions;
     synth: Synthesizer;
     videoTapSlots: VideoTapSlots;

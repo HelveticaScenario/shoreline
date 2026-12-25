@@ -206,11 +206,13 @@ export class HostPlaybackRunner {
             assertCurrent();
             request.moment ??= this.deps.slotClaims.momentOf(normalized);
             const { moment } = request;
-            return await this.runCurrent(
+            const running = this.runCurrent(
                 { moment, normalized, senderId, source, trigger, withNeeds },
                 isCurrent,
                 assertCurrent,
             );
+            this.deps.bridge.onRunStarting?.(normalized, running);
+            return await running;
         } catch (err) {
             if (!isCurrent()) {
                 return CANCELLED;

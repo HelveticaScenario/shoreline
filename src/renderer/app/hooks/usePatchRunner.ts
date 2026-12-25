@@ -6,6 +6,7 @@ import type {
     TransportSnapshot,
 } from '../../../shared/ipcTypes';
 import type { PatchUpdateDiff } from '../../../shared/dsl/slotTypes';
+import { isSessionUntitledPath } from '../../../shared/sessionPaths';
 import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
 import {
     fromSessionBufferPath,
@@ -329,18 +330,23 @@ export function usePatchRunner({
     const executeLocal = async (params: {
         bufferId: string;
         sourceId: string | null;
+        /** The patch file run, absolute; none for an untitled buffer. */
+        filePath?: string;
         code: string;
         editorSource?: string;
         trigger?: QueuedTrigger;
         atBar?: number;
         fromSession?: boolean;
+        senderId?: string;
     }) => {
         const {
             atBar,
             bufferId,
             code,
             editorSource,
+            filePath,
             fromSession,
+            senderId,
             sourceId,
             trigger,
         } = params;
@@ -362,6 +368,8 @@ export function usePatchRunner({
         const executed = electronAPI.executeDSL({
             atBar,
             ...(editorSource !== undefined ? { editorSource } : {}),
+            filePath,
+            senderId,
             source: code,
             sourceId: sourceId ?? undefined,
             trigger,
@@ -489,13 +497,14 @@ export function usePatchRunner({
         }
         // Before the text is read, so the run compiles what the drags wrote.
         flushControlEdits();
-        const matching =
-            effectiveBufferId === activeBufferId
-                ? null
-                : buffers.find((b) => getBufferId(b) === effectiveBufferId);
+        const target = buffers.find(
+            (b) => getBufferId(b) === effectiveBufferId,
+        );
+        const matching = effectiveBufferId === activeBufferId ? null : target;
         await executeLocal({
             bufferId: effectiveBufferId,
             code: matching ? matching.content : getCode(),
+            filePath: target?.kind === 'file' ? target.filePath : undefined,
             sourceId:
                 effectiveBufferId === activeBufferId
                     ? (activeSourceId ?? null)
@@ -534,11 +543,15 @@ export function usePatchRunner({
             atBar: command.atBar,
             bufferId: absPath,
             code: command.source,
+            filePath: isSessionUntitledPath(command.bufferPath)
+                ? undefined
+                : absPath,
             ...(liveEditorSource !== undefined &&
             liveEditorSource !== command.source
                 ? { editorSource: liveEditorSource }
                 : {}),
             fromSession: true,
+            senderId: command.senderId,
             sourceId,
             trigger: command.trigger,
         })

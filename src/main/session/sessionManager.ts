@@ -446,6 +446,24 @@ export class SessionManager {
         return null;
     }
 
+    /** Sends RPC `method` to the host; rejects unless this app is a session guest. */
+    sendHostRpc(
+        method: string,
+        params: unknown,
+        timeoutMs?: number,
+    ): Promise<unknown> {
+        return this.active instanceof GuestSession
+            ? this.active.transport.sendRpc(method, params, timeoutMs)
+            : Promise.reject(new Error('Not a session guest'));
+    }
+
+    /** On a host: tells every guest the history of `relativePath` gained records. */
+    notifyHistoryChanged(relativePath: string): void {
+        if (this.active instanceof HostSession) {
+            this.active.historyChanged(relativePath);
+        }
+    }
+
     async refreshHostWorkspace(): Promise<void> {
         if (this.active instanceof HostSession) {
             await this.active.refreshWorkspace();

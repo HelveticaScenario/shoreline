@@ -7,8 +7,9 @@ read files and reach the engine.
 
 **Covers:** `src/renderer/`, `src/preload/`
 
-Three parts have pages of their own: [sessions](../main/session/ARCHITECTURE.md),
-[video](video/ARCHITECTURE.md) and [the language server](../lsp/ARCHITECTURE.md),
+Four parts have pages of their own: [sessions](../main/session/ARCHITECTURE.md),
+[history](../main/history/ARCHITECTURE.md), [video](video/ARCHITECTURE.md) and
+[the language server](../lsp/ARCHITECTURE.md),
 with its client in `components/monaco/languageServer/`.
 
 ## How it is put together

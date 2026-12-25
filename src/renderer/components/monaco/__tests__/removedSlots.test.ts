@@ -14,7 +14,6 @@ const highlightsOf = (source: string, caretLine?: number) =>
         computeLiveBufferVisuals(source, {
             caretLine,
             committedSources: PLAYING,
-            isRunningBuffer: true,
         }).dirtyFacets,
         false,
     );
@@ -100,7 +99,6 @@ describe('statements that play and are gone from the text', () => {
                     },
                 },
                 committedSources: PLAYING,
-                isRunningBuffer: true,
                 peers: [
                     { color: '#fff', id: 'ana', name: 'Ana', role: 'guest' },
                 ],

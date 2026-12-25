@@ -21,7 +21,6 @@ describe('computeLiveBufferVisuals', () => {
 
         const visuals = computeLiveBufferVisuals(liveSource, {
             committedSources: committed,
-            isRunningBuffer: true,
         });
 
         expect([...new Set(visuals.dirtyFacets.map((f) => f.slotId))]).toEqual([
@@ -56,7 +55,6 @@ describe('computeLiveBufferVisuals', () => {
                 },
             },
             committedSources: committed,
-            isRunningBuffer: true,
             peers: [
                 { color: '#38bdf8', id: 'peer-a', name: 'Alex', role: 'host' },
                 { color: '#fb923c', id: 'peer-b', name: 'Sam', role: 'guest' },
@@ -102,7 +100,6 @@ describe('computeLiveBufferVisuals', () => {
                 },
             },
             committedSources: new Map([['track:bass', "bass: $saw('c2')"]]),
-            isRunningBuffer: true,
             peers: [
                 { color: '#38bdf8', id: 'peer-a', name: 'Alex', role: 'host' },
             ],
@@ -138,7 +135,6 @@ describe('computeLiveBufferVisuals', () => {
                 },
             },
             committedSources: committed,
-            isRunningBuffer: true,
             peers: [
                 { color: '#38bdf8', id: 'peer-a', name: 'Alex', role: 'host' },
                 { color: '#fb923c', id: 'peer-b', name: 'Sam', role: 'guest' },
@@ -245,7 +241,6 @@ describe('what plays until an edit is applied', () => {
     const playingIn = (committed: string, live: string) =>
         computeLiveBufferVisuals(live, {
             committedSources: new Map([['track:a', committed]]),
-            isRunningBuffer: true,
         }).dirtyFacets.map(({ playing }) => playing);
 
     it.each([
@@ -280,7 +275,6 @@ describe('what plays until an edit is applied', () => {
         const highlights = dirtyHighlights(
             computeLiveBufferVisuals(source, {
                 committedSources: new Map([['track:a', `a: ${committed}`]]),
-                isRunningBuffer: true,
             }).dirtyFacets,
             false,
         );
@@ -296,7 +290,6 @@ describe('what plays until an edit is applied', () => {
             'const n = 2\nlead: $saw(n)',
             {
                 committedSources: new Map([['const:n', 'const n = 1']]),
-                isRunningBuffer: true,
             },
         );
         expect(dirtyFacets.map(({ playing }) => playing)).toEqual(['1', null]);

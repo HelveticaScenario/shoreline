@@ -64,7 +64,6 @@ export interface LiveBufferVisuals {
 export function computeLiveBufferVisuals(
     source: string,
     options: {
-        isRunningBuffer: boolean;
         committedSources: ReadonlyMap<string, string>;
         claims?: BufferSlotClaims;
         peers?: readonly SessionPeer[];
@@ -78,14 +77,10 @@ export function computeLiveBufferVisuals(
         caretLine = null,
         claims,
         committedSources,
-        isRunningBuffer,
         peers,
         schemas,
         selfId,
     } = options;
-    if (!isRunningBuffer || committedSources.size === 0) {
-        return { dirtyFacets: [] };
-    }
     const tree = buildPatchDocumentTree(
         parseShoreline(source, { cache: false, recover: true }),
     );

@@ -209,7 +209,7 @@ export class HostFileStore {
             fileNorm,
         );
         const existedOnDisk = fs.existsSync(absPath);
-        await writeDiskFromEditor(absPath, content, this.hooks.bridge);
+        await writeDiskFromEditor(absPath, content, this.hooks.bridge, true);
         if (hasLiveDoc) {
             this.hooks.docs.rename(untitledNorm, fileNorm);
             this.hooks.docs.markSaved(fileNorm, content);

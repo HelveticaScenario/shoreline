@@ -49,6 +49,7 @@ import type {
     SessionSnapshot,
     SessionYjsUpdateEvent,
 } from '../shared/sessionTypes';
+import { historyApi, type HistoryAPI } from './historyApi';
 import { rethrowInvokeError } from './invokeError';
 import { sessionEditingApi, type SessionEditingAPI } from './sessionEditingApi';
 
@@ -352,6 +353,8 @@ export interface ElectronAPI {
         >;
         onMenuShow: (callback: () => void) => () => void;
     };
+
+    history: HistoryAPI;
 
     session: SessionEditingAPI & {
         host: (options: HostSessionOptions) => Promise<SessionSnapshot>;
@@ -691,6 +694,11 @@ const electronAPI: ElectronAPI = {
         getAll: () => invokeIPC('RELEASE_NOTES_GET_ALL'),
         onMenuShow: menuEventHandler(MENU_CHANNELS.SHOW_RELEASE_NOTES),
     },
+
+    history: historyApi(
+        invokeIPC,
+        menuEventHandler<[string]>(IPC_CHANNELS.HISTORY_ON_CHANGE),
+    ),
 
     session: {
         ...sessionEditingApi(invokeIPC),

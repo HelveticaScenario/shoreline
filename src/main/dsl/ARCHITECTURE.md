@@ -137,6 +137,8 @@ IDs the engine reports decide which is playing.
 | `src/main/committedSlots.ts`    | The run's result, and its text statement by statement | Telling which statements a run changed; hosting what plays (`src/main/playingPatch.ts`); showing it in a reloaded window (`src/main/standingRuns.ts`) |
 
 Control moves are written into the committed text too, so it says what is heard.
+Whoever records a run, commits a move into one or clears them does it through
+`src/main/playedRuns.ts`, which tells [history](../history/ARCHITECTURE.md) when what plays changes.
 
 ## The editor's type library
 

@@ -37,6 +37,7 @@ const api = vi.hoisted(() => ({
         watchOpenFiles: vi.fn(),
         writeFile: vi.fn(),
     },
+    history: { untitledClosed: vi.fn() },
     showUnsavedChangesDialog: vi.fn(),
 }));
 
@@ -111,6 +112,8 @@ describe('buffer identity is the absolute file path', () => {
         expect(api.filesystem.writeFile).toHaveBeenCalledWith(
             `${WORKSPACE}/newfile.mjs`,
             expect.any(String),
+            undefined,
+            expect.stringMatching(/^untitled-/),
         );
     });
 
@@ -276,6 +279,8 @@ describe('dirty tracking across an in-flight save', () => {
         expect(api.filesystem.writeFile).toHaveBeenCalledWith(
             `${WORKSPACE}/u.mjs`,
             'saved snapshot',
+            undefined,
+            expect.stringMatching(/^untitled-/),
         );
         const buffer = hookRef.current.buffers[0];
         expect(buffer.kind).toBe('file');
@@ -593,6 +598,27 @@ describe('external changes to open files', () => {
     });
 });
 
+describe('the history of an untitled buffer', () => {
+    test('goes when the buffer closes, here or on another player’s computer', async () => {
+        const hookRef = renderBuffersHook();
+        act(() => hookRef.current.createUntitledFile());
+        await act(() => hookRef.current.closeBuffer('untitled-1'));
+        expect(api.history.untitledClosed.mock.calls).toEqual([['untitled-1']]);
+        act(() => hookRef.current.createUntitledFile());
+        act(() => hookRef.current.closeRemoteBuffer('untitled-1'));
+        expect(api.history.untitledClosed).toHaveBeenCalledTimes(2);
+    });
+
+    test('stays while a session sets the buffer aside', () => {
+        const hookRef = renderBuffersHook();
+        act(() => hookRef.current.createUntitledFile());
+        act(() => hookRef.current.enterGuestSession());
+        act(() => hookRef.current.leaveGuestSession());
+        expect(hookRef.current.buffers).toHaveLength(1);
+        expect(api.history.untitledClosed).not.toHaveBeenCalled();
+    });
+});
+
 describe('closing a dirty untitled buffer with Save', () => {
     test('closes the tab under the buffer id assigned by the save', async () => {
         api.showUnsavedChangesDialog.mockResolvedValue(0);
@@ -611,6 +637,8 @@ describe('closing a dirty untitled buffer with Save', () => {
         expect(api.filesystem.writeFile).toHaveBeenCalledWith(
             `${WORKSPACE}/kept.mjs`,
             'some content',
+            undefined,
+            'untitled-1',
         );
         expect(hookRef.current.buffers).toHaveLength(0);
         expect(hookRef.current.activeBufferId).toBeUndefined();

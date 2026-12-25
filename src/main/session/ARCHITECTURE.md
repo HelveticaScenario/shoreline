@@ -37,12 +37,12 @@ color and its pending edits back, and no host can recognise it in another room.
 
 Each connection carries four channels (`protocol.ts`):
 
-| Channel   | Carries                                                                            |
-| --------- | ---------------------------------------------------------------------------------- |
-| `control` | JSON messages: peers, tabs, edit owners, control moves, runs, clock pings          |
-| `yjs`     | Edits to the shared text                                                           |
-| `assets`  | Samples, images and video, in pieces                                               |
-| `rpc`     | A guest's requests to the host: open, save, rename, write a control change, update |
+| Channel   | Carries                                                                                                    |
+| --------- | ---------------------------------------------------------------------------------------------------------- |
+| `control` | JSON messages: peers, tabs, edit owners, control moves, runs, clock pings                                  |
+| `yjs`     | Edits to the shared text                                                                                   |
+| `assets`  | Samples, images and video, in pieces                                                                       |
+| `rpc`     | A guest's requests to the host: open, save, rename, write a control change, update, read or star a history |
 
 A `control` message too big to send whole goes compressed and in pieces
 (`controlChunks.ts`).

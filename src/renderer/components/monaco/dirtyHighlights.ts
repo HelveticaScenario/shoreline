@@ -84,10 +84,14 @@ function groupOf(
     return connected && !facet.ownerPeerId ? 'unclaimed' : 'self';
 }
 
-/** One highlight per dirty facet; Monaco joins those of one group that touch. */
+/**
+ * One highlight per dirty facet; Monaco joins those of one group that touch.
+ * `heading` says on hover where the code of a ghost is.
+ */
 export function dirtyHighlights(
     facets: readonly LiveDirtyFacetVisual[],
     connected: boolean,
+    heading = 'Playing',
 ): DirtyHighlight[] {
     return facets.map((facet) => {
         const isEmpty =
@@ -97,6 +101,10 @@ export function dirtyHighlights(
         const isCommentedOut = facet.kind === 'removed' && !isEmpty;
         const afterLine = facet.afterLine ?? null;
         const length = afterLine === null ? GHOST_LENGTH : LINE_LENGTH;
+        const messageWith = (code: (playing: string) => string) =>
+            facet.playing === null
+                ? facet.message
+                : `${facet.message}\n\n${heading}:\n\n${code(facet.playing)}`;
         return {
             afterLine,
             group: groupOf(facet, connected),
@@ -104,10 +112,7 @@ export function dirtyHighlights(
                 facet.playing === null || isCommentedOut
                     ? null
                     : `${facet.joint?.before ?? ''}${shorten(facet.playing, length)}${facet.joint?.after ?? ''}`,
-            hover:
-                facet.playing === null
-                    ? facet.message
-                    : `${facet.message}\n\nPlaying:\n\n${codeBlock(facet.playing)}`,
+            hover: messageWith(codeBlock),
             isRemoved: facet.kind === 'removed' && isEmpty,
             range: {
                 endColumn: facet.endColumn,
@@ -115,10 +120,7 @@ export function dirtyHighlights(
                 startColumn: facet.startColumn,
                 startLineNumber: facet.startLine,
             },
-            title:
-                facet.playing === null
-                    ? facet.message
-                    : `${facet.message}\n\nPlaying:\n\n${facet.playing}`,
+            title: messageWith((playing) => playing),
         };
     });
 }
