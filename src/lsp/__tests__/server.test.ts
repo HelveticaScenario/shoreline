@@ -331,19 +331,24 @@ test('a patch is checked and formatted without tsc', async () => {
     await own.dispose();
 });
 
-test('tsc starts again after the system deletes the session folder', async () => {
-    const own = await createLspTestClient();
-    const uri = 'file:///patch-deleted-folder.sl';
-    own.open(uri, 'kick: $saw(1)');
-    expect(await hoverAt(own, uri, 8)).not.toBeNull();
-    fs.rmSync(own.server.sessionDir.paths.root, { recursive: true });
-    process.kill(own.server.bridge.pid!, 'SIGKILL');
-    await vi.waitFor(
-        async () => expect(await hoverAt(own, uri, 8)).not.toBeNull(),
-        { interval: 50, timeout: 20_000 },
-    );
-    await own.dispose();
-}, 30_000);
+// Windows cannot delete a folder while tsc runs in it.
+test.skipIf(process.platform === 'win32')(
+    'tsc starts again after the system deletes the session folder',
+    async () => {
+        const own = await createLspTestClient();
+        const uri = 'file:///patch-deleted-folder.sl';
+        own.open(uri, 'kick: $saw(1)');
+        expect(await hoverAt(own, uri, 8)).not.toBeNull();
+        fs.rmSync(own.server.sessionDir.paths.root, { recursive: true });
+        process.kill(own.server.bridge.pid!, 'SIGKILL');
+        await vi.waitFor(
+            async () => expect(await hoverAt(own, uri, 8)).not.toBeNull(),
+            { interval: 50, timeout: 20_000 },
+        );
+        await own.dispose();
+    },
+    30_000,
+);
 
 test('disposing the server deletes its session folder', async () => {
     const own = await createLspTestClient();

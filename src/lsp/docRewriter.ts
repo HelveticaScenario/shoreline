@@ -66,10 +66,11 @@ export class DocRewriter {
     }): void {
         if (params.libSource !== undefined) {
             this.libLines = new LineIndex(params.libSource);
+            const src = this.libLines.text;
             this.internalNames = new Set([
-                ...(params.libSource.match(/\b__\w+/g) ?? []),
+                ...(src.match(/\b__\w+/g) ?? []),
                 ...Array.from(
-                    params.libSource.matchAll(INTERNAL_DECLARATION_RE),
+                    src.matchAll(INTERNAL_DECLARATION_RE),
                     ([, name]) => name,
                 ),
             ]);
@@ -117,9 +118,10 @@ export class DocRewriter {
             const before = linked + markdown.slice(end, match.index);
             const start = linkStart(before);
             const text = before.slice(start + 1);
+            const isLib = uri === libUri;
             linked =
                 before.slice(0, Math.max(start, 0)) +
-                (uri === libUri
+                (isLib
                     ? this.docsLink(text, Number(line) - 1, Number(column) - 1)
                     : escapeBrackets(text));
             end = match.index + whole.length;

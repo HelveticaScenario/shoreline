@@ -32,7 +32,10 @@ describe('tracks that read each other', () => {
         ['a const', 'const d = $saw(1).amp(a)\na: d'],
         ['functions', `${VOICE}\na: voice(b)\nb: voice(a)`],
         ['lists', 'a: [b][0]\nb: [a][0]'],
-        ['a := name', 'a: $saw(s := $sine(b)).amp(s)\nb: $saw(s)'],
+        [
+            'a := name',
+            'a: $saw(s := $sine(b)).amp(s)\nb: $saw(t := $sine(a)).amp(t)',
+        ],
         [
             'functions with a written return type',
             `${TYPED_VOICE}\na: voice(b)\nb: voice(a)`,

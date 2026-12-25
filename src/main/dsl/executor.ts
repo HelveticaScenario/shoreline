@@ -3,6 +3,7 @@ import type { ModuleSchema, PatchGraph } from '@modular/core';
 import {
     PatchPositions,
     type CompiledPatch,
+    type PatchLocation,
     type ResolvedInterpolation,
 } from '@shoreline/lang';
 import {
@@ -195,8 +196,18 @@ export interface DSLExecutionOptions {
      * it has none. The returned `path` names the decoded audio for a `Wav`.
      */
     loadMediaAudio?: (path: string) => LoadedWav | null;
+    /**
+     * Traces the SVG file named by a `/`-rooted workspace or `builtin/` path
+     * into the engine, returning the reference a patch names it by.
+     */
+    loadDrawing?: (
+        path: string,
+        blend?: boolean,
+    ) => { path: string; mtime: number; aspect?: number };
     /** The DX7 voices of a `.syx` file named by a workspace or builtin path. */
     loadSyx?: (path: string) => SyxVoice[];
+    /** The longest the patch script may run, 5000 ms unless given. */
+    executionTimeoutMs?: number;
 }
 
 // Install pipe() on Array.prototype so arrays in the DSL can use it.
@@ -234,6 +245,7 @@ export function executePatchScript(
     // Create DSL context
     // Console.log('Executing DSL script with schemas:', schemas);
     const context = new DSLContext(schemas);
+    const builder = context.getBuilder();
     const sampleRate = options.sampleRate ?? 48_000;
 
     // Create the execution environment with all DSL functions
@@ -262,22 +274,26 @@ export function executePatchScript(
     }
 
     // Create default clock module that runs at 120 BPM
-    const $clock = _clock(120, 4, 4, {
-        id: 'ROOT_CLOCK',
-    });
+    const $clock = builder.withInternalId(() =>
+        _clock(120, 4, 4, {
+            id: 'ROOT_CLOCK',
+        }),
+    );
 
     const inputChannels = Math.min(
         Math.max(options.inputChannels ?? PORT_MAX_LANES, 1),
         PORT_MAX_LANES,
     );
-    const rootInput = signal(
-        Array.from({ length: inputChannels }, (_, i) => ({
-            lane: i,
-            module: 'HIDDEN_AUDIO_IN',
-            port: 'input',
-            type: 'cable',
-        })),
-        { id: 'ROOT_INPUT' },
+    const rootInput = builder.withInternalId(() =>
+        signal(
+            Array.from({ length: inputChannels }, (_, i) => ({
+                lane: i,
+                module: 'HIDDEN_AUDIO_IN',
+                port: 'input',
+                type: 'cable',
+            })),
+            { id: 'ROOT_INPUT' },
+        ),
     );
 
     // `$input` pairs the device channels into stereo lanes, (0, 1), (2, 3), …,
@@ -295,13 +311,16 @@ export function executePatchScript(
             const channels = [...rootInput];
             const left = channels.filter((_, i) => i % 2 === 0);
             const right = left.map((_, i) => channels[2 * i + 1] ?? left[i]);
-            stereoInput = stereo(left, right, { id: 'ROOT_INPUT_STEREO' });
+            stereoInput = builder.withBinding(null, () =>
+                builder.withInternalId(() =>
+                    stereo(left, right, { id: 'ROOT_INPUT_STEREO' }),
+                ),
+            );
         }
         return stereoInput;
     };
 
     // Create functions to set global tempo and output gain
-    const builder = context.getBuilder();
     const $setTempo = (tempo: number) => {
         if (
             typeof tempo !== 'number' ||
@@ -423,6 +442,12 @@ export function executePatchScript(
         if (lengthSeconds <= 0) {
             throw new Error(
                 `$buffer() lengthSeconds must be greater than 0, got ${lengthSeconds}`,
+            );
+        }
+
+        if (config?.id !== undefined) {
+            throw new Error(
+                '$buffer: explicit `id` is not allowed; module IDs are derived from their binding',
             );
         }
 
@@ -714,12 +739,25 @@ export function executePatchScript(
 
     // Control factories; their collectors fill as the patch calls them.
     const controlFactories = { $signal: signal, _smoothControl };
+    const defaultBindingGroup = (location?: PatchLocation): string[] => {
+        const lexical =
+            location &&
+            runTable.bindings?.find(
+                ({ end, start }) =>
+                    start <= location.offset && location.offset <= end,
+            );
+        return lexical ? [...lexical.path] : [];
+    };
     const controls = createControls({
+        defaultGroup: defaultBindingGroup,
         rangedSignal: (moduleType, value, id, range) =>
-            controlFactories[moduleType](value, {
-                ...range,
-                id,
-            }) as CollectionWithRange,
+            builder.withInternalId(
+                () =>
+                    controlFactories[moduleType](value, {
+                        ...range,
+                        id,
+                    }) as CollectionWithRange,
+            ),
     });
 
     if (typeof _pianoroll !== 'function') {
@@ -767,21 +805,38 @@ export function executePatchScript(
         side: (output, side) =>
             (side === 'left' ? $left : $right)(output) as Collection,
         channelsOf: (output) => builder.channelsOf(output),
+        drawingBoundsOf: (output) => builder.drawingBoundsOf(output),
         cvSignal: (id) =>
-            signal(0, { ...VIDEO_CV_RANGE, id }) as CollectionWithRange,
+            builder.withBinding(null, () =>
+                builder.withInternalId(
+                    () =>
+                        signal(0, {
+                            ...VIDEO_CV_RANGE,
+                            id,
+                        }) as CollectionWithRange,
+                ),
+            ),
         playheadSignal: (id, initialValue) =>
-            _videoPlayhead(initialValue, { id }) as Collection,
+            builder.withBinding(null, () =>
+                builder.withInternalId(
+                    () => _videoPlayhead(initialValue, { id }) as Collection,
+                ),
+            ),
         mediaAudio: (path, playback) => {
             if (!options.loadMediaAudio) {
                 throw new Error(
                     '$v.video(...).audio: media audio loading is not available',
                 );
             }
-            const info = timedWavLoad(() => options.loadMediaAudio!(path));
+            const info = wavTimer.run(() => options.loadMediaAudio!(path));
             if (info === null) {
                 throw new Error(`$v.video(...).audio: "/${path}" has no audio`);
             }
             return _mediaAudio(wavRef(info), playback) as Collection;
+        },
+        captureBinding: () => {
+            const captured = builder.currentBinding;
+            return <T>(fn: () => T): T => builder.withBinding(captured, fn);
         },
         mediaExists: options.mediaExists,
         sourceLocation: captureSourceLocation,
@@ -793,30 +848,40 @@ export function executePatchScript(
         ...args: Parameters<VideoGraphBuilder['scopeXY']>
     ): VideoOutput => videoBuilder.out(videoBuilder.scopeXY(...args));
 
-    // Wall-clock time this run spends inside synchronous loadWav host calls.
-    // The vm timeout below measures total wall-clock time of the run, so this
-    // distinguishes a patch stuck in a loop from one legitimately spending
-    // its budget decoding samples from disk. `wavLoadStart` marks a load in
-    // flight: the timeout terminates all JS in the isolate, so the
-    // post-load accumulation may never run and the catch block below must
-    // count the interrupted load itself.
-    let wavLoadMs = 0;
-    let wavLoadStart: number | null = null;
-
-    /** Runs a synchronous host load, billing its time to WAV loading. */
-    const timedWavLoad = <T>(load: () => T): T => {
-        const loadStart = performance.now();
-        wavLoadStart = loadStart;
-        try {
-            return load();
-        } finally {
-            // Also on throw: the time was still spent loading, and a
-            // stale wavLoadStart would bill everything after a caught
-            // load failure — even an infinite loop — to WAV loading.
-            wavLoadMs += performance.now() - loadStart;
-            wavLoadStart = null;
-        }
+    // Wall-clock time this run spends inside synchronous asset-loading host
+    // calls (WAV/SYX/SVG). The vm timeout below measures total wall-clock time
+    // of the run, so this distinguishes a patch stuck in a loop from one
+    // legitimately spending its budget decoding samples or tracing drawings
+    // from disk. `activeStart` marks a load in flight: the timeout terminates
+    // all JS in the isolate, so the post-load accumulation may never run and
+    // `totalMs()` must count the interrupted load itself.
+    const makeLoadTimer = () => {
+        let elapsedMs = 0;
+        let activeStart: number | null = null;
+        return {
+            run<T>(load: () => T): T {
+                const start = performance.now();
+                activeStart = start;
+                try {
+                    return load();
+                } finally {
+                    // Also on throw: the time was still spent loading, and a
+                    // stale activeStart would bill everything after a caught
+                    // load failure — even an infinite loop — to asset loading.
+                    elapsedMs += performance.now() - start;
+                    activeStart = null;
+                }
+            },
+            totalMs(): number {
+                return (
+                    elapsedMs +
+                    (activeStart !== null ? performance.now() - activeStart : 0)
+                );
+            },
+        };
     };
+    const wavTimer = makeLoadTimer();
+    const drawingTimer = makeLoadTimer();
 
     /** Decodes the file at a `/`-rooted workspace path, or an error naming `fn`. */
     const loadWavFile = (fn: string, path: unknown): LoadedWav => {
@@ -824,9 +889,26 @@ export function executePatchScript(
         if (!options.loadWav) {
             throw new Error(`${fn}: WAV loading is not available`);
         }
-        return timedWavLoad(() => options.loadWav!(rooted));
+        return wavTimer.run(() => options.loadWav!(rooted));
     };
     context.setWavResolver((module, path) => wavRef(loadWavFile(module, path)));
+    context.setDrawingResolver((module, path, blend) => {
+        const rooted = assetPath(module, path, 'drawing');
+        if (!options.loadDrawing) {
+            throw new Error(`${module}: drawing loading is not available`);
+        }
+        const info = drawingTimer.run(() =>
+            options.loadDrawing!(rooted, blend),
+        );
+        return {
+            aspect: info.aspect,
+            ref: {
+                mtime: info.mtime,
+                path: info.path,
+                type: 'drawing_ref' as const,
+            },
+        };
+    });
     context.setDx7VoiceResolver((module, value) => {
         const { path, voice } =
             typeof value === 'string'
@@ -836,7 +918,7 @@ export function executePatchScript(
         if (!options.loadSyx) {
             throw new Error(`${module}: .syx loading is not available`);
         }
-        const voices = timedWavLoad(() => options.loadSyx!(rooted));
+        const voices = wavTimer.run(() => options.loadSyx!(rooted));
         return selectVoice(module, rooted, voice, voices);
     });
 
@@ -1008,12 +1090,12 @@ ${jsCode}
     const wrapperLines = 1;
 
     setRunningPatch({ positions, wrapperLines });
-    setActiveCycleFactory($cycle);
+    setActiveCycleFactory($cycle, builder);
 
     // Cap on synchronous script execution. A non-terminating patch script
     // (e.g. an accidental infinite loop) raises a catchable error instead of
     // blocking the Electron main process forever.
-    const executionTimeoutMs = 5000;
+    const executionTimeoutMs = options.executionTimeoutMs ?? 5000;
 
     try {
         // Execute the script in a vm context so the timeout applies. The DSL
@@ -1049,11 +1131,6 @@ ${jsCode}
             { filename: 'dsl-pipe-installer.js' },
         );
         script.runInContext(sandbox, { timeout: executionTimeoutMs });
-        assertControlsPlaced(runTable.controls, [
-            ...controls.sliders,
-            ...controls.buttons,
-            ...controls.groups,
-        ]);
 
         const pianorolls = resolvePianorolls(
             builder,
@@ -1070,6 +1147,11 @@ ${jsCode}
         const videoGraph = videoBuilder.build();
         const resultBuilder = context.getBuilder();
         const patch = resultBuilder.toPatch();
+        assertControlsPlaced(runTable.controls, [
+            ...controls.sliders,
+            ...controls.buttons,
+            ...controls.groups,
+        ]);
         const sourceLocationMap = resultBuilder.getSourceLocationMap();
 
         return {
@@ -1100,17 +1182,26 @@ ${jsCode}
             'ERR_SCRIPT_EXECUTION_TIMEOUT'
         ) {
             // The timeout counts wall-clock time, including synchronous host
-            // call-outs. When most of the budget went to loading WAV files
-            // (slow/cold disk, big library), say so — the wav cache keeps
-            // everything already decoded, so a re-run makes progress.
+            // call-outs. When most of the budget went to loading WAV files or
+            // preparing SVG drawings, say so — the caches keep everything
+            // already loaded, so a re-run makes progress.
             const seconds = executionTimeoutMs / 1000;
-            const totalWavMs =
-                wavLoadMs +
-                (wavLoadStart !== null ? performance.now() - wavLoadStart : 0);
-            const message =
-                totalWavMs >= executionTimeoutMs / 2
-                    ? `DSL execution error: Patch script timed out after ${seconds}s, ${(totalWavMs / 1000).toFixed(1)}s of it loading WAV files — loaded files stay cached, so run again to continue`
-                    : `DSL execution error: Patch script timed out after ${seconds}s — check for infinite loops`;
+            const totalWavMs = wavTimer.totalMs();
+            const totalDrawingMs = drawingTimer.totalMs();
+            const totalAssetMs = totalWavMs + totalDrawingMs;
+            let message: string;
+            if (totalAssetMs >= executionTimeoutMs / 2) {
+                let what = 'loading WAV files';
+                if (totalDrawingMs > 0) {
+                    what =
+                        totalWavMs > 0
+                            ? 'loading WAV files and SVG drawings'
+                            : 'loading SVG drawings';
+                }
+                message = `DSL execution error: Patch script timed out after ${seconds}s, ${(totalAssetMs / 1000).toFixed(1)}s of it ${what} — loaded files stay cached, so run again to continue`;
+            } else {
+                message = `DSL execution error: Patch script timed out after ${seconds}s — check for infinite loops`;
+            }
             throw new Error(message, { cause: error });
         }
         // Errors thrown by code inside the vm are sandbox-realm Error

@@ -5,24 +5,13 @@ import { describe, expect, test } from 'vitest';
 import { execPatch, findModules } from './patchQueries';
 
 describe('pattern highlight spans', () => {
-    test('.cycle() matches $cycle(pattern) and keeps highlight spans', () => {
-        const stripSpans = (params: unknown) =>
-            JSON.parse(
-                JSON.stringify(params, (k, v) =>
-                    k === 'argument_span' || k === '__argument_spans'
-                        ? undefined
-                        : v,
-                ),
-            );
-        const viaMethod = execPatch('$("c4 e4").cycle()');
-        const viaFactory = execPatch('$cycle($("c4 e4"))');
-        const [a] = findModules(viaMethod, '$cycle');
-        const [b] = findModules(viaFactory, '$cycle');
-        expect(stripSpans(a.params)).toEqual(stripSpans(b.params));
+    test('a direct pattern keeps its highlight span', () => {
+        const source = 'out: $("c4 e4")';
+        const [a] = findModules(execPatch(source), '$cycle');
         expect(
             (a.params as { pattern: { argument_span?: unknown } }).pattern
                 .argument_span,
-        ).toEqual({ start: 2, end: 9 });
+        ).toEqual({ start: 7, end: 14 });
     });
 
     test('a tagged $ template keeps its highlight spans', () => {
@@ -44,10 +33,7 @@ describe('pattern highlight spans', () => {
         // analyzer registers it under `boolPattern`, and the runtime carries
         // it as argument_spans[1] — parallel to the Rust per_source
         // [inner, bool_pattern].
-        const source =
-            'const pat = $("c4 e4").struct("x ~ x x")\n' +
-            'const seq = $cycle(pat)\n' +
-            'out: seq';
+        const source = 'const pat = $("c4 e4").struct("x ~ x x")\nout: pat';
         const patch = execPatch(source);
         const pattern = findModules(patch, '$cycle')[0].params.pattern;
         expect(isKind(pattern, 'StructPattern')).toBe(true);
@@ -65,10 +51,7 @@ describe('pattern highlight spans', () => {
     });
 
     test('.beat captures string t and div argument spans for highlighting', () => {
-        const source =
-            'const pat = $("c2").beat("0,7", "<16 8>")\n' +
-            'const seq = $cycle(pat)\n' +
-            'out: seq';
+        const source = 'const pat = $("c2").beat("0,7", "<16 8>")\nout: pat';
         const patch = execPatch(source);
         const pattern = findModules(patch, '$cycle')[0].params.pattern;
         expect(isKind(pattern, 'BeatPattern')).toBe(true);
@@ -84,10 +67,7 @@ describe('pattern highlight spans', () => {
     });
 
     test('.glide captures a string glide argument span for highlighting', () => {
-        const source =
-            'const pat = $("c4 e4").glide("0 0.25")\n' +
-            'const seq = $cycle(pat)\n' +
-            'out: seq';
+        const source = 'const pat = $("c4 e4").glide("0 0.25")\nout: pat';
         const patch = execPatch(source);
         const pattern = findModules(patch, '$cycle')[0].params.pattern;
         expect(isKind(pattern, 'GlidePattern')).toBe(true);
@@ -110,9 +90,7 @@ describe('pattern highlight spans', () => {
         // argument_spans[1], pointing at the literal '0 5' in the user
         // source so editor highlighting can follow it.
         const source =
-            "const pat = $('0 1 2 3').scale('c(maj)').trans('0 5')\n" +
-            'const seq = $cycle(pat)\n' +
-            'out: seq';
+            "const pat = $('0 1 2 3').scale('c(maj)').trans('0 5')\nout: pat";
         const patch = execPatch(source);
         const cycles = findModules(patch, '$cycle');
         expect(cycles.length).toBe(1);
@@ -151,6 +129,35 @@ describe('pattern highlight spans', () => {
         expect(slice.includes('0 5')).toBe(true);
     });
 
+    describe('non-scale .trans(...) wire payload', () => {
+        const source = "const pat = $('c4 e4').trans('0 7')\nout: pat";
+
+        /** The pattern `$cycle` plays in `source`. */
+        const transPayload = () =>
+            findModules(execPatch(source), '$cycle')[0].params.pattern as {
+                __kind: string;
+                argument_spans: Array<{ start: number; end: number }>;
+            };
+
+        test('is a TransPattern', () => {
+            expect(transPayload().__kind).toBe('TransPattern');
+        });
+
+        test('has one span per source', () => {
+            expect(transPayload().argument_spans.length).toBe(2);
+        });
+
+        test('spans the pattern literal first', () => {
+            const [lhsSpan] = transPayload().argument_spans;
+            expect(source.slice(lhsSpan.start, lhsSpan.end)).toContain('c4 e4');
+        });
+
+        test('spans the RHS literal second', () => {
+            const [, rhsSpan] = transPayload().argument_spans;
+            expect(source.slice(rhsSpan.start, rhsSpan.end)).toContain('0 7');
+        });
+    });
+
     test('scale chain on a const-bound pattern captures RHS argument_spans', () => {
         // A `.trans` link on a pattern stored in a const resolves its chain
         // root back to `$(...)`, so the analyzer registers the RHS literal
@@ -158,8 +165,7 @@ describe('pattern highlight spans', () => {
         const source =
             "const p1 = $('0 1 2 3').scale('c(maj)')\n" +
             "const p2 = p1.trans('0,2')\n" +
-            'const seq = $cycle(p2)\n' +
-            'out: seq';
+            'out: p2';
         const patch = execPatch(source);
         const cycles = findModules(patch, '$cycle');
         expect(cycles.length).toBe(1);
@@ -185,8 +191,7 @@ describe('pattern highlight spans', () => {
         // must get a real span, not the {0,0} fallback.
         const source =
             "const p1 = $('0 1 2 3').scale('c(maj)')\n" +
-            "const seq = $cycle(p1.trans('7').trans.squeeze('{0 1 2 3}%2'))\n" +
-            'out: seq';
+            "out: p1.trans('7').trans.squeeze('{0 1 2 3}%2')";
         const patch = execPatch(source);
         const cycles = findModules(patch, '$cycle');
         expect(cycles.length).toBe(1);
@@ -221,8 +226,7 @@ describe('pattern highlight spans', () => {
             "const p1 = $('0 1 2 3').scale('c(maj)')\n" +
             "const p2 = p1.trans('0,2')\n" +
             "const p3 = p2.trans('1')\n" +
-            'const seq = $cycle(p3)\n' +
-            'out: seq';
+            'out: p3';
         const patch = execPatch(source);
         const cycles = findModules(patch, '$cycle');
         expect(cycles.length).toBe(1);
@@ -247,8 +251,7 @@ describe('pattern highlight spans', () => {
         // brackets the right literal.
         const source =
             "const p1 = $('0 1 2 3').scale('c(maj)')\n" +
-            "const seq = $cycle(p1.trans('7').trans.squeeze('{0 1 2 3}%2'))\n" +
-            'out: seq';
+            "out: p1.trans('7').trans.squeeze('{0 1 2 3}%2')";
         const patch = execPatch(source);
         const cycle = findModules(patch, '$cycle')[0];
         const argSpans = (
@@ -276,14 +279,13 @@ describe('pattern highlight spans', () => {
     });
 
     test('.scale accepts a reassigned string variable as source', () => {
-        // `$cycle($(pat).scale(key))` with a reassigned `pat` must consume the
+        // `$(pat).scale(key)` with a reassigned `pat` must consume the
         // variable's runtime (last-assigned) value.
         const source =
             "const key = 'c(maj)'\n" +
             "let pat = '<0 2 4>*16'\n" +
             "pat = '<0 2 <4!2 5>>*16'\n" +
-            'const seq = $cycle($(pat).scale(key))\n' +
-            'out: seq';
+            'out: $(pat).scale(key)';
         const patch = execPatch(source);
         const cycles = findModules(patch, '$cycle');
         expect(cycles.length).toBe(1);

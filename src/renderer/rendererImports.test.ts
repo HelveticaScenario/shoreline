@@ -49,7 +49,9 @@ test('the renderer imports no Prettier', () => {
             }
         }
     }
-    const reached = [...files].map((file) => path.relative(SRC, file));
+    const reached = [...files].map((file) =>
+        path.relative(SRC, file).split(path.sep).join('/'),
+    );
     expect(reached).toContain('lang/edits/trackSourceEdit.ts');
     expect(reached).toContain('lang/requote.ts');
     expect(prettierImports).toEqual([]);

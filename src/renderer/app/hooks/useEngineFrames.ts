@@ -3,8 +3,7 @@ import type { VuMeterFrame } from '@modular/core';
 import type { TransportSnapshot } from '../../../shared/ipcTypes';
 import electronAPI from '../../electronAPI';
 import { fetchModuleStates } from '../moduleStates';
-import { scopeBufferKeyToString } from '../oscilloscope';
-import type { ScopeFrames } from '../scopeCanvases';
+import { type ScopeFrames, toScopeFrames } from '../scopeCanvases';
 import { setTransport, useTransportLinkEnabled } from '../transportStore';
 
 export interface EngineFrame {
@@ -61,7 +60,7 @@ export function useEngineFrames({
     /** Whether to poll the mixer's meters; a hidden mixer costs no IPC. */
     pollMeters: boolean;
     /** Whether to poll module states, which signal piano rolls and traced pattern rolls draw from. */
-    pollModuleStates: boolean;
+    pollModuleStates: () => boolean;
     onFrame: (frame: EngineFrame) => void;
 }): void {
     const linkEnabled = useTransportLinkEnabled();
@@ -73,7 +72,7 @@ export function useEngineFrames({
             pollMeters
                 ? electronAPI.synthesizer.getVuMeters()
                 : Promise.resolve([]),
-            pollModuleStates ? fetchModuleStates() : Promise.resolve(null),
+            pollModuleStates() ? fetchModuleStates() : Promise.resolve(null),
         ]),
     );
     const deliver = useEffectEvent(onFrame);
@@ -87,10 +86,7 @@ export function useEngineFrames({
             if (!isLive()) {
                 return;
             }
-            const scopes: ScopeFrames = new Map();
-            for (const [bufferKey, data, stats] of scopeData) {
-                scopes.set(scopeBufferKeyToString(bufferKey), { data, stats });
-            }
+            const scopes = toScopeFrames(scopeData);
             setTransport(transport);
             deliver({
                 meters,

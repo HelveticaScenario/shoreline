@@ -1,38 +1,10 @@
-import { numberText, quoteText, type ControlName } from '@shoreline/lang';
-import {
-    formatHzLiteral,
-    parseSliderValue,
-    voltsToHz,
-    voltsToNoteName,
-} from '../../shared/dsl/sliderUnits';
-import { controlParams } from '../../shared/dsl/controlRanges';
-import type { SliderUnit } from '../../shared/dsl/sliderUnits';
+import type { ControlName } from '@shoreline/lang';
+import { sliderLiteral } from '../../shared/dsl/sliderLiteral';
+import { setValue } from '../../shared/paramOps';
 import type { SetModuleParam } from '../electronAPI';
 import type { SliderView } from './controlBinding';
 import { writeControlLiteral } from './controlLiteral';
 import type { EditGesture } from './editGesture';
-
-/**
- * Format slider volts as a source literal in the slider's own unit, keeping
- * the quote style of the literal it replaces. Also returns the volts that
- * literal parses back to, so the engine and the code agree exactly.
- */
-function sliderLiteral(
-    unit: SliderUnit,
-    volts: number,
-    quote: string,
-): { text: string; volts: number } {
-    if (unit === 'number') {
-        const text = numberText(volts);
-        return { text, volts: Number(text) };
-    }
-    const body =
-        unit === 'hz'
-            ? formatHzLiteral(voltsToHz(volts))
-            : voltsToNoteName(volts);
-    const q = quote === '"' || quote === '`' ? quote : "'";
-    return { text: quoteText(body, q), volts: parseSliderValue(body).volts };
-}
 
 /**
  * Mirror a slider drag into its buffer's `$slider` value literal and, when
@@ -59,11 +31,7 @@ export function applySliderChange(
 
     const written = sliderLiteral(slider.unit, newValue, "'").volts;
     if (moduleId !== null) {
-        void setModuleParam(
-            moduleId,
-            '_smoothControl',
-            controlParams(slider, written),
-        );
+        void setModuleParam(moduleId, '_smoothControl', setValue(written));
     }
     return written;
 }

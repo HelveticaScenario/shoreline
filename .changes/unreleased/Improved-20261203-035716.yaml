@@ -1,3 +1,0 @@
-kind: Improved
-body: Autocomplete lists your MIDI inputs only where a MIDI module takes a device, also while you type the name without quotes, and quotes the name in your Formatter style.
-time: 2026-12-03T03:57:16.912258-05:00

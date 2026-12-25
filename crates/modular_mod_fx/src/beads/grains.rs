@@ -127,7 +127,6 @@ struct GranularOutputs {
         "each lane's grains and dry signal, in stereo",
         type = cv,
         default,
-        range = (-5.0, 5.0),
     )]
     sample: PolyOutput,
 }
@@ -162,7 +161,7 @@ const GRANULAR_DOCS: ModuleDocs = ModuleDocs {
               rootFreq: 'a3',
               spread: 2,
               mix: 4,
-            })
+            }).track({ gain: 4.5 })
         "#,
     }],
 };

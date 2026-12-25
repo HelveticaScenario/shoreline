@@ -7,6 +7,7 @@ export * from './lineEdits';
 export * from './listEdits';
 export * from './nodeLists';
 export type { FieldLiteral, SourceEditResult } from './panelEdit';
+export * from './scopeSourceEdit';
 export * from './sourceText';
 export * from './strictParse';
 export * from './trackSendEdit';

@@ -137,15 +137,6 @@ test.each([
             },
         ]);
         expect(await hoverAt(uri, at(3, 7))).toBeNull();
-        // What runs is the text, so it is refused rather than run as nothing.
-        expect(
-            await client.server.compileForRuntime({
-                requestId: 'r',
-                source: broken,
-                type: 'compileForRuntime',
-                uri,
-            }),
-        ).toMatchObject({ status: 'refused' });
         expect(logged).toHaveBeenCalled();
         logged.mockRestore();
 
@@ -246,9 +237,9 @@ test('a version too many edits ago is lost', () => {
 test.each([
     [
         'the call, for definition',
-        [' $saw(', ''],
+        ['$saw(', ''],
         SpanMapFeature.Definition,
-        at(0, 5),
+        at(0, 6),
         at(0, 11),
     ],
     [

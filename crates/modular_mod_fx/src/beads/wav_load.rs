@@ -16,10 +16,10 @@ use super::resample::{MonoHistory, Resampler};
 /// Shortest loaded buffer, so grains keep clear of the head on both sides.
 pub(super) const MIN_LOADED_FRAMES: usize = 4 * (HEAD_CROSSING_SAFETY_ZONE as usize + 1);
 
-/// Most loads the cache keeps, and most samples they hold (256 MB). A load a
+/// Most loads the cache keeps, and most samples they hold (256 MiB). A load a
 /// voice still plays is never dropped.
 const CACHED_LOADS: usize = 16;
-const CACHED_SAMPLES: usize = 128 << 20;
+const CACHED_SAMPLES: usize = (256 << 20) / std::mem::size_of::<f32>();
 
 /// A file loaded for one quality: a buffer per channel, tagged `source`.
 struct Load {
@@ -99,8 +99,8 @@ pub(super) fn cached_load(
 }
 
 /// Record channel `channel` of `wav` as `media` records its input: converted
-/// to the hardware rate, halved for clean tape's grain engine, and stored
-/// through the recording path at the quality's bit depth with no feedback.
+/// to the hardware rate, halved for clean tape's grain engine, and quantized
+/// through the recording path to the quality's bit depth with no feedback.
 /// The buffer is as long as the file, within its limits. Main thread only.
 fn load_buffer(wav: &WavData, channel: usize, media: Media) -> GrainBuffer {
     let samples = wav.channel(channel);

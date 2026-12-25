@@ -17,7 +17,7 @@ describe('collections', () => {
             'out: $c(...$sine("C4"), ...$saw("E4")).amp(0.5)',
         );
         expect(params(patch, '$amp')).toEqual({
-            input: [cable('$sine-1'), cable('$saw-1')],
+            input: [cable('out/$sine-1'), cable('out/$saw-1')],
             factor: 0.5,
         });
     });
@@ -27,7 +27,7 @@ describe('collections', () => {
             'out: $r(...$sine("C4"), ...$saw("E4")).range(0, 1)',
         );
         expect(params(patch, '$remap')).toEqual({
-            input: [cable('$sine-1'), cable('$saw-1')],
+            input: [cable('out/$sine-1'), cable('out/$saw-1')],
             outMin: 0,
             outMax: 1,
         });
@@ -82,22 +82,123 @@ describe('chaining methods', () => {
         expect(pow.params).toMatchObject({ exponent: 2 });
     });
 
-    test('.scope() adds a scope entry', () => {
+    test('.scope() adds a scope entry with steady defaults (500 ms roll, [-5, 5])', () => {
         const patch = execPatch('out: $sine("C4").scope()');
         expect(findModules(patch, '$sine').length).toBe(1);
         expect(patch.scopes.length).toBeGreaterThan(0);
-        expect(patch.scopes[0].lanes).toBeDefined();
-        expect(patch.scopes[0].lanes.length).toBe(1);
-        expect(patch.scopes[0].lanes[0].lane).toBe(0);
+        const scope = patch.scopes[0] as (typeof patch.scopes)[number] & {
+            rangeExplicit?: boolean;
+        };
+        expect(scope.lanes).toBeDefined();
+        expect(scope.lanes.length).toBe(1);
+        expect(scope.lanes[0].lane).toBe(0);
+        expect(scope.msPerFrame).toBe(0);
+        expect(scope.timebaseDivision).toBeUndefined();
+        expect(scope.range).toEqual([-5, 5]);
+        expect(scope.rangeExplicit).toBeUndefined();
+        expect(scope.triggerThreshold).toBeUndefined();
+    });
+
+    test('.scope() explicit options pin individual axes cleanly', () => {
+        const firstScope = (code: string) =>
+            execPatch(code).scopes[0] as (typeof patchScopes)[number] & {
+                rangeExplicit?: boolean;
+            };
+        const patchScopes = execPatch('out: $sine("C4").scope()').scopes;
+
+        const pinnedRange = firstScope(
+            'out: $sine("C4").scope({ range: [-10, 10] })',
+        );
+        expect(pinnedRange.range).toEqual([-10, 10]);
+        expect(pinnedRange.rangeExplicit).toBe(true);
+        expect(pinnedRange.msPerFrame).toBe(0);
+        expect(pinnedRange.triggerThreshold).toBeUndefined();
+
+        const autoTrig = firstScope(
+            'out: $sine("C4").scope({ trigger: true })',
+        );
+        expect(autoTrig.triggerThreshold).toEqual([0, 'Trig']);
+
+        const pinnedTrig = firstScope(
+            'out: $sine("C4").scope({ trigger: 0.5 })',
+        );
+        expect(pinnedTrig.triggerThreshold).toEqual([500, 'Trig']);
+        expect(pinnedTrig.msPerFrame).toBe(0);
+        expect(pinnedTrig.rangeExplicit).toBeUndefined();
+
+        const singleTrig = firstScope(
+            'out: $sine("C4").scope({ trigger: "single" })',
+        );
+        expect(singleTrig.triggerThreshold).toEqual([0, 'Single']);
+
+        const singleThresh = firstScope(
+            'out: $sine("C4").scope({ trigger: ["single", 1.25] })',
+        );
+        expect(singleThresh.triggerThreshold).toEqual([1250, 'Single']);
+
+        const freeRun = firstScope(
+            'out: $sine("C4").scope({ trigger: false })',
+        );
+        expect(freeRun.triggerThreshold).toBeUndefined();
+        expect(freeRun.msPerFrame).toBe(0);
+        expect(freeRun.rangeExplicit).toBeUndefined();
+
+        const musical = firstScope(
+            'out: $sine("C4").scope({ timebase: "bar" })',
+        );
+        expect(musical.timebaseDivision).toBe('bar');
+        expect(musical.rangeExplicit).toBeUndefined();
+
+        expect(() =>
+            execPatch('out: $sine("C4").scope({ timebase: "century" })'),
+        ).toThrow(/timebase/);
+        expect(() =>
+            execPatch('out: $sine("C4").scope({ timebase: 0 })'),
+        ).toThrow(/timebase/);
+
+        const tall = execPatch('out: $sine("C4").scope({ height: 180 })')
+            .scopes[0] as { height?: number };
+        expect(tall.height).toBe(180);
+
+        const clamped = execPatch('out: $sine("C4").scope({ height: 12 })')
+            .scopes[0] as { height?: number };
+        expect(clamped.height).toBe(128);
+
+        expect(() =>
+            execPatch('out: $sine("C4").scope({ height: -10 })'),
+        ).toThrow(/height/);
+    });
+
+    test('.scope() rejects options it does not take, naming the replacement', () => {
+        expect(() =>
+            execPatch('out: $sine("C4").scope({ msPerFrame: 20 })'),
+        ).toThrow(/no `msPerFrame` option: use `timebase`/);
+        expect(() =>
+            execPatch('out: $sine("C4").scope({ triggerThreshold: 0 })'),
+        ).toThrow(/no `triggerThreshold` option: use `trigger`/);
+        expect(() =>
+            execPatch(
+                'out: $sine("C4").scope({ trigger: true, triggerWaitToRender: false })',
+            ),
+        ).toThrow(/no `triggerWaitToRender` option: a triggered scope/);
+        expect(() => execPatch('out: $sine("C4").scope({ zoom: 2 })')).toThrow(
+            /no `zoom` option: it takes timebase, range, trigger/,
+        );
+        expect(() =>
+            execPatch(
+                'out: $sine("C4").track({ gain: 1 }).scope({ msPerFrame: 20 })',
+            ),
+        ).toThrow(/no `msPerFrame` option/);
     });
 
     test('.scope() with config', () => {
         const patch = execPatch(
-            'out: $sine("C4").scope({ msPerFrame: 100, range: [-10, 10] })',
+            'out: $sine("C4").scope({ timebase: 100, range: [-10, 10] })',
         );
         expect(patch.scopes.length).toBeGreaterThan(0);
         const scope = patch.scopes[0];
         expect(scope.msPerFrame).toBe(100);
+        expect(scope.timebaseDivision).toBeUndefined();
         expect(scope.range).toEqual([-10, 10]);
         expect(scope.lanes.length).toBe(1);
     });
@@ -120,9 +221,47 @@ describe('chaining methods', () => {
         expect(execPatch('out: $sine("C4").scope()').scopes[0].split).toBe(
             undefined,
         );
+        expect(
+            execPatch(
+                'out: $stereo($sine("C4"), $sine("G4")).scope({ split: "stereo" })',
+            ).scopes[0].split,
+        ).toBe('stereo');
         expect(() =>
             execPatch('out: $sine("C4").scope({ split: "diagonal" })'),
         ).toThrow(/split/);
+    });
+
+    test('.scope() triggerSource resolves lane and stereo side specs and validates errors', () => {
+        const stereoL = execPatch(
+            'out: $stereo($sine("C3"), $sine("G3")).scope({ triggerSource: "L" })',
+        ).scopes[0];
+        expect(stereoL.triggerSource).toEqual(stereoL.lanes[0]);
+
+        const stereoR = execPatch(
+            'out: $stereo($sine("C3"), $sine("G3")).scope({ triggerSource: "R" })',
+        ).scopes[0];
+        expect(stereoR.triggerSource).toEqual(stereoR.lanes[1]);
+
+        const polyMono = execPatch(
+            'out: $sine(["C3", "E3", "G3"]).scope({ triggerSource: 2 })',
+        ).scopes[0];
+        expect(polyMono.triggerSource).toEqual(polyMono.lanes[2]);
+
+        const polyStereo = execPatch(
+            'out: $stereo($saw(["C3", "E3"]), $sine(["G3", "B3"])).scope({ split: "stereo", triggerSource: [1, "R"] })',
+        ).scopes[0];
+        expect(polyStereo.lanes).toHaveLength(4);
+        expect(polyStereo.triggerSource).toEqual(polyStereo.lanes[3]);
+
+        expect(() =>
+            execPatch('out: $sine("C3").scope({ triggerSource: "R" })'),
+        ).toThrow(/right channel|mono/i);
+        expect(() =>
+            execPatch('out: $sine(["C3", "E3"]).scope({ triggerSource: 3 })'),
+        ).toThrow(/out of range/);
+        expect(() =>
+            execPatch('out: $sine("C3").scope({ triggerSource: "X" })'),
+        ).toThrow(/triggerSource/);
     });
 
     test('.scope() on indexed output captures single lane', () => {
@@ -165,7 +304,9 @@ describe('pipe vs direct call', () => {
 
 describe('$setLanes', () => {
     test('.setLanes(2) on a 3-voice spread builds one $setLanes folding 3→2', () => {
-        const patch = execPatch('$saw($spread(0, 5, 3)).setLanes(2).scope()');
+        const patch = execPatch(
+            'const _ = $saw($spread(0, 5, 3)).setLanes(2).scope()',
+        );
         const setLanesModules = findModules(patch, '$setLanes');
         expect(setLanesModules.length).toBe(1);
         expect(setLanesModules[0].params.lanes).toBe(2);
@@ -177,26 +318,30 @@ describe('$setLanes', () => {
     });
 
     test('$setLanes(src, 2) factory form matches the chain form', () => {
-        const patch = execPatch('$setLanes($saw($spread(0, 5, 3)), 2).scope()');
+        const patch = execPatch(
+            'const _ = $setLanes($saw($spread(0, 5, 3)), 2).scope()',
+        );
         expect(findModules(patch, '$setLanes').length).toBe(1);
         expect(patch.scopes[0].lanes.length).toBe(2);
     });
 
     test('.setLanes() defaults to mono', () => {
-        const patch = execPatch('$saw($spread(0, 5, 3)).setLanes().scope()');
+        const patch = execPatch(
+            'const _ = $saw($spread(0, 5, 3)).setLanes().scope()',
+        );
         expect(findModules(patch, '$setLanes').length).toBe(1);
         expect(patch.scopes[0].lanes.length).toBe(1);
     });
 
     test('.setLanes(2, { mode }) sets how lanes combine', () => {
         const patch = execPatch(
-            '$saw($spread(0, 5, 3)).setLanes(2, { mode: "average" }).scope()',
+            'const _ = $saw($spread(0, 5, 3)).setLanes(2, { mode: "average" }).scope()',
         );
         expect(findModules(patch, '$setLanes')[0].params.mode).toBe('average');
     });
 
     test('.setLanes(2) pans a single lane to stereo center', () => {
-        const patch = execPatch('$saw("c4").setLanes(2).scope()');
+        const patch = execPatch('const _ = $saw("c4").setLanes(2).scope()');
         expect(findModules(patch, '$setLanes').length).toBe(1);
         expect(patch.scopes[0].lanes.length).toBe(2);
     });
@@ -207,7 +352,7 @@ describe('deferred signals', () => {
         const source = `
             const fb = $deferred()
             const sig = $slew(fb[0], { rise: 0.01, fall: 0.01 })
-            fb.set(sig)
+            const _ = fb.set(sig)
             out: sig
         `;
         const patch = execPatch(source);
@@ -217,7 +362,7 @@ describe('deferred signals', () => {
     test('$deferred with multiple lanes', () => {
         const source = `
             const fb = $deferred(2)
-            fb.set($sine(["C4", "E4"]))
+            const _ = fb.set($sine(["C4", "E4"]))
             out: fb
         `;
         const patch = execPatch(source);
@@ -232,13 +377,15 @@ describe('deferred signals', () => {
 
     test('unset deferred used in a scope throws', () => {
         expect(() =>
-            execPatch('const d = $deferred()\nd[0].scope()\nout: $sine(0)'),
+            execPatch(
+                'const d = $deferred()\nconst _ = d[0].scope()\nout: $sine(0)',
+            ),
         ).toThrow(/Unset DeferredModuleOutput used in a scope/);
     });
 
     test('DeferredCollection.set lifts a bare number into one $signal shared by all lanes', () => {
         const patch = execPatch(
-            'const fb = $deferred(2)\nout: $sine(fb)\nfb.set(2.5)',
+            'const fb = $deferred(2)\nout: $sine(fb)\nconst _ = fb.set(2.5)',
         );
         expect(liftedSignals(patch).length).toBe(1);
         const sine = findModules(patch, '$sine')[0];
@@ -257,14 +404,16 @@ describe('deferred signals', () => {
 
     test('DeferredCollection.set treats a note string as one signal, not spread chars', () => {
         const patch = execPatch(
-            "const fb = $deferred(2)\nout: $sine(fb)\nfb.set('c4')",
+            "const fb = $deferred(2)\nout: $sine(fb)\nconst _ = fb.set('c4')",
         );
         expect(liftedSignals(patch).length).toBe(1);
     });
 
     test('DeferredCollection.set with an empty iterable throws', () => {
         expect(() =>
-            execPatch('const fb = $deferred()\nout: $sine(fb[0])\nfb.set([])'),
+            execPatch(
+                'const fb = $deferred()\nout: $sine(fb[0])\nconst _ = fb.set([])',
+            ),
         ).toThrow(/requires at least one signal/);
     });
 });

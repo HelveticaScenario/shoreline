@@ -30,6 +30,12 @@ export function followControls(
     if (!edit) {
         return controls;
     }
+    if (
+        edit.text.includes('@collapsed') ||
+        before.slice(edit.start, edit.end).includes('@collapsed')
+    ) {
+        return null;
+    }
     const placed = [
         ...controls.sliders,
         ...controls.buttons,

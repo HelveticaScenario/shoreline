@@ -293,22 +293,38 @@ export class TscProcess {
         this.end({ message, missing: false });
     }
 
-    /** Lets tsc close by itself for a moment, then kills it. */
+    /**
+     * Lets tsc close by itself for a moment, then kills it. Resolves once the
+     * process is gone, as Windows keeps the folder it runs in until then.
+     */
     async shutdown(): Promise<void> {
-        if (this.ended) {
-            return;
+        const exited = this.exited();
+        if (!this.ended) {
+            this.tscApi?.close();
+            const closing = this.request('shutdown', null).then(() => {
+                this.notify('exit', null);
+                return exited;
+            });
+            const grace = AbortSignal.timeout(SHUTDOWN_GRACE_MS);
+            await untilAborted(closing, grace).catch(() => {});
+            this.kill('tsc was shut down');
         }
-        this.tscApi?.close();
-        const exited = new Promise<void>((resolve) => {
-            this.child.once('exit', () => resolve());
+        await exited;
+    }
+
+    /** Resolves once the process has exited, or at once when it never ran. */
+    private exited(): Promise<void> {
+        const { child } = this;
+        if (
+            child.pid === undefined ||
+            child.exitCode !== null ||
+            child.signalCode !== null
+        ) {
+            return Promise.resolve();
+        }
+        return new Promise((resolve) => {
+            child.once('exit', () => resolve());
         });
-        const closing = this.request('shutdown', null).then(() => {
-            this.notify('exit', null);
-            return exited;
-        });
-        const grace = AbortSignal.timeout(SHUTDOWN_GRACE_MS);
-        await untilAborted(closing, grace).catch(() => {});
-        this.kill('tsc was shut down');
     }
 
     private end(end: TscEnd): void {

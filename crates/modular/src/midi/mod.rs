@@ -9,18 +9,29 @@
 mod devices;
 mod parse;
 
-use devices::{plan_deferrals, plan_prunes};
+pub(crate) use devices::wanted_devices;
+use devices::{plan_deferrals, plan_prunes, plan_reconnects};
 use midir::{MidiInput, MidiInputConnection};
 use modular_core::types::{DeviceName, Message, MidiNoteOff};
 use parking_lot::Mutex;
 use parse::{MidiParseState, parse_midi_message};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Maximum MIDI messages buffered. Also the capacity of the audio thread's
 /// drain scratch — the two vectors swap wholesale, and neither side ever
 /// pushes past this bound, so neither ever grows.
 pub(crate) const MIDI_BUFFER_SIZE: usize = 1024;
+
+/// Whether a deviceless MIDI module opens every port. Windows lets one app
+/// hold a port at a time, so there it hears only the devices modules name,
+/// rather than taking every controller from other apps.
+const OPENS_EVERY_PORT: bool = !cfg!(target_os = "windows");
+
+/// The device the computer keyboard plays as. It has no port: the main thread
+/// pushes its messages, so a patch naming it never opens or closes anything.
+pub(crate) const KEYBOARD_DEVICE: &str = "Computer Keyboard";
 
 /// A MIDI message with its timestamp (microseconds from midir)
 #[derive(Debug, Clone)]
@@ -56,6 +67,10 @@ pub(crate) struct MidiInputManager {
     /// until its swap. Pruned by `prune_disconnects`. (Opens are eager; only
     /// closes are deferred.)
     deferred_disconnects: Mutex<HashMap<String, u64>>,
+    /// Whether the current patch has a deviceless MIDI module, which listens
+    /// to every device, so every available port is opened where
+    /// `OPENS_EVERY_PORT` allows.
+    wants_all_devices: AtomicBool,
 }
 
 impl MidiInputManager {
@@ -66,6 +81,7 @@ impl MidiInputManager {
             parse_state: Arc::new(Mutex::new(MidiParseState::new())),
             desired_devices: Mutex::new(HashSet::new()),
             deferred_disconnects: Mutex::new(HashMap::new()),
+            wants_all_devices: AtomicBool::new(false),
         }
     }
 
@@ -147,6 +163,7 @@ impl MidiInputManager {
 
     /// Disconnect from all MIDI inputs
     pub(crate) fn disconnect_all(&self) {
+        self.wants_all_devices.store(false, Ordering::Relaxed);
         self.desired_devices.lock().clear();
         self.deferred_disconnects.lock().clear();
         let connections = std::mem::take(&mut *self.connections.lock());
@@ -175,12 +192,7 @@ impl MidiInputManager {
         if held.is_empty() {
             return;
         }
-        let timestamp_us = state
-            .messages
-            .iter()
-            .map(|m| m.timestamp_us)
-            .max()
-            .unwrap_or(0);
+        let timestamp_us = state.newest_timestamp();
         let device_name = DeviceName::intern(device);
         for (channel, note) in held {
             // The held-notes entry is already consumed, so these offs get no
@@ -219,15 +231,18 @@ impl MidiInputManager {
     /// the queued swap actually lands.
     ///
     /// `wants_all_devices` marks a patch containing a deviceless MIDI module
-    /// (which receives from every device): every open or previously desired
-    /// device stays wanted, and no closes are scheduled.
+    /// (which receives from every device): every available port is opened
+    /// (see `OPENS_EVERY_PORT`), every open or previously desired device stays
+    /// wanted, and no closes are scheduled.
     pub(crate) fn sync_devices(
         &self,
         device_names: &HashSet<String>,
         wants_all_devices: bool,
         update_id: u64,
     ) {
-        let to_open = {
+        self.wants_all_devices
+            .store(wants_all_devices, Ordering::Relaxed);
+        {
             let connected: HashSet<String> = self.connections.lock().keys().cloned().collect();
             let mut deferred = self.deferred_disconnects.lock();
             let mut desired = self.desired_devices.lock();
@@ -238,17 +253,10 @@ impl MidiInputManager {
                 update_id,
                 &mut deferred,
                 &mut desired,
-            )
-        };
-
-        // Locks released — `connect_internal` re-locks `connections`.
-        for name in to_open {
-            if !self.connections.lock().contains_key(&name)
-                && let Err(e) = self.connect_internal(&name)
-            {
-                eprintln!("[MIDI] Failed to connect to '{}': {}", name, e);
-            }
+            );
         }
+        // Called with the locks released: `connect_internal` takes them again.
+        self.try_reconnect();
     }
 
     /// Close devices whose deferred disconnect is now safe: the update that
@@ -290,17 +298,38 @@ impl MidiInputManager {
         }
     }
 
-    /// Attempt to reconnect to any desired devices that aren't currently connected.
-    /// Call this periodically to handle hot-plugged devices.
-    pub(crate) fn try_reconnect(&self) {
-        let desired: Vec<String> = self.desired_devices.lock().iter().cloned().collect();
+    /// Queue raw MIDI bytes played on the computer keyboard. They take the
+    /// newest pending timestamp, so they sort after anything already queued.
+    pub(crate) fn push_keyboard(&self, data: &[u8]) {
+        let device = DeviceName::intern(KEYBOARD_DEVICE);
+        let mut state = self.parse_state.lock();
+        let timestamp_us = state.newest_timestamp();
+        parse_midi_message(data, &device, timestamp_us, &mut state);
+    }
 
-        for name in desired {
-            if !self.connections.lock().contains_key(&name) {
-                // Try to reconnect silently (device may not be plugged in)
-                if let Ok(()) = self.connect_internal(&name) {
-                    println!("[MIDI] Reconnected to: {}", name);
-                }
+    /// Open available ports the patch wants that aren't connected: the
+    /// devices it names, or every port while it has a deviceless module. A
+    /// port that fails to open is tried again on the next call, silently. Call
+    /// this periodically to pick up hot-plugged devices.
+    pub(crate) fn try_reconnect(&self) {
+        let wants_all_devices = OPENS_EVERY_PORT && self.wants_all_devices.load(Ordering::Relaxed);
+        if !wants_all_devices && self.desired_devices.lock().is_empty() {
+            return;
+        }
+        let available: Vec<String> = Self::list_ports().into_iter().map(|p| p.name).collect();
+        let to_open = {
+            let connected: HashSet<String> = self.connections.lock().keys().cloned().collect();
+            let desired = self.desired_devices.lock();
+            plan_reconnects(&available, &connected, &desired, wants_all_devices)
+        };
+
+        for name in to_open {
+            // Two ports can share a name; the first one opened takes it.
+            if self.connections.lock().contains_key(&name) {
+                continue;
+            }
+            if self.connect_internal(&name).is_ok() && wants_all_devices {
+                self.desired_devices.lock().insert(name);
             }
         }
     }

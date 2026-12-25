@@ -30,11 +30,12 @@ want to use twice, like a pattern that plays a note and shapes it:
 lead: $saw(notes := $`c3 eb3 g3 bb3`).amp($perc(notes))
 ```
 
-That is the same patch as:
+To use a value in more than one track, give it a `const` line instead:
 
 ```js
 const notes = $`c3 eb3 g3 bb3`
 lead: $saw(notes).amp($perc(notes))
+bass: $sine(notes.slow(2))
 ```
 
 `:=` always goes inside something larger, like a call, a list or a chain. A
@@ -48,14 +49,15 @@ as in `` $saw(seq: Pattern := $`c2 eb2`) ``. At the start of a line `seq:` is
 a track label, so write `` const seq: Pattern = $`c2 eb2` `` there.
 
 A name keeps its first value, and can only be used after the place that makes
-it. Each name is made once in its block: a second `notes :=` beside the first,
-or a `const notes` or a function's `notes` parameter there, is an error.
+it. Each name is made once in its track or block: a second `notes :=` beside
+the first, or a `const notes` or a function's `notes` parameter there, is an
+error.
 
 ## Where a name can be used
 
-A name made with `:=` belongs to the block it is written in, like a `const`:
-the rest of the patch at the top level, or the body of a function or an `if`.
-Inside a function each call makes its own:
+A name made with `:=` belongs to the track or `const` line it is written in, or
+to the body of the function or `if` around it, so two tracks can each have a
+`notes` of their own. Inside a function each call makes its own:
 
 ```js
 function pluck(pattern) {
@@ -71,11 +73,12 @@ its value is only made when that side plays:
 
 ```js
 const busy = true
-hats: busy ? $tr808.hiHat(h := $`c*16`).amp($perc(h)) : $tr808.hiHat($`c*4`)
+hats: busy ? $tr808.hiHat(h := $`x*16`).amp($perc(h)) : $tr808.hiHat($`x*4`)
 ```
 
-A loop's condition, a function's default values and a class's fields can't
-use `:=` yet; the editor says so where you write it.
+A few places can't use `:=`, such as a loop's condition or a function's default
+values. The editor says so where you write it; give the value a `const` line
+above instead.
 
 ## Tracks are names
 
@@ -89,7 +92,7 @@ mute. That makes it the thing to listen to when one track should react to
 another. Here the pad ducks under the kick, a sidechain:
 
 ```js
-kick: $tr808.kick($`c*4`)
+kick: $tr808.kick($`x*4`)
 pad: $saw('c3:m9').lpf('c5').comp({ sidechain: kick, ratio: 8, release: 0.2 })
 ```
 
@@ -117,8 +120,8 @@ A group's name is its mix of every track that plays into it, so a whole group
 can drive a sidechain too:
 
 ```js
-kick$drums: $tr808.kick($`c ~ c ~`)
-snare$drums: $tr808.snare($`~ c ~ c`)
+kick$drums: $tr808.kick($`x ~ x ~`)
+snare$drums: $tr808.snare($`~ x ~ x`)
 drums: $group((mix) => mix.comp())
 bass: $saw($`c2*8`).lpf('c4').comp({ sidechain: drums, ratio: 4 })
 ```

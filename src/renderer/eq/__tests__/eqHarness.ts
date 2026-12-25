@@ -18,20 +18,27 @@ const DEF: EqPanelDef = {
     },
 };
 
-/** An EQ panel showing `params`, with no code behind it. */
+/** An EQ panel showing `params` as the engine has them, with no code
+ *  behind it. */
 export function eqPanel(params: RawEqParams): PanelRuntime {
-    return { ...emptyEqPanel(DEF, {} as PanelCallbacks), params };
+    return {
+        ...emptyEqPanel(DEF, {} as PanelCallbacks),
+        engineParams: structuredClone(params),
+        params,
+    };
 }
 
 /** An EQ panel on the `$eq` call of `source`, held in a real model. */
 export function eqOn(
     source: string,
     { sections }: Pick<RawEqParams, 'sections'>,
+    uri?: string,
 ) {
     const panel = emptyEqPanel(
         { ...DEF, sourceLocation: { column: 1, line: 1, offset: 0 } },
         {} as PanelCallbacks,
     );
     panel.params.sections = sections;
-    return { ...panelOn<PanelRuntime>(source, '$eq'), panel };
+    panel.engineParams = structuredClone(panel.params);
+    return { ...panelOn<PanelRuntime>(source, '$eq', uri), panel };
 }

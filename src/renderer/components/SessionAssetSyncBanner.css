@@ -1,0 +1,39 @@
+/* Asset caching progress shown to every session peer. */
+.session-asset-sync-main {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.session-asset-sync-label {
+    font-weight: 600;
+    color: var(--status-info);
+    white-space: nowrap;
+}
+
+.session-asset-sync-detail {
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.session-asset-sync-track {
+    flex: 1;
+    min-width: 80px;
+    max-width: 240px;
+    height: 5px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    overflow: hidden;
+}
+
+.session-asset-sync-fill {
+    height: 100%;
+    border-radius: var(--radius-sm);
+    background: var(--status-info);
+    transition: width 120ms linear;
+}

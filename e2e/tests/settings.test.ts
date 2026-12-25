@@ -2,7 +2,7 @@
  * E2E tests for the settings panel in the sidebar.
  */
 
-import { test, expect } from '../fixtures';
+import { chooseSelectOption, test, expect } from '../fixtures';
 
 const OPEN_SETTINGS = process.platform === 'darwin' ? 'Meta+,' : 'Control+,';
 
@@ -41,20 +41,18 @@ test.describe('settings panel', () => {
     test('the sidebar side setting moves the sidebar', async ({ window }) => {
         await window.keyboard.press(OPEN_SETTINGS);
         const sidebar = window.locator('.app-sidebar');
-        const sideSelect = window
-            .locator('.settings-section', { hasText: 'Sidebar Side' })
-            .locator('select');
+        const sideSelect = window.getByRole('combobox', {
+            name: 'Sidebar Side',
+        });
         const windowWidth = await window.evaluate(() => window.innerWidth);
 
-        await sideSelect.selectOption('left');
+        await chooseSelectOption(window, sideSelect, 'left');
         await expect(sidebar).toHaveClass(/\bleft\b/);
         expect((await sidebar.boundingBox())?.x).toBe(0);
 
-        await sideSelect.selectOption('right');
+        await chooseSelectOption(window, sideSelect, 'right');
         await expect(sidebar).toHaveClass(/\bright\b/);
         const box = await sidebar.boundingBox();
-        expect(Math.round((box?.x ?? 0) + (box?.width ?? 0))).toBe(
-            windowWidth,
-        );
+        expect(Math.round((box?.x ?? 0) + (box?.width ?? 0))).toBe(windowWidth);
     });
 });

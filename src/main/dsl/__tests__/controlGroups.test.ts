@@ -28,12 +28,14 @@ describe('control groups', () => {
     test('a group in a class static block holds its own controls', () => {
         const { sliders } = runPatch(`
             const g = $cGroup("A")
-            class Voice {
-                static {
-                    const g = $cGroup("B")
-                    $slider("s", 1, 0, 5, g)
+            const _ = (() => {
+                class Voice {
+                    static {
+                        const g = $cGroup("B")
+                        $slider("s", 1, 0, 5, g)
+                    }
                 }
-            }
+            })()
         `);
         expect(sliders.map(({ group, label }) => [label, group])).toEqual([
             ['s', ['B']],
@@ -42,11 +44,13 @@ describe('control groups', () => {
 
     test('$cGroup returns an opaque reference, not a factory object', () => {
         expect(() =>
-            execPatch('const g = $cGroup("G")\ng.slider("x", 1, 0, 2)'),
+            execPatch(
+                'const g = $cGroup("G")\nconst _ = g.slider("x", 1, 0, 2)',
+            ),
         ).toThrow();
         expect(() =>
             execPatch(
-                'const g = $cGroup("G")\nif (g.label !== "G" || Object.isFrozen(g) !== true) throw new Error("bad ref")',
+                'const g = $cGroup("G")\nconst _ = (() => { if (g.label !== "G" || Object.isFrozen(g) !== true) throw new Error("bad ref") })()',
             ),
         ).not.toThrow();
     });
@@ -73,38 +77,40 @@ describe('control groups', () => {
         expect(() =>
             execPatch(`
                 const a = $cGroup("A")
-                $slider("cut", 1, 0, 2, a)
-                $btn("cut", a)
+                const s = $slider("cut", 1, 0, 2, a)
+                const b = $btn("cut", a)
             `),
         ).toThrow('label "cut" is already used by a $slider() in group "A"');
     });
 
     test('group labels are unique among siblings', () => {
-        expect(() => execPatch('$cGroup("A")\n$cGroup("A")')).toThrow(
-            '$cGroup() label "A" must be unique',
-        );
+        expect(() =>
+            execPatch('const a = $cGroup("A")\nconst b = $cGroup("A")'),
+        ).toThrow('$cGroup() label "A" must be unique');
         expect(() =>
             execPatch(
-                '$cGroup("X", { group: $cGroup("A") })\n$cGroup("X", { group: $cGroup("B") })',
+                'const x1 = $cGroup("X", { group: $cGroup("A") })\nconst x2 = $cGroup("X", { group: $cGroup("B") })',
             ),
         ).not.toThrow();
     });
 
     test('params must be an object literal with a boolean collapsed', () => {
-        expect(() => execPatch('$cGroup("A", true)')).toThrow(
+        expect(() => execPatch('const g = $cGroup("A", true)')).toThrow(
             'second argument must be a { collapsed, group } object',
         );
         // A params object the panel cannot read in place.
         expect(() =>
-            execPatch('const opts = { collapsed: true }\n$cGroup("A", opts)'),
+            execPatch(
+                'const opts = { collapsed: true }\nconst g = $cGroup("A", opts)',
+            ),
         ).toThrow('$cGroup params written as an object literal');
-        expect(() => execPatch('$cGroup("A", { collapsed: 1 })')).toThrow(
-            'collapsed must be a true or false literal',
-        );
-        expect(() => execPatch('$cGroup("A", { colapsed: true })')).toThrow(
-            'accept only collapsed and group, not colapsed',
-        );
-        expect(() => execPatch('$cGroup("A", {}, 2)')).toThrow(
+        expect(() =>
+            execPatch('const g = $cGroup("A", { collapsed: 1 })'),
+        ).toThrow('collapsed must be a true or false literal');
+        expect(() =>
+            execPatch('const g = $cGroup("A", { colapsed: true })'),
+        ).toThrow('accept only collapsed and group, not colapsed');
+        expect(() => execPatch('const g = $cGroup("A", {}, 2)')).toThrow(
             'takes a label and an optional { collapsed, group } object',
         );
     });
@@ -113,7 +119,7 @@ describe('control groups', () => {
         // A group passed as a parameter, and an aliased factory.
         expect(() =>
             execPatch(`
-                function voice(g) { return $btn("b", g) }
+                const voice = (g: any) => $btn("b", g)
                 out: voice($cGroup("A"))
             `),
         ).toThrow('Control "b" at line 2 must be created by');
@@ -121,10 +127,10 @@ describe('control groups', () => {
             execPatch('const s = $slider\nout: s("x", 1, 0, 2)'),
         ).toThrow('Control "x" at line 2 must be created by');
         expect(() =>
-            execPatch(`
+            execPatch(`const _ = (() => {
                 let parent = $cGroup("P")
-                $cGroup("C", { group: parent })
-            `),
+                return $cGroup("C", { group: parent })
+            })()`),
         ).toThrow('Control "C" at line 3 must be created by');
     });
 
@@ -132,7 +138,9 @@ describe('control groups', () => {
         // The scan cannot see a computed key, so the panel shows B at the
         // root while evaluation nests it under A.
         expect(() =>
-            execPatch('const a = $cGroup("A")\n$cGroup("B", { ["group"]: a })'),
+            execPatch(
+                'const a = $cGroup("A")\nconst b = $cGroup("B", { ["group"]: a })',
+            ),
         ).toThrow('Control "B" at line 2 must be created by');
         // A quoted key is read the same way by both.
         const result = runPatch(

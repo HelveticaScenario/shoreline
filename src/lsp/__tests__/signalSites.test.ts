@@ -192,6 +192,40 @@ describe('static resolution', () => {
         ).toEqual([]);
     });
 
+    test('.cycle() resolves its config inputs just like $cycle()', async () => {
+        const setup =
+            'const g = $groove({ timing: [0, 0.3], grid: 8 })\nconst pat = $`c4 e4`\n';
+        const asMethod = await hints(
+            `${setup}out: $saw(pat.cycle({ groove: g, playhead: $clock, velocity: g }))`,
+        );
+        const asCall = await hints(
+            `${setup}out: $saw($cycle(pat, { groove: g, playhead: $clock, velocity: g }))`,
+        );
+        const outputsOf = (list: string[]) =>
+            list.map((h) => h.slice(h.indexOf('‹')));
+        expect(outputsOf(asMethod)).toEqual([
+            '‹offset›',
+            '‹playhead›',
+            '‹offset›',
+            '‹cv›',
+        ]);
+        expect(outputsOf(asMethod)).toEqual(outputsOf(asCall));
+    });
+
+    test('KitPattern and KitOutputs resolve outputs per input', async () => {
+        const setup = 'const drums = $`bd sd`.kit()\n';
+        expect(
+            await hints(
+                `${setup}a: $tr808.kick(drums)\nb: $tr808.kick(drums.cycle())\nc: $tr808.kick($cycle(drums))\nd: $tr808.kick(drums.cycle().k.bd)`,
+            ),
+        ).toEqual([
+            '8.kick(drums‹trig›',
+            'rums.cycle()‹trig›',
+            'cycle(drums)‹trig›',
+            'cycle().k.bd‹trig›',
+        ]);
+    });
+
     test('an untyped value is left for the runtime', async () => {
         expect(
             await hints(
@@ -207,28 +241,30 @@ describe('agreement with the runtime', () => {
         `out: $saw($('c e g')).amp($perc($('c*4')))`,
         `const cyc = $('0*8')\nout: cyc.perc()\nout2: $adsr(cyc)\nout3: cyc.amp(2)`,
         `out: $('0*8').adsr()`,
-        `const seqs = []\nfor (let i = 0; i < 3; i++) {\n    seqs.push($('c e g'))\n}\nout: $sine(seqs).amp($perc(seqs))`,
+        `const seqs = Array.from({ length: 3 }, () => $('c e g'))\nout: $sine(seqs).amp($perc(seqs))`,
         `const a = $('c')\nconst b = $('e')\nout: $perc([a, b])`,
         `const seq = $('c e')\nout: $saw(seq, { restart: seq })`,
-        `function voice(s) {\n    return $saw(s).amp($perc(s))\n}\nout: voice($('c e g'))`,
+        `const voice = (s) => {\n    return $saw(s).amp($perc(s))\n}\nout: voice($('c e g'))`,
         `out: $perc($clock)\nout2: $tr808.kick($clock)`,
         `const seq = $('c e')\nout: seq\nout2: $sine('c').amp(seq)`,
-        'out: $perc($`0`.scope())\nfunction f(s) {\n    return $adsr(s.scope())\n}\nf($`0 1`)',
+        'out: $perc($`0`.scope())\nconst f = (s) => {\n    return $adsr(s.scope())\n}\nconst _ = f($`0 1`)',
         `out: $sine('c').lpf($('c5 c6'))`,
         `const seq = $('c e')\nout: $saw($g1([seq, seq]), { restart: $g2(seq) })`,
-        `function f(s, m) {\n    return s.xover().wet(m)\n}\nf($clock, $('1 2'))`,
-        `function f(m) {\n    return $sine('c').pipeMix((x) => x.lpf('c'), m)\n}\nout: f($('1 2'))`,
-        `function f(s) {\n    return $sine('c').range(s, s)\n}\nout: f($('0 1'))`,
-        `function f(s) {\n    return $sine('c').amp($g1([s, s]))\n}\nout: f($('0 1'))`,
-        `function f(s) {\n    return $mix([[s, 2.5]]).amp($step([s, 'c'], s))\n}\nout: f($('0 1'))`,
-        `function f(s) {\n    return $quantizer($sine('c'), s)\n}\nout: f($('c, e, g'))`,
-        `function f(s) {\n    return $sine('c').erratic(1, { trigger: s, speed: s })\n}\nout: f($('0 1')).track({ gain: $('1 2') })`,
-        `function f(s) {\n    return $delay(s, s, { feedback: s, feedbackCb: (m) => m.lpf(s) })\n}\nf($('0 1'))`,
-        `function f(s) {\n    return $sine('c').delay(s).wet(s)\n}\nf($('0 1'))`,
+        `const f = (s, m) => {\n    return s.xover().wet(m)\n}\nconst _ = f($clock, $('1 2'))`,
+        `const f = (m) => {\n    return $sine('c').pipeMix((x) => x.lpf('c'), m)\n}\nout: f($('1 2'))`,
+        `const f = (s) => {\n    return $sine('c').range(s, s)\n}\nout: f($('0 1'))`,
+        `const f = (s) => {\n    return $sine('c').amp($g1([s, s]))\n}\nout: f($('0 1'))`,
+        `const f = (s) => {\n    return $mix([[s, 2.5]]).amp($step([s, 'c'], s))\n}\nout: f($('0 1'))`,
+        `const f = (s) => {\n    return $quantizer($sine('c'), s)\n}\nout: f($('c, e, g'))`,
+        `const f = (s) => {\n    return $sine('c').erratic(1, { trigger: s, speed: s })\n}\nout: f($('0 1')).track({ gain: $('1 2') })`,
+        `const f = (s) => {\n    return $delay(s, s, { feedback: s, feedbackCb: (m) => m.lpf(s) })\n}\nconst _ = f($('0 1'))`,
+        `const f = (s) => {\n    return $sine('c').delay(s).wet(s)\n}\nconst _ = f($('0 1'))`,
         `const seq = $('[c,e] [g,b]')\nout: $perc(seq.slice(1))\nout2: $saw(seq.chunk(1)).amp($perc(seq[1]))\nout3: seq.slice(1).perc()`,
         'lead: $sine(seq := $`c e g`).amp($perc(seq))',
-        "out: $saw(seq := $('c e'))\nout2: $sine(n: Pattern := $('g')).amp($perc(seq)).lpf(n)",
-        "function f(s) {\n    return $saw(v := s).amp($perc(v))\n}\nout: f($('c e'))",
+        "out: $saw(seq := $('c e')).amp($perc(seq))\nout2: $sine(n: Pattern := $('g')).lpf(n)",
+        "const f = (s) => {\n    return $saw(v := s).amp($perc(v))\n}\nout: f($('c e'))",
+        'const g = $groove({ timing: [0, 0.3], grid: 8 })\nout: $saw($`c4 e4`.cycle({ groove: g, playhead: $clock }))',
+        'const drums = $`bd sd`.kit()\nout: $tr808.kick(drums.cycle().k.bd)',
     ];
 
     test.each(sources)('%s', async (source) => {

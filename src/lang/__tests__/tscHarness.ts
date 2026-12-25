@@ -40,7 +40,6 @@ function startTsc(): TscHarness {
             const patches = sources.map((source) => {
                 const lowered = lowerShoreline(
                     parseShoreline(source, { cache: false }),
-                    'check',
                 );
                 const uri = session.virtualUri(`patch-${count++}`);
                 const file = fileURLToPath(uri);

@@ -375,6 +375,8 @@ mod tests {
             volts,
             glide,
             ease: Default::default(),
+            velocity: None,
+            lane: None,
         }
     }
 

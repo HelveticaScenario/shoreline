@@ -12,6 +12,7 @@ import { SECTION_COLORS } from './eqGeometry';
 import { isCodeOnly } from './eqGestures';
 import { FREQ_FIELD, GAIN_FIELD, Q_FIELD, Readout } from './EqReadout';
 import type { EqPanelProps } from './EqPanel';
+import { classNames } from '../components/ui/classNames';
 
 const TYPE_LABELS: Record<EqSectionType, string> = {
     highShelf: 'High shelf',
@@ -186,24 +187,19 @@ export function EqToolbar({
                 <>
                     <div className="eq-types" role="radiogroup">
                         {EQ_SECTION_TYPES.map((t) => {
-                            const classes = ['eq-type'];
-                            if (sel.type === t) {
-                                classes.push('eq-type-active');
-                            }
-                            if (
-                                selGhost &&
-                                selGhost.type === t &&
-                                selGhost.type !== sel.type
-                            ) {
-                                classes.push('eq-type-ghost');
-                            }
+                            const isActive = sel.type === t;
+                            const isGhost = selGhost?.type === t && !isActive;
                             return (
                                 <button
                                     key={t}
                                     type="button"
                                     role="radio"
-                                    aria-checked={sel.type === t}
-                                    className={classes.join(' ')}
+                                    aria-checked={isActive}
+                                    className={classNames(
+                                        'eq-type',
+                                        isActive && 'eq-type-active',
+                                        isGhost && 'eq-type-ghost',
+                                    )}
                                     title={`${TYPE_LABELS[t]} (⌃/⌘-click: edit code only)`}
                                     onClick={(e) => setType(t, isCodeOnly(e))}
                                     onContextMenu={(e) => {

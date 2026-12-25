@@ -25,7 +25,9 @@ describe('keyframe panel ops', () => {
         const panel = makePanel({ keyframes: [[0], [3], [1]] });
         moveKeyframe(ctx, panel, 1, { value: 4.12345 }, 'commit');
         frames.next();
-        expect(sent.at(-1)!.keyframes[1]).toEqual([4.123, null]);
+        expect(sent).toEqual([
+            [{ op: 'set', path: ['keyframes', 1], value: [4.123, null] }],
+        ]);
     });
 
     it('keeps a dragged position between its neighbours', () => {

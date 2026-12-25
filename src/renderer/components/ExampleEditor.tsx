@@ -2,7 +2,7 @@ import React, { useEffect, useRef, type RefObject } from 'react';
 import type { editor } from 'monaco-editor';
 import type { Monaco } from '../hooks/useCustomMonaco';
 import { placeContextMenuCaret } from '../keybindings/editorMenuItems';
-import { useTheme } from '../themes/ThemeContext';
+import { useSettings } from '../settings/SettingsContext';
 import {
     acquireExampleModel,
     releaseExampleModel,
@@ -104,7 +104,7 @@ export const ExampleEditor: React.FC<ExampleEditorProps> = ({
     onLive,
 }) => {
     const hostRef = useRef<HTMLDivElement>(null);
-    const { fontLigatures } = useTheme();
+    const { fontLigatures } = useSettings();
 
     useEffect(() => {
         const host = hostRef.current;

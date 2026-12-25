@@ -22,17 +22,31 @@ const PAYLOADS = new WeakMap<object, object>();
  */
 const BUILT_AT = new WeakMap<object, PatchLocation | undefined>();
 
+/** Every pattern payload, with the top-level binding active when it was built. */
+const BUILT_IN_BINDING = new WeakMap<object, string | null>();
+
 /**
- * `$cycle` params a pattern carries from `.playhead` and `.ribbon`. Every
- * `$cycle` that plays the pattern takes them, unless its own config names
- * them too.
+ * `$cycle` params a pattern carries from `.playhead`, `.ribbon`, `.groove`,
+ * `.velocity`, and `.lanes`. Every `$cycle` that plays the pattern takes them,
+ * unless its own config names them too.
  */
 export interface CycleSettings {
     playhead?: unknown;
     ribbon?: unknown;
+    groove?: unknown;
+    velocity?: unknown;
+    lanes?: unknown;
 }
 
 const CYCLE_SETTINGS = new WeakMap<object, CycleSettings>();
+
+/** The top-level bindings of the active DSL execution. */
+export interface PatternBindings {
+    readonly currentBinding: string | null;
+    withBinding<T>(binding: string | null, fn: () => T): T;
+}
+
+let activeBindings: PatternBindings | null = null;
 
 /**
  * Record `payload` as the wire payload of the pattern `handle`, built by the
@@ -45,6 +59,7 @@ export function registerPattern(
 ): void {
     PAYLOADS.set(handle, payload);
     BUILT_AT.set(payload, captureSourceLocation());
+    BUILT_IN_BINDING.set(payload, activeBindings?.currentBinding ?? null);
     CYCLE_SETTINGS.set(payload, settings);
 }
 
@@ -89,9 +104,13 @@ let activeCycleFactory: CycleFactory | null = null;
 /** The `$cycle` each pattern plays through in the active DSL execution. */
 let sharedCycles = new WeakMap<object, unknown>();
 
-export function setActiveCycleFactory(factory: CycleFactory | null): void {
+export function setActiveCycleFactory(
+    factory: CycleFactory | null,
+    bindings: PatternBindings | null = null,
+): void {
     activeCycleFactory = factory;
     sharedCycles = new WeakMap();
+    activeBindings = factory ? bindings : null;
 }
 
 /** A new `$cycle` playing `pattern`, given `$cycle`'s remaining arguments. */
@@ -105,14 +124,20 @@ export function makeCycle(pattern: object, rest: unknown[]): unknown {
 /**
  * The one `$cycle` a pattern plays through when it is used as a module: read
  * as a signal, or through any collection member. Made on first use, as a
- * module of the call that built the pattern, so its errors point there.
+ * module of the call that built the pattern: its errors point there, and it
+ * belongs to the track or `const` line that call is in, whichever track reads
+ * it first.
  */
 export function cycleOf(pattern: object): unknown {
     const payload = patternPayload(pattern);
     let cycle = sharedCycles.get(payload);
     if (cycle === undefined) {
+        const build = () => makeCycle(payload, []);
+        const binding = BUILT_IN_BINDING.get(payload) ?? null;
         cycle = withSourceLocation(BUILT_AT.get(payload), () =>
-            makeCycle(payload, []),
+            activeBindings
+                ? activeBindings.withBinding(binding, build)
+                : build(),
         );
         sharedCycles.set(payload, cycle);
     }

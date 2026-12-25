@@ -51,8 +51,7 @@ describe('applySliderChange', () => {
         expect(setModuleParam).toHaveBeenCalledExactlyOnceWith(
             'signal-1',
             '_smoothControl',
-            // The whole params: a live edit replaces them.
-            { max: 1, min: 0, value: 0.75 },
+            [{ op: 'set', path: ['value'], value: 0.75 }],
         );
         expect(text()).toBe("$slider('cutoff', 0.75, 0, 1);\n");
     });
@@ -89,7 +88,7 @@ describe('applySliderChange', () => {
         expect(setModuleParam).toHaveBeenCalledWith(
             'signal-1',
             '_smoothControl',
-            { max: 1, min: 0, value: 0.25 },
+            [{ op: 'set', path: ['value'], value: 0.25 }],
         );
     });
 
@@ -107,11 +106,9 @@ describe('applySliderChange', () => {
         );
 
         expect(written).toBe(0.333333);
-        expect(setModuleParam.mock.calls[0][2]).toEqual({
-            max: 1,
-            min: 0,
-            value: 0.333333,
-        });
+        expect(setModuleParam.mock.calls[0][2]).toEqual([
+            { op: 'set', path: ['value'], value: 0.333333 },
+        ]);
     });
 
     test.each(["'", '"', '`'])(

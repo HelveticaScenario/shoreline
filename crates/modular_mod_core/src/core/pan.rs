@@ -56,7 +56,11 @@ const PAN_DOCS: ModuleDocs = ModuleDocs {
     examples: &[
         DocExample {
             title: "Chord fanned across the stereo field",
-            code: "chord: $pan($saw('c3:m9'), 0, { spread: 4 })",
+            code: r#"
+                chord: $pan($saw('c3:m9'), 0, { spread: 4 }).track({
+                  gain: 4.5,
+                })
+            "#,
         },
         DocExample {
             title: "An autopanned bass",

@@ -44,6 +44,19 @@ pub const DEFAULT_HISTORY: f64 = 8.0;
 /// started over: clock sync and patch swaps nudge it back by less.
 const REWIND_TOLERANCE: f64 = 1.0 / 16.0;
 
+/// Largest bin index magnitude accepted, leaving wide headroom below `i64::MAX`
+/// so index arithmetic (`± ROLL_BINS`, diffs) never overflows.
+const MAX_SLICE_INDEX: f64 = 1e15;
+
+fn slice_index(playhead: f64, bins_per_bar: f64) -> Option<i64> {
+    let scaled = (playhead * bins_per_bar).floor();
+    if scaled.is_finite() && scaled.abs() <= MAX_SLICE_INDEX {
+        Some(scaled as i64)
+    } else {
+        None
+    }
+}
+
 fn default_history() -> f64 {
     DEFAULT_HISTORY
 }
@@ -168,6 +181,7 @@ impl Default for PianorollLane {
 
 impl PianorollLane {
     fn clear(&mut self) {
+        self.gate = SchmittTrigger::default();
         self.open = None;
         self.bins.fill(Bin::EMPTY);
         self.trace.fill(Span::EMPTY);
@@ -182,8 +196,11 @@ struct PianorollState {
     history: f64,
     /// Bins per bar, from `history`.
     bins_per_bar: f64,
-    /// Counts the times the bins were cleared, so a publish knows to copy
-    /// them whole.
+    /// Active voice count at the last patch update, so a shrink-then-widen
+    /// across missed polls still forces a whole copy.
+    last_lanes: usize,
+    /// Counts the times the bins were cleared or resized, so a publish knows
+    /// to copy them whole.
     generation: u64,
 }
 
@@ -194,6 +211,7 @@ impl Default for PianorollState {
             index: i64::MIN,
             history: f64::NAN,
             bins_per_bar: ROLL_BINS as f64 / DEFAULT_HISTORY,
+            last_lanes: 0,
             generation: 0,
         }
     }
@@ -258,14 +276,34 @@ impl Pianoroll {
             .playhead
             .as_ref()
             .map_or(0.0, LaneSum::get_value_f64);
+        let Some(index) = slice_index(now, self.state.bins_per_bar) else {
+            if self.state.index != i64::MIN {
+                self.state.clear(&mut self.lane_state);
+            }
+            self.state.playhead = f64::NAN;
+            self.outputs.playhead = f32::NAN;
+            return;
+        };
         // The clock started over: what came before no longer lines up.
-        if now < self.state.playhead - REWIND_TOLERANCE {
+        if self.state.playhead.is_finite() && now < self.state.playhead - REWIND_TOLERANCE {
             self.state.clear(&mut self.lane_state);
         }
         self.state.playhead = now;
         self.outputs.playhead = now as f32;
-
-        let index = (now * self.state.bins_per_bar).floor() as i64;
+        // A small rewind inside the tolerance keeps earlier history but drops
+        // slices that now lie ahead of the playhead so they cannot linger when
+        // the playhead passes them again.
+        let rewound = if self.state.index != i64::MIN && index < self.state.index {
+            self.state.generation += 1;
+            let end = self
+                .state
+                .index
+                .min(index + ROLL_BINS as i64)
+                .saturating_add(1);
+            (index + 1)..end
+        } else {
+            index..index
+        };
         // Slices the playhead skipped since the last sample, at most a
         // window's worth; a held note sounds through them.
         let skipped = if self.state.index == i64::MIN {
@@ -276,6 +314,11 @@ impl Pianoroll {
         self.state.index = index;
         let lanes = self.lanes();
         for (voice, lane) in self.lane_state.iter_mut().take(lanes).enumerate() {
+            for future in rewound.clone() {
+                let slot = future.rem_euclid(ROLL_BINS as i64) as usize;
+                lane.bins[slot] = Bin::EMPTY;
+                lane.trace[slot] = Span::EMPTY;
+            }
             for held in skipped.clone() {
                 let slot = held.rem_euclid(ROLL_BINS as i64) as usize;
                 lane.trace[slot] = Span::EMPTY;
@@ -294,14 +337,15 @@ impl Pianoroll {
             };
             // A pitch that is not a number plays no note.
             let sounding = gate_high && semitones.is_finite();
+            let clamped = semitones.clamp(-128.0, 127.0);
             let started = match lane.open {
                 Some(_) if !sounding => {
                     lane.open = None;
                     false
                 }
-                Some(open) if (semitones - f64::from(open)).abs() <= NEW_NOTE_DISTANCE => false,
+                Some(open) if (clamped - f64::from(open)).abs() <= NEW_NOTE_DISTANCE => false,
                 _ if sounding => {
-                    lane.open = Some(semitones.round().clamp(-128.0, 127.0) as i16);
+                    lane.open = Some(clamped.round() as i16);
                     true
                 }
                 _ => false,
@@ -316,7 +360,10 @@ impl Pianoroll {
                 lane.trace[slot] = Span::EMPTY;
             }
             if self.params.trace && sounding {
-                lane.trace[slot].include(semitones as f32);
+                let trace_semitones = semitones as f32;
+                if trace_semitones.is_finite() {
+                    lane.trace[slot].include(trace_semitones);
+                }
             }
             if let Some(open) = lane.open {
                 if started || bin.flags & SOUNDING == 0 {
@@ -329,12 +376,23 @@ impl Pianoroll {
 }
 
 impl modular_runtime::types::PatchUpdateHandler for Pianoroll {
-    /// Another history gives every bin another slice of the clock.
+    /// Another history gives every bin another slice of the clock; lanes
+    /// currently beyond `pitch` are cleared so stale bins never resurface if
+    /// `pitch` widens again later.
     fn on_patch_update(&mut self) {
+        let active = self.lanes();
         if self.params.history != self.state.history {
             self.state.clear(&mut self.lane_state);
             self.state.history = self.params.history;
+        } else {
+            if active != self.state.last_lanes {
+                self.state.generation += 1;
+            }
+            for lane in &mut self.lane_state[active..] {
+                lane.clear();
+            }
         }
+        self.state.last_lanes = active;
         self.state.bins_per_bar = ROLL_BINS as f64 / self.params.history.max(MIN_HISTORY);
     }
 }
@@ -347,14 +405,17 @@ impl modular_runtime::types::StatefulModule for Pianoroll {
         let Some(out) = out.as_any_mut().downcast_mut::<PianorollLive>() else {
             return;
         };
+        let Some(newest) = slice_index(self.state.playhead, self.state.bins_per_bar) else {
+            out.playhead = f64::NAN;
+            return;
+        };
         let lanes = self.lanes();
         let traced = self.params.trace;
-        let newest = (self.state.playhead * self.state.bins_per_bar).floor() as i64;
         let whole = out.generation != self.state.generation
             || out.bins.len() != lanes
             || out.traced != traced
             || newest < out.newest
-            || newest - out.newest >= ROLL_BINS as i64;
+            || newest.saturating_sub(out.newest) >= ROLL_BINS as i64;
         let since = out.newest;
         out.playhead = self.state.playhead;
         out.width = 1.0 / self.state.bins_per_bar;

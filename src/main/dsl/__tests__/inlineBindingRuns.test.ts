@@ -7,13 +7,10 @@ import type { ScopeWithLocation } from '../GraphBuilder';
 describe('a patch with inline bindings', () => {
     // The same patch, with its inline bindings and written out in evaluation order.
     const bound = [
-        'lead: $sine(seq := $`c e g`).amp(level := $slider("level", 0.5, 0, 1)).scope()',
-        'bass: $saw(seq).amp(level)',
+        'lead: $sine(seq := $`c e g`).amp($perc(seq)).amp(level := $slider("level", 0.5, 0, 1)).scope()',
     ].join('\n');
     const written = [
-        'let seq, level;',
-        'lead: $sine(seq = $`c e g`).amp(level = $slider("level", 0.5, 0, 1)).scope()',
-        'bass: $saw(seq).amp(level)',
+        'lead: (() => { let seq, level; return $sine(seq = $`c e g`).amp($perc(seq)).amp(level = $slider("level", 0.5, 0, 1)).scope(); })()',
     ].join('\n');
 
     test('runs as the TypeScript it means', () => {
@@ -42,12 +39,12 @@ describe('a patch with inline bindings', () => {
                 ]),
             ),
         ).toEqual({
-            '$amp-1': '1 amp',
-            '$amp-2': '2 amp',
-            '$cycle-1': '1 `',
-            '$saw-1': '2 $saw',
-            '$sine-1': '1 $sine',
-            __slider_level: '1 $slider',
+            'lead/$amp-1': '1 amp',
+            'lead/$amp-2': '1 amp',
+            'lead/$cycle-1': '1 `',
+            'lead/$perc-1': '1 $perc',
+            'lead/$sine-1': '1 $sine',
+            '__slider_lead/level': '1 $slider',
         });
         const scopes = result.patch.scopes as ScopeWithLocation[];
         expect(scopes.map((s) => at(s.sourceLocation))).toEqual(['1 scope']);
@@ -57,15 +54,14 @@ describe('a patch with inline bindings', () => {
         const meters = result.patch.vuMeters as unknown as VuMeterDef[];
         expect(meters.map((m) => at(m.sourceLocation))).toEqual([
             '1 lead',
-            '2 bass',
             'none',
         ]);
         expect(argumentTexts(bound)).toEqual(['`c e g`']);
     });
 
     test('a refused binding stops the run at its line', () => {
-        expect(() => runPatch('$sine(1)\nwhile (a := false) {}')).toThrow(
-            /not supported .* yet\. \(line 2\)/,
-        );
+        expect(() =>
+            runPatch('const _ = (() => {\nwhile (a := false) {}\n})()'),
+        ).toThrow(/not supported .* yet\. \(line 2\)/);
     });
 });

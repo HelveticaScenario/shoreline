@@ -30,6 +30,11 @@ import {
     viewLane,
     wraps,
 } from './keyframesModel';
+import {
+    isInMultiplayerSession,
+    modelUriToSessionBufferPath,
+    sendSessionLiveControl,
+} from '../session/sessionBridge';
 import { keyframesWriter } from './keyframesCodeWriter';
 import type {
     KeyframeMove,
@@ -47,10 +52,6 @@ import {
 function sourceEdit(op: KeyframesSourceOp, count: number): ComputeEdit {
     return (source, anchor, layout) =>
         computeKeyframesSourceEdit(source, anchor, count, op, layout);
-}
-
-function edit(ctx: KeyframesPanelContext, panel: KeyframesPanel): void {
-    panel.lastEditSeq = ctx.nextEditSeq();
 }
 
 function keyframeAt(panel: KeyframesPanel, index: number): RawKeyframe | null {
@@ -107,7 +108,6 @@ export function moveKeyframe(
     }
     if (changed) {
         store(panel, index, kf);
-        edit(ctx, panel);
         if (editable(ctx, panel)) {
             panel.pendingCode.set(index, pending);
         }
@@ -123,7 +123,20 @@ function structural(
     apply: () => void,
 ): void {
     const { length } = panel.params.keyframes;
-    keyframesWriter.structural(ctx, panel, sourceEdit(op, length), apply);
+    keyframesWriter.structural(
+        ctx,
+        panel,
+        sourceEdit(op, length),
+        apply,
+        (anchor) => ({
+            anchorOffset: anchor.anchorOffset,
+            anchorRelPos: anchor.anchorRelPos,
+            bufferPath: anchor.bufferPath,
+            expectedCount: length,
+            kind: 'keyframes',
+            ops: [{ kind: 'structural', op }],
+        }),
+    );
 }
 
 export function addKeyframe(
@@ -190,8 +203,8 @@ export function setCurve(
         ...kf,
         curve: isStraight(q) ? null : encodeCurve(q),
     });
-    edit(ctx, panel);
     if (editable(ctx, panel)) {
+        panel.curved.add(index);
         panel.pendingCode.set(index, {
             ...panel.pendingCode.get(index),
             curve: q,
@@ -257,7 +270,12 @@ export function drawStroke(
                   position: e.position,
               }),
     );
-    edit(ctx, panel);
+    const sessionBuf =
+        isInMultiplayerSession() &&
+        ctx.setup?.model != null &&
+        !ctx.setup.model.isDisposed()
+            ? modelUriToSessionBufferPath(ctx.setup.model.uri)
+            : null;
     if (phase === 'commit') {
         panel.stroke = null;
         if (editable(ctx, panel)) {
@@ -272,9 +290,37 @@ export function drawStroke(
                 kind: 'rewrite',
             };
             const { length } = stroke.base;
-            keyframesWriter.applyEdit(ctx, panel, sourceEdit(op, length));
+            keyframesWriter.applyEdit(
+                ctx,
+                panel,
+                sourceEdit(op, length),
+                false,
+                (anchor) => ({
+                    anchorOffset: anchor.anchorOffset,
+                    anchorRelPos: anchor.anchorRelPos,
+                    bufferPath: anchor.bufferPath,
+                    expectedCount: length,
+                    kind: 'keyframes',
+                    ops: [{ kind: 'structural', op }],
+                }),
+            );
         }
         keyframesWriter.sendEngineNow(ctx, panel);
+        if (sessionBuf !== null) {
+            const params: Record<string, unknown> = {
+                keyframes: structuredClone(panel.params.keyframes),
+            };
+            if (typeof panel.params.wrap === 'boolean') {
+                params.wrap = panel.params.wrap;
+            }
+            sendSessionLiveControl({
+                bufferPath: sessionBuf,
+                kind: 'inlinePanel',
+                panelIndex: panel.index,
+                panelKind: 'keyframes',
+                params,
+            });
+        }
     } else {
         keyframesWriter.scheduleEngine(ctx, panel);
     }

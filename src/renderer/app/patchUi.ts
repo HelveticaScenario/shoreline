@@ -2,6 +2,10 @@ import type { editor, IRange } from 'monaco-editor';
 import type { PatchLocation } from '@shoreline/lang';
 import type { DSLExecuteResult } from '../../shared/ipcTypes';
 import type { ButtonDefinition } from '../../shared/dsl/buttonTypes';
+import {
+    type ScopeTriggerMode,
+    groupScopeLanes,
+} from '../../shared/dsl/scopeConstants';
 import type { SliderDefinition } from '../../shared/dsl/sliderTypes';
 import type { VuMeterDef } from '../../shared/dsl/vuMeterTypes';
 import type { EqPanelController } from '../eq/eqPanelController';
@@ -9,7 +13,7 @@ import type { PanelRuntime } from '../eq/eqPanelRuntime';
 import { disposeAnchors, type PanelSetup } from '../inlinePanel/panelSetup';
 import type { KeyframesPanelController } from '../keyframes/keyframesPanelController';
 import type { KeyframesPanel } from '../keyframes/keyframesPanelRuntime';
-import type { ScopeView } from '../types/editor';
+import type { ScopeStereoCell, ScopeView } from '../types/editor';
 import { type ControlAnchors, createControlAnchors } from './controlAnchors';
 import {
     type ModelAnchors,
@@ -17,7 +21,7 @@ import {
     createModelAnchors,
     createModelRanges,
 } from './modelAnchors';
-import { scopeBufferKeyFromLane } from './oscilloscope';
+import { scopeBufferKeyFromLane } from './scopeFrames';
 import { resolveScopeCallRange } from './scopeCallRange';
 import {
     type VideoPreviewAnchors,
@@ -45,10 +49,14 @@ export interface RunningPatchUi {
 /** Everything one patch run puts on screen, built when the patch is
  *  submitted and shown once the audio thread applies it. */
 export interface PatchUi extends RunningPatchUi {
+    /** Path identity (`getBufferId`) of the buffer this patch ran from. */
+    bufferId: string;
     vuOutputs: VuMeterDef[];
     /** One anchor per meter on its label's first character, index-aligned
      *  with `vuOutputs`; the main meter has none. */
     vuAnchors: ModelAnchors | null;
+    /** Whether each track is heard, by key, as the engine gates the patch. */
+    mixerGates: Readonly<Record<string, boolean>>;
     eqPanels: PanelSetup<PanelRuntime>;
     keyframesPanels: PanelSetup<KeyframesPanel>;
     interpolationResolutions: DSLExecuteResult['interpolationResolutions'];
@@ -90,27 +98,79 @@ function buildScopes(
     };
     (result.appliedPatch?.scopes ?? []).forEach((scope, i) => {
         // Panel feeds (the EQ spectrum) have no view of their own.
-        if ((scope as { headless?: boolean }).headless) {
+        if (scope.headless) {
             return;
         }
-        const laneKeys = scope.lanes.map((lane: any) =>
+        const rangeExplicit = Boolean(scope.rangeExplicit);
+        const triggerMode: ScopeTriggerMode =
+            scope.triggerThreshold === undefined
+                ? 'roll'
+                : scope.triggerThreshold[1] === 'Single'
+                  ? 'single'
+                  : 'trig';
+        const triggerThresholdVolts = scope.triggerThreshold
+            ? scope.triggerThreshold[0] / 1000
+            : 0;
+        const triggerSource = scope.triggerSource;
+        const timebaseDivision = scope.timebaseDivision;
+        const laneKeys = scope.lanes.map((lane) =>
             scopeBufferKeyFromLane(
                 lane,
                 scope.msPerFrame,
                 scope.triggerThreshold,
+                triggerSource,
+                timebaseDivision,
             ),
         );
-        const loc = (scope as any).sourceLocation as PatchLocation | undefined;
+        const triggerSourceKey = triggerSource
+            ? scopeBufferKeyFromLane(
+                  triggerSource,
+                  scope.msPerFrame,
+                  scope.triggerThreshold,
+                  triggerSource,
+                  timebaseDivision,
+              )
+            : undefined;
+        const grouped = groupScopeLanes(scope.lanes);
+        const singleRow = grouped.length === 1;
+        const laneRows: ScopeStereoCell[][] = grouped.map((pair, rowIdx) =>
+            pair.right !== undefined
+                ? [
+                      {
+                          laneKey: laneKeys[pair.left],
+                          sideLabel: 'L',
+                          triggerSpec: singleRow ? 'L' : [rowIdx, 'L'],
+                      },
+                      {
+                          laneKey: laneKeys[pair.right],
+                          sideLabel: 'R',
+                          triggerSpec: singleRow ? 'R' : [rowIdx, 'R'],
+                      },
+                  ]
+                : [{ laneKey: laneKeys[pair.left], triggerSpec: rowIdx }],
+        );
         scopeViews.push({
-            decorationIndex: decorationIndexAt(loc),
+            decorationIndex: decorationIndexAt(scope.sourceLocation),
             file,
+            height: scope.height,
             key:
                 laneKeys.length > 0
                     ? `scope:${i}:${laneKeys.join('+')}`
                     : `scope:${i}:empty`,
             laneKeys,
+            laneRows,
             range: scope.range ?? [-5, 5],
+            rangeExplicit,
             split: scope.split ?? null,
+            timebase:
+                timebaseDivision === 'beat' || timebaseDivision === 'bar'
+                    ? timebaseDivision
+                    : scope.msPerFrame > 0
+                      ? scope.msPerFrame
+                      : undefined,
+            triggerMode,
+            triggerSourceKey,
+            triggerThresholdVolts,
         });
     });
     (result.pianorolls ?? []).forEach((pianoroll, i) => {
@@ -170,6 +230,7 @@ export function buildPatchUi(
     const buttonDefs = result.buttons ?? [];
     return {
         ...buildScopes(result, editorInstance, file),
+        bufferId: file,
         buttonDefs,
         controlAnchors: model
             ? createControlAnchors(model, [
@@ -188,6 +249,7 @@ export function buildPatchUi(
         eqPanels: eqController.stage(result, editorInstance),
         interpolationResolutions: result.interpolationResolutions,
         keyframesPanels: keyframesController.stage(result, editorInstance),
+        mixerGates: result.mixerGates ?? {},
         sliderDefs,
         sourceId,
         videoPreviews: editorInstance

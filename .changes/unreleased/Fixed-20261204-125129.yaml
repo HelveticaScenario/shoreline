@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'The editor accepts `.pipe(fn, [''200hz'', ''800hz''])`: each item reaches `fn` as the value written, so a list of frequencies or notes can set a filter''s cutoff.'
-time: 2026-12-04T12:51:29.989387-05:00

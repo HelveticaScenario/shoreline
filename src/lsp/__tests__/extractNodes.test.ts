@@ -196,15 +196,17 @@ offersNoExtract('Control arguments stay literal', [
 extracts('Controls', [
     [
         'a cursor in a control argument takes the control',
-        "kick: $saw($slider('c¦ut', 1, 0, 5))",
+        ["const g = $cGroup('G')", "kick: $saw($slider('c¦ut', 1, 0, 5, g))"],
         {
             constant: [
-                "const extracted = $slider('cut', 1, 0, 5)",
+                "const g = $cGroup('G')",
+                "const extracted = $slider('cut', 1, 0, 5, g)",
                 'kick: $saw(extracted)',
             ],
             function: [
+                "const g = $cGroup('G')",
                 'function extractedFn() {',
-                "  return $slider('cut', 1, 0, 5)",
+                "  return $slider('cut', 1, 0, 5, g)",
                 '}',
                 'kick: $saw(extractedFn())',
             ],

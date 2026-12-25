@@ -1,3 +1,0 @@
-kind: New
-body: '`$v.video()` now exposes `._playhead`, the video''s playback position in seconds as a signal that can modulate both audio and video, and `$v.video(...).audio` now decodes Opus soundtracks in addition to AAC, MP3, FLAC, Vorbis and WAV.'
-time: 2026-12-01T06:50:00.000000-05:00

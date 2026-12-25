@@ -12,7 +12,7 @@ import {
     vi,
 } from 'vitest';
 import { resolveTscExecutable } from '../tscExecutable';
-import { openBridge, openFake, outcome } from './tscFixtures';
+import { openBridge, openFake, outcome, posixTest } from './tscFixtures';
 
 vi.mock('node:child_process', async (importOriginal) => {
     const original = await importOriginal<typeof childProcess>();
@@ -80,7 +80,7 @@ test('the development copy is found from the source folder', () => {
     );
 });
 
-test('tsc starts once file handles are free again', async () => {
+posixTest('tsc starts once file handles are free again', async () => {
     const program = openFake(`
         onMessage(({ id, method }) => {
             if (id !== undefined) send({ id, result: method });

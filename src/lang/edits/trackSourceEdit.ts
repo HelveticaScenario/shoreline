@@ -124,17 +124,18 @@ export interface TrackCall extends ParsedNode {
     scoped: boolean;
 }
 
-/** What `expression` is before any `.scope(...)` chained on it. */
+/** What `expression` is before any `.scope(...)` chained on it or enclosing block. */
 function unscoped(expression: ShorelineNode): Omit<TrackCall, 'parsed'> {
     let node = unwrapAssertions(expression);
     let scoped = false;
     while (true) {
         const scopedSignal = receiverOf(node, 'scope');
-        if (!scopedSignal) {
-            return { node, scoped };
+        if (scopedSignal) {
+            node = unwrapAssertions(scopedSignal);
+            scoped = true;
+            continue;
         }
-        node = unwrapAssertions(scopedSignal);
-        scoped = true;
+        return { node, scoped };
     }
 }
 
@@ -292,7 +293,9 @@ export function computeSetMainGainEdit(
     const text = `${needsNewline ? '\n' : ''}$setMainGain(${newText})\n`;
     if (parsed.recovered) {
         // Broken text at the end of the patch may take in what follows it.
-        const appended = parseShoreline(source + text, { cache: false });
+        const appended = parseShoreline(source + text, {
+            cache: false,
+        });
         const added = lastMainGain(appended);
         if (!added?.isStatement || brokenAt(appended, added.call)) {
             return null;

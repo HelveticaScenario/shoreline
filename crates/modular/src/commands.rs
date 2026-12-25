@@ -5,14 +5,15 @@
 
 use modular_core::patch::Patch;
 use modular_core::profiling::ModuleProfileAccum;
-use modular_core::types::{ModuleIdRemap, PreviousIds, Sampleable, ScopeBufferKey};
+use modular_core::types::{ModuleIdRemap, PreviousIds, Sampleable};
 use napi::Error;
 use napi_derive::napi;
 use rtrb::PushError;
 use std::collections::HashMap;
 
-use crate::audio::{CommandProducer, ScopeBuffer, ScopeStash, VuMeterState};
+use crate::audio::{CommandProducer, ScopeStash, ScopeState, VuMeterState};
 use crate::link::LinkResources;
+use crate::session_clock::SessionClockConfig;
 
 /// When a queued patch update should be applied.
 #[napi(string_enum)]
@@ -62,14 +63,18 @@ pub(crate) struct PatchUpdate {
     /// ID remappings (applied before inserts/deletes)
     pub transfer_sources: HashMap<String, Option<String>>,
 
-    /// The complete next scope membership, built on the main thread with a
-    /// fresh buffer per key. At apply time the audio thread moves each
-    /// carried-over key's live buffer into this map in place (no allocation)
-    /// and swaps the whole map in — it never inserts into or removes from the
-    /// shared collection, and membership never depends on a snapshot taken
-    /// before other updates applied. The displaced map rides this update back
-    /// through the garbage queue.
-    pub scope_next: HashMap<ScopeBufferKey, ScopeBuffer>,
+    /// The track gates this update closes. While it waits for a bar or beat,
+    /// the playing patch's gates under these ids (or their remap sources)
+    /// fade so they land shut on the swap.
+    pub closing_gates: Vec<crate::track_gates::ClosingGate>,
+
+    /// The complete next scope membership (buffers and multi-lane groups),
+    /// built on the main thread with a fresh or pooled buffer per key. At apply
+    /// time the audio thread moves each carried-over key's live buffer into
+    /// this state in place (no allocation) and swaps the whole state in — it
+    /// never inserts into or removes from the shared collection. The displaced
+    /// state rides this update back through the garbage queue.
+    pub scope_next: ScopeState,
 
     /// Stash storage sized for `scope_next`'s taps, swapped in alongside it;
     /// the displaced stash rides this update back through the garbage queue.
@@ -77,8 +82,8 @@ pub(crate) struct PatchUpdate {
 
     /// The complete next VU meter membership, built on the main thread with
     /// running levels carried over from matching current entries. The audio
-    /// thread swaps this in wholesale; the displaced Vec rides this update
-    /// back through the garbage queue.
+    /// thread swaps this in wholesale; the displaced Vec goes back through
+    /// the garbage queue.
     pub vu_next: Vec<VuMeterState>,
 
     /// Empty, main-thread-allocated storage for the audio thread's processing
@@ -91,11 +96,12 @@ pub(crate) struct PatchUpdate {
     /// applied. `None` when the patch has no ROOT_CLOCK.
     pub transport_meta: Option<TransportMeta>,
 
-    /// When true, restart ROOT_CLOCK's transport (phase, beat, bar count) to zero
-    /// as this update is applied. Set by the main thread when the update switches
-    /// playback to a different buffer (song); a same-buffer live-coding update
-    /// leaves it false so the clock keeps running uninterrupted.
+    /// Restart ROOT_CLOCK's transport when this update applies.
     pub reset_clock: bool,
+
+    /// When set under an active session clock, hold this update until the
+    /// session timeline reaches `at_bar` (bars).
+    pub at_bar: Option<f64>,
 
     /// Pre-allocated TLS profiler records map, one entry per constructed module
     /// id. Consumed by `profiling::swap_records` on the audio thread; the
@@ -166,8 +172,9 @@ pub(crate) enum GraphCommand {
         update_id: u64,
     },
 
-    /// Transport control: start playback
-    Start,
+    /// Transport control: start playback. When `at_bar` is `Some(bar)` and the
+    /// multiplayer session clock is active, arms playback to release at `bar`.
+    Start { at_bar: Option<f64> },
 
     /// Transport control: stop playback
     Stop,
@@ -190,6 +197,9 @@ pub(crate) enum GraphCommand {
     /// the resources it holds. Old resources removed by this command are
     /// pushed to the garbage queue so the main thread can drop them safely.
     SetLink(Option<Box<LinkResources>>),
+
+    /// Install or clear the networked multiplayer session clock.
+    SetSessionClock(Option<SessionClockConfig>),
 }
 
 /// Error types that can be reported from the audio thread back to the main thread.
@@ -323,6 +333,8 @@ pub(crate) enum GarbageItem {
     OrderIds(Vec<String>),
     /// Live Link resources removed from the audio thread.
     Link(Box<LinkResources>),
+    /// Meters displaced by a patch update, or never installed before the next.
+    Meters(Vec<VuMeterState>),
     /// Profiler records map evicted by `swap_records` / `try_swap_shared`.
     ProfileMap(HashMap<String, ModuleProfileAccum>),
 }

@@ -17,6 +17,7 @@ import {
     type TrackKind,
 } from '@shoreline/lang';
 import type { OpenDocumentState } from './documentStore';
+import { expectedTypesOf } from './expectedTypes';
 import { offsetRangeFromLspRange, rangeFromOffsets } from './lspHelpers';
 import { TscRewording, withoutGeneratedNames } from './tscMessages';
 
@@ -38,6 +39,9 @@ const UNKNOWN_NAME_CODES: ReadonlySet<unknown> = new Set([2304, 2552, 18004]);
 const ASSIGNMENT_CODES: ReadonlySet<unknown> = new Set([
     2539, 2540, 2588, 2628, 2629, 2630, 2631, 2632,
 ]);
+
+/** "Does not satisfy", which lowered code checks each expected type with. */
+const SATISFIES_CODE = 1360;
 
 /** The patch's own errors on text that tsc reads as something else. */
 const MISREAD_CODES: ReadonlySet<string> = new Set([
@@ -70,6 +74,8 @@ export class TscDiagnosticReader {
     private readonly boundNames: ReadonlySet<number>;
     private readonly rewording: TscRewording;
     private readonly takenNames: TakenNames;
+    /** Where each `:=` whose value is checked against an expected type is. */
+    private readonly expectedBindings: readonly SourceSpan[];
 
     constructor(
         private readonly doc: OpenDocumentState,
@@ -91,6 +97,9 @@ export class TscDiagnosticReader {
         this.boundNames = new Set(
             doc.validation.bindings.map(({ nameStart }) => nameStart),
         );
+        this.expectedBindings = [
+            ...expectedTypesOf(doc.validation, doc.expected).keys(),
+        ];
     }
 
     read(items: readonly Diagnostic[]): Diagnostic[] {
@@ -130,6 +139,10 @@ export class TscDiagnosticReader {
         if (IMPLICIT_ANY_CODES.has(item.code)) {
             return [];
         }
+        // The place a `:=` is in reports a value that does not fit it.
+        if (item.code === SATISFIES_CODE && !this.toPatch(item.range)) {
+            return [];
+        }
         const span = this.locate(item);
         if (
             !span ||
@@ -145,7 +158,12 @@ export class TscDiagnosticReader {
         return this.rewording
             .reword(item, span)
             .map(({ isVague = false, message, span: at }) => ({
-                isVague,
+                // A mistake in a `:=` value is also reported where it is.
+                isVague:
+                    isVague ||
+                    this.expectedBindings.some((bound) =>
+                        isSameSpan(bound, at),
+                    ),
                 item: {
                     ...rest,
                     message,

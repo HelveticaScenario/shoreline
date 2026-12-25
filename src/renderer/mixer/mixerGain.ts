@@ -3,7 +3,7 @@ import {
     computeTrackOptionEdit,
     formatControlValue,
 } from '@shoreline/lang';
-import { outGainParams } from '../../shared/dsl/controlRanges';
+import { setValue } from '../../shared/paramOps';
 import {
     DEFAULT_OUTPUT_GAIN,
     UNITY_OUT_GAIN,
@@ -35,7 +35,9 @@ function gainEdit(
     const text = formatControlValue(gain);
     if (output.main) {
         return {
-            makeEdit: (source) => computeSetMainGainEdit(source, gain),
+            makeEdit: (source, _anchor, _name, _style) =>
+                computeSetMainGainEdit(source, gain),
+            semanticAction: { type: 'gain', value: gain },
             text,
         };
     }
@@ -52,6 +54,7 @@ function gainEdit(
                 fromTrack,
                 style,
             ),
+        semanticAction: { fromTrack, type: 'gain', value },
         text: value === null ? null : text,
     };
 }
@@ -65,7 +68,7 @@ function setLiveGain(
     void engine.setModuleParam(
         output.gain.moduleId,
         '_smoothControl',
-        outGainParams(gain),
+        setValue(gain),
     );
     store.updateOutput(output.key, (o) => ({
         ...o,
@@ -112,7 +115,7 @@ export class MixerGain {
                 gain === output.gain.value ? undefined : gain,
             );
             meters.redraw(key);
-            edits.drag(key, 'gain', edit);
+            edits.drag(key, 'gain', edit, false);
             return;
         }
 
@@ -139,7 +142,7 @@ export class MixerGain {
             return;
         }
         if (output.gain.moduleId) {
-            edits.release(key, 'gain', gainEdit(output, gain));
+            edits.release(key, 'gain', gainEdit(output, gain), !codeOnly);
         }
     }
 
@@ -158,7 +161,7 @@ export class MixerGain {
         ) {
             return;
         }
-        edits.release(key, 'gain', gainEdit(output, audioGain, true));
+        edits.release(key, 'gain', gainEdit(output, audioGain, true), false);
         store.setGhostProp(key, 'gain', undefined);
         meters.redraw(key);
     }

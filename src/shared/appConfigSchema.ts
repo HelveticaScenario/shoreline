@@ -4,8 +4,6 @@ import { MONOSPACE_FONTS } from './fonts';
 
 const MonospaceFontSchema = z.enum(MONOSPACE_FONTS);
 
-/** How Format Document quotes strings. `backtick` prints each string as a
- *  template literal wherever the syntax allows one. */
 const QuoteStyleSchema = z.enum(['single', 'double', 'backtick']);
 
 /** Unlisted keys pass through to Prettier as they are. */
@@ -41,8 +39,6 @@ export const AppConfigSchema = z.object({
     lastSeenVersion: z.string().optional(),
     prettier: PrettierConfigSchema.optional(),
     skippedUpdateVersion: z.string().optional(),
-    /** Any string, so a config naming a theme this build lacks keeps it on disk. */
-    theme: z.string().optional(),
     /** Opacity of the dark backing behind each line of code while video shows behind the code. Default 0.6. */
     codeBackdropOpacity: z.number().min(0).max(1).optional(),
     /** Shape of the performance window: a fixed aspect ratio, or free. Default 'free'. */
@@ -63,13 +59,12 @@ export const AppConfigSchema = z.object({
     performanceFontSize: z.number().min(8).max(160).optional(),
     /** Line height of the code in the performance window, as a multiple of its font size. Default 1.4. */
     performanceLineHeight: z.number().min(1).max(3).optional(),
+    /** Font ligatures in the performance window. Default false. */
     performanceFontLigatures: z.boolean().optional(),
     /** Line numbers in the performance window. Default false. */
     performanceLineNumbers: z.boolean().optional(),
     /** How quickly the performance window's code scrolls to follow the editor; 1 jumps. Default 0.5. */
     performanceScrollSpeed: z.number().min(0).max(1).optional(),
-    /** Theme id for the code's colors in the performance window; absent follows the editor's theme. */
-    performanceTheme: z.string().optional(),
     /** Which side of the window the sidebar sits on. Default 'right'. */
     sidebarSide: z.enum(['left', 'right']).optional(),
     /** The panel open under the editor; absent leaves it collapsed. */
@@ -82,4 +77,6 @@ export const AppConfigSchema = z.object({
 
 export type AppConfig = z.infer<typeof AppConfigSchema>;
 export type PrettierConfig = z.infer<typeof PrettierConfigSchema>;
+/** How Format Document quotes strings. `backtick` prints each string as a
+ *  template literal wherever the syntax allows one. */
 export type QuoteStyle = z.infer<typeof QuoteStyleSchema>;

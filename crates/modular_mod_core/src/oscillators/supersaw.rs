@@ -109,7 +109,9 @@ const SUPERSAW_DOCS: ModuleDocs = ModuleDocs {
                 chord: $supersaw('a2:m', {
                   unison: 7,
                   detune: 0.3,
-                }).lpf('c6', 1)
+                })
+                  .lpf('c6', 1)
+                  .track({ gain: 4.5 })
             "#,
         },
         DocExample {

@@ -56,23 +56,6 @@ describe('isLiveVideoUpdate', () => {
     });
 });
 
-describe('controlParamValue', () => {
-    it('reads a constant control value', async () => {
-        const bridge = await freshBridge();
-        expect(bridge.controlParamValue({ value: 0.7 })).toBe(0.7);
-        expect(bridge.controlParamValue({ value: 5 })).toBe(5);
-    });
-
-    it('is undefined for an update that sets no control value', async () => {
-        const bridge = await freshBridge();
-        expect(bridge.controlParamValue({ value: [{ type: 'cable' }] })).toBe(
-            undefined,
-        );
-        expect(bridge.controlParamValue({ input: 1 })).toBe(undefined);
-        expect(bridge.controlParamValue(null)).toBe(undefined);
-    });
-});
-
 describe('pullVideo', () => {
     it('reports stopped, with no samples, before an engine is attached', async () => {
         const bridge = await freshBridge();

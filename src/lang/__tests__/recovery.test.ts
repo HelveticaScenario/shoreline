@@ -194,7 +194,9 @@ describe('a broken statement leaves the ones around it whole', () => {
     });
 
     test('names resolve across a broken statement', () => {
-        const { program } = parse('seq := $`c`\nkick: $sine(\nbass: $saw(seq)');
+        const { program } = parse(
+            'const seq = $`c`\nkick: $sine(\nbass: $saw(seq)',
+        );
         const scopes = buildScopes(program);
         const resolved: (string | undefined)[] = [];
         walkAst(program.body.at(-1)!, (node) => {
@@ -202,7 +204,7 @@ describe('a broken statement leaves the ones around it whole', () => {
                 resolved.push(scopes.resolve(node)?.kind);
             }
         });
-        expect(resolved).toEqual(['inline']);
+        expect(resolved).toEqual(['const']);
     });
 });
 
@@ -286,7 +288,17 @@ describe('where a broken statement ends', () => {
         [
             'two templates left open each end with their line',
             'kick: $cycle($`c\nhat: $cycle($`d\nbass: $sine(1)',
-            ['kick: $cycle($`c\nhat: $cycle($`d\n'],
+            ['kick: $cycle($`c\n', 'hat: $cycle($`d\n'],
+        ],
+        [
+            'each of two broken tracks in a row is its own',
+            'kick: $saw(\nhat$drums: $noise(.\nbass: $sine(1)',
+            ['kick: $saw(\n', 'hat$drums: $noise(.\n'],
+        ],
+        [
+            'a declaration after a broken track is its own',
+            'kick: $saw(\nconst x = $sine(\nbass: $sine(1)',
+            ['kick: $saw(\n', 'const x = $sine(\n'],
         ],
         [
             'a word the next line would join to is on its own',
@@ -408,7 +420,7 @@ test.each([
     'f(([a := 1]) => 2)',
     'f(async (a := 1) => 2)',
     'function f(a := 1) {}',
-    '({ a := 1 })',
+    'const { a := 1 } = x',
     'class A { x := 1 }',
     'for (a := 1 of b) {}',
     '(a := 1) = 2',

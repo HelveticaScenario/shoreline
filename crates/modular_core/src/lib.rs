@@ -10,8 +10,8 @@ pub use modular_runtime::{
     PORT_MAX_LANES, ParamsDeserializer, Patch, PatchGraph, PolyOutput, PolySignal, PolySignalExt,
     ProcessingMode, ROOT_ID, ROOT_OUTPUT_PORT, SampleBuffer, Sampleable, SampleableConstructor,
     SampleableMap, Settlement, Signal, SignalExt, SignalParamSchema, StereoLayout, Wav, WavData,
-    block_input, block_port, bounds, fm, module_docs, module_state, param_errors, params, patch,
-    poly, profiling, reference_category, strip_argument_spans, types,
+    block_input, block_port, bounds, drawing, fm, module_docs, module_state, param_errors, params,
+    patch, poly, profiling, reference_category, strip_argument_spans, types,
 };
 
 pub mod dsp;

@@ -12,14 +12,8 @@ import { app, type BrowserWindow } from 'electron';
  */
 
 export type SyphonStatus =
-    | 'stopped'
-    | 'starting'
-    | 'ready'
-    | 'permission_required'
-    | 'error';
+    'stopped' | 'starting' | 'ready' | 'permission_required' | 'error';
 
-/** Syphon source name advertised to clients (Resolume, VDMX, MadMapper, …). */
-const SERVER_NAME = 'Shoreline';
 const DEFAULT_FPS = 60;
 const RESTART_DELAY_MS = 1500;
 /**
@@ -232,7 +226,9 @@ export class SyphonBridge {
         const bin = this.helperPath();
         this.setStatus('starting');
 
-        const child = spawn(bin, [windowId, SERVER_NAME, String(this.fps)], {
+        // The app's name is the Syphon source name clients such as Resolume,
+        // VDMX and MadMapper list.
+        const child = spawn(bin, [windowId, app.name, String(this.fps)], {
             stdio: ['ignore', 'pipe', 'pipe'],
         });
         this.child = child;

@@ -116,12 +116,12 @@ const SYNTH_KICK_DOCS: ModuleDocs = ModuleDocs {
     examples: &[
         DocExample {
             title: "Four on the floor",
-            code: "synthKick: $mi.synthKick('a1', { trigger: $`c*4` })",
+            code: "synthKick: $mi.synthKick('a1', { trigger: $`x*4` })",
         },
         DocExample {
             title: "Long, gritty sweep",
             code: r#"
-                const trigger = $`c ~ c ~ ~ c ~ ~`
+                const trigger = $`x ~ x ~ ~ x ~ ~`
                 const kick = $mi.synthKick('e1', {
                   trigger,
                   decay: 4,

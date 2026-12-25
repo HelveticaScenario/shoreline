@@ -50,7 +50,7 @@ const Base = LooseParser as unknown as {
     BaseParser: typeof Parser;
 };
 
-/** acorn-loose, with `:=` and `$'...'`. It reads JavaScript, without types. */
+/** acorn-loose, with `:=` and `$'...'`. */
 class LooseShorelineParser extends Base {
     /** Reads on from the next line after an error that acorn-loose throws. */
     readToken(): Token {

@@ -6,6 +6,7 @@ import {
 } from '@shoreline/lang';
 
 import { KEYFRAMES_MODULE_TYPE } from '../../shared/dsl/keyframesPanelTypes';
+import type { SerializedKeyframesOp } from '../../shared/sessionTypes';
 import type { LiteralWrite } from '../app/editGesture';
 import { PanelWriter } from '../inlinePanel/codeWriter';
 import { isStraight } from './keyframesCurve';
@@ -105,14 +106,50 @@ export const keyframesWriter = new PanelWriter<KeyframesPanel, KeyframeWrite>({
         ),
     moduleType: KEYFRAMES_MODULE_TYPE,
     pendingWrites: (panel) =>
-        [...panel.pendingCode].flatMap(([index, code]) => {
-            if (code.curve) {
-                panel.curved.add(index);
+        [...panel.pendingCode].flatMap(([index, code]) =>
+            keyframeWrites(index, code),
+        ),
+    toSessionCommit(panel, writes, anchor, isPreview) {
+        if (!isPreview) {
+            panel.curved.clear();
+        }
+        if (writes.length === 0) {
+            return null;
+        }
+        const ops: SerializedKeyframesOp[] = [];
+        const seenCurveIndices = new Set<number>();
+        for (const w of writes) {
+            if (w.op.kind === 'curve') {
+                if (seenCurveIndices.has(w.op.index)) {
+                    continue;
+                }
+                seenCurveIndices.add(w.op.index);
+                ops.push({ kind: 'structural', op: w.op });
+            } else if (w.op.kind === 'value') {
+                ops.push({
+                    field: 'value',
+                    index: w.op.index,
+                    kind: 'setLiteral',
+                    lane: w.op.lane,
+                    text: w.text("'"),
+                });
+            } else {
+                ops.push({
+                    field: 'position',
+                    index: w.op.index,
+                    kind: 'setLiteral',
+                    text: w.text("'"),
+                });
             }
-            return keyframeWrites(index, code);
-        }),
-    restructured(ctx, panel) {
-        panel.lastEditSeq = ctx.nextEditSeq();
+        }
+        return {
+            anchorOffset: anchor.anchorOffset,
+            anchorRelPos: anchor.anchorRelPos,
+            bufferPath: anchor.bufferPath,
+            expectedCount: panel.params.keyframes.length,
+            kind: 'keyframes',
+            ops,
+        };
     },
     unsupported: 'not a literal the panel can rewrite — live only',
 });

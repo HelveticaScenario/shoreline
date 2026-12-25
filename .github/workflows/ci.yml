@@ -11,18 +11,12 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - name: Checkout code
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
               with:
                   lfs: true
 
-            - name: Setup pnpm
-              uses: pnpm/action-setup@v4
-
-            - name: Setup Node.js
-              uses: actions/setup-node@v4
-              with:
-                  node-version: 24
-                  cache: 'pnpm'
+            - name: Setup Node.js and pnpm (pinned via mise.toml)
+              uses: ./.github/actions/setup-node-pnpm
 
             # Installs the channel pinned in rust-toolchain.toml — the single
             # source of truth for the version.
@@ -30,7 +24,7 @@ jobs:
               run: rustup toolchain install
 
             - name: Cache Rust build
-              uses: Swatinem/rust-cache@v2
+              uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
             # The vitest suite loads the N-API binding at import time
             # (factories.ts -> @modular/core), so CI must build the native
@@ -79,18 +73,12 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - name: Checkout code
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
               with:
                   lfs: true
 
-            - name: Setup pnpm
-              uses: pnpm/action-setup@v4
-
-            - name: Setup Node.js
-              uses: actions/setup-node@v4
-              with:
-                  node-version: 24
-                  cache: 'pnpm'
+            - name: Setup Node.js and pnpm (pinned via mise.toml)
+              uses: ./.github/actions/setup-node-pnpm
 
             # Installs the channel + components (rustfmt, clippy) pinned in
             # rust-toolchain.toml — the single source of truth for the version.
@@ -98,7 +86,7 @@ jobs:
               run: rustup toolchain install
 
             - name: Cache Rust build
-              uses: Swatinem/rust-cache@v2
+              uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
             # Clippy checks the `modular` crate, which links cpal's Linux hosts
             # and udev.

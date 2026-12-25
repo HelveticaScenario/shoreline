@@ -13,7 +13,6 @@ const DEFAULT_CONFIG: AppConfig = {
     font: 'Fira Code',
     fontSize: 17,
     prettier: { quotes: 'backtick' },
-    theme: 'modular-dark',
 };
 
 /**

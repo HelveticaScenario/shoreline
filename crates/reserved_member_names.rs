@@ -44,6 +44,9 @@ const RESERVED_MEMBER_NAMES: &[&str] = &[
     "trans",
     "playhead",
     "ribbon",
+    "kit",
+    // A kit's lanes by name (`seq.k.bd`)
+    "k",
     // JavaScript built-in property names
     "constructor",
     "prototype",

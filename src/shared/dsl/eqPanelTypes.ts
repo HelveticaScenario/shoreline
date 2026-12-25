@@ -4,11 +4,12 @@ import type { PatchLocation } from '@shoreline/lang';
 export const EQ_MODULE_TYPE = '$eq';
 
 /**
- * Frame window of the headless spectrum scope. Short enough that the scope's
- * 1024-sample ring records every sample (no decimation) at rates up to
- * ~102 kHz, which the renderer's FFT needs.
+ * Frame window of the headless spectrum scope. Long enough (> 16.6 ms poll
+ * cadence, with headroom for frame hitches) that 60 fps polls never overrun
+ * the frame; headless scopes bypass display decimation up to 8192 samples so
+ * the renderer's FFT receives full-rate audio even at 96/192 kHz.
  */
-export const EQ_SPECTRUM_MS_PER_FRAME = 10;
+export const EQ_SPECTRUM_MS_PER_FRAME = 40;
 
 /**
  * One EQ showing its panel, emitted by the GraphBuilder beside the patch (like

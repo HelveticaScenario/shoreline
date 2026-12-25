@@ -8,22 +8,18 @@ packages:
 # inside the workspace boundary for sandboxed agents.
 nodeLinker: hoisted
 
-# Never abort on a non-TTY prompt when an agent or worktree hook needs to
-# replace a stale node_modules directory.
-confirmModulesPurge: false
-
 # Avoid on-demand pnpm self-downloads inside offline or sandboxed agents;
-# CI reads packageManager from package.json and local devs pin via Volta.
-managePackageManagerVersions: false
+# CI reads packageManager from package.json and local devs pin via mise.toml.
+pmOnFail: ignore
 
 # Cache postinstall outputs in the shared store across worktrees.
 sideEffectsCache: true
 
-# Only run lifecycle scripts for dependencies that require them.
-onlyBuiltDependencies:
-    - electron-winstaller
-    - esbuild
-    - webgpu
+# Only these dependencies may run their build scripts.
+allowBuilds:
+    electron-winstaller: true
+    esbuild: true
+    webgpu: true
 
 patchedDependencies:
     electron-installer-redhat@4.0.0: patches/electron-installer-redhat@4.0.0.patch

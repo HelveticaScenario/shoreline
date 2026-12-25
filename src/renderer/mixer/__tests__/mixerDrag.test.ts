@@ -5,7 +5,7 @@ import { checkLiteralDrag, DRAG_STEPS } from '../../app/__tests__/dragChecks';
 import { format } from '../../app/__tests__/realTextModel';
 import { formatDsl } from '../../../lsp/__tests__/formatDsl';
 import { stubFrames } from '../../app/__tests__/stubFrames';
-import { mixerOn, track } from './mixerHarness';
+import { mixerOn, OTHER_SOURCE, track } from './mixerHarness';
 
 const SOURCE = `lead: $sine('c4')
     .track({ gain: 5, pan: 1, sends: [fx, 2] })
@@ -181,13 +181,14 @@ test('a mute click is one undo step', () => {
     expect(text()).toBe(`${SOURCE}//`);
 });
 
-test('a drag leaves the code of a buffer no longer shown', () => {
-    const { mixer, text } = mixerOn(SOURCE, outputs());
+test('a drag goes on in its own buffer once the editor shows another', () => {
+    const { mixer, other, showOther, text } = mixerOn(SOURCE, outputs());
     mixer.knobs.change('lead', 'pan', 2, false);
     frames.next();
-    mixer.edits.setVisibleBuffer('another-buffer');
+    showOther();
     mixer.knobs.change('lead', 'pan', 3, false);
     frames.next();
     mixer.knobs.commit('lead', 'pan', 3, false);
-    expect(text()).toBe(SOURCE.replace('pan: 1', 'pan: 2'));
+    expect(text()).toBe(SOURCE.replace('pan: 1', 'pan: 3'));
+    expect(other.text()).toBe(OTHER_SOURCE);
 });

@@ -21,8 +21,9 @@ struct InversionParams {
     )]
     amount: LaneSum,
     #[input(
-        "turns notes on and off: input lane N is inverted only while gate lane N is high; with every gate low the output holds",
+        "turns notes on and off: input lane N is inverted only while gate lane N is high; with every gate low the output holds. Unset, it takes the `_gate` of the module playing `input`, such as `$midiCV`; `undefined` leaves it unpatched",
         type = gate,
+        gate_from = input,
     )]
     #[deserr(default)]
     gate: Option<PolySignal>,
@@ -127,9 +128,7 @@ const INVERSION_DOCS: ModuleDocs = ModuleDocs {
             title: "Inverting the keys you hold",
             code: r#"
                 const midi = $midiCV({ lanes: 4 })
-                const c = $inversion(midi, $sine('0.05hz').range(0, 4), {
-                  gate: midi._gate,
-                })
+                const c = $inversion(midi, $sine('0.05hz').range(0, 4))
                 chord: $saw(c).amp(c._level)
             "#,
         },

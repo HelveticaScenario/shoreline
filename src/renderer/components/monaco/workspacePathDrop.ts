@@ -41,7 +41,10 @@ export function installWorkspacePathDrop(
         if (!path || !model || !position) return;
 
         const offset = model.getOffsetAt(position);
-        const span = stringAt(parseShoreline(model.getValue()), offset)?.span;
+        const span = stringAt(
+            parseShoreline(model.getValue(), {}),
+            offset,
+        )?.span;
         const isClosed = span !== undefined && offset < span.end;
         const range = rangeOfSpan(
             model,

@@ -117,7 +117,11 @@ async function formatStatementsAt(
     const edits: SourceEdit[] = [];
     for (const unit of formatUnits(parsed, spans)) {
         const { end, start } = unit;
-        edits.push({ end, start, text: await formatUnit(unit, settings) });
+        edits.push({
+            end,
+            start,
+            text: await formatUnit(unit, settings),
+        });
     }
     const isSame = (edited: string) =>
         sameProgram(parsed, parseShoreline(edited, { cache: false }));

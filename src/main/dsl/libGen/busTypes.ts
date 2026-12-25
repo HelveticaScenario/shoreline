@@ -122,7 +122,7 @@ class Group {
 ${renderOptionsJsDocList(TRACK_OPTIONS)}
    * @param options Track options ({@link TrackOptions})
    * @example
-   * kick$drums: $tr808.kick($\`c ~ c ~\`)
+   * kick$drums: $tr808.kick($\`x ~ x ~\`)
    * drums: $group(mix => mix.comp()).track({ gain: 4 })
    */
   track(options?: TrackOptions): Track<Group>;

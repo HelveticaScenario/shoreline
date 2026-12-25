@@ -261,6 +261,27 @@ pub(crate) fn check_paths_agree(module_type: &str, params: Value) {
     }
 }
 
+/// Every sample of `dut`'s output `port`, with only that output read, matches
+/// the per-sample `update` path under each step pattern.
+pub(crate) fn check_port_paths_agree(module_type: &str, params: Value, port: &str) {
+    let render = |mode, steps: &[usize]| {
+        let patch = build_reading(mode, module_type, &params, &[port]);
+        render_ports(&patch, steps, &[port]).remove(0)
+    };
+    let expected = render(ProcessingMode::Sample, &[BLOCK_SIZE]);
+    assert!(
+        expected.iter().any(|&v| v != 0.0),
+        "{module_type} {params} {port} renders silence"
+    );
+    for steps in STEP_PATTERNS {
+        assert_eq!(
+            render(ProcessingMode::Block, steps),
+            expected,
+            "{module_type} {params} {port}: steps {steps:?}"
+        );
+    }
+}
+
 /// `dut`'s bounds over `BLOCKS` blocks rendered through `steps`, slot major
 /// then lane, read as [`render`] reads values.
 pub(crate) fn render_bounds(patch: &Patch, steps: &[usize]) -> Vec<Bounds> {
@@ -436,7 +457,7 @@ thread_local! {
 }
 
 /// Counts heap allocations and frees made on a thread while it is inside
-/// [`allocations_while_rendering`]; other threads (parallel tests) are not
+/// [`allocations_while`]; other threads (parallel tests) are not
 /// counted. A test binary opts in with
 /// `#[global_allocator] static GLOBAL: CountingAllocator = CountingAllocator;`.
 pub(crate) struct CountingAllocator;
@@ -470,15 +491,23 @@ pub(crate) fn allocations_while_rendering(module_type: &str, params: Value) -> u
         .iter()
         .map(|&(src_mode, dut_mode)| build(src_mode, dut_mode, module_type, params.clone()))
         .collect();
-    ALLOCATIONS.with(|n| n.set(0));
-    COUNTING.with(|c| c.set(true));
-    for patch in &patches {
-        for steps in STEP_PATTERNS {
-            for _ in 0..BLOCKS {
-                render_block(patch, steps);
+    allocations_while(|| {
+        for patch in &patches {
+            for steps in STEP_PATTERNS {
+                for _ in 0..BLOCKS {
+                    render_block(patch, steps);
+                }
             }
         }
-    }
+    })
+}
+
+/// Heap allocations and frees this thread makes while `render` runs.
+/// Requires the binary's global allocator to be [`CountingAllocator`].
+pub(crate) fn allocations_while(render: impl FnOnce()) -> usize {
+    ALLOCATIONS.with(|n| n.set(0));
+    COUNTING.with(|c| c.set(true));
+    render();
     COUNTING.with(|c| c.set(false));
     ALLOCATIONS.with(Cell::get)
 }

@@ -56,7 +56,7 @@ class PatchWriter {
             () => `for (const v of [${this.value(1)}]) ${this.call(1)}`,
             () => `interface ${this.name('I')} { a: number; b?: string }`,
             () => `type ${this.name('T')} = (n: number) => string`,
-            () => `enum ${this.name('E')} { A = ${this.value(1)}, B = 2 }`,
+            () => `{ enum ${this.name('E')} { A = ${this.value(1)}, B = 2 } }`,
             () =>
                 `namespace ${this.name('N')} { export const q = ${this.value(1)} }`,
             () => `${this.call(1)} // ${this.value(0)}`,

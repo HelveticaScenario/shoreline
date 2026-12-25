@@ -50,6 +50,15 @@
     return ast;
   }
 
+  // The error for a `'` after an element's modifiers or on a group, given the
+  // element so far and whether the `'` follows it directly.
+  function misplacedVelocity(ast, first) {
+    if (!first) return "velocity goes straight after what it marks, before any modifier: c'4*2, [c e]'4*2";
+    if (ast.Velocity) return "velocity is given once";
+    if (ast.Rest) return "a rest has no velocity";
+    return "velocity marks a value, [...] or <...>";
+  }
+
   // Collapse elongation markers (`_`) into the preceding sequence entry's
   // weight. Entries are tagged `{kind:'element', entry:[ast, weight]}` or
   // `{kind:'elongation'}`. Returns a plain `[ast, weight]` array suitable for
@@ -153,6 +162,8 @@ ElementWithWeight
         if (part.kind === 'weight') {
           // Last-wins if duplicated (matches Rust's single-slot behaviour).
           weight = part.value;
+        } else if (part.kind === 'velocity') {
+          error(misplacedVelocity(ast, part === parts[0]), part.location);
         } else {
           ast = part.apply(ast, ctx);
         }
@@ -164,16 +175,19 @@ ElementWithWeight
 // its modifier chain (and between successive modifiers). The repetition that
 // drives this rule backtracks a failed attempt, so whitespace is only
 // committed when a real modifier sigil follows — `a b` still parses as two
-// elements, `a / 2` as one slowed element.
+// elements, `a / 2` as one slowed element. A `'` here never parses: velocity
+// belongs to the element base, so this alternative only reports where it goes.
 ElementPart
   = _ w:Weight { return { kind: 'weight', value: w }; }
   / _ m:Modifier { return { kind: 'mod', apply: m }; }
+  / v:Velocity { return { kind: 'velocity', value: v, location: location() }; }
 
 ElementBase
-  = FastSub
-  / SlowSub
+  = base:(FastSub / SlowSub / Value) velocity:Velocity? {
+      return velocity === null ? base : { Velocity: [base, velocity] };
+    }
   / Polymeter
-  / Atom
+  / Rest
 
 // Polymeter: `{a b, c d e}` with optional `%n` steps-per-cycle override.
 // Each comma-separated child sequence gets stacked, scaled so its step
@@ -222,12 +236,6 @@ SlowSub
       return { Stack: [head, ...tail].map(toSlowCat) };
     }
 
-// Atoms: a rest or a concrete value. Random choice (`|`) is handled higher
-// up at the ChoiceExpr level so it can alternate whole sequences.
-Atom
-  = Rest
-  / Value
-
 // A bare `-` is a rest only when it does not begin a number (`-5`, `-.5`).
 Rest
   = ("~" / "-" !("."? [0-9])) { return { Rest: spanOf(location()) }; }
@@ -244,10 +252,11 @@ Value
   / NoteValue
   / AlteredValue
   / NumberValue
+  / WordValue
 
-// `x` is the truthy structure marker used by `.struct(...)` boolean patterns
-// (an onset with no pitch of its own). The !IdentCont guard stops it from
-// matching the start of a longer alphanumeric run, so `x4` / `xx` are errors.
+// `x` is a step whose pitch doesn't matter: it plays as `0`, and is an onset
+// in a `.struct(...)` pattern. The !IdentCont guard leaves a longer run
+// (`x4`, `xx`) to WordValue.
 TruthyValue
   = [xX] !IdentCont {
       return { Pure: located('Truthy', location()) };
@@ -268,9 +277,19 @@ AlteredValue
       return { Pure: located({ Altered: { value: n, semitones } }, location()) };
     }
 
+// A number must not run into a letter, so `2v` is an error rather than `2`
+// and the word `v`.
 NumberValue
-  = n:Number {
+  = n:Number ![a-zA-Z] {
       return { Pure: located({ Number: n }, location()) };
+    }
+
+// A word is a letter then letters and digits (`bd`, `tom1`): a symbol `.kit`
+// resolves to a hit. Tried last, so a word that is also a note (`cb`) or the
+// structure marker (`x`) parses as that, and `.kit` matches it by its text.
+WordValue
+  = word:$([a-zA-Z] [a-zA-Z0-9]*) !IdentCont {
+      return { Pure: located({ Word: word }, location()) };
     }
 
 // A note is a letter (a-g), an optional accidental, and an optional octave:
@@ -348,6 +367,19 @@ Modifier
 // and krill, and consistent with `_` elongation.
 Weight
   = "@" _ n:Number? { return n === null ? 2 : n; }
+
+// Velocity `'n` (0–5) marks a value or a `[…]` or `<…>` group, like a note's
+// octave, so it comes before any modifier and touches both what it marks and
+// its number: `c'4*2`, `[c e]'4*2`, never `c '4` or `c' 4`. A note keeps its
+// innermost mark.
+Velocity
+  = "'" v:VelocityValue { return v; }
+
+VelocityValue
+  = n:Number {
+      if (n < 0 || n > 5) error("velocity must be between 0 and 5");
+      return n;
+    }
 
 FastMod
   = "*" _ op:ModOperandF64 {
@@ -450,6 +482,8 @@ OperandElementF64
       for (const part of parts) {
         if (part.kind === 'weight') {
           weight = part.value;
+        } else if (part.kind === 'velocity') {
+          error("velocity isn't allowed in a number operand", part.location);
         } else {
           ast = part.apply(ast, ctx);
         }
@@ -501,6 +535,8 @@ OperandElementU32
       for (const part of parts) {
         if (part.kind === 'weight') {
           weight = part.value;
+        } else if (part.kind === 'velocity') {
+          error("velocity isn't allowed in a number operand", part.location);
         } else {
           ast = part.apply(ast, ctx);
         }
@@ -558,6 +594,8 @@ OperandElementI32
       for (const part of parts) {
         if (part.kind === 'weight') {
           weight = part.value;
+        } else if (part.kind === 'velocity') {
+          error("velocity isn't allowed in a number operand", part.location);
         } else {
           ast = part.apply(ast, ctx);
         }

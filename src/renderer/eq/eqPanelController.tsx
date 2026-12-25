@@ -8,7 +8,7 @@
 import React from 'react';
 
 import type { EqPanelDef } from '../../shared/dsl/eqPanelTypes';
-import { scopeBufferKeyFromLane } from '../app/oscilloscope';
+import { type ScopeFrames, scopeBufferKeyFromLane } from '../app/scopeFrames';
 import {
     InlinePanelHost,
     type InlinePanelHostDeps,
@@ -24,27 +24,21 @@ import {
     addSection,
     changeSection,
     removeSection,
-    replayChanges,
     revertSection,
 } from './eqPanelOps';
 import {
     type LiveValues,
     type PanelRuntime,
     emptyEqPanel,
+    ghostsAfterCommit,
     mergeLive,
     paramsAreModulated,
-    shapeOf,
     shownLists,
 } from './eqPanelRuntime';
 
 interface EqPanelControllerDeps extends InlinePanelHostDeps {
     getSampleRate: () => Promise<number>;
 }
-
-type ScopeFrames = Map<
-    string,
-    { data: Float32Array; stats: { readOffset: number } }
->;
 
 export class EqPanelController extends InlinePanelHost<PanelRuntime> {
     private sampleRate = 48000;
@@ -79,20 +73,51 @@ export class EqPanelController extends InlinePanelHost<PanelRuntime> {
         return panel.modulated;
     }
 
+    protected override sanitizeRemoteParams(
+        nextParams: Record<string, unknown>,
+    ): Record<string, unknown> | null {
+        const { sections } = nextParams;
+        if (!Array.isArray(sections)) {
+            return null;
+        }
+        const isSectionObj = (s: unknown): boolean =>
+            typeof s === 'object' && s !== null && !Array.isArray(s);
+        const valid =
+            sections.length === 0 ||
+            sections.every(isSectionObj) ||
+            sections.every(
+                (lane) => Array.isArray(lane) && lane.every(isSectionObj),
+            );
+        return valid ? { sections } : null;
+    }
+
+    protected override onRemoteParamsApplied(panel: PanelRuntime): void {
+        const lists = sectionLists(panel.params);
+        const nextLane = panel.lane < lists.length ? panel.lane : 0;
+        if (nextLane !== panel.lane) {
+            panel.lane = nextLane;
+            panel.spectrum.reset();
+        }
+        const activeCount = lists[panel.lane]?.length ?? 0;
+        if (panel.selected !== null && panel.selected >= activeCount) {
+            panel.selected = null;
+        }
+        panel.live = null;
+        panel.pendingCode.clear();
+        panel.ghosts.clear();
+        panel.modulated = paramsAreModulated(panel.params);
+        this.updateLivePolling();
+    }
+
     /** Make `setup` the live panel set (its patch run has applied). */
     commit(setup: PanelSetup<PanelRuntime>): void {
-        this.commitPanels(setup, (panel, def, index, params) => {
+        void this.commitPanels(setup, (panel, def, index, params) => {
             const lists = sectionLists(params);
             const lane = panel.lane < lists.length ? panel.lane : 0;
-            const sameShape = shapeOf(panel.params) === shapeOf(params);
-            const since = [...panel.changeLog.values()].filter(
-                (c) => c.seq > setup.stagedSeq,
-            );
-            const structureSince = panel.structureSeq > setup.stagedSeq;
             Object.assign(panel, {
                 lane,
                 def,
-                ghosts: new Map(),
+                ghosts: ghostsAfterCommit(panel.ghosts, panel.params, params),
                 index,
                 notice: null,
                 params,
@@ -110,17 +135,15 @@ export class EqPanelController extends InlinePanelHost<PanelRuntime> {
                             portName: def.spectrum.portName,
                         },
                         def.spectrum.msPerFrame,
+                        undefined,
+                        undefined,
+                        undefined,
+                        true,
                     ),
                 ),
             });
             panel.modulated = paramsAreModulated(params);
             panel.pendingCode.clear();
-            if (structureSince || (since.length > 0 && !sameShape)) {
-                panel.notice = eqWriter.notices.queued;
-            } else if (since.length > 0) {
-                replayChanges(this, panel, since);
-            }
-            panel.changeLog.clear();
         });
 
         void this.deps
@@ -128,6 +151,10 @@ export class EqPanelController extends InlinePanelHost<PanelRuntime> {
             .then((rate) => {
                 if (rate > 0 && rate !== this.sampleRate) {
                     this.sampleRate = rate;
+                    for (const panel of this.panels.values()) {
+                        panel.spectrum.sampleRate = rate;
+                        panel.spectrum.reset();
+                    }
                     this.renderAll();
                 }
             })
@@ -145,9 +172,7 @@ export class EqPanelController extends InlinePanelHost<PanelRuntime> {
                 continue;
             }
             panel.spectrum.sampleRate = this.sampleRate;
-            if (
-                panel.spectrum.push(entry.data, entry.stats.readOffset, nowMs)
-            ) {
+            if (panel.spectrum.push(entry.data, entry.stats.writtenSamples)) {
                 panel.spectrum.compute(nowMs);
                 for (const cb of panel.frameListeners) {
                     cb();

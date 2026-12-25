@@ -25,7 +25,11 @@ export interface ControlBinding {
 }
 
 export type SliderView = StaticSlider & ControlBinding;
-export type ButtonView = StaticButton & ControlBinding;
+export type ButtonView = StaticButton &
+    ControlBinding & {
+        /** Live value from the running patch's button (e.g. remote `$btn` gate press). */
+        liveValue?: boolean;
+    };
 
 const EPSILON = 1e-9;
 
@@ -123,13 +127,21 @@ export function bindControls(
     anchorOffset: (moduleId: string) => number | null,
 ): { sliders: SliderView[]; buttons: ButtonView[] } {
     const running = <R>(controls: R[]) => (isRunningBuffer ? controls : []);
+    const liveButtons = running(runningButtons);
+    const liveButtonById = new Map(liveButtons.map((b) => [b.moduleId, b]));
     return {
         buttons: viewsOf(
             code.buttons,
-            running(runningButtons),
+            liveButtons,
             anchorOffset,
             buttonSynced,
-        ),
+        ).map((view) => ({
+            ...view,
+            liveValue:
+                view.moduleId !== null
+                    ? liveButtonById.get(view.moduleId)?.value
+                    : undefined,
+        })),
         sliders: viewsOf(
             code.sliders,
             running(runningSliders),

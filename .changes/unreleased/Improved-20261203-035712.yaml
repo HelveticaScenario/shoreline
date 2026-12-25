@@ -1,3 +1,0 @@
-kind: Improved
-body: Rename, Extract to constant, Extract to function and Inline variable check the changed patch first. None of them goes ahead if it would add an error or make a name mean something else, and Rename says why. Extract and Inline lay out only the statements they change, and are left out where moving the code could change what it does.
-time: 2026-12-03T03:57:12.954931-05:00

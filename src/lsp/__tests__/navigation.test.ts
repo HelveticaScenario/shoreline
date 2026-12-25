@@ -74,8 +74,8 @@ async function highlights(marked: string) {
 
 const TRACKS = [
     'S_sc: $group()',
-    'bass$sc: $saw(seq := $`c2 e2`).amp($perc(seq))',
-    'lead: $sine(seq).comp({ sidechain: sc })',
+    'bass$sc: $saw(seq := $`c2 e2`).amp($perc(seq)).lpf(seq)',
+    'lead: $sine(1).comp({ sidechain: sc })',
 ].join('\n');
 
 /** Every place that means the `sc` track. */
@@ -87,16 +87,16 @@ const SC_OFFSETS = {
     use: TRACKS.indexOf('sidechain: sc') + 11,
 };
 const SC_STATEMENT = ['0:2 sc', '0:0 S_sc: $group()'];
-const SC_USES = ['0:2 sc', '1:5 sc', '2:35 sc'];
+const SC_USES = ['0:2 sc', '1:5 sc', '2:33 sc'];
 
 /** Every place that means the `seq` name. */
 const SEQ_OFFSETS = {
     'the end of the name': TRACKS.indexOf('seq :=') + 3,
     'the first use': TRACKS.indexOf('$perc(seq') + 6,
-    'the last use': TRACKS.indexOf('$sine(seq') + 7,
+    'the last use': TRACKS.indexOf('.lpf(seq') + 5,
     'the name': TRACKS.indexOf('seq :=') + 1,
 };
-const SEQ_USES = ['1:14 seq', '1:41 seq', '2:12 seq'];
+const SEQ_USES = ['1:14 seq', '1:41 seq', '1:51 seq'];
 
 describe('go to definition', () => {
     test.each(Object.entries(SC_OFFSETS))(
@@ -123,13 +123,10 @@ describe('go to definition', () => {
             [['0:9 f', '0:0 function f() {\n  return 1\n}']],
         ],
         ['const f = (n: number) => $saw(|n)', [['0:11 n', '0:11 n: number']]],
-        [
-            'a: $saw(s := 1)\nb: $sine(s)\nc: $saw(|s)',
-            [['0:8 s', '0:8 s := 1']],
-        ],
+        ['a: $saw(s := 1).amp(s).amp(|s)', [['0:8 s', '0:8 s := 1']]],
         ['a: $saw(1)\n  .amp(b := 1)\n  .amp(|b)', [['1:7 b', '1:7 b := 1']]],
         [
-            'a: $saw(s: number := (1))\nb: $sine(|s)',
+            'a: $saw(s: number := (1)).amp(|s)',
             [['0:8 s', '0:8 s: number := (1)']],
         ],
         ['const o = { gain: 1 }\no.g|ain', [['0:12 gain', '0:12 gain: 1']]],
@@ -203,7 +200,7 @@ describe('go to type definition', () => {
         ['|_kick: $saw(1)', ['type TrackTap']],
         ['a: $saw(s|eq := $`c2`).amp($perc(seq))', ['type Pattern']],
         ['a: $saw(seq := $`c2`).amp($perc(se|q))', ['type Pattern']],
-        ['a: $saw(seq|: Pattern := $`c2`)\nb: $saw(seq)', ['type Pattern']],
+        ['a: $saw(seq|: Pattern := $`c2`).amp(seq)', ['type Pattern']],
         // A := name nothing reads.
         ['a: $saw(s|eq := $`c2`)', ['type Pattern']],
         ['a: $saw(|seq := $`c2`)', ['type Pattern']],
@@ -263,7 +260,7 @@ describe('references', () => {
 
     test.each([
         ['a track', 'kick: $saw(1)\nlead: $saw(ki|ck)', ['1:11 kick']],
-        ['a := name', 'lead: $saw(seq := 3)\nbass: $saw(s|eq)', ['1:11 seq']],
+        ['a := name', 'lead: $saw(seq := 3).amp(s|eq)', ['0:25 seq']],
         ['a const', 'const seq = 3\nbass: $saw(s|eq)', ['1:11 seq']],
     ])('of %s, without its declaration', async (_, marked, expected) => {
         expect(await references(marked, false)).toEqual(expected);
@@ -286,7 +283,7 @@ describe('highlights', () => {
             expect(await highlights(cursorAt(TRACKS, offset))).toEqual([
                 ['0:2 sc', 3],
                 ['1:5 sc', 2],
-                ['2:35 sc', 2],
+                ['2:33 sc', 2],
             ]);
         },
     );
@@ -297,7 +294,7 @@ describe('highlights', () => {
             expect(await highlights(cursorAt(TRACKS, offset))).toEqual([
                 ['1:14 seq', 3],
                 ['1:41 seq', 2],
-                ['2:12 seq', 2],
+                ['1:51 seq', 2],
             ]);
         },
     );
@@ -310,53 +307,56 @@ describe('highlights', () => {
     });
 });
 
-describe.each(['sp ace', 'o(b)', 'C:/o', 'u~1', "it's", 'a+b@c%41', 'é'])(
-    'with the session in a folder named %s',
-    (name) => {
-        let root: string;
-        let from: LspTestClient;
+// Windows cannot name a folder `C:`.
+const FOLDER_NAMES = ['sp ace', 'o(b)', 'C:/o', 'u~1', "it's", 'a+b@c%41', 'é'];
+describe.each(
+    process.platform === 'win32'
+        ? FOLDER_NAMES.filter((name) => !name.includes(':'))
+        : FOLDER_NAMES,
+)('with the session in a folder named %s', (name) => {
+    let root: string;
+    let from: LspTestClient;
 
-        beforeAll(async () => {
-            root = fs.mkdtempSync(path.join(os.tmpdir(), 'navigation-'));
-            const sessionDir = path.join(root, name);
-            fs.mkdirSync(sessionDir, { recursive: true });
-            from = await createLspTestClient({ sessionDir });
-        });
+    beforeAll(async () => {
+        root = fs.mkdtempSync(path.join(os.tmpdir(), 'navigation-'));
+        const sessionDir = path.join(root, name);
+        fs.mkdirSync(sessionDir, { recursive: true });
+        from = await createLspTestClient({ sessionDir });
+    });
 
-        afterAll(async () => {
-            await from.dispose();
-            fs.rmSync(root, { force: true, recursive: true });
-        });
+    afterAll(async () => {
+        await from.dispose();
+        fs.rmSync(root, { force: true, recursive: true });
+    });
 
-        test('every feature finds its names', async () => {
-            const marked = cursorAt(TRACKS, SC_OFFSETS.use);
-            expect(await targets('definition', marked, from)).toEqual([
-                SC_STATEMENT,
-            ]);
-            expect(await targets('definition', 'k: $s|aw(1)', from)).toEqual([
-                'module $saw',
-            ]);
-            expect(await targets('typeDefinition', marked, from)).toEqual([
-                'type GroupTap',
-            ]);
-            const context = { includeDeclaration: true };
-            for (const method of ['references', 'documentHighlight']) {
-                const { answer } = await ask<unknown[]>(
-                    method,
-                    marked,
-                    { context },
-                    from,
-                );
-                expect(answer, method).toHaveLength(3);
-            }
-            const { answer } = await ask<WorkspaceEdit>(
-                'rename',
+    test('every feature finds its names', async () => {
+        const marked = cursorAt(TRACKS, SC_OFFSETS.use);
+        expect(await targets('definition', marked, from)).toEqual([
+            SC_STATEMENT,
+        ]);
+        expect(await targets('definition', 'k: $s|aw(1)', from)).toEqual([
+            'module $saw',
+        ]);
+        expect(await targets('typeDefinition', marked, from)).toEqual([
+            'type GroupTap',
+        ]);
+        const context = { includeDeclaration: true };
+        for (const method of ['references', 'documentHighlight']) {
+            const { answer } = await ask<unknown[]>(
+                method,
                 marked,
-                { newName: 'other' },
+                { context },
                 from,
             );
-            const [change] = answer.documentChanges!;
-            expect('edits' in change && change.edits).toHaveLength(3);
-        });
-    },
-);
+            expect(answer, method).toHaveLength(3);
+        }
+        const { answer } = await ask<WorkspaceEdit>(
+            'rename',
+            marked,
+            { newName: 'other' },
+            from,
+        );
+        const [change] = answer.documentChanges!;
+        expect('edits' in change && change.edits).toHaveLength(3);
+    });
+});

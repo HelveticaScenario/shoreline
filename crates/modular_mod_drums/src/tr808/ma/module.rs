@@ -45,8 +45,8 @@ const MA808_DOCS: ModuleDocs = ModuleDocs {
     examples: &[DocExample {
         title: "Sixteenth shaker",
         code: r#"
-            kick: $tr808.kick($`c*4`)
-            maracas: $tr808.maracas($`c*16`)
+            kick: $tr808.kick($`x*4`)
+            maracas: $tr808.maracas($`x*16`)
         "#,
     }],
 };

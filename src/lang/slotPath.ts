@@ -57,7 +57,7 @@ export function slotPath(
     }
 }
 
-/** The variable, `:=` name or object key `node` is given to. */
+/** The variable, track label, `:=` name or object key `node` is given to. */
 export function givenName(
     node: ShorelineNode,
     scopes: ScopeIndex,
@@ -65,6 +65,9 @@ export function givenName(
     const parent = scopes.parentOf(node);
     if (!parent) {
         return null;
+    }
+    if (parent.type === 'TrackStatement') {
+        return parent.body === node ? parent.name.value : null;
     }
     if (
         parent.type === 'VariableDeclarator' ||

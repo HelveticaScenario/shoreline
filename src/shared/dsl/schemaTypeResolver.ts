@@ -21,6 +21,7 @@ export type Schemas = typeof schemas;
 /** The DSL type of each `$def` that has one of its own. */
 const DEF_TYPES: ReadonlyMap<string, string> = new Map([
     ['Buffer', 'BufferOutputRef'],
+    ['Drawing', 'string'],
     ['Dx7Voice', 'string'],
     ['EnoscScale', 'EnoscScale'],
     ['KeyframeCurve', 'KeyframeCurve'],

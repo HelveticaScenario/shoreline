@@ -120,6 +120,11 @@ export interface VideoHistory {
 export interface VideoTapSamples {
     tap: number;
     samples: Float32Array;
+    /**
+     * One past the engine position of the newest sample, wrapping at 32 bits.
+     * A position is the same moment in every tap, so taps line up by it.
+     */
+    head: number;
     sampleRate: number;
 }
 
@@ -190,6 +195,11 @@ export interface VideoGraph {
     hasOutput: boolean;
 }
 
+/** How a picture or scope of another shape fills the frame. */
+export type VideoFit = 'cover' | 'contain' | 'stretch';
+
+export const VIDEO_FITS: readonly VideoFit[] = ['cover', 'contain', 'stretch'];
+
 /**
  * An XY scope: pairs of audio signals drawn as a glowing beam, x across and y
  * up, into a texture the size of the frame that `scopeXY` nodes sample. The
@@ -200,10 +210,12 @@ export interface VideoScope {
     traces: { x: number; y: number }[];
     /** Samples of each signal drawn per frame, newest last; at most {@link VIDEO_HISTORY_LEN}. */
     samples: number;
-    /** Volts at the left and right edges. */
+    /** Volts at the left and right edges of the source box. */
     xRange: [number, number];
-    /** Volts at the bottom and top edges. */
+    /** Volts at the bottom and top edges of the source box. */
     yRange: [number, number];
+    /** How the source voltage box fills the frame, matching `$v.video`'s fit rules. */
+    fit: VideoFit;
     /** Brightness of the beam, 0 to 1. */
     intensity: VideoScopeSetting;
     /** How much of the trail survives each frame, 0 (none) to 1 (all). */

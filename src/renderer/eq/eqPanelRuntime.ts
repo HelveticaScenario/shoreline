@@ -29,18 +29,6 @@ export type CodeGhost = EqSectionChange;
 /** Live values per list and section; a section may not have reported yet. */
 export type LiveValues = (LiveSectionValues | undefined)[][];
 
-/**
- * The latest change to one section from the panel, kept so a queued patch
- * run (compiled before the change) can be brought up to date on commit.
- */
-export interface LoggedChange {
-    seq: number;
-    list: number;
-    index: number;
-    change: EqSectionChange;
-    codeOnly: boolean;
-}
-
 export interface PanelCallbacks {
     /** Calls back after each new spectrum frame; returns an unsubscribe. */
     subscribeFrames: (cb: () => void) => () => void;
@@ -81,11 +69,6 @@ export interface PanelRuntime extends WritablePanel {
     frameListeners: Set<() => void>;
     /** Keyed like ghosts. */
     pendingCode: Map<string, Partial<Record<EqField, FieldLiteral>>>;
-    /** Latest change per section and gesture kind, keyed
-     *  `list:index:codeOnly`. */
-    changeLog: Map<string, LoggedChange>;
-    /** Sequence number of the last add/remove of a section or list. */
-    structureSeq: number;
     callbacks: PanelCallbacks;
 }
 
@@ -99,7 +82,6 @@ export function emptyEqPanel(
     return {
         ...blankPanel(),
         callbacks,
-        changeLog: new Map(),
         def,
         frameListeners: new Set(),
         ghosts: new Map(),
@@ -111,7 +93,6 @@ export function emptyEqPanel(
         selected: null,
         spectrum: new SpectrumAnalyzer(),
         spectrumKeys: [],
-        structureSeq: 0,
     };
 }
 
@@ -195,8 +176,50 @@ export function paramsAreModulated(params: RawEqParams): boolean {
     );
 }
 
-/** Section counts per list, comparable across runs. */
-export function shapeOf(params: RawEqParams): string {
-    const lists = sectionLists(params).map((l) => l.length);
-    return `${isPerLane(params) ? 'per' : 'shared'}:${lists.join(',')}`;
+/** Whether `a` and `b` have the same lists of the same section counts, so a
+ *  section key names the same section in both. */
+function sameShape(a: RawEqParams, b: RawEqParams): boolean {
+    const listsA = sectionLists(a);
+    const listsB = sectionLists(b);
+    return (
+        isPerLane(a) === isPerLane(b) &&
+        listsA.length === listsB.length &&
+        listsA.every((list, l) => list.length === listsB[l].length)
+    );
+}
+
+/**
+ * The ghosts that stay when a patch run whose audio has `params` applies to
+ * a panel that had `before`. A ghost marks a code value the audio lacks:
+ * fields the run's audio now holds drop, and the rest, from code-only edits
+ * made while the run compiled, stay. None stay when the section lists change
+ * shape, since a ghost's key could then name another section.
+ */
+export function ghostsAfterCommit(
+    ghosts: ReadonlyMap<string, CodeGhost>,
+    before: RawEqParams,
+    params: RawEqParams,
+): Map<string, CodeGhost> {
+    const kept = new Map<string, CodeGhost>();
+    if (!sameShape(before, params)) {
+        return kept;
+    }
+    const lists = sectionLists(params);
+    for (const [key, ghost] of ghosts) {
+        const { index, list } = parseSectionKey(key);
+        const raw = lists[list]?.[index];
+        if (!raw) {
+            continue;
+        }
+        const view = decodeSection(raw);
+        const lacking = Object.fromEntries(
+            Object.entries(ghost).filter(
+                ([k, v]) => v !== quantizedLive(view, k as keyof CodeGhost),
+            ),
+        ) as CodeGhost;
+        if (Object.keys(lacking).length > 0) {
+            kept.set(key, lacking);
+        }
+    }
+    return kept;
 }

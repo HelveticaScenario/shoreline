@@ -52,7 +52,7 @@ struct WowFlutterParams {
 #[derive(Outputs, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct WowFlutterOutputs {
-    #[output("output", "the input with wow and flutter", type = cv, default, range = (-5.0, 5.0))]
+    #[output("output", "the input with wow and flutter", type = cv, default)]
     sample: PolyOutput,
 }
 
@@ -104,7 +104,12 @@ const WOW_FLUTTER_DOCS: ModuleDocs = ModuleDocs {
     examples: &[
         DocExample {
             title: "Warbly tape chords",
-            code: "chord: $saw('f3:M9').lpf('f5', 1).wowFlutter()",
+            code: r#"
+                chord: $saw('f3:M9')
+                  .lpf('f5', 1)
+                  .wowFlutter()
+                  .track({ gain: 4 })
+            "#,
         },
         DocExample {
             title: "The full Beads chain",
@@ -231,9 +236,15 @@ mod tests {
 
     #[test]
     fn passes_a_steady_level_unchanged() {
-        let mut m = make(1, SR);
-        let out = run(&mut m, 48_000, |_, _| 2.0);
-        assert!((out[0][47_999] - 2.0).abs() < 1e-4, "{}", out[0][47_999]);
+        for level in [2.0f32, 15.0] {
+            let mut m = make(1, SR);
+            let out = run(&mut m, 48_000, |_, _| level);
+            assert!(
+                (out[0][47_999] - level).abs() < 1e-4,
+                "level {level}: {}",
+                out[0][47_999]
+            );
+        }
     }
 
     #[test]

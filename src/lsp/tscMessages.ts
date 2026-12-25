@@ -51,7 +51,8 @@ export function withoutGeneratedNames(
     const wordFor = (name: string): string | undefined => {
         const track = trackOfValueName(name);
         return track === null
-            ? GENERATED_WORDS.get(name)
+            ? (GENERATED_WORDS.get(name) ??
+                  doc.lowered.expectedTypeNames.get(name))
             : doc.validation.validTracks[track]?.name.value;
     };
     let out = '';

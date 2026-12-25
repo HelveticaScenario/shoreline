@@ -1,12 +1,10 @@
 import * as vm from 'node:vm';
 import { expect } from 'vitest';
-import { lowerShoreline, parseShoreline } from '@shoreline/lang';
+import { lower as lowerTo } from './spanMapChecks';
 
+/** `source` lowered to run, as the app runs it. */
 export function lower(source: string) {
-    const lowered = lowerShoreline(
-        parseShoreline(source, { cache: false }),
-        'runtime',
-    );
+    const lowered = lowerTo(source, 'runtime');
     expect(lowered.validation.diagnostics).toEqual([]);
     return lowered;
 }
@@ -18,6 +16,9 @@ export function run(
 ): unknown[] {
     const logged: unknown[] = [];
     const context = vm.createContext({
+        __sl_enter: () => {},
+        __sl_in: (_name: string, fn: () => unknown) => fn(),
+        __sl_leave: () => {},
         __sl_track: (...args: unknown[]) => {
             logged.push(args);
             return args[1];
@@ -28,7 +29,7 @@ export function run(
         },
         ...globals,
     });
-    new vm.Script(`'use strict'; {\n${js}\n}`, {
+    new vm.Script(`'use strict'; (function () {\n${js}\n})();`, {
         filename: 'patch.js',
     }).runInContext(context);
     return logged;

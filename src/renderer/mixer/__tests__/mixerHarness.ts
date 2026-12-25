@@ -1,7 +1,8 @@
 import type { editor } from 'monaco-editor';
 import { vi } from 'vitest';
 
-import { realTextModel } from '../../app/__tests__/realTextModel';
+import '../../app/__tests__/realTextModel';
+import { boundTextModel } from '../../session/__tests__/boundTextModel';
 import {
     isTrackStatement,
     parseShoreline,
@@ -14,6 +15,10 @@ import { MixerController } from '../MixerController';
 
 /** The buffer the harness's tracks are built from. */
 export const SOURCE_ID = 'buffer-1';
+
+/** The code of the other buffer the editor can show, whose track shares a
+ *  name with one of the tests' own. */
+export const OTHER_SOURCE = "lead: $tri('c5')\n";
 
 /** A track's meter with every control editable; `over` replaces fields. */
 export function track(key: string, over: Partial<VuMeterDef> = {}): VuMeterDef {
@@ -49,12 +54,16 @@ function labelPosition(model: editor.ITextModel, name: string) {
 
 /**
  * A mixer showing `outputs`, built from `source` in an editor that shows
- * that buffer. `calls` records the engine's `setModuleParam` calls and
- * `text()` reads the editor's document.
+ * that buffer. `calls` records the engine's `setModuleParam` calls,
+ * `muteSoloCalls` its `setMixerMuteSolo` calls, which resolve to
+ * `engine.gates`, and `text()` reads the tracks' buffer. `showOther` switches
+ * the editor to the buffer `other`.
  */
 export function mixerOn(source: string, outputs: VuMeterDef[]) {
-    const document = realTextModel(source);
+    const document = boundTextModel(source);
     const { model } = document;
+    const other = boundTextModel(OTHER_SOURCE, 'file:///other.sl');
+    let shown = model;
     const anchors = createModelAnchors(
         model,
         outputs.map(({ key }) => labelPosition(model, key)),
@@ -63,13 +72,29 @@ export function mixerOn(source: string, outputs: VuMeterDef[]) {
         (_moduleId: string, _moduleType: string, _params: object) =>
             Promise.resolve(),
     );
-    const mixer = new MixerController({ setModuleParam });
+    const engine = { gates: {} as Record<string, boolean> };
+    const setMixerMuteSolo = vi.fn(
+        (_key: string, _mute?: boolean, _solo?: boolean) =>
+            Promise.resolve(engine.gates),
+    );
+    const mixer = new MixerController({ setMixerMuteSolo, setModuleParam });
     mixer.edits.attachEditor({
-        getModel: () => model,
+        getModel: () => shown,
         getSelections: () => null,
     } as unknown as editor.IStandaloneCodeEditor);
     mixer.edits.setCodeStyle(CODE_STYLE);
     mixer.edits.setVisibleBuffer(SOURCE_ID);
     mixer.commit(outputs, anchors, SOURCE_ID);
-    return { ...document, calls: setModuleParam.mock.calls, mixer };
+    return {
+        ...document,
+        calls: setModuleParam.mock.calls,
+        engine,
+        mixer,
+        muteSoloCalls: setMixerMuteSolo.mock.calls,
+        other,
+        showOther: () => {
+            shown = other.model;
+            mixer.edits.setVisibleBuffer('buffer-2');
+        },
+    };
 }

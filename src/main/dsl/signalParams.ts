@@ -11,7 +11,7 @@ import { buildSignalMapper, type SignalMapper } from './signalSchemaMapper';
 export interface SignalParams {
     /** Params that are a signal, or an array of signals, themselves. */
     flat: { name: string; inputClass: OutputClass }[];
-    /** Params that nest signals inside arrays or tuples; each reads `cv`. */
+    /** Params that nest signals inside arrays, tuples or objects. */
     nested: { name: string; mapper: SignalMapper }[];
 }
 

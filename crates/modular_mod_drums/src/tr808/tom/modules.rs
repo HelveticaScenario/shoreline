@@ -229,7 +229,7 @@ const LT808_DOCS: ModuleDocs = ModuleDocs {
     sections: &[],
     examples: &[DocExample {
         title: "Booming tom groove",
-        code: r#"lowTom: $tr808.lowTom($`c(3,8)`, { decay: 4 })"#,
+        code: r#"lowTom: $tr808.lowTom($`x(3,8)`, { decay: 4 })"#,
     }],
 };
 
@@ -252,9 +252,9 @@ const MT808_DOCS: ModuleDocs = ModuleDocs {
     examples: &[DocExample {
         title: "Tom fill",
         code: r#"
-            highTom: $tr808.highTom($`~ ~ ~ ~ c c ~ ~`)
-            midTom: $tr808.midTom($`~ ~ ~ ~ ~ ~ c ~`)
-            lowTom: $tr808.lowTom($`~ ~ ~ ~ ~ ~ ~ c`)
+            highTom: $tr808.highTom($`~ ~ ~ ~ x x ~ ~`)
+            midTom: $tr808.midTom($`~ ~ ~ ~ ~ ~ x ~`)
+            lowTom: $tr808.lowTom($`~ ~ ~ ~ ~ ~ ~ x`)
         "#,
     }],
 };
@@ -304,8 +304,8 @@ const LC808_DOCS: ModuleDocs = ModuleDocs {
     examples: &[DocExample {
         title: "Two-conga pattern",
         code: r#"
-            lowConga: $tr808.lowConga($`~ ~ c ~ ~ c c ~`)
-            highConga: $tr808.highConga($`c ~ ~ c ~ ~ ~ ~`)
+            lowConga: $tr808.lowConga($`~ ~ x ~ ~ x x ~`)
+            highConga: $tr808.highConga($`x ~ ~ x ~ ~ ~ ~`)
         "#,
     }],
 };
@@ -329,8 +329,8 @@ const MC808_DOCS: ModuleDocs = ModuleDocs {
     examples: &[DocExample {
         title: "Congas and claves",
         code: r#"
-            midConga: $tr808.midConga($`c ~ c c ~ c ~ ~`)
-            claves: $tr808.claves($`c(3,8)`)
+            midConga: $tr808.midConga($`x ~ x x ~ x ~ ~`)
+            claves: $tr808.claves($`x(3,8)`)
         "#,
     }],
 };
@@ -354,9 +354,9 @@ const HC808_DOCS: ModuleDocs = ModuleDocs {
     examples: &[DocExample {
         title: "Three-conga groove",
         code: r#"
-            highConga: $tr808.highConga($`c ~ ~ c ~ ~ ~ ~`)
-            midConga: $tr808.midConga($`~ ~ c ~ ~ c ~ ~`)
-            lowConga: $tr808.lowConga($`~ ~ ~ ~ ~ ~ c c`)
+            highConga: $tr808.highConga($`x ~ ~ x ~ ~ ~ ~`)
+            midConga: $tr808.midConga($`~ ~ x ~ ~ x ~ ~`)
+            lowConga: $tr808.lowConga($`~ ~ ~ ~ ~ ~ x x`)
         "#,
     }],
 };

@@ -143,15 +143,17 @@ describe('$bus tracks', () => {
 
     test('its track plays whatever signal the function returns', () => {
         const { patch } = runPatch(`low: $bus((mix) => mix.xover()._low)
-                 ranged: $bus((mix) => mix.reverb().range(0, 1))
+                 ranged: $bus((mix) => mix.reverb().range(0, 1, -5, 5))
                  list: $bus((mix) => [mix.plate(), mix.lpf('c5')])
                  dry: $saw('c3').track({ sends: [low, ranged, list] })`);
-        expect(played(patch, 'low')).toEqual([cable('$xover-1', 'low')]);
-        expect(played(patch, 'ranged')).toEqual([cable('$remap-1')]);
-        expect(params(patch, '$remap').input).toEqual([cable('$reverb-1')]);
+        expect(played(patch, 'low')).toEqual([cable('low/$xover-1', 'low')]);
+        expect(played(patch, 'ranged')).toEqual([cable('ranged/$remap-1')]);
+        expect(params(patch, '$remap').input).toEqual([
+            cable('ranged/$reverb-1'),
+        ]);
         expect(played(patch, 'list')).toEqual([
-            cable('$plate-1'),
-            cable('$lpf-1', '12db'),
+            cable('list/$plate-1'),
+            cable('list/$lpf-1', '12db'),
         ]);
     });
 
@@ -189,18 +191,21 @@ describe('$bus tracks', () => {
         );
     });
 
-    test("a bus plays through other tracks' solos, unless muted", () => {
-        const gate = (source: string, key: string) =>
-            runPatch(source).patch.modules.find(
-                (m) => m.id === `__vuMute_${key}`,
-            )!.params.value;
+    test('a bus strip carries its own mute, which the engine gates it by', () => {
+        const strip = (source: string, key: string) =>
+            runPatch(source).patch.mixer?.strips.find((s) => s.key === key);
         const patch = (fx: string) =>
             `${fx}fx: $bus((mix) => mix.lpf('c5'))
              S_lead: $saw('c3').track({ sends: fx })
              bass: $saw('c2')`;
-        expect(gate(patch(''), 'fx')).toBe(5);
-        expect(gate(patch(''), 'bass')).toBe(0);
-        expect(gate(patch('_'), 'fx')).toBe(0);
+        expect(strip(patch(''), 'fx')).toMatchObject({
+            kind: 'bus',
+            mute: false,
+            muteModuleId: '__vuMute_fx',
+            solo: false,
+        });
+        expect(strip(patch('_'), 'fx')).toMatchObject({ mute: true });
+        expect(strip(patch(''), 'lead')).toMatchObject({ solo: true });
     });
 
     test('$bus takes a function that returns a signal', () => {
@@ -251,7 +256,7 @@ describe('no track reads a bus', () => {
         expect(params(patch, '$lpf').cutoff).toEqual(verbMix);
         expect(params(patch, '$motionFollower').input).toEqual(verbMix);
         expect(params(patch, '$amp').factor).toEqual([
-            cable('$motionFollower-1', 'both'),
+            cable('echo/$motionFollower-1', 'both'),
         ]);
     });
 });

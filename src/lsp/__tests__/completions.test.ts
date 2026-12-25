@@ -35,14 +35,34 @@ describe('a patch is offered', () => {
         ['modules in a broken statement', 'x: $mix($s|\ny: $saw(1)', '$saw'],
         ['chain methods', "kick: $saw('c2').|", 'lpf'],
         ['chain methods of a pattern', '$`c e`.|', 'lpf'],
-        ['chain methods of a := name', 'a: (b := $saw(1))\nc: b.|', 'lpf'],
-        ['outputs', 'kick: $cycle($`c`).|', '_gate'],
+        [
+            'chain methods of a := name',
+            'a: $saw(b := $saw(1)).amp(b.l|)',
+            'lpf',
+        ],
+        ['outputs', 'kick: $`c`.|', '_gate'],
         ['members of a track', "kick: $saw('c2')\nkick.|", 'level'],
         ['members of a bus', 'verb: $bus()\nverb.|', 'level'],
         ['config keys', "$saw('c2').comp({ | })", 'ratio?'],
         ['the values of a param', "$noise('|')", 'pink'],
         ['tracks', 'kick: $saw(1)\nk|', 'kick'],
-        [':= names', 'a: $saw(freq := 1)\nb: $saw(f|)', 'freq'],
+        [':= names', 'a: $saw(freq := 1).amp(f|)', 'freq'],
+        [
+            'config keys in a := value',
+            'a: $keyframes([0, 5], k := { playhead: 1, | })',
+            'wrap?',
+        ],
+        [
+            'config keys in a := value read again later',
+            'riser: $noise(`white`)\n  .bpf($keyframes([`c5`, `c9`], rise := {\n    playhead: $clock.mul(0.25),\n    |\n  }), 3)\n  .amp($keyframes([0, 5], rise))',
+            'wrap?',
+        ],
+        [
+            'config keys in a := value in a := value',
+            'a: $keyframes([0, 5], k := (j := { | }))',
+            'playhead?',
+        ],
+        ['the values of a param in a := value', "$noise(n := '|')", 'pink'],
     ])('%s', async (_what, patch, label) => {
         const { labels } = await complete(patch);
         expect(labels).toContain(label);
@@ -193,10 +213,14 @@ test('a config key is put in by its name alone', async () => {
 
 describe('resolving an item', () => {
     test.each([
-        ['a: $saw(freq := 220)\nb: $saw(f|)', 'freq', 'freq: 220'],
-        ['a: $saw(notes := $`c e`)\nb: $saw(n|)', 'notes', 'notes: Pattern'],
-        ['a: $saw(freq: number := 220)\nb: $saw(f|)', 'freq', 'freq: number'],
-        ['const g = () => $saw(f|)\na: $saw(freq := 220)', 'freq', 'freq: 220'],
+        ['a: $saw(freq := 220).amp(f|)', 'freq', 'freq: 220'],
+        ['a: $saw(notes := $`c e`).amp(n|)', 'notes', 'notes: Pattern'],
+        ['a: $saw(freq: number := 220).amp(f|)', 'freq', 'freq: number'],
+        [
+            'a: {\n  const g = () => $saw(f|)\n  $saw(freq := 220)\n}',
+            'freq',
+            'freq: 220',
+        ],
     ])('%s shows the := name %s as %s', async (patch, label, detail) => {
         const item = await itemAt(patch, label);
         expect(item.detail).toBe(detail);
@@ -220,6 +244,13 @@ describe('resolving an item', () => {
         expect(item.documentation).toMatchObject({
             value: expect.stringContaining('$saw("c3:m9")'),
         });
+    });
+
+    test('shows a config key in a := value as its type', async () => {
+        const item = await resolve(
+            await itemAt('a: $keyframes([0, 5], k := { | })', 'wrap?'),
+        );
+        expect(item.detail).toBe('(property) wrap?: boolean');
     });
 
     test('leaves its edit where it is in the patch', async () => {
@@ -292,4 +323,37 @@ test('the list is marked incomplete when tsc fails but the server has items', as
     const { isIncomplete, labels } = await complete('drums: $group()\nkick$|');
     expect(labels).toEqual(['drums']);
     expect(isIncomplete).toBe(true);
+});
+
+describe('a kit', () => {
+    test('offers its symbols after .k', async () => {
+        const { labels } = await complete(
+            "const d = $`bd sd`.kit(['bd', 'sd']).fast(2)\nd.k.|",
+        );
+        expect(labels).toEqual(expect.arrayContaining(['bd', 'sd']));
+        expect(labels).not.toContain('ch');
+    });
+
+    test('offers the default kit after .kit()', async () => {
+        const { labels } = await complete('$`bd`.kit().k.|');
+        expect(labels).toEqual(
+            expect.arrayContaining([
+                'bd',
+                'sd',
+                'ch',
+                'oh',
+                'cp',
+                'rs',
+                'lt',
+                'ht',
+            ]),
+        );
+    });
+
+    test('offers .k only on kits', async () => {
+        expect((await complete('$`c4`.|')).labels).not.toContain('k');
+        const { labels } = await complete('$`bd`.kit().|');
+        expect(labels).toContain('k');
+        expect(labels).not.toContain('scale');
+    });
 });

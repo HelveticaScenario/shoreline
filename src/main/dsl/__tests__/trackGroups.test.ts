@@ -15,8 +15,19 @@ function run(source: string): PatchGraph {
 const meters = (patch: PatchGraph) =>
     (patch.vuMeters as unknown as VuMeterDef[]).filter((m) => !m.main);
 
-const gate = (patch: PatchGraph, key: string) =>
-    patch.modules.find((m) => m.id === `__vuMute_${key}`)!.params.value;
+/** Each mixer strip's key with what the engine gates it from. */
+const strips = (patch: PatchGraph) =>
+    Object.fromEntries(
+        (patch.mixer?.strips ?? []).map((s) => [
+            s.key,
+            {
+                group: s.group ?? null,
+                kind: s.kind,
+                mute: s.mute,
+                solo: s.solo,
+            },
+        ]),
+    );
 
 /** The ids of the modules `id` reads, through cables in its params. */
 function reads(patch: PatchGraph, id: string): Set<string> {
@@ -59,7 +70,7 @@ describe('track groups', () => {
         ]);
         const drums = reads(patch, '__vuTap_drums');
         expect(drums.has('__vuTap_kick')).toBe(true);
-        expect(drums.has('__vuSlew_kick')).toBe(true);
+        expect(drums.has('__vuMute_kick')).toBe(true);
         expect(drums.has('__vuTap_snare')).toBe(true);
         expect(drums.has('__vuTap_bass')).toBe(false);
         // The members reach the output only through the group.
@@ -111,7 +122,7 @@ rhythm: $group().track({ gain: 4 })
         const heard = reads(patch, follower.id);
         // The group's mix after its own gain and mute.
         expect(heard.has('__vuTap_drums')).toBe(true);
-        expect(heard.has('__vuSlew_drums')).toBe(true);
+        expect(heard.has('__vuMute_drums')).toBe(true);
         expect(heard.has('__vuTap_bass')).toBe(false);
     });
 
@@ -128,7 +139,7 @@ rhythm: $group().track({ gain: 4 })
             /a bus cannot play into a group/,
         ],
         [
-            `let g = $group()\ndrums: g`,
+            `const box = { g: $group() }\ndrums: box.g`,
             "This track's value can be a group, but the patch can't tell from how it is written. Give the track $group(…) itself, or a const or function that always gives one.",
         ],
         [`drums: $group(1)`, /\$group takes a function that processes its mix/],
@@ -139,18 +150,15 @@ rhythm: $group().track({ gain: 4 })
 });
 
 describe('solo across groups', () => {
-    test('a soloed member plays through its group', () => {
+    test("a soloed member's strip names its group, which the engine opens", () => {
         const patch = run(
             `S_kick$drums: $sine('c1')\nsnare$drums: $noise()\ndrums: $group()\nbass: $saw('c2')`,
         );
-        const open = Object.fromEntries(
-            meters(patch).map((m) => [m.key, gate(patch, m.key) === 5]),
-        );
-        expect(open).toEqual({
-            bass: false,
-            drums: true,
-            kick: true,
-            snare: false,
+        expect(strips(patch)).toEqual({
+            bass: { group: null, kind: 'track', mute: false, solo: false },
+            drums: { group: null, kind: 'group', mute: false, solo: false },
+            kick: { group: 'drums', kind: 'track', mute: false, solo: true },
+            snare: { group: 'drums', kind: 'track', mute: false, solo: false },
         });
     });
 });

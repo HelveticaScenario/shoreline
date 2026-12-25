@@ -1,3 +1,0 @@
-kind: Improved
-body: 'Format Document writes the mute and solo part of a track label one way: `_` for muted, `S_` for soloed and `S__` for both. `_s_kick:` becomes `S__kick:`.'
-time: 2026-12-03T03:57:19.555558-05:00

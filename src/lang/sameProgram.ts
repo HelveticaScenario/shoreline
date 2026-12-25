@@ -102,7 +102,7 @@ function fields(node: OpenNode): Record<string, unknown> {
 }
 
 /** `node` as plain data, alike for every way Prettier may lay it out. */
-function canonical(node: OpenNode): unknown {
+export function canonical(node: OpenNode): unknown {
     if (isTrackStatement(node)) {
         return {
             body: canonical(openNode(node.body)),

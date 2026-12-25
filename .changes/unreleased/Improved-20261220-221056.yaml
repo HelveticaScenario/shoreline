@@ -1,0 +1,3 @@
+kind: Improved
+body: 'A patch with a `$v.video` starts sooner when it doesn''t use the video''s sound.'
+time: 2026-12-20T22:10:56.42394-05:00

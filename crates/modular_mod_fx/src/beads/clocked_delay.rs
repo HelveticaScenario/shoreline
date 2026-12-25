@@ -3,7 +3,9 @@
 use deserr::Deserr;
 use schemars::JsonSchema;
 
-use modular_dsp_common::utils::{sanitize, semitones_to_ratio};
+use modular_dsp_common::utils::{
+    DEFAULT_BAR_LENGTH, DEFAULT_BPM, bar_seconds, sanitize, semitones_to_ratio,
+};
 use modular_runtime::poly::{LaneSum, PolyOutput, PolySignal, PolySignalExt};
 use modular_runtime::types::PatchUpdateHandler;
 
@@ -19,10 +21,6 @@ use modular_runtime::reference_category::ReferenceCategory;
 
 /// Engine samples over which the playhead's speed is measured.
 const TEMPO_WINDOW: u32 = 256;
-/// Tempo and meter when `bpm` and `barLength` are unconnected: the clock's
-/// defaults.
-const DEFAULT_BPM: f32 = 120.0;
-const DEFAULT_BAR_LENGTH: f32 = 4.0;
 /// Shortest `bars`, keeping the window period positive.
 const MIN_BARS: f32 = 1e-3;
 
@@ -146,7 +144,7 @@ struct ClockedDelayParams {
 #[derive(Outputs, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct ClockedDelayOutputs {
-    #[output("output", "the input mixed with its repeats, one lane per delay", type = cv, default, range = (-5.0, 5.0))]
+    #[output("output", "the input mixed with its repeats, one lane per delay", type = cv, default)]
     sample: PolyOutput,
 }
 
@@ -214,7 +212,7 @@ impl TempoTracker {
         if self.speed > 0.0 {
             (1.0 / (self.speed * sample_rate as f64)) as f32
         } else {
-            bar_length.max(0.01) * 60.0 / bpm.max(1.0)
+            bar_seconds(bpm, bar_length)
         }
     }
 }

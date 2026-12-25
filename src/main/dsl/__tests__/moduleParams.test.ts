@@ -32,7 +32,7 @@ describe('pitch inputs', () => {
         expect(conversion.params.input).toEqual([
             expect.objectContaining({
                 type: 'cable',
-                module: '__slider_pitch',
+                module: '__slider_f/pitch',
             }),
         ]);
         const [sine] = findModules(patch, '$sine');
@@ -99,13 +99,17 @@ describe('module params', () => {
     test('$lpf filters its input at the cutoff', () => {
         expect(
             params(execPatch('out: $lpf($saw("C3"), "C5")'), '$lpf'),
-        ).toEqual({ input: [cable('$saw-1')], cutoff: 'C5' });
+        ).toEqual({ input: [cable('out/$saw-1')], cutoff: 'C5' });
     });
 
     test('$bpf takes its center and resonance in order', () => {
         expect(
             params(execPatch('out: $bpf($saw("C3"), "C5", 4)'), '$bpf'),
-        ).toEqual({ input: [cable('$saw-1')], center: 'C5', resonance: 4 });
+        ).toEqual({
+            input: [cable('out/$saw-1')],
+            center: 'C5',
+            resonance: 4,
+        });
     });
 
     test('$adsr reads its gate and stage times', () => {
@@ -141,7 +145,7 @@ describe('module params', () => {
         expect(
             params(execPatch('out: $lpf($saw(["C3", "E3"]), "C5")'), '$lpf'),
         ).toEqual({
-            input: [cable('$saw-1'), cable('$saw-1', 'output', 1)],
+            input: [cable('out/$saw-1'), cable('out/$saw-1', 'output', 1)],
             cutoff: 'C5',
         });
     });
@@ -153,7 +157,7 @@ describe('mixing', () => {
             'out: $mix([$sine("C4"), $saw("E4")], { mode: "average" })',
         );
         expect(params(patch, '$mix')).toEqual({
-            inputs: [cable('$sine-1'), cable('$saw-1')],
+            inputs: [cable('out/$sine-1'), cable('out/$saw-1')],
             mode: 'average',
         });
     });
@@ -163,7 +167,9 @@ describe('mixing', () => {
             'out: $pan($sine(["C3", "E3", "G3"]), 0, { spread: 5 })',
         );
         expect(params(patch, '$pan')).toEqual({
-            input: [0, 1, 2].map((lane) => cable('$sine-1', 'output', lane)),
+            input: [0, 1, 2].map((lane) =>
+                cable('out/$sine-1', 'output', lane),
+            ),
             pan: 0,
             spread: 5,
         });
@@ -178,8 +184,8 @@ describe('modulation routing', () => {
         `);
         const [lfo, carrier] = findModules(patch, '$sine');
         expect(params(patch, '$amp').input).toEqual([cable(lfo.id)]);
-        expect(params(patch, '$add').input).toEqual([cable('$amp-1')]);
-        expect(carrier.params.freq).toEqual([cable('$add-1')]);
+        expect(params(patch, '$add').input).toEqual([cable('out/$amp-1')]);
+        expect(carrier.params.freq).toEqual([cable('out/$add-1')]);
     });
 
     test('an envelope ranged into pitch drives a filter cutoff', () => {
@@ -189,13 +195,13 @@ describe('modulation routing', () => {
             out: $lpf(osc, env.range("C3", "C6"))
         `);
         expect(params(patch, '$remap')).toEqual({
-            input: [cable('$adsr-1')],
+            input: [cable('env/$adsr-1')],
             outMin: 'C3',
             outMax: 'C6',
         });
         expect(params(patch, '$lpf')).toEqual({
-            input: [cable('$saw-1')],
-            cutoff: [cable('$remap-1')],
+            input: [cable('osc/$saw-1')],
+            cutoff: [cable('out/$remap-1')],
         });
     });
 });
@@ -262,16 +268,16 @@ describe('fx modules', () => {
     test('$fold and $cheby take their amount', () => {
         expect(
             params(execPatch('out: $fold($sine("C4"), 3)'), '$fold'),
-        ).toEqual({ input: [cable('$sine-1')], amount: 3 });
+        ).toEqual({ input: [cable('out/$sine-1')], amount: 3 });
         expect(
             params(execPatch('out: $cheby($sine("C4"), 2)'), '$cheby'),
-        ).toEqual({ input: [cable('$sine-1')], amount: 2 });
+        ).toEqual({ input: [cable('out/$sine-1')], amount: 2 });
     });
 
     test('$filterDC filters its input', () => {
         expect(
             params(execPatch('out: $filterDC($sine("C4"))'), '$filterDC'),
-        ).toEqual({ input: [cable('$sine-1')] });
+        ).toEqual({ input: [cable('out/$sine-1')] });
     });
 
     test('$comp accepts ratio < 1 for expansion', () => {
@@ -284,7 +290,7 @@ describe('fx modules', () => {
             })
         `;
         expect(params(execPatch(source), '$comp')).toEqual({
-            input: [cable('$saw-1')],
+            input: [cable('out/$saw-1')],
             threshold: 1,
             ratio: 0.5,
             upwardThreshold: 0.3,
@@ -304,8 +310,8 @@ describe('fx modules', () => {
             })
         `;
         expect(params(execPatch(source), '$comp')).toEqual({
-            input: [cable('$saw-1')],
-            sidechain: [cable('$sine-1')],
+            input: [cable('pad/$saw-1')],
+            sidechain: [cable('kick/$sine-1')],
             threshold: 1,
             ratio: 8,
             upwardThreshold: 0.5,

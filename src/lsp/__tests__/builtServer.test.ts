@@ -42,14 +42,16 @@ beforeAll(async () => {
     await initialize(server);
 }, 60_000);
 
-afterEach(() => {
+afterEach(async () => {
     for (const other of others.splice(0)) {
         other.kill();
+        await other.exited;
     }
 });
 
-afterAll(() => {
+afterAll(async () => {
     server?.kill();
+    await server?.exited;
     built?.remove();
 });
 

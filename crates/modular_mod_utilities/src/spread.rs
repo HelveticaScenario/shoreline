@@ -49,7 +49,11 @@ const SPREAD_DOCS: ModuleDocs = ModuleDocs {
         },
         DocExample {
             title: "Cluster bunched toward the top",
-            code: "tone: $saw($spread('c3', 'c4', 6, { bias: 3 }))",
+            code: r#"
+                tone: $saw($spread('c3', 'c4', 6, { bias: 3 })).track({
+                  gain: 4.5,
+                })
+            "#,
         },
     ],
 };

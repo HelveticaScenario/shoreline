@@ -244,6 +244,11 @@ export class TscBridge {
         return this.getApi(signal);
     }
 
+    /** Whether tsc answers requests now, without waiting for it to start. */
+    get isReady(): boolean {
+        return this.state === 'ready';
+    }
+
     /** Whether `api` is the session of the running tsc. */
     isCurrentApi(api: API<true>): boolean {
         return this.tsc?.api === api;

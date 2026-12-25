@@ -1,7 +1,7 @@
 //! Polyphonic signal support for multilane cables.
 //!
 //! This module provides VCV Rack-style polyphonic signal handling,
-//! allowing a single cable to carry up to 16 independent audio lanes.
+//! allowing a single cable to carry up to `PORT_MAX_LANES` independent audio lanes.
 //!
 //! - `PolyOutput`: A fixed-capacity output buffer with lane count metadata (for module outputs)
 //! - `PolySignal`: A fixed-capacity input buffer containing Signal values (for polyphonic module inputs)
@@ -20,10 +20,10 @@ pub use modular_dsp_common::PORT_MAX_LANES;
 
 /// A polyphonic output buffer holding one voltage per active lane.
 ///
-/// The backing slice is sized to the module's lane count (1..=16) on the
-/// main thread at construction (`set_lanes`), never on the audio thread.
+/// The backing slice is sized to the module's lane count (`1..=PORT_MAX_LANES`)
+/// at construction (`set_lanes`), never on the audio thread.
 /// `voltages.len()` is the active lane count: 0 = disconnected, 1 = mono,
-/// 2-16 = polyphonic.
+/// more = polyphonic.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PolyOutput {
     /// One voltage per active lane. Length is the lane count.
@@ -269,7 +269,7 @@ impl JsonSchema for PolyOutput {
 /// Each lane is a separate Signal (Volts or Cable).
 /// A PolySignal always has at least 1 lane:
 /// - 1 = monophonic (single signal)
-/// - 2-16 = polyphonic (multiple signals)
+/// - 2 or more = polyphonic (multiple signals)
 ///
 /// Disconnected inputs are represented as `Option<PolySignal>` at the param level.
 #[derive(Clone, Debug)]
@@ -470,6 +470,12 @@ impl PolySignal {
     #[inline]
     pub fn get_value(&self, lane: usize) -> f32 {
         self.lanes[lane % self.lanes.len()].get_value()
+    }
+
+    /// Lane `lane` of a stereo module's `fold` input, its two sides averaged.
+    #[inline]
+    pub fn folded(&self, lane: usize) -> f32 {
+        0.5 * (self.get_value(lane * 2) + self.get_value(lane * 2 + 1))
     }
 
     /// Like [`get_value`](Self::get_value), at full precision from an f64 output.
@@ -1044,10 +1050,7 @@ pub trait PolySignalExt {
 
     /// Lane `lane` of a stereo module's `fold` input, its two sides averaged,
     /// or `default` if disconnected.
-    #[inline]
-    fn folded_or(&self, lane: usize, default: f32) -> f32 {
-        0.5 * (self.value_or(lane * 2, default) + self.value_or(lane * 2 + 1, default))
-    }
+    fn folded_or(&self, lane: usize, default: f32) -> f32;
 }
 
 impl PolySignalExt for Option<PolySignal> {
@@ -1082,6 +1085,14 @@ impl PolySignalExt for Option<PolySignal> {
         match self {
             Some(ps) => ps.glide_mark(lane),
             None => GlideMark::ABSENT,
+        }
+    }
+
+    #[inline]
+    fn folded_or(&self, lane: usize, default: f32) -> f32 {
+        match self {
+            Some(ps) => ps.folded(lane),
+            None => default,
         }
     }
 }
@@ -1311,6 +1322,7 @@ mod tests {
         assert_eq!(opt.lane_count(), 0);
         assert_eq!(opt.value_or(0, 5.0), 5.0);
         assert_eq!(opt.value_or_zero(0), 0.0);
+        assert_eq!(opt.folded_or(0, 5.0), 5.0);
     }
 
     #[test]
@@ -1320,6 +1332,17 @@ mod tests {
         assert_eq!(opt.lane_count(), 1);
         assert_eq!(opt.value_or(0, 5.0), 3.0);
         assert_eq!(opt.value_or_zero(0), 3.0);
+        assert_eq!(opt.folded_or(0, 5.0), 3.0);
+
+        let stereo = PolySignal::poly(&[
+            Signal::Volts(1.0),
+            Signal::Volts(3.0),
+            Signal::Volts(2.0),
+            Signal::Volts(6.0),
+        ]);
+        assert_eq!(stereo.folded(0), 2.0);
+        assert_eq!(stereo.folded(1), 4.0);
+        assert_eq!(Some(stereo).folded_or(1, 0.0), 4.0);
     }
 
     #[test]

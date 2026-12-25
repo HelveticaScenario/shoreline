@@ -54,11 +54,15 @@ export function runPatch(
     source: string,
     options: DSLExecutionOptions = {},
 ): DSLExecutionResult {
-    return executePatchScript(compiledPatch(source), schemas, {
-        sampleRate: 48_000,
-        workspaceRoot: '/workspace',
-        ...options,
-    });
+    return executePatchScript(
+        compiledPatch(source, compilePatch(source)),
+        schemas,
+        {
+            sampleRate: 48_000,
+            workspaceRoot: '/workspace',
+            ...options,
+        },
+    );
 }
 
 /** The message `source` fails with, or null when it runs. */

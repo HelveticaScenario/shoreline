@@ -1,4 +1,5 @@
 import { PERFORMANCE_WINDOW_NAME } from '../../shared/video/performanceWindowName';
+import { tokens } from '../design';
 import type { PerformanceCode } from '../performance/PerformanceCode';
 
 /** The pixel size of the performance window's picture. */
@@ -118,8 +119,7 @@ export class PerformanceOutput {
         if (child === null) return;
         const { document } = child;
         document.title = 'Shoreline Performance';
-        document.body.style.cssText =
-            'margin:0;background:#000;overflow:hidden';
+        document.body.style.cssText = `margin:0;background:${tokens.color.bg.canvas};overflow:hidden`;
         const canvas = document.createElement('canvas');
         canvas.style.cssText =
             'display:block;width:100vw;height:100vh;object-fit:contain';
@@ -197,7 +197,7 @@ export class PerformanceOutput {
         }
         if (!changed) return;
 
-        context.fillStyle = '#000';
+        context.fillStyle = tokens.color.bg.canvas;
         context.fillRect(0, 0, size.width, size.height);
         if (this.video.width > 0 && this.video.height > 0) {
             context.drawImage(this.video, 0, 0, size.width, size.height);

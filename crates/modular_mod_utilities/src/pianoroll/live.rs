@@ -69,7 +69,7 @@ impl ModuleLiveState for PianorollLive {
 impl PianorollLive {
     /// The slice the oldest bin in the window holds.
     fn first(&self) -> i64 {
-        self.newest - (ROLL_BINS as i64 - 1)
+        self.newest.saturating_sub(ROLL_BINS as i64 - 1)
     }
 
     /// The ring slot holding slice `index`.
@@ -143,7 +143,7 @@ fn trace_json(live: &PianorollLive) -> Value {
             let mut runs: Vec<Value> = Vec::new();
             let mut run: Vec<Value> = Vec::new();
             for (i, (_, span)) in live.window(lane).enumerate() {
-                if span.low.is_nan() {
+                if !span.low.is_finite() || !span.high.is_finite() {
                     if !run.is_empty() {
                         runs.push(Value::Array(std::mem::take(&mut run)));
                     }

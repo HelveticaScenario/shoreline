@@ -49,12 +49,18 @@ Always set `MODULAR_BACKGROUND_LAUNCH=1` when launching the app (`pnpm start`, P
 
 ## Architecture
 
+`ARCHITECTURE.md` is the map of the whole app: its processes and threads, what happens when you press Update, and where each part lives. It links to a page for each larger area, kept beside that area's code. Read the map and the area's page before changing how something works.
+
+**Keep the pages true.** A change that alters what a page describes (a step in a flow, a boundary between parts, a rule, a file it names) updates that page in the same PR. An area that grows its own flows and rules gets an `ARCHITECTURE.md` beside its code, linked from the map. `src/shared/__tests__/architectureDocs.test.ts` fails when a page names a file that doesn't exist or the map misses a page. Pages stay short: how the parts fit together and why, never a tour of the code.
+
+Each page's **Covers** line lists the files and folders it describes; the page naming the closest path owns a file. A PR that changes covered code without changing its page fails CI until its description has a line saying why, such as `Architecture: no update needed, only styling changed`. Reread the page before writing that line. Tests and generated files don't count. A Claude Code hook (`scripts/architecture/stop-hook.mjs`) asks about each such page once per session, before the agent finishes.
+
 ### Data Flow
 
 1. **DSL execution** — A patch is Shoreline: TypeScript plus track labels (`bass$2: $saw('c2')`, which declare mixer tracks) and inline bindings (`$sine(seq := $`c e`)`). `@shoreline/lang` (`src/lang/`) is the single pure-ESM parser, validator, and lowering engine (`parseShoreline`, `lowerShoreline`) producing a TypeScript 7 `SpanMap` back to the patch; new syntax goes there. `shoreline-lsp` is the only compiler (`src/lsp/runtimeCompiler.ts`, TS 7 `transpileModule`): a run waits for a server that starts or restarts, for up to 30 s, and is retried once when the server stops under it (`src/main/languageService/compileRequests.ts`). Tests compile with the same code through `runPatch` (`src/main/dsl/__tests__/runPatch.ts`). `src/main/dsl/executor.ts` runs the compiled JavaScript in a `node:vm` context with an execution timeout, producing a `PatchGraph` JSON structure, and maps every position back to `.sl` via `PatchPositions` (`src/lang/sourceMap.ts`). The Live UI panels (`extractControls.ts`, `trackSourceEdit.ts`, `eqSourceEdit.ts`, `keyframesSourceEdit.ts`) parse directly with `@shoreline/lang`.
-2. **IPC transport** — PatchGraph sent from renderer to main process over Electron IPC (channels defined in `src/shared/ipcTypes.ts`), which calls `synthesizer.updatePatch(graph)`.
-3. **Validation** — Rust validates the graph on the main thread (`crates/modular/src/validation.rs`).
-4. **Audio thread** — Applied via lock-free command queue (rtrb SPSC) to the audio thread (`crates/modular/src/audio.rs`). Modules instantiated and processed here.
+2. **IPC transport** — The renderer sends the patch's source to the main process over Electron IPC (channels defined in `src/shared/ipcTypes.ts`), which compiles and executes it there.
+3. **Validation and building** — `synthesizer.preparePatchAsync(graph)` validates the graph (`crates/modular/src/validation/`) and builds its modules (`crates/modular/src/prepared_patch.rs`) on a worker thread.
+4. **Audio thread** — The finished patch crosses a lock-free command queue (rtrb SPSC) to the audio thread (`crates/modular/src/audio.rs`), which swaps it in and processes it. What it replaces returns through a garbage queue and is freed off the audio thread.
 5. **Scope data** — Audio thread writes to ring buffer; renderer polls via `get_scopes()` N-API call; Monaco editor draws oscilloscope overlays.
 
 ### Crate Structure
@@ -62,13 +68,13 @@ Always set `MODULAR_BACKGROUND_LAUNCH=1` when launching the app (`pnpm start`, P
 - **Layer 0 — Pure DSP & Patterns** (no `modular_derive` or `modular_runtime` dependency): `crates/modular_dsp_common/` (shared utilities, LUTs, scales/chords, unison), `crates/modular_pattern/` (mini-notation & pattern system), `crates/modular_drums_dsp/` (TR-808/909 circuit & SIMD DSP), `crates/modular_mi_dsp/` (Mutable Instruments DSP engines), `crates/modular_filters_fx_dsp/` (SVF, analog filters, APF, multimode core, Beads DSP).
 - **Layer 1 — Runtime & Proc-Macros**: `crates/modular_runtime/` (`Sampleable`, `types.rs`, `poly`, `block_port`, `block_input`, `bounds`, `params`, `patch.rs`, `module_docs.rs`) and `crates/modular_derive/` (proc macros for modules and outputs).
 - **Layer 2 — Shoreline Module Crates**: `crates/modular_mod_core/`, `crates/modular_mod_drums/`, `crates/modular_mod_filters/`, `crates/modular_mod_fx/`, `crates/modular_mod_mi/`, `crates/modular_mod_utilities/`.
-- **Layer 3 — Facade & Bindings**: `crates/modular_core/` (thin re-export facade, schema registration, benches, cross-category integration tests) and `crates/modular/` (N-API bindings `lib.rs`, audio callback `audio.rs`, validation `validation.rs`, MIDI `midi.rs`, command queue `commands.rs`).
+- **Layer 3 — Facade & Bindings**: `crates/modular_core/` (thin re-export facade, schema registration, benches, cross-category integration tests) and `crates/modular/` (N-API bindings `lib.rs`, audio callback `audio.rs`, validation `validation/`, MIDI `midi/`, command queue `commands.rs`).
 
 ### Frontend Structure
 
 - **`src/main/`** — Electron main process (`main.ts` checks the CPU can run the addon, then loads `app.ts`), DSL runtime (`dsl/executor.ts`, `dsl/factories.ts`, `dsl/GraphBuilder.ts`).
 - **`src/renderer/`** — React app (`App.tsx`), Monaco editor (`components/MonacoPatchEditor.tsx`, `components/monaco/`), UI components.
-- **Editor language features** — `shoreline-lsp` (`src/lsp/`, forked as an Electron `utilityProcess` by `src/main/languageService/supervisor.ts`) speaks standard LSP 3.17 directly to Monaco (`components/monaco/languageServer/languageClient.ts`) over a transferred `MessagePort`. Internally it wraps native TypeScript 7 (`tsc --lsp --stdio` + `API.fromLSPConnection`), `@shoreline/lang`, `@shoreline/prettier-plugin`, and `docs-index.json`, with zero TypeScript 5.9 or Prettier in the renderer. Tests run against the real server through `src/lsp/__tests__/lspTestHarness.ts` and `src/main/languageService/__tests__/languageServerHarness.ts`.
+- **Editor language features** — `shoreline-lsp` (`src/lsp/`, forked as an Electron `utilityProcess` by `src/main/languageService/supervisor.ts`) speaks standard LSP 3.17 directly to Monaco (`components/monaco/languageServer/languageClient.ts`) over a transferred `MessagePort`. Internally it wraps native TypeScript 7 (`tsc --lsp --stdio` + an API session attached to it), `@shoreline/lang`, `@shoreline/prettier-plugin`, and a docs index that main builds from the module schemas, with zero TypeScript 5.9 or Prettier in the renderer. Tests run against the real server through `src/lsp/__tests__/lspTestHarness.ts` and `src/main/languageService/__tests__/supervisorHarness.ts`.
 - **`src/preload/`** — Electron context isolation bridge.
 - **`src/shared/`** — Shared IPC types.
 
@@ -76,7 +82,7 @@ Always set `MODULAR_BACKGROUND_LAUNCH=1` when launching the app (`pnpm start`, P
 
 ### Thread Safety (violating these causes UB or crashes)
 
-- **NEVER** call `Sampleable` trait methods from the main thread.
+- **NEVER** call `Sampleable` trait methods on a module once it has been sent to the audio thread.
 - **NEVER** clone module `Arc`s and send them across threads.
 - **NEVER** access `Patch::sampleables` from outside `AudioProcessor`.
 - **ALWAYS** use the command queue for main-to-audio communication.
@@ -84,7 +90,7 @@ Always set `MODULAR_BACKGROUND_LAUNCH=1` when launching the app (`pnpm start`, P
 ### Real-Time Audio Thread
 
 - **No heap allocation on the audio thread.** No `Vec::new`, `Box::new`, `String`, `HashMap`, `.clone()` of heap types in `process` or anything it calls.
-- **Allocate in `init` or param deserialization** (both run on the main thread). `process` should only operate on pre-allocated memory.
+- **Allocate in `init` or param deserialization** (both run off the audio thread, usually on a worker). `process` should only operate on pre-allocated memory.
 - Store initialized data on the params struct with `#[serde(skip)] #[schemars(skip)]` for fields hidden from serialization.
 - Once deserialization is complete, treat the params object as immutable — `process` reads but never mutates it.
 
@@ -93,12 +99,12 @@ Always set `MODULAR_BACKGROUND_LAUNCH=1` when launching the app (`pnpm start`, P
 A module has three places to put logic. Pick by **how often the inputs change** and **what's resolved yet**. Lifecycle order on every patch update is:
 
 ```
-init (construct, main thread) → transfer_state_from → connect → on_patch_update → … → update (per sample)
+init (construct, off the audio thread) → transfer_state_from → connect → on_patch_update → … → update (per sample)
 ```
 
 | Hook                                     | Opt-in                                          | When/thread                                                                          | Put here                                                                                                                                                                                             |
 | ---------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fn init(&mut self, sample_rate: f32)`   | `has_init` flag                                 | Once at construction, main thread, **may allocate**                                  | Heap allocation; one-time seeding of runtime state (phases, RNG); **sample-rate-only** derived constants.                                                                                            |
+| `fn init(&mut self, sample_rate: f32)`   | `has_init` flag                                 | Once at construction, off the audio thread, **may allocate**                         | Heap allocation; one-time seeding of runtime state (phases, RNG); **sample-rate-only** derived constants.                                                                                            |
 | `fn on_patch_update(&mut self)`          | `patch_update` flag + `impl PatchUpdateHandler` | After every patch update, once all modules are connected, audio thread, **no alloc** | **Param-derived** constant caches; anything needing the resolved graph (connected modules, `Wav::sample_rate()` — resolves in `connect()`). No `sample_rate` arg, so capture it in `init` if needed. |
 | `fn update(&mut self, sample_rate: f32)` | —                                               | Every sample, audio thread, hot path, **no alloc**                                   | Only work that reads a live signal (`PolySignal::get_value`/`value_or` — may be a cable varying per sample) or evolving state. Never recompute lifetime-constant work here — hoist it.               |
 
@@ -142,8 +148,9 @@ Use it to verify the "no heap allocation on the audio thread" rule above. Notes:
 ### Adding/Changing Module Params
 
 1. Update param structs + DSP in `crates/modular_mod_*/src/**/*.rs` (and Layer 0 `crates/modular_*_dsp/src/**/*.rs` for pure DSP kernels).
-    - Put `#[params]` above the params struct's `#[derive(...)]` and document every field with `#[input("description", …)]` (never `///`). Signal fields need `type` (`audio`, `control`, `pitch`, `frequency`, `gate`, `trig`). `range` is the usable range shown in the docs: values past it are clamped, rejected or do nothing more, and either side may be open (`(0.0, ..)`). `control_range` is a control's slider span, required when `range` is open. A default that depends on other params adds `default_doc`, the default in words (`"0 if decay is set, otherwise 5"`), which the docs show in place of the number. Outputs are documented only in `#[output("name", "description", type = …)]`, where `type` is `cv`, `gate` or `trig`.
+    - Put `#[params]` above the params struct's `#[derive(...)]` and document every field with `#[input("description", …)]` (never `///`). Signal fields need `type` (`audio`, `control`, `pitch`, `frequency`, `gate`, `trig`). `range` is the usable range shown in the docs: values past it are clamped, rejected or do nothing more, and either side may be open (`(0.0, ..)`). `control_range` is a control's slider span, required when `range` is open. A default that depends on other params adds `default_doc`, the default in words (`"0 if decay is set, otherwise 5"`), which the docs show in place of the number. Outputs are documented only in `#[output("name", "description", type = …)]`, where `type` is `cv`, `pitch` (a V/Oct output, which pitch and frequency inputs prefer), `gate` or `trig`.
     - The docs list params and outputs in declaration order, so declare them in the order a musician reads them, positional params first in call order (`tests/input_metadata.rs` checks the positionals).
+    - An optional gate that belongs to a pitch input takes `gate_from = <input>`: left out of a patch, the DSL patches it to the `_gate` of the module playing that input, lane for lane, when every lane comes from one (`$midiCV`, a pattern); `undefined` leaves it unpatched (`$arp`).
     - Descriptions are short and musical. They don't restate what the editor already shows beside them: the range, the default or the V/Oct unit.
 2. Wire schema/validators in category modules (e.g., `oscillators/mod.rs` via `install_constructors` / `install_param_validators`).
 3. Rebuild N-API (`pnpm build-native`) to refresh `crates/modular/index.d.ts`.
@@ -162,6 +169,7 @@ A module's reference docs are one `const NAME_DOCS: ModuleDocs` beside it (`crat
 - `categories`;
 - `sections`: titled body, `DocTable` and examples, only for real reference material such as a syntax guide;
 - `examples`: titled patches that run as written, formatted as the editor's Format Document prints them (Prettier with `DEFAULT_PRETTIER_OPTIONS`). A multi-line example is an indented raw string opening on its own line; the schema strips the indent.
+- Examples never clip. The output reaches full scale at ±20 V (`OUTPUT_FULL_SCALE_VOLTS`), so one ±5 V voice has 12 dB of headroom, but chords, unison stacks, resonant filters, reverbs and products of two signals pass it. Keep every track's peak below 20 V, judged over at least 16 s, with chords played or MIDI notes held where the example takes them, by lowering the track with `.track({ gain })` (5 is unity, 4.5 halves the level, 4 quarters it). This holds for every patch the app shows: module and global docs, the guide, and the cheat sheet. The one exception is an example whose point is catching overload (`$softClip` at the end of the chain): its tracks may pass 20 V as long as what reaches the output stays within full scale.
 
 Monaco shows the description, sections and first example; the Docs panel's Modules page shows everything. A global's docs take the same shape in its `GLOBALS` entry (`src/shared/dsl/globalDocs.ts`), beside its TypeScript declarations, and the Globals page shows them; a module the DSL builds from other modules (`$delay`, `$super`) takes it in `src/shared/dsl/dslModuleDocs.ts`, and the Modules page lists it beside the rest. `referenceDocs.test.ts` checks every module's and global's docs for this shape and each example's formatting, and `generatedExampleValidity.test.ts` runs every example.
 
@@ -177,7 +185,7 @@ Monaco shows the description, sections and first example; the Docs panel's Modul
 
 ### Reserved Member Names
 
-When adding methods to `BaseCollection`, `Collection`, `CollectionWithRange`, `DeferredCollection`, or patterns (`PATTERN_METHODS` in `src/main/dsl/miniNotation/index.ts`), add the method name to `RESERVED_MEMBER_NAMES` in `crates/reserved_member_names.rs`. This is the single source of truth shared by the Rust proc-macro and, via NAPI, the TypeScript tests that check the list against the classes.
+When adding methods to `BaseCollection`, `Collection`, `CollectionWithRange`, `DeferredCollection`, or patterns (`PATTERN_METHODS` in `src/main/dsl/miniNotation/index.ts`), add the method name to `RESERVED_MEMBER_NAMES` in `crates/reserved_member_names.rs` (the pattern methods `groove`, `lanes` and `velocity` are exempt). This is the single source of truth shared by the Rust proc-macro and, via NAPI, the TypeScript tests that check the list against the classes.
 
 The list limits module names. Every module whose first argument is a signal is a chain method of collections (`$lpf` as `sig.lpf(...)`, `$mi.chorus` as `sig.mi.chorus(...)`), so the first segment of a module's name after its `$` cannot be reserved: `#[module]` rejects `$track` and `$track.soft`. A pattern is the `$cycle` that plays it and has every collection member beside its own methods, so those names are reserved too; `$cycle` itself is exempt, as the module a pattern's `.cycle(...)` calls. A module's outputs sit behind an underscore (`seq._gate`), so an output may take any name. A module the DSL exposes starts with `$`, an internal one with `_`.
 
@@ -186,6 +194,15 @@ The list limits module names. Every module whose first argument is a signal is a
 - Break files over ~400 lines into smaller domain-specific modules.
 - Patch graphs are the contract — update Rust types in `modular_runtime::types` (re-exported as `modular_core::types`), not TypeScript.
 - Prefer Electron APIs over web/React APIs when either could solve a task.
+
+### Visual Design
+
+Shoreline uses the **Phosphor Chalk** design language: dark, soft, and inviting. Chromatic accents stay restrained (`OKLCH C <= 0.145`, `L ≈ 0.67–0.83`) so colors feel soft, matte, and luminous against pure achromatic dark grounds (`#0a0a0a`, `#111111`, `#161616`, `#1c1c1c`, `#262626`). UI chrome runs on a `14px` monospace base (`--text-base`), no text smaller than `11px` (`--text-xs`), controls `22px`, `28px` or `32px` tall (`--control-sm`, `--control-md`, `--control-lg`), soft `4px` corners (`--radius-md`), and critical alerts use muted crimson (`--status-danger-fill` paired with `--status-danger-ink`).
+
+- **Use UI primitives first.** Build dialogs, banners, callouts, buttons, icon buttons, badges, tabs, segmented controls, and form fields from `src/renderer/components/ui/` (`Dialog`, `Banner`, `Callout`, `Button`, `IconButton`, `Badge`, `SegmentedControl`, `Tabs`, `TextInput`, `Select`, `Checkbox`, with `Dialog`, `Select`, `Tabs`, `SegmentedControl`, and `Checkbox` built on `@base-ui/react`) instead of rolling bespoke backdrops, button styles, or modal headers.
+- **Use semantic design tokens only.** All colors, typography sizes, spacing steps, radii, shadows, z-index layers, and tints live in `src/renderer/design/tokens.ts` (Monaco, Canvas, overlays) and `src/renderer/design/tokens.css` (DOM), with the shared 9-hue chalk palette in `src/shared/palette.ts`. Never write raw color literals, raw `font-size`/`border-radius`/`box-shadow` values, or ad-hoc `color-mix()` calls in component stylesheets or TSX.
+- **Respect contrast and surface rules.** All readable text uses `--text-primary` (`#cccccc`), `--text-secondary` (`#8f8f8f`), or `--text-tertiary` (`#808080`); `--text-muted` (`#555555`) is reserved for disabled states and non-essential decorative chrome. Text on filled chalk surfaces uses `--text-inverse` (`#0a0a0a`), never white; `--status-danger-fill` pairs exclusively with `--status-danger-ink`.
+- **Keep the guardrails green.** `src/renderer/design/tokens.test.ts` enforces TS/CSS token lockstep, OKLCH chroma/lightness bounds, WCAG 2.2 AA contrast (`>= 4.5:1`), zero raw color literals across CSS and TSX, tokenized typography/radii/shadows/tints, and no bespoke modal backdrops. Run it after any UI change.
 
 ### Comments
 
@@ -220,9 +237,11 @@ Entries are reviewed in the PR diff; the release PR collects them. Before mergin
 
 Nothing is committed to master except through a PR. On every push to master, the Release PR workflow runs `scripts/release/prepare.mjs` and keeps a `Release vX.Y.Z` PR (branch `release/next`) up to date: it batches the pending entries into `.changes/vX.Y.Z.md`, regenerates `CHANGELOG.md`, and sets `package.json`'s version. Merging that PR ships the release: `release.yml` creates a draft GitHub release whose notes are that version's entries, builds every platform into it, and publishes it once all uploads succeed. To force a specific version (e.g. `v1.0.0`), commit `.changes/release-as` containing it; the next prepare consumes it.
 
+Every other push to master publishes a canary (`canary.yml`): a GitHub prerelease versioned `X.Y.Z-canary<seconds>`, where `seconds` is the commit's Unix time and `X.Y.Z` is the version the pending entries would release, or that of a published canary when that is higher. Merges that land while a canary builds share the next one, and only the ten newest are kept. A canary is a separate app, Shoreline Canary, which installs beside Shoreline with its own profile and icon and updates only to newer canaries. Its identity comes from the `name` and `productName` that `prepare.mjs --canary` writes to `package.json`, so take the app's name from there, never a literal. It updates from its own release's assets (`src/main/updateFeed.ts`), because update.electronjs.org serves only full releases. Both workflows build through `build-app.yml`.
+
 ## Tooling
 
-- **Node 24.12.0 / pnpm 10.25.0** pinned via Volta and `packageManager`. `pnpm-workspace.yaml` uses `nodeLinker: hoisted` (shared content-addressable store via CoW clones/hardlinks, while keeping per-worktree `node_modules` self-contained for Electron Forge, `patch-electron-plist`, and sandboxed agents), `confirmModulesPurge: false`, and `managePackageManagerVersions: false`. Worktree setup (`.config/wt.toml`) runs `pnpm install --frozen-lockfile --prefer-offline`.
+- **Node 26.15.0 / pnpm 12.28.0** pinned in `mise.toml`, which local setups and CI both install with mise; pnpm's pin is repeated in `packageManager`, so bump the two together. `pnpm-workspace.yaml` uses `nodeLinker: hoisted` (shared content-addressable store via CoW clones/hardlinks, while keeping per-worktree `node_modules` self-contained for Electron Forge, `patch-electron-plist`, and sandboxed agents), `pmOnFail: ignore` (pnpm never downloads the pinned version itself), and `allowBuilds` (the only dependencies whose build scripts run). pnpm 12 rejects any setting in `pnpm-workspace.yaml` it does not recognize. Worktree setup (`.config/wt.toml`) runs `pnpm install --frozen-lockfile --prefer-offline`.
 - **Rust edition 2024**.
 - **Release targets**: macOS arm64 + x64, Windows x64, Linux x64. x86_64 builds assume `x86-64-v2` (root `.cargo/config.toml`), so benchmark that build, never `-C target-cpu=native`.
 - **sccache** (when it is the rustc wrapper) runs in client-side mode via `[env]` in the root `.cargo/config.toml`, so killing a build cannot drain the shared server's jobserver tokens. Keep that setting; sccache ignores it while `SCCACHE_ERROR_LOG` is set. If builds still sit at 0% CPU on every worktree, run `sccache --stop-server`, which restores the pool.

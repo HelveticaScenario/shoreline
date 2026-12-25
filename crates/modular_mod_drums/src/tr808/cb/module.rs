@@ -57,8 +57,8 @@ const CB808_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Cowbell riff",
             code: r#"
-                kick: $tr808.kick($`c*4`)
-                cowbell: $tr808.cowbell($`~ c ~ c c ~ c ~`)
+                kick: $tr808.kick($`x*4`)
+                cowbell: $tr808.cowbell($`~ x ~ x x ~ x ~`)
             "#,
         },
         DocExample {

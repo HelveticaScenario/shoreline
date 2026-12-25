@@ -7,6 +7,9 @@
  */
 import vm from 'node:vm';
 import {
+    SL_ENTER_FN,
+    SL_IN_FN,
+    SL_LEAVE_FN,
     SL_MIXER_FN,
     SL_TRACK_FN,
     unwrittenMixerMessage,
@@ -24,7 +27,7 @@ import {
 } from './GraphBuilder';
 import { createTrackTap } from './trackTap';
 
-/** Defines `__sl_track` and the track names on the patch's global. */
+/** Defines the functions lowered code calls, and the track names on the patch's global. */
 export function installTracks(
     sandbox: vm.Context,
     builder: GraphBuilder,
@@ -37,15 +40,20 @@ export function installTracks(
             sandbox,
         ) as string[],
     );
-    for (const {
-        label: { name },
-        labelStart,
-    } of tracks) {
-        if (name in sandbox || builtins.has(name)) {
-            throw new Error(
-                `track ${name} has the name of a DSL global, so it cannot be bound${lineSuffix(positions.at(labelStart))}`,
-            );
+    const installedNames = new Set<string>();
+    const defineTrackGetter = (name: string, labelStart?: number): void => {
+        if (installedNames.has(name)) {
+            return;
         }
+        if (name in sandbox || builtins.has(name)) {
+            if (labelStart !== undefined) {
+                throw new Error(
+                    `track ${name} has the name of a DSL global, so it cannot be bound${lineSuffix(positions.at(labelStart))}`,
+                );
+            }
+            return;
+        }
+        installedNames.add(name);
         Object.defineProperty(sandbox, name, {
             configurable: false,
             enumerable: false,
@@ -60,6 +68,12 @@ export function installTracks(
                 );
             },
         });
+    };
+    for (const {
+        label: { name },
+        labelStart,
+    } of tracks) {
+        defineTrackGetter(name, labelStart);
     }
     // `__sl_mixer` takes the tracks whose value the patch reads as always a
     // bus or a group, and `__sl_track` every other.
@@ -77,18 +91,33 @@ export function installTracks(
                     if (mixer && !written) {
                         throw new Error(unwrittenMixerMessage(mixer));
                     }
-                    builder.outputResolver.withCall(
-                        [[RECEIVER_SLOT, value, 'cv']],
-                        () =>
-                            builder.addTrack(
-                                label,
-                                value,
-                                positions.at(labelStart),
-                            ),
+                    builder.withBinding(label.name, () =>
+                        builder.outputResolver.withCall(
+                            [[RECEIVER_SLOT, value, 'cv']],
+                            () =>
+                                builder.addTrack(
+                                    label,
+                                    value,
+                                    positions.at(labelStart),
+                                ),
+                        ),
                     );
                 });
                 return value;
             },
+            writable: false,
+        });
+    }
+    for (const [fn, value] of Object.entries({
+        [SL_ENTER_FN]: (name: string): void => builder.enterBinding(name),
+        [SL_IN_FN]: <T>(name: string, run: () => T): T =>
+            builder.withBinding(name, run),
+        [SL_LEAVE_FN]: (): void => builder.enterBinding(null),
+    })) {
+        Object.defineProperty(sandbox, fn, {
+            configurable: false,
+            enumerable: false,
+            value,
             writable: false,
         });
     }

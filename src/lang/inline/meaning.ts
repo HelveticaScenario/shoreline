@@ -5,6 +5,8 @@ import type {
     VariableDeclaration,
     VariableDeclarator,
 } from '../ast';
+import { bindingAtOffset } from '../controls/bindingGroups';
+import { findControlCalls } from '../controls/controlCalls';
 import {
     evaluate,
     timeline,
@@ -247,6 +249,23 @@ export function keepsMeaning(
     const names = functionUses(value, scopes);
     if (!container || uses.length === 0 || names.super) {
         return false;
+    }
+    if (container === program) {
+        const hasAutoControl = findControlCalls(program).some(
+            ({ autoBinding, call }) =>
+                autoBinding !== undefined &&
+                call.start >= value.start &&
+                call.end <= value.end,
+        );
+        if (
+            hasAutoControl &&
+            uses.some(
+                (use) =>
+                    bindingAtOffset(program, use.start)?.node !== statement,
+            )
+        ) {
+            return false;
+        }
     }
     const facts = new PatchFacts(program, scopes);
     if (facts.readsNamesInText) {

@@ -23,7 +23,11 @@ describe('the pan knob', () => {
         const { mixer, calls, text } = mixerOn(SOURCE, tracks());
         mixer.knobs.change('lead', 'pan', 2.5, false);
         expect(calls).toEqual([
-            ['pan-lead', '_smoothControl', { max: 5, min: -5, value: 2.5 }],
+            [
+                'pan-lead',
+                '_smoothControl',
+                [{ op: 'set', path: ['value'], value: 2.5 }],
+            ],
         ]);
         expect(mixer.store.output('lead')?.pan?.value).toBe(2.5);
         frames.next();
@@ -78,7 +82,11 @@ describe('a send dial', () => {
         const { mixer, calls, text } = mixerOn(SOURCE, tracks());
         mixer.knobs.commit('lead', 'send:fx', 1.5, false);
         expect(calls).toEqual([
-            ['send-lead-fx', '_smoothControl', { max: 5, min: 0, value: 1.5 }],
+            [
+                'send-lead-fx',
+                '_smoothControl',
+                [{ op: 'set', path: ['value'], value: 1.5 }],
+            ],
         ]);
         expect(mixer.store.output('lead')?.sends?.[0].value).toBe(1.5);
         expect(text()).toBe(

@@ -83,10 +83,12 @@ function printTypeCast(
 function withShorelineSyntax(printer: Printer): Printer {
     return {
         ...printer,
-        getVisitorKeys: (node, keys) =>
-            node.type === 'TSTypeCastExpression'
-                ? ['expression', 'typeAnnotation']
-                : printer.getVisitorKeys!(node, keys),
+        getVisitorKeys: (node, keys) => {
+            if (node.type === 'TSTypeCastExpression') {
+                return ['expression', 'typeAnnotation'];
+            }
+            return printer.getVisitorKeys!(node, keys);
+        },
         print(path, options, print, args) {
             const node = path.node as OpenNode;
             const patternQuote = node[RAW_PATTERN_QUOTE];

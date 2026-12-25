@@ -67,7 +67,7 @@ export function dslModules(schemas: readonly ModuleSchema[]): FunctionDoc[] {
                         title: 'A super saw',
                     },
                     {
-                        code: "pad: $super(\n  'c3:m9',\n  (freq, { phaseOffset }) =>\n    $pulse(freq, { phaseOffset }).lpf('c6'),\n  { unison: 3, detune: 0.3 },\n)",
+                        code: "pad: $super(\n  'c3:m9',\n  (freq, { phaseOffset }) =>\n    $pulse(freq, { phaseOffset }).lpf('c6'),\n  { unison: 3, detune: 0.3 },\n).track({ gain: 4 })",
                         title: 'A filtered pulse chord',
                     },
                     {

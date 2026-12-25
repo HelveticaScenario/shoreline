@@ -98,6 +98,8 @@ function buildSignalSiteTables(
                 assets[index] = 'wav';
             } else if (param?.def === 'Dx7Voice') {
                 assets[index] = 'syx';
+            } else if (param?.def === 'Drawing') {
+                assets[index] = 'drawing';
             }
         });
         if (Object.keys(assets).length > 0) {
@@ -107,9 +109,9 @@ function buildSignalSiteTables(
             tables.roots[qualifiedMultiOutputInterfaceName(schema)] =
                 resolvableOutputs(schema);
         }
-        // A pattern is the root of its `$cycle`.
+        // A pattern or a kit's `$cycle` outputs is a root of `$cycle`.
         if (schema.name === '$cycle') {
-            for (const type of PATTERN_TYPES) {
+            for (const type of [...PATTERN_TYPES, 'KitOutputs']) {
                 tables.roots[type] = resolvableOutputs(schema);
             }
         }

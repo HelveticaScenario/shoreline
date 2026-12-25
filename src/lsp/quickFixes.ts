@@ -44,11 +44,12 @@ async function diagnosticFixes(
     checker: CheckerContext | null,
 ): Promise<CodeAction[]> {
     const fixes = await Promise.all(
-        diagnostics.map(async (diagnostic) =>
-            diagnostic.code === DIAGNOSTIC_CODES.PATTERN_QUOTE
-                ? patternQuoteFix(doc, diagnostic)
-                : spellingFix(doc, diagnostic, checker),
-        ),
+        diagnostics.map(async (diagnostic) => {
+            if (diagnostic.code === DIAGNOSTIC_CODES.PATTERN_QUOTE) {
+                return patternQuoteFix(doc, diagnostic);
+            }
+            return spellingFix(doc, diagnostic, checker);
+        }),
     );
     return fixes.filter((fix) => fix !== null);
 }

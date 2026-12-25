@@ -142,14 +142,28 @@ function optionsText(
     return `Options: ${items.join('; ')}.`;
 }
 
+/** The type of a signature's trailing `config` argument and whether it may be left out. */
+export interface SignatureConfig {
+    type: string;
+    optional: boolean;
+}
+
+/** `config`'s argument as a signature lists it, typed `type`. */
+export function configArg(config: SignatureConfig, type = config.type): string {
+    return `config${config.optional ? '?' : ''}: ${type}`;
+}
+
 /**
  * Build the trailing `config?: { ... }` argument shared by the factory-function
- * and chain-method renderers: every non-positional param, plus an optional
- * `id`. `config` is required only when some non-positional param is required.
- * Returns the rendered argument and the nested `@param config` doc lines.
+ * and chain-method renderers: every non-positional param not in `omitParams`.
+ * `config` is required only when some non-positional param is required.
+ * Returns the config's type and the nested `@param config` doc lines.
  */
-function buildConfigArg(moduleSchema: Schema): {
-    arg: string;
+function buildConfigArg(
+    moduleSchema: Schema,
+    omitParams: readonly string[],
+): {
+    config: SignatureConfig | null;
     paramDocs: string[];
 } {
     const { paramsSchema } = moduleSchema;
@@ -165,7 +179,7 @@ function buildConfigArg(moduleSchema: Schema): {
     const paramDocs: string[] = [];
 
     for (const key of allParamKeys) {
-        if (positionalKeys.has(key)) {
+        if (positionalKeys.has(key) || omitParams.includes(key)) {
             continue;
         }
         const propSchema = schemaProperties?.[key];
@@ -189,7 +203,9 @@ function buildConfigArg(moduleSchema: Schema): {
         }
     }
 
-    configProps.push(`id?: string`);
+    if (configProps.length === 0) {
+        return { config: null, paramDocs };
+    }
 
     const configType = `{ ${configProps.join('; ')} }`;
 
@@ -198,8 +214,10 @@ function buildConfigArg(moduleSchema: Schema): {
         (key: string) =>
             !positionalKeys.has(key) && schemaRequired.includes(key),
     );
-    const configOptional = hasRequiredConfigProps ? '' : '?';
-    return { arg: `config${configOptional}: ${configType}`, paramDocs };
+    return {
+        config: { optional: !hasRequiredConfigProps, type: configType },
+        paramDocs,
+    };
 }
 
 /**
@@ -218,8 +236,10 @@ export function buildSignature(
     opts: {
         positionalStart: number;
         leadDocLines?: string[];
+        /** Config params the signature leaves out. */
+        omitParams?: readonly string[];
     },
-): { args: string[]; docLines: string[] } {
+): { args: string[]; docLines: string[]; config: SignatureConfig | null } {
     const { paramsSchema } = moduleSchema;
     const schemaProperties = paramsSchema.properties as
         Record<string, JSONSchema | undefined> | undefined;
@@ -276,13 +296,18 @@ export function buildSignature(
         }
     }
 
-    const { arg: configArg, paramDocs } = buildConfigArg(moduleSchema);
-    args.push(configArg);
-    if (paramDocs.length > 0) {
-        docLines.push(`@param config Configuration object`);
-        docLines.push(...paramDocs);
-    } else {
-        docLines.push(`@param config Configuration object`);
+    const { config, paramDocs } = buildConfigArg(
+        moduleSchema,
+        opts.omitParams ?? [],
+    );
+    if (config !== null) {
+        args.push(configArg(config));
+        if (paramDocs.length > 0) {
+            docLines.push(`@param config Configuration object`);
+            docLines.push(...paramDocs);
+        } else {
+            docLines.push(`@param config Configuration object`);
+        }
     }
     if (moduleSchema.experimental) {
         docLines.push('@experimental');
@@ -296,7 +321,7 @@ export function buildSignature(
         docLines.push(`@returns ${doc}`);
     }
 
-    return { args, docLines };
+    return { args, config, docLines };
 }
 
 /** The literal type of `values`, quoted as the schema's enums render. */
@@ -309,6 +334,9 @@ function withConfig(
     args: string[],
     edit: (config: string) => string,
 ): string[] {
+    if (args.length === 0 || !args[args.length - 1].startsWith('config')) {
+        return args;
+    }
     return [...args.slice(0, -1), edit(args[args.length - 1])];
 }
 

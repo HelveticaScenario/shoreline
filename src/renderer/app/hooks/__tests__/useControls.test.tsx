@@ -16,9 +16,13 @@ import {
     DRAG_STEPS,
     parse,
 } from '../../__tests__/dragChecks';
+import { boundTextModel } from '../../../session/__tests__/boundTextModel';
 import { NO_PATCH_UI, type RunningPatchUi } from '../../patchUi';
 import { useControlActions, useControlViews } from '../useControls';
 import { CODE_STYLE } from '../../../../lang/edits/__tests__/codeStyle';
+import type { SessionControlApplyEvent } from '../../../../shared/sessionTypes';
+import { setSessionSnapshot } from '../../../session/sessionBridge';
+import { setSessionEditorBinding } from '../../../session/sessionEditorBinding';
 
 const SOURCE = `$slider('cutoff', 0.5, 0, 1)
 $slider('pitch', "440hz", "100hz", "2000hz")
@@ -61,7 +65,7 @@ const RUNNING = {
 
 /** A panel over `source`, its views following every edit of the model. */
 function panelOn(source: string, patchUi: RunningPatchUi = NO_PATCH_UI) {
-    const document = realTextModel(source);
+    const document = boundTextModel(source);
     const { model } = document;
     const onUse = vi.fn();
     const inEditor: unknown[] = [];
@@ -315,4 +319,240 @@ test('jumping to a control puts the caret at its call, with the focus', () => {
     const { inEditor, shown, slider } = panelOn(SOURCE);
     shown.jumpTo(slider('pitch').callStart);
     expect(inEditor).toEqual([{ column: 1, lineNumber: 2 }, 'focus']);
+});
+
+test('reads and writes controls when bufferId is a non-path source id', () => {
+    const patch = [
+        `const drumG = $cGroup('drums', { collapsed: false })`,
+        `kick: {`,
+        `    const g = $cGroup('kick', { group: drumG })`,
+        `    $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5, g) })`,
+        `}`,
+    ].join('\n');
+    const { model, text } = realTextModel(
+        patch,
+        'file:///workspace/song.sl.mts',
+    );
+    const shown = {} as ReturnType<typeof useControlViews> &
+        ReturnType<typeof useControlActions>;
+    function ControlsPanel() {
+        const controls = useControlViews('uuid-source-1', patch, NO_PATCH_UI);
+        const actions = useControlActions({
+            codeStyle: CODE_STYLE,
+            editorInstance: {
+                getModel: () => model,
+            } as Partial<editor.IStandaloneCodeEditor> as editor.IStandaloneCodeEditor,
+            onUse: () => {},
+            setButtonValue: () => {},
+            setSliderValue: () => {},
+            views: controls.views,
+        });
+        Object.assign(shown, controls, actions);
+        return null;
+    }
+    mount(createElement(ControlsPanel));
+    expect(shown.views.sliders).toHaveLength(1);
+    expect(shown.views.sliders[0].group).toEqual(['drums', 'kick']);
+    shown.changeSlider(shown.views.sliders[0].callStart, 1.5, 'commit');
+    expect(text()).toContain(`$slider('decay', 1.5, 0, 5, g)`);
+});
+
+test('toggles and undoes automatic binding cGroup collapse via // @collapsed', () => {
+    const patch = [
+        `drums: $group()`,
+        `kick$drums: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
+    ].join('\n');
+    const { model, text, undo } = realTextModel(
+        patch,
+        'file:///workspace/song.sl.mts',
+    );
+    const shown = {} as ReturnType<typeof useControlViews> &
+        ReturnType<typeof useControlActions>;
+    function ControlsPanel({ code }: { code: string }) {
+        const controls = useControlViews('uuid-source-2', code, NO_PATCH_UI);
+        const actions = useControlActions({
+            codeStyle: CODE_STYLE,
+            editorInstance: {
+                getModel: () => model,
+            } as Partial<editor.IStandaloneCodeEditor> as editor.IStandaloneCodeEditor,
+            onUse: () => {},
+            setButtonValue: () => {},
+            setSliderValue: () => {},
+            views: controls.views,
+        });
+        Object.assign(shown, controls, actions);
+        return null;
+    }
+    const render = (code: string) =>
+        mount(createElement(ControlsPanel, { code }));
+    render(patch);
+    model.onDidChangeContent(() => render(model.getValue()));
+
+    expect(shown.groups.map((g) => [g.group, g.label, g.collapsed])).toEqual([
+        [[], 'drums', false],
+        [['drums'], 'kick', false],
+    ]);
+    shown.toggleGroup(shown.groups[1], true);
+    expect(text()).toBe(
+        [
+            `drums: $group()`,
+            `// @collapsed`,
+            `kick$drums: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
+        ].join('\n'),
+    );
+    rest(60);
+    expect(shown.groups.map((g) => [g.group, g.label, g.collapsed])).toEqual([
+        [[], 'drums', false],
+        [['drums'], 'kick', true],
+    ]);
+    shown.toggleGroup(shown.groups[1], false);
+    expect(text()).toBe(patch);
+    undo();
+    expect(text()).toContain('// @collapsed\nkick$drums:');
+    undo();
+    expect(text()).toBe(patch);
+});
+
+test('streams throttled live slider moves, acquires/releases lock, and commits once on mouse-up', () => {
+    const liveEvents: SessionControlApplyEvent[] = [];
+    const lockEvents: Array<{
+        bufferPath: string;
+        controlId: string;
+        locked: boolean;
+    }> = [];
+    const syncedPaths: string[] = [];
+
+    const previousApi = window.electronAPI;
+    window.electronAPI = {
+        ...previousApi,
+        session: {
+            sendLiveControl: async (ev: SessionControlApplyEvent) => {
+                liveEvents.push(ev);
+            },
+            setControlLock: async (
+                bufferPath: string,
+                controlId: string,
+                locked: boolean,
+            ) => {
+                lockEvents.push({ bufferPath, controlId, locked });
+            },
+        },
+    } as unknown as typeof window.electronAPI;
+    setSessionEditorBinding({
+        applyCodePreviewEdits: () => false,
+        encodeRelPos: () => undefined,
+        getModelText: () => null,
+        resolveRelPos: () => null,
+        resyncModel: () => {},
+        syncLocalPreviewToYjs: (bufferId) => {
+            syncedPaths.push(bufferId);
+            return true;
+        },
+    });
+    act(() => {
+        setSessionSnapshot({
+            clockOffsetMs: 0,
+            fileTree: [],
+            hostName: 'Host',
+            peers: [
+                { color: '#5ec2f2', id: 'peer-1', name: 'Host', role: 'host' },
+            ],
+            role: 'host',
+            roomCode: 'LIVE',
+            selfId: 'peer-1',
+            selfName: 'Host',
+            status: 'connected',
+            workspaceRoot: '/workspace',
+        });
+    });
+
+    try {
+        const src = `$slider('cutoff', 0.5, 0, 1)\n`;
+        const { model } = realTextModel(src, 'file:///workspace/song.sl');
+        const shown = {} as ReturnType<typeof useControlViews> &
+            ReturnType<typeof useControlActions>;
+        function SessionPanel() {
+            const controls = useControlViews('a', src, RUNNING);
+            const actions = useControlActions({
+                codeStyle: CODE_STYLE,
+                editorInstance: {
+                    getModel: () => model,
+                } as Partial<editor.IStandaloneCodeEditor> as editor.IStandaloneCodeEditor,
+                onUse: () => {},
+                setButtonValue: () => {},
+                setSliderValue: () => {},
+                views: controls.views,
+            });
+            Object.assign(shown, controls, actions);
+            return null;
+        }
+        mount(createElement(SessionPanel));
+        const cutoff = shown.views.sliders[0];
+
+        // First move acquires lock and immediately streams leading-edge live event
+        shown.changeSlider(cutoff.callStart, 0.6, 'move');
+        expect(lockEvents).toEqual([
+            { bufferPath: 'song.sl', controlId: 'slider:cutoff', locked: true },
+        ]);
+        expect(liveEvents).toEqual([
+            {
+                bufferPath: 'song.sl',
+                group: [],
+                kind: 'slider',
+                label: 'cutoff',
+                live: true,
+                value: 0.6,
+            },
+        ]);
+        expect(syncedPaths).toEqual([]);
+
+        // Rapid intermediary moves are throttled and still do not sync to Yjs
+        shown.changeSlider(cutoff.callStart, 0.7, 'move');
+        shown.changeSlider(cutoff.callStart, 0.8, 'move');
+        expect(liveEvents).toHaveLength(1);
+        expect(syncedPaths).toEqual([]);
+
+        // Trailing edge fires after throttle interval
+        rest(40);
+        expect(liveEvents).toHaveLength(2);
+        expect(liveEvents[1]).toMatchObject({
+            kind: 'slider',
+            live: true,
+            value: 0.8,
+        });
+
+        // Commit syncs to Yjs ONCE, sends reliable final live:false event, and releases lock
+        shown.changeSlider(cutoff.callStart, 0.85, 'commit');
+        expect(syncedPaths).toEqual(['/workspace/song.sl']);
+        expect(liveEvents[liveEvents.length - 1]).toEqual({
+            bufferPath: 'song.sl',
+            group: [],
+            kind: 'slider',
+            label: 'cutoff',
+            live: false,
+            value: 0.85,
+        });
+        expect(lockEvents[lockEvents.length - 1]).toEqual({
+            bufferPath: 'song.sl',
+            controlId: 'slider:cutoff',
+            locked: false,
+        });
+    } finally {
+        window.electronAPI = previousApi;
+        setSessionEditorBinding(null);
+        act(() => {
+            setSessionSnapshot({
+                clockOffsetMs: 0,
+                fileTree: [],
+                hostName: null,
+                peers: [],
+                role: null,
+                roomCode: null,
+                selfId: null,
+                selfName: '',
+                status: 'disconnected',
+                workspaceRoot: null,
+            });
+        });
+    }
 });

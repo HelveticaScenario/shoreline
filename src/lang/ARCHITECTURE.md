@@ -6,6 +6,8 @@ patch, and the tools that rewrite patch text. Every other part of the app that
 needs to understand a patch asks this package; new syntax and new rules about
 syntax go here and nowhere else.
 
+**Covers:** `src/lang/`
+
 Shoreline is TypeScript plus three things:
 
 - **Track labels**: `bass$2: $saw('c2')` declares a mixer track named `bass`
@@ -42,17 +44,22 @@ ParseResult (Program, comments, broken spans)
   │ validateShorelineAst                    validator.ts
   ▼
 ValidationResult (diagnostics, valid tracks, := bindings)
-  │ lowerShoreline(parsed, 'check' | 'runtime')   lower.ts
-  ▼
-LoweredResult (TypeScript, SpanMap, track call spans)
   │
-  ├─ 'check'   → language server: tsc 7 checks it; answers map back through the SpanMap
-  └─ 'runtime' → language server: transpileModule → CompiledPatch
-                    → main process: executor runs it; PatchPositions maps V8 positions back
+  ├─ lowerShoreline(parsed)                     lower.ts
+  │    → language server: tsc 7 checks it; answers map back through the SpanMap
+  └─ buildPatchDocumentTree → lowerSlotsForRuntime   slotTree.ts, slotLowering.ts
+       → language server: transpileModule
+       → main process: executor runs the patch as a whole; PatchPositions maps V8 positions back
 ```
 
 Beside that line:
 
+- `analysePatch` and `compiledPatch` (`patchRun.ts`) are the steps around
+  `lowerSlotsForRuntime` that every run and the tests share: the errors that
+  refuse a patch, and its compiled form.
+- A **slot** (`slotTree.ts`, `slots/`) is one top-level statement, with an ID
+  that survives edits. A session's update takes the sender's slots from the
+  editor and every other as it plays (`src/main/dsl/slotRegistry.ts`).
 - `buildRunTable` (`runTable/`) reads every call's span and literal arguments,
   so the executor and the panels can name the code a module came from.
 - The edit tools (`edits/`, `controls/`, `extract/`, `inline/`, `rename/`) and
@@ -67,8 +74,9 @@ Beside that line:
 | AST types and queries         | `ast.ts`, `estreeNodes.ts`, `statementNodes.ts`, `typescriptNodes.ts`, `nodeBase.ts`, `astLiterals.ts`, `nodeQueries.ts`, `walk.ts`                                                                                                                |
 | Scopes and `:=` hoisting      | `scope.ts`, `scopeBuilder.ts`, `oncePer.ts`, `scopeNames.ts`, `hoistAnalysis.ts`, `bindingUses.ts`, `bindingNames.ts`, `runOrder.ts`                                                                                                               |
 | Checks                        | `validator.ts`, `diagnostics.ts`, `patchSyntax.ts`, `unrunnableForms.ts`, `trackLabels.ts`                                                                                                                                                         |
-| Lowering and positions        | `lower.ts`, `spanEmitter.ts`, `trackTypes.ts`, `sourceMap.ts`, `spans.ts`, `lineIndex.ts`, `compiledPatch.ts`                                                                                                                                      |
+| Lowering and positions        | `lower.ts`, `spanEmitter.ts`, `trackTypes.ts`, `sourceMap.ts`, `spans.ts`, `lineIndex.ts`, `slotLowering.ts`, `patchRun.ts`, `compiledPatch.ts`                                                                                                    |
 | Facts for the language server | `runTable/`, `effects/`, `moduleNames.ts`, `takenNames.ts`, `sends.ts`, `wrongSends.ts`, `trackPlays.ts`, `tsDeclaration.ts`                                                                                                                       |
+| Slots                         | `slotTree.ts`, `slots/`, `semanticFacets.ts`, `facets/`                                                                                                                                                                                            |
 | Edits                         | `textEdit.ts`, `edits/`, `controls/`, `extract/`, `inline/`, `rename/`, `cursor.ts`, `slotPath.ts`                                                                                                                                                 |
 | Formatting                    | `prettierPlugin.ts`, `prettierTree.ts`, `prettierShoreline.ts`, `prettierNodes.ts`, `prettierLocations.ts`, `prettierWetChain.ts`, `prettierQuotes.ts`, `requote.ts`, `quoteText.ts`, `statementFormat.ts`, `sameProgram.ts`, `replaceChildren.ts` |
 
@@ -200,8 +208,8 @@ first track of each name), and the `:=` bindings.
 | SL1008        | `TRACK_CALL`     | a `.track(…)` call that is not a track's whole value, or the call its `.scope(…)` calls are made on             |
 | SL2000–SL2004 |                  | raised by the language server, which has types                                                                  |
 
-`unrunnableForms` is separate from the validator: the language server calls it
-only when compiling a patch to run, since those forms still type-check.
+`unrunnableForms` is separate from the validator: only a run checks for
+it (`patchRun.ts`), since those forms still type-check.
 
 ## Lowering
 
@@ -249,15 +257,28 @@ declare const lead: __SlTrackTap;
   executor, the language server's track reader and `trackCallSpans` all
   depend on that order.
 - **`:=`** becomes an assignment, with the `let` hoisted to the target
-  `hoistAnalysis` chose. In check mode `__sl_bind` keeps a literal's type.
+  `hoistAnalysis` chose. In check mode `__sl_bind` keeps a literal's type,
+  and a list, object, function or string value given an expected type
+  (`lowerShoreline`'s `expectedTypes`) is written `value satisfies
+__SlExpectedN`: it is checked as its place expects while its name keeps the
+  value's own type. Each distinct type is declared once per scope, so tsc
+  compares a value with it once. The language server reads those types from a
+  check of the patch (`src/lsp/expectedTypeReader.ts`), carries them across
+  edits, and lowers the patch again only when they change. A type that may
+  name one the patch declares is kept only once a check finds that, declared
+  there, it is still the type it was read from; a value asserted with `as`
+  gets none, as an assertion never checks it.
 - **A group suffix** (`bass$sc`) adds `void sc;` in check mode, so the checker
   sees the group as used.
 - **Broken text** is closed off (`brokenText.ts`) so the rest of the patch
   still checks; its tracks still get their calls and its `:=` names their
   declarations. Text too deep to read is left out.
-- **The run mode** (`'runtime'`) writes the same code without the
-  check-only parts: `__sl_bind`, `void` group uses, `export {}`
-  and the `declare` lines.
+- **The run** (`lowerSlotsForRuntime`) writes the patch's statements in order,
+  as they are, without its types and the check-only parts: `__sl_bind`, `void`
+  group uses, `export {}` and the `declare` lines. What gives a module its ID
+  is the name it is made under, so a value goes in `__sl_in(name, () => value)`,
+  and a statement that is not one value, like an `if` or a destructuring
+  `const`, between `__sl_enter(name)` and `__sl_leave()`.
 
 ### Track names never wait on inference
 
@@ -372,9 +393,10 @@ the reason is `stale` (the code no longer has the shape the panel shows),
 
 Extract (`extract/`) and inline variable (`inline/`) compute their edits here;
 the language server re-lowers the result and offers the refactor only when tsc
-agrees the types still hold. Rename takes its edits from tsc and checks them
-here (`rename/`): no generated or reserved names, no track-name clashes, no
-new errors, and no name that changes meaning.
+agrees the types still hold. Rename takes its edits from tsc and checks only
+the new name here (`rename/`): one word, no generated name, and a valid,
+unused name for a track. A name that is taken or that leaves an error is
+written all the same, and its errors show as usual.
 
 ### Formatting
 

@@ -5,7 +5,7 @@
  */
 
 /** The `outputType` of a module output. */
-export type OutputClass = 'cv' | 'gate' | 'trig';
+export type OutputClass = 'cv' | 'pitch' | 'gate' | 'trig';
 
 /** The fields of an output schema the rule reads. */
 export interface ResolvableOutput {
@@ -15,36 +15,48 @@ export interface ResolvableOutput {
 }
 
 /**
- * The output class an input reads. Every continuous `paramType` (audio,
- * control, pitch, frequency) reads `cv`.
+ * The output class an input reads. Pitch and frequency inputs read `pitch`;
+ * other continuous inputs (audio, control) read `cv`.
  */
 export function paramTypeClass(paramType: string | undefined): OutputClass {
-    return paramType === 'gate' || paramType === 'trig' ? paramType : 'cv';
+    switch (paramType) {
+        case 'gate':
+            return 'gate';
+        case 'trig':
+            return 'trig';
+        case 'pitch':
+        case 'frequency':
+            return 'pitch';
+        default:
+            return 'cv';
+    }
 }
+
+const NEIGHBOUR: Record<OutputClass, OutputClass> = {
+    cv: 'pitch',
+    gate: 'trig',
+    pitch: 'cv',
+    trig: 'gate',
+};
 
 /**
  * Pick the output an input of class `inputClass` takes from a module's
  * `outputs`: the default when it has that class, else the first of that class
- * in declaration order, else the first gate for a trig input or trig for a
- * gate input, else the default. Always returns an output of the module.
+ * in declaration order; then the same for its neighbour (`pitch` ↔ `cv`,
+ * `gate` ↔ `trig`); else the default. Always returns an output of the module.
  */
 export function chooseOutput(
     outputs: readonly ResolvableOutput[],
     inputClass: OutputClass,
 ): string {
     const fallback = outputs.find((o) => o.default) ?? outputs[0];
-    if (fallback.outputType === inputClass) {
-        return fallback.name;
-    }
-    const sameClass = outputs.find((o) => o.outputType === inputClass);
-    if (sameClass) {
-        return sameClass.name;
-    }
-    if (inputClass !== 'cv') {
-        const neighbour = inputClass === 'trig' ? 'gate' : 'trig';
-        const event = outputs.find((o) => o.outputType === neighbour);
-        if (event) {
-            return event.name;
+    for (const outputClass of [inputClass, NEIGHBOUR[inputClass]]) {
+        if (fallback.outputType === outputClass) {
+            return fallback.name;
+        }
+        const match = outputs.find((o) => o.outputType === outputClass);
+        if (match) {
+            return match.name;
         }
     }
     return fallback.name;

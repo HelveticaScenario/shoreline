@@ -86,6 +86,7 @@ vi.mock('./AudioInputs', () => ({
         clear() {
             gpu.clears++;
         }
+        advance() {}
         ready() {
             return true;
         }
@@ -482,6 +483,7 @@ describe('VideoRenderer', () => {
             taps.map((tap) => ({
                 sampleRate: 48_000,
                 samples: new Float32Array(1),
+                head: 1,
                 tap,
             }));
 

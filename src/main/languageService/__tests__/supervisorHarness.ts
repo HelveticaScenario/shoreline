@@ -35,7 +35,11 @@ export const RECORDS: RunRecords = {
     version: 3,
 };
 
-export const OK_RESULT = { compiled: {} as never, status: 'ok' } as const;
+export const OK_RESULT = {
+    jsCode: '',
+    sourceMapText: '',
+    status: 'ok',
+} as const;
 
 export let supervisor: LspSupervisor;
 export let sender: FakeSender;

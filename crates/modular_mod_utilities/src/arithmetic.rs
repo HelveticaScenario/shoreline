@@ -58,7 +58,7 @@ const MUL_DOCS: ModuleDocs = ModuleDocs {
     sections: &[],
     examples: &[DocExample {
         title: "Ring modulation",
-        code: "keys: $sine('c3').mul($sine('c4'))",
+        code: "keys: $sine('c3').mul($sine('c4')).track({ gain: 4.5 })",
     }],
 };
 
