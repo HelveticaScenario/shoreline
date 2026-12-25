@@ -7,7 +7,16 @@ import {
     runSurfaceCommand,
 } from '../../keybindings/surfaceCommands';
 import { history, sendMenuAction, showContextMenu } from './fakeHistoryApi';
-import { FILE, flush, rowEl, setUpPanel, show } from './panelHarness';
+import {
+    alertText,
+    FILE,
+    flush,
+    openButton,
+    row,
+    rowEl,
+    setUpPanel,
+    show,
+} from './panelHarness';
 
 vi.mock('../../electronAPI', () => import('./fakeHistoryApi'));
 
@@ -134,12 +143,32 @@ describe('row menu', () => {
         unbind();
     });
 
-    test('a tag refetches the history', async () => {
-        await openMenu('u2');
-        const before = history.get.mock.calls.length;
+    test('the field gives the focus back to its row', async () => {
+        const container = await openMenu('u2');
+        menu().choose('Add label…');
+        expect(document.activeElement).toBe(field(container));
+        await type(container, 'drop');
+        expect(document.activeElement).toBe(openButton(container, 'u2'));
+
+        menu().choose('Rename “chorus”…');
+        act(() => {
+            runSurfaceCommand('shoreline.closePanel', undefined);
+        });
+        expect(field(container)).toBeNull();
+        expect(document.activeElement).toBe(openButton(container, 'u2'));
+    });
+
+    test('says so when a star or label could not be changed', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        history.tag.mockRejectedValueOnce(new Error('timed out'));
+        const container = await openMenu('u2');
         menu().choose('Star');
         await flush();
-        expect(history.get.mock.calls.length).toBe(before + 1);
+        expect(alertText(container)).toContain("Couldn't change");
+        menu().choose('Star');
+        await flush();
+        expect(alertText(container)).toBeUndefined();
+        error.mockRestore();
     });
 
     test('a session guest stars too', async () => {
@@ -159,7 +188,7 @@ describe('preview', () => {
         await flush();
         expect(history.source).not.toHaveBeenCalled();
 
-        act(() => rowEl(container, 'u1').click());
+        act(() => openButton(container, 'u1').click());
         await flush();
         expect(history.source).toHaveBeenCalledWith(FILE, 'u1');
         expect(rowEl(container, 'u1').dataset.previewing).toBe('true');
@@ -174,23 +203,80 @@ describe('preview', () => {
             )
             .mockResolvedValueOnce('// u2\n');
         const container = await show();
-        act(() => rowEl(container, 'u1').click());
-        act(() => rowEl(container, 'u2').click());
+        act(() => openButton(container, 'u1').click());
+        act(() => openButton(container, 'u2').click());
         await flush();
         await act(async () => resolveFirst('// u1\n'));
         expect(rowEl(container, 'u2').dataset.previewing).toBe('true');
         expect(rowEl(container, 'u1').dataset.previewing).toBeUndefined();
     });
 
-    test('Enter on a focused row previews it', async () => {
+    test('says so when the update cannot be opened', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        history.source.mockResolvedValueOnce(null);
         const container = await show();
-        const first = rowEl(container, 'u0');
+        act(() => openButton(container, 'u1').click());
+        await flush();
+        expect(alertText(container)).toContain("Couldn't open");
+        expect(rowEl(container, 'u1').dataset.previewing).toBeUndefined();
+
+        act(() => openButton(container, 'u1').click());
+        await flush();
+        expect(alertText(container)).toBeUndefined();
+        expect(rowEl(container, 'u1').dataset.previewing).toBe('true');
+        error.mockRestore();
+    });
+});
+
+describe('keyboard', () => {
+    const press = (key: string) =>
         act(() => {
-            first.dispatchEvent(
-                new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' }),
+            document.activeElement!.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    bubbles: true,
+                    cancelable: true,
+                    key,
+                }),
             );
         });
-        await flush();
-        expect(history.source).toHaveBeenCalledWith(FILE, 'u0');
+    const focusedRow = () =>
+        document.activeElement!.closest<HTMLElement>('.history-row')?.dataset
+            .id;
+
+    test('Tab stops at one row, whose name says what it is', async () => {
+        const container = await show();
+        const stops = () =>
+            [...container.querySelectorAll<HTMLElement>('.history-rows button')]
+                .filter(({ tabIndex }) => tabIndex === 0)
+                .map((b) => b.closest<HTMLElement>('.history-row')?.dataset.id);
+        expect(stops()).toEqual(['u3', 'u3']);
+        act(() => openButton(container, 'u2').focus());
+        expect(stops()).toEqual(['u2', 'u2']);
+        expect(openButton(container, 'u2').getAttribute('aria-label')).toMatch(
+            /, chorus, \+pad, bass: cutoff 800, \+2 more$/,
+        );
+    });
+
+    test('the arrow keys, Home and End move through a list far longer than is mounted', async () => {
+        const count = 5_000;
+        history.get.mockResolvedValue({
+            rows: Array.from({ length: count }, (_, i) =>
+                row({ id: `n${i}`, ts: i }),
+            ),
+            sounding: null,
+        });
+        const container = await show();
+        act(() => openButton(container, `n${count - 1}`).focus());
+        press('ArrowUp');
+        expect(focusedRow()).toBe(`n${count - 1}`);
+        press('ArrowDown');
+        press('ArrowDown');
+        expect(focusedRow()).toBe(`n${count - 3}`);
+        press('End');
+        expect(focusedRow()).toBe('n0');
+        press('ArrowDown');
+        expect(focusedRow()).toBe('n0');
+        press('Home');
+        expect(focusedRow()).toBe(`n${count - 1}`);
     });
 });

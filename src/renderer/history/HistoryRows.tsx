@@ -1,6 +1,13 @@
-import { useVirtualizer } from '@tanstack/react-virtual';
+import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import { Ellipsis, Star } from 'lucide-react';
-import { type ReactNode, useRef, useState } from 'react';
+import {
+    type KeyboardEvent,
+    type ReactNode,
+    useCallback,
+    useRef,
+    useState,
+} from 'react';
+import { flushSync } from 'react-dom';
 import {
     HISTORY_NAME_MAX,
     type HistoryRow,
@@ -8,7 +15,7 @@ import {
 } from '../../shared/historyTypes';
 import { Badge, IconButton, TextInput } from '../components/ui';
 import { useClosePanel } from '../keybindings/surfaceCommands';
-import { formatTime } from './historyFormat';
+import { formatTime, rowName } from './historyFormat';
 import { type Naming, showHistoryRowMenu } from './historyRowMenu';
 import type { ShownRow, ShownRows } from './historyViews';
 import { RowRails } from './RowRails';
@@ -16,15 +23,26 @@ import { RowSummary } from './RowSummary';
 
 const ESTIMATED_ROW_HEIGHT_PX = 48;
 
+/** The keys that move the focus through the rows, and by how many. */
+const ROW_STEPS: Readonly<Record<string, number>> = {
+    ArrowDown: 1,
+    ArrowUp: -1,
+    End: Infinity,
+    Home: -Infinity,
+};
+
 /** The field naming a label; Enter keeps the name, Escape or leaving it drops it. */
 function LabelField({
     naming: { from = '', node },
     onTag,
     onClose,
+    onDone,
 }: {
     naming: Naming;
     onTag: (edit: TagEdit) => void;
     onClose: () => void;
+    /** Closes the field and gives the focus back to its row. */
+    onDone: () => void;
 }) {
     const submit = (typed: string) => {
         const name = typed.trim();
@@ -41,9 +59,9 @@ function LabelField({
                     : { kind: 'label', name, node, op: 'set' },
             );
         }
-        onClose();
+        onDone();
     };
-    useClosePanel(true, onClose);
+    useClosePanel(true, onDone);
     return (
         <TextInput
             className="history-label-field"
@@ -53,8 +71,8 @@ function LabelField({
             maxLength={HISTORY_NAME_MAX}
             autoFocus
             onBlur={onClose}
-            onClick={(event) => event.stopPropagation()}
             onKeyDown={(event) => {
+                // The keys that move through the rows move through the name.
                 event.stopPropagation();
                 if (event.key === 'Enter') {
                     submit(event.currentTarget.value);
@@ -68,7 +86,9 @@ function HistoryRowItem({
     shown: { rail, row, sounding },
     width,
     previewing,
+    isTabStop,
     labelField,
+    onFocus,
     onMenu,
     onOpen,
 }: {
@@ -76,11 +96,15 @@ function HistoryRowItem({
     width: number;
     /** The update is shown over the editor. */
     previewing: boolean;
+    /** Tab reaches this row; the arrow keys reach the others from it. */
+    isTabStop: boolean;
     /** The field naming a label of this row, while it is open. */
     labelField: ReactNode;
+    onFocus: () => void;
     onMenu: () => void;
     onOpen: () => void;
 }) {
+    const tabIndex = isTabStop ? 0 : -1;
     return (
         <div
             className="history-row"
@@ -88,19 +112,8 @@ function HistoryRowItem({
             data-starred={row.starred || undefined}
             data-previewing={previewing || undefined}
             data-sounding={sounding || undefined}
-            aria-current={sounding || undefined}
-            tabIndex={0}
-            title="Preview against the buffer"
-            onClick={onOpen}
             onContextMenu={onMenu}
-            onKeyDown={(event) => {
-                if (
-                    event.target === event.currentTarget &&
-                    event.key === 'Enter'
-                ) {
-                    onOpen();
-                }
-            }}
+            onFocus={onFocus}
         >
             <RowRails
                 rail={rail}
@@ -110,9 +123,17 @@ function HistoryRowItem({
             />
             <div className="history-row-body">
                 <div className="history-row-meta">
-                    <span className="history-row-time">
+                    <button
+                        type="button"
+                        className="history-row-open"
+                        tabIndex={tabIndex}
+                        aria-current={sounding || undefined}
+                        aria-label={rowName(row)}
+                        title="Preview against the buffer"
+                        onClick={onOpen}
+                    >
                         {formatTime(row.ts)}
-                    </span>
+                    </button>
                     {row.bpm !== undefined && (
                         <span>{Math.round(row.bpm * 10) / 10} bpm</span>
                     )}
@@ -124,6 +145,7 @@ function HistoryRowItem({
                         <Star
                             className="history-row-star"
                             size={12}
+                            role="img"
                             aria-label="Starred"
                         />
                     )}
@@ -145,13 +167,11 @@ function HistoryRowItem({
             </div>
             <IconButton
                 className="history-row-menu-button"
+                tabIndex={tabIndex}
                 aria-label="Star or label"
                 aria-haspopup="menu"
                 title="Star or label"
-                onClick={(event) => {
-                    event.stopPropagation();
-                    onMenu();
-                }}
+                onClick={onMenu}
             >
                 <Ellipsis size={14} aria-hidden />
             </IconButton>
@@ -160,10 +180,10 @@ function HistoryRowItem({
 }
 
 /**
- * The rows of a history view, of which only those near the viewport are
- * mounted. `useVirtualizer` returns a mutable instance whose methods read
- * fresh state on every render, so React Compiler must not memoize what is
- * derived from it.
+ * The rows of a history view, of which only those near the viewport and the
+ * one Tab reaches are mounted. `useVirtualizer` returns a mutable instance
+ * whose methods read fresh state on every render, so React Compiler must not
+ * memoize what is derived from it.
  */
 export function HistoryRows({
     shown: { rows, width },
@@ -180,14 +200,46 @@ export function HistoryRows({
     'use no memo';
     const scrollRef = useRef<HTMLDivElement>(null);
     const [naming, setNaming] = useState<Naming | null>(null);
+    /** The id of the row that had the focus last. */
+    const [focused, setFocused] = useState<string | null>(null);
+    const tabStop = Math.max(
+        0,
+        rows.findIndex(({ row }) => row.id === focused),
+    );
+    const getItemKey = useCallback(
+        (index: number) => rows[index].row.id,
+        [rows],
+    );
     // oxlint-disable-next-line react-hooks-js/incompatible-library
     const virtualizer = useVirtualizer({
         count: rows.length,
         estimateSize: () => ESTIMATED_ROW_HEIGHT_PX,
-        getItemKey: (index) => rows[index].row.id,
+        getItemKey,
         getScrollElement: () => scrollRef.current,
         overscan: 10,
+        // Scrolled out of view, a row keeps the focus and its label field.
+        rangeExtractor: (range) =>
+            [...new Set([...defaultRangeExtractor(range), tabStop])].sort(
+                (a, b) => a - b,
+            ),
     });
+    const focusRow = (index: number) => {
+        // Mounts the row first.
+        flushSync(() => setFocused(rows[index].row.id));
+        virtualizer.scrollToIndex(index);
+        scrollRef.current
+            ?.querySelector<HTMLElement>(
+                `[data-index="${index}"] .history-row-open`,
+            )
+            ?.focus({ preventScroll: true });
+    };
+    const moveFocus = (event: KeyboardEvent) => {
+        const step = ROW_STEPS[event.key];
+        if (step !== undefined) {
+            event.preventDefault();
+            focusRow(Math.min(Math.max(tabStop + step, 0), rows.length - 1));
+        }
+    };
     return (
         <div className="history-rows" ref={scrollRef}>
             <div
@@ -195,6 +247,7 @@ export function HistoryRows({
                 aria-label="History"
                 className="history-rows-all"
                 style={{ height: virtualizer.getTotalSize() }}
+                onKeyDown={moveFocus}
             >
                 {virtualizer.getVirtualItems().map((item) => {
                     const { row } = rows[item.index];
@@ -213,15 +266,21 @@ export function HistoryRows({
                                 shown={rows[item.index]}
                                 width={width}
                                 previewing={previewing === row.id}
+                                isTabStop={item.index === tabStop}
                                 labelField={
                                     naming?.node === row.id && (
                                         <LabelField
                                             naming={naming}
                                             onTag={onTag}
                                             onClose={() => setNaming(null)}
+                                            onDone={() => {
+                                                setNaming(null);
+                                                focusRow(item.index);
+                                            }}
                                         />
                                     )
                                 }
+                                onFocus={() => setFocused(row.id)}
                                 onMenu={() =>
                                     showHistoryRowMenu(row, onTag, setNaming)
                                 }

@@ -65,7 +65,13 @@ export const ids = (container: HTMLElement) =>
     );
 export const rowEl = (container: HTMLElement, id: string) =>
     container.querySelector(`.history-row[data-id="${id}"]`) as HTMLElement;
-
+/** What a press anywhere on the row of update `id` reaches. */
+export const openButton = (container: HTMLElement, id: string) =>
+    rowEl(container, id).querySelector(
+        '.history-row-open',
+    ) as HTMLButtonElement;
+export const alertText = (container: HTMLElement) =>
+    container.querySelector('[role="alert"]')?.textContent;
 /**
  * Sets each test of a file up with a panel that reads `VIEW`. The file mocks
  * `electronAPI` with `fakeHistoryApi`.

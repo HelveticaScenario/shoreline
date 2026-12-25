@@ -3,6 +3,7 @@
 Every patch in the workspace folder keeps a history of what it played, in a file
 of its own in the hidden `.shoreline` folder. The History panel lists it as one
 tree, shows any point against the live buffer, and puts one back in the editor.
+When a read fails, the panel says so and keeps the rows it last read.
 
 **Covers:** `src/main/history/`, `src/main/playedRuns.ts`, `src/renderer/history/`, `src/shared/historyIpc.ts`, `src/shared/historyOrder.ts`, `src/shared/historySchemas.ts`, `src/shared/historySlots.ts`, `src/shared/historyTypes.ts`, `src/shared/patchVersionStamp.ts`, `src/preload/historyApi.ts`, `src/main/session/guestHistoryClient.ts`
 

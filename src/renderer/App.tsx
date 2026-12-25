@@ -51,8 +51,9 @@ import { SessionAssetSyncBanner } from './components/SessionAssetSyncBanner';
 import { SessionControls } from './components/SessionControls';
 import { Sidebar } from './components/Sidebar';
 import { TransportDisplay } from './components/TransportDisplay';
+import { HistoryPanel } from './history/HistoryPanel';
 import { HistoryPreview } from './history/HistoryPreview';
-import { HistoryContent } from './history/HistoryContent';
+import { historyTargetOf } from './history/historyTarget';
 import { StarNotice } from './history/StarNotice';
 import { starPatch } from './history/starPatch';
 import { useKeyboardMidi } from './keyboardMidi/useKeyboardMidi';
@@ -274,6 +275,9 @@ function App() {
         return session.join(options);
     };
     const inSession = session.snapshot.status !== 'disconnected';
+    const isGuest =
+        session.snapshot.status === 'connected' &&
+        session.snapshot.role === 'guest';
     // `FS_SELECT_WORKSPACE` leaves any active session only after the user
     // actually chooses a new folder, so cancelling Cmd+O keeps the session alive.
     const switchWorkspace = async () => {
@@ -300,13 +304,6 @@ function App() {
         scopeCanvases.setViews(patchUi.scopeViews);
     }, [scopeCanvases, patchUi.scopeViews]);
     const recording = useRecording();
-    const historyContent = (
-        <HistoryContent
-            activeBufferId={activeBufferId}
-            buffers={buffers}
-            session={session.snapshot}
-        />
-    );
 
     const controls = useControlViews(activeSourceId, patchCode, patchUi);
     const revealInPerformance = usePerformanceWindow({
@@ -521,7 +518,7 @@ function App() {
                                 shared={session.snapshot.peers.some(
                                     ({ id }) => id !== session.snapshot.selfId,
                                 )}
-                                guest={session.snapshot.role === 'guest'}
+                                guest={isGuest}
                             />
                         </div>
                     )}
@@ -579,7 +576,12 @@ function App() {
                             onKeepBuffer={files.keepBuffer}
                         />
                     }
-                    historyContent={historyContent}
+                    historyContent={
+                        <HistoryPanel
+                            target={historyTargetOf(buffers, activeBufferId)}
+                            guest={isGuest}
+                        />
+                    }
                     performContent={<PerformancePanel />}
                     controlContent={
                         <ControlPanel

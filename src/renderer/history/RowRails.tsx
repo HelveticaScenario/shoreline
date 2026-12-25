@@ -1,16 +1,18 @@
 import type { RailRow } from './historyRails';
 
-/** Horizontal distance between lanes, px. */
+/** Horizontal distance between lanes, px, until the rails reach `MAX_WIDTH`. */
 const LANE = 12;
+/** The most of its row the rails take; more lanes than fit crowd together. */
+const MAX_WIDTH = '30%';
 /** Height of a row's marker centre below its top edge, px. */
 const MARKER_Y = 11;
 
-const x = (lane: number) => LANE / 2 + lane * LANE;
 const laneClass = (lane: number) => `history-lane-${lane % 8}`;
 
 /**
- * One row's slice of the rails with its node's marker. Lines run in
- * percentages of the row's height, so rows of any height join up.
+ * One row's slice of the rails with its node's marker. Lanes run in
+ * percentages of the rails' width and the row's height, so rows of any height
+ * join up at any width.
  */
 export function RowRails({
     rail,
@@ -19,16 +21,18 @@ export function RowRails({
     sounding,
 }: {
     rail: RailRow;
+    /** The lanes of the whole view, the same for every row. */
     width: number;
     starred: boolean;
     sounding: boolean;
 }) {
     const lane = rail.lane;
+    const x = (at: number) => `${((at + 0.5) / width) * 100}%`;
     const cx = x(lane);
     return (
         <svg
             className="history-rails"
-            width={width * LANE}
+            style={{ maxWidth: MAX_WIDTH, width: width * LANE }}
             aria-hidden="true"
             data-lane={lane}
         >

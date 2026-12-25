@@ -16,6 +16,15 @@
     font-size: var(--text-md);
 }
 
+.history-problem {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin: var(--space-2);
+}
+
 .history-rows {
     flex: 1;
     margin: 0;
@@ -42,16 +51,11 @@
     min-height: 30px;
     padding: 0 var(--space-2) 0 calc(var(--space-2) - 2px);
     border-left: 2px solid transparent;
-    cursor: pointer;
+    overflow-wrap: anywhere;
 }
 
 .history-row:hover {
     background: var(--bg-hover);
-}
-
-.history-row:focus-visible {
-    outline: 1px solid var(--focus-ring);
-    outline-offset: -1px;
 }
 
 /* The update shown over the editor. */
@@ -141,12 +145,31 @@
     font-size: var(--text-sm);
 }
 
-.history-row-time {
+/* The update's time, and a press anywhere on its row. */
+.history-row-open {
+    padding: 0;
+    border: none;
+    outline: none;
+    background: none;
     color: var(--text-primary);
+    font: inherit;
     font-variant-numeric: tabular-nums;
+    text-align: left;
+    cursor: pointer;
 }
 
-.history-row[data-sounding] .history-row-time {
+.history-row-open::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+}
+
+.history-row-open:focus-visible::after {
+    outline: 1px solid var(--focus-ring);
+    outline-offset: -1px;
+}
+
+.history-row[data-sounding] .history-row-open {
     color: var(--palette-teal);
 }
 
@@ -185,7 +208,7 @@
     position: absolute;
     top: var(--space-1);
     right: var(--space-2);
-    height: 16px;
+    height: var(--control-sm);
     background: inherit;
     opacity: 0;
 }
@@ -195,7 +218,9 @@
     opacity: 1;
 }
 
+/* Over the press area of its row. */
 .history-label-field {
+    position: relative;
     width: 100%;
     min-height: var(--control-sm);
     padding: 0 var(--space-1);

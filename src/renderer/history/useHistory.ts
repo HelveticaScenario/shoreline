@@ -1,77 +1,65 @@
 import { useEffect, useState } from 'react';
-import type { HistoryView, TagEdit } from '../../shared/historyTypes';
+import type { HistoryView } from '../../shared/historyTypes';
 import { isSamePath } from '../../shared/sessionPaths';
 import electronAPI from '../electronAPI';
 
-export type HistoryState =
-    | { status: 'none' }
-    | { status: 'loading' }
-    /** `view` is null while the patch has no history yet. */
-    | { status: 'ready'; view: HistoryView | null };
+export interface ReadHistory {
+    /** The history as last read: null while the patch has none, undefined until it is read. */
+    view?: HistoryView | null;
+    /** The newest read failed, so `view` may be missing or old. */
+    failed: boolean;
+}
 
 /**
- * The history of the patch at `target` (`historyTargetOf`), fetched while the
- * panel shows and fetched again after each change to it, on a session guest
- * the host's. `tag` changes an update's labels or star.
+ * The history of the patch at `target`, the same one for as long as the
+ * component shows. It is read again after each change, one read at a time, so
+ * changes that come faster than the answers still show.
  */
 export function useHistory(
-    target: string | null,
-    guest: boolean,
-): { state: HistoryState; tag: (edit: TagEdit) => void } {
-    const [fetched, setFetched] = useState<{
-        target: string;
-        view: HistoryView | null;
-    } | null>(null);
-    const [revision, setRevision] = useState(0);
+    target: string,
+): ReadHistory & { retry: () => void } {
+    const [read, setRead] = useState<ReadHistory>({ failed: false });
+    const [attempt, setAttempt] = useState(0);
 
     useEffect(() => {
-        if (target === null) {
-            return;
-        }
-        let current = true;
-        electronAPI.history
-            .get(target)
-            .then((view) => {
-                if (current) {
-                    setFetched({ target, view });
+        let isCurrent = true;
+        let isReading = false;
+        let isStale = false;
+        const refresh = async () => {
+            isStale = true;
+            if (isReading) {
+                return;
+            }
+            isReading = true;
+            while (isStale) {
+                isStale = false;
+                const next = await electronAPI.history.get(target).then(
+                    (view): ReadHistory => ({ failed: false, view }),
+                    (error: unknown) => {
+                        console.error(
+                            'Failed to read the patch history:',
+                            error,
+                        );
+                        return null;
+                    },
+                );
+                if (isCurrent) {
+                    setRead((last) => next ?? { ...last, failed: true });
                 }
-            })
-            .catch((error: unknown) => {
-                console.error('Failed to read the patch history:', error);
-            });
-        return () => {
-            current = false;
+            }
+            isReading = false;
         };
-    }, [target, guest, revision]);
-
-    useEffect(() => {
-        if (target === null) {
-            return;
-        }
-        return electronAPI.history.onChange((changed) => {
+        const unsubscribe = electronAPI.history.onChange((changed) => {
             if (isSamePath(changed, target)) {
-                setRevision((r) => r + 1);
+                void refresh();
             }
         });
-    }, [target]);
+        void refresh();
+        return () => {
+            isCurrent = false;
+            unsubscribe();
+        };
+    }, [target, attempt]);
 
-    const tag = (edit: TagEdit) => {
-        if (target === null) {
-            return;
-        }
-        electronAPI.history
-            .tag(target, edit)
-            .then(() => setRevision((r) => r + 1))
-            .catch((error: unknown) => {
-                console.error('Failed to tag the history update:', error);
-            });
-    };
-
-    const state: HistoryState =
-        target === null
-            ? { status: 'none' }
-            : fetched?.target === target
-              ? { status: 'ready', view: fetched.view }
-              : { status: 'loading' };
-    return { state, tag };
+    return { ...read, retry: () => setAttempt((n) => n + 1) };
 }
