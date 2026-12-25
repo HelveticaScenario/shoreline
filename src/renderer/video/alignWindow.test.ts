@@ -26,6 +26,13 @@ describe('alignWindow', () => {
         expect(window[1]).toBeGreaterThan(window[0]);
     });
 
+    it('starts on a sample landing exactly on zero after a negative one', () => {
+        const wave = [-1, 0, 1, 0, -1, 0, 1];
+        expect(
+            Array.from(alignWindow(wave, new Float32Array(4), true)),
+        ).toEqual([0, 1, 0, -1]);
+    });
+
     it('shows the same phase whatever the history phase', () => {
         const a = alignWindow(sine(400, 50, 3), new Float32Array(100), true);
         const b = alignWindow(sine(400, 50, 31), new Float32Array(100), true);

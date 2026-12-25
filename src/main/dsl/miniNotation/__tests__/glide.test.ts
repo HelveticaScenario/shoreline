@@ -9,7 +9,6 @@ describe('.glide builder', () => {
         const r = patternPayload($('c4 e4 g4').glide(0.25));
 
         expect(isKind(r, 'GlidePattern')).toBe(true);
-        expect(r.__kind).toBe('GlidePattern');
         expect(r.pattern.__kind).toBe('ParsedPattern');
         // A numeric glide is a raw constant, not a parsed pattern.
         expect(r.length).toBe(0.25);

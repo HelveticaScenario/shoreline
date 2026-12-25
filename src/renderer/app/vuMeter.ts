@@ -9,7 +9,7 @@
  * happens here so the audio thread stays maths-only.
  */
 
-import type { VuMeterColors } from './vuMeterColors';
+import { tokens } from '../design';
 
 export const VU_FLOOR_DB = -60;
 export const VU_CEIL_DB = 6;
@@ -215,7 +215,6 @@ function roundRect(
 export function drawVuMeter(
     canvas: HTMLCanvasElement,
     channels: Array<{ rmsDb: number; fastDb: number; peakDb: number }>,
-    colors: VuMeterColors,
     gainDb?: number | null,
     gainLocked?: boolean,
     ghostGainDb?: number | null,
@@ -227,13 +226,15 @@ export function drawVuMeter(
     const w = canvas.width;
     const h = canvas.height;
     const dpr = window.devicePixelRatio || 1;
+    const { bg, border, text, accent, viz } = tokens.color;
+    const { meter } = viz;
 
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = colors.bg;
+    ctx.fillStyle = bg.primary;
     ctx.fillRect(0, 0, w, h);
 
     // Horizontal layout: triangle gutter | bars | tick dashes | labels.
-    const labelW = 15 * dpr;
+    const labelW = 17 * dpr;
     const tickW = 6 * dpr;
     const triW = 9 * dpr;
     const padY = 5 * dpr;
@@ -248,10 +249,10 @@ export function drawVuMeter(
     const dbToY = (db: number) => padY + dbToNorm(db) * scaleH;
 
     // Track behind the bars.
-    ctx.fillStyle = colors.track;
+    ctx.fillStyle = meter.track;
     roundRect(ctx, barsLeft, padY, barsW, scaleH, 2 * dpr);
     ctx.fill();
-    ctx.strokeStyle = colors.border;
+    ctx.strokeStyle = border.subtle;
     ctx.lineWidth = 1;
     ctx.stroke();
 
@@ -274,19 +275,19 @@ export function drawVuMeter(
             return;
         }
         if (gainLocked && !clipping) {
-            ctx.fillStyle = colors.external;
+            ctx.fillStyle = accent.primary;
             ctx.fillRect(x, yTop, barW, yBottom - yTop);
             return;
         }
         const greenTop = Math.max(yTop, yMid);
-        ctx.fillStyle = clipping ? colors.clipLow : colors.low;
+        ctx.fillStyle = clipping ? meter.clipLow : meter.low;
         ctx.fillRect(x, greenTop, barW, yBottom - greenTop);
         if (yTop < yMid) {
             const midTop = Math.max(yTop, yZero);
-            ctx.fillStyle = clipping ? colors.clipMid : colors.mid;
+            ctx.fillStyle = clipping ? meter.clipMid : meter.mid;
             ctx.fillRect(x, midTop, barW, yMid - midTop);
             if (yTop < yZero) {
-                ctx.fillStyle = colors.hot;
+                ctx.fillStyle = meter.hot;
                 ctx.fillRect(x, yTop, barW, yZero - yTop);
             }
         }
@@ -298,7 +299,7 @@ export function drawVuMeter(
         const clipping = isClipping(peakDb);
 
         // Unlit bar body, always visible like a hardware meter's dark glass.
-        ctx.fillStyle = '#000000';
+        ctx.fillStyle = bg.canvas;
         ctx.fillRect(x, padY, barW, scaleH);
 
         // Fast layer first, dimmed; the smooth layer paints over its lower
@@ -311,7 +312,7 @@ export function drawVuMeter(
         // Per-channel peak-hold dash on the bar.
         if (peakDb > VU_FLOOR_DB) {
             const yPeak = dbToY(peakDb);
-            ctx.fillStyle = clipping ? colors.clipPeak : '#d8d8d8';
+            ctx.fillStyle = clipping ? meter.clipPeak : meter.peak;
             ctx.fillRect(x, yPeak - dpr, barW, 2 * dpr);
         }
     }
@@ -330,24 +331,24 @@ export function drawVuMeter(
         ctx.fill();
     };
     if (ghostGainDb !== null && ghostGainDb !== undefined) {
-        ctx.fillStyle = '#d8d8d8';
+        ctx.fillStyle = meter.peak;
         ctx.globalAlpha = 0.35;
         fillGainTriangle(ghostGainDb);
         ctx.globalAlpha = 1;
     }
     if (gainDb !== null && gainDb !== undefined) {
-        ctx.fillStyle = gainLocked ? colors.external : '#d8d8d8';
+        ctx.fillStyle = gainLocked ? accent.primary : meter.peak;
         fillGainTriangle(gainDb);
     }
 
     // dB scale: minor dashes every 6 dB when there's room, labels by tier.
-    ctx.strokeStyle = colors.muted;
-    ctx.fillStyle = colors.muted;
-    ctx.font = `${9 * dpr}px ${colors.fontMono}`;
+    ctx.strokeStyle = text.muted;
+    ctx.fillStyle = text.muted;
+    ctx.font = `${11 * dpr}px ${tokens.font.mono}`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
 
-    const labels = new Set(pickLabels(scaleH, 13 * dpr));
+    const labels = new Set(pickLabels(scaleH, 15 * dpr));
     const sixDbGap = (dbToNorm(-30) - dbToNorm(-24)) * scaleH;
     const drawMinor = sixDbGap >= 5 * dpr;
     for (let db = VU_CEIL_DB; db >= VU_FLOOR_DB; db -= 6) {

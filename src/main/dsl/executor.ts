@@ -1,23 +1,29 @@
 import vm from 'node:vm';
 import type { ModuleSchema, PatchGraph } from '@modular/core';
 import {
+    PatchPositions,
+    type CompiledPatch,
+    type PatchLocation,
+    type ResolvedInterpolation,
+} from '@shoreline/lang';
+import {
     DSLContext,
     hz,
     note,
-    setActiveSpanRegistry,
-    setDSLWrapperLineOffset,
-    captureSourceLocation,
     deriveLaneCountChecked,
     spreadNoteLiterals,
 } from './factories';
-import { errorSourceLocation, lineSuffix } from './captureSourceLocation';
+import {
+    captureSourceLocation,
+    errorSourceLocation,
+    lineSuffix,
+    setRunningPatch,
+} from './captureSourceLocation';
 import type {
     AnyCollection,
     BufferOutputRef,
-    GrooveTemplate,
     Signal,
     PolySignal,
-    SourceLocation,
     Collection,
     CollectionWithRange,
 } from './GraphBuilder';
@@ -34,22 +40,24 @@ import {
     PORT_MAX_LANES,
 } from './GraphBuilder';
 import type { ChainFunction } from './chainModules';
+import type { GrooveTemplate } from '../../shared/dsl/grooveTiming';
 import { $g1, $g2, $g3 } from './signalGroups';
 import { createTrackTap, type TrackTap } from './trackTap';
-import { analyzeSourceSpans } from './analyzeSource';
-import type { CallSiteSpanRegistry } from './analyzeSource';
-import type { InterpolationResolutionMap } from '../../shared/dsl/spanTypes';
-import { setActiveInterpolationResolutions } from '../../shared/dsl/spanTypes';
+import type { SourceLocationInfo } from '../../shared/ipcTypes';
 import type { SliderDefinition } from '../../shared/dsl/sliderTypes';
 import type { ButtonDefinition } from '../../shared/dsl/buttonTypes';
 import type { EqPanelDef } from '../../shared/dsl/eqPanelTypes';
+import type { PianorollDef } from '../../shared/dsl/pianorollTypes';
+import { resolvePianorolls } from './pianoroll';
+import type { KeyframesPanelDef } from '../../shared/dsl/keyframesPanelTypes';
 import { GATE_HIGH_VOLTAGE } from '../../shared/dsl/buttonTypes';
 import { createControls } from './controls';
 import { VIDEO_CV_RANGE } from '../../shared/dsl/controlRanges';
 import { assertControlsPlaced } from './controlPlacement';
+import type { ModuleChannelsRecord } from '../../shared/dsl/channels';
 import type { OutputResolutionRecord } from '../../shared/dsl/outputResolutionRule';
 import { $, $arrange } from './miniNotation';
-import { DELAY_SITE, SUPER_SITE } from './signalSiteTables';
+import { DELAY_SITE, SUPER_SITE } from '../../shared/dsl/signalSites';
 import { dslModules } from '../../shared/dsl/dslModuleDocs';
 import { chainNames } from '../../shared/dsl/referenceDocs';
 import { outputSetOf } from './outputResolution';
@@ -66,10 +74,7 @@ import { VIDEO_DOCS } from '../../shared/dsl/videoDocs';
 import { enoscScalePresets } from '../../shared/dsl/enoscScales';
 import { assetPath } from './assetPath';
 import { selectVoice, splitVoice, type SyxVoice } from '../../shared/dx7Voice';
-import {
-    prepareTrackLabels,
-    type TrackLabelProgram,
-} from './trackLabelRuntime';
+import { installTracks } from './trackLabelRuntime';
 
 // Augment Array.prototype with pipe() for TypeScript
 declare global {
@@ -85,23 +90,29 @@ export interface DSLExecutionResult {
     /** The generated patch graph */
     patch: PatchGraph;
     /** Map from module ID to source location in DSL code */
-    sourceLocationMap: Map<string, SourceLocation>;
-    /** Interpolation resolution map for template literal const redirects */
-    interpolationResolutions: InterpolationResolutionMap;
+    sourceLocationMap: Map<string, SourceLocationInfo>;
+    /** The named values of each template, by the template's `start:end` */
+    interpolationResolutions: Record<string, ResolvedInterpolation[]>;
     /** Slider definitions created by $slider() DSL function calls */
     sliders: SliderDefinition[];
     /** Button definitions created by $btn()/$toggleBtn() DSL function calls */
     buttons: ButtonDefinition[];
-    /** Full call expression spans for DSL methods (.scope(), $slider(), etc.) */
-    callSiteSpans: CallSiteSpanRegistry;
-    /** Inline panels requested by `ui: true` EQs */
+    /** The line each call ends on, by its offset in the patch */
+    callEndLines: Record<number, number>;
+    /** Inline panels of the EQs showing one */
     eqPanels: EqPanelDef[];
+    /** One piano roll per `.pianoroll()` call */
+    pianorolls: PianorollDef[];
+    /** Inline panels of the keyframes showing one */
+    keyframesPanels: KeyframesPanelDef[];
     /** Shader for the video renderer; null when the patch has no `$v.out` or `$v.preview` */
     video: CompiledVideoShader | null;
     /** One entry per `$v.preview` call, in the order the shader draws them */
     videoPreviews: VideoPreviewSite[];
     /** Every contextual output choice made while the script ran */
     outputResolutions: OutputResolutionRecord[];
+    /** The channels of every module the script built from a file */
+    moduleChannels: ModuleChannelsRecord[];
 }
 
 /** What the engine reports about a decoded WAV or media audio track. */
@@ -185,8 +196,18 @@ export interface DSLExecutionOptions {
      * it has none. The returned `path` names the decoded audio for a `Wav`.
      */
     loadMediaAudio?: (path: string) => LoadedWav | null;
+    /**
+     * Traces the SVG file named by a `/`-rooted workspace or `builtin/` path
+     * into the engine, returning the reference a patch names it by.
+     */
+    loadDrawing?: (
+        path: string,
+        blend?: boolean,
+    ) => { path: string; mtime: number; aspect?: number };
     /** The DX7 voices of a `.syx` file named by a workspace or builtin path. */
     loadSyx?: (path: string) => SyxVoice[];
+    /** The longest the patch script may run, 5000 ms unless given. */
+    executionTimeoutMs?: number;
 }
 
 // Install pipe() on Array.prototype so arrays in the DSL can use it.
@@ -209,16 +230,22 @@ if (typeof Array.prototype.pipe !== 'function') {
 const DSL_LINE_TEXT = /\bat line \d+|\(line \d+\)/;
 
 /**
- * Execute a DSL script and return the resulting PatchGraph with source locations.
+ * Runs a compiled patch and returns the resulting PatchGraph with source
+ * locations. Every position the result and its errors report is in the patch's
+ * own text.
  */
 export function executePatchScript(
-    source: string,
+    compiled: CompiledPatch,
     schemas: ModuleSchema[],
     options: DSLExecutionOptions = {},
 ): DSLExecutionResult {
+    const { jsCode, runTable, trackCallSpans } = compiled;
+    const positions = new PatchPositions(compiled);
+
     // Create DSL context
     // Console.log('Executing DSL script with schemas:', schemas);
     const context = new DSLContext(schemas);
+    const builder = context.getBuilder();
     const sampleRate = options.sampleRate ?? 48_000;
 
     // Create the execution environment with all DSL functions
@@ -226,8 +253,10 @@ export function executePatchScript(
     const {
         _clock,
         _videoTap,
+        _videoPlayhead,
         _mediaAudio,
         _smoothControl,
+        _pianoroll,
         ...userNamespaceTree
     } = context.namespaceTree;
 
@@ -245,22 +274,26 @@ export function executePatchScript(
     }
 
     // Create default clock module that runs at 120 BPM
-    const $clock = _clock(120, 4, 4, {
-        id: 'ROOT_CLOCK',
-    });
+    const $clock = builder.withInternalId(() =>
+        _clock(120, 4, 4, {
+            id: 'ROOT_CLOCK',
+        }),
+    );
 
     const inputChannels = Math.min(
         Math.max(options.inputChannels ?? PORT_MAX_LANES, 1),
         PORT_MAX_LANES,
     );
-    const rootInput = signal(
-        Array.from({ length: inputChannels }, (_, i) => ({
-            lane: i,
-            module: 'HIDDEN_AUDIO_IN',
-            port: 'input',
-            type: 'cable',
-        })),
-        { id: 'ROOT_INPUT' },
+    const rootInput = builder.withInternalId(() =>
+        signal(
+            Array.from({ length: inputChannels }, (_, i) => ({
+                lane: i,
+                module: 'HIDDEN_AUDIO_IN',
+                port: 'input',
+                type: 'cable',
+            })),
+            { id: 'ROOT_INPUT' },
+        ),
     );
 
     // `$input` pairs the device channels into stereo lanes, (0, 1), (2, 3), …,
@@ -278,13 +311,16 @@ export function executePatchScript(
             const channels = [...rootInput];
             const left = channels.filter((_, i) => i % 2 === 0);
             const right = left.map((_, i) => channels[2 * i + 1] ?? left[i]);
-            stereoInput = stereo(left, right, { id: 'ROOT_INPUT_STEREO' });
+            stereoInput = builder.withBinding(null, () =>
+                builder.withInternalId(() =>
+                    stereo(left, right, { id: 'ROOT_INPUT_STEREO' }),
+                ),
+            );
         }
         return stereoInput;
     };
 
     // Create functions to set global tempo and output gain
-    const builder = context.getBuilder();
     const $setTempo = (tempo: number) => {
         if (
             typeof tempo !== 'number' ||
@@ -382,23 +418,9 @@ export function executePatchScript(
     const $trackTap = (label: string): TrackTap =>
         createTrackTap(builder, label);
 
-    const $bus = (...args: unknown[]): Collection => {
-        if (args.length > 0) {
-            throw new Error(
-                '$bus takes no arguments: it is the mix of what tracks send to it, so chain on it, as in verb: $bus().plate()',
-            );
-        }
-        return new Bus(builder).signal;
-    };
+    const $bus = (process?: unknown): Bus => new Bus(builder, process);
 
-    const $group = (...args: unknown[]): Collection => {
-        if (args.length > 0) {
-            throw new Error(
-                '$group takes no arguments: it is the sum of the tracks whose labels name its track, as in kick$drums: … and drums: $group().comp()',
-            );
-        }
-        return new Group(builder).signal;
-    };
+    const $group = (process?: unknown): Group => new Group(builder, process);
 
     const $setEndOfChainCb = (
         cb: (mixed: Collection) => Collection | CollectionWithRange,
@@ -420,6 +442,12 @@ export function executePatchScript(
         if (lengthSeconds <= 0) {
             throw new Error(
                 `$buffer() lengthSeconds must be greater than 0, got ${lengthSeconds}`,
+            );
+        }
+
+        if (config?.id !== undefined) {
+            throw new Error(
+                '$buffer: explicit `id` is not allowed; module IDs are derived from their binding',
             );
         }
 
@@ -475,7 +503,7 @@ export function executePatchScript(
     // Numbers convert here; a frequency that includes a signal converts on the
     // audio thread through `_hz`. Note and Hz strings are already pitches, so
     // they are rejected rather than read as a frequency.
-    const $hz = (frequency: number | PolySignal) => {
+    const $hzToV = (frequency: number | PolySignal) => {
         if (typeof frequency === 'number') {
             return hz(frequency);
         }
@@ -483,7 +511,7 @@ export function executePatchScript(
         for (const item of items) {
             if (typeof item === 'string') {
                 throw new Error(
-                    `$hz takes a frequency in Hz, not "${item}": note and Hz strings are already pitches`,
+                    `$hzToV takes a frequency in Hz, not "${item}": note and Hz strings are already pitches`,
                 );
             }
             if (typeof item === 'number') {
@@ -684,21 +712,23 @@ export function executePatchScript(
         count: number,
         playhead: PolySignal,
         range: [number, number] = [0, 5],
-        interpolationType?: string,
+        curve?: unknown,
     ): Collection => {
-        const frames: [Signal[], number][] = [];
+        const frames: unknown[][] = [];
         for (let i = 0; i < count; i++) {
             const frame: Signal[] = Array.from(
                 { length: count },
                 () => range[0],
             );
             frame[i] = range[1];
-            frames.push([frame, count > 1 ? i / (count - 1) : 0]);
+            const position = count > 1 ? i / (count - 1) : 0;
+            frames.push(
+                curve === undefined
+                    ? [frame, position]
+                    : [frame, position, curve],
+            );
         }
-        return $keyframes(frames, {
-            playhead,
-            interpolationType,
-        }) as Collection;
+        return $keyframes(frames, { playhead, ui: false }) as Collection;
     };
 
     if (typeof _smoothControl !== 'function') {
@@ -709,17 +739,40 @@ export function executePatchScript(
 
     // Control factories; their collectors fill as the patch calls them.
     const controlFactories = { $signal: signal, _smoothControl };
+    const defaultBindingGroup = (location?: PatchLocation): string[] => {
+        const lexical =
+            location &&
+            runTable.bindings?.find(
+                ({ end, start }) =>
+                    start <= location.offset && location.offset <= end,
+            );
+        return lexical ? [...lexical.path] : [];
+    };
     const controls = createControls({
+        defaultGroup: defaultBindingGroup,
         rangedSignal: (moduleType, value, id, range) =>
-            controlFactories[moduleType](value, {
-                ...range,
-                id,
-            }) as CollectionWithRange,
+            builder.withInternalId(
+                () =>
+                    controlFactories[moduleType](value, {
+                        ...range,
+                        id,
+                    }) as CollectionWithRange,
+            ),
     });
 
+    if (typeof _pianoroll !== 'function') {
+        throw new Error(
+            'DSL execution error: "_pianoroll" module not found in schemas',
+        );
+    }
     if (typeof _videoTap !== 'function') {
         throw new Error(
             'DSL execution error: "_videoTap" module not found in schemas',
+        );
+    }
+    if (typeof _videoPlayhead !== 'function') {
+        throw new Error(
+            'DSL execution error: "_videoPlayhead" module not found in schemas',
         );
     }
     if (typeof _mediaAudio !== 'function') {
@@ -752,19 +805,38 @@ export function executePatchScript(
         side: (output, side) =>
             (side === 'left' ? $left : $right)(output) as Collection,
         channelsOf: (output) => builder.channelsOf(output),
+        drawingBoundsOf: (output) => builder.drawingBoundsOf(output),
         cvSignal: (id) =>
-            signal(0, { ...VIDEO_CV_RANGE, id }) as CollectionWithRange,
+            builder.withBinding(null, () =>
+                builder.withInternalId(
+                    () =>
+                        signal(0, {
+                            ...VIDEO_CV_RANGE,
+                            id,
+                        }) as CollectionWithRange,
+                ),
+            ),
+        playheadSignal: (id, initialValue) =>
+            builder.withBinding(null, () =>
+                builder.withInternalId(
+                    () => _videoPlayhead(initialValue, { id }) as Collection,
+                ),
+            ),
         mediaAudio: (path, playback) => {
             if (!options.loadMediaAudio) {
                 throw new Error(
                     '$v.video(...).audio: media audio loading is not available',
                 );
             }
-            const info = timedWavLoad(() => options.loadMediaAudio!(path));
+            const info = wavTimer.run(() => options.loadMediaAudio!(path));
             if (info === null) {
                 throw new Error(`$v.video(...).audio: "/${path}" has no audio`);
             }
             return _mediaAudio(wavRef(info), playback) as Collection;
+        },
+        captureBinding: () => {
+            const captured = builder.currentBinding;
+            return <T>(fn: () => T): T => builder.withBinding(captured, fn);
         },
         mediaExists: options.mediaExists,
         sourceLocation: captureSourceLocation,
@@ -776,30 +848,40 @@ export function executePatchScript(
         ...args: Parameters<VideoGraphBuilder['scopeXY']>
     ): VideoOutput => videoBuilder.out(videoBuilder.scopeXY(...args));
 
-    // Wall-clock time this run spends inside synchronous loadWav host calls.
-    // The vm timeout below measures total wall-clock time of the run, so this
-    // distinguishes a patch stuck in a loop from one legitimately spending
-    // its budget decoding samples from disk. `wavLoadStart` marks a load in
-    // flight: the timeout terminates all JS in the isolate, so the
-    // post-load accumulation may never run and the catch block below must
-    // count the interrupted load itself.
-    let wavLoadMs = 0;
-    let wavLoadStart: number | null = null;
-
-    /** Runs a synchronous host load, billing its time to WAV loading. */
-    const timedWavLoad = <T>(load: () => T): T => {
-        const loadStart = performance.now();
-        wavLoadStart = loadStart;
-        try {
-            return load();
-        } finally {
-            // Also on throw: the time was still spent loading, and a
-            // stale wavLoadStart would bill everything after a caught
-            // load failure — even an infinite loop — to WAV loading.
-            wavLoadMs += performance.now() - loadStart;
-            wavLoadStart = null;
-        }
+    // Wall-clock time this run spends inside synchronous asset-loading host
+    // calls (WAV/SYX/SVG). The vm timeout below measures total wall-clock time
+    // of the run, so this distinguishes a patch stuck in a loop from one
+    // legitimately spending its budget decoding samples or tracing drawings
+    // from disk. `activeStart` marks a load in flight: the timeout terminates
+    // all JS in the isolate, so the post-load accumulation may never run and
+    // `totalMs()` must count the interrupted load itself.
+    const makeLoadTimer = () => {
+        let elapsedMs = 0;
+        let activeStart: number | null = null;
+        return {
+            run<T>(load: () => T): T {
+                const start = performance.now();
+                activeStart = start;
+                try {
+                    return load();
+                } finally {
+                    // Also on throw: the time was still spent loading, and a
+                    // stale activeStart would bill everything after a caught
+                    // load failure — even an infinite loop — to asset loading.
+                    elapsedMs += performance.now() - start;
+                    activeStart = null;
+                }
+            },
+            totalMs(): number {
+                return (
+                    elapsedMs +
+                    (activeStart !== null ? performance.now() - activeStart : 0)
+                );
+            },
+        };
     };
+    const wavTimer = makeLoadTimer();
+    const drawingTimer = makeLoadTimer();
 
     /** Decodes the file at a `/`-rooted workspace path, or an error naming `fn`. */
     const loadWavFile = (fn: string, path: unknown): LoadedWav => {
@@ -807,9 +889,26 @@ export function executePatchScript(
         if (!options.loadWav) {
             throw new Error(`${fn}: WAV loading is not available`);
         }
-        return timedWavLoad(() => options.loadWav!(rooted));
+        return wavTimer.run(() => options.loadWav!(rooted));
     };
     context.setWavResolver((module, path) => wavRef(loadWavFile(module, path)));
+    context.setDrawingResolver((module, path, blend) => {
+        const rooted = assetPath(module, path, 'drawing');
+        if (!options.loadDrawing) {
+            throw new Error(`${module}: drawing loading is not available`);
+        }
+        const info = drawingTimer.run(() =>
+            options.loadDrawing!(rooted, blend),
+        );
+        return {
+            aspect: info.aspect,
+            ref: {
+                mtime: info.mtime,
+                path: info.path,
+                type: 'drawing_ref' as const,
+            },
+        };
+    });
     context.setDx7VoiceResolver((module, value) => {
         const { path, voice } =
             typeof value === 'string'
@@ -819,7 +918,7 @@ export function executePatchScript(
         if (!options.loadSyx) {
             throw new Error(`${module}: .syx loading is not available`);
         }
-        const voices = timedWavLoad(() => options.loadSyx!(rooted));
+        const voices = wavTimer.run(() => options.loadSyx!(rooted));
         return selectVoice(module, rooted, voice, voices);
     });
 
@@ -926,7 +1025,7 @@ export function executePatchScript(
         // Prefixed namespace tree (modules and namespaces, minus _clock)
         ...userNamespaceTree,
         // Helper functions with $ prefix
-        $hz,
+        $hzToV,
         $note: note,
         // Mini-notation patterns: $(source), $`source` and $arrange(...) of
         // sections. Each is the $cycle that plays it.
@@ -982,46 +1081,21 @@ export function executePatchScript(
 
     // Console.log(dslGlobals);
 
-    // Build the script body - count wrapper lines for source mapping.
-    // Stack-trace line numbers are relative to the compiled vm script: the
-    // template literal's leading newline, the 'use strict' line, and the
-    // IIFE opener put user code at line 4 in stack traces.
-    const wrapperLineCount = 3;
-    setDSLWrapperLineOffset(wrapperLineCount);
+    // The patch is the body of a strict function, so its `var`s and functions
+    // are its own names, like its `const`s. It starts a line, so its columns are
+    // V8's.
+    const scriptBody = `'use strict'; (function () {
+${jsCode}
+})();`;
+    const wrapperLines = 1;
 
-    // Analyze source code to extract argument spans before execution
-    // The registry maps call-site keys (line:column) to argument span info
-    const {
-        registry: spanRegistry,
-        interpolationResolutions,
-        callSiteSpans,
-    } = analyzeSourceSpans(source, schemas);
-    setActiveSpanRegistry(spanRegistry);
-    setActiveInterpolationResolutions(interpolationResolutions);
-    setActiveCycleFactory($cycle);
-
-    let trackLabels: TrackLabelProgram;
-    try {
-        trackLabels = prepareTrackLabels(source);
-    } catch (error) {
-        throw new Error(`DSL execution error: ${(error as Error).message}`, {
-            cause: error,
-        });
-    }
-
-    // The user source runs as a function body (an IIFE), not at the script's
-    // top level, so top-level `return` is legal in a patch script.
-    const scriptBody = `
-    'use strict';
-    (function () {
-    ${trackLabels.runSource}
-    })();
-  `;
+    setRunningPatch({ positions, wrapperLines });
+    setActiveCycleFactory($cycle, builder);
 
     // Cap on synchronous script execution. A non-terminating patch script
     // (e.g. an accidental infinite loop) raises a catchable error instead of
     // blocking the Electron main process forever.
-    const executionTimeoutMs = 5000;
+    const executionTimeoutMs = options.executionTimeoutMs ?? 5000;
 
     try {
         // Execute the script in a vm context so the timeout applies. The DSL
@@ -1039,7 +1113,7 @@ export function executePatchScript(
             enumerable: true,
             get: readStereoInput,
         });
-        trackLabels.install(sandbox, builder);
+        installTracks(sandbox, builder, trackCallSpans, positions);
         // The sandbox is its own realm: array literals in the patch script use
         // the sandbox's Array.prototype, so pipe() must be installed there too
         // (mirroring the host-side installation above). The explicit filename
@@ -1057,26 +1131,46 @@ export function executePatchScript(
             { filename: 'dsl-pipe-installer.js' },
         );
         script.runInContext(sandbox, { timeout: executionTimeoutMs });
-        assertControlsPlaced(source, [
-            ...controls.sliders,
-            ...controls.buttons,
-            ...controls.groups,
-        ]);
 
+        const pianorolls = resolvePianorolls(
+            builder,
+            builder.takePianorollRequests(),
+            (pitch, rollOptions) =>
+                (
+                    _pianoroll(pitch, rollOptions) as {
+                        items: { moduleId: string }[];
+                    }
+                ).items[0].moduleId,
+        );
         // The video graph goes first: building it publishes the audio taps
         // it reads into the patch.
         const videoGraph = videoBuilder.build();
         const resultBuilder = context.getBuilder();
         const patch = resultBuilder.toPatch();
+        assertControlsPlaced(runTable.controls, [
+            ...controls.sliders,
+            ...controls.buttons,
+            ...controls.groups,
+        ]);
         const sourceLocationMap = resultBuilder.getSourceLocationMap();
 
         return {
             buttons: controls.buttons,
-            callSiteSpans,
+            callEndLines: Object.fromEntries(
+                runTable.calls.map(({ anchor, endLine }) => [anchor, endLine]),
+            ),
             eqPanels: resultBuilder.getEqPanels(),
-            interpolationResolutions,
+            keyframesPanels: resultBuilder.getKeyframesPanels(),
+            interpolationResolutions: Object.fromEntries(
+                runTable.interpolations.map(({ parts, span }) => [
+                    `${span.start}:${span.end}`,
+                    parts,
+                ]),
+            ),
+            moduleChannels: resultBuilder.moduleChannelRecords,
             outputResolutions: resultBuilder.outputResolver.records,
             patch,
+            pianorolls,
             sliders: controls.sliders,
             sourceLocationMap,
             video: videoGraph === null ? null : compileVideoGraph(videoGraph),
@@ -1088,17 +1182,26 @@ export function executePatchScript(
             'ERR_SCRIPT_EXECUTION_TIMEOUT'
         ) {
             // The timeout counts wall-clock time, including synchronous host
-            // call-outs. When most of the budget went to loading WAV files
-            // (slow/cold disk, big library), say so — the wav cache keeps
-            // everything already decoded, so a re-run makes progress.
+            // call-outs. When most of the budget went to loading WAV files or
+            // preparing SVG drawings, say so — the caches keep everything
+            // already loaded, so a re-run makes progress.
             const seconds = executionTimeoutMs / 1000;
-            const totalWavMs =
-                wavLoadMs +
-                (wavLoadStart !== null ? performance.now() - wavLoadStart : 0);
-            const message =
-                totalWavMs >= executionTimeoutMs / 2
-                    ? `DSL execution error: Patch script timed out after ${seconds}s, ${(totalWavMs / 1000).toFixed(1)}s of it loading WAV files — loaded files stay cached, so run again to continue`
-                    : `DSL execution error: Patch script timed out after ${seconds}s — check for infinite loops`;
+            const totalWavMs = wavTimer.totalMs();
+            const totalDrawingMs = drawingTimer.totalMs();
+            const totalAssetMs = totalWavMs + totalDrawingMs;
+            let message: string;
+            if (totalAssetMs >= executionTimeoutMs / 2) {
+                let what = 'loading WAV files';
+                if (totalDrawingMs > 0) {
+                    what =
+                        totalWavMs > 0
+                            ? 'loading WAV files and SVG drawings'
+                            : 'loading SVG drawings';
+                }
+                message = `DSL execution error: Patch script timed out after ${seconds}s, ${(totalAssetMs / 1000).toFixed(1)}s of it ${what} — loaded files stay cached, so run again to continue`;
+            } else {
+                message = `DSL execution error: Patch script timed out after ${seconds}s — check for infinite loops`;
+            }
             throw new Error(message, { cause: error });
         }
         // Errors thrown by code inside the vm are sandbox-realm Error
@@ -1110,16 +1213,9 @@ export function executePatchScript(
                 ? (error as { message: string }).message
                 : null;
         if (message !== null) {
-            // A position past the patch's last line is the wrapper's closing
-            // line, where V8 reports input that ends inside an open bracket.
-            const location = errorSourceLocation(error);
-            const inSource =
-                location && location.line <= source.split('\n').length
-                    ? location
-                    : undefined;
             const located = DSL_LINE_TEXT.test(message)
                 ? message
-                : message + lineSuffix(inSource);
+                : message + lineSuffix(errorSourceLocation(error));
             throw new Error(`DSL execution error: ${located}`, {
                 cause: error,
             });
@@ -1128,10 +1224,7 @@ export function executePatchScript(
     } finally {
         // The spans are baked into module state via ARGUMENT_SPANS_KEY, and
         // patterns play only while the script runs.
-        setActiveSpanRegistry(null);
+        setRunningPatch(null);
         setActiveCycleFactory(null);
-        // NOTE: Do NOT clear interpolation resolutions here. They are read
-        // Asynchronously by moduleStateTracking during decoration polling and
-        // Must persist until the next execution replaces them.
     }
 }

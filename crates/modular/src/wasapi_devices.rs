@@ -146,7 +146,7 @@ fn default_endpoint_id(enumerator: &IMMDeviceEnumerator, flow: EDataFlow) -> Opt
 /// Enumerate active WASAPI endpoints, returning `(outputs, inputs)`. Ids match
 /// cpal's `DeviceId` strings, so they resolve through cpal when a stream is
 /// opened.
-pub fn enumerate_devices(host_id: &str) -> (Vec<AudioDeviceInfo>, Vec<AudioDeviceInfo>) {
+pub(crate) fn enumerate_devices(host_id: &str) -> (Vec<AudioDeviceInfo>, Vec<AudioDeviceInfo>) {
     let mut outputs = Vec::new();
     let mut inputs = Vec::new();
 

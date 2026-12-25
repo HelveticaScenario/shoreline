@@ -8,7 +8,7 @@
 
 use std::mem;
 use std::ptr::{NonNull, null};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use objc2_core_audio::{
     AudioObjectID, AudioObjectSetPropertyData, kAudioDevicePropertyDeviceIsRunningSomewhere,
@@ -18,6 +18,7 @@ use objc2_core_audio::{
 use objc2_core_foundation::CFString;
 
 use crate::coreaudio_devices::{address, default_device, read_qualified};
+use crate::device_loss_tests::poll_until;
 use crate::device_poll::DeviceEvent;
 use crate::{AudioConfigOptions, Synthesizer};
 
@@ -87,6 +88,20 @@ impl Drop for RestoreDefault {
     }
 }
 
+/// Whether `holds` comes true within `within`, checked every 50 ms.
+fn eventually(within: Duration, mut holds: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + within;
+    while Instant::now() < deadline {
+        if holds() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    holds()
+}
+
+const SETTLE: Duration = Duration::from_secs(5);
+
 #[test]
 #[ignore = "moves the system default output between BlackHole 16ch and 2ch"]
 fn a_device_that_is_the_default_stays_put_when_the_default_moves() {
@@ -94,7 +109,7 @@ fn a_device_that_is_the_default_stays_put_when_the_default_moves() {
     let other = device(OTHER_UID);
     let _restore = RestoreDefault(default_output());
     set_default_output(pinned);
-    std::thread::sleep(Duration::from_millis(500));
+    assert!(eventually(SETTLE, || default_output() == pinned));
 
     let device_id = cpal::DeviceId::new(cpal::HostId::CoreAudio, PINNED_UID).to_string();
     let mut synth = Synthesizer::new(Some(AudioConfigOptions {
@@ -103,14 +118,22 @@ fn a_device_that_is_the_default_stays_put_when_the_default_moves() {
         ..Default::default()
     }))
     .unwrap();
-    std::thread::sleep(Duration::from_millis(500));
-    assert!(is_running(pinned), "the output does not open on its device");
+    assert!(
+        eventually(SETTLE, || is_running(pinned)),
+        "the output does not open on its device"
+    );
     assert!(!is_running(other), "BlackHole 2ch is in use elsewhere");
 
     set_default_output(other);
-    std::thread::sleep(Duration::from_secs(2));
+    assert!(eventually(SETTLE, || default_output() == other));
+    // Nothing should happen, so this waits its whole span for a report.
+    let mut reported = None;
+    eventually(Duration::from_secs(2), || {
+        reported = synth.poll_devices();
+        reported.is_some()
+    });
     assert!(
-        synth.poll_devices().is_none(),
+        reported.is_none(),
         "a pinned output reacts to the default moving"
     );
     assert!(is_running(pinned), "the output left its device");
@@ -125,7 +148,7 @@ fn system_default_moves_with_the_default() {
     let next = device(OTHER_UID);
     let _restore = RestoreDefault(default_output());
     set_default_output(first);
-    std::thread::sleep(Duration::from_millis(500));
+    assert!(eventually(SETTLE, || default_output() == first));
 
     let mut synth = Synthesizer::new(Some(AudioConfigOptions {
         output_device_id: None,
@@ -133,17 +156,21 @@ fn system_default_moves_with_the_default() {
         ..Default::default()
     }))
     .unwrap();
-    std::thread::sleep(Duration::from_millis(500));
-    assert!(is_running(first), "the output does not open on the default");
+    assert!(
+        eventually(SETTLE, || is_running(first)),
+        "the output does not open on the default"
+    );
 
     set_default_output(next);
-    std::thread::sleep(Duration::from_millis(500));
-    let report = synth
-        .poll_devices()
+    let report = poll_until(&mut synth, DeviceEvent::Moved, SETTLE)
         .expect("System Default does not follow the default");
-    assert_eq!(report.event, DeviceEvent::Moved);
     assert!(!report.engine_reset, "the move does not keep the engine");
-    std::thread::sleep(Duration::from_millis(500));
-    assert!(is_running(next), "the output is not on the new default");
-    assert!(!is_running(first), "the output stays on the old default");
+    assert!(
+        eventually(SETTLE, || is_running(next)),
+        "the output is not on the new default"
+    );
+    assert!(
+        eventually(SETTLE, || !is_running(first)),
+        "the output stays on the old default"
+    );
 }

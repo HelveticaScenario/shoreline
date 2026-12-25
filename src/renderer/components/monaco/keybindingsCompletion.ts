@@ -4,10 +4,10 @@
  * from its command registry), and `when` values complete to context keys
  * (VS Code sources these from `RawContextKey.all()`).
  *
- * VS Code drives `command` from a JSON schema and `when` from a dedicated
- * provider; Shoreline unifies both into one Monaco completion provider scoped
- * to the keybindings buffer, which keeps the two sources of suggestions in
- * one place and avoids fighting the existing config.json schema registration.
+ * One completion provider scoped to the keybindings buffer gives both: the
+ * command ids depend on what is registered when the user asks, which the
+ * buffer's JSON schema cannot follow. The schema (see `jsonBuffers`) completes
+ * the property names.
  *
  * Command ids are offered in VS Code's vocabulary: each internal dispatch id is
  * rewritten to its `authoringId` (see `vscodeKeys`), so a user completes (and
@@ -20,12 +20,11 @@ import { listCommands } from '../../keybindings/commands';
 import { getActiveEditor } from '../../keybindings/dispatch';
 import { EDITOR_COMMAND_CATALOG } from '../../keybindings/editorCommandCatalog';
 import { CONTEXT_KEY_INFO } from '../../keybindings/contextKeyInfo';
+import { SURFACE_COMMANDS } from '../../keybindings/surfaceCommands';
 import { authoringId } from '../../keybindings/vscodeKeys';
 
 export type KeybindingCompletion =
-    | { kind: 'command'; word: string }
-    | { kind: 'when'; word: string }
-    | null;
+    { kind: 'command'; word: string } | { kind: 'when'; word: string } | null;
 
 /**
  * Classify the cursor position from the text before it on the current line:
@@ -51,9 +50,10 @@ export function detectKeybindingCompletion(
 /**
  * Every command id offerable in a `command` value, with a display label. Ids
  * are collected in Shoreline's internal dispatch form (registry, then the
- * editor's supported actions, then the curated catalog — earlier sources win a
- * label), then rewritten to VS Code's vocabulary via `authoringId` so an
- * aliased command is offered under its VS Code id and not its dispatch target.
+ * editor's supported actions, then the curated catalog and the commands of
+ * the app's own surfaces — earlier sources win a label), then rewritten to
+ * VS Code's vocabulary via `authoringId` so an aliased command is offered
+ * under its VS Code id and not its dispatch target.
  */
 export function knownCommands(): Array<{ id: string; label: string }> {
     const byId = new Map<string, string>();
@@ -68,7 +68,7 @@ export function knownCommands(): Array<{ id: string; label: string }> {
             }
         }
     }
-    for (const command of EDITOR_COMMAND_CATALOG) {
+    for (const command of [...EDITOR_COMMAND_CATALOG, ...SURFACE_COMMANDS]) {
         if (!byId.has(command.id)) {
             byId.set(command.id, command.label);
         }

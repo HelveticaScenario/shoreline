@@ -10,10 +10,17 @@ const ROOT = join(__dirname, '..');
 const CRATES_DIR = join(ROOT, 'crates');
 const DEBOUNCE_MS = 500;
 
-// `yarn watch-native-alloc` passes --features=alloc-detector so rebuilds keep the
-// dev-only allocation detector compiled in; plain `watch-native` builds without it.
+// `pnpm watch-native-alloc` passes --features=alloc-detector so rebuilds keep the
+// dev-only allocation detector compiled in; `pnpm start:release` passes
+// --release so rebuilds stay shipping builds. Plain `watch-native` rebuilds
+// with the dev profile.
 const allocMode = process.argv.includes('--features=alloc-detector');
-const buildScript = allocMode ? 'build-native-alloc' : 'build-native';
+const releaseMode = process.argv.includes('--release');
+const buildScript = allocMode
+    ? 'build-native-alloc'
+    : releaseMode
+      ? 'build-native-release'
+      : 'build-native';
 
 let buildProcess = null;
 let debounceTimer = null;
@@ -46,10 +53,10 @@ function startBuild() {
     }
     console.log('[watch] Rebuilding native module...');
 
-    // `yarn` is a `.cmd` shim on Windows, which only runs through a shell. On
+    // `pnpm` is a `.cmd` shim on Windows, which only runs through a shell. On
     // Windows a detached child gets its own console, so builds stay attached
     // and killBuild ends their tree with taskkill instead.
-    const child = spawn(`yarn ${buildScript}`, {
+    const child = spawn(`pnpm ${buildScript}`, {
         stdio: 'inherit',
         detached: process.platform !== 'win32',
         shell: true,
@@ -93,5 +100,5 @@ process.on('SIGTERM', cleanup);
 
 watch(CRATES_DIR, { recursive: true }, onChange);
 console.log(
-    `[watch] Watching crates/ for changes...${allocMode ? ' (alloc-detector enabled)' : ''}`,
+    `[watch] Watching crates/ for changes...${allocMode ? ' (alloc-detector enabled)' : releaseMode ? ' (release builds)' : ''}`,
 );

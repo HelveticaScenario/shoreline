@@ -113,7 +113,7 @@ describe('vectorscopePixels', () => {
         expect(blueSpot.y).toBeGreaterThanOrEqual(center);
     });
 
-    it('spreads a gradient of hues across the scope', () => {
+    it('lights one point per distinct colour in the frame', () => {
         const frame = frameOf(8, 1, (x) => (x < 4 ? [255, 0, 0] : [0, 255, 0]));
         const lit = litCount(vectorscopePixels(frame));
         expect(lit).toBe(2);

@@ -3,10 +3,6 @@
     "plugins": ["react", "typescript", "import"],
     "jsPlugins": [
         {
-            "name": "stylistic",
-            "specifier": "./node_modules/@stylistic/eslint-plugin/dist/index.js"
-        },
-        {
             "name": "react-hooks-js",
             "specifier": "eslint-plugin-react-hooks"
         }
@@ -57,5 +53,25 @@
         "react/rules-of-hooks": "error",
         "typescript/no-implied-eval": "off",
         "typescript/no-unsafe-type-assertion": "off"
-    }
+    },
+    "overrides": [
+        {
+            "files": ["src/lang/**/*.ts"],
+            "rules": {
+                "no-restricted-imports": [
+                    "error",
+                    {
+                        "paths": ["typescript"],
+                        "patterns": ["node:*"]
+                    }
+                ]
+            }
+        },
+        {
+            "files": ["src/lang/**/__tests__/**"],
+            "rules": {
+                "no-restricted-imports": "off"
+            }
+        }
+    ]
 }

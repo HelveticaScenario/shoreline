@@ -9,7 +9,6 @@ describe('.struct builder', () => {
         const r = patternPayload($('c4 e4').struct('x ~ x x'));
 
         expect(isKind(r, 'StructPattern')).toBe(true);
-        expect(r.__kind).toBe('StructPattern');
         expect(r.pattern.__kind).toBe('ParsedPattern');
         expect(r.bool_pattern.source).toBe('x ~ x x');
         // "x ~ x x" is a four-step sequence, not a single Pure atom.
@@ -34,9 +33,8 @@ describe('.struct builder', () => {
     });
 
     test('rejects an unparseable bool pattern', () => {
-        // `x4` / `xx` are not atoms: `x` must stand alone.
-        expect(() => $('c4').struct('x4')).toThrow(MiniParseError);
-        expect(() => $('c4').struct('xx')).toThrow(MiniParseError);
+        expect(() => $('c4').struct('x_')).toThrow(MiniParseError);
+        expect(() => $('c4').struct('x [')).toThrow(MiniParseError);
     });
 
     test('the bool pattern always appends an argument span', () => {
@@ -66,7 +64,6 @@ describe('.beat builder', () => {
         const r = patternPayload($('c2').beat('0,7,10', 16));
 
         expect(isKind(r, 'BeatPattern')).toBe(true);
-        expect(r.__kind).toBe('BeatPattern');
         expect(r.pattern.__kind).toBe('ParsedPattern');
         if (typeof r.t === 'number') {
             throw new Error('expected a pattern t, got a number');

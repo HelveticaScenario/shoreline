@@ -61,26 +61,26 @@ fn patch(voice: &str, lanes: usize) -> Patch {
         ),
     ];
     let mut patch = Patch::new();
-    patch
-        .insert_modules(
-            modules.into_iter().map(|(id, module_type, params)| {
-                let cached = deserializers[module_type](params).expect("deserialize");
-                (
-                    id.to_string(),
-                    module_type.to_string(),
-                    DeserializedParams {
-                        params: cached.params,
-                        lane_count: cached.lane_count,
-                        f64_inputs: false,
-                        channels: 1,
-                    },
-                    ProcessingMode::Block,
-                )
-            }),
-            SR,
-            BLOCK,
-        )
-        .expect("insert");
+    modular_core::insert_modules(
+        &mut patch,
+        modules.into_iter().map(|(id, module_type, params)| {
+            let cached = deserializers[module_type](params).expect("deserialize");
+            (
+                id.to_string(),
+                module_type.to_string(),
+                DeserializedParams {
+                    params: cached.params,
+                    lane_count: cached.lane_count,
+                    f64_inputs: false,
+                    channels: 1,
+                },
+                ProcessingMode::Block,
+            )
+        }),
+        SR,
+        BLOCK,
+    )
+    .expect("insert");
     patch.connect_all();
     for module in patch.sampleables.values() {
         module.on_patch_update();

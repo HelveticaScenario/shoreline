@@ -134,10 +134,24 @@ const ANY_ORIGIN = '*';
  */
 export function handleMediaProtocol(
     getWorkspaceRoot: () => string | null,
+    ensureFile?: (relativePath: string) => Promise<void>,
 ): void {
     protocol.handle(MEDIA_SCHEME, async (request) => {
         const root = getWorkspaceRoot();
-        const file = servableFile(resolveMediaFile(root, request.url));
+        let resolved = resolveMediaFile(root, request.url);
+        let file = servableFile(resolved);
+        if (file === null && ensureFile && root) {
+            const rel = parseMediaUrl(request.url);
+            if (rel) {
+                try {
+                    await ensureFile(rel);
+                    resolved = resolveMediaFile(root, request.url);
+                    file = servableFile(resolved);
+                } catch {
+                    // Fall through to 404.
+                }
+            }
+        }
         if (file === null) return new Response('Not found', { status: 404 });
         const { size } = await fs.promises.stat(file);
         const headers: Record<string, string> = {

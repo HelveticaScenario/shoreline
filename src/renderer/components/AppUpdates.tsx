@@ -36,12 +36,10 @@ function useUpdateState() {
                     version: info.version,
                 });
             }),
-            update.onDownloading(() =>
-                setState({
-                    status: 'downloading',
-                    version: versionRef.current,
-                }),
-            ),
+            update.onDownloading((version) => {
+                versionRef.current = version;
+                setState({ status: 'downloading', version });
+            }),
             update.onPreparing(() =>
                 setState({ status: 'preparing', version: versionRef.current }),
             ),

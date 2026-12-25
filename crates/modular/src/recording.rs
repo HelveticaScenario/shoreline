@@ -31,7 +31,7 @@ const WRITER_POLL_INTERVAL: Duration = Duration::from_millis(5);
 /// Audio-thread half of a recording session. `push` is wait-free and
 /// allocation-free; overflow is counted here and reported to stderr by the
 /// writer thread, never from the callback.
-pub struct RecordingFeed {
+pub(crate) struct RecordingFeed {
     producer: Producer<f32>,
     dropped: Arc<AtomicU64>,
 }
@@ -40,7 +40,7 @@ impl RecordingFeed {
     /// Push one sample into the ring; on a full ring the sample is dropped
     /// and counted.
     #[inline]
-    pub fn push(&mut self, sample: f32) {
+    pub(crate) fn push(&mut self, sample: f32) {
         if self.producer.push(sample).is_err() {
             self.dropped.fetch_add(1, Ordering::Relaxed);
         }
@@ -51,13 +51,13 @@ impl RecordingFeed {
 /// `dropped_samples > 0` means the writer could not keep up with the stream
 /// and the file is shorter than the live take — callers must surface that to
 /// the user rather than reporting an unqualified success.
-pub struct FinishedRecording {
+pub(crate) struct FinishedRecording {
     pub path: PathBuf,
     pub dropped_samples: u64,
 }
 
 /// Main-thread handle to a recording session's writer thread.
-pub struct RecordingSession {
+pub(crate) struct RecordingSession {
     path: PathBuf,
     stop: Arc<AtomicBool>,
     dropped: Arc<AtomicU64>,
@@ -68,7 +68,7 @@ impl RecordingSession {
     /// Stop the writer thread, draining every sample still in the ring to disk
     /// and finalizing the WAV header. The caller must drop the session's
     /// [`RecordingFeed`] first so the final drain observes every pushed sample.
-    pub fn finish(self) -> Result<FinishedRecording, hound::Error> {
+    pub(crate) fn finish(self) -> Result<FinishedRecording, hound::Error> {
         self.stop.store(true, Ordering::Release);
         match self.handle.join() {
             Ok(Ok(())) => Ok(FinishedRecording {
@@ -85,7 +85,7 @@ impl RecordingSession {
 
 /// Create the WAV file at `path` and spawn the writer thread. Returns the
 /// audio-thread feed and the main-thread session handle.
-pub fn start(
+pub(crate) fn start(
     path: PathBuf,
     sample_rate: u32,
 ) -> Result<(RecordingFeed, RecordingSession), hound::Error> {

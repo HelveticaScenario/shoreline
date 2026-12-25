@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import schemas from '@modular/core/schemas.json';
-import { buildLibSource } from '../../../main/dsl/typescriptLibGen';
+import { buildDeclarations } from '../../../main/dsl/typescriptLibGen';
 import {
     formatOutputMeta,
     formatPlainMeta,
@@ -145,12 +145,13 @@ test('formatOutputMeta and withMeta', () => {
     expect(out('cv')).toBeUndefined();
     expect(out('gate', 0, 5)).toBe('gate');
     expect(out('trig', 0, 5)).toBe('trigger');
+    expect(out('pitch')).toBe('V/Oct');
     expect(withMeta('level', '0–5')).toBe('level (0–5)');
     expect(withMeta('level', undefined)).toBe('level');
 });
 
 describe('every declared range reaches the generated docs', () => {
-    const lib = buildLibSource(schemas);
+    const lib = buildDeclarations(schemas).libSource;
     // `_`-prefixed modules are internal and not declared in the DSL lib.
     const publicModules = schemas.filter((m) => !m.name.startsWith('_'));
 
@@ -170,6 +171,12 @@ describe('every declared range reaches the generated docs', () => {
     test('options sit inline on their param line', () => {
         expect(lib).not.toMatch(/\n\s*\*\s+-\s+`"/);
         expect(lib).toContain('Options: `"throughZero"` through-zero');
+    });
+
+    test('a long list of options names them without their descriptions', () => {
+        expect(lib).toContain(
+            'Options: `"white"`, `"pink"`, `"brown"`, `"blue"`, `"violet"`, `"binary"`, `"gaussian"`, `"lfsr"`, `"lfsrShort"`, `"velvet"`, `"telegraph"`, `"dust"`.',
+        );
     });
 
     test('main outputs as @returns', () => {

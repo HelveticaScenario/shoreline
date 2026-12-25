@@ -1,4 +1,3 @@
-import { v4 } from 'uuid';
 import type { EditorBuffer, FileBuffer } from '../types/editor';
 import {
     getBufferId,
@@ -51,7 +50,7 @@ export const newFileBuffer = (
     content,
     dirty: false,
     filePath,
-    id: v4(),
+    id: crypto.randomUUID(),
     isPreview,
     kind: 'file',
     savedContent: content,

@@ -27,7 +27,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 static INSTALL: Once = Once::new();
 
-pub fn install_panic_hook() {
+pub(crate) fn install_panic_hook() {
     INSTALL.call_once(|| {
         let prev = panic::take_hook();
         panic::set_hook(Box::new(move |info| {
@@ -37,7 +37,7 @@ pub fn install_panic_hook() {
     });
 }
 
-pub fn panic_log_dir() -> PathBuf {
+pub(crate) fn panic_log_dir() -> PathBuf {
     #[cfg(target_os = "macos")]
     {
         if let Some(home) = std::env::var_os("HOME") {

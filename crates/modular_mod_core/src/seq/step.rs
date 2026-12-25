@@ -1,0 +1,148 @@
+use deserr::Deserr;
+use schemars::JsonSchema;
+
+use modular_dsp_common::utils::SchmittTrigger;
+use modular_runtime::module_docs::{DocExample, ModuleDocs};
+use modular_runtime::reference_category::ReferenceCategory;
+use modular_runtime::{
+    LaneSum,
+    param_errors::ModuleParamErrors,
+    poly::{PolyOutput, PolySignal},
+};
+
+#[params]
+#[derive(Clone, Deserr, JsonSchema, Connect, LaneCount)]
+#[serde(rename_all = "camelCase")]
+#[deserr(rename_all = camelCase, deny_unknown_fields, validate = validate_step_params -> ModuleParamErrors)]
+struct StepParams {
+    #[input("the values to step through, in order")]
+    steps: Vec<PolySignal>,
+    #[input("advances to the next step, wrapping after the last", type = trig)]
+    next: LaneSum,
+    #[input("jumps back to the first step", type = trig)]
+    #[deserr(default)]
+    reset: Option<LaneSum>,
+}
+
+#[derive(Outputs, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct StepOutputs {
+    #[output("output", "the current step's value", type = cv, default)]
+    sample: PolyOutput,
+}
+
+fn validate_step_params(
+    params: StepParams,
+    _location: deserr::ValuePointerRef,
+) -> Result<StepParams, ModuleParamErrors> {
+    if params.steps.is_empty() {
+        let mut err = ModuleParamErrors::default();
+        err.add(
+            "steps".to_string(),
+            "must have at least one step".to_string(),
+        );
+        return Err(err);
+    }
+    Ok(params)
+}
+
+fn step_derive_lane_count(params: &StepParams) -> usize {
+    params.steps.iter().map(|s| s.lanes()).max().unwrap_or(0)
+}
+
+const STEP_DOCS: ModuleDocs = ModuleDocs {
+    summary: "Trigger-advanced step sequencer",
+    description: "Holds one value from a list and moves to the next on each `next` trigger, \
+                  wrapping after the last. The steps can be notes, voltages or live signals, \
+                  so it doubles as a clocked switch between sources.",
+    categories: &[ReferenceCategory::Sequencer],
+    sections: &[],
+    examples: &[
+        DocExample {
+            title: "Four-note riff on the beat",
+            code: r#"
+                melody: $saw(
+                  $step(['c2', 'eb2', 'g2', 'bb1'], $clock._beatTrigger),
+                ).lpf('c4', 2)
+            "#,
+        },
+        DocExample {
+            title: "Switching between modulators each bar",
+            code: r#"
+                const sweeps = [
+                  $sine('2hz').range('c3', 'c6'),
+                  $saw('0.5hz').range('c6', 'c3'),
+                  $c('c5'),
+                ]
+                const cutoff = $step(sweeps, $clock._barTrigger)
+                keys: $pulse('c3').lpf(cutoff, 1)
+            "#,
+        },
+    ],
+};
+
+#[module(name = "$step", stereo = mono, docs = STEP_DOCS, lanes_derive = step_derive_lane_count, args(steps, next))]
+pub struct Step {
+    outputs: StepOutputs,
+    params: StepParams,
+    state: StepState,
+}
+
+struct StepState {
+    current_step_idx: usize,
+    next_schmitt: SchmittTrigger,
+    reset_schmitt: SchmittTrigger,
+    first_update: bool,
+}
+
+impl Default for StepState {
+    fn default() -> Self {
+        Self {
+            current_step_idx: 0,
+            next_schmitt: SchmittTrigger::default(),
+            reset_schmitt: SchmittTrigger::default(),
+            first_update: true,
+        }
+    }
+}
+impl Step {
+    fn update(&mut self, _sample_rate: f32) {
+        let lanes = self.lane_count();
+
+        if self.state.first_update {
+            // Prime the Schmitt triggers but don't act on any edges they report.
+            self.state
+                .next_schmitt
+                .process(self.params.next.get_value());
+            if let Some(ref reset) = self.params.reset {
+                self.state.reset_schmitt.process(reset.get_value());
+            }
+            self.state.first_update = false;
+        } else {
+            if self
+                .state
+                .next_schmitt
+                .process(self.params.next.get_value())
+            {
+                self.state.current_step_idx += 1;
+                if self.state.current_step_idx >= self.params.steps.len() {
+                    self.state.current_step_idx = 0;
+                }
+            }
+
+            if let Some(ref reset) = self.params.reset
+                && self.state.reset_schmitt.process(reset.get_value())
+            {
+                self.state.current_step_idx = 0;
+            }
+        }
+
+        let idx = self.state.current_step_idx.min(self.params.steps.len() - 1);
+        let step = &self.params.steps[idx];
+        for i in 0..lanes {
+            self.outputs.sample.set(i, step.get_value(i));
+        }
+    }
+}
+
+message_handlers!(impl Step {});

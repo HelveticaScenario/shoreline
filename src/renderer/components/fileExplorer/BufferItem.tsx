@@ -1,6 +1,7 @@
 import type { MouseEvent } from 'react';
 import type { EditorBuffer } from '../../types/editor';
 import { getBufferId } from '../../app/buffers';
+import { classNames } from '../ui/classNames';
 import { RenameInput } from './RenameInput';
 
 interface BufferItemProps {
@@ -40,15 +41,13 @@ export function BufferItem({
 
     return (
         <li
-            className={[
+            className={classNames(
                 'buffer-item',
-                isActive ? 'active' : '',
-                buffer.dirty ? 'dirty' : '',
-                isRunning ? 'running' : '',
-                buffer.isPreview ? 'preview' : '',
-            ]
-                .filter(Boolean)
-                .join(' ')}
+                isActive && 'active',
+                buffer.dirty && 'dirty',
+                isRunning && 'running',
+                buffer.isPreview && 'preview',
+            )}
             onClick={() =>
                 renamingFilePath === null && onSelectBuffer(bufferId)
             }

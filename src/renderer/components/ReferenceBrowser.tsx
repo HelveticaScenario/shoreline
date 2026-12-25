@@ -5,11 +5,12 @@ import {
     Group,
     Panel,
     type PanelImperativeHandle,
-    Separator,
     usePanelRef,
 } from 'react-resizable-panels';
 import { useStoredPanelSize } from '../hooks/useStoredPanelSize';
 import { ReferenceCard } from './ReferenceCard';
+import { Sash, SASH_TARGET_SIZE } from './Sash';
+import { TextInput } from './ui';
 import type { DslTypeName } from '../../shared/dsl/typeDocs';
 import type { ReferenceEntry } from '../../shared/dsl/referenceDocs';
 import { allExamples } from '../../shared/dsl/referenceDocs';
@@ -19,7 +20,7 @@ const ESTIMATED_CARD_HEIGHT_PX = 320;
 
 const INDEX_ID = 'docs-reference-index';
 const WIDTH_STORAGE_KEY = 'modular_docs_index_width';
-const INDEX_DEFAULT_WIDTH = 200;
+const INDEX_DEFAULT_WIDTH = 216;
 const INDEX_MIN_WIDTH = 120;
 /** Room kept for the cards when the index grows. */
 const CARDS_MIN_WIDTH = 240;
@@ -101,6 +102,7 @@ export const ReferenceBrowser: React.FC<ReferenceBrowserProps> = ({
             className="reference-browser"
             orientation="horizontal"
             onLayoutChanged={indexWidth.onLayoutChanged}
+            resizeTargetMinimumSize={SASH_TARGET_SIZE}
         >
             <ReferenceIndex
                 noun={noun}
@@ -113,9 +115,11 @@ export const ReferenceBrowser: React.FC<ReferenceBrowserProps> = ({
                 panelRef={indexRef}
                 defaultWidth={indexWidth.defaultSize}
             />
-            <Separator
-                className="app-sash into-previous reference-index-sash"
-                aria-label={`Resize ${noun} index`}
+            <Sash
+                label={`Resize ${noun} index`}
+                into="previous"
+                className="reference-index-sash"
+                onReset={indexWidth.reset}
             />
             <Panel
                 style={{ overflow: 'hidden' }}
@@ -211,13 +215,12 @@ const ReferenceIndex = memo(function ReferenceIndex({
             minSize={INDEX_MIN_WIDTH}
             groupResizeBehavior="preserve-pixel-size"
         >
-            <input
+            <TextInput
                 type="text"
                 placeholder={`Search ${noun}...`}
                 aria-label={`Search ${noun}`}
                 value={searchQuery}
                 onChange={(e) => onSearchQueryChange(e.target.value)}
-                className="search-input"
             />
             <ul
                 ref={listRef}

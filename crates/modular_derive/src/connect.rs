@@ -82,19 +82,19 @@ fn emit_field_named_struct(
         let is_option_signal = is_option_signal_type(&field.ty);
 
         if is_poly || is_mono || is_option_poly || is_option_mono {
-            let cable = quote! { crate::types::WellKnownModule::#module.to_cable(#lane, #port) };
+            let cable = quote! { ::modular_runtime::types::WellKnownModule::#module.to_cable(#lane, #port) };
 
             if is_option_poly {
                 default_stmts.extend(quote_spanned! {field.span()=>
                     if self.#field_ident.is_none() {
-                        self.#field_ident = Some(crate::poly::PolySignal::poly(&[#cable]));
+                        self.#field_ident = Some(::modular_runtime::poly::PolySignal::poly(&[#cable]));
                     }
                 });
             } else if is_option_mono {
                 default_stmts.extend(quote_spanned! {field.span()=>
                     if self.#field_ident.is_none() {
-                        self.#field_ident = Some(crate::poly::LaneSum::from_poly(
-                            crate::poly::PolySignal::poly(&[#cable]),
+                        self.#field_ident = Some(::modular_runtime::poly::LaneSum::from_poly(
+                            ::modular_runtime::poly::PolySignal::poly(&[#cable]),
                         ));
                     }
                 });
@@ -111,7 +111,7 @@ fn emit_field_named_struct(
         } else if is_option_signal {
             default_stmts.extend(quote_spanned! {field.span()=>
                 if self.#field_ident.is_none() {
-                    self.#field_ident = Some(crate::types::WellKnownModule::#module.to_cable(#lane, #port));
+                    self.#field_ident = Some(::modular_runtime::types::WellKnownModule::#module.to_cable(#lane, #port));
                 }
             });
         } else {
@@ -126,19 +126,19 @@ fn emit_field_named_struct(
     }
 
     apply_defaults_stmts.extend(quote_spanned! {field.span()=>
-        crate::types::Connect::apply_default_connections(&mut self.#field_ident);
+        ::modular_runtime::types::Connect::apply_default_connections(&mut self.#field_ident);
     });
     connect_stmts.extend(quote_spanned! {field.span()=>
-        crate::types::Connect::connect(&mut self.#field_ident, patch);
+        ::modular_runtime::types::Connect::connect(&mut self.#field_ident, patch);
     });
     collect_cables_stmts.extend(quote_spanned! {field.span()=>
-        crate::types::Connect::collect_cables(&self.#field_ident, sink);
+        ::modular_runtime::types::Connect::collect_cables(&self.#field_ident, sink);
     });
     inject_index_stmts.extend(quote_spanned! {field.span()=>
-        crate::types::Connect::inject_index_ptr(&mut self.#field_ident, ptr);
+        ::modular_runtime::types::Connect::inject_index_ptr(&mut self.#field_ident, ptr);
     });
     mark_glides_stmts.extend(quote_spanned! {field.span()=>
-        crate::types::Connect::mark_glides(
+        ::modular_runtime::types::Connect::mark_glides(
             &mut self.#field_ident,
             old.map(|o| &o.#field_ident),
             generation,
@@ -200,16 +200,16 @@ fn emit_variant_arms(
                 let ident = f.ident.clone().expect("named field");
                 binds.push(ident.clone());
                 defaults_calls.extend(quote_spanned! {f.span()=>
-                    crate::types::Connect::apply_default_connections(#ident);
+                    ::modular_runtime::types::Connect::apply_default_connections(#ident);
                 });
                 connect_calls.extend(quote_spanned! {f.span()=>
-                    crate::types::Connect::connect(#ident, patch);
+                    ::modular_runtime::types::Connect::connect(#ident, patch);
                 });
                 collect_calls.extend(quote_spanned! {f.span()=>
-                    crate::types::Connect::collect_cables(#ident, sink);
+                    ::modular_runtime::types::Connect::collect_cables(#ident, sink);
                 });
                 inject_calls.extend(quote_spanned! {f.span()=>
-                    crate::types::Connect::inject_index_ptr(#ident, ptr);
+                    ::modular_runtime::types::Connect::inject_index_ptr(#ident, ptr);
                 });
             }
             let pat = quote! { #enum_name::#var_name { #(#binds),* } };
@@ -237,16 +237,16 @@ fn emit_variant_arms(
                 let ident = Ident::new(&format!("field_{}", i), Span::call_site());
                 binds.push(ident.clone());
                 defaults_calls.extend(quote_spanned! {f.span()=>
-                    crate::types::Connect::apply_default_connections(#ident);
+                    ::modular_runtime::types::Connect::apply_default_connections(#ident);
                 });
                 connect_calls.extend(quote_spanned! {f.span()=>
-                    crate::types::Connect::connect(#ident, patch);
+                    ::modular_runtime::types::Connect::connect(#ident, patch);
                 });
                 collect_calls.extend(quote_spanned! {f.span()=>
-                    crate::types::Connect::collect_cables(#ident, sink);
+                    ::modular_runtime::types::Connect::collect_cables(#ident, sink);
                 });
                 inject_calls.extend(quote_spanned! {f.span()=>
-                    crate::types::Connect::inject_index_ptr(#ident, ptr);
+                    ::modular_runtime::types::Connect::inject_index_ptr(#ident, ptr);
                 });
             }
             let pat = quote! { #enum_name::#var_name(#(#binds),*) };
@@ -278,15 +278,15 @@ fn mark_glides_arm(
     quote! {
         #pat => {
             if let Some(#old_pat) = old {
-                #(crate::types::Connect::mark_glides(#binds, Some(#old_binds), generation, ids);)*
+                #(::modular_runtime::types::Connect::mark_glides(#binds, Some(#old_binds), generation, ids);)*
             } else {
-                #(crate::types::Connect::mark_glides(#binds, None, generation, ids);)*
+                #(::modular_runtime::types::Connect::mark_glides(#binds, None, generation, ids);)*
             }
         }
     }
 }
 
-pub fn impl_connect_macro(ast: &DeriveInput) -> TokenStream {
+pub(crate) fn impl_connect_macro(ast: &DeriveInput) -> TokenStream {
     let name = &ast.ident;
 
     let (
@@ -393,23 +393,23 @@ pub fn impl_connect_macro(ast: &DeriveInput) -> TokenStream {
     );
 
     let generated = quote! {
-        impl crate::types::Connect for #name {
+        impl ::modular_runtime::types::Connect for #name {
             fn apply_default_connections(&mut self) {
                 #apply_defaults_body
             }
-            fn connect(&mut self, patch: &crate::Patch) {
+            fn connect(&mut self, patch: &::modular_runtime::Patch) {
                 #connect_body
             }
-            fn collect_cables(&self, sink: &mut Vec<crate::types::CableSource>) {
+            fn collect_cables(&self, sink: &mut Vec<::modular_runtime::types::CableSource>) {
                 #collect_cables_body
             }
             fn inject_index_ptr(&mut self, ptr: *const std::cell::Cell<usize>) {
                 #inject_index_body
             }
-            fn collect_lane_cables(&self, sink: &mut Vec<crate::types::CableSource>) {
+            fn collect_lane_cables(&self, sink: &mut Vec<::modular_runtime::types::CableSource>) {
                 #collect_lane_cables_body
             }
-            fn expand_lanes(&mut self, expansion: &crate::types::LaneExpansion) {
+            fn expand_lanes(&mut self, expansion: &::modular_runtime::types::LaneExpansion) {
                 #expand_lanes_body
             }
             fn find_stereo_file(&self, found: &mut bool) {
@@ -420,7 +420,7 @@ pub fn impl_connect_macro(ast: &DeriveInput) -> TokenStream {
                 &mut self,
                 old: Option<&Self>,
                 generation: u64,
-                ids: &dyn crate::types::PreviousIds,
+                ids: &dyn ::modular_runtime::types::PreviousIds,
             ) {
                 #mark_glides_body
             }

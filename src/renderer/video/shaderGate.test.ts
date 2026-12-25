@@ -40,7 +40,7 @@ describe('ShaderGate', () => {
         expect(gate.holding).toBe(false);
         gate.report(3, 0);
         expect(gate.holding).toBe(true);
-        expect(gate.settle(false)).toEqual({ program: built });
+        expect(gate.settle(false)).toEqual({ program: built, updateId: 3 });
         expect(gate.swapping).toBe(false);
     });
 
@@ -69,7 +69,7 @@ describe('ShaderGate', () => {
         const built = program();
         gate.offer(gate.request(10), built);
         expect(gate.report(1, 0)).toBe(true);
-        expect(gate.settle(true)).toEqual({ program: built });
+        expect(gate.settle(true)).toEqual({ program: built, updateId: 10 });
     });
 
     it('releases no shader for an update whose build failed, once the engine applies it', () => {
@@ -78,6 +78,6 @@ describe('ShaderGate', () => {
         gate.report(4, 0);
         expect(gate.settle(false)).toBeUndefined();
         gate.report(5, 0);
-        expect(gate.settle(false)).toEqual({ program: null });
+        expect(gate.settle(false)).toEqual({ program: null, updateId: 5 });
     });
 });

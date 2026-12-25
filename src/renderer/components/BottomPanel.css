@@ -9,7 +9,7 @@
     flex: 1;
     min-height: 0;
     background: var(--bg-secondary);
-    font-size: var(--font-size);
+    font-size: var(--text-base);
 }
 
 .app-bottom-panel[hidden] {

@@ -4,9 +4,31 @@
 
 use std::collections::{HashMap, HashSet};
 
+/// The devices a patch's MIDI modules name, given each one's module type and
+/// `device` param, and whether any listens to every device by naming none.
+/// The computer keyboard has no port, so naming it wants nothing opened.
+pub(crate) fn wanted_devices<'a>(
+    modules: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+) -> (HashSet<String>, bool) {
+    let mut devices = HashSet::new();
+    let mut wants_all_devices = false;
+    for (module_type, device) in modules {
+        if !matches!(module_type, "$midiCV" | "$midiCC") {
+            continue;
+        }
+        match device {
+            Some(super::KEYBOARD_DEVICE) => {}
+            Some(device) if !device.is_empty() => {
+                devices.insert(device.to_string());
+            }
+            _ => wants_all_devices = true,
+        }
+    }
+    (devices, wants_all_devices)
+}
+
 /// Pure bookkeeping for `sync_devices`: record deferred closes for dropped
-/// devices, cancel deferrals for re-referenced ones, set `desired`, and return
-/// the devices to open (wanted − currently connected).
+/// devices, cancel deferrals for re-referenced ones, and set `desired`.
 pub(super) fn plan_deferrals(
     connected: &HashSet<String>,
     device_names: &HashSet<String>,
@@ -14,7 +36,7 @@ pub(super) fn plan_deferrals(
     update_id: u64,
     deferred: &mut HashMap<String, u64>,
     desired: &mut HashSet<String>,
-) -> Vec<String> {
+) {
     if wants_all_devices {
         // A deviceless MIDI module receives from every open device, so every
         // connected (and previously desired) device stays wanted: cancel all
@@ -22,7 +44,7 @@ pub(super) fn plan_deferrals(
         deferred.clear();
         desired.extend(device_names.iter().cloned());
         desired.extend(connected.iter().cloned());
-        return device_names.difference(connected).cloned().collect();
+        return;
     }
 
     // Open devices that are no longer wanted → schedule a deferred close, keeping
@@ -38,7 +60,21 @@ pub(super) fn plan_deferrals(
         deferred.remove(name);
     }
     *desired = device_names.clone();
-    device_names.difference(connected).cloned().collect()
+}
+
+/// The available ports `try_reconnect` opens: those not connected that the
+/// patch wants, which is every one while a deviceless module listens to all.
+pub(super) fn plan_reconnects(
+    available: &[String],
+    connected: &HashSet<String>,
+    desired: &HashSet<String>,
+    wants_all_devices: bool,
+) -> Vec<String> {
+    available
+        .iter()
+        .filter(|name| !connected.contains(*name) && (wants_all_devices || desired.contains(*name)))
+        .cloned()
+        .collect()
 }
 
 /// Pure bookkeeping for `prune_disconnects`: drain and return deferred devices

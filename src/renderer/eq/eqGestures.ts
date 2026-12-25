@@ -10,6 +10,3 @@ export function isCodeOnly(e: { ctrlKey: boolean; metaKey: boolean }): boolean {
 
 /** Fine-adjust drag scale while Shift is held. */
 export const FINE_SCALE = 0.1;
-
-/** A gesture step, or its end (which flushes the code write). */
-export type EqChangePhase = 'move' | 'commit';

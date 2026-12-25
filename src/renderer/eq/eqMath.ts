@@ -1,20 +1,15 @@
 /**
  * EQ section maths for the panel: param decoding, quantization, and the
  * magnitude response of one section. The response mirrors the engine's
- * trapezoidal SVF (`crates/modular_core/src/dsp/filters/eq/`) exactly —
+ * trapezoidal SVF (`crates/modular_mod_filters/src/eq/`) exactly —
  * including its param clamps and `effective_q` — so the drawn curve is the
  * filter that plays.
  */
 
-import { parseSliderValue } from '../../shared/dsl/sliderUnits';
+import { tryParseSliderValue } from '../../shared/dsl/sliderUnits';
 
 export type EqSectionType =
-    | 'peak'
-    | 'lowShelf'
-    | 'highShelf'
-    | 'lowpass'
-    | 'highpass'
-    | 'notch';
+    'peak' | 'lowShelf' | 'highShelf' | 'lowpass' | 'highpass' | 'notch';
 
 export const EQ_SECTION_TYPES: readonly EqSectionType[] = [
     'peak',
@@ -48,9 +43,6 @@ export function typeHasGain(type: EqSectionType): boolean {
  * unparsable — the panel cannot place or drag it.
  */
 export function constantSignalValue(value: unknown): number | null {
-    if (typeof value === 'number') {
-        return Number.isFinite(value) ? value : null;
-    }
     if (Array.isArray(value)) {
         let sum = 0;
         for (const v of value) {
@@ -62,14 +54,7 @@ export function constantSignalValue(value: unknown): number | null {
         }
         return value.length > 0 ? sum : null;
     }
-    if (typeof value !== 'string') {
-        return null;
-    }
-    try {
-        return parseSliderValue(value).volts;
-    } catch {
-        return null;
-    }
+    return tryParseSliderValue(value)?.volts ?? null;
 }
 
 export function clamp(v: number, lo: number, hi: number): number {

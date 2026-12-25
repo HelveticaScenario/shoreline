@@ -1,0 +1,11 @@
+[package]
+name = "modular_dsp_common"
+version = "0.1.0"
+authors = ["helveticascenario"]
+edition = "2024"
+
+[dependencies]
+arrayvec = "0.7"
+
+[lints]
+workspace = true

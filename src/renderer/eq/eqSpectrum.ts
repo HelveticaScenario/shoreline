@@ -1,10 +1,11 @@
 /**
  * Live spectrum for the EQ panel, computed in the renderer from a headless
- * full-rate scope. The scope ring holds only 1024 samples, too short for
- * useful low-end resolution, so successive polls are stitched into a longer
- * history by the scope's write position. A poll gap long enough to overrun
- * the ring breaks continuity, so the history restarts and the spectrum holds
- * until a full window of continuous samples has arrived again.
+ * full-rate scope. Each poll returns a short pre-ordered full-rate window
+ * (up to 8192 samples, staying undecimated even at 192 kHz), so successive
+ * polls are stitched into a 4096-sample history using the scope's monotonic
+ * `writtenSamples` counter. A poll gap long enough to overrun the returned
+ * window breaks continuity, so the history restarts and the spectrum holds
+ * until a full continuous window has arrived again.
  */
 
 export const SPECTRUM_FFT_SIZE = 4096;
@@ -61,8 +62,7 @@ export class SpectrumAnalyzer {
     private readonly history = new Float32Array(SPECTRUM_FFT_SIZE);
     /** Next write index into `history`. */
     private head = 0;
-    private lastOffset = -1;
-    private lastMs = 0;
+    private lastWritten = -1;
     /** Samples at the end of `history` received without a break. */
     private continuous = 0;
     private readonly window = new Float64Array(SPECTRUM_FFT_SIZE);
@@ -89,31 +89,39 @@ export class SpectrumAnalyzer {
     }
 
     /**
-     * Take one scope poll. `readOffset` is the ring index of the newest
-     * sample; samples since the previous poll are appended to the history.
-     * Returns whether new samples arrived.
+     * Take one scope poll. `frame` holds pre-ordered samples ending at the
+     * newest written sample, and `writtenSamples` is the engine's monotonic
+     * sample count. Samples written since the previous poll are appended to
+     * the FFT history. Returns whether new samples arrived.
      */
-    push(ring: Float32Array, readOffset: number, nowMs: number): boolean {
-        const cap = ring.length;
-        if (cap === 0) {
+    push(frame: Float32Array, writtenSamples: number): boolean {
+        const cap = frame.length;
+        if (
+            cap === 0 ||
+            !Number.isFinite(writtenSamples) ||
+            writtenSamples <= 0
+        ) {
             return false;
         }
-        const elapsedSamples = ((nowMs - this.lastMs) / 1000) * this.sampleRate;
+        const delta =
+            this.lastWritten >= 0
+                ? Math.round(writtenSamples - this.lastWritten)
+                : cap;
         let count: number;
-        if (this.lastOffset < 0 || elapsedSamples >= cap) {
-            count = cap;
+        if (this.lastWritten < 0 || delta < 0 || delta > cap) {
+            count = Math.min(cap, Math.round(writtenSamples));
             this.continuous = 0;
         } else {
-            count = (readOffset - this.lastOffset + cap) % cap;
+            count = delta;
         }
-        this.lastOffset = readOffset;
-        this.lastMs = nowMs;
+        this.lastWritten = writtenSamples;
         if (count === 0) {
             return false;
         }
-        const first = (readOffset - count + 1 + cap) % cap;
+        const first = cap - count;
         for (let i = 0; i < count; i++) {
-            this.history[this.head] = ring[(first + i) % cap];
+            const v = frame[first + i];
+            this.history[this.head] = Number.isFinite(v) ? v : 0;
             this.head = (this.head + 1) % SPECTRUM_FFT_SIZE;
         }
         this.continuous = Math.min(this.continuous + count, SPECTRUM_FFT_SIZE);
@@ -135,7 +143,9 @@ export class SpectrumAnalyzer {
         }
         fft(this.re, this.im);
         const dt =
-            this.lastComputeMs > 0 ? (nowMs - this.lastComputeMs) / 1000 : 0;
+            this.lastComputeMs > 0
+                ? Math.max(0, (nowMs - this.lastComputeMs) / 1000)
+                : 0;
         this.lastComputeMs = nowMs;
         const fall = RELEASE_DB_PER_S * dt;
         const binHz = this.sampleRate / n;
@@ -147,7 +157,15 @@ export class SpectrumAnalyzer {
                 20 * Math.log10(Math.max(amp, 1e-9) / 5) +
                 TILT_DB_PER_OCT * Math.log2((k * binHz) / 1000);
             const prev = this.binsDb[k];
-            this.binsDb[k] = db >= prev ? db : Math.max(db, prev - fall);
+            if (!Number.isFinite(db)) {
+                this.binsDb[k] = Number.isFinite(prev)
+                    ? Math.max(SPECTRUM_FLOOR_DB, prev - fall)
+                    : SPECTRUM_FLOOR_DB;
+            } else if (!Number.isFinite(prev) || db >= prev) {
+                this.binsDb[k] = db;
+            } else {
+                this.binsDb[k] = Math.max(db, prev - fall);
+            }
         }
     }
 
@@ -155,7 +173,7 @@ export class SpectrumAnalyzer {
     reset(): void {
         this.history.fill(0);
         this.binsDb.fill(SPECTRUM_FLOOR_DB);
-        this.lastOffset = -1;
+        this.lastWritten = -1;
         this.lastComputeMs = 0;
         this.continuous = 0;
     }

@@ -136,6 +136,21 @@ fn defaults_live_in_the_metadata() {
     );
 }
 
+#[test]
+fn an_input_declares_its_description_and_range_in_the_schema() {
+    let set_lanes = schema()
+        .into_iter()
+        .find(|m| m.name == "$setLanes")
+        .expect("$setLanes is registered");
+    let params = serde_json::to_value(&set_lanes.params_schema).unwrap();
+    let lanes = params.pointer("/properties/lanes").unwrap();
+    assert_eq!(lanes["description"], "number of output lanes");
+    assert_eq!(
+        (lanes["minimum"].as_f64(), lanes["maximum"].as_f64()),
+        (Some(1.0), Some(64.0))
+    );
+}
+
 /// The docs list params in declaration order beside the call signature, so a
 /// module's positional params are its first fields, in call order.
 #[test]
@@ -161,4 +176,27 @@ fn positional_args_lead_the_params_struct() {
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn unison_spread_is_declared_like_supersaw_detune() {
+    let all = schema();
+    let detune = all
+        .iter()
+        .find(|m| m.name == "$supersaw")
+        .and_then(|m| m.signal_params.iter().find(|p| p.name == "detune"))
+        .expect("$supersaw has a detune input");
+    let spread = all
+        .iter()
+        .find(|m| m.name == "$unison")
+        .and_then(|m| m.signal_params.iter().find(|p| p.name == "spread"))
+        .expect("$unison has a spread input");
+    assert_eq!(
+        (spread.default_value, spread.min_value, spread.max_value),
+        (detune.default_value, detune.min_value, detune.max_value)
+    );
+    assert_eq!(
+        (spread.control_min, spread.control_max),
+        (detune.control_min, detune.control_max)
+    );
 }

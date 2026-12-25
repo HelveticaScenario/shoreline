@@ -1,5 +1,10 @@
 import { useState, type Dispatch } from 'react';
+import { fromUntitledSessionPath } from '../../../shared/sessionPaths';
 import electronAPI from '../../electronAPI';
+import {
+    isInMultiplayerSession,
+    toSessionBufferPath,
+} from '../../session/sessionBridge';
 import type { EditorBuffer } from '../../types/editor';
 import { findBuffer, findFileBuffer, newFileBuffer } from '../bufferList';
 import type { BufferAction } from '../bufferState';
@@ -56,8 +61,37 @@ export function useBufferTabs({
     /** Show the buffer open on `absPath`, reading the file if none is. */
     const openPath = async (absPath: string, preview: boolean | undefined) => {
         const keep = preview === false;
+        const sessionRel = isInMultiplayerSession()
+            ? toSessionBufferPath(absPath)
+            : null;
+        const notifyShared = () => {
+            if (!sessionRel) {
+                return;
+            }
+            void electronAPI.session
+                .openSharedEditor(sessionRel)
+                .catch(() => {});
+        };
         if (findFileBuffer(buffers, absPath)) {
             dispatch({ filePath: absPath, keep, type: 'showFile' });
+            notifyShared();
+            return;
+        }
+        if (sessionRel) {
+            const loaded = await electronAPI.session.openFile(sessionRel);
+            // The Host lists the editor before its tab appears: a snapshot
+            // whose shared editors lack an open session tab closes that tab.
+            await electronAPI.session.openSharedEditor(sessionRel);
+            dispatch({
+                activate: true,
+                buffer: newFileBuffer(
+                    absPath,
+                    loaded.content,
+                    preview ?? false,
+                ),
+                savedContent: loaded.savedContent,
+                type: 'openRemoteFile',
+            });
             return;
         }
         const content = await readFile(absPath);
@@ -85,16 +119,48 @@ export function useBufferTabs({
     // in userData, which has no workspace-relative path.
     const openAbsoluteFile = (absPath: string) => openPath(absPath, undefined);
 
-    const createUntitledFile = () =>
-        dispatch({ content: defaultPatch, type: 'createUntitled' });
+    const createUntitledFile = () => {
+        if (!isInMultiplayerSession()) {
+            dispatch({ content: defaultPatch, type: 'createUntitled' });
+            return;
+        }
+        void electronAPI.session
+            .createUntitled(defaultPatch)
+            .then(({ path }) => {
+                const id = fromUntitledSessionPath(path);
+                if (!id) {
+                    return;
+                }
+                dispatch({
+                    activate: true,
+                    content: defaultPatch,
+                    id,
+                    type: 'openRemoteUntitled',
+                });
+            })
+            .catch(() => {
+                dispatch({ content: defaultPatch, type: 'createUntitled' });
+            });
+    };
 
     const closeBuffer = async (bufferId: string) => {
+        const finishClose = (idToClose: string) => {
+            dispatch({ bufferId: idToClose, type: 'close' });
+            if (!isInMultiplayerSession()) {
+                return;
+            }
+            const rel = toSessionBufferPath(idToClose);
+            if (!rel) {
+                return;
+            }
+            void electronAPI.session.closeSharedEditor(rel).catch(() => {});
+        };
         const buffer = findBuffer(buffers, bufferId);
         if (!buffer) {
             return;
         }
         if (!buffer.dirty) {
-            dispatch({ bufferId, type: 'close' });
+            finishClose(bufferId);
             return;
         }
 
@@ -105,7 +171,7 @@ export function useBufferTabs({
             return;
         }
         if (response !== 0) {
-            dispatch({ bufferId, type: 'close' });
+            finishClose(bufferId);
             return;
         }
 
@@ -115,7 +181,7 @@ export function useBufferTabs({
             // aborts the close so the unsaved content is not discarded.
             const savedId = await saveFile(bufferId);
             if (savedId !== undefined) {
-                dispatch({ bufferId: savedId, type: 'close' });
+                finishClose(savedId);
             }
         } catch (error) {
             // A failed save aborts the close: the content never reached

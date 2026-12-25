@@ -1,4 +1,5 @@
 import type { ValidationError } from '@modular/core';
+import { Banner, IconButton } from './ui';
 
 interface ErrorDisplayProps {
     error: string | null;
@@ -12,9 +13,18 @@ export function ErrorDisplay({ error, errors, onDismiss }: ErrorDisplayProps) {
     }
 
     return (
-        <div className="error-display">
+        <Banner
+            tone="error"
+            className="error-display"
+            role="alert"
+            actions={
+                <IconButton onClick={onDismiss} aria-label="Dismiss error">
+                    ×
+                </IconButton>
+            }
+        >
             <div className="error-content">
-                <span className="error-icon">⚠️</span>
+                <span className="error-icon">⚠</span>
                 <div className="error-messages">
                     {error && <pre className="error-message">{error}</pre>}
                     {errors && errors.length > 0 && (
@@ -40,10 +50,7 @@ export function ErrorDisplay({ error, errors, onDismiss }: ErrorDisplayProps) {
                         </ul>
                     )}
                 </div>
-                <button className="error-dismiss" onClick={onDismiss}>
-                    ×
-                </button>
             </div>
-        </div>
+        </Banner>
     );
 }

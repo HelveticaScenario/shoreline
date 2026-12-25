@@ -1,6 +1,7 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useId } from 'react';
+import { Checkbox, Select, type SelectItemSpec } from './ui';
 
-/** A titled dropdown; `children` are its options. */
+/** A titled dropdown with accessible association to its heading. */
 export function SelectSetting({
     label,
     value,
@@ -8,7 +9,7 @@ export function SelectSetting({
     onChange,
     onApproach,
     note,
-    children,
+    options,
 }: {
     label: string;
     value: string | number;
@@ -21,21 +22,22 @@ export function SelectSetting({
     onApproach?: () => void;
     /** Shown under the dropdown. */
     note?: ReactNode;
-    children: ReactNode;
+    options: readonly SelectItemSpec[];
 }) {
+    const headingId = useId();
     return (
         <div className="settings-section">
-            <h3>{label}</h3>
-            <select
+            <h3 id={headingId}>{label}</h3>
+            <Select
                 className="device-select"
+                aria-labelledby={headingId}
                 onPointerEnter={onApproach}
                 onFocus={onApproach}
-                value={value}
-                onChange={(e) => onChange(e.target.value)}
+                value={String(value)}
+                options={options}
+                onChange={onChange}
                 disabled={disabled}
-            >
-                {children}
-            </select>
+            />
             {note}
         </div>
     );
@@ -86,17 +88,15 @@ export function ToggleSetting({
     checked: boolean;
     onChange: (checked: boolean) => void;
 }) {
+    const headingId = useId();
     return (
         <div className="settings-section">
-            <h3>{label}</h3>
-            <label className="settings-toggle-label">
-                <input
-                    type="checkbox"
-                    className="settings-toggle"
-                    checked={checked}
-                    onChange={(e) => onChange(e.target.checked)}
-                />
-            </label>
+            <h3 id={headingId}>{label}</h3>
+            <Checkbox
+                aria-labelledby={headingId}
+                checked={checked}
+                onCheckedChange={onChange}
+            />
         </div>
     );
 }

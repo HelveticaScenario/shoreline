@@ -50,7 +50,7 @@ export const VideoDocs: React.FC = () => {
     return (
         <div>
             <h2>Video</h2>
-            <div className="types-intro">
+            <div className="types-intro" id="video-$v">
                 <Prose text={VIDEO_INTRO.description} />
                 <CodeExample code={examples(VIDEO_INTRO.examples)} />
             </div>
@@ -61,7 +61,7 @@ export const VideoDocs: React.FC = () => {
                 <h5>Methods</h5>
                 <ul>
                     {VIDEO_CHAIN.map((method) => (
-                        <li key={method.name}>
+                        <li key={method.name} id={`video-.${method.name}`}>
                             <strong>.{method.name}</strong> &mdash;{' '}
                             {method.description}
                             {method.params && method.params.length > 0 && (
@@ -76,7 +76,11 @@ export const VideoDocs: React.FC = () => {
                     <h3>{group}</h3>
                     {VIDEO_DOCS.filter((doc) => doc.group === group).map(
                         (doc) => (
-                            <div key={doc.name} className="module-card">
+                            <div
+                                key={doc.name}
+                                id={`video-$v.${doc.name}`}
+                                className="module-card"
+                            >
                                 <h4>
                                     <code>$v.{doc.name}</code>
                                 </h4>

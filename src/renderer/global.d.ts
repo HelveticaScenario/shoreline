@@ -11,6 +11,8 @@ interface TestAPI {
     /** The cursor's offset in the editor's text, or null with no model. */
     getCursorOffset: () => number | null;
     setEditorValue: (code: string) => void;
+    /** Runs the active buffer and resolves once the run settles. A run that
+     *  is cancelled, or finds no buffer, leaves the last result in place. */
     executePatch: () => Promise<void>;
     getLastPatchResult: () => any;
     getScopeData: () => Promise<any>;
@@ -22,7 +24,14 @@ interface TestAPI {
         perLane: boolean;
         visible: boolean;
     }[];
+    getKeyframesPanels: () => ReturnType<
+        import('./keyframes/keyframesPanelController').KeyframesPanelController['snapshot']
+    >;
     getAudioHealth: () => Promise<any>;
+    /** A command's installed key binding; none before the keymap loads. */
+    getCommandBinding: (commandId: string) => string | undefined;
+    /** The active editor's model, or null with none. */
+    getActiveModelUri: () => string | null;
     isClockRunning: () => boolean;
     newUntitledFile: () => void;
     openEngineHealth: () => void;

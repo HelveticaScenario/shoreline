@@ -42,7 +42,7 @@ async function placeCaret(window: Page, lineNumber: number) {
     await window.evaluate((line) => {
         const ed = window.monaco.editor
             .getEditors()
-            .find((e) => e.getModel()?.getLanguageId() === 'javascript')!;
+            .find((e) => e.getModel()?.getLanguageId() === 'typescript')!;
         ed.setPosition({ column: 1, lineNumber: line });
         ed.revealLineInCenter(line);
         ed.focus();
@@ -54,7 +54,7 @@ async function caretView(window: Page) {
     return window.evaluate(() => {
         const ed = window.monaco.editor
             .getEditors()
-            .find((e) => e.getModel()?.getLanguageId() === 'javascript')!;
+            .find((e) => e.getModel()?.getLanguageId() === 'typescript')!;
         const caret = ed.getPosition()!.lineNumber;
         const visible = ed
             .getVisibleRanges()
@@ -70,9 +70,6 @@ test.describe('editor buffers', () => {
         electronApp,
         window,
     }) => {
-        const hasTestAPI = await window.evaluate(() => !!window.__TEST_API__);
-        test.skip(!hasTestAPI, '__TEST_API__ not available');
-
         // Answer the unsaved-changes prompt with "Don't Save".
         await electronApp.evaluate(({ ipcMain }) => {
             ipcMain.removeHandler('ui:show-unsaved-changes-dialog');
@@ -107,9 +104,6 @@ test.describe('editor buffers', () => {
         electronApp,
         window,
     }) => {
-        const hasTestAPI = await window.evaluate(() => !!window.__TEST_API__);
-        test.skip(!hasTestAPI, '__TEST_API__ not available');
-
         await electronApp.evaluate(({ ipcMain }) => {
             ipcMain.removeHandler('modular:fs:show-save-dialog');
             ipcMain.handle('modular:fs:show-save-dialog', () => 'conflict.mjs');
@@ -164,9 +158,6 @@ test.describe('editor buffers', () => {
         electronApp,
         window,
     }) => {
-        const hasTestAPI = await window.evaluate(() => !!window.__TEST_API__);
-        test.skip(!hasTestAPI, '__TEST_API__ not available');
-
         await answerSaveDialog(electronApp, 'cursor.mjs');
         await openUntitledBuffer(window);
         await setEditor(window, LONG_PATCH);
@@ -184,9 +175,6 @@ test.describe('editor buffers', () => {
         electronApp,
         window,
     }) => {
-        const hasTestAPI = await window.evaluate(() => !!window.__TEST_API__);
-        test.skip(!hasTestAPI, '__TEST_API__ not available');
-
         await answerSaveDialog(electronApp, 'shared.mjs');
         await openUntitledBuffer(window);
         await setEditor(window, '// first\n');
@@ -212,9 +200,6 @@ test.describe('editor buffers', () => {
         electronApp,
         window,
     }) => {
-        const hasTestAPI = await window.evaluate(() => !!window.__TEST_API__);
-        test.skip(!hasTestAPI, '__TEST_API__ not available');
-
         // Answer the unsaved-changes prompt with "Don't Save".
         await electronApp.evaluate(({ ipcMain }) => {
             ipcMain.removeHandler('ui:show-unsaved-changes-dialog');
@@ -244,9 +229,6 @@ test.describe('editor buffers', () => {
         electronApp,
         window,
     }) => {
-        const hasTestAPI = await window.evaluate(() => !!window.__TEST_API__);
-        test.skip(!hasTestAPI, '__TEST_API__ not available');
-
         await electronApp.evaluate(({ ipcMain }) => {
             ipcMain.removeHandler('modular:fs:show-save-dialog');
             // An unnormalized spelling: change events must still reach the
@@ -268,13 +250,28 @@ test.describe('editor buffers', () => {
         await setEditor(window, '// saved\n');
         await save(window);
         await expect.poll(() => fs.existsSync(filePath)).toBe(true);
-        // The watch starts once the renderer has the saved file buffer.
+        // The watch starts once the renderer has the saved file buffer, so
+        // the write repeats until the watch sees it.
         await expect(window.locator('.dirty-dot')).toHaveCount(0);
-        await window.waitForTimeout(1000);
+        await window.evaluate(() => {
+            const changes: string[] = [];
+            (globalThis as { diskChanges?: string[] }).diskChanges = changes;
+            window.electronAPI.filesystem.onFileChanged(({ content }) =>
+                changes.push(content),
+            );
+        });
+        const diskChanges = () =>
+            window.evaluate(
+                () => (globalThis as { diskChanges?: string[] }).diskChanges,
+            );
 
         // A plain write, then a replace-by-rename as atomic-saving editors do.
-        fs.writeFileSync(filePath, '// external v1\n');
-        await expect.poll(editorValue).toBe('// external v1\n');
+        await expect
+            .poll(() => {
+                fs.writeFileSync(filePath, '// external v1\n');
+                return editorValue();
+            })
+            .toBe('// external v1\n');
         fs.writeFileSync(`${filePath}.tmp`, '// external v2\n');
         fs.renameSync(`${filePath}.tmp`, filePath);
         await expect.poll(editorValue).toBe('// external v2\n');
@@ -283,8 +280,9 @@ test.describe('editor buffers', () => {
         // Unsaved edits are kept.
         await setEditor(window, '// unsaved\n');
         fs.writeFileSync(filePath, '// external v3\n');
-        await window.waitForTimeout(1000);
+        await expect.poll(diskChanges).toContain('// external v3\n');
         expect(await editorValue()).toBe('// unsaved\n');
+        await expect(window.locator('.dirty-dot')).toHaveCount(1);
     });
 
     test('a running buffer’s scope and scroll position return with it', async ({
@@ -295,7 +293,7 @@ test.describe('editor buffers', () => {
                 const ed = window.monaco.editor
                     .getEditors()
                     .find(
-                        (e) => e.getModel()?.getLanguageId() === 'javascript',
+                        (e) => e.getModel()?.getLanguageId() === 'typescript',
                     )!;
                 return {
                     scopes: document.querySelectorAll('.view-zones canvas')
@@ -305,7 +303,10 @@ test.describe('editor buffers', () => {
             });
 
         await openUntitledBuffer(window);
-        await setEditor(window, `out: $sine($hz(440)).scope()\n${LONG_PATCH}`);
+        await setEditor(
+            window,
+            `out: $sine($hzToV(440)).scope()\n${LONG_PATCH}`,
+        );
         await window.evaluate(() => window.__TEST_API__!.executePatch());
         await expect.poll(async () => (await view()).scopes).toBe(1);
 
@@ -313,7 +314,7 @@ test.describe('editor buffers', () => {
         await window.evaluate(() => {
             const ed = window.monaco.editor
                 .getEditors()
-                .find((e) => e.getModel()?.getLanguageId() === 'javascript')!;
+                .find((e) => e.getModel()?.getLanguageId() === 'typescript')!;
             ed.setScrollTop(1500);
         });
         const left = await view();

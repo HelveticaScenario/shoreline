@@ -1,0 +1,134 @@
+import type { Identifier, ShorelineNode, SourceSpan } from './ast';
+import { writtenNameEnd, writtenType } from './nodeQueries';
+import { isGeneratedValueName } from './spanEmitter';
+
+type PlacedError = SourceSpan & { message: string };
+
+const RETURN_MESSAGE =
+    '`return` only works inside a function. To skip tracks, comment them out.';
+const AWAIT_MESSAGE = '`await` only works inside an async function.';
+const IMPORT_MESSAGE = 'A patch cannot import from other files.';
+const IMPORT_META_MESSAGE = 'A patch cannot use `import.meta`.';
+const EXPORT_MESSAGE =
+    'A patch cannot use `export`, except inside a namespace.';
+
+const EXPORT_TYPES = new Set([
+    'ExportAllDeclaration',
+    'ExportDefaultDeclaration',
+    'ExportNamedDeclaration',
+    'TSExportAssignment',
+    'TSNamespaceExportDeclaration',
+]);
+
+function keyword(
+    node: ShorelineNode,
+    word: string,
+    message: string,
+    source: string,
+): PlacedError {
+    const start = source.indexOf(word, node.start);
+    return { end: start + word.length, message, start };
+}
+
+/** The error for a statement of the patch's own that exports, if it does. */
+export function exportError(
+    statement: ShorelineNode,
+    source: string,
+): PlacedError | null {
+    return EXPORT_TYPES.has(statement.type) ||
+        (statement.type === 'TSImportEqualsDeclaration' && statement.isExport)
+        ? keyword(statement, 'export', EXPORT_MESSAGE, source)
+        : null;
+}
+
+/** The error for `node`, if it reaches for another file. */
+export function importError(
+    node: ShorelineNode,
+    parent: ShorelineNode | null,
+): PlacedError | null {
+    const { end, start } = node;
+    switch (node.type) {
+        case 'ImportDeclaration':
+        case 'ImportExpression':
+        case 'TSImportType':
+            return { end, message: IMPORT_MESSAGE, start };
+        case 'ExportAllDeclaration':
+        case 'ExportNamedDeclaration':
+            return node.source ? { end, message: IMPORT_MESSAGE, start } : null;
+        case 'TSImportEqualsDeclaration':
+            return node.moduleReference.type === 'TSExternalModuleReference'
+                ? { end, message: IMPORT_MESSAGE, start }
+                : null;
+        case 'MetaProperty':
+            return node.meta.name === 'import'
+                ? {
+                      end:
+                          parent?.type === 'MemberExpression' &&
+                          parent.object === node
+                              ? parent.end
+                              : end,
+                      message: IMPORT_META_MESSAGE,
+                      start,
+                  }
+                : null;
+        default:
+            return null;
+    }
+}
+
+/** The error for `node`, which no function is around, if it needs one. */
+export function functionOnlyError(
+    node: ShorelineNode,
+    source: string,
+): PlacedError | null {
+    switch (node.type) {
+        case 'ReturnStatement':
+            return keyword(node, 'return', RETURN_MESSAGE, source);
+        case 'AwaitExpression':
+            return keyword(node, 'await', AWAIT_MESSAGE, source);
+        case 'ForOfStatement':
+            return node.await
+                ? keyword(node, 'await', AWAIT_MESSAGE, source)
+                : null;
+        case 'VariableDeclaration':
+            return node.kind === 'await using'
+                ? keyword(node, 'await', AWAIT_MESSAGE, source)
+                : null;
+        default:
+            return null;
+    }
+}
+
+/** The error for a name that lowered code can declare too, if it is one. */
+export function generatedNameError(
+    { name, start }: Identifier,
+    source: string,
+): PlacedError | null {
+    return isGeneratedValueName(name)
+        ? {
+              end: writtenNameEnd(source, start),
+              message: `\`${name}\` cannot be declared: Shoreline keeps names that start with \`__sl_\` for itself.`,
+              start,
+          }
+        : null;
+}
+
+/** The error for a `name: value` written where a value goes, if `node` is one. */
+export function namedValueError(
+    node: ShorelineNode,
+    source: string,
+): PlacedError | null {
+    if (node.type !== 'TSTypeCastExpression') {
+        return null;
+    }
+    const type = writtenType(node.typeAnnotation);
+    const value = type ? source.slice(type.start, type.end) : 'value';
+    // The parser starts this node at its colon.
+    const start = node.expression.start;
+    const written = source.slice(start, node.end);
+    return {
+        end: node.end,
+        message: `\`${written}\` is not a value. Write \`${value}\`, or \`{ ${written} }\` for an option.`,
+        start,
+    };
+}

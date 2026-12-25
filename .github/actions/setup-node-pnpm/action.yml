@@ -1,0 +1,29 @@
+name: Node.js and pnpm
+description: >-
+    Install the Node.js and pnpm that mise.toml pins, and cache them and pnpm's
+    store.
+inputs:
+    cache:
+        description: >-
+            Whether to restore and save the caches. Jobs that publish a release
+            turn it off, so nothing a cache holds can reach a release.
+        required: false
+        default: 'true'
+runs:
+    using: composite
+    steps:
+        - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+          with:
+              cache: ${{ inputs.cache }}
+
+        - id: pnpm-store
+          if: inputs.cache == 'true'
+          shell: bash
+          run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+        - if: inputs.cache == 'true'
+          uses: actions/cache@v6
+          with:
+              path: ${{ steps.pnpm-store.outputs.path }}
+              key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+              restore-keys: pnpm-store-${{ runner.os }}-

@@ -1,17 +1,13 @@
 import { type ReactNode, useLayoutEffect } from 'react';
-import {
-    Group,
-    type LayoutChangedMeta,
-    Panel,
-    Separator,
-    usePanelRef,
-} from 'react-resizable-panels';
+import { Group, Panel, usePanelRef } from 'react-resizable-panels';
 import {
     BOTTOM_PANEL_DEFAULT_HEIGHT,
     BOTTOM_PANEL_MIN_HEIGHT,
     type BottomPanelState,
 } from '../hooks/useBottomPanel';
+import { useResizeEnd } from '../hooks/useStoredPanelSize';
 import { DocsPanel } from './DocsPanel';
+import { Sash, SASH_TARGET_SIZE } from './Sash';
 import './BottomPanel.css';
 
 /** Room kept for the editor when the panel grows. */
@@ -27,7 +23,7 @@ interface BottomPanelProps {
 
 /** The editor with the panel under it, showing the mixer or the docs. */
 export function BottomPanel({ state, mixer, children }: BottomPanelProps) {
-    const { tab, docs, height, commitHeight, show } = state;
+    const { tab, docs, height, commitHeight } = state;
     const open = tab !== null;
     const panelRef = usePanelRef();
 
@@ -41,23 +37,15 @@ export function BottomPanel({ state, mixer, children }: BottomPanelProps) {
             panel.resize(height);
     }, [open, height, panelRef]);
 
-    // Fires once a drag is released, and on each key press. The new layout
-    // reaches the DOM after this callback, so the height is read on the next
-    // frame.
-    const onLayoutChanged = (_: unknown, meta: LayoutChangedMeta) => {
-        if (!meta.isUserInteraction) return;
-        requestAnimationFrame(() => {
-            const panel = panelRef.current;
-            if (!panel || panel.isCollapsed()) return;
-            commitHeight(Math.round(panel.getSize().inPixels));
-        });
-    };
+    const onLayoutChanged = useResizeEnd(panelRef, commitHeight);
 
     return (
         <Group
             className="app-workspace"
             orientation="vertical"
             onLayoutChanged={onLayoutChanged}
+            resizeTargetMinimumSize={SASH_TARGET_SIZE}
+            disabled={!open}
         >
             <Panel
                 style={{ overflow: 'hidden' }}
@@ -68,9 +56,10 @@ export function BottomPanel({ state, mixer, children }: BottomPanelProps) {
                 {children}
             </Panel>
             {open && (
-                <Separator
-                    className="app-sash into-next"
-                    aria-label="Resize bottom panel"
+                <Sash
+                    label="Resize bottom panel"
+                    into="next"
+                    onReset={() => commitHeight(BOTTOM_PANEL_DEFAULT_HEIGHT)}
                 />
             )}
             <Panel
@@ -80,11 +69,8 @@ export function BottomPanel({ state, mixer, children }: BottomPanelProps) {
                 panelRef={panelRef}
                 defaultSize={BOTTOM_PANEL_DEFAULT_HEIGHT}
                 minSize={BOTTOM_PANEL_MIN_HEIGHT}
-                collapsible
-                // Dragging the panel shut closes it.
-                onResize={() => {
-                    if (open && panelRef.current?.isCollapsed()) show(null);
-                }}
+                // An open panel stops at its smallest size.
+                collapsible={!open}
                 groupResizeBehavior="preserve-pixel-size"
             >
                 <section

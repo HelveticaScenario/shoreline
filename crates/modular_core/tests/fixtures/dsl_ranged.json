@@ -1976,30 +1976,13 @@
                 "value": 5,
                 "max": 5,
                 "min": 0
-            }
-        },
-        {
-            "id": "__vuSlew_lifted",
-            "idIsExplicit": true,
-            "moduleType": "$slew",
-            "params": {
-                "input": [
-                    {
-                        "lane": 0,
-                        "module": "__vuMute_lifted",
-                        "port": "output",
-                        "type": "cable"
-                    }
-                ],
-                "fall": 0.002,
-                "rise": 0.002
             },
             "skipStateTransfer": true
         },
         {
-            "id": "$amp-2",
-            "idIsExplicit": false,
-            "moduleType": "$amp",
+            "id": "__vuGate_lifted",
+            "idIsExplicit": true,
+            "moduleType": "_trackGate",
             "params": {
                 "input": [
                     {
@@ -2009,10 +1992,10 @@
                         "type": "cable"
                     }
                 ],
-                "factor": [
+                "gate": [
                     {
                         "lane": 0,
-                        "module": "__vuSlew_lifted",
+                        "module": "__vuMute_lifted",
                         "port": "output",
                         "type": "cable"
                     }
@@ -2027,7 +2010,7 @@
                 "input": [
                     {
                         "lane": 0,
-                        "module": "$amp-2",
+                        "module": "__vuGate_lifted",
                         "port": "output",
                         "type": "cable"
                     }
@@ -2042,7 +2025,7 @@
                 "input": [
                     {
                         "lane": 0,
-                        "module": "$amp-2",
+                        "module": "__vuGate_lifted",
                         "port": "output",
                         "type": "cable"
                     }
@@ -2137,30 +2120,13 @@
                 "value": 5,
                 "max": 5,
                 "min": 0
-            }
-        },
-        {
-            "id": "__vuSlew_wrapped",
-            "idIsExplicit": true,
-            "moduleType": "$slew",
-            "params": {
-                "input": [
-                    {
-                        "lane": 0,
-                        "module": "__vuMute_wrapped",
-                        "port": "output",
-                        "type": "cable"
-                    }
-                ],
-                "fall": 0.002,
-                "rise": 0.002
             },
             "skipStateTransfer": true
         },
         {
-            "id": "$amp-3",
-            "idIsExplicit": false,
-            "moduleType": "$amp",
+            "id": "__vuGate_wrapped",
+            "idIsExplicit": true,
+            "moduleType": "_trackGate",
             "params": {
                 "input": [
                     {
@@ -2170,10 +2136,10 @@
                         "type": "cable"
                     }
                 ],
-                "factor": [
+                "gate": [
                     {
                         "lane": 0,
-                        "module": "__vuSlew_wrapped",
+                        "module": "__vuMute_wrapped",
                         "port": "output",
                         "type": "cable"
                     }
@@ -2188,7 +2154,7 @@
                 "input": [
                     {
                         "lane": 0,
-                        "module": "$amp-3",
+                        "module": "__vuGate_wrapped",
                         "port": "output",
                         "type": "cable"
                     }
@@ -2203,7 +2169,7 @@
                 "input": [
                     {
                         "lane": 0,
-                        "module": "$amp-3",
+                        "module": "__vuGate_wrapped",
                         "port": "output",
                         "type": "cable"
                     }

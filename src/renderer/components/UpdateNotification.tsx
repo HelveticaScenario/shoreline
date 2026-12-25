@@ -1,4 +1,5 @@
 import type { ReleaseNotes } from '../../shared/releaseNotes';
+import { Badge, Banner, Button } from './ui';
 import './UpdateNotification.css';
 
 export type UpdateNotificationState =
@@ -78,34 +79,48 @@ export function UpdateNotification({
     }
 
     return (
-        <div className="update-notification" role="status" aria-live="polite">
+        <Banner
+            placement="bottom"
+            className="update-notification"
+            role="status"
+            aria-live="polite"
+            actions={
+                <>
+                    {primaryAction && (
+                        <Button
+                            size="sm"
+                            variant="primary"
+                            onClick={primaryAction.onClick}
+                        >
+                            {primaryAction.label}
+                        </Button>
+                    )}
+                    {secondaryActions.map((action) => (
+                        <Button
+                            key={action.label}
+                            size="sm"
+                            onClick={action.onClick}
+                        >
+                            {action.label}
+                        </Button>
+                    ))}
+                </>
+            }
+        >
             <span className="update-notification__message">
-                {message}
+                <span className="update-notification__text" title={message}>
+                    {message}
+                </span>
                 {state.status === 'available' && state.hasBreakingChanges && (
-                    <span className="update-notification__breaking">
+                    <Badge
+                        tone="warning"
+                        variant="outline"
+                        className="update-notification__breaking"
+                    >
                         Includes breaking changes
-                    </span>
+                    </Badge>
                 )}
             </span>
-            <div className="update-notification__actions">
-                {primaryAction && (
-                    <button
-                        className="update-notification__btn update-notification__btn--primary"
-                        onClick={primaryAction.onClick}
-                    >
-                        {primaryAction.label}
-                    </button>
-                )}
-                {secondaryActions.map((action) => (
-                    <button
-                        key={action.label}
-                        className="update-notification__btn update-notification__btn--secondary"
-                        onClick={action.onClick}
-                    >
-                        {action.label}
-                    </button>
-                ))}
-            </div>
-        </div>
+        </Banner>
     );
 }

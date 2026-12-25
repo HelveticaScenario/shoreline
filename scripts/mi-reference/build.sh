@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Compiles each reference driver against the pinned Mutable Instruments sources
-# and writes its fixture to crates/modular_core/tests/fixtures/mi/.
+# and writes its fixture to crates/modular_mi_dsp/tests/fixtures/mi/.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 src="$("$here/fetch.sh")"
-out="$here/../../crates/modular_core/tests/fixtures/mi"
+out="$here/../../crates/modular_mi_dsp/tests/fixtures/mi"
 mkdir -p "$here/build" "$out"
 
 for driver in "$here"/drivers/*.cc; do

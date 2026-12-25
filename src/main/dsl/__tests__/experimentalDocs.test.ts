@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import schemas from '@modular/core/schemas.json';
-import { buildLibSource } from '../typescriptLibGen';
+import { buildDeclarations } from '../typescriptLibGen';
 import { EXPERIMENTAL_NOTICE } from '../../../shared/dsl/experimental';
 import { moduleToReferenceEntry } from '../../../shared/dsl/referenceDocs';
 import type { Schema } from '../../../shared/dsl/schemaTypeResolver';
@@ -14,7 +14,7 @@ function jsDocAbove(source: string, declaration: RegExp): string {
 }
 
 describe('experimental module docs', () => {
-    const source = buildLibSource(schemas);
+    const source = buildDeclarations(schemas).libSource;
     const experimental = schemas.filter((s) => s.experimental);
 
     test('the schemas mark at least one module experimental', () => {

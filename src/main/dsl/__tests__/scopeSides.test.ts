@@ -3,22 +3,14 @@
  */
 
 import { describe, expect, test } from 'vitest';
-import schemas from '@modular/core/schemas.json';
-import { executePatchScript } from '../executor';
-
-const EXECUTION_OPTIONS = {
-    sampleRate: 48_000,
-    workspaceRoot: '/workspace',
-} as const;
+import { runPatch } from './runPatch';
 
 describe('scopes', () => {
     /** Each scope lane of `source` as `lane:side`. */
     function traces(source: string): string[] {
-        return executePatchScript(
-            source,
-            schemas,
-            EXECUTION_OPTIONS,
-        ).patch.scopes[0].lanes.map((lane) => `${lane.lane}:${lane.side ?? 0}`);
+        return runPatch(source).patch.scopes[0].lanes.map(
+            (lane) => `${lane.lane}:${lane.side ?? 0}`,
+        );
     }
 
     test('a stereo lane draws both sides', () => {

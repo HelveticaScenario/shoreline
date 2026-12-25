@@ -1,6 +1,7 @@
 import type { DeviceReport, StreamsChange, Synthesizer } from '@modular/core';
 import type { AudioDeviceNotice } from '../shared/ipcTypes';
 import type { AppliedPatchState } from './appliedPatchState';
+import type { PatchRuns } from './dsl/patchRuns';
 
 /** How often the audio devices are checked. */
 export const AUDIO_DEVICE_POLL_MS = 1000;
@@ -10,12 +11,13 @@ type PollingSynth = Pick<Synthesizer, 'pollDevices' | 'isStopped' | 'stop'>;
 /**
  * Poll the audio devices (see `Synthesizer.pollDevices`). A fresh engine is
  * empty and stopped, so a patch that was playing stops; so does one left
- * playing on a device that is gone when a move fails. Returns `null` when
- * nothing changed.
+ * playing on a device that is gone when a move fails. Either ends a run that
+ * waits, as a stop does. Returns `null` when nothing changed.
  */
 export function pollAudioDevices(
     synth: PollingSynth,
     appliedPatch: AppliedPatchState,
+    patchRuns: Pick<PatchRuns, 'cancel'>,
 ): {
     report: DeviceReport;
     stoppedPlayback: boolean;
@@ -34,7 +36,11 @@ export function pollAudioDevices(
     if (engineReset) {
         appliedPatch.clear();
     }
-    return { report, stoppedPlayback: engineReset && wasPlaying, engineReset };
+    const stoppedPlayback = engineReset && wasPlaying;
+    if (stoppedPlayback || report.outputLost) {
+        patchRuns.cancel();
+    }
+    return { report, stoppedPlayback, engineReset };
 }
 
 /** The banner explaining what happened to the audio devices. */

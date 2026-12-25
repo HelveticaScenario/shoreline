@@ -4,10 +4,12 @@
 
 use std::collections::HashSet;
 
-use modular_core::params::DeserializedParams;
 use modular_core::patch::Patch;
 use modular_core::types::{ProcessingMode, ROOT_CLOCK_ID};
 use serde_json::{Value, json};
+
+mod common;
+use common::deserialize;
 
 const SAMPLE_RATE: f32 = 48_000.0;
 /// About 4.8 samples per bar in 4/4, so a test reaches bar 1000 quickly.
@@ -29,7 +31,6 @@ fn build(
     clock_mode: ProcessingMode,
     block_size: usize,
 ) -> Patch {
-    let deserializers = modular_core::dsp::get_params_deserializers();
     let f64_inputs: HashSet<&str> = f64_inputs.iter().copied().collect();
     let clock = (
         ROOT_CLOCK_ID.as_str(),
@@ -39,28 +40,23 @@ fn build(
     let specs = std::iter::once(&clock)
         .chain(modules)
         .map(|(id, module_type, params)| {
-            let cached = deserializers[*module_type](params.clone()).expect("params deserialize");
+            let mut deserialized = deserialize(module_type, params.clone());
+            deserialized.f64_inputs = f64_inputs.contains(id);
             let mode = if *id == ROOT_CLOCK_ID.as_str() {
                 clock_mode
             } else {
                 ProcessingMode::Block
             };
-            (
-                id.to_string(),
-                module_type.to_string(),
-                DeserializedParams {
-                    params: cached.params,
-                    lane_count: cached.lane_count,
-                    f64_inputs: f64_inputs.contains(id),
-                    channels: 1,
-                },
-                mode,
-            )
+            (id.to_string(), module_type.to_string(), deserialized, mode)
         });
     let mut patch = Patch::new();
-    patch
-        .insert_modules(specs.collect::<Vec<_>>(), SAMPLE_RATE, block_size)
-        .expect("modules construct");
+    modular_core::insert_modules(
+        &mut patch,
+        specs.collect::<Vec<_>>(),
+        SAMPLE_RATE,
+        block_size,
+    )
+    .expect("modules construct");
     patch.rebuild_message_listeners();
     patch.connect_all();
     patch
@@ -216,4 +212,24 @@ fn f64_cable_read_by_an_f32_block_module() {
         let bars = read_f64(patch, &ROOT_CLOCK_ID, "playhead", slot);
         assert_eq!(read_f32(patch, "gain", "output", slot), bars as f32);
     });
+}
+
+#[test]
+fn video_playhead_keeps_f64_precision_through_inheriting_modules() {
+    let seconds = 100_000.0 + 1.0 / 3.0;
+    assert_ne!(seconds as f32 as f64, seconds);
+    let modules = [
+        ("vp", "_videoPlayhead", json!({ "value": seconds })),
+        (
+            "sub",
+            "$sub",
+            json!({ "input": cable("vp"), "offset": 100_000.0 }),
+        ),
+    ];
+    let patch = build(&modules, &["sub"], ProcessingMode::Block, 64);
+    process_block(&patch);
+    for slot in 0..64 {
+        assert!((read_f64(&patch, "vp", "output", slot) - seconds).abs() < 1e-9);
+        assert!((read_f64(&patch, "sub", "output", slot) - 1.0 / 3.0).abs() < 1e-9);
+    }
 }

@@ -3,7 +3,7 @@
 .app-bottom-bar {
     display: flex;
     flex-shrink: 0;
-    height: 34px;
+    height: 36px;
     background: var(--bg-tertiary);
 }
 
@@ -16,29 +16,29 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 40px;
+    width: 44px;
     padding: 0;
     background: transparent;
     border: none;
     border-top: 2px solid transparent;
     border-bottom: 2px solid transparent;
-    color: var(--text-muted);
+    color: var(--text-tertiary);
     cursor: pointer;
     transition:
-        color 0.1s,
-        border-color 0.1s;
+        color var(--transition-fast),
+        border-color var(--transition-fast);
 }
 
 .app-bottom-bar-item:hover {
-    color: var(--text-secondary);
+    color: var(--text-primary);
 }
 
 .app-bottom-bar-item.active {
-    color: var(--text-primary);
-    border-top-color: var(--text-primary);
+    color: var(--accent-primary);
+    border-top-color: var(--accent-primary);
 }
 
 .app-bottom-bar-item:focus-visible {
-    outline: 1px solid var(--text-secondary);
-    outline-offset: -1px;
+    outline: 1.5px solid var(--focus-ring);
+    outline-offset: -2px;
 }

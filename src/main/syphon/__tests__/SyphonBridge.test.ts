@@ -17,6 +17,7 @@ vi.mock('node:child_process', () => ({ spawn: spawnMock }));
 vi.mock('electron', () => ({
     app: {
         isPackaged: false,
+        name: 'Shoreline Canary',
         getPath: () => '/Apps/Shoreline.app/Contents/MacOS/Shoreline',
     },
 }));
@@ -118,7 +119,7 @@ describe('SyphonBridge', () => {
         expect(res).toEqual({ ok: true });
         expect(spawnMock).toHaveBeenCalledTimes(1);
         const [, args] = spawnMock.mock.calls[0];
-        expect(args).toEqual(['42', 'Shoreline', '60']);
+        expect(args).toEqual(['42', 'Shoreline Canary', '60']);
         expect(statuses).toContain('starting');
         expect(bridge.isActive).toBe(true);
     });
@@ -364,17 +365,6 @@ describe('SyphonBridge', () => {
 
         vi.advanceTimersByTime(RESTART_DELAY_MS);
         expect(spawnMock).toHaveBeenCalledTimes(1); // the scheduled restart was cancelled
-    });
-
-    test('giving up after the restart cap clears intent', () => {
-        const { bridge } = makeBridge();
-        bridge.start(makeWindow());
-        for (let i = 0; i < 8; i++) {
-            last().emit('exit', 1, null);
-            vi.advanceTimersByTime(RESTART_DELAY_MS);
-        }
-        expect(bridge.currentStatus).toBe('error');
-        expect(bridge.isEnabled).toBe(false); // unchecks the menu; next click is a fresh start
     });
 
     test('give-up fires its final status with intent already cleared (menu unchecks)', () => {

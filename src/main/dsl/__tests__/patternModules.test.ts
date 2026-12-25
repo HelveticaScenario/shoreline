@@ -5,20 +5,13 @@
 
 import { describe, expect, test } from 'vitest';
 import type { PatchGraph } from '@modular/core';
-import schemas from '@modular/core/schemas.json';
-import { executePatchScript } from '../executor';
+import { runPatch } from './runPatch';
 import { $, $arrange } from '../miniNotation';
 import { patternPayload } from '../patterns';
 import { serializeForIPC } from '../../serializeForIPC';
 
-const OPTIONS = { sampleRate: 48_000, workspaceRoot: '/workspace' } as const;
-
-function exec(source: string) {
-    return executePatchScript(source, schemas, OPTIONS);
-}
-
 function patchOf(source: string): PatchGraph {
-    return exec(source).patch;
+    return runPatch(source).patch;
 }
 
 function cycles(patch: PatchGraph) {
@@ -38,7 +31,7 @@ const SPAN_KEYS = new Set([
  */
 function graph(source: string): { id: string; moduleType: string }[] {
     const modules: { id: string; moduleType: string }[] = JSON.parse(
-        JSON.stringify(exec(source).patch.modules, (key, value: unknown) =>
+        JSON.stringify(runPatch(source).patch.modules, (key, value: unknown) =>
             SPAN_KEYS.has(key) ? undefined : value,
         ),
     );
@@ -104,7 +97,7 @@ describe('a pattern builds the graph of its $cycle', () => {
         'the sequencer of %s highlights only its pattern sources',
         (pattern, texts) => {
             const source = `const seq = ${pattern}\n$saw(seq)\nout: seq`;
-            const { patch, sourceLocationMap } = exec(source);
+            const { patch, sourceLocationMap } = runPatch(source);
             const [cycle] = cycles(patch);
             const spans = (
                 cycle.params as {
@@ -127,14 +120,14 @@ describe('a pattern builds the graph of its $cycle', () => {
     );
 
     test('each pattern built at one call site plays through its own $cycle', () => {
-        const { patch } = exec(
+        const { patch } = runPatch(
             `out: $c(['c3', 'e3', 'g3'].map((note) => $saw($(note))))`,
         );
         expect(cycles(patch)).toHaveLength(3);
     });
 
     test('each output resolution is recorded where the pattern is used', () => {
-        const { outputResolutions } = exec(
+        const { outputResolutions } = runPatch(
             `const seq = $('c e')\nout: $saw(seq).amp($perc(seq))`,
         );
         expect(outputResolutions.map((r) => `${r.slot} ${r.output}`)).toEqual([
@@ -179,7 +172,7 @@ describe('a pattern where a signal or a pattern belongs', () => {
     test('a pattern kept between runs plays through a new $cycle each run', () => {
         const source = '$.kept ??= $("c4 e4"); out: $sine($.kept)';
         patchOf(source);
-        expect(cycles(exec(source).patch).length).toBe(1);
+        expect(cycles(runPatch(source).patch).length).toBe(1);
     });
 });
 
@@ -220,7 +213,7 @@ describe('the payload a pattern sends the engine', () => {
             `out: ${source}.cycle().saw()`,
             `const d = $deferred(); out: $saw(d); d.set(${source})`,
         ]) {
-            const [cycle] = cycles(exec(use).patch);
+            const [cycle] = cycles(runPatch(use).patch);
             expect(spanless(cycle.params.pattern), use).toEqual(built);
         }
     });
@@ -229,7 +222,7 @@ describe('the payload a pattern sends the engine', () => {
 describe('the modules a pattern feeds', () => {
     test('a chain call on a pattern keeps its own argument spans', () => {
         const source = `out: $('c*4').tr808.kick({ decay: 2 })`;
-        const { patch } = exec(source);
+        const { patch } = runPatch(source);
         const [kick] = patch.modules.filter(
             (m) => m.moduleType === '$tr808.kick',
         );
@@ -245,7 +238,7 @@ describe('the modules a pattern feeds', () => {
     });
 
     test('are attributed to their own call after a pattern fails to play', () => {
-        const { patch, sourceLocationMap } = exec(
+        const { patch, sourceLocationMap } = runPatch(
             `try { $sine($('0').scale('c(bogus)')) } catch {}\n\nout: $sine('c4')`,
         );
         const [sine] = patch.modules.filter((m) => m.moduleType === '$sine');
@@ -253,7 +246,7 @@ describe('the modules a pattern feeds', () => {
     });
 
     test('a pattern in the options position is refused', () => {
-        expect(() => exec(`out: $sine('c3', $('0 1'))`)).toThrow(
+        expect(() => runPatch(`out: $sine('c3', $('0 1'))`)).toThrow(
             /\$sine takes 1 positional argument; the one after is its options/,
         );
     });
@@ -269,7 +262,9 @@ describe('a pattern that is not played', () => {
         `JSON.stringify($('c e').glide(0.1)); Object.keys($('c'))`,
         `const p = $('c e'); p.then; p.constructor; p.nope; String(Symbol.iterator in p)`,
     ])('makes no $cycle: %s', (source) => {
-        expect(cycles(exec(`${source}\nout: $sine('c3')`).patch)).toEqual([]);
+        expect(cycles(runPatch(`${source}\nout: $sine('c3')`).patch)).toEqual(
+            [],
+        );
     });
 
     test.each([
@@ -297,8 +292,8 @@ describe('a pattern that is not played', () => {
     });
 
     test('takes no properties of the script', () => {
-        expect(() => exec(`const p = $('c e'); p.fast = 2`)).toThrow();
-        expect(() => exec(`const p = $('c e'); p._gate = 2`)).toThrow();
+        expect(() => runPatch(`const p = $('c e'); p.fast = 2`)).toThrow();
+        expect(() => runPatch(`const p = $('c e'); p._gate = 2`)).toThrow();
     });
 
     test('has no keys of its own and gives its payload to no serializer', () => {
@@ -311,7 +306,7 @@ describe('a pattern that is not played', () => {
 
 describe('a pattern as a collection', () => {
     test('has the members of the sequencer it plays through', () => {
-        const { patch } = exec(`
+        const { patch } = runPatch(`
             const seq = $('c3, e3, g3')
             if (seq.length !== 3) throw new Error('length ' + seq.length)
             if ([...seq].length !== 3) throw new Error('spread')
@@ -328,7 +323,7 @@ describe('a pattern as a collection', () => {
     });
 
     test('.add and .sub on a scale pattern are signal arithmetic', () => {
-        const { patch } = exec(
+        const { patch } = runPatch(
             `out: $sine($('0 2').scale('c(maj)').add(1).sub('c3'))`,
         );
         expect(cycles(patch)[0].params.pattern).toMatchObject({
@@ -341,12 +336,12 @@ describe('a pattern as a collection', () => {
 
     test('an error in the sequencer points at the call that built the pattern', () => {
         expect(() =>
-            exec(`const p = $('0 2').scale('c(bogus)')\n\n\nout: $sine(p)`),
+            runPatch(`const p = $('0 2').scale('c(bogus)')\n\n\nout: $sine(p)`),
         ).toThrow(/\$cycle at line 1\b/);
     });
 
     test('separately built patterns and .cycle() each get their own $cycle', () => {
-        const { patch } = exec(`
+        const { patch } = runPatch(`
             const p = $('c e')
             out: $sine(p); out2: $sine(p)
             out3: $sine(p.fast(2)); out4: $sine(p.fast(2))

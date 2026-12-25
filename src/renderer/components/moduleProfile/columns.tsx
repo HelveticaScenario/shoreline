@@ -1,5 +1,6 @@
 import type { ModuleProfileSample } from '@modular/core';
 import { createColumnHelper } from '@tanstack/react-table';
+import { Badge } from '../ui';
 
 export type Unit = 'ns' | 'pct';
 
@@ -86,9 +87,16 @@ export function profileColumns(
             header: 'Mode',
             cell: (info) => {
                 const m = info.getValue();
+                const tone =
+                    m === 'sample'
+                        ? 'warning'
+                        : m === 'block'
+                          ? 'success'
+                          : 'neutral';
                 return (
-                    <span
-                        className={`module-profile-mode module-profile-mode-${m}`}
+                    <Badge
+                        tone={tone}
+                        className="module-profile-mode"
                         title={
                             m === 'sample'
                                 ? 'Sample mode: in a feedback cycle, processes one sample per ensure_processed_to call. Higher wrapper overhead per sample.'
@@ -96,7 +104,7 @@ export function profileColumns(
                         }
                     >
                         {m}
-                    </span>
+                    </Badge>
                 );
             },
             sortingFn: (a, b) => a.original.mode.localeCompare(b.original.mode),

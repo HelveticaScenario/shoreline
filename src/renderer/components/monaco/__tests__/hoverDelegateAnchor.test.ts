@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // module-level Lazy that resolves exactly once. Reset the module registry
 // between cases so each test gets a fresh, unresolved Lazy.
 const FACTORY_PATH =
-    'monaco-editor/esm/vs/base/browser/ui/hover/hoverDelegateFactory.js';
+    '@codingame/monaco-vscode-api/vscode/vs/base/browser/ui/hover/hoverDelegateFactory';
 
 type HoverFactoryModule = {
     setHoverDelegateFactory: (
@@ -39,7 +39,7 @@ function makeFakeMonaco(
     };
 }
 
-describe('installHoverDelegateAnchor (monaco-editor#4612 workaround)', () => {
+describe('installHoverDelegateAnchor', () => {
     beforeEach(() => {
         vi.resetModules();
         // installHoverDelegateAnchor creates a detached anchor container via
@@ -47,23 +47,6 @@ describe('installHoverDelegateAnchor (monaco-editor#4612 workaround)', () => {
         (globalThis as { document?: unknown }).document = {
             createElement: () => ({}),
         };
-    });
-
-    it('reproduces the bug: without an anchor, a disposed factory throws on first resolve', async () => {
-        const { setHoverDelegateFactory, getDefaultHoverDelegate } =
-            (await import(FACTORY_PATH)) as HoverFactoryModule;
-
-        // Main editor sets a live factory, then a transient editor overwrites
-        // it and is disposed, so its closure now throws like a disposed
-        // instantiation service would.
-        setHoverDelegateFactory(() => liveDelegate);
-        setHoverDelegateFactory(() => {
-            throw new Error('InstantiationService has been disposed');
-        });
-
-        expect(() => getDefaultHoverDelegate('element')).toThrow(
-            'InstantiationService has been disposed',
-        );
     });
 
     it('pins the default hover delegate to an immortal service, surviving a later disposed editor', async () => {

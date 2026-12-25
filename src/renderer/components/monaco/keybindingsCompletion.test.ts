@@ -98,4 +98,11 @@ describe('knownCommands', () => {
             commands.some((c) => c.id === 'editor.action.revealDefinition'),
         ).toBe(true);
     });
+
+    test("offers the Live UI panels' commands", () => {
+        expect(knownCommands()).toContainEqual({
+            id: 'shoreline.liveUi.deleteSelected',
+            label: 'Live UI: Remove the Selected Point',
+        });
+    });
 });

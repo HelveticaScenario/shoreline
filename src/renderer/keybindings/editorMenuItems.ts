@@ -226,20 +226,21 @@ export function buildEditorMenuItems(
     return out;
 }
 
-/** The context menu of a read-only editor: navigation, Peek and Copy. */
+const READ_ONLY = [...NAVIGATION, ...PEEK].filter(
+    ({ requires }) => requires === 'editorHasDefinitionProvider',
+);
+
+/**
+ * The context menu of a docs example, whose names have definitions but no
+ * references or outline.
+ */
 export function buildReadOnlyEditorMenuItems(
     ed: editor.ICodeEditor,
 ): (ContextMenuItemDescriptor | null)[] {
-    // The provider context keys describe the patch editor's model. An
-    // example's model is always JavaScript, which has every provider.
+    // The provider context keys describe the patch editor's model.
     const providerKeys = () => true;
     return [
-        ...NAVIGATION.map((spec) => actionDescriptor(ed, spec, providerKeys)),
-        {
-            items: PEEK.map((spec) => actionDescriptor(ed, spec, providerKeys)),
-            kind: 'submenu',
-            label: 'Peek',
-        },
+        ...READ_ONLY.map((spec) => actionDescriptor(ed, spec, providerKeys)),
         null,
         { kind: 'role', role: 'copy' },
     ];

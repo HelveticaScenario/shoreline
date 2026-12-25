@@ -1,0 +1,84 @@
+/** Always-on buffer CRDT hooks: state export for Host seeding, and `EditGesture` previews and undo grouping. */
+
+import type { TextEdit } from './yjsPreviewRegions';
+
+type BufferStateEncoder = (
+    bufferId: string,
+    expectedContent?: string,
+) => Uint8Array | null;
+let bufferStateEncoder: BufferStateEncoder | null = null;
+
+export function setBufferStateEncoder(
+    encoder: BufferStateEncoder | null,
+): void {
+    bufferStateEncoder = encoder;
+}
+
+export function encodeBufferYjsState(
+    bufferId: string,
+    expectedContent?: string,
+): Uint8Array | undefined {
+    return bufferStateEncoder?.(bufferId, expectedContent) ?? undefined;
+}
+
+type BufferUri = {
+    fsPath?: string;
+    path?: string;
+    toString?: () => string;
+} | null;
+
+interface BufferGestureHook {
+    preview(
+        uri: BufferUri,
+        isContinuation: boolean,
+        edits: readonly TextEdit[],
+        write: () => void,
+    ): void;
+    land(uri: BufferUri): void;
+    runInGesture(uri: BufferUri, isContinuation: boolean, fn: () => void): void;
+    stopUndoCapturing(uri: BufferUri): void;
+}
+
+let bufferGestureHook: BufferGestureHook | null = null;
+
+export function setBufferGestureHook(hook: BufferGestureHook | null): void {
+    bufferGestureHook = hook;
+}
+
+/**
+ * Run `write`, which makes sequential `edits` to the buffer's model, as a step
+ * of a gesture. The buffer's doc takes them when the gesture lands.
+ */
+export function previewBufferGesture(
+    uri: BufferUri,
+    isContinuation: boolean,
+    edits: readonly TextEdit[],
+    write: () => void,
+): void {
+    if (bufferGestureHook) {
+        bufferGestureHook.preview(uri, isContinuation, edits, write);
+    } else {
+        write();
+    }
+}
+
+/** Put the buffer's gesture previews in its doc, as one undo step. */
+export function landBufferGesture(uri: BufferUri): void {
+    bufferGestureHook?.land(uri);
+}
+
+export function runBufferGestureEdit(
+    uri: BufferUri,
+    isContinuation: boolean,
+    fn: () => void,
+): void {
+    if (bufferGestureHook) {
+        bufferGestureHook.runInGesture(uri, isContinuation, fn);
+    } else {
+        fn();
+    }
+}
+
+export function stopBufferUndoCapturing(uri: BufferUri): void {
+    bufferGestureHook?.stopUndoCapturing(uri);
+}

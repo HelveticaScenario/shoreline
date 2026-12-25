@@ -1,0 +1,16 @@
+kind: Breaking
+body: |-
+  The experimental `.sl2` format is gone, because `.sl` patches can do almost everything it could. Rename each `.sl2` file to `.sl`, and write any `{ ... }` block as ordinary lines:
+
+  ```js
+  // before, in song.sl2
+  bass: {
+    const seq = $`c2 e2`
+    $saw(seq).amp($perc(seq))
+  }
+
+  // after, in song.sl
+  const seq = $`c2 e2`
+  bass: $saw(seq).amp($perc(seq))
+  ```
+time: 2026-12-20T22:25:00.000000-05:00

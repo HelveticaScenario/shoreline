@@ -5,54 +5,87 @@
  * changes the engine only once the code holds the change too, so code and
  * panel indices stay aligned.
  */
+import {
+    computeEqSourceEdit,
+    type EqField,
+    type EqSourceOp,
+} from '@shoreline/lang';
+import type {
+    SerializedEqOp,
+    SerializedFieldValue,
+} from '../../shared/sessionTypes';
+import { editable, indexAfterRemoval } from '../inlinePanel/codeWriter';
 import { MAX_EQ_SECTIONS, quantizeGain, quantizeHz, quantizeQ } from './eqMath';
 import {
-    type EqField,
     type EqSectionChange,
     type EqSectionView,
     type RawEqSection,
     decodeSection,
     encodeChange,
-    isPerLane,
     sectionLists,
 } from './eqPanelModel';
 import {
     type CodeGhost,
     type EqPanelContext,
     FIELD_OF,
-    type LoggedChange,
     type PanelRuntime,
-    paramsAreModulated,
-    parseSectionKey,
+    moveGhosts,
     quantizedLive,
     sectionKey,
 } from './eqPanelRuntime';
-import {
-    applySourceOp,
-    flushCode,
-    scheduleCode,
-    scheduleEngine,
-    sendEngineNow,
-} from './eqCodeWriter';
-import type { EqListTarget } from './eqSourceLocate';
-import type { EqChangePhase } from './eqGestures';
-
-export function editable(ctx: EqPanelContext, panel: PanelRuntime): boolean {
-    return panel.def.sourceLocation !== undefined && ctx.setup?.model != null;
-}
+import { eqWriter, listTarget, serializeEqField } from './eqCodeWriter';
+import type { ChangePhase } from '../inlinePanel/gestures';
 
 /** The list being edited — the params' own array. */
 function editedList(panel: PanelRuntime): RawEqSection[] {
     return sectionLists(panel.params)[panel.lane] ?? [];
 }
 
-/** The edited list's source shape, `count` sections long. */
-function editedTarget(panel: PanelRuntime, count: number): EqListTarget {
-    return {
-        count,
-        list: isPerLane(panel.params) ? panel.lane : null,
-        listCount: sectionLists(panel.params).length,
-    };
+function serializeEqOp(op: EqSourceOp): SerializedEqOp {
+    if (op.kind === 'remove') {
+        return { index: op.index, kind: 'remove' };
+    }
+    if (op.kind === 'set') {
+        return {
+            field: op.field,
+            index: op.index,
+            kind: 'set',
+            value: serializeEqField(op.text),
+        };
+    }
+    const fields: Partial<Record<EqField, SerializedFieldValue>> = {};
+    for (const [k, v] of Object.entries(op.fields)) {
+        if (v) {
+            fields[k as EqField] = serializeEqField(v);
+        }
+    }
+    return { fields, kind: 'add' };
+}
+
+/** Apply `op` to the edited list in the code, then `apply` to its params. */
+function structural(
+    ctx: EqPanelContext,
+    panel: PanelRuntime,
+    op: EqSourceOp,
+    apply: () => void,
+): void {
+    const { length } = editedList(panel);
+    const target = listTarget(panel, panel.lane, length);
+    eqWriter.structural(
+        ctx,
+        panel,
+        (source, anchor, layout) =>
+            computeEqSourceEdit(source, anchor, target, op, layout),
+        apply,
+        (anchor) => ({
+            anchorOffset: anchor.anchorOffset,
+            anchorRelPos: anchor.anchorRelPos,
+            bufferPath: anchor.bufferPath,
+            kind: 'eq',
+            ops: [serializeEqOp(op)],
+            target,
+        }),
+    );
 }
 
 function hasKeys(o: object): boolean {
@@ -81,16 +114,16 @@ function quantizeChange(
 }
 
 /**
- * Apply a quantized change to section `index` of list `list`: into the
+ * Apply a quantized change to section `index` of the panel's lane: into the
  * engine params for a plain change, into the ghost for a code-only one.
  */
 function applyChange(
     panel: PanelRuntime,
-    list: number,
     index: number,
     q: EqSectionChange,
     codeOnly: boolean,
 ): void {
+    const list = panel.lane;
     const raw = sectionLists(panel.params)[list]?.[index];
     if (!raw) {
         return;
@@ -126,33 +159,6 @@ function applyChange(
     }
 }
 
-function logChange(
-    ctx: EqPanelContext,
-    panel: PanelRuntime,
-    list: number,
-    index: number,
-    q: EqSectionChange,
-    codeOnly: boolean,
-): void {
-    const key = `${list}:${index}:${codeOnly}`;
-    const prev = panel.changeLog.get(key);
-    panel.changeLog.set(key, {
-        change: { ...prev?.change, ...q },
-        codeOnly,
-        index,
-        list,
-        seq: ctx.nextEditSeq(),
-    });
-}
-
-/** Adding or removing a section or list invalidates logged section
- *  indices. */
-export function markStructure(ctx: EqPanelContext, panel: PanelRuntime): void {
-    panel.structureSeq = ctx.nextEditSeq();
-    panel.changeLog.clear();
-    panel.modulated = paramsAreModulated(panel.params);
-}
-
 /** Queue `encoded` source literals for section `key`. */
 function queueCode(
     panel: PanelRuntime,
@@ -173,7 +179,7 @@ export function changeSection(
     panel: PanelRuntime,
     index: number,
     change: EqSectionChange,
-    phase: EqChangePhase,
+    phase: ChangePhase,
     codeOnly: boolean,
 ): void {
     const raw = editedList(panel)[index];
@@ -183,11 +189,7 @@ export function changeSection(
     const view = decodeSection(raw);
     const q = quantizeChange(view, change);
     if (hasKeys(q)) {
-        applyChange(panel, panel.lane, index, q, codeOnly);
-        logChange(ctx, panel, panel.lane, index, q, codeOnly);
-        if (!codeOnly) {
-            scheduleEngine(ctx, panel);
-        }
+        applyChange(panel, index, q, codeOnly);
     }
     if (editable(ctx, panel)) {
         queueCode(
@@ -195,13 +197,8 @@ export function changeSection(
             sectionKey(panel.lane, index),
             encodeChange(q, view.freqStyle),
         );
-        if (phase === 'commit') {
-            flushCode(ctx, panel, true);
-        } else {
-            scheduleCode(ctx, panel);
-        }
     }
-    ctx.render(panel);
+    eqWriter.gestureEdited(ctx, panel, phase, hasKeys(q) && !codeOnly);
 }
 
 /**
@@ -239,30 +236,9 @@ export function revertSection(
     if (!hasKeys(ghost)) {
         panel.ghosts.delete(key);
     }
-    logChange(ctx, panel, panel.lane, index, revert, true);
     queueCode(panel, key, encodeChange(revert, view.freqStyle));
-    flushCode(ctx, panel, true);
+    eqWriter.flush(ctx, panel, true);
     ctx.render(panel);
-}
-
-/**
- * Bring a panel committed from a queued run up to date with the changes
- * made after that run was submitted. Changes made after an add or remove
- * can't be matched to sections safely, so the panel only flags those.
- */
-export function replayChanges(
-    ctx: EqPanelContext,
-    panel: PanelRuntime,
-    changes: LoggedChange[],
-): void {
-    let engine = false;
-    for (const c of [...changes].sort((a, b) => a.seq - b.seq)) {
-        applyChange(panel, c.list, c.index, c.change, c.codeOnly);
-        engine ||= !c.codeOnly;
-    }
-    if (engine) {
-        sendEngineNow(ctx, panel);
-    }
 }
 
 export function addSection(
@@ -275,8 +251,7 @@ export function addSection(
     if (sections.length >= MAX_EQ_SECTIONS) {
         return;
     }
-    flushCode(ctx, panel, false);
-    const encoded = encodeChange(
+    const { freq, gain, type } = encodeChange(
         {
             freqHz: quantizeHz(freqHz),
             gainDb: quantizeGain(gainDb),
@@ -284,29 +259,22 @@ export function addSection(
         },
         'hz',
     );
-    if (
-        editable(ctx, panel) &&
-        !applySourceOp(ctx, panel, editedTarget(panel, sections.length), {
-            fields: {
-                freq: encoded.freq!.code,
-                gain: encoded.gain!.code,
-                type: encoded.type!.code,
-            },
+    structural(
+        ctx,
+        panel,
+        {
+            fields: { freq: freq!.code, gain: gain!.code, type: type!.code },
             kind: 'add',
-        })
-    ) {
-        ctx.render(panel);
-        return;
-    }
-    sections.push({
-        freq: encoded.freq!.engine,
-        gain: encoded.gain!.engine,
-        type: encoded.type!.engine as string,
-    });
-    panel.selected = sections.length - 1;
-    markStructure(ctx, panel);
-    sendEngineNow(ctx, panel);
-    ctx.render(panel);
+        },
+        () => {
+            sections.push({
+                freq: freq!.engine,
+                gain: gain!.engine,
+                type: type!.engine as string,
+            });
+            panel.selected = sections.length - 1;
+        },
+    );
 }
 
 export function removeSection(
@@ -318,40 +286,13 @@ export function removeSection(
     if (index < 0 || index >= sections.length) {
         return;
     }
-    flushCode(ctx, panel, false);
-    if (
-        editable(ctx, panel) &&
-        !applySourceOp(ctx, panel, editedTarget(panel, sections.length), {
-            index,
-            kind: 'remove',
-        })
-    ) {
-        ctx.render(panel);
-        return;
-    }
-    sections.splice(index, 1);
-    const ghosts = new Map<string, CodeGhost>();
-    for (const [key, g] of panel.ghosts) {
-        const at = parseSectionKey(key);
-        if (at.list !== panel.lane) {
-            ghosts.set(key, g);
-        } else if (at.index !== index) {
-            ghosts.set(
-                sectionKey(at.list, at.index > index ? at.index - 1 : at.index),
-                g,
-            );
-        }
-    }
-    panel.ghosts = ghosts;
-    if (panel.selected !== null) {
-        panel.selected =
-            panel.selected === index
-                ? null
-                : panel.selected > index
-                  ? panel.selected - 1
-                  : panel.selected;
-    }
-    markStructure(ctx, panel);
-    sendEngineNow(ctx, panel);
-    ctx.render(panel);
+    structural(ctx, panel, { index, kind: 'remove' }, () => {
+        sections.splice(index, 1);
+        moveGhosts(panel, (list, at) => {
+            const kept =
+                list === panel.lane ? indexAfterRemoval(at, index) : at;
+            return kept === null ? null : [list, kept];
+        });
+        panel.selected = indexAfterRemoval(panel.selected, index);
+    });
 }

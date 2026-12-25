@@ -1,0 +1,2731 @@
+[
+  {
+    "label": "pure number",
+    "input": "0",
+    "peggy_ast": {
+      "Pure": {
+        "node": {
+          "Number": 0
+        },
+        "span": {
+          "start": 0,
+          "end": 1
+        }
+      }
+    }
+  },
+  {
+    "label": "pure negative number",
+    "input": "-3",
+    "peggy_ast": {
+      "Pure": {
+        "node": {
+          "Number": -3
+        },
+        "span": {
+          "start": 0,
+          "end": 2
+        }
+      }
+    }
+  },
+  {
+    "label": "altered number sharp",
+    "input": "2+",
+    "peggy_ast": {
+      "Pure": {
+        "node": {
+          "Altered": {
+            "value": 2,
+            "semitones": 1
+          }
+        },
+        "span": {
+          "start": 0,
+          "end": 2
+        }
+      }
+    }
+  },
+  {
+    "label": "altered number double flat",
+    "input": "4--",
+    "peggy_ast": {
+      "Pure": {
+        "node": {
+          "Altered": {
+            "value": 4,
+            "semitones": -2
+          }
+        },
+        "span": {
+          "start": 0,
+          "end": 3
+        }
+      }
+    }
+  },
+  {
+    "label": "altered negative number",
+    "input": "-1+++",
+    "peggy_ast": {
+      "Pure": {
+        "node": {
+          "Altered": {
+            "value": -1,
+            "semitones": 3
+          }
+        },
+        "span": {
+          "start": 0,
+          "end": 5
+        }
+      }
+    }
+  },
+  {
+    "label": "altered numbers in a sequence",
+    "input": "0 2- [4+ 6]*2",
+    "peggy_ast": {
+      "Sequence": [
+        [
+          {
+            "Pure": {
+              "node": {
+                "Number": 0
+              },
+              "span": {
+                "start": 0,
+                "end": 1
+              }
+            }
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Altered": {
+                  "value": 2,
+                  "semitones": -1
+                }
+              },
+              "span": {
+                "start": 2,
+                "end": 4
+              }
+            }
+          },
+          null
+        ],
+        [
+          {
+            "Fast": [
+              {
+                "FastCat": [
+                  [
+                    {
+                      "Pure": {
+                        "node": {
+                          "Altered": {
+                            "value": 4,
+                            "semitones": 1
+                          }
+                        },
+                        "span": {
+                          "start": 6,
+                          "end": 8
+                        }
+                      }
+                    },
+                    null
+                  ],
+                  [
+                    {
+                      "Pure": {
+                        "node": {
+                          "Number": 6
+                        },
+                        "span": {
+                          "start": 9,
+                          "end": 10
+                        }
+                      }
+                    },
+                    null
+                  ]
+                ]
+              },
+              {
+                "Pure": {
+                  "node": 2,
+                  "span": {
+                    "start": 12,
+                    "end": 13
+                  }
+                }
+              }
+            ]
+          },
+          null
+        ]
+      ]
+    }
+  },
+  {
+    "label": "altered decimal",
+    "input": "0.5+",
+    "peggy_ast": {
+      "Pure": {
+        "node": {
+          "Altered": {
+            "value": 0.5,
+            "semitones": 1
+          }
+        },
+        "span": {
+          "start": 0,
+          "end": 4
+        }
+      }
+    }
+  },
+  {
+    "label": "marks then modifier",
+    "input": "2+*2",
+    "peggy_ast": {
+      "Fast": [
+        {
+          "Pure": {
+            "node": {
+              "Altered": {
+                "value": 2,
+                "semitones": 1
+              }
+            },
+            "span": {
+              "start": 0,
+              "end": 2
+            }
+          }
+        },
+        {
+          "Pure": {
+            "node": 2,
+            "span": {
+              "start": 3,
+              "end": 4
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "label": "marks then rest",
+    "input": "2-~",
+    "peggy_ast": {
+      "Sequence": [
+        [
+          {
+            "Pure": {
+              "node": {
+                "Altered": {
+                  "value": 2,
+                  "semitones": -1
+                }
+              },
+              "span": {
+                "start": 0,
+                "end": 2
+              }
+            }
+          },
+          null
+        ],
+        [
+          {
+            "Rest": {
+              "start": 2,
+              "end": 3
+            }
+          },
+          null
+        ]
+      ]
+    }
+  },
+  {
+    "label": "mark before a number is a negative number",
+    "input": "2-3",
+    "peggy_ast": {
+      "Sequence": [
+        [
+          {
+            "Pure": {
+              "node": {
+                "Number": 2
+              },
+              "span": {
+                "start": 0,
+                "end": 1
+              }
+            }
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Number": -3
+              },
+              "span": {
+                "start": 1,
+                "end": 3
+              }
+            }
+          },
+          null
+        ]
+      ]
+    }
+  },
+  {
+    "label": "mark before a decimal is a negative number",
+    "input": "2-.5",
+    "peggy_ast": {
+      "Sequence": [
+        [
+          {
+            "Pure": {
+              "node": {
+                "Number": 2
+              },
+              "span": {
+                "start": 0,
+                "end": 1
+              }
+            }
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Number": -0.5
+              },
+              "span": {
+                "start": 1,
+                "end": 4
+              }
+            }
+          },
+          null
+        ]
+      ]
+    }
+  },
+  {
+    "label": "pure Hz",
+    "input": "440hz",
+    "peggy_ast": {
+      "Pure": {
+        "node": {
+          "Hz": 440
+        },
+        "span": {
+          "start": 0,
+          "end": 5
+        }
+      }
+    }
+  },
+  {
+    "label": "note with octave",
+    "input": "c4",
+    "peggy_ast": {
+      "Pure": {
+        "node": {
+          "Note": {
+            "letter": "c",
+            "accidental": null,
+            "octave": 4
+          }
+        },
+        "span": {
+          "start": 0,
+          "end": 2
+        }
+      }
+    }
+  },
+  {
+    "label": "note bare letter (octave null)",
+    "input": "c",
+    "peggy_ast": {
+      "Pure": {
+        "node": {
+          "Note": {
+            "letter": "c",
+            "accidental": null,
+            "octave": null
+          }
+        },
+        "span": {
+          "start": 0,
+          "end": 1
+        }
+      }
+    }
+  },
+  {
+    "label": "note sharp",
+    "input": "c#4",
+    "peggy_ast": {
+      "Pure": {
+        "node": {
+          "Note": {
+            "letter": "c",
+            "accidental": "#",
+            "octave": 4
+          }
+        },
+        "span": {
+          "start": 0,
+          "end": 3
+        }
+      }
+    }
+  },
+  {
+    "label": "note flat",
+    "input": "eb3",
+    "peggy_ast": {
+      "Pure": {
+        "node": {
+          "Note": {
+            "letter": "e",
+            "accidental": "b",
+            "octave": 3
+          }
+        },
+        "span": {
+          "start": 0,
+          "end": 3
+        }
+      }
+    }
+  },
+  {
+    "label": "note flat no octave",
+    "input": "eb",
+    "peggy_ast": {
+      "Pure": {
+        "node": {
+          "Note": {
+            "letter": "e",
+            "accidental": "b",
+            "octave": null
+          }
+        },
+        "span": {
+          "start": 0,
+          "end": 2
+        }
+      }
+    }
+  },
+  {
+    "label": "note b-flat no octave",
+    "input": "bb",
+    "peggy_ast": {
+      "Pure": {
+        "node": {
+          "Note": {
+            "letter": "b",
+            "accidental": "b",
+            "octave": null
+          }
+        },
+        "span": {
+          "start": 0,
+          "end": 2
+        }
+      }
+    }
+  },
+  {
+    "label": "note f-alias flat no octave",
+    "input": "cf",
+    "peggy_ast": {
+      "Pure": {
+        "node": {
+          "Note": {
+            "letter": "c",
+            "accidental": "b",
+            "octave": null
+          }
+        },
+        "span": {
+          "start": 0,
+          "end": 2
+        }
+      }
+    }
+  },
+  {
+    "label": "note s-alias sharp",
+    "input": "cs4",
+    "peggy_ast": {
+      "Pure": {
+        "node": {
+          "Note": {
+            "letter": "c",
+            "accidental": "#",
+            "octave": 4
+          }
+        },
+        "span": {
+          "start": 0,
+          "end": 3
+        }
+      }
+    }
+  },
+  {
+    "label": "rest tilde",
+    "input": "~",
+    "peggy_ast": {
+      "Rest": {
+        "start": 0,
+        "end": 1
+      }
+    }
+  },
+  {
+    "label": "sequence (null weights)",
+    "input": "0 1 2",
+    "peggy_ast": {
+      "Sequence": [
+        [
+          {
+            "Pure": {
+              "node": {
+                "Number": 0
+              },
+              "span": {
+                "start": 0,
+                "end": 1
+              }
+            }
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Number": 1
+              },
+              "span": {
+                "start": 2,
+                "end": 3
+              }
+            }
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Number": 2
+              },
+              "span": {
+                "start": 4,
+                "end": 5
+              }
+            }
+          },
+          null
+        ]
+      ]
+    }
+  },
+  {
+    "label": "fast subsequence []",
+    "input": "[0 1] 2",
+    "peggy_ast": {
+      "Sequence": [
+        [
+          {
+            "FastCat": [
+              [
+                {
+                  "Pure": {
+                    "node": {
+                      "Number": 0
+                    },
+                    "span": {
+                      "start": 1,
+                      "end": 2
+                    }
+                  }
+                },
+                null
+              ],
+              [
+                {
+                  "Pure": {
+                    "node": {
+                      "Number": 1
+                    },
+                    "span": {
+                      "start": 3,
+                      "end": 4
+                    }
+                  }
+                },
+                null
+              ]
+            ]
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Number": 2
+              },
+              "span": {
+                "start": 6,
+                "end": 7
+              }
+            }
+          },
+          null
+        ]
+      ]
+    }
+  },
+  {
+    "label": "slow subsequence <>",
+    "input": "<0 1 2>",
+    "peggy_ast": {
+      "SlowCat": [
+        [
+          {
+            "Pure": {
+              "node": {
+                "Number": 0
+              },
+              "span": {
+                "start": 1,
+                "end": 2
+              }
+            }
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Number": 1
+              },
+              "span": {
+                "start": 3,
+                "end": 4
+              }
+            }
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Number": 2
+              },
+              "span": {
+                "start": 5,
+                "end": 6
+              }
+            }
+          },
+          null
+        ]
+      ]
+    }
+  },
+  {
+    "label": "stack inside slow subsequence <a b, c d e>",
+    "input": "<0 1, 2 3 4>",
+    "peggy_ast": {
+      "Stack": [
+        {
+          "SlowCat": [
+            [
+              {
+                "Pure": {
+                  "node": {
+                    "Number": 0
+                  },
+                  "span": {
+                    "start": 1,
+                    "end": 2
+                  }
+                }
+              },
+              null
+            ],
+            [
+              {
+                "Pure": {
+                  "node": {
+                    "Number": 1
+                  },
+                  "span": {
+                    "start": 3,
+                    "end": 4
+                  }
+                }
+              },
+              null
+            ]
+          ]
+        },
+        {
+          "SlowCat": [
+            [
+              {
+                "Pure": {
+                  "node": {
+                    "Number": 2
+                  },
+                  "span": {
+                    "start": 6,
+                    "end": 7
+                  }
+                }
+              },
+              null
+            ],
+            [
+              {
+                "Pure": {
+                  "node": {
+                    "Number": 3
+                  },
+                  "span": {
+                    "start": 8,
+                    "end": 9
+                  }
+                }
+              },
+              null
+            ],
+            [
+              {
+                "Pure": {
+                  "node": {
+                    "Number": 4
+                  },
+                  "span": {
+                    "start": 10,
+                    "end": 11
+                  }
+                }
+              },
+              null
+            ]
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "label": "stack via comma",
+    "input": "0,1,2",
+    "peggy_ast": {
+      "Stack": [
+        {
+          "Pure": {
+            "node": {
+              "Number": 0
+            },
+            "span": {
+              "start": 0,
+              "end": 1
+            }
+          }
+        },
+        {
+          "Pure": {
+            "node": {
+              "Number": 1
+            },
+            "span": {
+              "start": 2,
+              "end": 3
+            }
+          }
+        },
+        {
+          "Pure": {
+            "node": {
+              "Number": 2
+            },
+            "span": {
+              "start": 4,
+              "end": 5
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "label": "nested stack inside []",
+    "input": "[0 1, 2 3]",
+    "peggy_ast": {
+      "FastCat": [
+        [
+          {
+            "Stack": [
+              {
+                "Sequence": [
+                  [
+                    {
+                      "Pure": {
+                        "node": {
+                          "Number": 0
+                        },
+                        "span": {
+                          "start": 1,
+                          "end": 2
+                        }
+                      }
+                    },
+                    null
+                  ],
+                  [
+                    {
+                      "Pure": {
+                        "node": {
+                          "Number": 1
+                        },
+                        "span": {
+                          "start": 3,
+                          "end": 4
+                        }
+                      }
+                    },
+                    null
+                  ]
+                ]
+              },
+              {
+                "Sequence": [
+                  [
+                    {
+                      "Pure": {
+                        "node": {
+                          "Number": 2
+                        },
+                        "span": {
+                          "start": 6,
+                          "end": 7
+                        }
+                      }
+                    },
+                    null
+                  ],
+                  [
+                    {
+                      "Pure": {
+                        "node": {
+                          "Number": 3
+                        },
+                        "span": {
+                          "start": 8,
+                          "end": 9
+                        }
+                      }
+                    },
+                    null
+                  ]
+                ]
+              }
+            ]
+          },
+          null
+        ]
+      ]
+    }
+  },
+  {
+    "label": "fast modifier *n",
+    "input": "0*2",
+    "peggy_ast": {
+      "Fast": [
+        {
+          "Pure": {
+            "node": {
+              "Number": 0
+            },
+            "span": {
+              "start": 0,
+              "end": 1
+            }
+          }
+        },
+        {
+          "Pure": {
+            "node": 2,
+            "span": {
+              "start": 2,
+              "end": 3
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "label": "slow modifier /n",
+    "input": "0/2",
+    "peggy_ast": {
+      "Slow": [
+        {
+          "Pure": {
+            "node": {
+              "Number": 0
+            },
+            "span": {
+              "start": 0,
+              "end": 1
+            }
+          }
+        },
+        {
+          "Pure": {
+            "node": 2,
+            "span": {
+              "start": 2,
+              "end": 3
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "label": "replicate !n",
+    "input": "0!3",
+    "peggy_ast": {
+      "Replicate": [
+        {
+          "Pure": {
+            "node": {
+              "Number": 0
+            },
+            "span": {
+              "start": 0,
+              "end": 1
+            }
+          }
+        },
+        3
+      ]
+    }
+  },
+  {
+    "label": "replicate ! default",
+    "input": "0!",
+    "peggy_ast": {
+      "Replicate": [
+        {
+          "Pure": {
+            "node": {
+              "Number": 0
+            },
+            "span": {
+              "start": 0,
+              "end": 1
+            }
+          }
+        },
+        2
+      ]
+    }
+  },
+  {
+    "label": "replicate ! then whitespace-separated event",
+    "input": "1! 2",
+    "peggy_ast": {
+      "Sequence": [
+        [
+          {
+            "Replicate": [
+              {
+                "Pure": {
+                  "node": {
+                    "Number": 1
+                  },
+                  "span": {
+                    "start": 0,
+                    "end": 1
+                  }
+                }
+              },
+              2
+            ]
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Number": 2
+              },
+              "span": {
+                "start": 3,
+                "end": 4
+              }
+            }
+          },
+          null
+        ]
+      ]
+    }
+  },
+  {
+    "label": "degrade ? with prob",
+    "input": "0?0.5",
+    "peggy_ast": {
+      "Degrade": [
+        {
+          "Pure": {
+            "node": {
+              "Number": 0
+            },
+            "span": {
+              "start": 0,
+              "end": 1
+            }
+          }
+        },
+        0.5,
+        0
+      ]
+    }
+  },
+  {
+    "label": "degrade ? adjacent integer prob",
+    "input": "1?2",
+    "peggy_ast": {
+      "Degrade": [
+        {
+          "Pure": {
+            "node": {
+              "Number": 1
+            },
+            "span": {
+              "start": 0,
+              "end": 1
+            }
+          }
+        },
+        2,
+        0
+      ]
+    }
+  },
+  {
+    "label": "degrade ? default prob (null)",
+    "input": "0?",
+    "peggy_ast": {
+      "Degrade": [
+        {
+          "Pure": {
+            "node": {
+              "Number": 0
+            },
+            "span": {
+              "start": 0,
+              "end": 1
+            }
+          }
+        },
+        null,
+        0
+      ]
+    }
+  },
+  {
+    "label": "degrade ? then whitespace-separated event",
+    "input": "1? 2",
+    "peggy_ast": {
+      "Sequence": [
+        [
+          {
+            "Degrade": [
+              {
+                "Pure": {
+                  "node": {
+                    "Number": 1
+                  },
+                  "span": {
+                    "start": 0,
+                    "end": 1
+                  }
+                }
+              },
+              null,
+              0
+            ]
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Number": 2
+              },
+              "span": {
+                "start": 3,
+                "end": 4
+              }
+            }
+          },
+          null
+        ]
+      ]
+    }
+  },
+  {
+    "label": "leading-dot decimal",
+    "input": ".5",
+    "peggy_ast": {
+      "Pure": {
+        "node": {
+          "Number": 0.5
+        },
+        "span": {
+          "start": 0,
+          "end": 2
+        }
+      }
+    }
+  },
+  {
+    "label": "negative leading-dot decimal",
+    "input": "-.5",
+    "peggy_ast": {
+      "Pure": {
+        "node": {
+          "Number": -0.5
+        },
+        "span": {
+          "start": 0,
+          "end": 3
+        }
+      }
+    }
+  },
+  {
+    "label": "euclidean (k,n) no rotation",
+    "input": "0(3,8)",
+    "peggy_ast": {
+      "Euclidean": {
+        "pattern": {
+          "Pure": {
+            "node": {
+              "Number": 0
+            },
+            "span": {
+              "start": 0,
+              "end": 1
+            }
+          }
+        },
+        "pulses": {
+          "Pure": {
+            "node": 3,
+            "span": {
+              "start": 2,
+              "end": 3
+            }
+          }
+        },
+        "steps": {
+          "Pure": {
+            "node": 8,
+            "span": {
+              "start": 4,
+              "end": 5
+            }
+          }
+        },
+        "rotation": null
+      }
+    }
+  },
+  {
+    "label": "euclidean with rotation",
+    "input": "0(3,8,1)",
+    "peggy_ast": {
+      "Euclidean": {
+        "pattern": {
+          "Pure": {
+            "node": {
+              "Number": 0
+            },
+            "span": {
+              "start": 0,
+              "end": 1
+            }
+          }
+        },
+        "pulses": {
+          "Pure": {
+            "node": 3,
+            "span": {
+              "start": 2,
+              "end": 3
+            }
+          }
+        },
+        "steps": {
+          "Pure": {
+            "node": 8,
+            "span": {
+              "start": 4,
+              "end": 5
+            }
+          }
+        },
+        "rotation": {
+          "Pure": {
+            "node": 1,
+            "span": {
+              "start": 6,
+              "end": 7
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "label": "chord on a note",
+    "input": "c3:M7",
+    "peggy_ast": {
+      "Pure": {
+        "node": {
+          "Chord": {
+            "letter": "c",
+            "accidental": null,
+            "octave": 3,
+            "chord": "M7"
+          }
+        },
+        "span": {
+          "start": 0,
+          "end": 5
+        }
+      }
+    }
+  },
+  {
+    "label": "chord with accidental, inversion, just",
+    "input": "eb:m7^1%",
+    "peggy_ast": {
+      "Pure": {
+        "node": {
+          "Chord": {
+            "letter": "e",
+            "accidental": "b",
+            "octave": null,
+            "chord": "m7^1%"
+          }
+        },
+        "span": {
+          "start": 0,
+          "end": 8
+        }
+      }
+    }
+  },
+  {
+    "label": "chord then euclidean",
+    "input": "c:m(3,8)",
+    "peggy_ast": {
+      "Euclidean": {
+        "pattern": {
+          "Pure": {
+            "node": {
+              "Chord": {
+                "letter": "c",
+                "accidental": null,
+                "octave": null,
+                "chord": "m"
+              }
+            },
+            "span": {
+              "start": 0,
+              "end": 3
+            }
+          }
+        },
+        "pulses": {
+          "Pure": {
+            "node": 3,
+            "span": {
+              "start": 4,
+              "end": 5
+            }
+          }
+        },
+        "steps": {
+          "Pure": {
+            "node": 8,
+            "span": {
+              "start": 6,
+              "end": 7
+            }
+          }
+        },
+        "rotation": null
+      }
+    }
+  },
+  {
+    "label": "chord beside notes",
+    "input": "c2 g:7b9b13sus*2 e",
+    "peggy_ast": {
+      "Sequence": [
+        [
+          {
+            "Pure": {
+              "node": {
+                "Note": {
+                  "letter": "c",
+                  "accidental": null,
+                  "octave": 2
+                }
+              },
+              "span": {
+                "start": 0,
+                "end": 2
+              }
+            }
+          },
+          null
+        ],
+        [
+          {
+            "Fast": [
+              {
+                "Pure": {
+                  "node": {
+                    "Chord": {
+                      "letter": "g",
+                      "accidental": null,
+                      "octave": null,
+                      "chord": "7b9b13sus"
+                    }
+                  },
+                  "span": {
+                    "start": 3,
+                    "end": 14
+                  }
+                }
+              },
+              {
+                "Pure": {
+                  "node": 2,
+                  "span": {
+                    "start": 15,
+                    "end": 16
+                  }
+                }
+              }
+            ]
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Note": {
+                  "letter": "e",
+                  "accidental": null,
+                  "octave": null
+                }
+              },
+              "span": {
+                "start": 17,
+                "end": 18
+              }
+            }
+          },
+          null
+        ]
+      ]
+    }
+  },
+  {
+    "label": "scale on a note",
+    "input": "d3(dorian)",
+    "peggy_ast": {
+      "Pure": {
+        "node": {
+          "Scale": {
+            "letter": "d",
+            "accidental": null,
+            "octave": 3,
+            "scale": "dorian"
+          }
+        },
+        "span": {
+          "start": 0,
+          "end": 10
+        }
+      }
+    }
+  },
+  {
+    "label": "scale of intervals then euclidean",
+    "input": "c(0 3 7)(3,8)",
+    "peggy_ast": {
+      "Euclidean": {
+        "pattern": {
+          "Pure": {
+            "node": {
+              "Scale": {
+                "letter": "c",
+                "accidental": null,
+                "octave": null,
+                "scale": "0 3 7"
+              }
+            },
+            "span": {
+              "start": 0,
+              "end": 8
+            }
+          }
+        },
+        "pulses": {
+          "Pure": {
+            "node": 3,
+            "span": {
+              "start": 9,
+              "end": 10
+            }
+          }
+        },
+        "steps": {
+          "Pure": {
+            "node": 8,
+            "span": {
+              "start": 11,
+              "end": 12
+            }
+          }
+        },
+        "rotation": null
+      }
+    }
+  },
+  {
+    "label": "note euclidean beside a scale",
+    "input": "c(3,8) a(just)",
+    "peggy_ast": {
+      "Sequence": [
+        [
+          {
+            "Euclidean": {
+              "pattern": {
+                "Pure": {
+                  "node": {
+                    "Note": {
+                      "letter": "c",
+                      "accidental": null,
+                      "octave": null
+                    }
+                  },
+                  "span": {
+                    "start": 0,
+                    "end": 1
+                  }
+                }
+              },
+              "pulses": {
+                "Pure": {
+                  "node": 3,
+                  "span": {
+                    "start": 2,
+                    "end": 3
+                  }
+                }
+              },
+              "steps": {
+                "Pure": {
+                  "node": 8,
+                  "span": {
+                    "start": 4,
+                    "end": 5
+                  }
+                }
+              },
+              "rotation": null
+            }
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Scale": {
+                  "letter": "a",
+                  "accidental": null,
+                  "octave": null,
+                  "scale": "just"
+                }
+              },
+              "span": {
+                "start": 7,
+                "end": 14
+              }
+            }
+          },
+          null
+        ]
+      ]
+    }
+  },
+  {
+    "label": "fast factor as subsequence",
+    "input": "c*[1 2]",
+    "peggy_ast": {
+      "Fast": [
+        {
+          "Pure": {
+            "node": {
+              "Note": {
+                "letter": "c",
+                "accidental": null,
+                "octave": null
+              }
+            },
+            "span": {
+              "start": 0,
+              "end": 1
+            }
+          }
+        },
+        {
+          "FastCat": [
+            [
+              {
+                "Pure": {
+                  "node": 1,
+                  "span": {
+                    "start": 3,
+                    "end": 4
+                  }
+                }
+              },
+              null
+            ],
+            [
+              {
+                "Pure": {
+                  "node": 2,
+                  "span": {
+                    "start": 5,
+                    "end": 6
+                  }
+                }
+              },
+              null
+            ]
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "label": "slow factor as fast subsequence",
+    "input": "0/[2 3]",
+    "peggy_ast": {
+      "Slow": [
+        {
+          "Pure": {
+            "node": {
+              "Number": 0
+            },
+            "span": {
+              "start": 0,
+              "end": 1
+            }
+          }
+        },
+        {
+          "FastCat": [
+            [
+              {
+                "Pure": {
+                  "node": 2,
+                  "span": {
+                    "start": 3,
+                    "end": 4
+                  }
+                }
+              },
+              null
+            ],
+            [
+              {
+                "Pure": {
+                  "node": 3,
+                  "span": {
+                    "start": 5,
+                    "end": 6
+                  }
+                }
+              },
+              null
+            ]
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "label": "fast factor as slow subsequence",
+    "input": "0*<2 3>",
+    "peggy_ast": {
+      "Fast": [
+        {
+          "Pure": {
+            "node": {
+              "Number": 0
+            },
+            "span": {
+              "start": 0,
+              "end": 1
+            }
+          }
+        },
+        {
+          "SlowCat": [
+            [
+              {
+                "Pure": {
+                  "node": 2,
+                  "span": {
+                    "start": 3,
+                    "end": 4
+                  }
+                }
+              },
+              null
+            ],
+            [
+              {
+                "Pure": {
+                  "node": 3,
+                  "span": {
+                    "start": 5,
+                    "end": 6
+                  }
+                }
+              },
+              null
+            ]
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "label": "slow factor as slow subsequence",
+    "input": "0/<2 3>",
+    "peggy_ast": {
+      "Slow": [
+        {
+          "Pure": {
+            "node": {
+              "Number": 0
+            },
+            "span": {
+              "start": 0,
+              "end": 1
+            }
+          }
+        },
+        {
+          "SlowCat": [
+            [
+              {
+                "Pure": {
+                  "node": 2,
+                  "span": {
+                    "start": 3,
+                    "end": 4
+                  }
+                }
+              },
+              null
+            ],
+            [
+              {
+                "Pure": {
+                  "node": 3,
+                  "span": {
+                    "start": 5,
+                    "end": 6
+                  }
+                }
+              },
+              null
+            ]
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "label": "weight @n positional",
+    "input": "0@2 1",
+    "peggy_ast": {
+      "Sequence": [
+        [
+          {
+            "Pure": {
+              "node": {
+                "Number": 0
+              },
+              "span": {
+                "start": 0,
+                "end": 1
+              }
+            }
+          },
+          2
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Number": 1
+              },
+              "span": {
+                "start": 4,
+                "end": 5
+              }
+            }
+          },
+          null
+        ]
+      ]
+    }
+  },
+  {
+    "label": "random choice |",
+    "input": "0|1|2",
+    "peggy_ast": {
+      "RandomChoice": [
+        [
+          {
+            "Pure": {
+              "node": {
+                "Number": 0
+              },
+              "span": {
+                "start": 0,
+                "end": 1
+              }
+            }
+          },
+          {
+            "Pure": {
+              "node": {
+                "Number": 1
+              },
+              "span": {
+                "start": 2,
+                "end": 3
+              }
+            }
+          },
+          {
+            "Pure": {
+              "node": {
+                "Number": 2
+              },
+              "span": {
+                "start": 4,
+                "end": 5
+              }
+            }
+          }
+        ],
+        0
+      ]
+    }
+  },
+  {
+    "label": "rest inside choice",
+    "input": "0|~|2",
+    "peggy_ast": {
+      "RandomChoice": [
+        [
+          {
+            "Pure": {
+              "node": {
+                "Number": 0
+              },
+              "span": {
+                "start": 0,
+                "end": 1
+              }
+            }
+          },
+          {
+            "Rest": {
+              "start": 2,
+              "end": 3
+            }
+          },
+          {
+            "Pure": {
+              "node": {
+                "Number": 2
+              },
+              "span": {
+                "start": 4,
+                "end": 5
+              }
+            }
+          }
+        ],
+        0
+      ]
+    }
+  },
+  {
+    "label": "choice of space-separated sequences",
+    "input": "0 1 | 2 3",
+    "peggy_ast": {
+      "RandomChoice": [
+        [
+          {
+            "Sequence": [
+              [
+                {
+                  "Pure": {
+                    "node": {
+                      "Number": 0
+                    },
+                    "span": {
+                      "start": 0,
+                      "end": 1
+                    }
+                  }
+                },
+                null
+              ],
+              [
+                {
+                  "Pure": {
+                    "node": {
+                      "Number": 1
+                    },
+                    "span": {
+                      "start": 2,
+                      "end": 3
+                    }
+                  }
+                },
+                null
+              ]
+            ]
+          },
+          {
+            "Sequence": [
+              [
+                {
+                  "Pure": {
+                    "node": {
+                      "Number": 2
+                    },
+                    "span": {
+                      "start": 6,
+                      "end": 7
+                    }
+                  }
+                },
+                null
+              ],
+              [
+                {
+                  "Pure": {
+                    "node": {
+                      "Number": 3
+                    },
+                    "span": {
+                      "start": 8,
+                      "end": 9
+                    }
+                  }
+                },
+                null
+              ]
+            ]
+          }
+        ],
+        0
+      ]
+    }
+  },
+  {
+    "label": "choice of fast subsequences",
+    "input": "[0 1] | [2 3]",
+    "peggy_ast": {
+      "RandomChoice": [
+        [
+          {
+            "FastCat": [
+              [
+                {
+                  "Pure": {
+                    "node": {
+                      "Number": 0
+                    },
+                    "span": {
+                      "start": 1,
+                      "end": 2
+                    }
+                  }
+                },
+                null
+              ],
+              [
+                {
+                  "Pure": {
+                    "node": {
+                      "Number": 1
+                    },
+                    "span": {
+                      "start": 3,
+                      "end": 4
+                    }
+                  }
+                },
+                null
+              ]
+            ]
+          },
+          {
+            "FastCat": [
+              [
+                {
+                  "Pure": {
+                    "node": {
+                      "Number": 2
+                    },
+                    "span": {
+                      "start": 9,
+                      "end": 10
+                    }
+                  }
+                },
+                null
+              ],
+              [
+                {
+                  "Pure": {
+                    "node": {
+                      "Number": 3
+                    },
+                    "span": {
+                      "start": 11,
+                      "end": 12
+                    }
+                  }
+                },
+                null
+              ]
+            ]
+          }
+        ],
+        0
+      ]
+    }
+  },
+  {
+    "label": "choice of comma-chord subsequences",
+    "input": "[0,0,0] | [0,-7,0]",
+    "peggy_ast": {
+      "RandomChoice": [
+        [
+          {
+            "FastCat": [
+              [
+                {
+                  "Stack": [
+                    {
+                      "Pure": {
+                        "node": {
+                          "Number": 0
+                        },
+                        "span": {
+                          "start": 1,
+                          "end": 2
+                        }
+                      }
+                    },
+                    {
+                      "Pure": {
+                        "node": {
+                          "Number": 0
+                        },
+                        "span": {
+                          "start": 3,
+                          "end": 4
+                        }
+                      }
+                    },
+                    {
+                      "Pure": {
+                        "node": {
+                          "Number": 0
+                        },
+                        "span": {
+                          "start": 5,
+                          "end": 6
+                        }
+                      }
+                    }
+                  ]
+                },
+                null
+              ]
+            ]
+          },
+          {
+            "FastCat": [
+              [
+                {
+                  "Stack": [
+                    {
+                      "Pure": {
+                        "node": {
+                          "Number": 0
+                        },
+                        "span": {
+                          "start": 11,
+                          "end": 12
+                        }
+                      }
+                    },
+                    {
+                      "Pure": {
+                        "node": {
+                          "Number": -7
+                        },
+                        "span": {
+                          "start": 13,
+                          "end": 15
+                        }
+                      }
+                    },
+                    {
+                      "Pure": {
+                        "node": {
+                          "Number": 0
+                        },
+                        "span": {
+                          "start": 16,
+                          "end": 17
+                        }
+                      }
+                    }
+                  ]
+                },
+                null
+              ]
+            ]
+          }
+        ],
+        0
+      ]
+    }
+  },
+  {
+    "label": "replicate !! accumulates to 3",
+    "input": "0!!",
+    "peggy_ast": {
+      "Replicate": [
+        {
+          "Pure": {
+            "node": {
+              "Number": 0
+            },
+            "span": {
+              "start": 0,
+              "end": 1
+            }
+          }
+        },
+        3
+      ]
+    }
+  },
+  {
+    "label": "weight bare @ defaults to 2",
+    "input": "0@",
+    "peggy_ast": {
+      "Sequence": [
+        [
+          {
+            "Pure": {
+              "node": {
+                "Number": 0
+              },
+              "span": {
+                "start": 0,
+                "end": 1
+              }
+            }
+          },
+          2
+        ]
+      ]
+    }
+  },
+  {
+    "label": "truthy atom x",
+    "input": "x",
+    "peggy_ast": {
+      "Pure": {
+        "node": "Truthy",
+        "span": {
+          "start": 0,
+          "end": 1
+        }
+      }
+    }
+  },
+  {
+    "label": "truthy atom uppercase X",
+    "input": "X",
+    "peggy_ast": {
+      "Pure": {
+        "node": "Truthy",
+        "span": {
+          "start": 0,
+          "end": 1
+        }
+      }
+    }
+  },
+  {
+    "label": "boolean structure sequence",
+    "input": "x ~ x x",
+    "peggy_ast": {
+      "Sequence": [
+        [
+          {
+            "Pure": {
+              "node": "Truthy",
+              "span": {
+                "start": 0,
+                "end": 1
+              }
+            }
+          },
+          null
+        ],
+        [
+          {
+            "Rest": {
+              "start": 2,
+              "end": 3
+            }
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": "Truthy",
+              "span": {
+                "start": 4,
+                "end": 5
+              }
+            }
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": "Truthy",
+              "span": {
+                "start": 6,
+                "end": 7
+              }
+            }
+          },
+          null
+        ]
+      ]
+    }
+  },
+  {
+    "label": "truthy with euclidean",
+    "input": "x(3,8)",
+    "peggy_ast": {
+      "Euclidean": {
+        "pattern": {
+          "Pure": {
+            "node": "Truthy",
+            "span": {
+              "start": 0,
+              "end": 1
+            }
+          }
+        },
+        "pulses": {
+          "Pure": {
+            "node": 3,
+            "span": {
+              "start": 2,
+              "end": 3
+            }
+          }
+        },
+        "steps": {
+          "Pure": {
+            "node": 8,
+            "span": {
+              "start": 4,
+              "end": 5
+            }
+          }
+        },
+        "rotation": null
+      }
+    }
+  },
+  {
+    "label": "truthy in slow subsequence",
+    "input": "<x ~>",
+    "peggy_ast": {
+      "SlowCat": [
+        [
+          {
+            "Pure": {
+              "node": "Truthy",
+              "span": {
+                "start": 1,
+                "end": 2
+              }
+            }
+          },
+          null
+        ],
+        [
+          {
+            "Rest": {
+              "start": 3,
+              "end": 4
+            }
+          },
+          null
+        ]
+      ]
+    }
+  },
+  {
+    "label": "truthy with fast modifier",
+    "input": "x*2",
+    "peggy_ast": {
+      "Fast": [
+        {
+          "Pure": {
+            "node": "Truthy",
+            "span": {
+              "start": 0,
+              "end": 1
+            }
+          }
+        },
+        {
+          "Pure": {
+            "node": 2,
+            "span": {
+              "start": 2,
+              "end": 3
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "label": "velocity on a note",
+    "input": "c3'4 e3",
+    "peggy_ast": {
+      "Sequence": [
+        [
+          {
+            "Velocity": [
+              {
+                "Pure": {
+                  "node": {
+                    "Note": {
+                      "letter": "c",
+                      "accidental": null,
+                      "octave": 3
+                    }
+                  },
+                  "span": {
+                    "start": 0,
+                    "end": 2
+                  }
+                }
+              },
+              4
+            ]
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Note": {
+                  "letter": "e",
+                  "accidental": null,
+                  "octave": 3
+                }
+              },
+              "span": {
+                "start": 5,
+                "end": 7
+              }
+            }
+          },
+          null
+        ]
+      ]
+    }
+  },
+  {
+    "label": "velocity on a chord",
+    "input": "c3:M7'3",
+    "peggy_ast": {
+      "Velocity": [
+        {
+          "Pure": {
+            "node": {
+              "Chord": {
+                "letter": "c",
+                "accidental": null,
+                "octave": 3,
+                "chord": "M7"
+              }
+            },
+            "span": {
+              "start": 0,
+              "end": 5
+            }
+          }
+        },
+        3
+      ]
+    }
+  },
+  {
+    "label": "velocity then degrade",
+    "input": "x'2.5?",
+    "peggy_ast": {
+      "Degrade": [
+        {
+          "Velocity": [
+            {
+              "Pure": {
+                "node": "Truthy",
+                "span": {
+                  "start": 0,
+                  "end": 1
+                }
+              }
+            },
+            2.5
+          ]
+        },
+        null,
+        0
+      ]
+    }
+  },
+  {
+    "label": "velocity then euclidean",
+    "input": "c'4(3,8)",
+    "peggy_ast": {
+      "Euclidean": {
+        "pattern": {
+          "Velocity": [
+            {
+              "Pure": {
+                "node": {
+                  "Note": {
+                    "letter": "c",
+                    "accidental": null,
+                    "octave": null
+                  }
+                },
+                "span": {
+                  "start": 0,
+                  "end": 1
+                }
+              }
+            },
+            4
+          ]
+        },
+        "pulses": {
+          "Pure": {
+            "node": 3,
+            "span": {
+              "start": 4,
+              "end": 5
+            }
+          }
+        },
+        "steps": {
+          "Pure": {
+            "node": 8,
+            "span": {
+              "start": 6,
+              "end": 7
+            }
+          }
+        },
+        "rotation": null
+      }
+    }
+  },
+  {
+    "label": "decimal velocity",
+    "input": "c'3.125",
+    "peggy_ast": {
+      "Velocity": [
+        {
+          "Pure": {
+            "node": {
+              "Note": {
+                "letter": "c",
+                "accidental": null,
+                "octave": null
+              }
+            },
+            "span": {
+              "start": 0,
+              "end": 1
+            }
+          }
+        },
+        3.125
+      ]
+    }
+  },
+  {
+    "label": "words",
+    "input": "bd sd ch",
+    "peggy_ast": {
+      "Sequence": [
+        [
+          {
+            "Pure": {
+              "node": {
+                "Word": "bd"
+              },
+              "span": {
+                "start": 0,
+                "end": 2
+              }
+            }
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Word": "sd"
+              },
+              "span": {
+                "start": 3,
+                "end": 5
+              }
+            }
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Word": "ch"
+              },
+              "span": {
+                "start": 6,
+                "end": 8
+              }
+            }
+          },
+          null
+        ]
+      ]
+    }
+  },
+  {
+    "label": "words that start like notes or x",
+    "input": "cba bd x4 tom1",
+    "peggy_ast": {
+      "Sequence": [
+        [
+          {
+            "Pure": {
+              "node": {
+                "Word": "cba"
+              },
+              "span": {
+                "start": 0,
+                "end": 3
+              }
+            }
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Word": "bd"
+              },
+              "span": {
+                "start": 4,
+                "end": 6
+              }
+            }
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Word": "x4"
+              },
+              "span": {
+                "start": 7,
+                "end": 9
+              }
+            }
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Word": "tom1"
+              },
+              "span": {
+                "start": 10,
+                "end": 14
+              }
+            }
+          },
+          null
+        ]
+      ]
+    }
+  },
+  {
+    "label": "word with euclidean and velocity",
+    "input": "bd'3(3,8)",
+    "peggy_ast": {
+      "Euclidean": {
+        "pattern": {
+          "Velocity": [
+            {
+              "Pure": {
+                "node": {
+                  "Word": "bd"
+                },
+                "span": {
+                  "start": 0,
+                  "end": 2
+                }
+              }
+            },
+            3
+          ]
+        },
+        "pulses": {
+          "Pure": {
+            "node": 3,
+            "span": {
+              "start": 5,
+              "end": 6
+            }
+          }
+        },
+        "steps": {
+          "Pure": {
+            "node": 8,
+            "span": {
+              "start": 7,
+              "end": 8
+            }
+          }
+        },
+        "rotation": null
+      }
+    }
+  },
+  {
+    "label": "velocity on a slow group, then fast",
+    "input": "<c e>'2.5*2",
+    "peggy_ast": {
+      "Fast": [
+        {
+          "Velocity": [
+            {
+              "SlowCat": [
+                [
+                  {
+                    "Pure": {
+                      "node": {
+                        "Note": {
+                          "letter": "c",
+                          "accidental": null,
+                          "octave": null
+                        }
+                      },
+                      "span": {
+                        "start": 1,
+                        "end": 2
+                      }
+                    }
+                  },
+                  null
+                ],
+                [
+                  {
+                    "Pure": {
+                      "node": {
+                        "Note": {
+                          "letter": "e",
+                          "accidental": null,
+                          "octave": null
+                        }
+                      },
+                      "span": {
+                        "start": 3,
+                        "end": 4
+                      }
+                    }
+                  },
+                  null
+                ]
+              ]
+            },
+            2.5
+          ]
+        },
+        {
+          "Pure": {
+            "node": 2,
+            "span": {
+              "start": 10,
+              "end": 11
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "label": "marked atom in a marked group",
+    "input": "[c'4.5 e]'2.5",
+    "peggy_ast": {
+      "Velocity": [
+        {
+          "FastCat": [
+            [
+              {
+                "Velocity": [
+                  {
+                    "Pure": {
+                      "node": {
+                        "Note": {
+                          "letter": "c",
+                          "accidental": null,
+                          "octave": null
+                        }
+                      },
+                      "span": {
+                        "start": 1,
+                        "end": 2
+                      }
+                    }
+                  },
+                  4.5
+                ]
+              },
+              null
+            ],
+            [
+              {
+                "Pure": {
+                  "node": {
+                    "Note": {
+                      "letter": "e",
+                      "accidental": null,
+                      "octave": null
+                    }
+                  },
+                  "span": {
+                    "start": 7,
+                    "end": 8
+                  }
+                }
+              },
+              null
+            ]
+          ]
+        },
+        2.5
+      ]
+    }
+  }
+]

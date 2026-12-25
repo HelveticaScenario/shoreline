@@ -1,0 +1,12 @@
+use crate::input::{Cached, Hold, Input, Live, each_slot};
+use deserr::Deserr;
+use modular_drums_dsp::tr808::cb::*;
+use modular_drums_dsp::tr808::levels;
+use modular_drums_dsp::tr808::metal::*;
+use modular_drums_dsp::voice::*;
+use modular_dsp_common::utils::rng::{LcgRng, seed_base};
+use modular_dsp_common::utils::voct_to_hz;
+use modular_runtime::poly::{PolyOutput, PolySignal};
+use schemars::JsonSchema;
+mod module;
+pub(super) use module::*;

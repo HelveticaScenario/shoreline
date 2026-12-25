@@ -1,0 +1,16 @@
+[package]
+name = "modular_drums_dsp"
+version = "0.1.0"
+authors = ["helveticascenario"]
+edition = "2024"
+
+[features]
+default = []
+test-hooks = []
+
+[dependencies]
+modular_dsp_common = { path = "../modular_dsp_common" }
+wide = "1.7.1"
+
+[lints]
+workspace = true

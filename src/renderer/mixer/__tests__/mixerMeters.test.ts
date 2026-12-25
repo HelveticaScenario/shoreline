@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { drawVuMeter } from '../../app/vuMeter';
 import { mixerOn, track } from './mixerHarness';
 
-vi.mock('../../app/vuMeterColors', () => ({ readVuMeterColors: () => ({}) }));
 vi.mock('../../app/vuMeter', async (importOriginal) => ({
     ...(await importOriginal<typeof import('../../app/vuMeter')>()),
     drawVuMeter: vi.fn(),

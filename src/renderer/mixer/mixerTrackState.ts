@@ -1,12 +1,6 @@
-import { gateParams } from '../../shared/dsl/controlRanges';
-import { trackGates } from '../../shared/dsl/trackGates';
-import type { TrackState } from '../../shared/dsl/trackLabels';
+import { computeTrackStateEdit, type TrackState } from '@shoreline/lang';
 import type { VuMeterDef } from '../../shared/dsl/vuMeterTypes';
-import { computeTrackStateEdit } from '../dsl/trackSourceEdit';
 import type { MixerParts } from './mixerParts';
-
-const gatesOf = (outputs: VuMeterDef[]) =>
-    trackGates(outputs.filter((o) => o.muteModuleId != null));
 
 /** The mute and solo buttons of the mixer's tracks. */
 export class MixerTrackState {
@@ -14,16 +8,15 @@ export class MixerTrackState {
 
     /**
      * A click on a track's mute or solo. The two toggle on their own, and a
-     * soloed track plays whether or not it is muted. A plain click
-     * live-updates every mute gate whose effective value changes (solo
-     * reaches across tracks and groups) and rewrites the track's label
-     * prefix, with no patch re-eval. A code-only click edits the source
-     * alone: the audio keeps running and the button's outer (code) section
-     * ghosts until a patch update applies it.
+     * soloed track plays whether or not it is muted. A plain click sets the
+     * track's flags in the engine, which reopens or shuts every gate the
+     * change reaches (solo reaches across tracks and groups), and rewrites
+     * the track's label prefix, with no patch re-eval. A code-only click
+     * edits the source alone: the audio keeps running and the button's outer
+     * (code) section ghosts until a patch update applies it.
      */
     toggle(key: string, prop: 'mute' | 'solo', codeOnly: boolean): void {
-        const { store, edits, engine } = this.parts;
-        const outputs = store.outputs;
+        const { store, edits } = this.parts;
         const audio = store.output(key);
         // A bus has no solo.
         if (!audio || (prop === 'solo' && audio.isBus)) {
@@ -36,14 +29,23 @@ export class MixerTrackState {
             mute: ghost?.mute ?? audio.mute,
             solo: ghost?.solo ?? audio.solo,
         };
-        const writeState = (state: TrackState) =>
-            edits.apply(key, (source, anchor, name) =>
-                computeTrackStateEdit(source, anchor, name, state),
+        const writeState = (
+            state: TrackState,
+            nextPropValue: boolean,
+            liveAudioChanged: boolean,
+        ) =>
+            edits.apply(
+                key,
+                (source, anchor, name, _style) =>
+                    computeTrackStateEdit(source, anchor, name, state),
+                { prop, type: 'state', value: nextPropValue },
+                liveAudioChanged,
             );
 
         if (codeOnly) {
-            const nextCode = { ...code, [prop]: !code[prop] };
-            if (writeState(nextCode)) {
+            const nextPropValue = !code[prop];
+            const nextCode = { ...code, [prop]: nextPropValue };
+            if (writeState(nextCode, nextPropValue, false)) {
                 store.setGhostProp(
                     key,
                     prop,
@@ -53,31 +55,53 @@ export class MixerTrackState {
             return;
         }
 
-        const next = outputs.map((o) =>
-            o.key === key ? { ...o, [prop]: !audio[prop] } : o,
-        );
-        const before = gatesOf(outputs);
-        const after = gatesOf(next);
-        for (const output of next) {
-            // The main meter has no gate.
-            const { muteModuleId } = output;
-            if (
-                muteModuleId != null &&
-                before.get(output.key) !== after.get(output.key)
-            ) {
-                void engine.setModuleParam(
-                    muteModuleId,
-                    '$signal',
-                    gateParams(after.get(output.key) ? 5 : 0),
-                );
-            }
-        }
+        store.markTrackClick(key, prop);
+        this.setLive(audio, { [prop]: !audio[prop] });
 
         // The other control keeps what the code says.
-        writeState({ ...code, [prop]: !audio[prop] });
+        writeState({ ...code, [prop]: !audio[prop] }, !audio[prop], true);
         // Code and audio agree again for this control.
         store.setGhostProp(key, prop, undefined);
         // From the store, which the source edit may have just updated.
         store.updateOutput(key, (o) => ({ ...o, [prop]: !audio[prop] }));
+    }
+
+    /**
+     * Set `output`'s mute and solo in the engine to `state`, and show the
+     * gates it reports. The main meter has no gate.
+     */
+    setLive(output: VuMeterDef, state: Partial<TrackState>): void {
+        if (output.main || output.muteModuleId == null) {
+            return;
+        }
+        const { engine, store } = this.parts;
+        const commitCount = store.commitCount;
+        engine
+            .setMixerMuteSolo(output.key, state.mute, state.solo)
+            .then((gates) => store.setGates(gates, commitCount))
+            .catch(() => {});
+    }
+
+    /**
+     * Set in the engine the mute and solo of each track in `committed` whose
+     * kept click differs from `incoming` (the patch that just applied). The
+     * engine already applies a click made while a patch compiled or waited,
+     * so this only refreshes the gates the mixer shows, which can depend on
+     * another track's mute, solo or presence in the incoming patch.
+     */
+    reconcileGates(incoming: VuMeterDef[], committed: VuMeterDef[]): void {
+        const before = new Map(incoming.map((o) => [o.key, o]));
+        for (const output of committed) {
+            const from = before.get(output.key);
+            if (
+                from &&
+                (from.mute !== output.mute || from.solo !== output.solo)
+            ) {
+                this.setLive(output, {
+                    mute: output.mute,
+                    solo: output.isBus ? undefined : output.solo,
+                });
+            }
+        }
     }
 }

@@ -3,9 +3,12 @@
 // sit alongside the napi-generated `.node` file so std::backtrace can resolve
 // file:line in production panic logs.
 //
-// macOS:   target/<triple>/release/libmodular.dylib.dSYM
+// `--profile-dir=<dir>` names the cargo profile's output directory (default
+// `release`).
+//
+// macOS:   target/<triple>/<dir>/libmodular.dylib.dSYM
 //          → crates/modular/<name>.node.dSYM (inner DWARF renamed)
-// Windows: target/<triple>/release/modular.pdb
+// Windows: target/<triple>/<dir>/modular.pdb
 //          → crates/modular/<name>.node.pdb
 // Linux:   no-op — DWARF is embedded in the `.so` by cargo's default
 //          `split-debuginfo = "off"`, so no extra file to ship.
@@ -24,6 +27,11 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = dirname(here);
 const crateDir = join(repoRoot, 'crates', 'modular');
 
+const profileDir =
+    process.argv
+        .find((arg) => arg.startsWith('--profile-dir='))
+        ?.slice('--profile-dir='.length) ?? 'release';
+
 const nodeFile = readdirSync(crateDir).find(
     (f) => f.startsWith('shoreline.') && f.endsWith('.node'),
 );
@@ -40,7 +48,7 @@ if (process.platform === 'darwin') {
         repoRoot,
         'target',
         `${arch}-apple-darwin`,
-        'release',
+        profileDir,
     );
     const dsymSrc = join(tripleDir, 'libmodular.dylib.dSYM');
     const dsymDest = join(crateDir, `${nodeFile}.dSYM`);
@@ -73,12 +81,15 @@ if (process.platform === 'darwin') {
         repoRoot,
         'target',
         `${arch}-pc-windows-msvc`,
-        'release',
+        profileDir,
     );
     // The MSVC linker writes `<crate>.pdb` next to the .dll. Cargo emits
     // `modular.pdb` for the `modular` crate (named after the dylib stem,
     // dashes replaced with underscores).
     const pdbSrc = join(tripleDir, 'modular.pdb');
+    const pdbDest = join(crateDir, `${nodeFile}.pdb`);
+    // A .pdb left by an earlier build describes a different binary.
+    rmSync(pdbDest, { force: true });
     if (!existsSync(pdbSrc)) {
         console.warn(`[copy-debuginfo] no .pdb at ${pdbSrc}, skipping`);
         process.exit(0);
@@ -87,10 +98,6 @@ if (process.platform === 'darwin') {
     // (set by the linker at the original build location) then falls back to
     // co-located by binary basename. Co-locate as `<binary>.pdb` so the
     // shipped app works regardless of original build path.
-    const pdbDest = join(crateDir, `${nodeFile}.pdb`);
-    if (existsSync(pdbDest)) {
-        rmSync(pdbDest, { force: true });
-    }
     copyFileSync(pdbSrc, pdbDest);
     console.log(`[copy-debuginfo] copied ${pdbSrc} → ${pdbDest}`);
 } else {

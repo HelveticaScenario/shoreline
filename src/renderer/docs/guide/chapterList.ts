@@ -36,13 +36,28 @@ export const GUIDE_CHAPTERS: readonly GuideChapter[] = [
     },
     {
         id: 'controls',
-        lede: 'Sliders and buttons to play, and scopes to see your signals.',
-        title: 'Controls & displays',
+        lede: 'Sliders, buttons, MIDI, your computer keyboard and audio in to play a patch by hand.',
+        title: 'Playing live',
+    },
+    {
+        id: 'scopes',
+        lede: 'Oscilloscopes and piano rolls to see what your signals are doing.',
+        title: 'Scopes & piano rolls',
     },
     {
         id: 'mixing',
         lede: 'Levels and panning, shared effects and groups.',
         title: 'Mixing & routing',
+    },
+    {
+        id: 'language',
+        lede: 'TypeScript, naming values as you go, and tracks as names.',
+        title: 'The Shoreline language',
+    },
+    {
+        id: 'sessions',
+        lede: 'Live multiplayer editing, synced playback and shared workspaces (experimental).',
+        title: 'Multiplayer sessions',
     },
     {
         id: 'cheatsheet',

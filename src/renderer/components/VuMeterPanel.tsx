@@ -1,6 +1,5 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import type { VuMeterDef } from '../../shared/dsl/vuMeterTypes';
-import { trackGates } from '../../shared/dsl/trackGates';
 import type { MixerController } from '../mixer/MixerController';
 import { useMixerSnapshot } from '../mixer/mixerStore';
 import { useJumpModifier } from './controlPanel/controlChrome';
@@ -9,13 +8,13 @@ import { SEND_ROW_HEIGHT, SENDS_PER_ROW } from './VuSendDials';
 import './VuMeterPanel.css';
 
 /** Strip height at which the pan knob appears. */
-const PAN_MIN_HEIGHT = 150;
+const PAN_MIN_HEIGHT = 160;
 /** Strip height at which the peak-readout pill appears. */
-const READOUT_MIN_HEIGHT = 180;
+const READOUT_MIN_HEIGHT = 190;
 /** Panel height left for a strip's pan, mute and solo once its send dials
  *  are shown; each row of dials needs this plus a row's height, so the
  *  sends give way before the pan knob does. */
-const SENDS_MIN_HEIGHT = 140;
+const SENDS_MIN_HEIGHT = 150;
 
 /** The letter a bus shows on its activator: A, B, … Z, AA, AB, … */
 function busLetter(index: number): string {
@@ -32,7 +31,7 @@ export function VuMeterPanel({
     onJump: (key: string) => void;
 }) {
     const jump = useJumpModifier();
-    const { outputs, ghosts, folded } = useMixerSnapshot(mixer.store);
+    const { outputs, ghosts, folded, gates } = useMixerSnapshot(mixer.store);
     const channelOutputs = outputs.filter((o) => !o.main);
     const trackOutputs = channelOutputs.filter((o) => !o.isBus);
     const busOutputs = channelOutputs.filter((o) => o.isBus);
@@ -44,11 +43,10 @@ export function VuMeterPanel({
         o.group != null && byKey.get(o.group)?.isGroup ? o.group : null;
     const membersOf = (key: string | null) =>
         trackOutputs.filter((o) => parentOf(o) === key);
-    const gates = trackGates(channelOutputs);
     const audible = (o: VuMeterDef): boolean => {
         const parent = parentOf(o);
         return (
-            gates.get(o.key) === true &&
+            gates.get(o.key) !== false &&
             (parent === null || audible(byKey.get(parent)!))
         );
     };

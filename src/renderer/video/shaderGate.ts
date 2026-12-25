@@ -87,7 +87,9 @@ export class ShaderGate<P extends { destroy(): void }> {
      * regardless, for an engine whose update numbering has started over.
      * Returns the released shader, or undefined when none went live.
      */
-    settle(force: boolean): { program: P | null } | undefined {
+    settle(
+        force: boolean,
+    ): { program: P | null; updateId: number } | undefined {
         const { pending } = this;
         if (pending === null) return undefined;
         const verdict = force
@@ -100,7 +102,7 @@ export class ShaderGate<P extends { destroy(): void }> {
             pending.program?.destroy();
             return undefined;
         }
-        return { program: pending.program };
+        return { program: pending.program, updateId: pending.updateId };
     }
 
     /** Drops the waiting shader and any build still in flight. */

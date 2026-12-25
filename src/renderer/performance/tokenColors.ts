@@ -1,4 +1,4 @@
-import { Color } from 'monaco-editor/esm/vs/base/common/color.js';
+import { Color } from '@codingame/monaco-vscode-api/vscode/vs/base/common/color';
 import {
     editorBracketHighlightingForeground1,
     editorBracketHighlightingForeground2,
@@ -7,20 +7,22 @@ import {
     editorBracketHighlightingForeground5,
     editorBracketHighlightingForeground6,
     editorBracketHighlightingUnexpectedBracketForeground,
-} from 'monaco-editor/esm/vs/editor/common/core/editorColorRegistry.js';
-import { TokenMetadata } from 'monaco-editor/esm/vs/editor/common/encodedTokenAttributes.js';
+} from '@codingame/monaco-vscode-api/vscode/vs/editor/common/core/editorColorRegistry';
+import { TokenMetadata } from '@codingame/monaco-vscode-api/vscode/vs/editor/common/encodedTokenAttributes';
 import {
     TokenTheme,
     type ITokenThemeRule,
-} from 'monaco-editor/esm/vs/editor/common/languages/supports/tokenization.js';
-import * as builtinThemes from 'monaco-editor/esm/vs/editor/standalone/common/themes.js';
+} from '@codingame/monaco-vscode-api/vscode/vs/editor/common/languages/supports/tokenization';
+import * as builtinThemes from '@codingame/monaco-vscode-api/vscode/vs/editor/standalone/common/themes';
+import { Registry } from '@codingame/monaco-vscode-api/vscode/vs/platform/registry/common/platform';
 import {
-    Registry,
-    type ColorTheme,
-} from 'monaco-editor/esm/vs/platform/registry/common/platform.js';
-import { Extensions } from 'monaco-editor/esm/vs/platform/theme/common/colorUtils.js';
-import { monacoThemeData } from '../components/monaco/theme';
-import type { AppTheme } from '../themes/types';
+    Extensions,
+    type IColorRegistry,
+} from '@codingame/monaco-vscode-api/vscode/vs/platform/theme/common/colorUtils';
+import { ColorScheme } from '@codingame/monaco-vscode-api/vscode/vs/platform/theme/common/theme';
+import type { IColorTheme } from '@codingame/monaco-vscode-api/vscode/vs/platform/theme/common/themeService';
+import type * as MonacoNamespace from 'monaco-editor';
+import { MONACO_THEME_DATA } from '../components/monaco/theme';
 
 /** How a token is drawn: its color and whether it is bold or italic. */
 export interface TokenStyle {
@@ -44,9 +46,9 @@ const BRACKET_LEVEL_COLORS = [
 
 /**
  * Resolves Monaco token types (`keyword.js`, `identifier.js`, ...) and
- * bracket pair levels to the colors the editor gives them in a theme. The
- * token theme and colors are built as Monaco's StandaloneTheme builds them,
- * from the same theme data as the editor.
+ * bracket pair levels to the colors the editor gives them. The token theme
+ * and colors are built as Monaco's StandaloneTheme builds them, from the same
+ * theme data as the editor.
  */
 export class TokenColors {
     private readonly cache = new Map<string, TokenStyle>();
@@ -55,10 +57,10 @@ export class TokenColors {
     private readonly brackets: string[];
     private readonly unexpectedBracket: string | undefined;
 
-    constructor(theme: AppTheme) {
-        const data = monacoThemeData(theme);
-        const base =
-            data.base === 'vs' ? builtinThemes.vs : builtinThemes.vs_dark;
+    constructor(
+        data: MonacoNamespace.editor.IStandaloneThemeData = MONACO_THEME_DATA,
+    ) {
+        const base = builtinThemes.vs_dark;
         const rules: ITokenThemeRule[] = [...base.rules];
         const foreground = data.colors['editor.foreground'];
         const background = data.colors['editor.background'];
@@ -74,16 +76,19 @@ export class TokenColors {
             .getColorMap()
             .map((color) => color?.toString() ?? '');
 
-        const registry = Registry.as(Extensions.ColorContribution);
-        const colorTheme: ColorTheme = {
-            getColor: (id) => {
+        const registry = Registry.as<IColorRegistry>(
+            Extensions.ColorContribution,
+        );
+        // The registry reads only a theme's type and colors.
+        const colorTheme = {
+            getColor: (id: string) => {
                 const hex = data.colors[id];
                 return hex
                     ? Color.fromHex(hex)
                     : registry.resolveDefaultColor(id, colorTheme);
             },
-            type: theme.type,
-        };
+            type: ColorScheme.DARK,
+        } as IColorTheme;
         this.brackets = BRACKET_LEVEL_COLORS.flatMap((id) => {
             const color = colorTheme.getColor(id);
             return color === undefined || color.isTransparent()

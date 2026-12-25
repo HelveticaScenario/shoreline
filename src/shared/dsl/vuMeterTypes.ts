@@ -1,3 +1,5 @@
+import type { PatchLocation } from '@shoreline/lang';
+
 /** A lane the engine samples so a locked control can track its signal. */
 export interface ControlTap {
     moduleId: string;
@@ -88,7 +90,7 @@ export interface VuMeterDef {
      * Location of the track's label in the DSL source; absent for the
      * master meter.
      */
-    sourceLocation?: { line: number; column: number };
+    sourceLocation?: PatchLocation;
 }
 
 /**

@@ -25,6 +25,13 @@ describe('slider positions', () => {
         expect(positionToVolts(1, NOTE)).toBe(-22 / 12);
     });
 
+    test('a note slider narrower than a semitone still has one position', () => {
+        const narrow = { max: 0.02, min: 0, unit: 'note' as const };
+        expect(sliderPositionCount(narrow)).toBe(1);
+        expect(voltsToPosition(narrow.max, narrow)).toBe(1);
+        expect(positionToVolts(1, narrow)).toBe(narrow.max);
+    });
+
     test('volts map back to their position, clamped to the range', () => {
         expect(voltsToPosition(HZ.max, HZ)).toBe(1000);
         expect(voltsToPosition(HZ.min, HZ)).toBe(0);

@@ -4,14 +4,10 @@
  */
 
 import { describe, expect, test } from 'vitest';
-import schemas from '@modular/core/schemas.json';
-import { executePatchScript } from '../executor';
+import { runPatch } from './runPatch';
 
 function modules(source: string) {
-    return executePatchScript(source, schemas, {
-        sampleRate: 48_000,
-        workspaceRoot: '/workspace',
-    }).patch.modules;
+    return runPatch(source).patch.modules;
 }
 
 /** The module `id`'s `field` cable source, as `moduleType`. */
@@ -26,8 +22,7 @@ function sourceType(
     >;
     const value = params?.[field];
     const cable = (Array.isArray(value) ? value[0] : value) as
-        | { module?: string }
-        | undefined;
+        { module?: string } | undefined;
     return patch.find((m) => m.id === cable?.module)?.moduleType;
 }
 

@@ -61,10 +61,9 @@ export function bindEditorFocus(ed: editor.IStandaloneCodeEditor): Teardown {
     };
 }
 
-// Provider context keys that monaco-editor's bundled TypeScript/JavaScript
-// language service registers by default (its default modeConfiguration enables
-// completion, signatureHelp, definitions, references, documentSymbols, rename,
-// codeActions, and range formatting). They are live while a js/ts model is
+// Provider context keys that the bundled TypeScript/JavaScript language
+// features register (completion, signatureHelp, definitions, references,
+// documentSymbols, rename and codeActions). They are live while a js/ts model is
 // active and absent for other languages (e.g. the keybindings.json buffer), so
 // they track the active model's language rather than being constant.
 const JS_TS_PROVIDER_KEYS = [
@@ -75,7 +74,6 @@ const JS_TS_PROVIDER_KEYS = [
     'editorHasSignatureHelpProvider',
     'editorHasCodeActionsProvider',
     'editorHasRenameProvider',
-    'editorHasDocumentSelectionFormattingProvider',
 ] as const;
 
 /**

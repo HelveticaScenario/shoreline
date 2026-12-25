@@ -1,0 +1,29 @@
+name: Architecture pages
+on:
+    pull_request:
+        types: [opened, synchronize, reopened, edited]
+
+permissions:
+    contents: read
+
+jobs:
+    architecture:
+        name: Architecture pages
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@v7
+              with:
+                  fetch-depth: 0
+
+            - name: Setup Node.js (pinned via mise.toml)
+              uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+              with:
+                  install_args: node
+
+            - name: Require covered pages to be updated or accounted for
+              env:
+                  BASE_SHA: ${{ github.event.pull_request.base.sha }}
+                  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+                  PR_BODY: ${{ github.event.pull_request.body }}
+              run: node scripts/architecture/check-pr.mjs

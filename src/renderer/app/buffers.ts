@@ -136,6 +136,10 @@ export const withDiskChange = (
     return buffer;
 };
 
+/** Whether `bufferId` is an untitled buffer's, which is on no disk. */
+export const isUntitledId = (bufferId: string): boolean =>
+    /^untitled-\d+$/.test(bufferId);
+
 export const getBufferId = (buffer: EditorBuffer): string =>
     buffer.kind === 'file' ? buffer.filePath : buffer.id;
 

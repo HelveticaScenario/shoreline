@@ -18,10 +18,10 @@ export interface AudioSettingsState {
     engine: CurrentAudioState | null;
     selection: AudioSelection;
     /**
-     * Names of the output devices listed so far, so a chosen device that is
+     * Names of the devices listed so far, so a chosen device that is
      * not connected keeps its name in the list.
      */
-    outputNames: ReadonlyMap<string, string>;
+    deviceNames: ReadonlyMap<string, string>;
     /** The host whose device selections are settled. */
     resolvedHostId: string | null;
     /** Whether the tab is showing. */
@@ -71,19 +71,19 @@ export const INITIAL_AUDIO_SETTINGS: AudioSettingsState = {
     error: null,
     loadRun: 0,
     loading: true,
-    outputNames: new Map(),
+    deviceNames: new Map(),
     resolvedHostId: null,
     selection: EMPTY_SELECTION,
     warning: null,
 };
 
-function withOutputNames(
+function withDeviceNames(
     names: ReadonlyMap<string, string>,
     cache: DeviceCacheSnapshot,
 ): ReadonlyMap<string, string> {
     const next = new Map(names);
     for (const host of cache.hosts) {
-        for (const device of host.outputDevices) {
+        for (const device of [...host.outputDevices, ...host.inputDevices]) {
             next.set(device.id, device.name);
         }
     }
@@ -129,7 +129,7 @@ function hostDefaults(state: AudioSettingsState): {
  * state, then again from the result until it holds still.
  */
 function settle(state: AudioSettingsState): AudioSettingsState {
-    for (;;) {
+    while (true) {
         const { patch, resolvedHostId } = hostDefaults(state);
         const selection = patchSelection(state.selection, {
             ...patch,
@@ -155,7 +155,7 @@ function withDeviceCache(
     return {
         ...state,
         deviceCache: cache,
-        outputNames: withOutputNames(state.outputNames, cache),
+        deviceNames: withDeviceNames(state.deviceNames, cache),
     };
 }
 

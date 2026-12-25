@@ -4,17 +4,15 @@
  */
 
 import { test, expect, openUntitledBuffer } from './fixtures';
-import { DOCS_EXAMPLE_ROOT } from '../src/renderer/components/monaco/docsExampleFiles';
+import { DOCS_EXAMPLE_ROOT } from '../src/shared/languageTooling';
 
 const HOVER = '.monaco-hover:not(.hidden)';
-/** A plain `.js` buffer reads as a script unless the editor makes it a module. */
-const SCRIPT_PATCH = 'file:///e2e-workspace/patch.js';
 
 test('a guide example hovers like the patch editor', async ({ window }) => {
     await openUntitledBuffer(window);
     await window.getByRole('button', { name: 'Docs' }).click();
     const docs = window.locator('.docs-panel');
-    await docs.getByRole('button', { name: 'Guide' }).click();
+    await docs.getByRole('tab', { name: 'Guide' }).click();
 
     const example = docs.locator('.code-example.live').first();
     await expect(example).toBeVisible({ timeout: 20_000 });
@@ -49,7 +47,7 @@ test('go to definition on a documented name opens its docs', async ({
     await openUntitledBuffer(window);
     await window.getByRole('button', { name: 'Docs' }).click();
     const docs = window.locator('.docs-panel');
-    await docs.getByRole('button', { name: 'Guide' }).click();
+    await docs.getByRole('tab', { name: 'Guide' }).click();
     const sine = docs
         .locator('.code-example.live .view-line span span')
         .filter({ hasText: /\$sine/ })
@@ -72,37 +70,36 @@ test("a patch's diagnostics are its own while examples show", async ({
     await openUntitledBuffer(window);
     // The welcome example binds `tone` and so does this patch; a patch that
     // shared their scope would report it redeclared.
-    await window.evaluate((uri) => {
-        window.monaco.editor.createModel(
-            "const tone = $saw('c3')\ntone.notAMethod()\n",
-            'javascript',
-            window.monaco.Uri.parse(uri),
-        );
-    }, SCRIPT_PATCH);
+    await window.evaluate(
+        (text) => window.__TEST_API__!.setEditorValue(text),
+        "const tone = $saw('c3')\ntone.notAMethod()\n",
+    );
     await window.getByRole('button', { name: 'Docs' }).click();
     const docs = window.locator('.docs-panel');
-    await docs.getByRole('button', { name: 'Guide' }).click();
+    await docs.getByRole('tab', { name: 'Guide' }).click();
     await expect(docs.locator('.code-example.live').first()).toBeVisible({
         timeout: 20_000,
     });
 
     const codes = () =>
-        window.evaluate((uri) => {
-            const { editor, Uri } = window.monaco;
+        window.evaluate(() => {
+            const { editor } = window.monaco;
+            const model = editor
+                .getEditors()
+                .map((e) => e.getModel())
+                .find((m) => m?.uri.path.endsWith('.mts'))!;
             return editor
-                .getModelMarkers({ resource: Uri.parse(uri) })
+                .getModelMarkers({ resource: model.uri })
                 .map((m) =>
                     typeof m.code === 'object' ? m.code.value : String(m.code),
                 );
-        }, SCRIPT_PATCH);
+        });
     // Checked afresh with the examples showing: only the patch's own
     // mistakes, as no method of a signal is named `notAMethod`.
-    await window.evaluate((uri) => {
-        const model = window.monaco.editor.getModel(
-            window.monaco.Uri.parse(uri),
-        )!;
-        model.setValue(`${model.getValue()}tone.notAMethod()\n`);
-    }, SCRIPT_PATCH);
+    await window.evaluate(
+        (text) => window.__TEST_API__!.setEditorValue(text),
+        "const tone = $saw('c3')\ntone.notAMethod()\ntone.notAMethod()\n",
+    );
     await expect.poll(codes, { timeout: 30_000 }).toEqual(['2339', '2339']);
     // Long enough for a later, different check to land.
     await window.waitForTimeout(1_000);

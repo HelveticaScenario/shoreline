@@ -244,6 +244,7 @@ describe('compileVideoGraph', () => {
     ] as const)('rejects %s', (_name, partial, message) => {
         const graph = {
             histories: [],
+            playheads: [],
             sources: [],
             scopes: [],
             previews: [],

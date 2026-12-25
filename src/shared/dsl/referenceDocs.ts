@@ -4,10 +4,10 @@
  * and a `ReferenceEntry` the Docs panel lays out in full. Type docs
  * (`TYPE_DOCS`) keep their own shape.
  */
+import { parseDeclaration } from '@shoreline/lang';
 import { formatOutputMeta, paramMeta } from './paramRange';
 import type { EnumVariantInfo, Schema } from './schemaTypeResolver';
 import { getEnumVariants, schemaToTypeExpr } from './schemaTypeResolver';
-import { parseDeclaration, unionOf } from './tsDeclaration';
 
 export interface DocExample {
     /** What you hear, e.g. "Acid bass sweep". */
@@ -199,25 +199,27 @@ export function readDocText(text: DocText): {
     return typeof text === 'object' ? text : { description: text };
 }
 
+/** The union of every member of `unions`, each once. */
+const unionOf = (unions: string[][]): string =>
+    [...new Set(unions.flat())].join(' | ');
+
 /** A DSL function as a reference entry. Its params are the first declaration's,
  *  each typed as every overload types it. */
 export function functionToReferenceEntry(fn: FunctionDoc): ReferenceEntry {
     const all = fn.declarations.map(parseDeclaration);
     const [first] = all;
-    const params = first.params.map(
-        (param): ParamDoc => ({
-            ...readDocText(fn.params[param.name]),
-            name: param.name,
-            rest: param.rest || undefined,
-            type: unionOf(
-                all.flatMap((d) =>
-                    d.params
-                        .filter((p) => p.name === param.name)
-                        .map((p) => p.types),
-                ),
+    const params = first.params.map((param): ParamDoc => ({
+        ...readDocText(fn.params[param.name]),
+        name: param.name,
+        rest: param.rest || undefined,
+        type: unionOf(
+            all.flatMap((d) =>
+                d.params
+                    .filter((p) => p.name === param.name)
+                    .map((p) => p.types),
             ),
-        }),
-    );
+        ),
+    }));
     const signature = `${first.name}(${first.params
         .map((p) =>
             p.rest ? `...${p.name}` : p.optional ? `${p.name}?` : p.name,

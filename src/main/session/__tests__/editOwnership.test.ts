@@ -1,0 +1,179 @@
+import type { ModuleSchema } from '@modular/core';
+import { afterEach, describe, expect, it } from 'vitest';
+import schemasJson from '../../../../crates/modular/schemas.json';
+import { createSessionSim, type SessionSim } from './sessionSim';
+
+const schemas = schemasJson as unknown as ModuleSchema[];
+const BASS = "bass: $saw('c2')";
+const LEAD = "lead: $sine('e4')";
+const PAD = "pad: $tri('g3')";
+let sim: SessionSim;
+/** An edit made while the next run is checked. */
+let duringRun: (() => void) | null = null;
+
+async function start(...lines: string[]): Promise<SessionSim> {
+    sim = createSessionSim({
+        guestPeerIds: ['g1', 'g2'],
+        hostPeerId: 'host',
+        initialSource: lines.join('\n'),
+        schemas,
+        whileValidating: () => {
+            const typed = duringRun;
+            duringRun = null;
+            typed?.();
+        },
+    });
+    await sim.run('host');
+    return sim;
+}
+
+function edit(peer: string, search: string, replacement: string): void {
+    const at = sim.docText().indexOf(search);
+    expect(at, `"${search}" in ${sim.docText()}`).toBeGreaterThanOrEqual(0);
+    sim.editAt(peer, at, search.length, replacement);
+}
+
+/** Presses Backspace after `text` until it is gone. */
+function backspace(peer: string, text: string): void {
+    let end = sim.docText().indexOf(text) + text.length;
+    for (let i = 0; i < text.length; i++) {
+        sim.editAt(peer, --end, 1, '');
+    }
+}
+
+/** The statements a run plays, without the separators between them. */
+async function plays(peer: string): Promise<string[]> {
+    const { source } = await sim.run(peer);
+    return source.split('\n').filter((line) => /^\w/.test(line));
+}
+
+afterEach(() => {
+    sim.dispose();
+});
+
+describe('who owns an edit', () => {
+    it.each([LEAD, `${LEAD}\n`, PAD, `\n${PAD}`])(
+        'drops a track its performer backspaces away: %j',
+        async (text) => {
+            await start(BASS, LEAD, PAD);
+            backspace('g1', text);
+            const gone = text.trim();
+            expect(await plays('host')).toContain(gone);
+            expect(await plays('g1')).toEqual(
+                [BASS, LEAD, PAD].filter((line) => line !== gone),
+            );
+        },
+    );
+
+    it('leaves a value typed during a run with its performer', async () => {
+        await start(BASS, LEAD);
+        edit('g1', "'c2'", "'d2'");
+        duringRun = () => edit('g1', "'d2'", "'f2'");
+        expect(await plays('g1')).toEqual(["bass: $saw('d2')", LEAD]);
+        expect(await plays('host')).toEqual(["bass: $saw('d2')", LEAD]);
+        expect(await plays('g1')).toEqual(["bass: $saw('f2')", LEAD]);
+    });
+
+    it('gives a track deleted beside a broken one to whoever deleted it', async () => {
+        await start(BASS, LEAD, PAD);
+        edit('g1', BASS, 'bass: $saw(');
+        edit('g2', `${LEAD}\n`, '');
+        expect(await plays('host')).toEqual([BASS, LEAD, PAD]);
+        edit('g1', 'bass: $saw(', BASS);
+        expect(await plays('g1')).toEqual([BASS, LEAD, PAD]);
+        edit('g2', "'g3'", "'a3'");
+        expect(await plays('g2')).toEqual([BASS, "pad: $tri('a3')"]);
+    });
+
+    it('gives both halves of a rename beside a broken track to its performer', async () => {
+        await start(BASS, LEAD);
+        edit('g1', BASS, 'bass: $saw(');
+        edit('g2', 'lead', 'tune');
+        expect(await plays('host')).toEqual([BASS, LEAD]);
+        expect(await plays('g2')).toEqual([BASS, "tune: $sine('e4')"]);
+    });
+
+    it('gives a commented-out track to whoever commented it out once the one beside it parses', async () => {
+        await start(BASS, LEAD);
+        edit('g1', BASS, 'bass: $saw(');
+        edit('g2', LEAD, `// ${LEAD}`);
+        expect(await plays('host')).toEqual([BASS, LEAD]);
+        edit('g1', 'bass: $saw(', BASS);
+        expect(await plays('host')).toEqual([BASS, LEAD]);
+        expect(await plays('g2')).toEqual([BASS]);
+    });
+
+    it('gives a pending edit back when its track is deleted and restored', async () => {
+        await start(BASS, LEAD);
+        edit('g1', "'e4'", "'g4'");
+        edit('host', "\nlead: $sine('g4')", '');
+        expect(sim.claimOwners()).toEqual({ 'track:lead::delete': 'host' });
+        sim.peer('host').undo.undo();
+        expect(sim.docText()).toContain("'g4'");
+        expect(await plays('host')).toEqual([BASS, LEAD]);
+        expect(await plays('g1')).toEqual([BASS, "lead: $sine('g4')"]);
+    });
+
+    it("plays the sender's edits in a track another performer left broken", async () => {
+        await start("bass: $saw('c2').lpf(800)", LEAD);
+        edit('g1', '(800)', '(800 +)');
+        edit('host', "'c2'", "'d2'");
+        edit('host', "'e4'", "'g4'");
+        expect(await plays('host')).toEqual([
+            "bass: $saw('d2').lpf(800)",
+            "lead: $sine('g4')",
+        ]);
+    });
+});
+
+describe("one performer's edits beside another's", () => {
+    it('keeps every other element when one is removed and another added', async () => {
+        await start("x: $mix([$saw('a'), $sine('b'), $tri('c')])");
+        edit('host', "$saw('a'), ", '');
+        edit('g1', "$tri('c')", "$tri('c'), $pulse('d')");
+        expect(await plays('host')).toEqual([
+            "x: $mix([$sine('b'), $tri('c')])",
+        ]);
+        expect(await plays('g1')).toEqual([
+            "x: $mix([$sine('b'), $tri('c'), $pulse('d')])",
+        ]);
+    });
+
+    it('plays one performer removing and adding elements as written', async () => {
+        await start("x: $mix([$saw('a'), $sine('b'), $tri('c')])");
+        edit('host', "$saw('a'), ", '');
+        edit('host', "$tri('c')", "$tri('c'), $pulse('d')");
+        expect(await plays('host')).toEqual([
+            "x: $mix([$sine('b'), $tri('c'), $pulse('d')])",
+        ]);
+    });
+
+    it('divides a chain on a parenthesized sum by module', async () => {
+        await start("x: ($saw('a') + $sine('b')).lpf(800).track({ gain: 4 })");
+        edit('host', '800', '900');
+        edit('g1', 'gain: 4', 'gain: 3');
+        edit('g2', "'b'", "'d'");
+        expect(await plays('g1')).toEqual([
+            "x: ($saw('a') + $sine('b')).lpf(800).track({ gain: 3 })",
+        ]);
+        expect(await plays('host')).toEqual([
+            "x: ($saw('a') + $sine('b')).lpf(900).track({ gain: 3 })",
+        ]);
+        expect(await plays('g2')).toEqual([
+            "x: ($saw('a') + $sine('d')).lpf(900).track({ gain: 3 })",
+        ]);
+    });
+
+    it('keeps each statement once when one is inserted among its like', async () => {
+        const cfg = 'const cfg = { a: 1, b: 2, c: 0 }';
+        const lines = [cfg, 'cfg.a = 3', 'cfg.b = 4', 'x: $saw(cfg.a)'];
+        const inserted = lines.toSpliced(2, 0, 'cfg.c = 9');
+        await start(...lines);
+        sim.editAt('host', sim.docText().indexOf('cfg.b'), 0, 'cfg.c = 9\n');
+        edit('g1', '$saw(cfg.a)', '$sine(cfg.a)');
+        expect(await plays('g1')).toEqual(lines.with(3, 'x: $sine(cfg.a)'));
+        expect(await plays('host')).toEqual(
+            inserted.with(4, 'x: $sine(cfg.a)'),
+        );
+    });
+});

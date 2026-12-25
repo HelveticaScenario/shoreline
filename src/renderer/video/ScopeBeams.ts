@@ -2,6 +2,7 @@
 import {
     MAX_SCOPE_TRACES,
     SCOPE_SETTING_RANGES,
+    type VideoFit,
     type VideoScope,
     type VideoScopeSetting,
 } from '../../shared/video/videoGraph';
@@ -65,6 +66,8 @@ interface Beams {
     live: Float32Array<ArrayBuffer>;
     /** Each trace's first real sample, as last written to `uniforms`. */
     starts: Float32Array<ArrayBuffer>;
+    /** Fitted voltage window `[xMin, xSpan, yMin, ySpan]` last written. */
+    window: [number, number, number, number];
 }
 
 /**
@@ -264,6 +267,7 @@ export class ScopeBeams {
                 size: BEAM_UNIFORM_FLOATS * 4,
                 usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
             }),
+            window: [NaN, NaN, NaN, NaN],
         };
     }
 
@@ -399,19 +403,29 @@ export class ScopeBeams {
     private writeUniforms(beams: Beams): void {
         const { scope, uniforms } = beams;
         const floats = new Float32Array(this.scratch);
-        const [xMin, xMax] = scope.xRange;
-        const [yMin, yMax] = scope.yRange;
+        const frameAspect = this.width / this.height;
+        const nextWindow = fittedScopeWindow(
+            scope.xRange,
+            scope.yRange,
+            scope.fit,
+            frameAspect,
+        );
+        if (nextWindow.some((v, i) => v !== beams.window[i])) {
+            beams.window = nextWindow;
+            beams.fresh = true;
+        }
+        const [xMin, xSpan, yMin, ySpan] = nextWindow;
         floats.set(
             [
                 xMin,
-                xMax - xMin,
+                xSpan,
                 yMin,
-                yMax - yMin,
+                ySpan,
                 ...beams.live,
                 scope.samples,
                 scope.upsample ? UPSAMPLE_STEPS : 1,
                 segmentsOf(scope),
-                this.width / this.height,
+                frameAspect,
                 0,
             ],
             0,
@@ -455,4 +469,52 @@ const BEAM_LIVE_OFFSET = 4;
 /** Segments in each of a scope's traces. */
 function segmentsOf(scope: VideoScope): number {
     return (scope.samples - 1) * (scope.upsample ? UPSAMPLE_STEPS : 1);
+}
+
+/**
+ * Visible voltage window `[xMin, xSpan, yMin, ySpan]` for `xRange`/`yRange`
+ * fitted to a frame of aspect `frameAspect` (width / height), using the same
+ * `cover`, `contain` and `stretch` rules as `$v.video`.
+ */
+export function fittedScopeWindow(
+    xRange: readonly [number, number],
+    yRange: readonly [number, number],
+    fit: VideoFit,
+    frameAspect: number,
+): [number, number, number, number] {
+    const xSpan = xRange[1] - xRange[0];
+    const ySpan = yRange[1] - yRange[0];
+    if (
+        fit === 'stretch' ||
+        !Number.isFinite(frameAspect) ||
+        frameAspect <= 0 ||
+        !Number.isFinite(xSpan) ||
+        !Number.isFinite(ySpan) ||
+        xSpan <= 0 ||
+        ySpan <= 0
+    ) {
+        return [xRange[0], xSpan, yRange[0], ySpan];
+    }
+    const pictureAspect = xSpan / ySpan;
+    let dispXSpan = xSpan;
+    let dispYSpan = ySpan;
+    if (fit === 'cover') {
+        if (pictureAspect > frameAspect) {
+            dispXSpan = xSpan * (frameAspect / pictureAspect);
+        } else {
+            dispYSpan = ySpan * (pictureAspect / frameAspect);
+        }
+    } else if (pictureAspect > frameAspect) {
+        dispYSpan = ySpan * (pictureAspect / frameAspect);
+    } else {
+        dispXSpan = xSpan * (frameAspect / pictureAspect);
+    }
+    const xCenter = (xRange[0] + xRange[1]) * 0.5;
+    const yCenter = (yRange[0] + yRange[1]) * 0.5;
+    return [
+        xCenter - dispXSpan * 0.5,
+        dispXSpan,
+        yCenter - dispYSpan * 0.5,
+        dispYSpan,
+    ];
 }

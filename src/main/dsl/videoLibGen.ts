@@ -7,6 +7,13 @@ import {
     type VideoDocParam,
 } from '../../shared/dsl/videoDocs';
 import { jsDocComment } from './jsDoc';
+import {
+    declared,
+    documented,
+    libLines,
+    page,
+    type LibText,
+} from './libGen/libText';
 
 const WRAP_WIDTH = 76;
 
@@ -47,8 +54,8 @@ function jsdoc(
     return jsDocComment(lines, indent).join('\n');
 }
 
-/** The `declare const $v` block with JSDoc, generated from {@link VIDEO_DOCS}. */
-export function generateVideoNamespace(): string {
+/** The `$v` block with JSDoc, generated from {@link VIDEO_DOCS}. */
+export function generateVideoNamespace(): LibText {
     const members = VIDEO_DOCS.map((doc) => {
         const declarations = doc.declarations
             .map((declaration) =>
@@ -58,19 +65,26 @@ export function generateVideoNamespace(): string {
                     .join('\n'),
             )
             .join('\n');
-        return `${jsdoc('    ', doc.description, doc.params, doc.examples)}\n${declarations}`;
+        return documented(
+            `$v.${doc.name}`,
+            page('video', `$v.${doc.name}`),
+            jsdoc('    ', doc.description, doc.params, doc.examples),
+            declarations,
+        );
     });
-    return [
+    return documented(
+        '$v',
+        page('video', '$v'),
         jsdoc(
             '',
             VIDEO_INTRO.description,
             [],
             [...VIDEO_INTRO.examples, ...VIDEO_CHAIN_EXAMPLES],
         ),
-        'declare const $v: {',
+        'const $v: {',
         ...members,
         '};',
-    ].join('\n');
+    );
 }
 
 /** The `$v` members that are also globals, as `$scopeXY` for `$v.scopeXY`. */
@@ -80,38 +94,40 @@ export const VIDEO_GLOBALS = ['scopeXY'];
  * The global form of each of {@link VIDEO_GLOBALS}, with its `$v` member's
  * docs and declarations.
  */
-export function generateVideoGlobals(): string {
-    return VIDEO_DOCS.filter((doc) => VIDEO_GLOBALS.includes(doc.name))
-        .map((doc) =>
-            [
+export function generateVideoGlobals(): LibText[] {
+    return VIDEO_DOCS.filter((doc) => VIDEO_GLOBALS.includes(doc.name)).map(
+        (doc) =>
+            declared(
+                `$${doc.name}`,
                 jsdoc('', doc.description, doc.params, doc.examples),
                 ...doc.declarations.map((d) => `function $${d}`),
-            ].join('\n'),
-        )
-        .join('\n\n');
+            ),
+    );
 }
 
-function renderMembers(entries: VideoChainDoc[]): string {
-    return entries
-        .flatMap(({ description, declarations, params }) => [
+function renderMembers(entries: VideoChainDoc[]): LibText[] {
+    return entries.map(({ name, description, declarations, params }) =>
+        documented(
+            `VideoSignal.${name}`,
+            page('video', `.${name}`),
             jsdoc('    ', description, params ?? [], []),
             ...declarations.map((declaration) => `    ${declaration}`),
-        ])
-        .join('\n');
+        ),
+    );
 }
 
 /**
  * The members a video signal has besides its type tag and channels: `pipe`,
  * `pipeMix` and the methods of {@link VIDEO_CHAIN}.
  */
-export function generateVideoChainMembers(): string {
-    return [
+export function generateVideoChainMembers(): LibText {
+    return libLines([
         '    /** Calls `fn` with this signal and returns what it returns. */',
         '    pipe<U>(fn: (self: VideoSignal) => U): U;',
         '    /** Calls `fn(this, element)` for each element of `array` and returns the results. */',
         '    pipe<U, E>(fn: (self: VideoSignal, element: E) => U, array: E[]): U[];',
         '    /** Crossfades this signal against `fn(this)`: 0 is this signal, 1 the result (default 0.5). */',
         '    pipeMix(fn: (self: VideoSignal) => VideoValue, mix?: VideoValue): VideoSignal;',
-        renderMembers(VIDEO_CHAIN),
-    ].join('\n');
+        ...renderMembers(VIDEO_CHAIN),
+    ]);
 }

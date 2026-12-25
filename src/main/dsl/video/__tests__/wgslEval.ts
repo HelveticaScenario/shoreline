@@ -2,7 +2,7 @@
  * Runs the WGSL helper functions of a compiled patch on the CPU, so tests can
  * check what a module computes rather than how its source reads. It covers
  * the subset the helpers use: `let`/`var` bindings, assignments, `return`, scalar
- * and vector arithmetic, swizzles and the common built-ins.
+ * and vector arithmetic, swizzles, the common built-ins and the `u` uniforms.
  */
 
 type Value = number | number[];
@@ -54,9 +54,15 @@ const BUILTINS: Record<string, (...args: Value[]) => Value> = {
     vec2f: vector(2),
     vec3f: vector(3),
     vec4f: vector(4),
+    vec2i: (...args) => unary(vector(2)(...args), Math.trunc),
+    vec3i: (...args) => unary(vector(3)(...args), Math.trunc),
+    i32: (v) => unary(v, Math.trunc),
+    f32: (v) => v,
     abs: (v) => unary(v, Math.abs),
     floor: (v) => unary(v, Math.floor),
     sin: (v) => unary(v, Math.sin),
+    cos: (v) => unary(v, Math.cos),
+    length: (v) => Math.hypot(...lanes(v, 1)),
     fract: (v) => unary(v, (x) => x - Math.floor(x)),
     max: (a, b) => zip(a, b, Math.max),
     min: (a, b) => zip(a, b, Math.min),
@@ -115,8 +121,46 @@ function functions(wgsl: string): Map<string, Fn> {
     return out;
 }
 
+/** The `u` uniforms a frame is drawn with. */
+export interface Frame {
+    time?: number;
+    resolution?: [number, number];
+}
+
 /** Calls the WGSL function `name` declared in `wgsl` with `args`. */
 export function callWgsl(wgsl: string, name: string, ...args: Value[]): Value {
+    return evaluate(wgsl, name, args, {});
+}
+
+/**
+ * The color the fragment shader of `wgsl` gives the signal it displays at
+ * `uv`, before display lays it over black. Functions declared after the
+ * shader replace those of the same name, so a test can stand in for a hash.
+ */
+export function shade(
+    wgsl: string,
+    uv: [number, number],
+    { time = 0, resolution = [1920, 1080] }: Frame = {},
+): Value {
+    const fragment =
+        /let uv = [^;]*;([\s\S]*?)return video_display\((\w+)\);/.exec(wgsl);
+    if (fragment === null) {
+        throw new Error('no fragment shader that displays one signal');
+    }
+    const bindings = fragment[1].replace(/(let \w+): \w+/g, '$1');
+    const probe = `fn shade_at(uv: vec2f) -> vec4f {${bindings}return ${fragment[2]};\n}`;
+    return evaluate(`${wgsl}\n${probe}`, 'shade_at', [uv], {
+        'u.resolution': resolution,
+        'u.time': time,
+    });
+}
+
+function evaluate(
+    wgsl: string,
+    name: string,
+    args: Value[],
+    uniforms: Record<string, Value>,
+): Value {
     const fns = functions(wgsl);
 
     const call = (fname: string, values: Value[]): Value => {
@@ -155,6 +199,13 @@ export function callWgsl(wgsl: string, name: string, ...args: Value[]): Value {
                 }
                 take(')');
                 value = call(tok, callArgs);
+            } else if (
+                !scope.has(tok) &&
+                peek() === '.' &&
+                `${tok}.${t[pos + 1]}` in uniforms
+            ) {
+                take('.');
+                value = uniforms[`${tok}.${take()}`];
             } else {
                 if (!scope.has(tok)) throw new Error(`unbound ${tok}`);
                 value = scope.get(tok)!;

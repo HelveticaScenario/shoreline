@@ -1,18 +1,57 @@
 import type { editor } from 'monaco-editor';
+import { type CodeStyle, type TrackSourceEdit } from '@shoreline/lang';
+import { EditGesture, gestureOn } from '../app/editGesture';
+import { cancelFrame, scheduleFrame } from '../app/frameTask';
 import type { ModelAnchors } from '../app/modelAnchors';
-import type { TrackSourceEdit } from '../dsl/trackSourceEdit';
+import type { MixerControlAction } from '../../shared/sessionTypes';
+import {
+    activeSessionBufferPath,
+    commitSessionControl,
+    isInMultiplayerSession,
+    modelUriToSessionBufferPath,
+    sendSessionLiveControl,
+} from '../session/sessionBridge';
+import {
+    applySessionCodePreview,
+    getSessionModelText,
+    modelUriToBufferId,
+} from '../session/sessionEditorBinding';
+import {
+    dragKey,
+    MixerSessionDrags,
+    previewMixerAction,
+    syncMixerIntent,
+} from './mixerSessionDrags';
 import type { MixerStore } from './mixerStore';
 
 /** Builds a track's source edit from the document, the offset of the
- *  track's label, and the track's name. */
+ *  track's label, and the track's name. Null when the source has no editable
+ *  form for the value; an edit that changes nothing when it already holds it. */
 export type MakeTrackEdit = (
     source: string,
     anchor: number,
     name: string,
+    style: CodeStyle,
 ) => TrackSourceEdit | null;
 
-/** Interval between live source writes while a control is dragging. */
-const EDIT_INTERVAL_MS = 150;
+/** How a control's value is written into the source. */
+export interface ControlEdit {
+    /** The value's literal, or null when the source holds none for it. */
+    text: string | null;
+    makeEdit: MakeTrackEdit;
+    /** Semantic intent committed on mouse-up in multiplayer sessions. */
+    semanticAction?: MixerControlAction;
+}
+
+/** A control being dragged. */
+interface ControlDrag {
+    frame: number | null;
+    gesture: EditGesture | null;
+    pending: (() => void) | null;
+}
+
+/** The literal a control's gesture moves. */
+const VALUE = 'value';
 
 /**
  * Mirrors mixer control changes into the DSL source of the buffer the
@@ -26,18 +65,31 @@ export class MixerSourceEdits {
     /** The buffer the tracks were built from. It stays through a stop,
      *  while the mixer still shows those tracks. */
     private tracksSourceId: string | null = null;
-    /** The buffer the editor shows: edits reach the source only while it
-     *  is the one the tracks came from. */
+    /** The buffer path the tracks were built from, for multiplayer commits. */
+    private tracksBufferPath: string | null = null;
+    /** The buffer the editor shows. */
     private visibleBufferId: string | undefined = undefined;
-    /** Throttle state for live writes during drags, keyed
-     *  `<meterKey>:<control>`. Each Monaco edit re-tokenizes and re-colors,
-     *  so a drag writes immediately, then at most once per interval. */
-    private readonly throttles = new Map<
-        string,
-        { timer: number | null; lastWrite: number }
-    >();
+    /** The controls being dragged, keyed `<meterKey>:<control>`. */
+    private readonly drags = new Map<string, ControlDrag>();
+    private readonly sessionDrags = new MixerSessionDrags({
+        dropTrack: (key) =>
+            this.store.updateOutput(key, (o) => ({ ...o, fromTrack: false })),
+        mainOf: (key) => this.store.output(key)?.main,
+        preview: (key, makeEdit, target, action) =>
+            this.previewEditOnModel(key, makeEdit, target) ||
+            (action !== undefined && this.previewAction(key, action, target)),
+        syncIntent: (key, action, main, bufferPath) =>
+            this.syncIntent(key, action, main, bufferPath),
+    });
+
+    private codeStyle: CodeStyle | null = null;
 
     constructor(private readonly store: MixerStore) {}
+
+    /** Formatting for inserted code (the user's Prettier options). */
+    setCodeStyle(style: CodeStyle): void {
+        this.codeStyle = style;
+    }
 
     attachEditor(instance: editor.IStandaloneCodeEditor | null): void {
         this.editor = instance;
@@ -48,10 +100,15 @@ export class MixerSourceEdits {
     }
 
     /** Take over an applied patch's label anchors and source buffer. */
-    setSource(anchors: ModelAnchors | null, sourceId: string | null): void {
+    setSource(
+        anchors: ModelAnchors | null,
+        sourceId: string | null,
+        bufferPath?: string | null,
+    ): void {
         this.anchors?.clear();
         this.anchors = anchors;
         this.tracksSourceId = sourceId;
+        this.tracksBufferPath = bufferPath ?? null;
     }
 
     /**
@@ -60,12 +117,21 @@ export class MixerSourceEdits {
      * another buffer than the tracks' own.
      */
     labelOffset(key: string): number | null {
+        return this.showsTracks() ? this.offsetInSource(key) : null;
+    }
+
+    /** Whether the editor shows the buffer the tracks were built from. */
+    private showsTracks(): boolean {
+        return (
+            this.tracksSourceId !== null &&
+            this.visibleBufferId === this.tracksSourceId
+        );
+    }
+
+    /** `labelOffset` in the tracks' own buffer, shown or not. */
+    private offsetInSource(key: string): number | null {
         const idx = this.store.outputs.findIndex((o) => o.key === key);
-        if (
-            idx === -1 ||
-            this.tracksSourceId === null ||
-            this.visibleBufferId !== this.tracksSourceId
-        ) {
+        if (idx === -1 || this.tracksSourceId === null) {
             return null;
         }
         return this.store.outputs[idx].main
@@ -79,90 +145,325 @@ export class MixerSourceEdits {
     }
 
     /**
-     * Write the edit `makeEdit` builds for the track named `key`. Returns
-     * whether an edit was written; skipped when the editor shows another
-     * buffer than the tracks' own, or when the track has no editable form
-     * for it (a non-literal value, a renamed label).
+     * Write the edit `makeEdit` builds for the track named `key`, as one
+     * gesture. Returns whether an edit was written; skipped when the tracks'
+     * buffer is closed, or when the track has no editable form for it (a
+     * non-literal value, a renamed label).
      */
-    apply(key: string, makeEdit: MakeTrackEdit): boolean {
-        const model = this.editor?.getModel();
-        // The main strip's anchor is 0: its edit finds its own place.
-        const anchor = this.labelOffset(key);
-        if (!model || anchor === null) {
+    apply(
+        key: string,
+        makeEdit: MakeTrackEdit,
+        semanticAction?: MixerControlAction,
+        liveAudioChanged = true,
+    ): boolean {
+        const bufferPath = this.sessionBufferPath();
+        const main = this.store.output(key)?.main;
+        if (bufferPath) {
+            if (semanticAction) {
+                void commitSessionControl({
+                    action: semanticAction,
+                    bufferPath,
+                    codeOnly: !liveAudioChanged || undefined,
+                    kind: 'mixer',
+                    main,
+                    trackKey: key,
+                }).then((res) => {
+                    if (res.applied && res.dropsTrack) {
+                        this.store.updateOutput(key, (o) => ({
+                            ...o,
+                            fromTrack: false,
+                        }));
+                    }
+                });
+                if (liveAudioChanged) {
+                    sendSessionLiveControl({
+                        action: semanticAction,
+                        bufferPath,
+                        kind: 'mixer',
+                        main,
+                        trackKey: key,
+                    });
+                    this.syncIntent(key, semanticAction, main, bufferPath);
+                }
+                return true;
+            }
             return false;
         }
-        const edit = makeEdit(model.getValue(), anchor, key);
+        const model = this.modelFor(key);
+        if (!model) {
+            return false;
+        }
+        const gesture = new EditGesture(model, this.editor);
+        const written = this.write(gesture, key, makeEdit);
+        gesture.end();
+        if (written && liveAudioChanged && semanticAction) {
+            this.syncIntent(key, semanticAction, main);
+        }
+        return written;
+    }
+
+    /** Active session buffer path for the running mixer, or null when solo. */
+    getSessionBufferPath(): string | null {
+        return this.sessionBufferPath();
+    }
+
+    /** Acquire or release the multiplayer lock on a mixer control (e.g. on pointer down/up). */
+    setControlLock(key: string, control: string, locked: boolean): void {
+        this.sessionDrags.setLock(
+            this.sessionBufferPath(),
+            key,
+            control,
+            locked,
+        );
+    }
+
+    /** End a session drag that another peer's lock took over: release the
+     *  lock without committing, and drop this drag's preview from the
+     *  model. */
+    cancelDrag(key: string, control: string): void {
+        this.sessionDrags.cancel(key, control);
+    }
+
+    /** A step of a drag on track `key`'s `control`, written on the next
+     *  frame. */
+    drag(
+        key: string,
+        control: string,
+        edit: ControlEdit,
+        liveAudioChanged = true,
+    ): void {
+        const bufferPath = this.sessionBufferPath();
+        if (bufferPath) {
+            this.sessionDrags.drag(
+                bufferPath,
+                key,
+                control,
+                edit,
+                liveAudioChanged,
+            );
+            return;
+        }
+        const main = this.store.output(key)?.main;
+        const drag = this.dragOf(key, control);
+        cancelFrame(drag, 'frame');
+        const write = () => {
+            drag.pending = null;
+            this.writeControl(drag, key, edit);
+            if (liveAudioChanged && edit.semanticAction) {
+                this.syncIntent(key, edit.semanticAction, main);
+            }
+        };
+        drag.pending = write;
+        scheduleFrame(drag, 'frame', write);
+    }
+
+    /** Write any drag edits waiting for the next frame into the source now. */
+    flush(): void {
+        if (this.sessionBufferPath()) {
+            for (const drag of this.drags.values()) {
+                cancelFrame(drag, 'frame');
+                drag.pending = null;
+            }
+            this.sessionDrags.commitAll();
+            return;
+        }
+        for (const drag of this.drags.values()) {
+            if (drag.pending) {
+                cancelFrame(drag, 'frame');
+                drag.pending();
+            }
+        }
+    }
+
+    /** Update the path identity of the running patch buffer (e.g. after rename). */
+    setBufferPath(bufferPath: string | null): void {
+        this.tracksBufferPath = bufferPath;
+    }
+
+    /** Write a control's final value and end its drag, if it is in one. */
+    release(
+        key: string,
+        control: string,
+        edit: ControlEdit,
+        liveAudioChanged = true,
+    ): void {
+        const drag = this.dragOf(key, control);
+        this.drags.delete(dragKey(key, control));
+        cancelFrame(drag, 'frame');
+        drag.pending = null;
+        const bufferPath = this.sessionBufferPath();
+        if (bufferPath) {
+            // The buffer may have joined the session under a solo drag.
+            drag.gesture?.end();
+            this.sessionDrags.release(
+                bufferPath,
+                key,
+                control,
+                edit,
+                liveAudioChanged,
+            );
+            return;
+        }
+        const main = this.store.output(key)?.main;
+        this.writeControl(drag, key, edit);
+        drag.gesture?.end();
+        if (liveAudioChanged && edit.semanticAction) {
+            this.syncIntent(key, edit.semanticAction, main);
+        }
+    }
+
+    private sessionBufferPath(): string | null {
+        if (this.tracksBufferPath) {
+            return activeSessionBufferPath(this.tracksBufferPath);
+        }
+        if (this.showsTracks() && isInMultiplayerSession()) {
+            return modelUriToSessionBufferPath(this.editor?.getModel()?.uri);
+        }
+        return null;
+    }
+
+    private dragOf(key: string, control: string): ControlDrag {
+        const id = dragKey(key, control);
+        let drag = this.drags.get(id);
+        if (!drag) {
+            drag = { frame: null, gesture: null, pending: null };
+            this.drags.set(id, drag);
+        }
+        return drag;
+    }
+
+    private targetBufferId(key: string): string | null {
+        if (this.tracksBufferPath) {
+            return this.tracksBufferPath;
+        }
+        const model = this.modelFor(key);
+        return model ? modelUriToBufferId(model.uri) : null;
+    }
+
+    /** Record `action` as the committed control intent of track `key`'s buffer. */
+    private syncIntent(
+        key: string,
+        action: MixerControlAction,
+        main: boolean | undefined,
+        bufferPath?: string,
+    ): void {
+        const bufferId = this.targetBufferId(key);
+        syncMixerIntent(
+            bufferId,
+            bufferPath ?? bufferId ?? '',
+            action,
+            main,
+            key,
+            this.codeStyle,
+        );
+    }
+
+    private previewEditOnModel(
+        key: string,
+        makeEdit: MakeTrackEdit,
+        target: string,
+    ): boolean {
+        const anchor = this.labelOffset(key);
+        if (anchor === null || !this.codeStyle) {
+            return false;
+        }
+        const source = getSessionModelText(target);
+        if (source === null) {
+            return false;
+        }
+        const edit = makeEdit(source, anchor, key, this.codeStyle);
         if (!edit) {
             return false;
         }
-        this.push(model, edit);
+        const ok = applySessionCodePreview(target, [edit]);
+        if (ok && edit.dropsTrack) {
+            this.store.updateOutput(key, (o) => ({ ...o, fromTrack: false }));
+        }
+        return ok;
+    }
+
+    /** Preview `action` where the editor does not show track `key`'s code. */
+    private previewAction(
+        key: string,
+        action: MixerControlAction,
+        target: string,
+    ): boolean {
+        if (!this.codeStyle) {
+            return false;
+        }
+        const { dropsTrack, previewed } = previewMixerAction(
+            target,
+            key,
+            action,
+            this.store.output(key)?.main,
+            this.codeStyle,
+        );
+        if (dropsTrack) {
+            this.store.updateOutput(key, (o) => ({ ...o, fromTrack: false }));
+        }
+        return previewed;
+    }
+
+    /** The model that holds the code of the track named `key`, or null when
+     *  its buffer is closed. */
+    private modelFor(key: string): editor.ITextModel | null {
+        if (this.offsetInSource(key) === null) {
+            return null;
+        }
+        const model = this.showsTracks()
+            ? this.editor?.getModel()
+            : this.anchors?.model;
+        return model && !model.isDisposed() ? model : null;
+    }
+
+    /** Replace the control's literal, or write it as the code has it. */
+    private writeControl(
+        drag: ControlDrag,
+        key: string,
+        { makeEdit, text }: ControlEdit,
+    ): void {
+        const model = this.modelFor(key);
+        if (!model) {
+            return;
+        }
+        const gesture = gestureOn(drag.gesture, model, this.editor);
+        drag.gesture = gesture;
+        if (text === null) {
+            this.write(gesture, key, makeEdit);
+            return;
+        }
+        gesture.writeLiterals(
+            [{ key: VALUE, text: () => text }],
+            () => new Map(),
+            () => this.write(gesture, key, makeEdit),
+        );
+    }
+
+    private write(
+        gesture: EditGesture,
+        key: string,
+        makeEdit: MakeTrackEdit,
+    ): boolean {
+        // The main strip's anchor is 0: its edit finds its own place.
+        const anchor = this.offsetInSource(key);
+        const edit =
+            anchor === null || !this.codeStyle
+                ? null
+                : makeEdit(
+                      gesture.model.getValue(),
+                      anchor,
+                      key,
+                      this.codeStyle,
+                  );
+        if (!edit) {
+            return false;
+        }
+        gesture.write(edit, VALUE);
         if (edit.dropsTrack) {
             // The label's value is its expression again, so later option
             // edits append a `.track(...)` to it.
             this.store.updateOutput(key, (o) => ({ ...o, fromTrack: false }));
         }
         return true;
-    }
-
-    /** Throttled live write for a dragging control: the leading edge fires
-     *  immediately, further moves at most once per interval. */
-    schedule(timerKey: string, write: () => void): void {
-        let state = this.throttles.get(timerKey);
-        if (!state) {
-            state = { lastWrite: 0, timer: null };
-            this.throttles.set(timerKey, state);
-        }
-        if (state.timer !== null) {
-            window.clearTimeout(state.timer);
-            state.timer = null;
-        }
-        const elapsed = performance.now() - state.lastWrite;
-        if (elapsed >= EDIT_INTERVAL_MS) {
-            state.lastWrite = performance.now();
-            write();
-            return;
-        }
-        const pending = state;
-        pending.timer = window.setTimeout(() => {
-            pending.timer = null;
-            pending.lastWrite = performance.now();
-            write();
-        }, EDIT_INTERVAL_MS - elapsed);
-    }
-
-    /** Cancel a pending throttled write (its final flush is imminent). */
-    cancel(timerKey: string): void {
-        const state = this.throttles.get(timerKey);
-        if (state?.timer != null) {
-            window.clearTimeout(state.timer);
-            state.timer = null;
-        }
-    }
-
-    /** Apply a character-offset edit, keeping the user's selections in
-     *  place (the default parks the cursor at the end of the edited span)
-     *  and the edit on the undo stack. */
-    private push(
-        model: editor.ITextModel,
-        edit: { start: number; end: number; text: string },
-    ): void {
-        const start = model.getPositionAt(edit.start);
-        const end = model.getPositionAt(edit.end);
-        const selections = this.editor?.getSelections() ?? null;
-        model.pushEditOperations(
-            selections ?? [],
-            [
-                {
-                    range: {
-                        endColumn: end.column,
-                        endLineNumber: end.lineNumber,
-                        startColumn: start.column,
-                        startLineNumber: start.lineNumber,
-                    },
-                    text: edit.text,
-                },
-            ],
-            () => selections,
-        );
     }
 }

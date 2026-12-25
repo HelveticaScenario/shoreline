@@ -1,0 +1,57 @@
+version: 2
+
+# Minor and patch bumps land as one grouped PR per ecosystem each week; majors
+# open their own PRs. Dependency bumps carry no release-note entry, so every PR
+# is labelled no-changelog.
+updates:
+    - package-ecosystem: npm
+      directory: /
+      schedule:
+          interval: weekly
+      open-pull-requests-limit: 10
+      labels:
+          - dependencies
+          - no-changelog
+      groups:
+          npm-minor-patch:
+              update-types:
+                  - minor
+                  - patch
+
+    - package-ecosystem: cargo
+      directory: /
+      schedule:
+          interval: weekly
+      open-pull-requests-limit: 10
+      labels:
+          - dependencies
+          - no-changelog
+      groups:
+          cargo-minor-patch:
+              update-types:
+                  - minor
+                  - patch
+
+    # Workflows, plus the composite actions they use.
+    - package-ecosystem: github-actions
+      directories:
+          - /
+          - /.github/actions/*
+      schedule:
+          interval: weekly
+      labels:
+          - dependencies
+          - no-changelog
+      groups:
+          actions-minor-patch:
+              update-types:
+                  - minor
+                  - patch
+
+    - package-ecosystem: gitsubmodule
+      directory: /
+      schedule:
+          interval: monthly
+      labels:
+          - dependencies
+          - no-changelog

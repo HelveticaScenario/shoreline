@@ -9,6 +9,7 @@ import {
     audioSettingsReducer,
     type AudioSettingsState,
 } from '../audioSettingsState';
+import { deviceOptions } from '../deviceOptions';
 
 function device(
     id: string,
@@ -149,7 +150,26 @@ describe('audioSettingsReducer', () => {
             type: 'devicesListed',
         });
         expect(state.selection.outputDeviceId).toBe('interface');
-        expect(state.outputNames.get('interface')).toBe('interface');
+        expect(state.deviceNames.get('interface')).toBe('interface');
+    });
+
+    test('a chosen input that is unplugged stays selected and keeps its name', () => {
+        const chosen = audioSettingsReducer(loaded(), {
+            patch: { inputDeviceId: 'mic' },
+            type: 'selected',
+        });
+        const cache: DeviceCacheSnapshot = {
+            hosts: CACHE.hosts.map((host) => ({ ...host, inputDevices: [] })),
+        };
+        const state = audioSettingsReducer(chosen, {
+            cache,
+            type: 'devicesListed',
+        });
+        expect(
+            deviceOptions(cache, state.engine, state.selection)
+                .unlistedInputDeviceId,
+        ).toBe('mic');
+        expect(state.deviceNames.get('mic')).toBe('mic');
     });
 
     test('an engine change moves the choices the user left alone', () => {

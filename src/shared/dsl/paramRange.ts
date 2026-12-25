@@ -27,7 +27,7 @@ export interface PlainParamSchema {
 
 export interface OutputMeta {
     name: string;
-    /** `cv`, `gate` or `trig`. */
+    /** `cv`, `pitch`, `gate` or `trig`. */
     outputType: string;
     minValue?: number;
     maxValue?: number;
@@ -156,13 +156,15 @@ export function formatPlainMeta(schema: PlainParamSchema): string | undefined {
 }
 
 /** An output's type, or a cv output's value range: `gate`, `trigger`,
- *  `0–5`, `±5`. */
+ *  `V/Oct`, `0–5`, `±5`. */
 export function formatOutputMeta(output: OutputMeta): string | undefined {
     switch (output.outputType) {
         case 'gate':
             return 'gate';
         case 'trig':
             return 'trigger';
+        case 'pitch':
+            return 'V/Oct';
         default:
             return formatBounds(output.minValue, output.maxValue, num, true);
     }

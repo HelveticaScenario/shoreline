@@ -227,6 +227,7 @@ export function compileVideoGraph(graph: VideoGraph): CompiledVideoShader {
         );
     }
 
+    const sampledSourceCount = graph.sampledSourceCount ?? graph.sources.length;
     graph.nodes.forEach((node, index) => {
         const def = VIDEO_MODULES[node.kind];
         if (def === undefined) {
@@ -265,7 +266,7 @@ export function compileVideoGraph(graph: VideoGraph): CompiledVideoShader {
             checkIndex(
                 def.source !== undefined,
                 node.source,
-                graph.sources.length,
+                sampledSourceCount,
                 'media source',
                 'media source',
             );
@@ -385,10 +386,10 @@ ${body}
     const slots = bindingSlots(
         bufferCount,
         graph.histories.length,
-        graph.sources.length,
+        sampledSourceCount,
     );
     const samplerDeclaration =
-        bufferCount > 0 || graph.sources.length > 0 || graph.scopes.length > 0
+        bufferCount > 0 || sampledSourceCount > 0 || graph.scopes.length > 0
             ? `@group(0) @binding(${slots.sampler}) var fb_sampler: sampler;\n`
             : '';
     const bufferDeclarations = Array.from(
@@ -400,12 +401,11 @@ ${body}
         graph.histories.length === 0
             ? ''
             : `@group(0) @binding(${slots.history}) var history_tex: texture_2d<f32>;\n`;
-    const sourceDeclarations = graph.sources
-        .map(
-            (_, k) =>
-                `@group(0) @binding(${slots.source + k}) var src_${k}: texture_2d<f32>;\n`,
-        )
-        .join('');
+    const sourceDeclarations = Array.from(
+        { length: sampledSourceCount },
+        (_, k) =>
+            `@group(0) @binding(${slots.source + k}) var src_${k}: texture_2d<f32>;\n`,
+    ).join('');
     const scopeDeclarations = graph.scopes
         .map(
             (_, k) =>
@@ -457,6 +457,8 @@ ${previewEntries.join('')}`;
         feedbackBufferCount: bufferCount,
         histories: graph.histories,
         sources: graph.sources,
+        sampledSourceCount,
+        playheads: graph.playheads,
         scopes: graph.scopes,
         hasOutput: graph.hasOutput,
         previewCount: graph.previews.length,

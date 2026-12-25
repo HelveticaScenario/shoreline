@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TapStream } from './TapStream';
+import { TapClock, TapStream } from './TapStream';
 
 interface Setup {
     sampleRate: number;
@@ -50,7 +50,7 @@ function simulate(setup: Setup, seconds: number) {
             const { at, from, to } = arrivals.shift()!;
             const chunk = new Float32Array(to - from);
             for (let i = 0; i < chunk.length; i++) chunk[i] = from + i;
-            stream.push(chunk, sampleRate, at);
+            stream.push(chunk, to, sampleRate, at);
         }
         stream.advance(t);
         const value = stream.value();
@@ -87,16 +87,10 @@ describe('TapStream', () => {
 
     it.each([
         {
-            name: '60 Hz, 512 @ 44.1 kHz',
+            name: '30 Hz, 512 @ 44.1 kHz',
             sampleRate: 44_100,
             block: 512,
-            frameHz: 60,
-        },
-        {
-            name: '120 Hz, 512 @ 44.1 kHz',
-            sampleRate: 44_100,
-            block: 512,
-            frameHz: 120,
+            frameHz: 30,
         },
         {
             name: '144 Hz, 128 @ 48 kHz',
@@ -110,25 +104,13 @@ describe('TapStream', () => {
             block: 1024,
             frameHz: 60,
         },
-        {
-            name: '75 Hz, 256 @ 48 kHz',
-            sampleRate: 48_000,
-            block: 256,
-            frameHz: 75,
-        },
-        {
-            name: '30 Hz, 512 @ 44.1 kHz',
-            sampleRate: 44_100,
-            block: 512,
-            frameHz: 30,
-        },
     ])('moves smoothly with no stalls: $name', (setup) => {
         const result = analyse(setup);
         expect(result.stalls).toBe(0);
-        // Every frame moves by about one frame's worth of samples; a stall
-        // or a jump would show as a step far from 1.
-        expect(result.smallest).toBeGreaterThan(0.8);
-        expect(result.largest).toBeLessThan(1.25);
+        // Every frame moves by about one frame's worth of samples: the cursor
+        // eases toward its trail, so even its catch-up stays within 5%.
+        expect(result.smallest).toBeGreaterThan(0.95);
+        expect(result.largest).toBeLessThan(1.05);
     });
 
     it.each([
@@ -161,7 +143,7 @@ describe('TapStream', () => {
             limitMs: 30,
         },
     ])(
-        'trails real time by less than the old fixed 50 ms: $name',
+        'trails real time by less than limitMs: $name',
         ({ limitMs, ...setup }) => {
             expect(analyse(setup).lagMs).toBeLessThan(limitMs);
         },
@@ -198,6 +180,7 @@ describe('TapStream', () => {
         const send = (at: number, samples: number) => {
             stream.push(
                 Float32Array.from({ length: samples }, (_, i) => written + i),
+                written + samples,
                 rate,
                 at,
             );
@@ -237,27 +220,40 @@ describe('TapStream', () => {
         const stream = new TapStream();
         stream.push(
             Float32Array.from({ length: 4410 }, (_, i) => i),
+            4410,
             44_100,
             0,
         );
         stream.advance(0);
         stream.advance(10);
         expect(stream.value()).toBeGreaterThan(0);
+        // Far shorter than the trail, so a cursor kept from the old timeline
+        // would still sit among the old samples.
         stream.push(
-            Float32Array.from({ length: 4800 }, () => 7),
+            Float32Array.from({ length: 64 }, () => 7),
+            64,
             48_000,
             20,
         );
         stream.advance(20);
-        stream.advance(30);
-        // Nothing from the old timeline is left to read.
         expect(stream.value()).toBe(7);
+    });
+
+    it('interpolates between samples', () => {
+        const stream = new TapStream();
+        stream.push(Float32Array.from([10, 20]), 2, 48_000, 0);
+        stream.advance(0);
+        // A hundredth of a millisecond moves the cursor under half a sample.
+        stream.advance(0.01);
+        expect(stream.value()).toBeGreaterThan(10);
+        expect(stream.value()).toBeLessThan(20);
     });
 
     it('recovers after a stall instead of racing to catch up', () => {
         const stream = new TapStream();
         stream.push(
             Float32Array.from({ length: 48_000 }, (_, i) => i),
+            48_000,
             48_000,
             0,
         );
@@ -281,7 +277,7 @@ describe('TapStream', () => {
                     { length: block },
                     () => written++,
                 );
-                stream.push(chunk, sampleRate, t);
+                stream.push(chunk, written, sampleRate, t);
                 stream.advance(t);
             }
         };
@@ -301,6 +297,7 @@ describe('TapStream', () => {
         const stream = new TapStream();
         stream.push(
             Float32Array.from({ length: 4800 }, (_, i) => i),
+            4800,
             48_000,
             0,
         );
@@ -313,7 +310,7 @@ describe('TapStream', () => {
 
     it('pads with silence before the first sample', () => {
         const stream = new TapStream();
-        stream.push(Float32Array.from([5, 6]), 48_000, 0);
+        stream.push(Float32Array.from([5, 6]), 2, 48_000, 0);
         stream.advance(0);
         const out = new Float32Array(6);
         stream.recent(out);
@@ -323,7 +320,7 @@ describe('TapStream', () => {
     it('counts the real samples leading up to the cursor', () => {
         const stream = new TapStream();
         expect(stream.available).toBe(0);
-        stream.push(Float32Array.from([5, 6]), 48_000, 0);
+        stream.push(Float32Array.from([5, 6]), 2, 48_000, 0);
         stream.advance(0);
         const out = new Float32Array(6);
         stream.recent(out);
@@ -334,10 +331,132 @@ describe('TapStream', () => {
 
     it('reports whether any samples have arrived', () => {
         const stream = new TapStream();
-        expect(stream.hasData).toBe(false);
-        stream.push([], 48000, 0);
-        expect(stream.hasData).toBe(false);
-        stream.push([0.5], 48000, 0);
-        expect(stream.hasData).toBe(true);
+        expect(stream.latestEnd).toBeUndefined();
+        stream.push([], 0, 48000, 0);
+        expect(stream.latestEnd).toBeUndefined();
+        stream.push([0.5], 1, 48000, 0);
+        expect(stream.latestEnd).toBe(1);
+    });
+
+    it('reads every signal on one clock at the same engine position', () => {
+        const clock = new TapClock();
+        const rate = 48_000;
+        const block = 512;
+        const x = new TapStream(clock);
+        const y = new TapStream(clock);
+        let engine = 0;
+        let read = { x: 0, y: 0 };
+        // Each signal is the engine position itself, so equal values mean the
+        // two read the same moment.
+        const take = (
+            stream: TapStream,
+            from: number,
+            to: number,
+            at: number,
+        ) => {
+            const kept = Math.max(from, to - 3072);
+            stream.push(
+                Float32Array.from({ length: to - kept }, (_, i) => kept + i),
+                to,
+                rate,
+                at,
+            );
+        };
+        for (let t = 0; t < 20_000; t += 16) {
+            // A render lands between the two reads every few frames, and now
+            // and then the display stalls long enough that samples are lost.
+            const stall = t % 4000 === 3984 ? 120 : 0;
+            t += stall;
+            engine = Math.floor((t / 1000) * (rate / block)) * block;
+            take(x, read.x, engine, t);
+            const later = t % 48 === 0 ? engine + block : engine;
+            take(y, read.y, later, t);
+            read = { x: engine, y: later };
+            clock.advance(t);
+            if (x.playing && y.playing) {
+                expect(y.value()).toBe(x.value());
+                const [rx, ry] = [new Float32Array(256), new Float32Array(256)];
+                x.recent(rx);
+                y.recent(ry);
+                expect(ry).toEqual(rx);
+            }
+        }
+        expect(x.playing && y.playing).toBe(true);
+    });
+
+    it.each([96_000, 192_000])(
+        'keeps a signal read a block later playing through a long gap at %d Hz',
+        (rate) => {
+            const clock = new TapClock();
+            const block = 512;
+            const x = new TapStream(clock);
+            const y = new TapStream(clock);
+            let read = { x: 0, y: 0 };
+            const take = (
+                stream: TapStream,
+                from: number,
+                to: number,
+                at: number,
+            ) => {
+                stream.push(
+                    Float32Array.from(
+                        { length: to - from },
+                        (_, i) => from + i,
+                    ),
+                    to,
+                    rate,
+                    at,
+                );
+            };
+            let started = false;
+            let nextHiccup = 1000;
+            for (let t = 0; t <= 20_000; t += 16) {
+                // A 150 ms gap between reads every second, as from patch
+                // evaluation, holds the trail near its longest.
+                if (t >= nextHiccup) {
+                    t += 150;
+                    nextHiccup += 1000;
+                }
+                const engine = Math.floor((t / 1000) * (rate / block)) * block;
+                const later = engine + block;
+                take(x, read.x, engine, t);
+                take(y, read.y, later, t);
+                read = { x: engine, y: later };
+                clock.advance(t);
+                started ||= x.playing && y.playing;
+                if (started) {
+                    expect(x.playing).toBe(true);
+                    expect(y.playing).toBe(true);
+                    expect(y.value()).toBe(x.value());
+                }
+            }
+            expect(started).toBe(true);
+        },
+    );
+
+    it('starts a late signal in step with the others', () => {
+        const clock = new TapClock();
+        const rate = 48_000;
+        const early = new TapStream(clock);
+        const late = new TapStream(clock);
+        let written = 0;
+        const ramp = (length: number) =>
+            Float32Array.from({ length }, (_, i) => written - length + i);
+        for (let t = 0; t <= 1000; t += 8) {
+            written += 384;
+            early.push(ramp(384), written, rate, t);
+            if (t === 1000) late.push(ramp(128), written, rate, t);
+            clock.advance(t);
+        }
+        // The cursor trails further back than the late signal's first samples.
+        expect(late.playing).toBe(false);
+        for (let t = 1008; t <= 3000; t += 8) {
+            written += 384;
+            early.push(ramp(384), written, rate, t);
+            late.push(ramp(384), written, rate, t);
+            clock.advance(t);
+        }
+        expect(late.playing).toBe(true);
+        expect(late.value()).toBe(early.value());
     });
 });

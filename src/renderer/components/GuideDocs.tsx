@@ -4,15 +4,8 @@ import { GUIDE_PAGES } from '../docs/guide/chapters';
 import { sectionId } from '../docs/guide/chapterList';
 import { CodeExample } from './CodeExample';
 import { ColorizedCode } from './ColorizedCode';
-import { KeyChips } from './KeyChips';
+import { CommandKeyChips } from './KeyChips';
 import { useQuoteExample } from '../hooks/useQuoteExample';
-import { useCommandBinding } from '../keybindings/useCommandBinding';
-
-/** The guide's `<Key command="…" />`: a command's current shortcut. */
-const Key: React.FC<{ command: string }> = ({ command }) => {
-    const binding = useCommandBinding(command);
-    return binding ? <KeyChips binding={binding} /> : <em>no shortcut</em>;
-};
 
 /** The guide's `<Tip title="…">`: an aside set off from the text. */
 const Tip: React.FC<{ title: string; children?: React.ReactNode }> = ({
@@ -59,7 +52,8 @@ const BlockCode: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
 // editors, across renders. Headings sit one level down, so the page title is
 // the `h2` the other pages use.
 const COMPONENTS: MDXComponents = {
-    Key,
+    // The guide's `<Key command="…" />`: a command's current shortcut.
+    Key: CommandKeyChips,
     Tip,
     // Block code renders through `pre`, so `code` here is always inline.
     code: InlineCode,

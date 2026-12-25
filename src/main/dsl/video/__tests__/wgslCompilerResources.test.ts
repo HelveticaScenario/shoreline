@@ -43,6 +43,7 @@ describe('compileVideoGraph feedback', () => {
         ],
         histories: [],
         output: 'out',
+        playheads: [],
         previews: [],
         sources: [],
         scopes: [],

@@ -16,7 +16,7 @@ async function setCode(page: Page, marked: string) {
         ({ code, column }) => {
             const ed = window.monaco.editor
                 .getEditors()
-                .find((e) => e.getModel()?.getLanguageId() === 'javascript')!;
+                .find((e) => e.getModel()?.getLanguageId() === 'typescript')!;
             ed.setValue(code);
             ed.setPosition({ column, lineNumber: 1 });
             ed.focus();
@@ -29,7 +29,7 @@ function triggerQuickFix(page: Page) {
     return page.evaluate(() => {
         window.monaco.editor
             .getEditors()
-            .find((e) => e.getModel()?.getLanguageId() === 'javascript')!
+            .find((e) => e.getModel()?.getLanguageId() === 'typescript')!
             .trigger('e2e', 'editor.action.quickFix', {});
     });
 }
@@ -48,7 +48,7 @@ function editorValue(page: Page): Promise<string> {
         .evaluate(() =>
             window.monaco.editor
                 .getEditors()
-                .find((e) => e.getModel()?.getLanguageId() === 'javascript')!
+                .find((e) => e.getModel()?.getLanguageId() === 'typescript')!
                 .getValue(),
         )
         .then(flatten);

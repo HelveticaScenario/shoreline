@@ -5,6 +5,28 @@ import type {
     PanelImperativeHandle,
 } from 'react-resizable-panels';
 
+type PanelRef = RefObject<PanelImperativeHandle | null>;
+type LayoutChangedHandler = (layout: Layout, meta: LayoutChangedMeta) => void;
+
+/**
+ * An `onLayoutChanged` for a panel's group that reports the panel's size in
+ * pixels when the user finishes a drag.
+ */
+export function useResizeEnd(
+    panelRef: PanelRef,
+    onResizeEnd: (size: number) => void,
+): LayoutChangedHandler {
+    return (_, { isUserInteraction }) => {
+        if (!isUserInteraction) return;
+        // The new layout reaches the DOM after this callback, so the size is
+        // read on the next frame.
+        requestAnimationFrame(() => {
+            const size = panelRef.current?.getSize().inPixels;
+            if (size) onResizeEnd(Math.round(size));
+        });
+    };
+}
+
 function readStoredSize(storageKey: string): number | null {
     try {
         const stored = Number(window.localStorage.getItem(storageKey));
@@ -20,44 +42,38 @@ function writeStoredSize(storageKey: string, size: number): void {
 }
 
 interface StoredPanelSize {
-    /** The panel's `defaultSize`: the stored size at mount, else the fallback. */
+    /** The panel's `defaultSize`: the size it mounts with. */
     defaultSize: number;
-    /** Goes on the panel's group, and saves only the resizes the user makes. */
-    onLayoutChanged: (layout: Layout, meta: LayoutChangedMeta) => void;
-    /** Resizes the panel to its stored size, if any. Stable across renders. */
+    /** Goes on the panel's group, and saves the sizes the user drags to. */
+    onLayoutChanged: LayoutChangedHandler;
+    /** Resizes the panel to its stored size. Stable across renders. */
     restore: () => void;
+    /** Resizes the panel to `fallback` and stores that. */
+    reset: () => void;
 }
 
 /**
- * A panel's size in pixels, remembered in localStorage across launches. A
- * size in pixels holds when the window or the panel's neighbours change.
+ * A panel's size in pixels, remembered in localStorage across launches, with
+ * `fallback` until the user sets one.
  */
 export function useStoredPanelSize(
     storageKey: string,
     fallback: number,
-    panelRef: RefObject<PanelImperativeHandle | null>,
+    panelRef: PanelRef,
 ): StoredPanelSize {
     const [defaultSize] = useState(
         () => readStoredSize(storageKey) ?? fallback,
     );
     const restore = useCallback(() => {
-        const stored = readStoredSize(storageKey);
-        if (stored !== null) panelRef.current?.resize(stored);
-    }, [storageKey, panelRef]);
-
-    // The new layout reaches the DOM after this callback, so the size is
-    // read on the next frame.
-    const onLayoutChanged = (
-        _: Layout,
-        { isUserInteraction }: LayoutChangedMeta,
-    ) => {
-        if (!isUserInteraction) return;
-        requestAnimationFrame(() => {
-            const panel = panelRef.current;
-            if (!panel || panel.isCollapsed()) return;
-            writeStoredSize(storageKey, Math.round(panel.getSize().inPixels));
-        });
+        panelRef.current?.resize(readStoredSize(storageKey) ?? fallback);
+    }, [storageKey, fallback, panelRef]);
+    const reset = () => {
+        writeStoredSize(storageKey, fallback);
+        panelRef.current?.resize(fallback);
     };
+    const onLayoutChanged = useResizeEnd(panelRef, (size) =>
+        writeStoredSize(storageKey, size),
+    );
 
-    return { defaultSize, onLayoutChanged, restore };
+    return { defaultSize, onLayoutChanged, restore, reset };
 }

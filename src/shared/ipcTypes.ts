@@ -5,12 +5,35 @@
  * Shared between main and renderer processes.
  */
 
+import {
+    SESSION_EDITING_CHANNELS,
+    type SessionEditingIPCHandlers,
+} from './sessionEditingIpc';
+import type { SlotRunRequest, SlotRunResult } from './slotRunIpcTypes';
+import type { LiveControlAnchor } from './liveControlSlotSync';
+import type { ParamOp } from './paramOps';
+import type { PatchLocation, ResolvedInterpolation } from '@shoreline/lang';
 import type { AssetKind } from './assetFiles';
 import type { CursorStyle } from './cursorStyle';
-import type { OutputResolutionRecord } from './dsl/outputResolutionRule';
-import type { SignalSiteTables } from './dsl/signalSites';
+import type { LanguageStatus } from './languageTooling';
 import type { MonospaceFont } from './fonts';
 import type { ReleaseNotes } from './releaseNotes';
+import type { RunActivity } from './runActivity';
+import type {
+    ControlCommitResult,
+    HostSessionOptions,
+    JoinSessionOptions,
+    RemoteCursorState,
+    SemanticControlIntent,
+    SessionControlApplyEvent,
+    SessionCursorEvent,
+    SessionPathDeletedEvent,
+    SessionPathRenamedEvent,
+    SessionPlaybackCommand,
+    SessionPlaybackRunResult,
+    SessionSnapshot,
+    SessionYjsUpdateEvent,
+} from './sessionTypes';
 import type {
     ApplyPatchError,
     AudioConfigOptions,
@@ -23,14 +46,20 @@ import type {
     MidiInputInfo,
     PatchGraph,
     QueuedTrigger,
+    Scope,
+    ScopeBufferKey,
     Synthesizer,
+    TraceOptions,
+    TraceResult,
     TransportSnapshot,
 } from '@modular/core';
-import type { SyxFileVoices } from './dx7Voice';
+import type { ScopeTimebase } from './dsl/scopeConstants';
 import type schemas from '@modular/core/schemas.json';
 import type { SliderDefinition } from './dsl/sliderTypes';
 import type { ButtonDefinition } from './dsl/buttonTypes';
 import type { EqPanelDef } from './dsl/eqPanelTypes';
+import type { PianorollDef } from './dsl/pianorollTypes';
+import type { KeyframesPanelDef } from './dsl/keyframesPanelTypes';
 import type {
     VideoCvValue,
     VideoPreviewSite,
@@ -75,6 +104,10 @@ export interface PrettierConfig {
     semi?: boolean;
     tabWidth?: number;
     printWidth?: number;
+    bracketSpacing?: boolean;
+    useTabs?: boolean;
+    /** Keep `.wet()` on the line of the effect it mixes. */
+    wetOnSameLine?: boolean;
     [key: string]: unknown;
 }
 
@@ -94,7 +127,6 @@ export interface KeybindingOverride {
 }
 
 export interface AppConfig {
-    theme?: string;
     cursorStyle?: CursorStyle;
     font?: MonospaceFont;
     fontLigatures?: boolean;
@@ -129,8 +161,6 @@ export interface AppConfig {
     performanceLineNumbers?: boolean;
     /** How quickly (0..1) the performance window's code scrolls to follow the editor; 1 jumps. Default 0.5. */
     performanceScrollSpeed?: number;
-    /** Theme id for the code's colors in the performance window; absent follows the editor's theme. */
-    performanceTheme?: string;
     /** Which side of the window the sidebar sits on. Default 'right'. */
     sidebarSide?: 'left' | 'right';
     /** Where the docs open: a panel under the editor or a sidebar tab. Default 'bottom'. */
@@ -195,66 +225,90 @@ export interface WhatsNewInfo {
     releaseNotes: ReleaseNotes[];
 }
 
-export interface UpdatePatchResult {
-    errors: ApplyPatchError[];
-    appliedPatch: PatchGraph;
-    moduleIdRemap: Record<string, string>;
-    /** Unique ID assigned to this patch update, used for deferred UI updates */
-    updateId: number;
-}
-
-/**
- * Source location for mapping validation errors back to DSL code.
- */
-export interface SourceLocationInfo {
-    /** 1-based line number in the DSL source */
-    line: number;
-    /** 1-based column number in the DSL source */
-    column: number;
+/** Where the patch builds a module, for errors about it. */
+export interface SourceLocationInfo extends PatchLocation {
     /** Whether the module ID was explicitly set by the user */
     idIsExplicit: boolean;
 }
 
-/**
- * Result from DSL execution in main process
- */
-/**
- * Serialized form of a ResolvedInterpolation for IPC transfer.
- */
-export interface SerializedResolvedInterpolation {
-    evaluatedStart: number;
-    evaluatedLength: number;
-    constLiteralSpan: { start: number; end: number };
-    nestedResolutions?: SerializedResolvedInterpolation[];
+export interface DslExecuteRequest extends SlotRunRequest {
+    source: string;
+    sourceId?: string;
+    trigger?: QueuedTrigger;
+    /** Target bar on the active multiplayer session clock, when synced. */
+    atBar?: number;
+    uri?: string;
+    /** The editor model's version. */
+    version?: number;
 }
 
-export interface DSLExecuteResult {
+/** The editor a reloaded window shows the playing patch in, if it has one. */
+export interface StandingRunsRequest {
+    editor?: { source: string; sourceId: string; uri: string; version: number };
+}
+
+/** A run the engine plays, or holds until its bar when `result.queued`. */
+export interface StandingRun {
+    result: DSLExecuteResult;
+    /** The source it plays, with the control edits made since. */
+    source: string;
+    sourceId: string | null;
+}
+
+/** Scope entry produced by the DSL with editor metadata attached. */
+export type AppliedScope = Scope & {
+    sourceLocation?: PatchLocation;
+    rangeExplicit?: boolean;
+    height?: number;
+};
+
+/** Patch graph returned from DSL execution with editor scope metadata. */
+export type AppliedPatchGraph = Omit<PatchGraph, 'scopes'> & {
+    scopes?: AppliedScope[];
+};
+
+/** Interactive scope update sent from renderer controls to the engine. */
+export interface ScopeIpcUpdate {
+    triggerMode?: string;
+    triggerThreshold?: number;
+    timebase?: ScopeTimebase;
+    /** Set a shared trigger master, or `null` to return to per-lane triggering. */
+    triggerSource?: ScopeBufferKey | null;
+}
+
+export interface DSLExecuteResult extends SlotRunResult {
     success: boolean;
+    /** The run gave way to a newer one, a stop or another workspace. */
+    cancelled?: true;
     errors?: ApplyPatchError[];
-    appliedPatch?: PatchGraph;
+    appliedPatch?: AppliedPatchGraph;
     moduleIdRemap?: Record<string, string>;
     errorMessage?: string;
     /** Map from module ID to source location for error reporting */
     sourceLocationMap?: Record<string, SourceLocationInfo>;
-    /** Interpolation resolutions for template literal const redirects (serialized Map) */
-    interpolationResolutions?: Record<
-        string,
-        SerializedResolvedInterpolation[]
-    >;
+    /** The named values of each template, by the template's `start:end`. */
+    interpolationResolutions?: Record<string, ResolvedInterpolation[]>;
     /** Slider definitions created by $slider() DSL function calls */
     sliders?: SliderDefinition[];
     /** Button definitions created by $btn()/$toggleBtn() DSL function calls */
     buttons?: ButtonDefinition[];
     /** Unique ID assigned to this patch update, used for deferred UI updates */
     updateId?: number;
-    /** Full call expression spans for DSL methods, keyed by "line:column" */
-    callSiteSpans?: Record<string, { startLine: number; endLine: number }>;
-    /** Inline panels requested by `ui: true` EQs */
+    /** True when the engine holds this update until the next bar or beat. */
+    queued?: boolean;
+    /** Whether each mixer track of the update's patch is heard, by key, as
+     *  the engine gates it from every track's mute and solo. */
+    mixerGates?: Record<string, boolean>;
+    /** The line each call ends on, by the offset of its `PatchLocation`. */
+    callEndLines?: Record<number, number>;
+    /** Inline panels of the EQs showing one */
     eqPanels?: EqPanelDef[];
+    /** One piano roll per `.pianoroll()` call */
+    pianorolls?: PianorollDef[];
+    /** Inline panels of the keyframes showing one */
+    keyframesPanels?: KeyframesPanelDef[];
     /** One entry per `$v.preview` call, in the order the shader draws them */
     videoPreviews?: VideoPreviewSite[];
-    /** Every contextual output choice made while the script ran */
-    outputResolutions?: OutputResolutionRecord[];
 }
 
 /**
@@ -288,6 +342,8 @@ export interface WorkspaceFolder {
 export interface FileContextMenuOptions {
     type: 'file' | 'directory' | 'untitled';
     path?: string;
+    /** Set for a workspace asset: which kind of media the file holds. */
+    assetKind?: AssetKind;
     bufferId?: string;
     isWorkspaceFile?: boolean;
     isOpenBuffer?: boolean;
@@ -333,7 +389,7 @@ export type ContextMenuOptions =
     FileContextMenuOptions | EditorContextMenuOptions;
 
 export type ContextMenuCommand =
-    'save' | 'rename' | 'delete' | 'editor' | 'docsExample';
+    'save' | 'rename' | 'delete' | 'editor' | 'docsExample' | 'trace';
 
 export interface ContextMenuAction {
     command: ContextMenuCommand;
@@ -363,15 +419,21 @@ export const IPC_CHANNELS = {
 
     // DSL operations
     DSL_EXECUTE: 'modular:dsl:execute',
-    GET_DSL_LIB_SOURCE: 'modular:dsl:get-lib-source',
-    GET_SIGNAL_SITE_TABLES: 'modular:dsl:get-signal-site-tables',
+    DSL_STANDING_RUNS: 'modular:dsl:standing-runs',
+    RUN_ACTIVITY: 'modular:dsl:run-activity',
+
+    // Language server
+    LANGUAGE_STATUS: 'modular:language:status',
+    LANGUAGE_RETRY: 'modular:language:retry',
+    LANGUAGE_PATCH_CLOSED: 'modular:language:patch-closed',
 
     // Synthesizer operations
     SYNTH_GET_SAMPLE_RATE: 'modular:synth:get-sample-rate',
     SYNTH_GET_CHANNELS: 'modular:synth:get-channels',
     SYNTH_GET_SCOPES: 'modular:synth:get-scopes',
+    SYNTH_UPDATE_SCOPE: 'modular:synth:update-scope',
+    SYNTH_AUTO_SCALE_SCOPE: 'modular:synth:auto-scale-scope',
     SYNTH_GET_VU_METERS: 'modular:synth:get-vu-meters',
-    SYNTH_UPDATE_PATCH: 'modular:synth:update-patch',
     SYNTH_START_RECORDING: 'modular:synth:start-recording',
     SYNTH_STOP_RECORDING: 'modular:synth:stop-recording',
     SYNTH_IS_RECORDING: 'modular:synth:is-recording',
@@ -382,10 +444,13 @@ export const IPC_CHANNELS = {
     SYNTH_SET_MODULE_PROFILING_SAMPLE_RATE:
         'modular:synth:set-module-profiling-sample-rate',
     SYNTH_GET_MODULE_STATES: 'modular:synth:get-module-states',
+    SYNTH_GET_MODULE_PARAMS: 'modular:synth:get-module-params',
     SYNTH_STOP: 'modular:synth:stop',
     SYNTH_CANCEL_QUEUED_UPDATE: 'modular:synth:cancel-queued-update',
     SYNTH_IS_STOPPED: 'modular:synth:is-stopped',
     SYNTH_SET_MODULE_PARAM: 'modular:synth:set-module-param',
+    SYNTH_SET_MIXER_MUTE_SOLO: 'modular:synth:set-mixer-mute-solo',
+    SYNTH_COMMIT_LIVE_CONTROL: 'modular:synth:commit-live-control',
     SYNTH_GET_TRANSPORT_STATE: 'modular:synth:get-transport-state',
     SYNTH_ENABLE_LINK: 'modular:synth:enable-link',
     SYNTH_IS_AUDIO_THREAD_PANICKED: 'modular:synth:is-audio-thread-panicked',
@@ -405,17 +470,15 @@ export const IPC_CHANNELS = {
     AUDIO_DEVICE_NOTICE: 'modular:audio:device-notice',
 
     // MIDI device operations
-    MIDI_LIST_INPUTS: 'modular:midi:list-inputs',
     MIDI_GET_INPUT: 'modular:midi:get-input',
     MIDI_SET_INPUT: 'modular:midi:set-input',
-    MIDI_TRY_RECONNECT: 'modular:midi:try-reconnect',
+    MIDI_KEYBOARD_NOTE: 'modular:midi:keyboard-note',
 
     // Filesystem operations
     FS_SELECT_WORKSPACE: 'modular:fs:select-workspace',
     FS_GET_WORKSPACE: 'modular:fs:get-workspace',
     FS_LIST_FILES: 'modular:fs:list-files',
     FS_TREE_ON_CHANGE: 'modular:fs:tree-on-change',
-    FS_LIST_SYX_VOICES: 'modular:fs:list-syx-voices',
     FS_READ_FILE: 'modular:fs:read-file',
     FS_WRITE_FILE: 'modular:fs:write-file',
     FS_RENAME_FILE: 'modular:fs:rename-file',
@@ -427,6 +490,12 @@ export const IPC_CHANNELS = {
     FS_WATCH_OPEN_FILES: 'modular:fs:watch-open-files',
     FS_ON_FILE_CHANGED: 'modular:fs:on-file-changed',
 
+    // Trace tool
+    TRACE_OPEN: 'modular:trace:open',
+    TRACE_RENDER: 'modular:trace:render',
+    TRACE_CLOSE: 'modular:trace:close',
+    TRACE_FRAME: 'modular:trace:frame',
+
     // UI operations
     SHOW_CONTEXT_MENU: 'ui:show-context-menu',
     ON_CONTEXT_MENU_COMMAND: 'ui:on-context-menu-command',
@@ -434,7 +503,6 @@ export const IPC_CHANNELS = {
     SHOW_UNSAVED_CHANGES_DIALOG: 'ui:show-unsaved-changes-dialog',
 
     // Config operations
-    CONFIG_GET_PATH: 'modular:config:get-path',
     CONFIG_READ: 'modular:config:read',
     CONFIG_WRITE: 'modular:config:write',
     CONFIG_ON_CHANGE: 'modular:config:on-change',
@@ -477,6 +545,33 @@ export const IPC_CHANNELS = {
     // Release notes
     RELEASE_NOTES_WHATS_NEW: 'modular:release-notes:whats-new',
     RELEASE_NOTES_GET_ALL: 'modular:release-notes:get-all',
+
+    // Multiplayer session
+    SESSION_HOST: 'modular:session:host',
+    SESSION_JOIN: 'modular:session:join',
+    SESSION_LEAVE: 'modular:session:leave',
+    SESSION_APPROVE_JOIN: 'modular:session:approve-join',
+    SESSION_DENY_JOIN: 'modular:session:deny-join',
+    SESSION_GET_STATE: 'modular:session:get-state',
+    SESSION_OPEN_FILE: 'modular:session:open-file',
+    SESSION_CLOSE_FILE: 'modular:session:close-file',
+    SESSION_GET_DOC_STATE: 'modular:session:get-doc-state',
+    SESSION_APPLY_YJS_UPDATE: 'modular:session:apply-yjs-update',
+    SESSION_UPDATE_CURSOR: 'modular:session:update-cursor',
+    SESSION_UPDATE_NAME: 'modular:session:update-name',
+    SESSION_COMMIT_CONTROL: 'modular:session:commit-control',
+    SESSION_SEND_LIVE_CONTROL: 'modular:session:send-live-control',
+    SESSION_PLAYBACK_RUN: 'modular:session:playback-run',
+    SESSION_PLAYBACK_STOP: 'modular:session:playback-stop',
+    ...SESSION_EDITING_CHANNELS,
+    SESSION_ON_STATE: 'modular:session:on-state',
+    SESSION_ON_YJS_UPDATE: 'modular:session:on-yjs-update',
+    SESSION_ON_CURSOR: 'modular:session:on-cursor',
+    SESSION_ON_CONTROL_APPLY: 'modular:session:on-control-apply',
+    SESSION_ON_PLAYBACK: 'modular:session:on-playback',
+    SESSION_ON_FILE_SAVED: 'modular:session:on-file-saved',
+    SESSION_ON_PATH_RENAMED: 'modular:session:on-path-renamed',
+    SESSION_ON_PATH_DELETED: 'modular:session:on-path-deleted',
 } as const;
 
 export const MENU_CHANNELS = {
@@ -500,18 +595,25 @@ export const MENU_CHANNELS = {
 /**
  * Type-safe request/response pairs for each IPC channel
  */
-export interface IPCHandlers {
+export interface IPCHandlers extends SessionEditingIPCHandlers {
     // Schema operations
     [IPC_CHANNELS.GET_SCHEMAS]: () => typeof schemas;
 
     // DSL operations
     [IPC_CHANNELS.DSL_EXECUTE]: (
-        source: string,
-        sourceId?: string,
-        trigger?: QueuedTrigger,
-    ) => DSLExecuteResult;
-    [IPC_CHANNELS.GET_DSL_LIB_SOURCE]: () => string;
-    [IPC_CHANNELS.GET_SIGNAL_SITE_TABLES]: () => SignalSiteTables;
+        request: DslExecuteRequest,
+    ) => Promise<DSLExecuteResult>;
+    /** The run the engine plays, then the one waiting for its bar. */
+    [IPC_CHANNELS.DSL_STANDING_RUNS]: (
+        request: StandingRunsRequest,
+    ) => StandingRun[];
+    /** What the patch run in flight is doing; sent by Main. */
+    [IPC_CHANNELS.RUN_ACTIVITY]: (activity: RunActivity) => void;
+    /** Starts the language server or its type checker after either stopped. */
+    [IPC_CHANNELS.LANGUAGE_RETRY]: () => void;
+    /** The editor model at `uri`, which patches ran from, is gone. */
+    [IPC_CHANNELS.LANGUAGE_PATCH_CLOSED]: (uri: string) => void;
+    [IPC_CHANNELS.LANGUAGE_STATUS]: (status: LanguageStatus) => void;
 
     // Synthesizer operations
     [IPC_CHANNELS.SYNTH_GET_SAMPLE_RATE]: typeof Synthesizer.prototype.sampleRate;
@@ -520,13 +622,14 @@ export interface IPCHandlers {
 
     [IPC_CHANNELS.SYNTH_GET_SCOPES]: typeof Synthesizer.prototype.getScopes;
 
-    [IPC_CHANNELS.SYNTH_GET_VU_METERS]: typeof Synthesizer.prototype.getVuMeters;
+    [IPC_CHANNELS.SYNTH_UPDATE_SCOPE]: (
+        keys: ScopeBufferKey[],
+        update: ScopeIpcUpdate,
+    ) => void;
 
-    [IPC_CHANNELS.SYNTH_UPDATE_PATCH]: (
-        patch: PatchGraph,
-        sourceId?: string,
-        trigger?: QueuedTrigger,
-    ) => UpdatePatchResult;
+    [IPC_CHANNELS.SYNTH_AUTO_SCALE_SCOPE]: typeof Synthesizer.prototype.autoScaleScope;
+
+    [IPC_CHANNELS.SYNTH_GET_VU_METERS]: typeof Synthesizer.prototype.getVuMeters;
 
     [IPC_CHANNELS.SYNTH_START_RECORDING]: typeof Synthesizer.prototype.startRecording;
 
@@ -544,6 +647,10 @@ export interface IPCHandlers {
 
     [IPC_CHANNELS.SYNTH_GET_MODULE_STATES]: typeof Synthesizer.prototype.getModuleStates;
 
+    [IPC_CHANNELS.SYNTH_GET_MODULE_PARAMS]: (
+        moduleIds: string[],
+    ) => Record<string, object>;
+
     [IPC_CHANNELS.SYNTH_STOP]: typeof Synthesizer.prototype.stop;
 
     [IPC_CHANNELS.SYNTH_CANCEL_QUEUED_UPDATE]: typeof Synthesizer.prototype.cancelQueuedUpdate;
@@ -553,7 +660,23 @@ export interface IPCHandlers {
     [IPC_CHANNELS.SYNTH_SET_MODULE_PARAM]: (
         moduleId: string,
         moduleType: string,
-        params: object,
+        ops: ParamOp[],
+    ) => void;
+
+    /** Sets a mixer track's mute and solo (each left out keeps its value) and
+     *  returns whether each track of the playing patch is heard, by key. */
+    [IPC_CHANNELS.SYNTH_SET_MIXER_MUTE_SOLO]: (
+        key: string,
+        mute?: boolean,
+        solo?: boolean,
+    ) => Record<string, boolean>;
+
+    /** Records a control edit the engine applied live (a mute, a slider,
+     *  a `$toggleBtn`, a panel) as part of the patch it plays. `liveAnchor`
+     *  locates an EQ or keyframes call in the editor's buffer. */
+    [IPC_CHANNELS.SYNTH_COMMIT_LIVE_CONTROL]: (
+        intent: SemanticControlIntent,
+        liveAnchor?: LiveControlAnchor,
     ) => void;
 
     [IPC_CHANNELS.SYNTH_GET_TRANSPORT_STATE]: typeof Synthesizer.prototype.getTransportState;
@@ -578,18 +701,15 @@ export interface IPCHandlers {
     [IPC_CHANNELS.AUDIO_DEVICE_NOTICE]: (notice: AudioDeviceNotice) => void;
 
     // MIDI device operations
-    [IPC_CHANNELS.MIDI_LIST_INPUTS]: typeof Synthesizer.prototype.listMidiInputs;
     [IPC_CHANNELS.MIDI_GET_INPUT]: typeof Synthesizer.prototype.getMidiInputName;
     [IPC_CHANNELS.MIDI_SET_INPUT]: typeof Synthesizer.prototype.setMidiInput;
-    [IPC_CHANNELS.MIDI_TRY_RECONNECT]: typeof Synthesizer.prototype.tryReconnectMidi;
+    [IPC_CHANNELS.MIDI_KEYBOARD_NOTE]: typeof Synthesizer.prototype.sendKeyboardNote;
 
     // Filesystem operations (IPC automatically promisifies all handlers)
     [IPC_CHANNELS.FS_SELECT_WORKSPACE]: () => WorkspaceFolder | null;
     [IPC_CHANNELS.FS_GET_WORKSPACE]: () => WorkspaceFolder | null;
     [IPC_CHANNELS.FS_LIST_FILES]: () => FileTreeEntry[];
     [IPC_CHANNELS.FS_TREE_ON_CHANGE]: () => void;
-    /** The voice names of each readable `.syx` file among the workspace paths. */
-    [IPC_CHANNELS.FS_LIST_SYX_VOICES]: (paths: string[]) => SyxFileVoices[];
     [IPC_CHANNELS.FS_READ_FILE]: (filePath: string) => string;
     /**
      * With `expectedDiskContent`, the write is refused with a `conflict`
@@ -620,6 +740,27 @@ export interface IPCHandlers {
         defaultValue?: string,
     ) => string | null;
 
+    // Trace tool
+    /** Opens a picture of `width × height` RGBA pixels; returns its session id. */
+    [IPC_CHANNELS.TRACE_OPEN]: (
+        width: number,
+        height: number,
+        rgba: Uint8Array,
+    ) => number;
+    /** Resolves to null when a later render of the session starts. */
+    [IPC_CHANNELS.TRACE_RENDER]: (
+        id: number,
+        options: TraceOptions,
+    ) => Promise<TraceResult | null>;
+    [IPC_CHANNELS.TRACE_CLOSE]: (id: number) => void;
+    /** Traces one picture once, such as one frame of a video. */
+    [IPC_CHANNELS.TRACE_FRAME]: (
+        width: number,
+        height: number,
+        rgba: Uint8Array,
+        options: TraceOptions,
+    ) => Promise<TraceResult>;
+
     // UI operations
     [IPC_CHANNELS.SHOW_CONTEXT_MENU]: (options: ContextMenuOptions) => void;
     [IPC_CHANNELS.ON_CONTEXT_MENU_COMMAND]: (action: ContextMenuAction) => void;
@@ -631,7 +772,6 @@ export interface IPCHandlers {
     ) => Promise<number>;
 
     // Config operations
-    [IPC_CHANNELS.CONFIG_GET_PATH]: () => string;
     [IPC_CHANNELS.CONFIG_READ]: () => AppConfig;
     [IPC_CHANNELS.CONFIG_WRITE]: (config: Partial<AppConfig>) => void;
     [IPC_CHANNELS.CONFIG_ON_CHANGE]: (config: AppConfig) => void;
@@ -647,9 +787,12 @@ export interface IPCHandlers {
     // Performance window
     [IPC_CHANNELS.VIDEO_SET_OUTPUT_OPEN]: (open: boolean) => void;
     [IPC_CHANNELS.VIDEO_GET_SHADER]: () => VideoShaderUpdate;
-    [IPC_CHANNELS.VIDEO_CV_VALUES]: (values: VideoCvValue[]) => void;
+    [IPC_CHANNELS.VIDEO_CV_VALUES]: (
+        values: VideoCvValue[],
+        updateId: number,
+    ) => void;
     [IPC_CHANNELS.VIDEO_PULL]: (restart: VideoRestart) => VideoPull;
-    [IPC_CHANNELS.VIDEO_REQUEST_CAMERA]: () => Promise<boolean>;
+    [IPC_CHANNELS.VIDEO_REQUEST_CAMERA]: () => Promise<string | null>;
     [IPC_CHANNELS.VIDEO_SCREEN_SOURCE]: (
         display: number,
     ) => Promise<{ id: string } | { error: string }>;
@@ -672,7 +815,7 @@ export interface IPCHandlers {
     [IPC_CHANNELS.UPDATE_INSTALL]: () => void;
     // Update operations (push from main to renderer)
     [IPC_CHANNELS.UPDATE_AVAILABLE]: (info: UpdateAvailableInfo) => void;
-    [IPC_CHANNELS.UPDATE_DOWNLOADING]: () => void;
+    [IPC_CHANNELS.UPDATE_DOWNLOADING]: (version: string) => void;
     [IPC_CHANNELS.UPDATE_PREPARING]: () => void;
     [IPC_CHANNELS.UPDATE_DOWNLOADED]: () => void;
     [IPC_CHANNELS.UPDATE_ERROR]: (message: string) => void;
@@ -687,6 +830,66 @@ export interface IPCHandlers {
      * back to the bundled changelog alone when the releases cannot be fetched.
      */
     [IPC_CHANNELS.RELEASE_NOTES_GET_ALL]: () => Promise<ChangelogInfo>;
+
+    // Multiplayer session (invokable)
+    [IPC_CHANNELS.SESSION_HOST]: (
+        options: HostSessionOptions,
+    ) => Promise<SessionSnapshot>;
+    [IPC_CHANNELS.SESSION_JOIN]: (
+        options: JoinSessionOptions,
+    ) => Promise<SessionSnapshot>;
+    [IPC_CHANNELS.SESSION_LEAVE]: () => Promise<void>;
+    [IPC_CHANNELS.SESSION_APPROVE_JOIN]: (requestId: string) => void;
+    [IPC_CHANNELS.SESSION_DENY_JOIN]: (requestId: string) => void;
+    [IPC_CHANNELS.SESSION_GET_STATE]: () => SessionSnapshot;
+    [IPC_CHANNELS.SESSION_OPEN_FILE]: (
+        relativePath: string,
+    ) => Promise<{ content: string; savedContent: string; state: Uint8Array }>;
+    [IPC_CHANNELS.SESSION_CLOSE_FILE]: (relativePath: string) => void;
+    [IPC_CHANNELS.SESSION_GET_DOC_STATE]: (
+        relativePath: string,
+    ) => Uint8Array | null;
+    [IPC_CHANNELS.SESSION_APPLY_YJS_UPDATE]: (
+        relativePath: string,
+        update: Uint8Array,
+    ) => void;
+    [IPC_CHANNELS.SESSION_UPDATE_CURSOR]: (
+        cursor: RemoteCursorState | null,
+    ) => void;
+    [IPC_CHANNELS.SESSION_UPDATE_NAME]: (name: string) => void;
+    [IPC_CHANNELS.SESSION_COMMIT_CONTROL]: (
+        intent: SemanticControlIntent,
+    ) => Promise<ControlCommitResult>;
+    [IPC_CHANNELS.SESSION_SEND_LIVE_CONTROL]: (
+        event: SessionControlApplyEvent,
+    ) => void;
+    [IPC_CHANNELS.SESSION_PLAYBACK_RUN]: (
+        bufferPath: string,
+        trigger: QueuedTrigger,
+    ) => Promise<SessionPlaybackRunResult>;
+    [IPC_CHANNELS.SESSION_PLAYBACK_STOP]: () => Promise<SessionPlaybackCommand>;
+    // Multiplayer session (push from main to renderer)
+    [IPC_CHANNELS.SESSION_ON_STATE]: (snapshot: SessionSnapshot) => void;
+    [IPC_CHANNELS.SESSION_ON_YJS_UPDATE]: (
+        event: SessionYjsUpdateEvent,
+    ) => void;
+    [IPC_CHANNELS.SESSION_ON_CURSOR]: (event: SessionCursorEvent) => void;
+    [IPC_CHANNELS.SESSION_ON_CONTROL_APPLY]: (
+        event: SessionControlApplyEvent,
+    ) => void;
+    [IPC_CHANNELS.SESSION_ON_PLAYBACK]: (
+        command: SessionPlaybackCommand,
+    ) => void;
+    [IPC_CHANNELS.SESSION_ON_FILE_SAVED]: (event: {
+        filePath: string;
+        content: string;
+    }) => void;
+    [IPC_CHANNELS.SESSION_ON_PATH_RENAMED]: (
+        event: SessionPathRenamedEvent,
+    ) => void;
+    [IPC_CHANNELS.SESSION_ON_PATH_DELETED]: (
+        event: SessionPathDeletedEvent,
+    ) => void;
 }
 
 /**
@@ -708,3 +911,11 @@ export type Promisify<T> = T extends (...args: any[]) => Promise<any>
     : T extends (...args: infer P) => infer R
       ? (...args: P) => Promise<R>
       : never;
+
+/** Sent to connect the renderer's language client to `shoreline-lsp`; the
+ *  reply on the same channel carries its transferred MessagePort. */
+export const LANGUAGE_SERVER_CONNECT_CHANNEL =
+    'modular:language-server:connect';
+
+/** The `type` of the window message carrying the language server's port. */
+export const LANGUAGE_SERVER_PORT_MESSAGE = 'modular:language-server-port';

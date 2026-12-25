@@ -44,7 +44,7 @@ fn get_params_cache() -> &'static Mutex<LruCache<(String, serde_json::Value), Ca
 /// If `with_cache` is false, skips the cache and always deserializes fresh for set_module_param / slider path.
 /// Slider interactions produce many intermediate values that would pollute
 /// the cache.
-pub fn deserialize_params(
+pub(crate) fn deserialize_params(
     module_type: &str,
     params: serde_json::Value,
     with_cache: bool,

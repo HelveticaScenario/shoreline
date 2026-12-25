@@ -25,6 +25,7 @@ fn test_valid_patch() {
 
         scopes: vec![],
         vu_meters: vec![],
+        ..Default::default()
     };
 
     assert!(validate_patch(&patch, &schemas).is_ok());
@@ -58,6 +59,7 @@ fn patch_with_vu_meter(spec: modular_core::types::VuMeterSpec) -> PatchGraph {
         module_id_remaps: None,
         scopes: vec![],
         vu_meters: vec![spec],
+        ..Default::default()
     }
 }
 
@@ -172,6 +174,7 @@ fn test_unknown_module_type() {
 
         scopes: vec![],
         vu_meters: vec![],
+        ..Default::default()
     };
 
     let result = validate_patch(&patch, &schemas);
@@ -214,6 +217,7 @@ fn test_cable_to_nonexistent_module() {
 
         scopes: vec![],
         vu_meters: vec![],
+        ..Default::default()
     };
 
     let result = validate_patch(&patch, &schemas);
@@ -260,6 +264,7 @@ fn test_cable_in_slice_tuple_to_nonexistent_module() {
 
         scopes: vec![],
         vu_meters: vec![],
+        ..Default::default()
     };
 
     let result = validate_patch(&patch, &schemas);
@@ -304,6 +309,7 @@ fn test_cable_to_invalid_port() {
 
         scopes: vec![],
         vu_meters: vec![],
+        ..Default::default()
     };
 
     let result = validate_patch(&patch, &schemas);
@@ -336,6 +342,7 @@ fn test_nested_signal_cable_to_nonexistent_module() {
 
         scopes: vec![],
         vu_meters: vec![],
+        ..Default::default()
     };
 
     let result = validate_patch(&patch, &schemas);
@@ -379,6 +386,7 @@ fn test_nested_signal_valid_cable_connection() {
 
         scopes: vec![],
         vu_meters: vec![],
+        ..Default::default()
     };
 
     assert!(validate_patch(&patch, &schemas).is_ok());
@@ -412,6 +420,7 @@ fn test_valid_cable_connection() {
 
         scopes: vec![],
         vu_meters: vec![],
+        ..Default::default()
     };
 
     assert!(validate_patch(&patch, &schemas).is_ok());
@@ -458,6 +467,7 @@ fn test_non_object_multibyte_params_reported_not_panicking() {
 
         scopes: vec![],
         vu_meters: vec![],
+        ..Default::default()
     };
 
     let errors = validate_patch(&patch, &schemas).unwrap_err();
@@ -485,6 +495,7 @@ fn test_duplicate_module_ids_rejected() {
 
         scopes: vec![],
         vu_meters: vec![],
+        ..Default::default()
     };
 
     let errors = validate_patch(&patch, &schemas).unwrap_err();
@@ -511,6 +522,7 @@ fn test_hidden_audio_in_id_rejected() {
 
         scopes: vec![],
         vu_meters: vec![],
+        ..Default::default()
     };
 
     let errors = validate_patch(&patch, &schemas).unwrap_err();
@@ -537,6 +549,7 @@ fn test_root_clock_id_requires_clock_type() {
 
         scopes: vec![],
         vu_meters: vec![],
+        ..Default::default()
     };
 
     let errors = validate_patch(&mk_patch("$noise"), &schemas).unwrap_err();
@@ -587,6 +600,7 @@ fn patch_with_buffer_ref(target_module: &str, port: &str) -> PatchGraph {
 
         scopes: vec![],
         vu_meters: vec![],
+        ..Default::default()
     }
 }
 
@@ -632,6 +646,7 @@ fn test_empty_patch_is_valid() {
 
         scopes: vec![],
         vu_meters: vec![],
+        ..Default::default()
     };
 
     assert!(validate_patch(&patch, &schemas).is_ok());
@@ -655,7 +670,70 @@ fn test_null_params_is_tolerated() {
 
         scopes: vec![],
         vu_meters: vec![],
+        ..Default::default()
     };
 
     assert!(validate_patch(&patch, &schemas).is_ok());
+}
+
+#[test]
+fn mixer_strips_that_cannot_be_gated_are_refused() {
+    use modular_core::types::{MixerStripSpec, PatchMixerSpec, StripKind};
+
+    let strip = |key: &str, kind, solo, group: Option<&str>, mute_module_id: &str| MixerStripSpec {
+        key: key.to_string(),
+        kind,
+        group: group.map(ToString::to_string),
+        mute: false,
+        solo,
+        mute_module_id: mute_module_id.to_string(),
+    };
+    let module = |id: &str, module_type: &str| ModuleSpec {
+        id: id.to_string(),
+        module_type: module_type.to_string(),
+        id_is_explicit: None,
+        skip_state_transfer: None,
+        params: json!({}),
+    };
+    let errors_of = |strips: Vec<MixerStripSpec>| -> Vec<String> {
+        let patch = PatchGraph {
+            modules: vec![module("mute", "$signal"), module("noise", "$noise")],
+            mixer: Some(PatchMixerSpec { strips }),
+            ..Default::default()
+        };
+        validate_patch(&patch, &schemas())
+            .err()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| e.message)
+            .collect()
+    };
+
+    let drums = strip("drums", StripKind::Group, false, None, "mute");
+    let kick = strip("kick", StripKind::Track, true, Some("drums"), "mute");
+    assert!(errors_of(vec![kick.clone(), drums]).is_empty());
+
+    for (strips, expected) in [
+        (vec![kick.clone()], "not a group"),
+        (
+            vec![strip("verb", StripKind::Bus, true, None, "mute")],
+            "cannot be soloed",
+        ),
+        (
+            vec![strip("a", StripKind::Track, false, None, "gone")],
+            "missing mute module 'gone'",
+        ),
+        (
+            vec![strip("a", StripKind::Track, false, None, "noise")],
+            "must be a $signal",
+        ),
+        (
+            vec![strip("a", StripKind::Track, false, None, "mute"); 2],
+            "Duplicate",
+        ),
+    ] {
+        let errors = errors_of(strips);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains(expected), "{errors:?}");
+    }
 }

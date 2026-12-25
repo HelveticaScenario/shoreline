@@ -2,8 +2,8 @@ import { describe, expect, test } from 'vitest';
 
 import referenceCategories from '@modular/core/referenceCategories.json';
 import schemas from '@modular/core/schemas.json';
-import { buildLibSource } from '../../../main/dsl/typescriptLibGen';
-import { formatDsl } from '../../../renderer/components/monaco/formattingProvider';
+import { buildDeclarations } from '../../../main/dsl/typescriptLibGen';
+import { formatDsl } from '../../../lsp/__tests__/formatDsl';
 import { dslModules } from '../dslModuleDocs';
 import { GLOBAL_ENTRIES } from '../globalDocs';
 import type { DocContent } from '../referenceDocs';
@@ -28,7 +28,7 @@ const DOCS: DocContent = {
             examples: [],
             table: {
                 columns: ['Form', 'Example', 'Gives'],
-                rows: [['`root[chord]`', "`'C[maj7]'`", 'the chord']],
+                rows: [['`root:chord`', "`'c3:M7'`", 'the chord']],
             },
             title: 'Syntax',
         },
@@ -39,7 +39,7 @@ const DOCS: DocContent = {
 describe('tableToCompactMarkdown', () => {
     test('one bullet per row, later columns labelled', () => {
         expect(tableToCompactMarkdown(DOCS.sections[0].table!)).toEqual([
-            "- `root[chord]` — `'C[maj7]'` · *Gives:* the chord",
+            "- `root:chord` — `'c3:M7'` · *Gives:* the chord",
         ]);
     });
 });
@@ -55,7 +55,7 @@ describe('renderDocContentJsDoc', () => {
             '',
             'A root, then a chord.',
             '',
-            "- `root[chord]` — `'C[maj7]'` · *Gives:* the chord",
+            "- `root:chord` — `'c3:M7'` · *Gives:* the chord",
             '',
             '```js',
             '// Pad',
@@ -165,7 +165,7 @@ test('every entry has well-formed docs', () => {
 });
 
 describe('docs in the generated lib and the reference', () => {
-    const lib = buildLibSource(schemas);
+    const lib = buildDeclarations(schemas).libSource;
 
     test('every entry carries its description and first example', () => {
         for (const { docs, name } of ENTRIES.filter((e) => inLib(e.name))) {

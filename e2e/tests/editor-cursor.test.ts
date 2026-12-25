@@ -10,7 +10,7 @@ import { test, expect, openUntitledBuffer } from '../fixtures';
 
 const SOURCE = [
     'const freq = 440',
-    'out: $sine($hz(freq))',
+    'out: $sine($hzToV(freq))',
     '',
     '// trailing line',
     '// another trailing line',
@@ -20,11 +20,6 @@ test.describe('editor caret', () => {
     test('stays put when Backspace and = are typed in quick succession', async ({
         window,
     }) => {
-        await window.waitForTimeout(3000);
-
-        const hasTestAPI = await window.evaluate(() => !!window.__TEST_API__);
-        test.skip(!hasTestAPI, '__TEST_API__ not available');
-
         await openUntitledBuffer(window);
         await window.evaluate((code) => {
             window.__TEST_API__!.setEditorValue(code);
@@ -32,14 +27,18 @@ test.describe('editor caret', () => {
         // A running patch keeps the scope/meter render loop busy, which is
         // the load under which stale values reach the editor.
         await window.evaluate(() => window.__TEST_API__!.executePatch());
-        await window.waitForTimeout(1000);
+        expect(
+            await window.evaluate(
+                () => window.__TEST_API__!.getLastPatchResult().success,
+            ),
+        ).toBe(true);
 
         // Caret just after `freq =` on line 1, i.e. before ` 440`.
         await window.evaluate(() => {
             const ed = (window as any).monaco.editor
                 .getEditors()
                 .find(
-                    (e: any) => e.getModel()?.getLanguageId() === 'javascript',
+                    (e: any) => e.getModel()?.getLanguageId() === 'typescript',
                 );
             ed.focus();
             ed.setPosition({ lineNumber: 1, column: 13 });
@@ -55,7 +54,7 @@ test.describe('editor caret', () => {
             const ed = (window as any).monaco.editor
                 .getEditors()
                 .find(
-                    (e: any) => e.getModel()?.getLanguageId() === 'javascript',
+                    (e: any) => e.getModel()?.getLanguageId() === 'typescript',
                 );
             return {
                 position: ed.getPosition(),

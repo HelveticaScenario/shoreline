@@ -11,11 +11,12 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use modular_core::dsp::get_params_deserializers;
-use modular_core::params::DeserializedParams;
 use modular_core::patch::Patch;
 use modular_core::types::ProcessingMode;
 use serde_json::json;
+
+mod common;
+use common::{insert, process_frame};
 
 struct CountingAllocator;
 
@@ -41,46 +42,20 @@ unsafe impl GlobalAlloc for CountingAllocator {
 #[global_allocator]
 static GLOBAL: CountingAllocator = CountingAllocator;
 
-/// Deserialize and construct the given modules into an unconnected `Patch`,
-/// mirroring what the app's main thread does before handing the patch to the
-/// audio thread (which then calls `connect_all`).
+/// The given modules constructed into an unconnected `Patch`, as the app's
+/// main thread builds it before handing it to the audio thread (which then
+/// calls `connect_all`).
 fn build_unconnected_patch(modules: Vec<(&str, &str, serde_json::Value)>) -> Patch {
-    let deserializers = get_params_deserializers();
-    let mut to_insert = Vec::with_capacity(modules.len());
-    for (id, module_type, params) in modules {
-        let cached = deserializers
-            .get(module_type)
-            .unwrap_or_else(|| panic!("no params deserializer for '{module_type}'"))(
-            params
-        )
-        .unwrap_or_else(|e| panic!("params deserialization for '{module_type}' failed: {e}"));
-        to_insert.push((
-            id.to_string(),
-            module_type.to_string(),
-            DeserializedParams {
-                params: cached.params,
-                lane_count: cached.lane_count,
-                f64_inputs: false,
-                channels: 1,
-            },
-            ProcessingMode::Block,
-        ));
-    }
-    let mut patch = Patch::new();
-    patch
-        .insert_modules(to_insert, 48000.0, 1)
-        .expect("insert_modules failed");
+    let (mut patch, _) = insert(
+        modules
+            .into_iter()
+            .map(|(id, module_type, params)| (id, module_type, params, ProcessingMode::Block)),
+        48000.0,
+        1,
+    )
+    .expect("insert_modules failed");
     patch.rebuild_message_listeners();
     patch
-}
-
-fn process_frame(patch: &Patch) {
-    for module in patch.sampleables.values() {
-        module.start_block();
-    }
-    for module in patch.sampleables.values() {
-        module.ensure_processed();
-    }
 }
 
 #[test]

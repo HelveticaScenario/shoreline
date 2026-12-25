@@ -335,6 +335,7 @@ impl Synthesizer {
         // when it arrives.
         drop(returning_engine);
         let bpm = self.state.transport_meter.read_bpm();
+        self.clear_staged_patch();
         let previous_state = std::mem::replace(&mut self.state, state);
         // The fresh AudioState starts with a zero profiling refcount, so reset
         // the process-global profiling flag to match. Otherwise switching audio
@@ -342,9 +343,15 @@ impl Synthesizer {
         // refcount able to clear it; the UI panel re-enables on its next open.
         modular_core::profiling::set_enabled(false);
 
-        if previous_state.transport_meter.read_link_enabled()
-            && let Err(error) = self.enable_link_at(bpm)
-        {
+        // Session clock and Ableton Link are mutually exclusive on the new engine.
+        let restore_link = self.link_enabled;
+        let restore_session = self.session_clock_config.take();
+        self.link_enabled = false;
+        if let Some(cfg) = restore_session {
+            if let Err(error) = self.set_session_clock(Some(cfg)) {
+                eprintln!("Session clock did not rejoin on the new streams: {}", error);
+            }
+        } else if restore_link && let Err(error) = self.enable_link_at(bpm) {
             eprintln!("Link did not rejoin on the new streams: {}", error);
         }
 

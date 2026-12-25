@@ -41,6 +41,7 @@ export const stripes: VideoGraph = {
     ],
     histories: [],
     output: 'out',
+    playheads: [],
     sources: [],
     scopes: [],
     previews: [],

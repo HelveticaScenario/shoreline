@@ -1,5 +1,6 @@
 import type { editor } from 'monaco-editor';
 import type { ModelRanges } from '../../app/modelAnchors';
+import { tokens } from '../../design';
 import type { VideoPreviewZone } from '../../types/editor';
 import { subscribePreviewFrames } from '../../video/previewFrames';
 import { drawPreview } from '../../video/previewViews';
@@ -50,8 +51,8 @@ export function createVideoPreviewViewZones({
         const canvas = document.createElement('canvas');
         canvas.className = 'video-preview-canvas';
         canvas.style.height = `${height - PANEL_PADDING}px`;
-        canvas.style.background = '#000';
-        canvas.style.border = '1px solid rgba(255, 255, 255, 0.15)';
+        canvas.style.background = tokens.color.bg.canvas;
+        canvas.style.border = `1px solid ${tokens.color.viz.previewBorder}`;
         canvas.style.boxSizing = 'border-box';
 
         const container = document.createElement('div');

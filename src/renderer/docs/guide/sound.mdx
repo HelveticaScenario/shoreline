@@ -13,7 +13,7 @@ Wherever a module wants a pitch, you can write it in any of these ways:
 
 ```js
 note: $saw('a3')
-chord: $saw('c3:m7')
+chord: $saw('c3:m7').track({ gain: 4.5 })
 ```
 
 A chord or scale plays each of its notes on a voice of its own. Everything
@@ -42,7 +42,7 @@ between two notes:
 
 ```js
 const sweep = $sine('0.25hz').range('c4', 'c7')
-pad: $saw('c3:M9').lpf(sweep, 2)
+pad: $saw('c3:M9').lpf(sweep, 2).track({ gain: 4 })
 ```
 
 `.range(low, high)` rescales a signal so that it swings between two values,

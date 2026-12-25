@@ -1,0 +1,94 @@
+/* The flash's color animates on the editor root, not on the decoration:
+   Monaco rebuilds decoration elements whenever it redraws a line, which would
+   restart an animation placed on them. */
+@property --shoreline-slot-flash {
+    syntax: '<color>';
+    inherits: true;
+    initial-value: transparent;
+}
+
+.shoreline-slot-flash {
+    animation: shoreline-slot-flash var(--shoreline-slot-flash-duration) linear
+        forwards;
+}
+
+@keyframes shoreline-slot-flash {
+    0%,
+    30% {
+        --shoreline-slot-flash: var(--tint-slot-flash);
+        animation-timing-function: ease-in-out;
+    }
+    100% {
+        --shoreline-slot-flash: transparent;
+    }
+}
+
+.shoreline-slot-diff-updated {
+    background-color: var(--shoreline-slot-flash);
+}
+
+.shoreline-dirty-span {
+    box-sizing: border-box;
+    border-top: 1px solid transparent;
+    border-bottom: 1px solid transparent;
+    background-clip: padding-box;
+    border-radius: var(--radius-md);
+}
+
+.shoreline-dirty-span--self {
+    background-color: var(--tint-dirty-self-bg);
+    outline: 1px solid var(--tint-dirty-self-border);
+    outline-offset: -1px;
+}
+
+.shoreline-dirty-span--other {
+    background-color: var(--tint-dirty-other-bg);
+    outline: 1px solid var(--tint-dirty-other-border);
+    outline-offset: -1px;
+}
+
+.shoreline-dirty-span--orphaned {
+    background-color: var(--tint-dirty-orphaned-bg);
+    outline: 1px solid var(--tint-dirty-orphaned-border);
+    outline-offset: -1px;
+}
+
+.shoreline-dirty-span--unclaimed {
+    background-color: var(--tint-dirty-unclaimed-bg);
+    outline: 1px solid var(--tint-dirty-unclaimed-border);
+    outline-offset: -1px;
+}
+
+.shoreline-dirty-removed {
+    border-radius: var(--radius-sm);
+    font-size: var(--text-sm);
+    font-style: italic;
+    margin-left: 3px;
+    padding: 0 3px;
+    text-decoration: line-through;
+    pointer-events: none;
+}
+
+.shoreline-dirty-removed--self {
+    background-color: var(--tint-dirty-self-bg);
+    color: var(--session-accent);
+    outline: 1px dashed var(--tint-dirty-self-border);
+}
+
+.shoreline-dirty-removed--other {
+    background-color: var(--tint-dirty-other-bg);
+    color: var(--session-warning);
+    outline: 1px dashed var(--tint-dirty-other-border);
+}
+
+.shoreline-dirty-removed--orphaned {
+    background-color: var(--tint-dirty-orphaned-bg);
+    color: var(--session-orphaned);
+    outline: 1px dashed var(--tint-dirty-orphaned-border);
+}
+
+.shoreline-dirty-removed--unclaimed {
+    background-color: var(--tint-dirty-unclaimed-bg);
+    color: var(--text-secondary);
+    outline: 1px dashed var(--tint-dirty-unclaimed-border);
+}

@@ -9,22 +9,14 @@ import {
     type EqSectionValues,
     typeHasGain,
 } from './eqMath';
+import { tokens } from '../design';
 import type { EqSectionView } from './eqPanelModel';
 
-export const NODE_RADIUS = 7;
-const HIT_RADIUS = 11;
+export const NODE_RADIUS = 8;
+const HIT_RADIUS = 12;
 
 /** Per-section node colors, by section index. */
-export const SECTION_COLORS = [
-    '#f0a04b',
-    '#5fb3f0',
-    '#d47fd8',
-    '#9fd94f',
-    '#f06a6a',
-    '#e8d26a',
-    '#6ae0c8',
-    '#b49cf5',
-];
+export const SECTION_COLORS = tokens.color.viz.eqBands;
 
 export interface EqGeometry {
     width: number;

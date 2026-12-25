@@ -15,8 +15,6 @@ export interface PerformanceViewSettings {
     lineHeight: number;
     ligatures: boolean;
     lineNumbers: boolean;
-    /** Theme id for the code's colors; null follows the editor's theme. */
-    themeId: string | null;
     /** How quickly the view scrolls to where it should be, 0 to 1; see {@link scrollEaseMs}. */
     scrollSpeed: number;
 }
@@ -31,7 +29,6 @@ export const DEFAULT_PERFORMANCE_VIEW: PerformanceViewSettings = {
     lineHeight: 1.4,
     lineNumbers: false,
     scrollSpeed: 0.5,
-    themeId: null,
 };
 
 /** Scroll easing time constants, in milliseconds, at the slowest and fastest speeds short of instant. */
@@ -65,6 +62,5 @@ export function performanceViewSettings(
         lineHeight: config.performanceLineHeight ?? d.lineHeight,
         lineNumbers: config.performanceLineNumbers ?? d.lineNumbers,
         scrollSpeed: config.performanceScrollSpeed ?? d.scrollSpeed,
-        themeId: config.performanceTheme ?? d.themeId,
     };
 }

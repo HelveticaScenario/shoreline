@@ -30,12 +30,6 @@ describe('BaseCollection.pipe', () => {
         expect(result).toBe(42);
     });
 
-    test('with one array returns a Collection', () => {
-        const col = new BaseCollection<ModuleOutput>(...makeOutput().items);
-        const result = col.pipe((_self, _val) => makeOutput(), [10, 20]);
-        expect(result).toBeInstanceOf(Collection);
-    });
-
     test('with one array returns Collection with item count equal to array length', () => {
         const col = new BaseCollection<ModuleOutput>(...makeOutput().items);
         const result = col.pipe((_self, _val) => makeOutput(), [10, 20, 30]);

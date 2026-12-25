@@ -10,6 +10,7 @@
 import { parseTree, type Node } from 'jsonc-parser';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import type { editor } from 'monaco-editor';
+import { rangeOfSpan } from './positions';
 import { parseWhen } from '../../keybindings/whenParser';
 
 const MARKER_OWNER = 'keybindings-when';
@@ -79,15 +80,13 @@ function refreshMarkers(monaco: Monaco, model: editor.ITextModel): void {
     const markers: editor.IMarkerData[] = validateWhenClauses(
         model.getValue(),
     ).map((d) => {
-        const start = model.getPositionAt(d.offset);
-        const end = model.getPositionAt(d.offset + d.length);
         return {
             severity: monaco.MarkerSeverity.Warning,
             message: d.message,
-            startLineNumber: start.lineNumber,
-            startColumn: start.column,
-            endLineNumber: end.lineNumber,
-            endColumn: end.column,
+            ...rangeOfSpan(model, {
+                end: d.offset + d.length,
+                start: d.offset,
+            }),
         };
     });
     monaco.editor.setModelMarkers(model, MARKER_OWNER, markers);

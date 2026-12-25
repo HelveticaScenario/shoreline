@@ -10,7 +10,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { ElectronApplication } from 'playwright';
-import { test, expect } from '../fixtures';
+import { test, expect, readAppConfig } from '../fixtures';
 import { compareVersions } from '../../src/shared/releaseNotes';
 
 const INSTALLED_VERSION = '0.0.130';
@@ -181,19 +181,15 @@ test.describe('release notes', () => {
         electronApp,
         window,
     }) => {
-        await window.waitForTimeout(1500);
-        await expect(window.locator('.release-notes-panel')).toHaveCount(0);
-
-        const userData = await electronApp.evaluate(({ app }) =>
-            app.getPath('userData'),
-        );
         const version = await electronApp.evaluate(({ app }) =>
             app.getVersion(),
         );
-        const config = JSON.parse(
-            fs.readFileSync(path.join(userData, 'config.json'), 'utf8'),
-        );
-        expect(config.lastSeenVersion).toBe(version);
+        await expect
+            .poll(
+                async () => (await readAppConfig(electronApp))?.lastSeenVersion,
+            )
+            .toBe(version);
+        await expect(window.locator('.release-notes-panel')).toHaveCount(0);
     });
 
     test('an update shows the notes of every newer release', async ({

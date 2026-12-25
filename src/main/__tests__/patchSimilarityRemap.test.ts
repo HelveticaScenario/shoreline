@@ -164,7 +164,7 @@ describe('reconcilePatchBySimilarity', () => {
         expect(moduleIdRemap).toEqual({ a: 'x', b: 'y' });
     });
 
-    test('stress test large graph', () => {
+    test('remaps every module of a 300-module shuffled graph to its counterpart', () => {
         const N = 150;
         const perm = (i: number) => (i * 73) % N;
 
@@ -226,14 +226,12 @@ describe('reconcilePatchBySimilarity', () => {
             matchThreshold: 0.95,
         });
 
-        expect(Object.keys(moduleIdRemap).length).toBe(2 * N);
-
-        expect(moduleIdRemap['a0']).toBe('s0');
-        expect(moduleIdRemap['ga0']).toBe('g0');
-        expect(moduleIdRemap['a1']).toBe(`s${perm(1)}`);
-        expect(moduleIdRemap['ga1']).toBe(`g${perm(1)}`);
-        expect(moduleIdRemap[`a${N - 1}`]).toBe(`s${perm(N - 1)}`);
-        expect(moduleIdRemap[`ga${N - 1}`]).toBe(`g${perm(N - 1)}`);
+        const expected: Record<string, string> = {};
+        for (let i = 0; i < N; i++) {
+            expected[`a${i}`] = `s${perm(i)}`;
+            expected[`ga${i}`] = `g${perm(i)}`;
+        }
+        expect(moduleIdRemap).toEqual(expected);
     });
 
     describe('buffer_ref support', () => {
@@ -504,6 +502,64 @@ describe('reconcilePatchBySimilarity', () => {
             expect(moduleIdRemap['buf-long']).toBe('buf-l');
             expect(moduleIdRemap['dr-1']).toBe('dr-a');
             expect(moduleIdRemap['dr-2']).toBe('dr-b');
+        });
+    });
+
+    describe('bindings', () => {
+        const chain = (binding: string, freq: number) => [
+            {
+                id: `${binding}/$saw-1`,
+                moduleType: '$saw',
+                params: { freq },
+            },
+            {
+                id: `${binding}/$lpf-1`,
+                moduleType: '$lpf',
+                params: {
+                    input: {
+                        module: `${binding}/$saw-1`,
+                        port: 'output',
+                        type: 'cable',
+                    },
+                },
+            },
+        ];
+
+        test('state never moves between bindings both patches have', () => {
+            const current = graph({
+                modules: [...chain('bass', 1), ...chain('lead', 2)],
+            });
+            const desired = graph({
+                modules: [...chain('bass', 2), ...chain('lead', 1)],
+            });
+
+            const { moduleIdRemap } = reconcilePatchBySimilarity(
+                desired,
+                current,
+                { matchThreshold: 0.1 },
+            );
+
+            expect(moduleIdRemap).toEqual({});
+        });
+
+        test('a renamed binding keeps its modules', () => {
+            const current = graph({
+                modules: [...chain('bass', 1), ...chain('drums', 3)],
+            });
+            const desired = graph({
+                modules: [...chain('lead', 1), ...chain('drums', 3)],
+            });
+
+            const { moduleIdRemap } = reconcilePatchBySimilarity(
+                desired,
+                current,
+                { ambiguityMargin: 0.05, matchThreshold: 0.5 },
+            );
+
+            expect(moduleIdRemap).toEqual({
+                'bass/$lpf-1': 'lead/$lpf-1',
+                'bass/$saw-1': 'lead/$saw-1',
+            });
         });
     });
 });

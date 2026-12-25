@@ -1,75 +1,53 @@
 /**
- * Tests for `ui: true` EQ panel emission: the panel defs beside the patch,
+ * Tests for EQ panel emission: the panel defs beside the patch,
  * their source anchors, and the headless spectrum scopes inside it.
  */
 
 import { describe, expect, test } from 'vitest';
-import schemas from '@modular/core/schemas.json';
-import { FIRST_LINE_COLUMN_OFFSET } from '../../../shared/dsl/spanTypes';
 import { EQ_SPECTRUM_MS_PER_FRAME } from '../../../shared/dsl/eqPanelTypes';
 import type { ScopeWithLocation } from '../GraphBuilder';
-import { type DSLExecutionResult, executePatchScript } from '../executor';
-
-function exec(source: string): DSLExecutionResult {
-    return executePatchScript(source, schemas, {
-        sampleRate: 48_000,
-        workspaceRoot: '/workspace',
-    });
-}
-
-/** Text starting at a captured (V8, 1-based) source location. */
-function textAt(source: string, loc: { line: number; column: number }) {
-    const line = source.split('\n')[loc.line - 1];
-    const column =
-        loc.line === 1 ? loc.column - FIRST_LINE_COLUMN_OFFSET : loc.column;
-    return line.slice(column - 1);
-}
+import { runPatch } from './runPatch';
 
 describe('eq panels', () => {
-    test('ui: true emits a panel anchored at the $eq callee', () => {
+    test('a panel sits at each $eq callee unless ui: false', () => {
         const source = `const sig = $saw('c2')
 out: $eq(sig, {
     sections: [{ type: 'lowShelf', freq: '150hz', gain: 3 }],
-    ui: true,
+    adaptiveQ: false,
 })
-out2: $eq(sig, { sections: [{ freq: 0 }] })`;
-        const result = exec(source);
+out2: $eq(sig, { sections: [{ freq: 0 }], ui: false })`;
+        const result = runPatch(source);
         expect(result.eqPanels).toHaveLength(1);
         const [panel] = result.eqPanels;
         expect(panel.key).toBe(`eq:${panel.moduleId}`);
         expect(panel.sourceLocation).toEqual(panel.zoneLocation);
-        expect(textAt(source, panel.sourceLocation!)).toMatch(
-            /^\$eq\(sig, \{$/,
+        expect(source.slice(panel.sourceLocation!.offset)).toMatch(
+            /^\$eq\(sig, \{\n/,
         );
 
         const module = result.patch.modules.find(
             (m) => m.id === panel.moduleId,
         )!;
         expect(module.moduleType).toBe('$eq');
-        expect(module.params.ui).toBe(true);
 
-        const key =
-            `${panel.zoneLocation!.line}:${panel.zoneLocation!.column}` as const;
-        expect(result.callSiteSpans.get(key)).toEqual({
-            endLine: 5,
-            startLine: 2,
-        });
+        expect(panel.zoneLocation!.line).toBe(2);
+        expect(result.callEndLines[panel.zoneLocation!.offset]).toBe(5);
     });
 
     test('anchors on line 1 too', () => {
         const source = `out: $eq($saw('c2'), { ui: true })`;
-        const [panel] = exec(source).eqPanels;
-        expect(textAt(source, panel.sourceLocation!)).toMatch(/^\$eq\(/);
+        const [panel] = runPatch(source).eqPanels;
+        expect(source.slice(panel.sourceLocation!.offset)).toMatch(/^\$eq\(/);
     });
 
     test('the chain form anchors at its eq method name', () => {
         const source = `out: $saw('c2').eq({ ui: true })`;
-        const [panel] = exec(source).eqPanels;
-        expect(textAt(source, panel.sourceLocation!)).toMatch(/^eq\(\{/);
+        const [panel] = runPatch(source).eqPanels;
+        expect(source.slice(panel.sourceLocation!.offset)).toMatch(/^eq\(\{/);
     });
 
     test('a shared list gets a headless full-rate scope on lane 0', () => {
-        const result = exec(
+        const result = runPatch(
             `out: $eq($saw(['c2', 'c3']), { sections: [{ freq: 0 }], ui: true })`,
         );
         const [panel] = result.eqPanels;
@@ -90,7 +68,7 @@ out2: $eq(sig, { sections: [{ freq: 0 }] })`;
     });
 
     test('per-lane lists get one feed per list lane', () => {
-        const result = exec(`out: $eq($saw('c2'), {
+        const result = runPatch(`out: $eq($saw('c2'), {
             sections: [[{ freq: 0 }], [{ freq: 1 }]],
             ui: true,
         })`);
@@ -103,7 +81,7 @@ out2: $eq(sig, { sections: [{ freq: 0 }] })`;
     });
 
     test('eqs sharing a call site keep zone placement but are not editable', () => {
-        const result = exec(`
+        const result = runPatch(`
             const band = (s) => $eq(s, { ui: true })
             out: band($saw('c2'))
             out2: band($saw('c3'))
@@ -115,9 +93,9 @@ out2: $eq(sig, { sections: [{ freq: 0 }] })`;
         }
     });
 
-    test('no ui, no panels or feeds', () => {
-        const result = exec(
-            `out: $eq($saw('c2'), { sections: [{ freq: 0 }] })`,
+    test('ui: false, no panels or feeds', () => {
+        const result = runPatch(
+            `out: $eq($saw('c2'), { sections: [{ freq: 0 }], ui: false })`,
         );
         expect(result.eqPanels).toEqual([]);
         expect(
