@@ -1,0 +1,330 @@
+/**
+ * Whose each edit to a shared patch is, and what each performer's update plays.
+ *
+ * What plays is text, and every edit since is a change to a stretch of it, held
+ * by one performer. Nothing here reads the language, so all of it holds for any
+ * text, whether or not it parses.
+ *
+ * `type`, `play` and `move` are the only ways to a new state. What they
+ * guarantee is proved in `proof/session.dfy`, about functions that do the same:
+ * change the two together, and run `pnpm prove`.
+ */
+
+/** The playing text from `from` up to `to` reads as `text`, by `owner`. */
+export interface Change {
+    readonly from: number;
+    readonly to: number;
+    readonly text: string;
+    readonly owner: string;
+}
+
+export interface State {
+    readonly playing: string;
+    /** In order and apart, though several can start at one place. */
+    readonly changes: readonly Change[];
+    /** As they were, those in code that someone else deleted. */
+    readonly taken: readonly Change[];
+}
+
+/** `text` takes the place of the text everyone sees from `start` up to `end`. */
+export interface TextEdit {
+    readonly start: number;
+    readonly end: number;
+    readonly text: string;
+}
+
+/** Choices about an edit that no guarantee depends on. */
+export interface Habits {
+    /** Whether the edit, right beside a change, is made in it. */
+    readonly joins: (change: Change) => boolean;
+    /** Whether the edit goes before a deletion made where it is. */
+    readonly precedes: (change: Change) => boolean;
+    /** Where what the edit starts and ends in does so in the playing text. */
+    readonly floor: (at: number) => number;
+    readonly ceiling: (at: number) => number;
+}
+
+type Pick = (change: Change) => boolean;
+
+/** Whether changes are in order, apart, and between `at` and `end`. */
+export function fits(cs: readonly Change[], at: number, end: number): boolean {
+    let last = at;
+    for (const { from, to } of cs) {
+        if (from < last || to < from) {
+            return false;
+        }
+        last = to;
+    }
+    return last <= end;
+}
+
+/** The playing text from `at` up to `end` with changes made. */
+export function read(
+    playing: string,
+    cs: readonly Change[],
+    at: number,
+    end: number,
+): string {
+    let text = '';
+    let last = at;
+    for (const change of cs) {
+        text += playing.slice(last, change.from) + change.text;
+        last = change.to;
+    }
+    return text + playing.slice(last, end);
+}
+
+/** How much longer changes make the text. */
+export const growth = (cs: readonly Change[]): number =>
+    cs.reduce((sum, { from, text, to }) => sum + text.length - (to - from), 0);
+
+/** The text everyone sees. */
+export const textOf = ({ changes, playing }: State): string =>
+    read(playing, changes, 0, playing.length);
+
+/** What plays with the changes `pick` picks made. */
+export const updateOf = ({ changes, playing }: State, pick: Pick): string =>
+    read(playing, changes.filter(pick), 0, playing.length);
+
+/** A change, unless it reads as what plays. */
+const unless = (playing: string, change: Change): Change[] =>
+    change.text === playing.slice(change.from, change.to) ? [] : [change];
+
+/** Where changes in a row stop, or `at` if there are none. */
+const stop = (cs: readonly Change[], at: number): number => cs.at(-1)?.to ?? at;
+
+/** The changes before an edit, those it is made in, and those after it. */
+export interface Around {
+    readonly left: readonly Change[];
+    readonly mid: readonly Change[];
+    readonly right: readonly Change[];
+    /** What the edit changes, in the playing text and in what everyone sees. */
+    readonly from: number;
+    readonly to: number;
+    readonly a: number;
+    readonly b: number;
+}
+
+export function around(
+    { changes: cs, playing }: State,
+    { end, start }: TextEdit,
+    habits: Habits,
+): Around {
+    let i = 0;
+    let before = 0;
+    for (; i < cs.length; i++) {
+        const first = cs[i].from + before;
+        const last = first + cs[i].text.length;
+        const isPast =
+            last < start ||
+            (last === start &&
+                !habits.joins(cs[i]) &&
+                !(first === end && habits.precedes(cs[i])));
+        if (!isPast) {
+            break;
+        }
+        before += growth([cs[i]]);
+    }
+    let j = cs.length;
+    let within = growth(cs.slice(i));
+    for (; j > i; j--) {
+        const change = cs[j - 1];
+        const first = change.from + before + within - growth([change]);
+        const isPast = first > end || (first === end && !habits.joins(change));
+        if (!isPast) {
+            break;
+        }
+        within -= growth([change]);
+    }
+    const left = cs.slice(0, i);
+    const mid = cs.slice(i, j);
+    const right = cs.slice(j);
+    const least = stop(left, 0);
+    const most = right.at(0)?.from ?? playing.length;
+    const isIn = mid.length > 0;
+    const from0 = isIn ? Math.min(start - before, mid[0].from) : start - before;
+    const to0 = isIn
+        ? Math.max(end - before - within, stop(mid, 0))
+        : end - before;
+    const from = Math.max(least, Math.min(from0, habits.floor(from0)));
+    const to = Math.min(most, Math.max(to0, habits.ceiling(to0)));
+    return {
+        a: from + before,
+        b: to + before + within,
+        from,
+        left,
+        mid,
+        right,
+        to,
+    };
+}
+
+/**
+ * An edit by `author`. It becomes one change with every change it is made in,
+ * and takes in the whole of what it starts and ends in, but never any of a
+ * change it is not made in.
+ */
+export function edit(
+    state: State,
+    made: TextEdit,
+    author: string,
+    habits: Habits,
+): State {
+    const { playing } = state;
+    const live = textOf(state);
+    const { a, b, from, left, right, to } = around(state, made, habits);
+    const text =
+        live.slice(a, made.start) + made.text + live.slice(made.end, b);
+    return {
+        ...state,
+        changes: [
+            ...left,
+            ...unless(playing, { from, owner: author, text, to }),
+            ...right,
+        ],
+    };
+}
+
+const isSame = (one: Change, other: Change): boolean =>
+    one.from === other.from &&
+    one.to === other.to &&
+    one.text === other.text &&
+    one.owner === other.owner;
+
+const has = (cs: readonly Change[], change: Change): boolean =>
+    cs.some((each) => isSame(each, change));
+
+/** The changes that an edit is neither in nor right beside. */
+export function apart(
+    { changes }: State,
+    { end, start }: TextEdit,
+): readonly Change[] {
+    let shift = 0;
+    return changes.filter((change) => {
+        const first = change.from + shift;
+        shift += growth([change]);
+        return first + change.text.length < start || end < first;
+    });
+}
+
+/**
+ * Whether `told` is another way to tell `plain`, which an edit to `state` by
+ * `author` left. The text is the same, others keep every change that the edit
+ * is not beside, and nobody holds one that was not theirs.
+ */
+export function isFair(
+    state: State,
+    made: TextEdit,
+    author: string,
+    plain: State,
+    told: State,
+): boolean {
+    const isTheirs = ({ owner }: Change) => owner !== author;
+    const theirs = told.changes.filter(isTheirs);
+    const kept = apart(state, made).filter(isTheirs);
+    const still = theirs.filter((change) => has(kept, change));
+    return (
+        told.playing === state.playing &&
+        fits(told.changes, 0, state.playing.length) &&
+        textOf(told) === textOf(plain) &&
+        still.length === kept.length &&
+        still.every((change, i) => isSame(change, kept[i])) &&
+        theirs.every(
+            (change) => has(state.changes, change) || has(state.taken, change),
+        )
+    );
+}
+
+/** Whether `change` deletes the code that `other` is in. */
+const covers = (change: Change, other: Change): boolean =>
+    change.text === '' && change.from <= other.from && other.to <= change.to;
+
+/** An edit by `author`, told as `arrange` tells it if that is fair. */
+export function type(
+    state: State,
+    made: TextEdit,
+    author: string,
+    habits: Habits,
+    arrange: (plain: State) => State,
+): State {
+    const plain = edit(state, made, author, habits);
+    const told = arrange(plain);
+    const { changes } = isFair(state, made, author, plain, told) ? told : plain;
+    return {
+        changes,
+        playing: state.playing,
+        taken: [
+            ...state.taken,
+            ...state.changes.filter(({ owner }) => owner !== author),
+        ].filter(
+            (change) =>
+                !has(changes, change) &&
+                changes.some((each) => covers(each, change)),
+        ),
+    };
+}
+
+/** The changes `pick` picks play. */
+export function play(state: State, pick: Pick): State {
+    const rest: Change[] = [];
+    const taken: Change[] = [];
+    let shift = 0;
+    for (const change of state.changes) {
+        if (pick(change)) {
+            shift += growth([change]);
+        } else {
+            const inside = state.taken.filter((each) => covers(change, each));
+            rest.push(moved(change, shift));
+            taken.push(...inside.map((each) => moved(each, shift)));
+        }
+    }
+    return { changes: rest, playing: updateOf(state, pick), taken };
+}
+
+const moved = (change: Change, shift: number): Change =>
+    shift === 0
+        ? change
+        : { ...change, from: change.from + shift, to: change.to + shift };
+
+/**
+ * A control moves: what plays from `f` up to `t` is `x` from then on. Where the
+ * text everyone sees reads otherwise, that is a change by whoever holds it, or
+ * else by `owner`.
+ */
+export function move(
+    { changes: cs, playing, taken }: State,
+    [f, t]: readonly [number, number],
+    x: string,
+    owner: string,
+): State {
+    let i = 0;
+    while (i < cs.length && cs[i].to <= f) {
+        i++;
+    }
+    let j = i;
+    while (j < cs.length && cs[j].from < t) {
+        j++;
+    }
+    const mid = cs.slice(i, j);
+    const from = Math.min(f, mid.at(0)?.from ?? f);
+    const to = Math.max(t, stop(mid, t));
+    const next = playing.slice(0, f) + x + playing.slice(t);
+    const shift = x.length - (t - f);
+    const change: Change = {
+        from,
+        owner: mid.at(-1)?.owner ?? owner,
+        text: read(playing, mid, from, to),
+        to: to + shift,
+    };
+    return {
+        changes: [
+            ...cs.slice(0, i),
+            ...unless(next, change),
+            ...cs.slice(j).map((each) => moved(each, shift)),
+        ],
+        playing: next,
+        taken: taken.flatMap((each) =>
+            each.to <= f ? [each] : each.from >= t ? [moved(each, shift)] : [],
+        ),
+    };
+}

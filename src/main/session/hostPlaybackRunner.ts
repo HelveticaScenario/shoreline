@@ -10,6 +10,7 @@ import {
     lookupManifestEntry,
 } from './assetHelpers';
 import { reportRunActivity } from '../runActivity';
+import type { Moment } from './changes/moments';
 import type { HostAssetBarrier } from './hostAssetBarrier';
 import type { HostAssetStore } from './hostAssetStore';
 import type { HostControlCommitQueue } from './hostControlQueue';
@@ -19,7 +20,6 @@ import type { HostPlaybackController } from './hostPlayback';
 import type { HostSlotClaims } from './hostSlotClaims';
 import { type AskedRun, composeAsked } from './hostUpdate';
 import { normalizeRelativePath } from './hostWorkspaceFs';
-import type { BufferMoment } from './sharedBuffers';
 import { matchesOrUnder } from './sessionPathMaps';
 import type { SessionHostBridge } from './sessionTypesInternal';
 import type { WorkspaceDocStore } from './workspaceDoc';
@@ -75,6 +75,8 @@ function matchManifestEntries(
 /** An update a performer asked for that has not settled. */
 class RunRequest {
     path: string | null = null;
+    /** The text it is of, if its buffer played when it was asked for. */
+    moment: Moment | null = null;
     isCancelled = false;
     private settle!: () => void;
     /** Resolves once the request no longer holds up those after it. */
@@ -198,11 +200,14 @@ export class HostPlaybackRunner {
             request.path = normalized;
             // The run plays the text as it is here; what is typed while it
             // waits, validates and the guests prepare is for the next run.
-            const asked = await this.readBuffer(normalized, assertCurrent);
+            const source = await this.readBuffer(normalized, assertCurrent);
+            request.moment = this.deps.slotClaims.momentOf(normalized);
             await Promise.all(earlier.map(({ settled }) => settled));
             assertCurrent();
+            request.moment ??= this.deps.slotClaims.momentOf(normalized);
+            const { moment } = request;
             return await this.runCurrent(
-                { ...asked, normalized, senderId, trigger, withNeeds },
+                { moment, normalized, senderId, source, trigger, withNeeds },
                 isCurrent,
                 assertCurrent,
             );
@@ -212,6 +217,7 @@ export class HostPlaybackRunner {
             }
             throw err;
         } finally {
+            this.deps.slotClaims.forgetMoment(request.moment);
             if (!request.isCancelled) {
                 this.requests = this.requests.filter((r) => r !== request);
                 this.deps.playback.forgetPrepared();
@@ -223,8 +229,8 @@ export class HostPlaybackRunner {
     private async readBuffer(
         normalized: string,
         assertCurrent: () => void,
-    ): Promise<{ moment: BufferMoment | null; source: string }> {
-        const { controlQueue, docs, files, slotClaims } = this.deps;
+    ): Promise<string> {
+        const { controlQueue, docs, files } = this.deps;
         await controlQueue.drain();
         assertCurrent();
         let source = docs.getContent(normalized);
@@ -233,7 +239,7 @@ export class HostPlaybackRunner {
             assertCurrent();
             source = docs.getContent(normalized) ?? loaded.content;
         }
-        return { moment: slotClaims.momentOf(normalized, source), source };
+        return source;
     }
 
     private async runCurrent(
@@ -289,7 +295,7 @@ export class HostPlaybackRunner {
             prepared,
         );
         deps.controlQueue.clearBuffer(normalized);
-        deps.slotClaims.settleCommittedRun(normalized, update?.update ?? null);
+        deps.slotClaims.settleCommittedRun(asked);
         return command;
     }
 

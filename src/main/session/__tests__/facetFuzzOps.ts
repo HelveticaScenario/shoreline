@@ -334,6 +334,7 @@ export class FuzzDriver {
                     text(b) + text(a),
                 );
                 t.liveOrder.splice(i, 2, b, a);
+                t.swapped = [a, b];
                 // Both modules are retyped, so neither earlier edit can be undone.
                 for (const x of [a, b]) {
                     const key = unitKey.mod(t, x);
@@ -368,12 +369,13 @@ export class FuzzDriver {
                     before: new Map(
                         dirtyUnits(m)
                             .filter((u) => u.track === t)
-                            // Adding to code that never played takes it over.
+                            // Whoever fixes what one performer typed and broke
+                            // takes it over, as they do code that never played.
                             .filter(
                                 ({ key }) =>
                                     key !== unitKey.mod(t, name) ||
-                                    ((op.unclosed || !m.retyped.has(key)) &&
-                                        t.mods.get(name)!.committed !== null),
+                                    (t.mods.get(name)!.committed !== null &&
+                                        m.owners.get(key) !== p),
                             )
                             .map((u) => [
                                 u.key,
@@ -442,27 +444,17 @@ export class FuzzDriver {
         );
         if (broken.style === 'unclosed') {
             this.edit(p, start, 0, `${val})`);
+        } else if (mod.live === val) {
+            this.edit(p, start + val.length, 2, '');
         } else {
             this.edit(p, start, mod.live!.length + 2, val);
         }
         const key = unitKey.mod(t, broken.mod);
-        if (mod.live !== val) {
-            this.retype(key, val === mod.committed);
-        }
         mod.live = val;
         touch(this.model, key, p);
         settleFixedTrack(this.model, t);
         this.endLocalOp(p, { kind: 'opaque' });
         return `${p} fixes .${broken.mod}(${val}) in ${t.spec.name}`;
-    }
-
-    /** Notes that a value was typed anew, unless as it plays. */
-    private retype(key: string, isAsPlayed: boolean) {
-        if (isAsPlayed) {
-            this.model.retyped.delete(key);
-        } else {
-            this.model.retyped.add(key);
-        }
     }
 
     private valueEdit(
@@ -475,14 +467,12 @@ export class FuzzDriver {
             key: string;
             pool: string[];
             get: () => string;
-            played: () => string | null;
             set: (v: string) => void;
         };
         const targets: Target[] = [
             {
                 get: () => m.constVal.live,
                 key: unitKey.const,
-                played: () => m.constVal.committed,
                 pool: CONST_POOL,
                 seg: 'const:val',
                 set: (v) => {
@@ -494,7 +484,6 @@ export class FuzzDriver {
             targets.push({
                 get: () => t.src.live,
                 key: unitKey.src(t),
-                played: () => t.src.committed,
                 pool: t.spec.srcPool,
                 seg: `${t.spec.name}:src`,
                 set: (v) => {
@@ -509,7 +498,6 @@ export class FuzzDriver {
                 targets.push({
                     get: () => mod.live!,
                     key: unitKey.mod(t, name),
-                    played: () => mod.committed,
                     pool: PARAM_POOL,
                     seg: `${t.spec.name}:m:${name}:val`,
                     set: (v) => {
@@ -534,9 +522,6 @@ export class FuzzDriver {
             this.edit(p, start, len, next);
         }
         target.set(next);
-        if (op.retype || next === target.played()) {
-            this.retype(target.key, next === target.played());
-        }
         touch(m, target.key, p);
         this.pushValueUndo(p, target.key, () => target.set(before));
         return `${p} ${op.retype ? 'retypes' : 'edits'} ${target.seg} ${before} -> ${next}`;

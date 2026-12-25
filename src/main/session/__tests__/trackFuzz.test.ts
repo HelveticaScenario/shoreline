@@ -22,6 +22,11 @@ interface Track {
     deleted: string | null;
     /** Who left it with a syntax error, which only they fix. */
     breaker: string | null;
+    /**
+     * Who deleted it as it plays and added it at the end. An edit of another
+     * performer's to it would need theirs, so only they edit it.
+     */
+    mover: string | null;
 }
 
 const pick = fc.nat({ max: 11 });
@@ -63,6 +68,7 @@ class Session {
                 committed: live,
                 deleted: null,
                 live,
+                mover: null,
                 owner: null,
             });
         }
@@ -104,6 +110,9 @@ class Session {
         const line = this.lineOf(name);
         const at = sim.docText().indexOf(`${name}:`);
         const value = NOTES[note % NOTES.length];
+        if (track.mover && track.mover !== peer) {
+            return;
+        }
         if (track.breaker) {
             if (track.breaker === peer) {
                 sim.editAt(peer, at + line.length, 0, `${value})`);
@@ -112,12 +121,14 @@ class Session {
                 this.trace.push(`${peer} fixes ${name} with ${value}`);
             }
         } else if (track.live === null) {
-            if (kind === 'add') {
+            const isGone = track.committed !== null;
+            if (kind === 'add' && (!isGone || track.owner === peer)) {
                 const text = sim.docText();
                 // Typing back what was deleted gives it back to its owner, as
                 // undoing the deletion does.
                 const choices = NOTES.filter((v) => v !== track.deleted);
                 const added = choices[note % choices.length];
+                track.mover = isGone ? peer : null;
                 this.set(name, added, peer);
                 sim.editAt(peer, text.length, 0, `\n${this.lineOf(name)}`);
                 this.order.push(name);
@@ -160,8 +171,14 @@ class Session {
             return;
         }
         for (const track of this.tracks.values()) {
-            if (!track.breaker && (!track.owner || track.owner === peer)) {
+            const isHeld = track.mover && track.mover !== peer;
+            if (
+                !track.breaker &&
+                !isHeld &&
+                (!track.owner || track.owner === peer)
+            ) {
                 track.committed = track.live;
+                track.mover = null;
                 track.owner = null;
             }
         }
@@ -169,8 +186,11 @@ class Session {
         await this.sim.run(peer);
     }
 
+    context(): string {
+        return `after:\n  ${this.trace.join('\n  ')}\n${this.sim.docText()}`;
+    }
+
     check(): void {
-        const context = `after:\n  ${this.trace.join('\n  ')}\n${this.sim.docText()}`;
         const playing = (this.sim.committedSource() ?? '')
             .split('\n')
             .filter((line) => /^\w/.test(line))
@@ -179,7 +199,7 @@ class Session {
             .filter(([, t]) => t.committed !== null)
             .map(([name, t]) => `${name}: $saw(${t.committed})`)
             .sort();
-        expect(playing, `what plays ${context}`).toEqual(expected);
+        expect(playing, 'what plays').toEqual(expected);
         if (this.isBroken()) {
             return;
         }
@@ -195,7 +215,7 @@ class Session {
                 owners[`track:${name}${facet}`] = t.owner;
             }
         }
-        expect(this.sim.claimOwners(), `owners ${context}`).toEqual(owners);
+        expect(this.sim.claimOwners(), 'owners').toEqual(owners);
     }
 }
 
@@ -217,6 +237,14 @@ describe('tracks added, deleted, broken and edited during a run', () => {
                             }
                             session.check();
                         }
+                    } catch (error) {
+                        const reason =
+                            error instanceof Error
+                                ? error.message
+                                : String(error);
+                        throw new Error(`${reason}\n${session.context()}`, {
+                            cause: error,
+                        });
                     } finally {
                         session.sim.dispose();
                     }

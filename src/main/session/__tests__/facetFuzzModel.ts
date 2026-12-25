@@ -84,6 +84,10 @@ export interface TrackModel {
     mods: Map<string, ModModel>;
     committedOrder: string[];
     liveOrder: string[];
+    /** The modules last retyped in another order. */
+    swapped: readonly string[];
+    /** Units, in the order of the chain, whose edits are one edit. */
+    groups: readonly (readonly string[])[];
     broken: {
         mod: string;
         style: 'unclosed' | 'dangling';
@@ -107,10 +111,6 @@ export interface Model {
     tracks: TrackModel[];
     /** The last editor of each dirty unit, who may have left. */
     owners: Map<string, string>;
-    /** Units whose value was typed anew, not edited, since they played. */
-    retyped: Set<string>;
-    /** Units that either of two peers may own, until the next check. */
-    either: Map<string, readonly string[]>;
     connected: Set<string>;
     /** Bumped on every live change of a unit, so an undo only reverts its own edit. */
     versions: Map<string, number>;
@@ -121,11 +121,10 @@ export function createModel(): Model {
         connected: new Set(PEERS),
         constVal: { committed: CONST_POOL[0], live: CONST_POOL[0] },
         owners: new Map(),
-        either: new Map(),
-        retyped: new Set(),
         tracks: TRACK_SPECS.map((spec) => ({
             broken: null,
             committedOrder: spec.mods.map(([n]) => n),
+            groups: [],
             liveOrder: spec.mods.map(([n]) => n),
             mods: new Map(
                 spec.mods.map(([n, v]) => [
@@ -136,6 +135,7 @@ export function createModel(): Model {
             prefix: { committed: '', live: '' },
             spec,
             src: { committed: spec.srcPool[0], live: spec.srcPool[0] },
+            swapped: [],
         })),
         versions: new Map(),
     };
@@ -245,18 +245,13 @@ export function ownershipProblems(
         if (isInReordered) {
             const owner = claims[`track:${u.track!.spec.name}::body`];
             const prefix = `${u.track!.spec.name}:`;
-            const owners = [...model.owners]
-                .filter(([key]) => key.startsWith(prefix))
-                .map(([, each]) => each);
+            const owners = dirty
+                .filter(({ key }) => key.startsWith(prefix))
+                .map(({ key }) => model.owners.get(key));
             if (!owners.includes(owner)) {
                 problems.push(`${u.facetId} is owned by ${owner}`);
             }
             continue;
-        }
-        const either = model.either.get(u.key);
-        const found = claims[u.facetId];
-        if (either?.includes(found)) {
-            model.owners.set(u.key, found);
         }
         const expected = model.owners.get(u.key) ?? null;
         const claimId = coveringClaim(claims, u.facetId);
@@ -306,17 +301,7 @@ export function unitValue(t: TrackModel, key: string): string | null {
  * edited them last.
  */
 export function settleFixedTrack(model: Model, t: TrackModel): void {
-    const { before, mod } = t.broken!;
-    const key = unitKey.mod(t, mod);
-    const deleted = before.get(key);
-    // A value typed anew twice, the same, is whose it was or the typist's.
-    if (deleted?.isDeleted && deleted.value === unitValue(t, key)) {
-        const isEither = model.retyped.has(key);
-        const typist = model.owners.get(key)!;
-        model.either = new Map(
-            isEither ? [[key, [deleted.owner, typist]]] : [],
-        );
-    }
+    const { before } = t.broken!;
     t.broken = null;
     for (const u of dirtyUnits(model)) {
         const then = before.get(u.key);
@@ -353,10 +338,79 @@ export function brokenTrackNames(model: Model): Set<string> {
     );
 }
 
-/** Sets the live value of a unit, recording `peer` as its editor. */
+/** Records `peer` as the editor of a unit, and of all it is one edit with. */
 export function touch(model: Model, key: string, peer: string): void {
     model.versions.set(key, (model.versions.get(key) ?? 0) + 1);
     model.owners.set(key, peer);
+    for (const t of model.tracks) {
+        takeOver(model, t, key, peer);
+        regroup(model, t, peer);
+    }
+}
+
+const swappedKeys = (t: TrackModel) =>
+    t.swapped.map((name) => unitKey.mod(t, name));
+
+const chainKeys = (t: TrackModel) => [
+    unitKey.src(t),
+    ...t.liveOrder.map((name) => unitKey.mod(t, name)),
+];
+
+/** An edit inside what is one edit takes over all of it. */
+function takeOver(
+    model: Model,
+    t: TrackModel,
+    key: string,
+    peer: string,
+): void {
+    const chain = chainKeys(t);
+    const edited = key === unitKey.body(t) ? swappedKeys(t) : [key];
+    const taken = t.groups.filter((group) => {
+        const places = group.map((each) => chain.indexOf(each));
+        return edited.some((each) => {
+            const at = chain.indexOf(each);
+            return Math.min(...places) <= at && at <= Math.max(...places);
+        });
+    });
+    const keys = [...edited, ...taken.flat()].filter((each) =>
+        chain.includes(each),
+    );
+    for (const each of keys) {
+        model.owners.set(each, peer);
+    }
+    if (keys.some((each) => swappedKeys(t).includes(each))) {
+        model.owners.set(unitKey.body(t), peer);
+    }
+}
+
+/**
+ * Whoever reordered a chain changed all of it, up to what others have changed
+ * in it: the units on either side of those are one edit each.
+ */
+function regroup(model: Model, t: TrackModel, peer: string): void {
+    const isTheirs = (key: string) => model.owners.get(key) === peer;
+    const groups = t.groups.filter(([first]) => !isTheirs(first));
+    if (isReordered(t) && isTheirs(unitKey.body(t))) {
+        const dirty = new Set([
+            ...dirtyUnits(model).map(({ key }) => key),
+            ...swappedKeys(t),
+        ]);
+        let run: string[] = [];
+        for (const key of [...chainKeys(t), null]) {
+            if (key !== null && (!dirty.has(key) || isTheirs(key))) {
+                run.push(key);
+                continue;
+            }
+            if (run.some((each) => dirty.has(each))) {
+                groups.push(run);
+                for (const each of run) {
+                    model.owners.set(each, peer);
+                }
+            }
+            run = [];
+        }
+    }
+    t.groups = groups;
 }
 
 function commitTrackUnit(t: TrackModel, key: string): void {
@@ -407,7 +461,6 @@ export function commitRun(model: Model, peer: string): void {
         return owner === peer;
     });
     for (const u of selected) {
-        model.retyped.delete(u.key);
         if (u.track === null) {
             model.constVal.committed = model.constVal.live;
         } else {

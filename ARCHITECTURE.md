@@ -11,8 +11,8 @@ hold everywhere. Each area has a page of its own, beside its code:
 
 - [The language](src/lang/ARCHITECTURE.md): parsing, checking and lowering a
   patch.
-- [The patch tree](src/structure/ARCHITECTURE.md): a patch as a shared tree
-  that is never broken, which sessions and Structural Editing use.
+- [Structural Editing](src/structure/ARCHITECTURE.md): completing code as it is
+  typed, so that most keys leave a patch that parses.
 - [Patch runs](src/main/dsl/ARCHITECTURE.md): from a patch's text to an update
   that plays.
 - [Patterns](crates/modular_pattern/ARCHITECTURE.md): from pattern text to
@@ -28,6 +28,8 @@ hold everywhere. Each area has a page of its own, beside its code:
 - [Video](src/renderer/video/ARCHITECTURE.md): from a patch to a picture in time
   with the sound.
 - [Sessions](src/main/session/ARCHITECTURE.md): playing one patch together.
+- [Whose edit is whose](src/main/session/changes/ARCHITECTURE.md): why one
+  performer's code never affects another's update, and the proof of it.
 
 ## Processes and threads
 

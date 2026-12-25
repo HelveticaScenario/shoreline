@@ -69,10 +69,11 @@ An update plays only its sender's edits, so the host has to know who made each
 one. It keeps track in the buffer that is playing; elsewhere, and before anyone
 else joins, edits belong to no one.
 
-- `sharedBuffers.ts` holds the buffer as [a tree](../../structure/ARCHITECTURE.md)
-  beside its text, and hands it every edit with its author. The tree says whose
-  each difference from what is playing is: a track or module that has never
-  played is one claim, and so is each value in code that plays.
+- `sharedBuffers.ts` holds that buffer as what plays and a list of changes to it,
+  each held by one performer, and hands it every edit with its author.
+  [Whose edit is whose](changes/ARCHITECTURE.md) says how the changes are kept
+  apart, and what is proved about them. A track or module that has never played
+  is one claim, and so is each value in code that plays.
 - A **slot** is one top-level statement of a patch, usually a track. A **facet**
   is a part of one that can change by itself: a parameter, a pattern, a module.
   The editor outlines edits by these, so the buffer looks up who holds each one.
@@ -87,13 +88,11 @@ is changed by someone else. Leaving the session does not end it.
 Shared files are always edited with Structural Editing, which completes most of
 what each performer types. Text can still break: when nothing completes an edit,
 for the moment between a key and its completion, or when edits made at the same
-moment meet. The host's tree holds what the text reads as
-(`src/structure/readable.ts`), in which each broken stretch is completed or as it
-was before it broke. So broken text stops only the updates of whoever wrote in
-it, and everyone else's edits play as usual, even in the same line.
+moment meet. It stays as it was typed.
 
-Text that only lacks an ending a second later is completed by the host
-(`hostSlotClaims.ts`). Any other broken text stays as it was typed.
+Broken text stops only the updates of whoever wrote it. An update is what plays
+with its sender's own changes made, so what anyone else has typed since is not
+in it, even in the same line.
 
 ## An update
 

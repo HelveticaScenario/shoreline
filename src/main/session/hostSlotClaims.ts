@@ -2,16 +2,19 @@ import type { ModuleSchema } from '@modular/core';
 import type { FacetParamResolver } from '@shoreline/lang';
 import { controlLockIdForCommitIntent } from '../../shared/controlLockIds';
 import type { SemanticControlIntent } from '../../shared/sessionTypes';
-import type { Update } from '../../structure/sharedPatch';
 import { HostClaimStore } from './hostClaims';
 import { HostControlLockStore } from './hostControlLocks';
 import type { HostPlaybackController } from './hostPlayback';
 import { parseTree } from './hostSlotTree';
+import type { AskedRun } from './hostUpdate';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import type { ControlMessage } from './protocolSchemas';
 import type { DocTextMutation } from './docTextMutation';
 import { cachedFacetParamResolver } from './facetParamResolver';
-import { type BufferMoment, SharedBuffer } from './sharedBuffers';
+import type { TextEdit } from './changes/changes';
+import type { Moment } from './changes/moments';
+import type { Update } from './changes/needs';
+import { SharedBuffer } from './sharedBuffers';
 import type { WorkspaceDocStore } from './workspaceDoc';
 
 export interface HostSlotClaimsDeps {
@@ -25,8 +28,27 @@ export interface HostSlotClaimsDeps {
     hostId: () => string;
 }
 
-/** How long broken text is left to its editors before the host mends it. */
-const MEND_AFTER_MS = 1000;
+/** What a change to a buffer did, each edit to the text the last one left. */
+function editsOf(delta: DocTextMutation['delta']): TextEdit[] {
+    const edits: TextEdit[] = [];
+    let at = 0;
+    for (const { delete: deleted = 0, insert, retain = 0 } of delta) {
+        at += retain;
+        const text = typeof insert === 'string' ? insert : '';
+        const last = edits.at(-1);
+        if (last && last.start + last.text.length === at && retain === 0) {
+            edits[edits.length - 1] = {
+                end: last.end + deleted,
+                start: last.start,
+                text: last.text + text,
+            };
+        } else if (text !== '' || deleted > 0) {
+            edits.push({ end: at + deleted, start: at, text });
+        }
+        at += text.length;
+    }
+    return edits;
+}
 
 /** Every slot of `text`, as it plays once all of it runs. */
 const slotsOf = (text: string) =>
@@ -49,7 +71,6 @@ export class HostSlotClaims {
     private shared: SharedBuffer | null = null;
     /** The buffer of a run that would replace the playing one. */
     private starting: SharedBuffer | null = null;
-    private mendTimer: ReturnType<typeof setTimeout> | null = null;
 
     constructor(private readonly deps: HostSlotClaimsDeps) {
         this.paramResolver = cachedFacetParamResolver(deps.getSchemas);
@@ -101,17 +122,17 @@ export class HostSlotClaims {
 
     /** Attributes a text edit in the playing buffer to its author. */
     handleTextMutation(mutation: DocTextMutation): void {
-        const { afterText, beforeText, filePath } = mutation;
+        const { beforeText, filePath } = mutation;
         const author = mutation.author ?? this.deps.hostId();
+        const edits = editsOf(mutation.delta);
         if (this.starting?.path === filePath) {
-            this.starting.edit(afterText, author);
+            this.starting.edit(edits, author);
         }
         const shared = this.sharedAt(filePath, beforeText);
         if (!shared) {
             return;
         }
-        shared.edit(afterText, author);
-        this.mendLater();
+        shared.edit(edits, author);
         if (this.updateClaims(shared)) {
             this.broadcastClaims();
         }
@@ -126,9 +147,24 @@ export class HostSlotClaims {
             : this.claims.deletePath(normalized);
     }
 
-    /** What an update of `text` asked for now is made of, if it plays. */
-    momentOf(normalized: string, text: string): BufferMoment | null {
-        return this.sharedAt(normalized, text)?.now ?? null;
+    /**
+     * Remembers a buffer that plays, or is about to, for an update of it asked
+     * for now, until `forgetMoment`.
+     */
+    momentOf(normalized: string): Moment | null {
+        const text = this.deps.docs.getContent(normalized);
+        const shared = text === null ? null : this.sharedAt(normalized, text);
+        if (!shared && this.starting?.path === normalized) {
+            return this.starting.mark();
+        }
+        return shared?.mark() ?? null;
+    }
+
+    forgetMoment(moment: Moment | null): void {
+        if (moment) {
+            this.shared?.forget(moment);
+            this.starting?.forget(moment);
+        }
     }
 
     /**
@@ -137,14 +173,13 @@ export class HostSlotClaims {
      */
     composeUpdate(
         normalized: string,
-        moment: BufferMoment,
+        moment: Moment,
         senderId: string,
         withNeeds: boolean,
     ): Update | null {
         this.starting = null;
-        const text =
-            this.deps.docs.getContent(normalized) ?? moment.written.source;
-        const shared = this.sharedAt(normalized, text);
+        const text = this.deps.docs.getContent(normalized);
+        const shared = text === null ? null : this.sharedAt(normalized, text);
         return shared?.compose(senderId, withNeeds, moment) ?? null;
     }
 
@@ -159,7 +194,7 @@ export class HostSlotClaims {
         );
         const now = this.deps.docs.getContent(normalized);
         if (now !== null && now !== text) {
-            this.starting.edit(now, senderId);
+            this.starting.become(now, senderId);
         }
     }
 
@@ -180,43 +215,14 @@ export class HostSlotClaims {
             );
         } else {
             this.shared.playingIs(playing);
-            if (this.shared.text !== text) {
-                this.shared.edit(text, this.deps.hostId());
-            }
+            this.shared.become(text, this.deps.hostId());
         }
         return this.shared;
     }
 
     private updateClaims(shared: SharedBuffer): boolean {
         const playing = this.deps.playback.getPlayingBuffer(shared.path);
-        return (
-            playing !== null &&
-            this.claims.set(shared.path, shared.ownersNow(playing))
-        );
-    }
-
-    /** Completes text that edits meeting in it left broken, once they stop. */
-    private mendLater(): void {
-        this.cancelMend();
-        this.mendTimer = setTimeout(() => {
-            this.mendTimer = null;
-            const found = this.shared?.completion;
-            if (found && this.shared && !this.deps.isDisposed()) {
-                const { from, text, to } = found.edit;
-                this.deps.docs.applyHostAtomicEdits(
-                    this.shared.path,
-                    [{ end: to, start: from, text }],
-                    found.author,
-                );
-            }
-        }, MEND_AFTER_MS);
-    }
-
-    private cancelMend(): void {
-        if (this.mendTimer) {
-            clearTimeout(this.mendTimer);
-            this.mendTimer = null;
-        }
+        return playing !== null && this.claims.set(shared.path, shared.owners);
     }
 
     setControlLock(
@@ -259,13 +265,21 @@ export class HostSlotClaims {
 
     /**
      * Settles claims after a run commits: those of other buffers end, and the
-     * edits of `update` that play as it composed them stop being pending.
+     * edits it plays, as they were when it was asked for, stop being pending.
      */
-    settleCommittedRun(normalized: string, update: Update | null): void {
+    settleCommittedRun({
+        moment,
+        normalized,
+        senderId,
+        withNeeds,
+    }: Pick<
+        AskedRun,
+        'moment' | 'normalized' | 'senderId' | 'withNeeds'
+    >): void {
         const cleared = this.claims.clearExcept(normalized);
         const playing = this.deps.playback.getPlayingBuffer(normalized);
-        if (update && playing && this.shared?.path === normalized) {
-            this.shared.commit(update, playing);
+        if (moment && playing && this.shared?.path === normalized) {
+            this.shared.commit(senderId, withNeeds, moment, playing);
         } else {
             this.shared =
                 this.starting?.path === normalized ? this.starting : null;
@@ -286,7 +300,6 @@ export class HostSlotClaims {
     }
 
     private forgetBuffers(): void {
-        this.cancelMend();
         this.shared = null;
         this.starting = null;
     }

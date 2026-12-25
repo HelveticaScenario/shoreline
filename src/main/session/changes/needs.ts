@@ -1,0 +1,282 @@
+import { buildScopes, type SourceSpan, walkAst } from '@shoreline/lang';
+import { type Change, growth, type State, textOf, updateOf } from './changes';
+import { type Patch, readPatch } from './patches';
+
+/** Someone else's edit that an update makes no sense without. */
+export interface Need {
+    readonly author: string;
+    /** The statement it is on, by its name or as it starts. */
+    readonly what: string;
+}
+
+export interface Update {
+    /** What the update plays, or null if it cannot as asked. */
+    readonly source: string | null;
+    /** What stops it, in code it plays, in the order of the text. */
+    readonly problems: readonly {
+        readonly author: string;
+        /** The 1-based line it is on, in the text everyone sees. */
+        readonly line: number;
+        /** The name that nothing declares any more, or null. */
+        readonly name: string | null;
+    }[];
+    readonly needs: readonly Need[];
+    /** The changes it plays. */
+    readonly plays: ReadonlySet<Change>;
+}
+
+interface Fault {
+    readonly name: string | null;
+    readonly span: SourceSpan;
+}
+
+/**
+ * What plays when `author` updates: what is playing with all of their changes
+ * made to it, and nobody else's. It is refused whole if that does not parse. If
+ * it makes no sense without someone else's change, it needs that one, and plays
+ * only if told to bring it in. Changes it does not need never matter to it.
+ */
+export function compose(
+    state: State,
+    author: string,
+    withNeeds: boolean,
+): Update {
+    const plays = new Set(
+        state.changes.filter(({ owner }) => owner === author),
+    );
+    const needs = new Map<string, Need>();
+    let faults = plays.size > 0 ? faultsOf(state, plays) : [];
+    while (faults.length > 0) {
+        const found = neededFor(state, plays, faults);
+        if (!found) {
+            break;
+        }
+        for (const change of found.changes) {
+            plays.add(change);
+        }
+        for (const need of found.needs) {
+            needs.set(JSON.stringify(need), need);
+        }
+        faults = faultsOf(state, plays);
+    }
+    const isRefused = faults.length > 0 || (needs.size > 0 && !withNeeds);
+    const problems = faults.map(({ name, span }) => ({
+        author: ownerAt(state, plays, span) ?? author,
+        line: lineOf(state, plays, span.start),
+        name,
+    }));
+    return {
+        needs: [...needs.values()],
+        plays,
+        problems: problems.sort((a, b) => a.line - b.line),
+        source: isRefused ? null : read(state, plays).source,
+    };
+}
+
+const read = (state: State, plays: ReadonlySet<Change>): Patch =>
+    readPatch(updateOf(state, (change) => plays.has(change)));
+
+/** What cannot play: text that does not parse, and names nothing declares. */
+function faultsOf(state: State, plays: ReadonlySet<Change>): Fault[] {
+    const patch = read(state, plays);
+    if (patch.broken.length > 0) {
+        return patch.broken.map((span) => ({ name: null, span }));
+    }
+    const known = new Set(
+        [
+            state.playing,
+            textOf(state),
+            ...ownersOf(state).map((each) =>
+                updateOf(state, ({ owner }) => owner === each),
+            ),
+        ].flatMap((text) => declaredIn(readPatch(text))),
+    );
+    const { byId } = readPatch(state.playing).tree;
+    return [
+        ...unknownIn(patch).filter(({ name }) => known.has(name)),
+        // Two statements of one name, where only one of them plays.
+        ...patch.tree.slots.flatMap(({ id, name, span }) =>
+            name !== null && id.includes('#') && !byId.has(id)
+                ? [{ name: null, span }]
+                : [],
+        ),
+    ];
+}
+
+const ownersOf = ({ changes }: State) => [
+    ...new Set(changes.map(({ owner }) => owner)),
+];
+
+const declaredIn = ({ tree }: Patch) =>
+    tree.slots.flatMap(({ declaredNames }) => declaredNames);
+
+/** Names there is always something behind, whoever else declares one. */
+const isBuiltIn = (name: string) => name.startsWith('$') || name in globalThis;
+
+/** The names used that nothing in the patch declares. */
+function unknownIn({ tree }: Patch): { name: string; span: SourceSpan }[] {
+    const { program } = tree.parsed;
+    const scopes = buildScopes(program);
+    const found: { name: string; span: SourceSpan }[] = [];
+    walkAst(program, (node) => {
+        if (
+            node.type === 'Identifier' &&
+            scopes.meaningOf(node) !== null &&
+            !isBuiltIn(node.name) &&
+            !scopes.resolve(node)
+        ) {
+            found.push({ name: node.name, span: node });
+        }
+    });
+    return found;
+}
+
+/** Someone else's changes that put right what `plays` alone leaves wrong. */
+function neededFor(
+    state: State,
+    plays: ReadonlySet<Change>,
+    faults: readonly Fault[],
+): { changes: Change[]; needs: Need[] } | null {
+    for (const owner of ownersOf(state)) {
+        const theirs = state.changes.filter(
+            (change) => change.owner === owner && !plays.has(change),
+        );
+        if (theirs.length === 0) {
+            continue;
+        }
+        const both = new Set([...plays, ...theirs]);
+        const patch = read(state, both);
+        const places = placesOf(state, both);
+        const needed = new Map<Change, Need>();
+        for (const span of helpIn(state, plays, faults, patch, both)) {
+            const slot = patch.tree.slots.find(
+                (each) =>
+                    each.span.start <= span.start && span.end <= each.span.end,
+            );
+            const inside = theirs.filter((change) =>
+                touches(places.get(change)!, slot?.span ?? span),
+            );
+            for (const change of inside) {
+                needed.set(change, {
+                    author: owner,
+                    what:
+                        slot?.name ??
+                        (slot?.sourceText ?? '').split('\n')[0].slice(0, 40),
+                });
+            }
+        }
+        if (needed.size > 0) {
+            return {
+                changes: [...needed.keys()],
+                needs: [...needed.values()],
+            };
+        }
+    }
+    return null;
+}
+
+/** Where, with someone else's changes made too, is what puts faults right. */
+function helpIn(
+    state: State,
+    plays: ReadonlySet<Change>,
+    faults: readonly Fault[],
+    patch: Patch,
+    both: ReadonlySet<Change>,
+): SourceSpan[] {
+    const unknown = new Set(unknownIn(patch).map(({ name }) => name));
+    return faults.flatMap(({ name, span }) => {
+        if (name !== null) {
+            const declaring = patch.tree.slots.find(({ declaredNames }) =>
+                declaredNames.includes(name),
+            );
+            if (declaring) {
+                return [declaring.span];
+            }
+            if (unknown.has(name)) {
+                return [];
+            }
+        }
+        // Their change here is what takes the fault away.
+        const at = moveTo(state, plays, both, span);
+        const isRight = !patch.broken.some((each) => touches(each, at));
+        return isRight ? [at] : [];
+    });
+}
+
+const touches = (a: SourceSpan, b: SourceSpan) =>
+    a.start <= b.end && b.start <= a.end;
+
+/** Where each change is in the text with `plays` made. */
+function placesOf(
+    { changes }: State,
+    plays: ReadonlySet<Change>,
+): Map<Change, SourceSpan> {
+    const places = new Map<Change, SourceSpan>();
+    let shift = 0;
+    for (const change of changes) {
+        if (plays.has(change)) {
+            const start = change.from + shift;
+            places.set(change, { end: start + change.text.length, start });
+            shift += growth([change]);
+        }
+    }
+    return places;
+}
+
+/** Where a place in the text with `from` made is with `to` made. */
+function placeIn(
+    { changes }: State,
+    from: ReadonlySet<Change>,
+    to: ReadonlySet<Change>,
+    at: number,
+): number {
+    let shiftFrom = 0;
+    let shiftTo = 0;
+    for (const change of changes) {
+        const start = change.from + shiftFrom;
+        if (from.has(change)) {
+            if (at < start) {
+                break;
+            }
+            if (at <= start + change.text.length) {
+                const isIn = to.has(change);
+                return change.from + shiftTo + (isIn ? at - start : 0);
+            }
+            shiftFrom += growth([change]);
+        } else if (at <= start) {
+            break;
+        } else if (to.has(change) && at < start + change.to - change.from) {
+            return change.from + shiftTo;
+        }
+        if (to.has(change)) {
+            shiftTo += growth([change]);
+        }
+    }
+    return at - shiftFrom + shiftTo;
+}
+
+const moveTo = (
+    state: State,
+    from: ReadonlySet<Change>,
+    to: ReadonlySet<Change>,
+    { end, start }: SourceSpan,
+): SourceSpan => ({
+    end: placeIn(state, from, to, end),
+    start: placeIn(state, from, to, start),
+});
+
+function lineOf(state: State, plays: ReadonlySet<Change>, at: number): number {
+    const place = placeIn(state, plays, new Set(state.changes), at);
+    return textOf(state).slice(0, place).split('\n').length;
+}
+
+/** Whose change of those that play is at a fault. */
+function ownerAt(
+    state: State,
+    plays: ReadonlySet<Change>,
+    span: SourceSpan,
+): string | null {
+    const places = placesOf(state, plays);
+    const at = [...places].findLast(([, place]) => touches(place, span));
+    return at?.[0].owner ?? null;
+}

@@ -78,6 +78,7 @@ function makeRunner({
             },
         },
         slotClaims: {
+            forgetMoment: () => {},
             momentOf: () => null,
             settleCommittedRun: vi.fn(),
             startBuffer: vi.fn(),

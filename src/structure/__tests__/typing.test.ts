@@ -46,6 +46,13 @@ describe('typing in a patch', () => {
         ['a: $f(|)', 'n := 2', 'a: $f(n := 2|)'],
         ['|', '// hi', '// hi|'],
         ['a: 1|', ' / 4', 'a: 1 / 4|'],
+        ['|', "bass: $saw('c2')", "bass: $saw('c2')|"],
+        ['a: $f(|_, 2)', '5', 'a: $f(5|, 2)'],
+        ['a: $f(|)', '1, .5', 'a: $f(1, .5|)'],
+        ['a: [|]', '...b', 'a: [...b|]'],
+        ['a: `|`', '${b}', 'a: `${b}|`'],
+        ['a: $f(\n  |)', '// hi', 'a: $f(\n  // hi|\n)'],
+        ['|', 'const f = (a = 2) => a', 'const f = (a = 2) => a|'],
     ])('%s with %s', (start, keys, expected) => {
         expect(press(start, keys)).toBe(expected);
     });

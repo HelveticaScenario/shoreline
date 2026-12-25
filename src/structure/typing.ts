@@ -50,10 +50,6 @@ export function typeInPatch(source: string, edit: TextEdit): Typed | null {
     return { ...inPlace(region, caret, made), isReadable: false };
 }
 
-/** An edit completed so that the statements it is in parse, or null. */
-export const completeEdit = (source: string, edit: TextEdit): Guarded | null =>
-    complete(regionOf(source, edit));
-
 function regionOf(source: string, { from, text, to }: TextEdit): Region {
     const pieces = piecesOf(source);
     const start = pieces.findLast((piece) => piece.start <= from)?.start ?? 0;

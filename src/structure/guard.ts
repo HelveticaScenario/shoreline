@@ -4,7 +4,6 @@ import {
     closeHere,
     closingFor,
     type Guarded,
-    isClosed,
     isCode,
     keptMarks,
     put,
@@ -13,26 +12,18 @@ import {
     waysToWrap,
     withoutEmptyPair,
 } from './marks';
-import { parsePatch } from './parser';
 import { bracketPairs, type Token, tokenize } from './tokens';
 
 /** Marks that only mean something whole, by the character that starts them. */
 const LONG_MARKS = [':=', '=>', '...', '==', '!=', '&&', '||'];
 
 /**
- * Makes an edit so that it leaves no bracket, quote or longer mark in part: an
- * opening one brings its closing one, or goes around the code after it, typing
- * what is already there steps over it, and deleting one of a pair leaves it
- * standing, or takes both when nothing is in them. What is typed at a hole
- * takes its place. Returns null for an edit that still leaves text with no
- * place in a patch.
+ * What an edit could mean, the likeliest first. None leaves a bracket, quote or
+ * longer mark in part: an opening one brings its closing one, or goes around
+ * the code after it, typing what is already there steps over it, and deleting
+ * one of a pair leaves it standing, or takes both when nothing is in them. What
+ * is typed at a hole takes its place.
  */
-export function guardEdit(source: string, edit: TextEdit): Guarded | null {
-    const attempts = waysToEdit(source, edit);
-    return attempts.find(({ text }) => isWhole(text)) ?? null;
-}
-
-/** What an edit could mean, the likeliest first. */
 export function waysToEdit(source: string, edit: TextEdit): Guarded[] {
     const { from, text, to } = edit;
     const isTyped = isKey(edit);
@@ -188,7 +179,3 @@ export function markAround(source: string, at: number): Mark | null {
     }
     return null;
 }
-
-/** Whether every character of `source` has a place, with nothing left open. */
-export const isWhole = (source: string): boolean =>
-    isClosed(source) && parsePatch(source).dropped.length === 0;

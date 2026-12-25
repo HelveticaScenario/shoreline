@@ -1,12 +1,12 @@
 import type { QueuedTrigger } from '@modular/core';
 import type { SessionPlaybackRunResult } from '../../shared/sessionTypes';
-import type { Update } from '../../structure/sharedPatch';
+import type { Moment } from './changes/moments';
+import type { Update } from './changes/needs';
 import type { HostSlotClaims } from './hostSlotClaims';
-import type { BufferMoment } from './sharedBuffers';
 
 /** An update, with the text it is of as it was when it was asked for. */
 export interface AskedRun {
-    moment: BufferMoment | null;
+    moment: Moment | null;
     normalized: string;
     senderId: string;
     source: string;
@@ -17,16 +17,12 @@ export interface AskedRun {
 /** Why a performer's own edits cannot play. */
 function unreadyMessage(problems: Update['problems']): string {
     const lost = problems.find(({ name }) => name !== null);
-    const lines = new Set(problems.flatMap(({ line }) => line ?? []));
     if (lost) {
-        const where = lost.line === null ? '' : ` on line ${lost.line}`;
-        return `Your edits take out \`${lost.name}\`, which is still used${where}.`;
+        return `Your edits take out \`${lost.name}\`, which is still used on line ${lost.line}.`;
     }
-    const where =
-        lines.size === 0
-            ? ''
-            : ` (line${lines.size > 1 ? 's' : ''} ${[...lines].join(', ')})`;
-    return `Your edits are not finished${where}. Complete them, then update again.`;
+    const lines = [...new Set(problems.map(({ line }) => line))];
+    const where = `line${lines.length > 1 ? 's' : ''} ${lines.join(', ')}`;
+    return `Your edits are not finished (${where}). Complete them, then update again.`;
 }
 
 /**
@@ -36,17 +32,21 @@ function unreadyMessage(problems: Update['problems']): string {
  */
 export function composeAsked(
     slotClaims: HostSlotClaims,
-    { moment, normalized, senderId, source, withNeeds }: AskedRun,
+    {
+        moment,
+        normalized,
+        senderId,
+        withNeeds,
+    }: Pick<AskedRun, 'moment' | 'normalized' | 'senderId' | 'withNeeds'>,
 ):
-    | { kind: 'plays'; source: string; update: Update }
+    | { kind: 'plays'; source: string }
     | Extract<SessionPlaybackRunResult, { kind: 'needs' }>
     | null {
-    const at = moment ?? slotClaims.momentOf(normalized, source);
-    if (!at) {
+    if (!moment) {
         return null;
     }
     const compose = (withOthers: boolean) =>
-        slotClaims.composeUpdate(normalized, at, senderId, withOthers);
+        slotClaims.composeUpdate(normalized, moment, senderId, withOthers);
     const alone = compose(false);
     if (!alone) {
         return null;
@@ -58,7 +58,7 @@ export function composeAsked(
     }
     const whole = isAlone ? alone : compose(true)!;
     if (whole.source !== null && (isAlone || withNeeds)) {
-        return { kind: 'plays', source: whole.source, update: whole };
+        return { kind: 'plays', source: whole.source };
     }
     return {
         edits: alone.needs.map(({ author, what }) => ({

@@ -40,26 +40,22 @@ function slotsOf(source: string | null): string {
  */
 function checkInvariants(driver: FuzzDriver): void {
     const { model, sim } = driver;
-    const context = () => `after:\n  ${driver.trace.join('\n  ')}`;
     const live = print(model, 'live');
-    expect(sim.docText(), `doc text ${context()}`).toBe(live);
+    expect(sim.docText(), 'doc text').toBe(live);
     for (const p of PEERS) {
         if (model.connected.has(p)) {
             expect(sim.peer(p).text.toJSON(), `${p} doc`).toBe(live);
         }
     }
-    expect(
-        slotsOf(sim.committedSource()),
-        `committed source ${context()}`,
-    ).toBe(print(model, 'committed'));
+    expect(slotsOf(sim.committedSource()), 'committed source').toBe(
+        print(model, 'committed'),
+    );
     expect(
         ownershipProblems(model, sim.claimOwners()),
-        `claims ${JSON.stringify(sim.claimOwners())} ${context()}`,
+        `claims ${JSON.stringify(sim.claimOwners())}`,
     ).toEqual([]);
     if (dirtyUnits(model).length === 0 && brokenTrackNames(model).size === 0) {
-        expect(slotsOf(sim.committedSource()), `converged ${context()}`).toBe(
-            sim.docText(),
-        );
+        expect(slotsOf(sim.committedSource()), 'converged').toBe(sim.docText());
     }
 }
 
@@ -103,6 +99,12 @@ async function runScenario(ops: readonly Op[]): Promise<void> {
             }
         }
         await drain(driver);
+    } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        throw new Error(
+            `${reason}\nafter:\n  ${driver.trace.join('\n  ')}\n${sim.docText()}`,
+            { cause: error },
+        );
     } finally {
         sim.dispose();
     }

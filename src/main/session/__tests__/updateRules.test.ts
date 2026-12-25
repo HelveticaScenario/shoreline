@@ -170,13 +170,20 @@ describe('several performers', () => {
         expect(sim.claimOwners()).toEqual({});
     });
 
-    it('get text that their edits together left broken completed for them', async () => {
+    it('leave unfinished code as typed, and only whoever typed it waits', async () => {
         await start();
-        vi.useFakeTimers();
         edit('fred', "'e4')", "'e4'");
-        expect(sim.docText()).toContain("lead: $sine('e4'");
-        vi.advanceTimersByTime(2000);
-        expect(sim.docText()).toBe(PATCH.join('\n'));
+        edit('ana', "'c2'", "'d2'");
+        const text = "bass: $saw('d2').lpf(800)\nlead: $sine('e4'";
+        await expect(sim.run('fred')).rejects.toThrow(
+            /not finished \(line 2\)/,
+        );
+        await sim.run('ana');
+        expect(playing()).toEqual([
+            "bass: $saw('d2').lpf(800)",
+            "lead: $sine('e4')",
+        ]);
+        expect(sim.docText()).toBe(text);
     });
 
     it('wait for no one whose code cannot be read, and none of it is lost', async () => {
