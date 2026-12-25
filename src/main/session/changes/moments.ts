@@ -1,14 +1,20 @@
 import type { FacetParamResolver, SourceSpan } from '@shoreline/lang';
-import { move, play, type State } from './changes';
+import { type Change, move, NOBODY, play, read, type State } from './changes';
 import { hunksOf } from './hunks';
 import { readPatch } from './patches';
-import { NOBODY, type Typed, typeIn } from './typing';
+import { turnIn } from './turning';
+import { type Typed, typeIn } from './typing';
 import { compose } from './needs';
+
+/** An edit that someone typed, or that a control they moved wrote. */
+export interface Written extends Typed {
+    readonly isControl: boolean;
+}
 
 /** The buffer as it was when someone asked for an update, until it lands. */
 export class Moment {
-    /** What has been typed since. */
-    readonly since: Typed[] = [];
+    /** What has been written since. */
+    readonly since: Written[] = [];
 
     constructor(public state: State) {}
 }
@@ -25,10 +31,10 @@ export class Timeline {
         private readonly paramResolver: () => FacetParamResolver | undefined,
     ) {}
 
-    type(typed: Typed): void {
-        this.state = typeIn(this.state, typed, this.paramResolver());
+    write(written: Written): void {
+        this.state = this.replay(this.state, [written]);
         for (const moment of this.open) {
-            moment.since.push(typed);
+            moment.since.push(written);
         }
     }
 
@@ -73,9 +79,12 @@ export class Timeline {
         this.open.delete(moment);
     }
 
-    private replay(base: State, edits: readonly Typed[]): State {
+    private replay(base: State, edits: readonly Written[]): State {
         return edits.reduce(
-            (state, typed) => typeIn(state, typed, this.paramResolver()),
+            (state, written) =>
+                written.isControl
+                    ? turnIn(state, written, this.paramResolver())
+                    : typeIn(state, written, this.paramResolver()),
             base,
         );
     }
@@ -88,7 +97,10 @@ export function playAs(state: State, statements: Statements): State {
         const now = readPatch(next.playing).tree.byId.get(slot.id);
         const text = statements.get(slot.id);
         if (now && now.sourceText !== text) {
-            next = replace(next, now.span, text ?? '');
+            const written = changeTo(next, now.span, text);
+            next = written
+                ? play(next, (change) => change === written)
+                : replace(next, now.span, text ?? '');
         }
     }
     let at = 0;
@@ -98,7 +110,7 @@ export function playAs(state: State, statements: Statements): State {
             at = slot.span.end;
         } else {
             const added = at === 0 ? `${text}\n` : `\n${text}`;
-            next = move(next, [at, at], added, NOBODY);
+            next = move(next, [at, at], added, NOBODY, isLine);
             at += added.length;
         }
     }
@@ -119,6 +131,22 @@ export function playAs(state: State, statements: Statements): State {
 const statementsIn = (text: string) =>
     readPatch(text).tree.slots.filter(({ kind }) => kind !== 'type');
 
+/** Whether a change starts a line, so that nothing before it is added to it. */
+const isLine = ({ text }: Change) => text.startsWith('\n');
+
+/** The change that makes what plays at `span` read as `text`, if one does. */
+const changeTo = (
+    { changes, playing }: State,
+    { end, start }: SourceSpan,
+    text: string | undefined,
+) =>
+    changes.find(
+        (change) =>
+            start <= change.from &&
+            change.to <= end &&
+            read(playing, [change], start, end) === text,
+    );
+
 /** What plays at `span` is `text`, moved a token at a time. */
 function replace(
     state: State,
@@ -134,7 +162,7 @@ function replace(
         .toReversed()
         .reduce(
             (next, { a, b, from, to }) =>
-                move(next, [from, to], text.slice(a, b), NOBODY),
+                move(next, [from, to], text.slice(a, b), NOBODY, isLine),
             state,
         );
 }

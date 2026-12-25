@@ -88,6 +88,11 @@ describe('protomux protocol & zod schemas', () => {
             filePath: 'main.sl',
             payload: new Uint8Array([1, 2, 3, 4, 5]),
         });
+        chA.sendYjs({
+            filePath: 'main.sl',
+            isControl: true,
+            payload: new Uint8Array([6]),
+        });
         chA.sendAssetChunk({
             data: new Uint8Array([9, 8]),
             offset: 1024,
@@ -100,7 +105,16 @@ describe('protomux protocol & zod schemas', () => {
             { guestKey: 'k', name: 'Alice', t0: 1234, type: 'hello' },
         ]);
         expect(recvYjs).toEqual([
-            { filePath: 'main.sl', payload: new Uint8Array([1, 2, 3, 4, 5]) },
+            {
+                filePath: 'main.sl',
+                isControl: false,
+                payload: new Uint8Array([1, 2, 3, 4, 5]),
+            },
+            {
+                filePath: 'main.sl',
+                isControl: true,
+                payload: new Uint8Array([6]),
+            },
         ]);
         expect(recvAssets).toEqual([
             { data: new Uint8Array([9, 8]), offset: 1024, reqId: 'req-1' },

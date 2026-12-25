@@ -7,11 +7,14 @@ export interface DocTextMutation {
     delta: Y.YTextEvent['delta'];
     /** Who made it, or null for a change no performer made. */
     author: string | null;
+    /** Whether a control that `author` moved wrote it, rather than typing. */
+    isControl: boolean;
 }
 
 export interface HostControlOrigin {
     kind: 'host-control';
     peerId?: string;
+    isControl: boolean;
 }
 
 export function isHostControlOrigin(
@@ -31,6 +34,7 @@ export function observeTextMutations(
     options: {
         initOrigin: string;
         authorOf: (origin: unknown) => string | null;
+        isControl: (origin: unknown) => boolean;
         onMutation: (mutation: DocTextMutation) => void;
     },
 ): void {
@@ -48,6 +52,7 @@ export function observeTextMutations(
             beforeText,
             delta,
             filePath: entry.path,
+            isControl: options.isControl(origin),
         });
     });
 }

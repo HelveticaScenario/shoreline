@@ -129,9 +129,13 @@ export class Peer {
         },
         languageServer: { patchClosed: async () => {} },
         session: {
-            applyYjsUpdate: (rel: string, update: Uint8Array) =>
+            applyYjsUpdate: (
+                rel: string,
+                update: Uint8Array,
+                isControl: boolean,
+            ) =>
                 this.invoke(() =>
-                    this.manager.applyLocalYjsUpdate(rel, update),
+                    this.manager.applyLocalYjsUpdate(rel, update, isControl),
                 ),
             approveJoin: (id: string) =>
                 this.invoke(() => this.manager.approveJoinRequest(id)),

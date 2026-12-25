@@ -3,6 +3,7 @@ import { normalizeLf } from '../../shared/sessionPaths';
 import {
     createDocEntry,
     encodeEntryState,
+    CONTROL_ORIGIN,
     LOCAL_ORIGIN,
     REMOTE_ORIGIN,
     replaceDocParts,
@@ -249,7 +250,11 @@ export class YjsModelBinding {
             return;
         }
         this.gestures.noteLocalEdit(entry);
-        applyLocalChangesToEntry(entry, changes);
+        applyLocalChangesToEntry(
+            entry,
+            changes,
+            entry.lastEditKind === 'gesture' ? CONTROL_ORIGIN : LOCAL_ORIGIN,
+        );
         const model = this.host.getModel(relPath);
         if (model && !this.host.isActiveModel(model)) {
             // The editor reports changes only of the buffer it shows.
@@ -367,7 +372,7 @@ export class YjsModelBinding {
             entry.hydrating = false;
             entry.sessionBound = true;
             if (localDiffToPush && this.host.isConnected()) {
-                this.host.sendUpdate(entry.path, localDiffToPush);
+                this.host.sendUpdate(entry.path, localDiffToPush, false);
             }
 
             const hydratedText = entry.text.toJSON();
@@ -474,8 +479,8 @@ export class YjsModelBinding {
         wireEntryObservers(entry, {
             onRemoteDelta: (relPath, delta, fullText) =>
                 this.handleObservedDelta(relPath, delta, fullText),
-            sendUpdate: (relPath, update) =>
-                this.host.sendUpdate(relPath, update),
+            sendUpdate: (relPath, update, isControl) =>
+                this.host.sendUpdate(relPath, update, isControl),
             shouldSend: () => this.host.isConnected() && entry.sessionBound,
         });
     }

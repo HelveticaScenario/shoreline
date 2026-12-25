@@ -328,8 +328,13 @@ export class SessionManager {
         );
     }
 
-    applyLocalYjsUpdate(relativePath: string, update: Uint8Array): void {
-        this.active?.applyLocalYjsUpdate(relativePath, update);
+    /** Takes an edit from the renderer, `isControl` if a control wrote it. */
+    applyLocalYjsUpdate(
+        relativePath: string,
+        update: Uint8Array,
+        isControl: boolean,
+    ): void {
+        this.active?.applyLocalYjsUpdate(relativePath, update, isControl);
     }
 
     syncHostFileFromDisk(relativePath: string, diskContent: string): void {

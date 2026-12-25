@@ -31,7 +31,7 @@ class Shared {
     }
 
     type(author: string, start: number, end: number, text: string): void {
-        this.timeline.type({ author, end, start, text });
+        this.timeline.write({ author, end, isControl: false, start, text });
     }
 
     replace(author: string, search: string, text: string): void {

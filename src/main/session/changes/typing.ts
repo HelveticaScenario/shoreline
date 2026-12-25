@@ -4,6 +4,7 @@ import {
     type Change,
     growth,
     type Habits,
+    NOBODY,
     type State,
     type TextEdit,
     textOf,
@@ -14,9 +15,6 @@ import { readPatch } from './patches';
 import { isWord, placeBeside } from './placing';
 import { settle } from './settle';
 import { give } from './telling';
-
-/** Holds what plays differently from the text because a control moved. */
-export const NOBODY = '';
 
 /** An edit, with who made it. */
 export interface Typed extends TextEdit {
@@ -130,7 +128,19 @@ function habitsOf(state: State, { author, end, start, text }: Typed): Habits {
         joins: (change: Change) => joining.has(change),
         precedes: () => isBefore,
     };
-    // A word that the edit is made in changes whole.
+    return withWords(state, { end, start, text }, nearby);
+}
+
+/** `nearby`, with a word that the edit is made in changed whole. */
+export function withWords(
+    state: State,
+    { end, start, text }: TextEdit,
+    nearby: Habits,
+): Habits {
+    const { playing } = state;
+    const live = textOf(state);
+    const before = live[start - 1];
+    const after = live[end];
     const { a, b, from, to } = around(state, { end, start, text }, nearby);
     const isFromInside =
         a === start &&

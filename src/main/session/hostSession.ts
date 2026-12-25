@@ -91,7 +91,7 @@ export class HostSession implements HostRpcTarget {
             this.emitState();
         });
         this.docs = new WorkspaceDocStore({
-            onNetworkUpdate: (filePath, update, excludePeerId) => {
+            onNetworkUpdate: (filePath, update, { excludePeerId }) => {
                 const payload = this.docs.encodeUpdateWire(update);
                 this.peerRegistry.broadcastYjsToSubscribers(
                     filePath,
@@ -392,7 +392,11 @@ export class HostSession implements HostRpcTarget {
         // Host retains open docs while peers or local tabs may still edit them.
     }
 
-    applyLocalYjsUpdate(relativePath: string, update: Uint8Array): void {
+    applyLocalYjsUpdate(
+        relativePath: string,
+        update: Uint8Array,
+        isControl: boolean,
+    ): void {
         if (!this.isConnected()) {
             return;
         }
@@ -400,7 +404,7 @@ export class HostSession implements HostRpcTarget {
         if (!this.docs.has(normalized)) {
             return;
         }
-        this.docs.applyLocalRendererUpdate(normalized, update);
+        this.docs.applyLocalRendererUpdate(normalized, update, isControl);
     }
 
     syncHostFileFromDisk(relativePath: string, diskContent: string): void {

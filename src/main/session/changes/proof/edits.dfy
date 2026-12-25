@@ -266,6 +266,14 @@ module Edits {
     ))
   }
 
+  lemma TypeIsToldOrPlain(
+    s: State, start: nat, end: nat, text: string, author: string, h: Habits, told: State
+  )
+    requires Valid(s) && start <= end <= |Text(s)|
+    ensures var cs := Type(s, start, end, text, author, h, told).changes;
+      cs == told.changes || cs == Edit(s, start, end, text, author, h).changes
+  {}
+
   // The text is as it was, with the edit made and nothing else. What plays
   // stays as it was.
   lemma TypeKeepsText(

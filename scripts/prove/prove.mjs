@@ -17,9 +17,14 @@ import { compareKernels } from './compareKernels.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const PROOF = path.join(ROOT, 'src/main/session/changes/proof');
-const FILES = ['texts', 'edits', 'landings', 'controls', 'session'].map(
-    (name) => path.join(PROOF, `${name}.dfy`),
-);
+const FILES = [
+    'texts',
+    'edits',
+    'turns',
+    'landings',
+    'controls',
+    'session',
+].map((name) => path.join(PROOF, `${name}.dfy`));
 // A `char` is what one is in JavaScript, half of a surrogate pair included.
 const LANGUAGE = ['--unicode-char:false', '--allow-deprecation'];
 

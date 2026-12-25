@@ -37,7 +37,12 @@ export function handleGuestYjsSync(
     if (!docs.has(msg.filePath)) {
         return;
     }
-    const result = docs.handleSyncMessage(msg.filePath, msg.payload, peerId);
+    const result = docs.handleSyncMessage(
+        msg.filePath,
+        msg.payload,
+        peerId,
+        msg.isControl,
+    );
     if (result?.reply) {
         guest.channels.sendYjs({
             filePath: msg.filePath,

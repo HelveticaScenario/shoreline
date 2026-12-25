@@ -80,7 +80,7 @@ function typeAtStart(peer: SessionManager, file: string, text: string): void {
     Y.applyUpdate(doc, peer.getDocState(file)!);
     const before = Y.encodeStateVector(doc);
     doc.getText('content').insert(0, text);
-    peer.applyLocalYjsUpdate(file, Y.encodeStateAsUpdate(doc, before));
+    peer.applyLocalYjsUpdate(file, Y.encodeStateAsUpdate(doc, before), false);
 }
 
 describe('an edit a guest sends while the host renames its file', () => {

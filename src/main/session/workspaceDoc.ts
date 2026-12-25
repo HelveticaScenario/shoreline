@@ -14,11 +14,13 @@ import {
 
 const CONTENT_KEY = 'content';
 const LOCAL_RENDERER_ORIGIN = 'local-renderer';
+const LOCAL_CONTROL_ORIGIN = 'local-control';
 const INIT_ORIGIN = 'init-disk';
 
 interface RemotePeerOrigin {
     kind: 'remote-peer';
     peerId?: string;
+    isControl: boolean;
 }
 
 function isRemotePeerOrigin(origin: unknown): origin is RemotePeerOrigin {
@@ -29,15 +31,19 @@ function isRemotePeerOrigin(origin: unknown): origin is RemotePeerOrigin {
     );
 }
 
+const isLocalOrigin = (origin: unknown) =>
+    origin === LOCAL_RENDERER_ORIGIN || origin === LOCAL_CONTROL_ORIGIN;
+
 export interface WorkspaceDocCallbacks {
     /**
      * Emitted when an update should broadcast over `shoreline/yjs`.
-     * `excludePeerId` is set when forwarding a remote Guest's update on the Host.
+     * `excludePeerId` is set when forwarding a remote Guest's update on the Host,
+     * and `isControl` when a control moved here wrote it.
      */
     onNetworkUpdate: (
         filePath: string,
         update: Uint8Array,
-        excludePeerId?: string,
+        about: { excludePeerId?: string; isControl: boolean },
     ) => void;
     /** Emitted when remote peer updates or Host control/disk edits should reach the local renderer. */
     onRendererUpdate: (filePath: string, update: Uint8Array) => void;
@@ -133,24 +139,32 @@ export class WorkspaceDocStore {
                         ? (origin.peerId ?? null)
                         : null),
                 initOrigin: INIT_ORIGIN,
+                isControl: (origin) =>
+                    origin === LOCAL_CONTROL_ORIGIN ||
+                    ((isHostControlOrigin(origin) ||
+                        isRemotePeerOrigin(origin)) &&
+                        origin.isControl),
                 onMutation: onTextMutated,
             });
         }
 
         doc.on('update', (update: Uint8Array, origin: unknown) => {
-            if (origin === LOCAL_RENDERER_ORIGIN) {
-                this.callbacks.onNetworkUpdate(entry.path, update);
+            if (isLocalOrigin(origin)) {
+                this.callbacks.onNetworkUpdate(entry.path, update, {
+                    isControl: origin === LOCAL_CONTROL_ORIGIN,
+                });
             } else if (isHostControlOrigin(origin)) {
-                this.callbacks.onNetworkUpdate(entry.path, update);
+                this.callbacks.onNetworkUpdate(entry.path, update, {
+                    isControl: origin.isControl,
+                });
                 this.callbacks.onRendererUpdate(entry.path, update);
             } else if (isRemotePeerOrigin(origin)) {
                 this.callbacks.onRendererUpdate(entry.path, update);
                 if (origin.peerId) {
-                    this.callbacks.onNetworkUpdate(
-                        entry.path,
-                        update,
-                        origin.peerId,
-                    );
+                    this.callbacks.onNetworkUpdate(entry.path, update, {
+                        excludePeerId: origin.peerId,
+                        isControl: origin.isControl,
+                    });
                 }
             }
         });
@@ -161,7 +175,7 @@ export class WorkspaceDocStore {
 
     /** The performer who typed a transaction with `origin`, or null for any other change. */
     private typedBy(origin: unknown): string | null {
-        if (origin === LOCAL_RENDERER_ORIGIN) {
+        if (isLocalOrigin(origin)) {
             return this.callbacks.localPeerId?.() ?? LOCAL_RENDERER_ORIGIN;
         }
         return isRemotePeerOrigin(origin) ? (origin.peerId ?? null) : null;
@@ -208,11 +222,14 @@ export class WorkspaceDocStore {
     /**
      * Handle an incoming `y-protocols/sync` wire message for an already-tracked doc.
      * Returns an optional reply payload (e.g. `SyncStep2` when receiving `SyncStep1`).
+     * Only a single update can be one that a control wrote: a sync holds
+     * everything a peer did while away, typing included.
      */
     handleSyncMessage(
         filePath: string,
         payload: Uint8Array,
         senderPeerId?: string,
+        isControl = false,
     ): { reply: Uint8Array | null; messageType: number } | null {
         const entry = this.docs.get(filePath);
         if (!entry) {
@@ -221,6 +238,9 @@ export class WorkspaceDocStore {
         const decoder = decoding.createDecoder(payload);
         const replyEncoder = encoding.createEncoder();
         const origin: RemotePeerOrigin = {
+            isControl:
+                isControl &&
+                decoding.peekVarUint(decoder) === syncProtocol.messageYjsUpdate,
             kind: 'remote-peer',
             peerId: senderPeerId,
         };
@@ -268,29 +288,43 @@ export class WorkspaceDocStore {
         }
     }
 
-    /** Apply a Yjs binary update originating from the local renderer's Monaco editor. */
-    applyLocalRendererUpdate(filePath: string, update: Uint8Array): void {
+    /**
+     * Apply a Yjs binary update originating from the local renderer's Monaco
+     * editor, `isControl` if a control moved there wrote it.
+     */
+    applyLocalRendererUpdate(
+        filePath: string,
+        update: Uint8Array,
+        isControl = false,
+    ): void {
         const entry = this.docs.get(filePath);
         if (!entry) {
             return;
         }
-        Y.applyUpdate(entry.doc, update, LOCAL_RENDERER_ORIGIN);
+        Y.applyUpdate(
+            entry.doc,
+            update,
+            isControl ? LOCAL_CONTROL_ORIGIN : LOCAL_RENDERER_ORIGIN,
+        );
     }
 
     /**
      * Apply one or more sequential minimal edits computed by the Host's
-     * semantic control commit queue inside a single atomic Yjs transaction.
+     * semantic control commit queue inside a single atomic Yjs transaction, or
+     * read from disk, which `isControl` is false for.
      */
     applyHostAtomicEdits(
         filePath: string,
         edits: readonly SourceEdit[],
         authorPeerId?: string,
+        isControl = true,
     ): void {
         const entry = this.docs.get(filePath);
         if (!entry || edits.length === 0) {
             return;
         }
         const origin: HostControlOrigin = {
+            isControl,
             kind: 'host-control',
             peerId: authorPeerId,
         };
@@ -314,6 +348,7 @@ export class WorkspaceDocStore {
         update: Uint8Array,
         initialSync = false,
         senderPeerId?: string,
+        isControl = false,
     ): void {
         const existed = this.docs.has(filePath);
         const entry = this.ensureDoc(filePath);
@@ -327,6 +362,7 @@ export class WorkspaceDocStore {
             return;
         }
         const origin: RemotePeerOrigin = {
+            isControl,
             kind: 'remote-peer',
             peerId: senderPeerId,
         };
@@ -378,6 +414,7 @@ export class WorkspaceDocStore {
                 },
             ],
             authorPeerId,
+            false,
         );
     }
 

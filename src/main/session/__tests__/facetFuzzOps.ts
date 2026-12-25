@@ -18,6 +18,7 @@ import {
     unitValue,
     locate,
     touch,
+    touchByControl,
     unitKey,
     type Model,
     type TrackModel,
@@ -32,7 +33,13 @@ const TRIGGERS: QueuedTrigger[] = ['Immediate', 'NextBar', 'NextBeat'];
  * with nothing to pick is skipped.
  */
 export type Op =
-    | { k: 'value'; peer: number; pick: number; val: number; retype: boolean }
+    | {
+          k: 'value';
+          peer: number;
+          pick: number;
+          val: number;
+          how: 'edits' | 'retypes' | 'turns';
+      }
     | { k: 'state'; peer: number; track: number; solo: boolean; ui: boolean }
     | {
           k: 'add';
@@ -63,10 +70,14 @@ const peer = fc.nat({ max: PEERS.length - 1 });
 export const opArbitrary: fc.Arbitrary<Op> = fc.oneof(
     {
         arbitrary: fc.record({
+            how: fc.constantFrom(
+                'edits' as const,
+                'retypes' as const,
+                'turns' as const,
+            ),
             k: fc.constant('value' as const),
             peer,
             pick: n,
-            retype: fc.boolean(),
             val: n,
         }),
         weight: 6,
@@ -244,12 +255,13 @@ export class FuzzDriver {
                 const before = t.prefix.live;
                 if (op.ui) {
                     this.sim.hostControlEdit(p, start, start + len, next);
+                    touchByControl(m, unitKey.state(t), p, () => {
+                        t.prefix.live = next;
+                    });
                 } else {
                     this.edit(p, start, len, next);
-                }
-                t.prefix.live = next;
-                touch(m, unitKey.state(t), p);
-                if (!op.ui) {
+                    t.prefix.live = next;
+                    touch(m, unitKey.state(t), p);
                     this.pushValueUndo(p, unitKey.state(t), () => {
                         t.prefix.live = before;
                     });
@@ -515,7 +527,13 @@ export class FuzzDriver {
         const options = target.pool.filter((v) => v !== before);
         const next = options[op.val % options.length];
         const [start, len] = locate(m, target.seg);
-        if (op.retype) {
+        const did = `${p} ${op.how} ${target.seg} ${before} -> ${next}`;
+        if (op.how === 'turns') {
+            this.sim.hostControlEdit(p, start, start + len, next);
+            touchByControl(m, target.key, p, () => target.set(next));
+            return did;
+        }
+        if (op.how === 'retypes') {
             this.edit(p, start, len, '');
             this.edit(p, start, 0, next);
         } else {
@@ -524,7 +542,7 @@ export class FuzzDriver {
         target.set(next);
         touch(m, target.key, p);
         this.pushValueUndo(p, target.key, () => target.set(before));
-        return `${p} ${op.retype ? 'retypes' : 'edits'} ${target.seg} ${before} -> ${next}`;
+        return did;
     }
 
     private pushValueUndo(p: string, key: string, restore: () => void) {

@@ -94,11 +94,11 @@ export class GuestSession implements GuestMessageContext {
             this.selfId,
         );
         this.docs = new WorkspaceDocStore({
-            onNetworkUpdate: (filePath, update) => {
+            onNetworkUpdate: (filePath, update, { isControl }) => {
                 const ch = this.connection.channels;
                 if (ch) {
                     const payload = this.docs.encodeUpdateWire(update);
-                    ch.sendYjs({ filePath, payload });
+                    ch.sendYjs({ filePath, isControl, payload });
                 }
             },
             onRendererUpdate: (filePath, update) => {
@@ -274,7 +274,11 @@ export class GuestSession implements GuestMessageContext {
         this.files.closeFile(relativePath);
     }
 
-    applyLocalYjsUpdate(relativePath: string, update: Uint8Array): void {
+    applyLocalYjsUpdate(
+        relativePath: string,
+        update: Uint8Array,
+        isControl: boolean,
+    ): void {
         if (!this.isConnected()) {
             return;
         }
@@ -282,7 +286,7 @@ export class GuestSession implements GuestMessageContext {
         if (this.files.isOpening(normalized) || !this.docs.has(normalized)) {
             return;
         }
-        this.docs.applyLocalRendererUpdate(normalized, update);
+        this.docs.applyLocalRendererUpdate(normalized, update, isControl);
     }
 
     updateDisplayName(rawName: string): void {

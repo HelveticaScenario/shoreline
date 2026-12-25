@@ -40,14 +40,19 @@ export class SharedBuffer {
         return textOf(this.timeline.state);
     }
 
-    /** Makes `edits`, each to the text that those before it left. */
-    edit(edits: readonly TextEdit[], author: string): void {
-        this.lately = [
-            ...this.lately.filter((each) => each !== author),
-            author,
-        ];
+    /**
+     * Makes `edits`, each to the text that those before it left. `isControl` if
+     * a control that `author` moved wrote them, which takes no one's code.
+     */
+    edit(edits: readonly TextEdit[], author: string, isControl = false): void {
+        const others = this.lately.filter((each) => each !== author);
+        if (!isControl) {
+            this.lately = [...others, author];
+        } else if (others.length === this.lately.length) {
+            this.lately = [author, ...others];
+        }
         for (const each of edits) {
-            this.timeline.type({ ...each, author });
+            this.timeline.write({ ...each, author, isControl });
         }
     }
 

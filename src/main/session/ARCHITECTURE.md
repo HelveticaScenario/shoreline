@@ -151,6 +151,11 @@ code.
   writes the changes that need its copy of the text one at a time
   (`hostControlQueue.ts`), and adds each one to what it counts as playing
   (`hostCommittedControl.ts`), so it is not mistaken for a pending edit.
+- **Whoever holds the code still does.** Each edit is sent with whether a control
+  wrote it (`CONTROL_ORIGIN` in `src/renderer/session/yjsDocEntry.ts`), as is
+  undoing it, and one that does not say so counts as typed. Text that peers
+  merge, as when one rejoins, always does. See
+  [whose edit is whose](changes/ARCHITECTURE.md).
 - **A held `$btn`** is let go for everyone if its holder leaves
   (`hostHeldGates.ts`).
 

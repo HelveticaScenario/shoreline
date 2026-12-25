@@ -348,6 +348,29 @@ export function touch(model: Model, key: string, peer: string): void {
     }
 }
 
+/**
+ * Records that a control `peer` moved wrote a unit, which `write` does. It stays
+ * with whoever holds it, and is an edit of `peer`'s only where nobody does.
+ */
+export function touchByControl(
+    model: Model,
+    key: string,
+    peer: string,
+    write: () => void,
+): void {
+    const isHeld =
+        dirtyUnits(model).some((unit) => unit.key === key) ||
+        model.tracks.some(
+            (t) => isReordered(t) && groupsWith(t, [key]).length > 0,
+        );
+    write();
+    if (isHeld) {
+        model.versions.set(key, (model.versions.get(key) ?? 0) + 1);
+    } else {
+        touch(model, key, peer);
+    }
+}
+
 const swappedKeys = (t: TrackModel) =>
     t.swapped.map((name) => unitKey.mod(t, name));
 
@@ -355,6 +378,18 @@ const chainKeys = (t: TrackModel) => [
     unitKey.src(t),
     ...t.liveOrder.map((name) => unitKey.mod(t, name)),
 ];
+
+/** The parts of `t` that are one edit each and have any of `keys` in them. */
+function groupsWith(t: TrackModel, keys: readonly string[]) {
+    const chain = chainKeys(t);
+    return t.groups.filter((group) => {
+        const places = group.map((each) => chain.indexOf(each));
+        return keys.some((each) => {
+            const at = chain.indexOf(each);
+            return Math.min(...places) <= at && at <= Math.max(...places);
+        });
+    });
+}
 
 /** An edit inside what is one edit takes over all of it. */
 function takeOver(
@@ -365,13 +400,7 @@ function takeOver(
 ): void {
     const chain = chainKeys(t);
     const edited = key === unitKey.body(t) ? swappedKeys(t) : [key];
-    const taken = t.groups.filter((group) => {
-        const places = group.map((each) => chain.indexOf(each));
-        return edited.some((each) => {
-            const at = chain.indexOf(each);
-            return Math.min(...places) <= at && at <= Math.max(...places);
-        });
-    });
+    const taken = groupsWith(t, edited);
     const keys = [...edited, ...taken.flat()].filter((each) =>
         chain.includes(each),
     );

@@ -74,7 +74,7 @@ export function createPeerDocs(options: {
     const disconnected = new Set<string>();
 
     const docs = new WorkspaceDocStore({
-        onNetworkUpdate: (_path, update, excludePeerId) => {
+        onNetworkUpdate: (_path, update, { excludePeerId }) => {
             for (const [peerId, peer] of peers) {
                 if (
                     peerId === hostPeerId ||

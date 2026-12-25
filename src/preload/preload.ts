@@ -367,9 +367,11 @@ export interface ElectronAPI {
         }>;
         closeFile: (relativePath: string) => Promise<void>;
         getDocState: (relativePath: string) => Promise<Uint8Array | null>;
+        /** Sends an edit to the session, `isControl` if a control wrote it. */
         applyYjsUpdate: (
             relativePath: string,
             update: Uint8Array,
+            isControl: boolean,
         ) => Promise<void>;
         updateCursor: (cursor: RemoteCursorState | null) => Promise<void>;
         updateName: (name: string) => Promise<void>;
@@ -705,8 +707,13 @@ const electronAPI: ElectronAPI = {
             invokeIPC('SESSION_CLOSE_FILE', relativePath),
         getDocState: (relativePath) =>
             invokeIPC('SESSION_GET_DOC_STATE', relativePath),
-        applyYjsUpdate: (relativePath, update) =>
-            invokeIPC('SESSION_APPLY_YJS_UPDATE', relativePath, update),
+        applyYjsUpdate: (relativePath, update, isControl) =>
+            invokeIPC(
+                'SESSION_APPLY_YJS_UPDATE',
+                relativePath,
+                update,
+                isControl,
+            ),
         updateCursor: (cursor) => invokeIPC('SESSION_UPDATE_CURSOR', cursor),
         updateName: (name) => invokeIPC('SESSION_UPDATE_NAME', name),
         commitControl: (intent) => invokeIPC('SESSION_COMMIT_CONTROL', intent),

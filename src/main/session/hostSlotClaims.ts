@@ -122,17 +122,17 @@ export class HostSlotClaims {
 
     /** Attributes a text edit in the playing buffer to its author. */
     handleTextMutation(mutation: DocTextMutation): void {
-        const { beforeText, filePath } = mutation;
+        const { beforeText, filePath, isControl } = mutation;
         const author = mutation.author ?? this.deps.hostId();
         const edits = editsOf(mutation.delta);
         if (this.starting?.path === filePath) {
-            this.starting.edit(edits, author);
+            this.starting.edit(edits, author, isControl);
         }
         const shared = this.sharedAt(filePath, beforeText);
         if (!shared) {
             return;
         }
-        shared.edit(edits, author);
+        shared.edit(edits, author, isControl);
         if (this.updateClaims(shared)) {
             this.broadcastClaims();
         }

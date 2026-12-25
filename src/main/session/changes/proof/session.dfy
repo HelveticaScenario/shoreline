@@ -1,5 +1,6 @@
 include "texts.dfy"
 include "edits.dfy"
+include "turns.dfy"
 include "landings.dfy"
 include "controls.dfy"
 
@@ -10,6 +11,7 @@ include "controls.dfy"
 module Session {
   import opened Texts
   import opened Edits
+  import opened Turns
   import opened Landings
   import opened Controls
 
@@ -17,16 +19,22 @@ module Session {
   datatype Step =
     /** `text` is typed over the text everyone sees from `start` to `end`. */
     | Typing(start: nat, end: nat, text: string, author: string, habits: Habits, told: State)
+    /** A control that `author` moved writes `text` there. */
+    | Turning(start: nat, end: nat, text: string, author: string, habits: Habits, told: State)
     /** An update plays the changes `pick` picks. */
     | Landing(pick: Change -> bool)
     /** A control sets what plays from `from` to `to` to `value`. */
-    | Control(from: nat, to: nat, value: string, owner: string)
+    | Control(from: nat, to: nat, value: string, owner: string, follows: Change -> bool)
+
+  /** Whether a step changes the text everyone sees. */
+  predicate IsWriting(step: Step) { step.Typing? || step.Turning? }
 
   predicate Can(s: State, step: Step) requires Valid(s) {
     match step
     case Typing(start, end, _, _, _, _) => start <= end <= |Text(s)|
+    case Turning(start, end, _, _, _, _) => start <= end <= |Text(s)|
     case Landing(_) => true
-    case Control(from, to, _, _) => from <= to <= |s.playing|
+    case Control(from, to, _, _, _) => from <= to <= |s.playing|
   }
 
   function Next(s: State, step: Step): (t: State)
@@ -37,10 +45,13 @@ module Session {
     case Typing(start, end, text, author, habits, told) =>
       TypeKeepsText(s, start, end, text, author, habits, told);
       Type(s, start, end, text, author, habits, told)
+    case Turning(start, end, text, author, habits, told) =>
+      TurnKeepsText(s, start, end, text, author, habits, told);
+      Turn(s, start, end, text, author, habits, told)
     case Landing(pick) => PlayKeepsText(s, pick); Play(s, pick)
-    case Control(from, to, value, owner) =>
-      MoveKeepsText(s, from, to, value, owner);
-      Move(s, from, to, value, owner)
+    case Control(from, to, value, owner, follows) =>
+      MoveKeepsText(s, from, to, value, owner, follows);
+      Move(s, from, to, value, owner, follows)
   }
 
   predicate CanAll(s: State, steps: seq<Step>)
@@ -58,47 +69,71 @@ module Session {
     if steps == [] then s else After(Next(s, steps[0]), steps[1..])
   }
 
-  /** `text` with only what was typed done to it. */
+  /** `text` with what a step writes in it. */
+  function Written(text: string, step: Step): string {
+    if IsWriting(step) && step.start <= step.end <= |text|
+    then text[..step.start] + step.text + text[step.end..]
+    else text
+  }
+
+  /** `text` with only what was typed, or written by a control, done to it. */
   function Typed(text: string, steps: seq<Step>): string
     decreases |steps|
   {
-    if steps == [] then text
-    else match steps[0]
-      case Typing(start, end, typed, _, _, _) =>
-        if start <= end <= |text| then Typed(text[..start] + typed + text[end..], steps[1..]) else text
-      case _ => Typed(text, steps[1..])
+    if steps == [] then text else Typed(Written(text, steps[0]), steps[1..])
+  }
+
+  // What a step writes is all that it does to the text, and what plays is as it was.
+  lemma WritingKeepsText(s: State, step: Step)
+    requires Valid(s) && Can(s, step) && IsWriting(step)
+    ensures Next(s, step).playing == s.playing
+    ensures Text(Next(s, step)) == Text(s)[..step.start] + step.text + Text(s)[step.end..]
+  {
+    if step.Typing? {
+      TypeKeepsText(s, step.start, step.end, step.text, step.author, step.habits, step.told);
+    } else {
+      TurnKeepsText(s, step.start, step.end, step.text, step.author, step.habits, step.told);
+    }
+  }
+
+  lemma StepWrites(s: State, step: Step)
+    requires Valid(s) && Can(s, step)
+    ensures Text(Next(s, step)) == Written(Text(s), step)
+  {
+    match step {
+      case Landing(pick) => PlayKeepsText(s, pick);
+      case Control(from, to, value, owner, follows) => MoveKeepsText(s, from, to, value, owner, follows);
+      case _ => WritingKeepsText(s, step);
+    }
   }
 
   // 1. Nothing is lost, and nothing is added: the text everyone sees is always
-  // exactly what was typed, whoever typed it, played it or moved a control.
+  // exactly what was typed and what controls wrote, whoever did either or played it.
   lemma NothingIsLost(s: State, steps: seq<Step>)
     requires Valid(s) && CanAll(s, steps)
     ensures Text(After(s, steps)) == Typed(Text(s), steps)
     decreases |steps|
   {
     if steps != [] {
-      match steps[0] {
-        case Typing(start, end, text, author, habits, told) =>
-          TypeKeepsText(s, start, end, text, author, habits, told);
-        case Landing(pick) => PlayKeepsText(s, pick);
-        case Control(from, to, value, owner) => MoveKeepsText(s, from, to, value, owner);
-      }
+      StepWrites(s, steps[0]);
       NothingIsLost(Next(s, steps[0]), steps[1..]);
     }
   }
 
   /**
-   * Whether a step is none of yours: someone else types, neither in nor right
-   * beside an edit of yours that does not play yet, or an update plays that has
-   * none of your edits, or a control moves that no edit of yours is to.
+   * Whether a step is none of yours: someone else types, or a control they moved
+   * writes, neither in nor right beside an edit of yours that does not play yet,
+   * or an update plays that has none of your edits, or a control moves that no
+   * edit of yours is to.
    */
   predicate IsOfOthers(s: State, step: Step, you: string)
     requires Valid(s) && Can(s, step)
   {
     match step
     case Typing(start, end, _, author, _, _) => author != you && Elsewhere(s, start, end, you)
+    case Turning(start, end, _, author, _, _) => author != you && Elsewhere(s, start, end, you)
     case Landing(pick) => forall c <- s.changes :: c.owner == you ==> !pick(c)
-    case Control(from, to, _, owner) => owner != you && forall c <- Under(s, from, to).1 :: c.owner != you
+    case Control(from, to, _, owner, follows) => owner != you && forall c <- Under(s, from, to, follows).1 :: c.owner != you
   }
 
   predicate AreOfOthers(s: State, steps: seq<Step>, you: string)
@@ -118,8 +153,10 @@ module Session {
     match step {
       case Typing(start, end, text, author, habits, told) =>
         TypeElsewhere(s, start, end, text, author, habits, told, you);
+      case Turning(start, end, text, author, habits, told) =>
+        TurnElsewhere(s, start, end, text, author, habits, told, you);
       case Landing(pick) =>
-      case Control(_, _, _, _) =>
+      case Control(_, _, _, _, _) =>
     }
   }
 
@@ -134,27 +171,41 @@ module Session {
       match steps[0] {
         case Typing(start, end, text, author, habits, told) =>
           TypeElsewhere(s, start, end, text, author, habits, told, you);
+        case Turning(start, end, text, author, habits, told) =>
+          TurnElsewhere(s, start, end, text, author, habits, told, you);
         case Landing(pick) => PlayKeepsPending(s, pick, you);
-        case Control(from, to, value, owner) => MoveKeepsPending(s, from, to, value, owner, you);
+        case Control(from, to, value, owner, follows) => MoveKeepsPending(s, from, to, value, owner, follows, you);
       }
       NoneIsTaken(s, steps[0], you);
       YoursStay(Next(s, steps[0]), steps[1..], you);
     }
   }
 
+  lemma YoursStayBy(s: State, step: Step, you: string)
+    requires Valid(s) && Can(s, step) && IsOfOthers(s, step, you) && NoneTaken(s, you) && IsWriting(step)
+    ensures Pick(Next(s, step).changes, IsBy(you)) == Pick(s.changes, IsBy(you))
+    ensures NoneTaken(Next(s, step), you)
+  {
+    if step.Typing? {
+      TypeElsewhere(s, step.start, step.end, step.text, step.author, step.habits, step.told, you);
+    } else {
+      TurnElsewhere(s, step.start, step.end, step.text, step.author, step.habits, step.told, you);
+    }
+  }
+
   // 3. What others type does not reach your update: it plays the same, to the
-  // character, however much they type and however broken it is.
+  // character, however much they type and however broken it is. Nor does what
+  // their controls write, other than in your edits.
   lemma TypingNeverReachesYou(s: State, steps: seq<Step>, you: string)
     requires Valid(s) && CanAll(s, steps) && AreOfOthers(s, steps, you) && NoneTaken(s, you)
-    requires forall step <- steps :: step.Typing?
+    requires forall step <- steps :: IsWriting(step)
     ensures After(s, steps).playing == s.playing
     ensures UpdateOf(After(s, steps), you) == UpdateOf(s, you)
     decreases |steps|
   {
     if steps != [] {
-      var Typing(start, end, text, author, habits, told) := steps[0];
-      TypeKeepsText(s, start, end, text, author, habits, told);
-      TypeElsewhere(s, start, end, text, author, habits, told, you);
+      WritingKeepsText(s, steps[0]);
+      YoursStayBy(s, steps[0], you);
       TypingNeverReachesYou(Next(s, steps[0]), steps[1..], you);
     }
   }
@@ -162,13 +213,12 @@ module Session {
   // 4. Only updates and controls change what plays, and an update plays what
   // was playing with the changes it picks, and nothing typed since.
   lemma TypingNeverPlays(s: State, steps: seq<Step>)
-    requires Valid(s) && CanAll(s, steps) && forall step <- steps :: step.Typing?
+    requires Valid(s) && CanAll(s, steps) && forall step <- steps :: IsWriting(step)
     ensures After(s, steps).playing == s.playing
     decreases |steps|
   {
     if steps != [] {
-      var Typing(start, end, text, author, habits, told) := steps[0];
-      TypeKeepsText(s, start, end, text, author, habits, told);
+      WritingKeepsText(s, steps[0]);
       TypingNeverPlays(Next(s, steps[0]), steps[1..]);
     }
   }
@@ -186,9 +236,9 @@ module Session {
     PickAgree(s.changes, (c: Change) => pick(c) || also(c.owner), (c: Change) => pick(c) || c.owner == you);
   }
 
-  /** Whether two steps type the same, however each is told. */
+  /** Whether two steps write the same, however each is told. */
   predicate IsSame(a: Step, b: Step) {
-    a.Typing? && b.Typing? && a.start == b.start && a.end == b.end && a.text == b.text
+    IsWriting(a) && IsWriting(b) && a.start == b.start && a.end == b.end && a.text == b.text
   }
 
   predicate IsSameTyping(steps: seq<Step>, others: seq<Step>)
@@ -203,8 +253,8 @@ module Session {
     requires IsSame(a, b)
     ensures Can(t, b) && Text(Next(t, b)) == Text(Next(s, a))
   {
-    TypeKeepsText(s, a.start, a.end, a.text, a.author, a.habits, a.told);
-    TypeKeepsText(t, b.start, b.end, b.text, b.author, b.habits, b.told);
+    WritingKeepsText(s, a);
+    WritingKeepsText(t, b);
   }
 
   lemma SameTyping(s: State, t: State, steps: seq<Step>, others: seq<Step>)
@@ -224,7 +274,7 @@ module Session {
 
   lemma SameKinds(steps: seq<Step>, others: seq<Step>)
     requires IsSameTyping(steps, others)
-    ensures forall step <- steps + others :: step.Typing?
+    ensures forall step <- steps + others :: IsWriting(step)
     decreases |steps|
   {
     if steps != [] {
@@ -267,17 +317,37 @@ module Session {
 
   // 8. A control that no edit of yours is to moves in your update too, and
   // changes nothing else in it.
-  lemma ControlsReachYou(s: State, from: nat, to: nat, value: string, owner: string, you: string)
+  lemma ControlsReachYou(
+    s: State, from: nat, to: nat, value: string, owner: string, follows: Change -> bool, you: string
+  )
     requires Valid(s) && from <= to <= |s.playing|
-    requires IsOfOthers(s, Control(from, to, value, owner), you)
+    requires IsOfOthers(s, Control(from, to, value, owner, follows), you)
     ensures var was := UpdateOf(s, you);
       exists a: nat, b: nat :: a <= b <= |was| && was[a..b] == s.playing[from..to]
-        && UpdateOf(Next(s, Control(from, to, value, owner)), you) == was[..a] + value + was[b..]
+        && UpdateOf(Next(s, Control(from, to, value, owner, follows)), you) == was[..a] + value + was[b..]
   {
     var who := (each: string) => each == you;
-    MoveReachesOthers(s, from, to, value, owner, who);
+    MoveReachesOthers(s, from, to, value, owner, follows, who);
     OfOne(s, who, you);
-    OfOne(Move(s, from, to, value, owner), who, you);
+    OfOne(Move(s, from, to, value, owner, follows), who, you);
+  }
+
+  // 9. A control never changes who holds the code. What `author`'s writes in edits
+  // of others becomes one edit at most, by someone who held some of it, and every
+  // other edit is as it was. Where nobody holds any of it, it is an edit of
+  // `author`'s, and you hold what you held.
+  lemma ControlsTakeNothing(s: State, step: Step, you: string)
+    requires Valid(s) && step.Turning? && Can(s, step) && you != step.author && you != Nobody
+    ensures var (r, t) := (Around(s, step.start, step.end, step.habits), Next(s, step));
+      if IsHeld(r.mid) then IsStillHeld(t.changes, r.left, r.mid, r.right)
+      else Pick(t.changes, IsBy(you)) == Pick(s.changes, IsBy(you))
+  {
+    var Turning(start, end, text, author, habits, told) := step;
+    if IsHeld(Around(s, start, end, habits).mid) {
+      TurnKeepsHolder(s, start, end, text, author, habits, told);
+    } else {
+      TurnLeavesOthers(s, start, end, text, author, habits, told, you);
+    }
   }
 
   lemma OfOne(s: State, who: string -> bool, you: string)

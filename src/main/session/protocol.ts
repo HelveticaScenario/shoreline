@@ -30,6 +30,8 @@ const MAX_REQ_ID_BYTES = 256;
 export interface YjsWireMessage {
     filePath: string;
     payload: Uint8Array;
+    /** Whether a control wrote the edit; left out, it was typed. */
+    isControl?: boolean;
 }
 
 export interface AssetChunkMessage {
@@ -69,15 +71,23 @@ const yjsWireEncoding: Encoder<YjsWireMessage> = {
         if (payload.byteLength > MAX_YJS_MESSAGE_BYTES) {
             throw new Error('Yjs message exceeds size limit');
         }
-        return { filePath, payload };
+        // Only an edit that a control wrote has anything after its payload.
+        const isControl = state.start < state.end && c.bool.decode(state);
+        return { filePath, isControl, payload };
     },
     encode(state, m): void {
         c.string.encode(state, m.filePath);
         c.uint8array.encode(state, m.payload);
+        if (m.isControl) {
+            c.bool.encode(state, true);
+        }
     },
     preencode(state, m): void {
         c.string.preencode(state, m.filePath);
         c.uint8array.preencode(state, m.payload);
+        if (m.isControl) {
+            c.bool.preencode(state, true);
+        }
     },
 };
 

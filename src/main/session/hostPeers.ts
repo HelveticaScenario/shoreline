@@ -366,6 +366,7 @@ export class HostPeerRegistry {
                     }
                     this.callbacks.onGuestYjs(peerId, guest, {
                         filePath: normalized,
+                        isControl: msg.isControl,
                         payload: msg.payload,
                     });
                 },

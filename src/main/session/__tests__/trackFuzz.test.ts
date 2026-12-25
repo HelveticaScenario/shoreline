@@ -31,7 +31,7 @@ interface Track {
 
 const pick = fc.nat({ max: 11 });
 const edit = fc.record({
-    kind: fc.constantFrom('note', 'delete', 'add', 'break' as const),
+    kind: fc.constantFrom('note', 'turn', 'delete', 'add', 'break' as const),
     note: pick,
     peer: pick,
     /** Whether a deletion goes key by key, and takes its line with it. */
@@ -138,6 +138,11 @@ class Session {
             sim.editAt(peer, at + line.indexOf('(') + 1, 4, value);
             this.set(name, value, peer);
             this.trace.push(`${peer} sets ${name} to ${value}`);
+        } else if (kind === 'turn' && value !== track.live) {
+            const start = at + line.indexOf('(') + 1;
+            sim.hostControlEdit(peer, start, start + 4, value);
+            this.set(name, value, track.owner ?? peer);
+            this.trace.push(`${peer} turns ${name} to ${value}`);
         } else if (kind === 'delete' && !(this.isBroken() && slow)) {
             const from = wholeLine && at > 0 ? at - 1 : at;
             let end = at + line.length;
@@ -220,7 +225,7 @@ class Session {
 }
 
 describe('tracks added, deleted, broken and edited during a run', () => {
-    it('stay with whoever edited them last, and play once that performer runs', async () => {
+    it('stay with whoever typed in them last, and play once that performer runs', async () => {
         await fc.assert(
             fc.asyncProperty(
                 fc.array(step, { maxLength: 40, size: 'max' }),

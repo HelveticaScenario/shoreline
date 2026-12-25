@@ -5,10 +5,13 @@
  * by one performer. Nothing here reads the language, so all of it holds for any
  * text, whether or not it parses.
  *
- * `type`, `play` and `move` are the only ways to a new state. What they
+ * `type`, `turn`, `play` and `move` are the only ways to a new state. What they
  * guarantee is proved in `proof/session.dfy`, about functions that do the same:
  * change the two together, and run `pnpm prove`.
  */
+
+/** Holds what plays differently from the text because a control moved. */
+export const NOBODY = '';
 
 /** The playing text from `from` up to `to` reads as `text`, by `owner`. */
 export interface Change {
@@ -264,6 +267,40 @@ export function type(
     };
 }
 
+/** Whether everyone but `author` holds the same in both. */
+export function keepsOthers(plain: State, told: State, author: string) {
+    const [before, after] = [plain, told].map(({ changes }) =>
+        changes.filter(({ owner }) => owner !== author),
+    );
+    return (
+        before.length === after.length &&
+        before.every((change, i) => isSame(change, after[i]))
+    );
+}
+
+/**
+ * A control that `author` moved writes its value. What it is written in stays
+ * with whoever holds it. Where nobody does it is an edit of `author`'s, told as
+ * `arrange` tells it if that is fair and changes nothing that others hold.
+ */
+export function turn(
+    state: State,
+    made: TextEdit,
+    author: string,
+    habits: Habits,
+    arrange: (plain: State) => State,
+): State {
+    const holder = around(state, made, habits).mid.findLast(
+        ({ owner }) => owner !== NOBODY,
+    );
+    return holder
+        ? type(state, made, holder.owner, habits, (plain) => plain)
+        : type(state, made, author, habits, (plain) => {
+              const told = arrange(plain);
+              return keepsOthers(plain, told, author) ? told : plain;
+          });
+}
+
 /** The changes `pick` picks play. */
 export function play(state: State, pick: Pick): State {
     const rest: Change[] = [];
@@ -289,16 +326,20 @@ const moved = (change: Change, shift: number): Change =>
 /**
  * A control moves: what plays from `f` up to `t` is `x` from then on. Where the
  * text everyone sees reads otherwise, that is a change by whoever holds it, or
- * else by `owner`.
+ * else by `owner`. Code inserted at `f` comes before the insertions there that
+ * `follows` picks.
  */
 export function move(
     { changes: cs, playing, taken }: State,
     [f, t]: readonly [number, number],
     x: string,
     owner: string,
+    follows: Pick,
 ): State {
+    const isAfter = (change: Change) =>
+        f === t && change.from === f && follows(change);
     let i = 0;
-    while (i < cs.length && cs[i].to <= f) {
+    while (i < cs.length && cs[i].to <= f && !isAfter(cs[i])) {
         i++;
     }
     let j = i;

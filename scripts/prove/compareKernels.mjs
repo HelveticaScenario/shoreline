@@ -66,6 +66,20 @@ function loadModel(source) {
         );
     const next = (state, step) =>
         stateOf(Session.__default.Next(stateFor(state), step));
+    const writing =
+        (kind) =>
+        (state, { end, start, text }, author, habits, told) =>
+            next(
+                state,
+                Session.Step[kind](
+                    big(start),
+                    big(end),
+                    text,
+                    author,
+                    habitsFor(habits),
+                    stateFor(told),
+                ),
+            );
     return {
         edit: (state, { end, start, text }, author, habits) =>
             stateOf(
@@ -78,10 +92,16 @@ function loadModel(source) {
                     habitsFor(habits),
                 ),
             ),
-        move: (state, [from, to], value, owner) =>
+        move: (state, [from, to], value, owner, follows) =>
             next(
                 state,
-                Session.Step.create_Control(big(from), big(to), value, owner),
+                Session.Step.create_Control(
+                    big(from),
+                    big(to),
+                    value,
+                    owner,
+                    (c) => follows(changeOf(c)),
+                ),
             ),
         play: (state, picks) =>
             next(
@@ -89,18 +109,8 @@ function loadModel(source) {
                 Session.Step.create_Landing((c) => picks(changeOf(c))),
             ),
         textOf: (state) => String(Texts.__default.Text(stateFor(state))),
-        type: (state, { end, start, text }, author, habits, told) =>
-            next(
-                state,
-                Session.Step.create_Typing(
-                    big(start),
-                    big(end),
-                    text,
-                    author,
-                    habitsFor(habits),
-                    stateFor(told),
-                ),
-            ),
+        turn: writing('create_Turning'),
+        type: writing('create_Typing'),
         updateOf: (state, who) =>
             String(Texts.__default.UpdateOf(stateFor(state), who)),
     };
@@ -158,7 +168,16 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
     const proved = loadModel(model);
     const random = randomFrom(seed);
     const { below, flags, pick, text } = random;
-    const counts = { fair: 0, land: 0, move: 0, type: 0, unfair: 0 };
+    const counts = {
+        fair: 0,
+        kept: 0,
+        land: 0,
+        move: 0,
+        turn: 0,
+        type: 0,
+        unfair: 0,
+        unkept: 0,
+    };
     const differences = [];
     const same = (what, app, expected, input) => {
         const [one, other] = [app, expected].map((each) =>
@@ -179,6 +198,22 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
             );
         }
     };
+    const randomEdit = (state) => {
+        const { length } = kernel.textOf(state);
+        const start = below(length + 1);
+        const end = start + below(Math.min(4, length - start + 1));
+        const [down, up] = [below(4) - 1, below(4) - 1];
+        return {
+            author: pick(OWNERS),
+            habits: {
+                ceiling: (at) => at + up,
+                floor: (at) => at - down,
+                joins: flags(),
+                precedes: flags(),
+            },
+            made: { end, start, text: text(3) },
+        };
+    };
     const steps = {
         land(state) {
             const isPicked = flags();
@@ -190,24 +225,33 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
             const { length } = state.playing;
             const from = below(length + 1);
             const to = from + below(Math.min(4, length - from + 1));
-            const args = [state, [from, to], text(3), pick(OWNERS)];
+            const args = [state, [from, to], text(3), pick(OWNERS), flags()];
             const app = kernel.move(...args);
             same('move', app, proved.move(...args), args);
             return app;
         },
+        turn(state) {
+            const { author, habits, made } = randomEdit(state);
+            const input = [state, made, author];
+            // Never asked for where someone holds what the control writes in.
+            let told = state;
+            const app = kernel.turn(state, made, author, habits, (plain) => {
+                told = retold(plain, state.taken, random);
+                counts[
+                    kernel.keepsOthers(plain, told, author) ? 'kept' : 'unkept'
+                ]++;
+                return told;
+            });
+            same(
+                'turn',
+                app,
+                proved.turn(state, made, author, habits, told),
+                input,
+            );
+            return app;
+        },
         type(state) {
-            const { length } = kernel.textOf(state);
-            const start = below(length + 1);
-            const end = start + below(Math.min(4, length - start + 1));
-            const made = { end, start, text: text(3) };
-            const [down, up] = [below(4) - 1, below(4) - 1];
-            const habits = {
-                ceiling: (at) => at + up,
-                floor: (at) => at - down,
-                joins: flags(),
-                precedes: flags(),
-            };
-            const author = pick(OWNERS);
+            const { author, habits, made } = randomEdit(state);
             const input = [state, made, author];
             let told;
             const app = kernel.type(state, made, author, habits, (plain) => {
@@ -246,7 +290,7 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
                 state,
             );
         }
-        const kind = pick(['land', 'move', 'type', 'type']);
+        const kind = pick(['land', 'move', 'turn', 'type', 'type']);
         counts[kind]++;
         state = steps[kind](state);
         if (
@@ -257,9 +301,11 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
             state = randomState(random);
         }
     }
-    const did = `${counts.type} edits (${counts.unfair} told unfairly), ${counts.land} updates and ${counts.move} control moves, seed ${seed}`;
+    const did = `${counts.type} edits (${counts.unfair} told unfairly), ${counts.turn} values that controls wrote, ${counts.land} updates and ${counts.move} control moves, seed ${seed}`;
     return {
-        isDone: differences.length === 0 && counts.unfair > 0,
+        isDone:
+            differences.length === 0 &&
+            [counts.unfair, counts.kept, counts.unkept].every((n) => n > 0),
         output: [`Compared over ${did}`, ...differences].join('\n'),
     };
 }

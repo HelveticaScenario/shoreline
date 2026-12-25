@@ -13,7 +13,12 @@ export interface YjsModelBindingHost {
         relPath: string,
     ) => Promise<{ content: string; savedContent: string; state: Uint8Array }>;
     closeFile: (relPath: string) => void;
-    sendUpdate: (relPath: string, update: Uint8Array) => void;
+    /** Sends an edit to the session, `isControl` if a control wrote it. */
+    sendUpdate: (
+        relPath: string,
+        update: Uint8Array,
+        isControl: boolean,
+    ) => void;
     /** Called when something other than typing in the editor sets the model's text. */
     onRemoteContent: (relPath: string, content: string) => void;
     onModelSynced: (content: string) => void;

@@ -1,5 +1,5 @@
 import { normalizeLf } from '../../shared/sessionPaths';
-import { LOCAL_ORIGIN, type RendererDocEntry } from './yjsDocEntry';
+import { CONTROL_ORIGIN, type RendererDocEntry } from './yjsDocEntry';
 import {
     applyLocalChangesToYText,
     rangeBetween,
@@ -56,7 +56,7 @@ function landRegions(
                 entry.text.insert(r.docStart + diff.start, diff.text);
             }
         }
-    }, LOCAL_ORIGIN);
+    }, CONTROL_ORIGIN);
     entry.previewRegions = regionsAfterLanding(entry.previewRegions, landing);
 }
 
@@ -80,15 +80,17 @@ export function commitLocalPreview(entry: RendererDocEntry): boolean {
 
 /**
  * Apply local Monaco changes, in offsets of the model before them, to a
- * hydrated doc. A preview a change reaches into was edited as the model
- * showed it, so its text lands first; changes map around the others.
+ * hydrated doc, as edits from `origin`. A preview a change reaches into was
+ * edited as the model showed it, so its text lands first; changes map around
+ * the others.
  */
 export function applyLocalChangesToEntry(
     entry: RendererDocEntry,
     changes: readonly LocalContentChange[],
+    origin: string,
 ): void {
     if (entry.previewRegions.length === 0) {
-        applyLocalChangesToYText(entry.doc, entry.text, changes, LOCAL_ORIGIN);
+        applyLocalChangesToYText(entry.doc, entry.text, changes, origin);
         return;
     }
     entry.doc.transact(() => {
@@ -114,7 +116,7 @@ export function applyLocalChangesToEntry(
                 c.rangeOffset -
                 growthOf(regions.filter((_, i) => isBefore(i, c))),
         }));
-        applyLocalChangesToYText(entry.doc, entry.text, mapped, LOCAL_ORIGIN);
+        applyLocalChangesToYText(entry.doc, entry.text, mapped, origin);
         entry.previewRegions = regions.map((r, i) =>
             shiftRegion(
                 r,
@@ -129,5 +131,5 @@ export function applyLocalChangesToEntry(
                 ),
             ),
         );
-    }, LOCAL_ORIGIN);
+    }, origin);
 }

@@ -16,34 +16,45 @@ every change made. An update is the playing text with its sender's changes made.
 Nobody's edits are ever undone to work out an update, so nothing has to parse
 for one to be worked out.
 
-`changes.ts` holds this and nothing else. It has three ways to a new state:
+`changes.ts` holds this and nothing else. It has four ways to a new state:
 
 - **`type`**: someone edits the text. The edit becomes their change. If it is in
   or right beside a change of someone else's, it can take that one over.
+- **`turn`**: a control writes its new value in the text. The value goes in the
+  change it is written in, which stays with whoever holds it. Where nobody holds
+  one, it is a change of whoever moved the control.
 - **`play`**: an update lands. Its changes are playing, and the rest stay.
 - **`move`**: a control changes what plays.
+
+A control does both `turn` and `move`, in either order: its value plays at once,
+and is written in the text when the control is let go.
 
 ## What is proved
 
 `proof/session.dfy` states it, for every text, every edit and any number of
 steps:
 
-1. **Nothing is lost.** The text is always exactly what was typed.
-2. **Your edits stay yours** while others type anywhere but in or right beside
-   them, land updates or move controls. Each still replaces the same code with
+1. **Nothing is lost.** The text is always exactly what was typed and what
+   controls wrote.
+2. **Your edits stay yours** while others type or move controls anywhere but in
+   or right beside them, or land updates. Each still replaces the same code with
    the same.
-3. **What others type never reaches your update.** It plays the same, to the
-   character.
-4. **Typing never changes what plays.**
+3. **What others write elsewhere never reaches your update.** It plays the same,
+   to the character.
+4. **Writing in the text never changes what plays.**
 5. **Updates add up.** After someone else's lands, yours plays both.
 6. **An update can land late.** It plays what it was asked to, and what was typed
    since is still in the text and still waiting.
 7. **Nobody can put code in your update** by typing, even in your edits.
 8. **A control reaches everyone.** Its new value is in every update that has no
    edit to it, and changes nothing else there.
+9. **A control never changes who holds the code.** What it writes in stays with
+   someone who held it, and everyone else holds what they held.
 
-An edit of yours in code that someone else deletes goes with that code. The buffer
-remembers it (`taken`), and it is yours again if they put the code back.
+An edit of yours in code that plays goes with that code when someone else deletes
+it. The buffer remembers it (`taken`), and it is yours again if they put the code
+back. Code of yours that has never played and is deleted by itself is not
+remembered: whoever puts it back holds it.
 
 The proof is in [Dafny](https://dafny.org), about its own copy of the functions in
 `changes.ts`. `pnpm prove` checks the proof, checks that it assumes nothing,
@@ -51,7 +62,8 @@ and runs both copies side by side on random steps to check that they do the same
 Run it after any change to `changes.ts` or `proof/`. The unit tests do not.
 
 `proof/texts.dfy` is about texts with changes to them, `proof/edits.dfy` about
-`type`, `proof/landings.dfy` about `play` and `proof/controls.dfy` about `move`.
+`type`, `proof/turns.dfy` about `turn`, `proof/landings.dfy` about `play` and
+`proof/controls.dfy` about `move`.
 
 ## What is not proved
 
@@ -65,8 +77,11 @@ divide edits badly but cannot break the rules above:
   `telling.ts` holds the ways to retell them. `type` takes it only if the text
   is the same and nobody gained or lost a change by it (`isFair`), and keeps the
   plain change otherwise.
+- **What a control wrote.** Text is typed unless the editor it came from says that
+  a control wrote it, as `src/main/session/ARCHITECTURE.md` describes. `turning.ts`
+  picks the change that a value is part of, and writes only what is new.
 - **What a claim is.** A track or a module that has never played is one change, so
-  whoever edits any of it takes all of it. So is a chain whose modules someone
+  whoever types in any of it takes all of it. So is a chain whose modules someone
   put in another order. In code that plays, each value is its own.
 - **Whether an update can play.** `needs.ts` refuses one whose own code does not
   parse, and finds the changes of others that it makes no sense without.
@@ -79,3 +94,4 @@ divide edits badly but cannot break the rules above:
 `src/main/session/__tests__/brokenCode.test.ts` checks rule 3 through all of
 this, and `src/main/session/__tests__/facetFuzz.test.ts` and
 `src/main/session/__tests__/trackFuzz.test.ts` check who ends up holding what.
+`src/main/session/__tests__/controlHolders.test.ts` checks rules 8 and 9.
