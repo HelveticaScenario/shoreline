@@ -41,7 +41,7 @@ function backspace(peer: string, text: string): void {
     }
 }
 
-/** The statements a run plays, without the separators between them. */
+/** The statements a run plays. */
 async function plays(peer: string): Promise<string[]> {
     const { source } = await sim.run(peer);
     return source.split('\n').filter((line) => /^\w/.test(line));
@@ -126,6 +126,24 @@ describe('who owns an edit', () => {
         expect(await plays('host')).toEqual([BASS, LEAD]);
         expect(await plays('g1')).toEqual([BASS, LEAD, PAD]);
     });
+
+    it.each([
+        ['before', 'amp(1).reverb(1)'],
+        ['after', 'reverb(1).amp(1)'],
+    ])(
+        'gives a new module back when code beside it, %s it, has played since',
+        async (_, modules) => {
+            await start("a: $saw('c2').lpf(800)");
+            for (const each of modules.split('.').toReversed()) {
+                edit('host', "'c2')", `'c2').${each}`);
+            }
+            edit('g1', 'reverb(1)', 'reverb(2)');
+            await sim.run('host');
+            expect(sim.claimOwners()).toEqual({ 'track:a::reverb': 'g1' });
+            sim.peer('g1').undo.undo();
+            expect(sim.claimOwners()).toEqual({ 'track:a::reverb': 'host' });
+        },
+    );
 
     it("gives another performer's value back when typing over it is undone", async () => {
         await start(BASS, LEAD);

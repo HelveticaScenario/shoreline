@@ -17,7 +17,20 @@ module Landings {
       else [Change(c.from + shift, c.to + shift, c.text, c.owner)] + Rest(cs[1..], pick, shift, c.to, end)
   }
 
-  /** Those of `taken` in code that no change that plays is to, moved with it. */
+  /** `c` moved by `shift`, and on past each insertion in `here`. */
+  opaque function Places(c: Change, shift: int, here: seq<Change>): (r: seq<Change>)
+    requires c.from <= c.to && c.from + shift >= 0
+    ensures forall d <- r :: d.from <= d.to && d.owner == c.owner && d.text == c.text
+    decreases |here|
+  {
+    [Change(c.from + shift, c.to + shift, c.text, c.owner)]
+    + if here == [] then [] else Places(c, shift + |here[0].text|, here[1..])
+  }
+
+  /**
+   * Those of `taken` in code that no change that plays is to, moved with it.
+   * Code that both insert in one place can be in either order.
+   */
   function RestTaken(landed: seq<Change>, taken: seq<Change>, end: nat): (r: seq<Change>)
     requires Fits(landed, 0, end) && forall c <- taken :: c.from <= c.to
     ensures forall c <- r :: c.from <= c.to && exists d <- taken :: d.owner == c.owner && d.text == c.text
@@ -29,7 +42,8 @@ module Landings {
       (if forall d <- before :: d.to <= c.from then
          BeforeFits(landed, c, end);
          GrowthLeast(before, 0, c.from);
-         [Change(c.from + Growth(before), c.to + Growth(before), c.text, c.owner)]
+         var here := Pick(landed, (d: Change) => d.from == d.to && d.from == c.from && d.to == c.to);
+         Places(c, Growth(before), here)
        else []) + RestTaken(landed, taken[1..], end)
   }
 

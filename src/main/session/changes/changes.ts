@@ -317,13 +317,26 @@ export function play(state: State, pick: Pick): State {
     return {
         changes: rest,
         playing: updateOf(state, pick),
-        taken: state.taken.flatMap((each) => {
-            const before = landed.filter(({ from }) => from < each.to);
-            return before.every(({ to }) => to <= each.from)
-                ? [moved(each, growth(before))]
-                : [];
-        }),
+        taken: state.taken.flatMap((each) => placesOf(each, landed)),
     };
+}
+
+/**
+ * Where a change that was taken can be once `landed` play. Code that both
+ * insert in one place can be in either order.
+ */
+function placesOf(change: Change, landed: readonly Change[]): Change[] {
+    const before = landed.filter(({ from }) => from < change.to);
+    if (before.some(({ to }) => to > change.from)) {
+        return [];
+    }
+    const here = landed.filter(
+        ({ from, to }) =>
+            from === to && from === change.from && to === change.to,
+    );
+    return [[], ...here.map((_, k) => here.slice(0, k + 1))].map((passed) =>
+        moved(change, growth([...before, ...passed])),
+    );
 }
 
 const moved = (change: Change, shift: number): Change =>
