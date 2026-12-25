@@ -6,7 +6,7 @@ const MonospaceFontSchema = z.enum(MONOSPACE_FONTS);
 
 const QuoteStyleSchema = z.enum(['single', 'double', 'backtick']);
 
-/** Unlisted keys pass through to Prettier as they are. */
+/** Keeps the keys it does not list, so config.json can set other Prettier options. */
 const PrettierConfigSchema = z.looseObject({
     quotes: QuoteStyleSchema.optional(),
     trailingComma: z.enum(['all', 'es5', 'none']).optional(),

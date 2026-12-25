@@ -110,7 +110,7 @@ const INVOKE_METHODS = {
         getShader: 'VIDEO_GET_SHADER',
         /** Reads the taps that `restart` names from the engine's newest samples, the rest from where the last pull left off. */
         pull: 'VIDEO_PULL',
-        /** Asks the system for camera access when it has not been asked; whether it is allowed. */
+        /** Asks the system for camera access when it has not been asked; null when it is allowed, or why it is not. */
         requestCameraAccess: 'VIDEO_REQUEST_CAMERA',
         /** The capture source of display number `display`, counting from 1, or why there is none. */
         getScreenSource: 'VIDEO_SCREEN_SOURCE',

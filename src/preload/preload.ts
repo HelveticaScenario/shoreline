@@ -129,7 +129,7 @@ interface PushAPI {
 /** The API exposed to the renderer process as `window.electronAPI`. */
 export type ElectronAPI = InvokeAPI & PushAPI;
 
-const onLanguageStatus = eventHandler<[LanguageStatus]>(
+const onLanguageStatus = menuEventHandler<[LanguageStatus]>(
     IPC_CHANNELS.LANGUAGE_STATUS,
 );
 // Main sends the status once the page loads, which can be before the page
@@ -143,7 +143,7 @@ const setAccelerators = invoker('MENU_SET_ACCELERATORS');
 
 const pushAPI: PushAPI = {
     platform: process.platform,
-    onRunActivity: eventHandler<[RunActivity]>(IPC_CHANNELS.RUN_ACTIVITY),
+    onRunActivity: menuEventHandler<[RunActivity]>(IPC_CHANNELS.RUN_ACTIVITY),
     languageServer: {
         connect: (id) => ipcRenderer.send(LANGUAGE_SERVER_CONNECT_CHANNEL, id),
         onStatus: (callback) => {
@@ -152,82 +152,94 @@ const pushAPI: PushAPI = {
         },
     },
     audio: {
-        onFallbackWarning: eventHandler(IPC_CHANNELS.AUDIO_FALLBACK_WARNING),
-        onDeviceNotice: eventHandler(IPC_CHANNELS.AUDIO_DEVICE_NOTICE),
+        onFallbackWarning: menuEventHandler(
+            IPC_CHANNELS.AUDIO_FALLBACK_WARNING,
+        ),
+        onDeviceNotice: menuEventHandler(IPC_CHANNELS.AUDIO_DEVICE_NOTICE),
     },
     filesystem: {
-        onTreeChange: eventHandler(IPC_CHANNELS.FS_TREE_ON_CHANGE),
-        onFileChanged: eventHandler(IPC_CHANNELS.FS_ON_FILE_CHANGED),
+        onTreeChange: menuEventHandler(IPC_CHANNELS.FS_TREE_ON_CHANGE),
+        onFileChanged: menuEventHandler(IPC_CHANNELS.FS_ON_FILE_CHANGED),
     },
-    onMenuNewFile: eventHandler(MENU_CHANNELS.NEW_FILE),
-    onMenuSave: eventHandler(MENU_CHANNELS.SAVE),
-    onMenuStop: eventHandler(MENU_CHANNELS.STOP),
-    onMenuCancelQueuedUpdate: eventHandler(MENU_CHANNELS.CANCEL_QUEUED_UPDATE),
-    onMenuUpdatePatch: eventHandler(MENU_CHANNELS.UPDATE_PATCH),
-    onMenuUpdatePatchNextBeat: eventHandler(
+    onMenuNewFile: menuEventHandler(MENU_CHANNELS.NEW_FILE),
+    onMenuSave: menuEventHandler(MENU_CHANNELS.SAVE),
+    onMenuStop: menuEventHandler(MENU_CHANNELS.STOP),
+    onMenuCancelQueuedUpdate: menuEventHandler(
+        MENU_CHANNELS.CANCEL_QUEUED_UPDATE,
+    ),
+    onMenuUpdatePatch: menuEventHandler(MENU_CHANNELS.UPDATE_PATCH),
+    onMenuUpdatePatchNextBeat: menuEventHandler(
         MENU_CHANNELS.UPDATE_PATCH_NEXT_BEAT,
     ),
-    onMenuOpenWorkspace: eventHandler(MENU_CHANNELS.OPEN_WORKSPACE),
-    onMenuCloseBuffer: eventHandler(MENU_CHANNELS.CLOSE_BUFFER),
-    onMenuToggleRecording: eventHandler(MENU_CHANNELS.TOGGLE_RECORDING),
-    onMenuToggleMixer: eventHandler(MENU_CHANNELS.TOGGLE_MIXER),
-    onMenuTogglePerformanceWindow: eventHandler(
+    onMenuOpenWorkspace: menuEventHandler(MENU_CHANNELS.OPEN_WORKSPACE),
+    onMenuCloseBuffer: menuEventHandler(MENU_CHANNELS.CLOSE_BUFFER),
+    onMenuToggleRecording: menuEventHandler(MENU_CHANNELS.TOGGLE_RECORDING),
+    onMenuToggleMixer: menuEventHandler(MENU_CHANNELS.TOGGLE_MIXER),
+    onMenuTogglePerformanceWindow: menuEventHandler(
         MENU_CHANNELS.TOGGLE_PERFORMANCE_WINDOW,
     ),
-    onMenuOpenSettings: eventHandler(MENU_CHANNELS.OPEN_SETTINGS),
-    onMenuOpenEngineHealth: eventHandler(MENU_CHANNELS.OPEN_ENGINE_HEALTH),
-    onMenuOpenModuleProfile: eventHandler(MENU_CHANNELS.OPEN_MODULE_PROFILE),
-    onContextMenuCommand: eventHandler(IPC_CHANNELS.ON_CONTEXT_MENU_COMMAND),
+    onMenuOpenSettings: menuEventHandler(MENU_CHANNELS.OPEN_SETTINGS),
+    onMenuOpenEngineHealth: menuEventHandler(MENU_CHANNELS.OPEN_ENGINE_HEALTH),
+    onMenuOpenModuleProfile: menuEventHandler(
+        MENU_CHANNELS.OPEN_MODULE_PROFILE,
+    ),
+    onContextMenuCommand: menuEventHandler(
+        IPC_CHANNELS.ON_CONTEXT_MENU_COMMAND,
+    ),
     video: {
-        onShader: eventHandler<[VideoShaderUpdate]>(
+        onShader: menuEventHandler<[VideoShaderUpdate]>(
             IPC_CHANNELS.VIDEO_ON_SHADER,
         ),
-        onUniform: eventHandler<[VideoUniformUpdate[]]>(
+        onUniform: menuEventHandler<[VideoUniformUpdate[]]>(
             IPC_CHANNELS.VIDEO_ON_UNIFORM,
         ),
     },
     config: {
-        onChange: eventHandler(IPC_CHANNELS.CONFIG_ON_CHANGE),
+        onChange: menuEventHandler(IPC_CHANNELS.CONFIG_ON_CHANGE),
     },
     menu: {
         setAccelerators: (accelerators) => {
             void setAccelerators(accelerators);
         },
     },
-    onMainLog: eventHandler(IPC_CHANNELS.MAIN_LOG),
+    onMainLog: menuEventHandler(IPC_CHANNELS.MAIN_LOG),
     update: {
-        onAvailable: eventHandler<[UpdateAvailableInfo]>(
+        onAvailable: menuEventHandler<[UpdateAvailableInfo]>(
             IPC_CHANNELS.UPDATE_AVAILABLE,
         ),
-        onDownloaded: eventHandler(IPC_CHANNELS.UPDATE_DOWNLOADED),
-        onDownloading: eventHandler<[string]>(IPC_CHANNELS.UPDATE_DOWNLOADING),
-        onPreparing: eventHandler(IPC_CHANNELS.UPDATE_PREPARING),
-        onError: eventHandler<[string]>(IPC_CHANNELS.UPDATE_ERROR),
+        onDownloaded: menuEventHandler(IPC_CHANNELS.UPDATE_DOWNLOADED),
+        onDownloading: menuEventHandler<[string]>(
+            IPC_CHANNELS.UPDATE_DOWNLOADING,
+        ),
+        onPreparing: menuEventHandler(IPC_CHANNELS.UPDATE_PREPARING),
+        onError: menuEventHandler<[string]>(IPC_CHANNELS.UPDATE_ERROR),
     },
     releaseNotes: {
-        onMenuShow: eventHandler(MENU_CHANNELS.SHOW_RELEASE_NOTES),
+        onMenuShow: menuEventHandler(MENU_CHANNELS.SHOW_RELEASE_NOTES),
     },
     session: {
-        onState: eventHandler<[SessionSnapshot]>(IPC_CHANNELS.SESSION_ON_STATE),
-        onYjsUpdate: eventHandler<[SessionYjsUpdateEvent]>(
+        onState: menuEventHandler<[SessionSnapshot]>(
+            IPC_CHANNELS.SESSION_ON_STATE,
+        ),
+        onYjsUpdate: menuEventHandler<[SessionYjsUpdateEvent]>(
             IPC_CHANNELS.SESSION_ON_YJS_UPDATE,
         ),
-        onCursor: eventHandler<[SessionCursorEvent]>(
+        onCursor: menuEventHandler<[SessionCursorEvent]>(
             IPC_CHANNELS.SESSION_ON_CURSOR,
         ),
-        onControlApply: eventHandler<[SessionControlApplyEvent]>(
+        onControlApply: menuEventHandler<[SessionControlApplyEvent]>(
             IPC_CHANNELS.SESSION_ON_CONTROL_APPLY,
         ),
-        onPlayback: eventHandler<[SessionPlaybackCommand]>(
+        onPlayback: menuEventHandler<[SessionPlaybackCommand]>(
             IPC_CHANNELS.SESSION_ON_PLAYBACK,
         ),
-        onFileSaved: eventHandler<[{ filePath: string; content: string }]>(
+        onFileSaved: menuEventHandler<[{ filePath: string; content: string }]>(
             IPC_CHANNELS.SESSION_ON_FILE_SAVED,
         ),
-        onPathRenamed: eventHandler<[SessionPathRenamedEvent]>(
+        onPathRenamed: menuEventHandler<[SessionPathRenamedEvent]>(
             IPC_CHANNELS.SESSION_ON_PATH_RENAMED,
         ),
-        onPathDeleted: eventHandler<[SessionPathDeletedEvent]>(
+        onPathDeleted: menuEventHandler<[SessionPathDeletedEvent]>(
             IPC_CHANNELS.SESSION_ON_PATH_DELETED,
         ),
     },
@@ -259,7 +271,7 @@ ipcRenderer.on(LANGUAGE_SERVER_CONNECT_CHANNEL, (event, { id }) =>
     ),
 );
 
-function eventHandler<T extends any[]>(
+function menuEventHandler<T extends any[]>(
     channel: string,
 ): (callback: (...args: T) => void) => () => Electron.IpcRenderer {
     return (callback: (...args: T) => void) => {
