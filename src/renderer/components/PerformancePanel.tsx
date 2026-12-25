@@ -4,6 +4,7 @@ import { performanceOutput } from '../video/PerformanceOutput';
 import { BUNDLED_FONTS } from '../../shared/fonts';
 import { useInstalledSystemFonts } from './fonts';
 import { PerformanceSettings } from './PerformanceSettings';
+import { Button } from './ui';
 import './Settings.css';
 import './PerformancePanel.css';
 
@@ -26,12 +27,13 @@ export function PerformancePanel() {
 
     return (
         <div className="performance-panel">
-            <button
+            <Button
+                fullWidth
                 className="performance-panel-toggle"
                 onClick={() => performanceOutput.toggle()}
             >
                 {open ? 'Close Performance Window' : 'Open Performance Window'}
-            </button>
+            </Button>
             <PerformanceSettings
                 config={config}
                 fontGroups={[

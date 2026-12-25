@@ -1,5 +1,6 @@
 import { useTransport } from '../app/transportStore';
 import { KeyboardMidiButton } from './KeyboardMidiButton';
+import { Badge } from './ui';
 
 interface TransportDisplayProps {
     onToggleLink?: (enabled: boolean) => void;
@@ -152,19 +153,20 @@ export function TransportDisplay({
 
             {/* Armed-start indicator: start requested, waiting for next Link bar */}
             {!linkDisabled && linkPendingStart && (
-                <span
+                <Badge
+                    tone="info"
                     className="transport-armed"
                     title="Waiting for Link bar boundary to start"
                 >
                     ⧗
-                </span>
+                </Badge>
             )}
 
             {/* Queued update indicator */}
             {hasQueuedUpdate && (
-                <span className="transport-queued" title="Update queued">
+                <Badge tone="warning" title="Update queued">
                     Q
-                </span>
+                </Badge>
             )}
         </div>
     );

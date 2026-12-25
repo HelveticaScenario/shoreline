@@ -5,7 +5,12 @@
  */
 
 import { BUNDLED_FONTS } from '../../src/shared/fonts';
-import { test, expect, openUntitledBuffer } from '../fixtures';
+import {
+    chooseSelectOption,
+    test,
+    expect,
+    openUntitledBuffer,
+} from '../fixtures';
 
 const OPEN_SETTINGS = process.platform === 'darwin' ? 'Meta+,' : 'Control+,';
 
@@ -43,13 +48,11 @@ test.describe('bundled fonts', () => {
     }) => {
         await openUntitledBuffer(window);
         await window.keyboard.press(OPEN_SETTINGS);
-        await window
-            .locator('.settings-section')
-            .filter({
-                has: window.getByRole('heading', { name: 'Font', exact: true }),
-            })
-            .locator('select')
-            .selectOption('0xProto');
+        await chooseSelectOption(
+            window,
+            window.getByRole('combobox', { exact: true, name: 'Font' }),
+            '0xProto',
+        );
 
         await expect
             .poll(() =>
