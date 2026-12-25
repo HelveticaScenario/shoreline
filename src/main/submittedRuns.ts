@@ -25,26 +25,30 @@ export interface StandingSubmission extends PlayedPatch {
     waiting: boolean;
 }
 
-/** Runs older than this can no longer be the latest one standing. */
-const MAX_RUNS = 16;
-
 /**
  * Each update submitted to the engine and what it plays. Control edits the
  * engine applies live are written into them, so they always hold what the
  * engine plays.
  */
 export class SubmittedRuns {
+    /** The update that plays, once one does, and those submitted since. */
     private runs: readonly (PlayedPatch & { run: SubmittedRun })[] = [];
 
+    /** The update that plays. The engine never goes back to one before it. */
     private playing(
         lastAppliedUpdateId: number,
         lastCancelledUpdateId: number,
     ) {
-        return this.runs.findLast(
+        const index = this.runs.findLastIndex(
             ({ updateId }) =>
                 updateId <= lastAppliedUpdateId &&
                 updateId !== lastCancelledUpdateId,
         );
+        if (index === -1) {
+            return undefined;
+        }
+        this.runs = this.runs.slice(index);
+        return this.runs[0];
     }
 
     /**
@@ -132,7 +136,7 @@ export class SubmittedRuns {
         this.runs = [
             ...this.runs,
             { run, source, sourceId: sourceId ?? null, updateId },
-        ].slice(-MAX_RUNS);
+        ];
     }
 
     /** The engine holds no patch any more. */

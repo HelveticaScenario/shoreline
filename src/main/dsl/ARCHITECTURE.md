@@ -133,8 +133,8 @@ whose group the text does not show.
 
 ## What is remembered about the playing patch
 
-Main keeps the last few updates it sent. Some may be waiting or cancelled, so the
-IDs the engine reports decide which is playing.
+Main keeps the update that plays and those it sent since. Some may be waiting or
+cancelled, so the IDs the engine reports decide which is playing.
 
 | Record                          | Holds                          | Used for                                                                                                      |
 | ------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------- |

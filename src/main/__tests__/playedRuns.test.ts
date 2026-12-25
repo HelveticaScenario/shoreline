@@ -28,6 +28,20 @@ describe('PlayedRuns', () => {
         expect(heard).toEqual([[A, false]]);
     });
 
+    it('knows what plays however many runs replace each other before one lands', () => {
+        const { heard, land, moveSlider, record } = watched();
+        record('song', A, 1);
+        land(1);
+        for (let updateId = 2; updateId <= 40; updateId++) {
+            record('song', B, updateId);
+        }
+        moveSlider('cut', 2);
+        expect(heard).toEqual([
+            [A, false],
+            [A.replace("'cut', 1", "'cut', 2"), true],
+        ]);
+    });
+
     it('hears nothing for a cancelled run', () => {
         const { cancel, heard, land, playedRuns, record } = watched();
         record('song', A, 1);
